@@ -4354,6 +4354,14 @@ public class AntigravityCoreCoordinator(
         orchestrationStore.updateQueuedMessage(id = id, newText = newText)
     }
 
+    public fun moveQueuedMessage(cascadeId: String, from: Int, to: Int) {
+        orchestrationStore.moveQueuedMessage(cascadeId = cascadeId, from = from, to = to)
+    }
+
+    public fun reinsertQueuedMessage(item: QueuedMessageItem, cascadeId: String, index: Int) {
+        orchestrationStore.reinsertQueuedMessage(item = item, cascadeId = cascadeId, index = index)
+    }
+
     public fun removeQueuedMessage(id: String) {
         orchestrationStore.removeQueuedMessage(id = id)
     }

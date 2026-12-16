@@ -79,7 +79,7 @@ def composer_running(th, placeholder='Reply to steer, or queue a message…'):
     stop_bg = t['well']
     return f'''
   <div style="position: absolute; left: 12px; right: 12px; bottom: 28px; height: 50px; border-radius: 25px; display: flex; align-items: center; gap: 2px; padding: 0 5px 0 4px; box-sizing: border-box; z-index: 3; {glass(th)}">
-    <a href="v2-ios-sheet-context.dc.html" aria-label="Add context, model and permissions" style="width: 42px; height: 42px; border-radius: 21px; display: flex; align-items: center; justify-content: center; color: {t['ink']}">{ic('plus', 22, sw=2)}</a>
+    <a href="v2-ios-sheet-context.dc.html" aria-label="Add context and permissions" style="width: 42px; height: 42px; border-radius: 21px; display: flex; align-items: center; justify-content: center; color: {t['ink']}">{ic('plus', 22, sw=2)}</a>
     <span style="flex: 1; min-width: 0; font-size: 15.5px; color: {t['muted']}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{placeholder}</span>
     <button aria-label="Stop agent" style="width: 40px; height: 40px; border-radius: 20px; background: {stop_bg}; display: flex; align-items: center; justify-content: center"><span style="width: 12px; height: 12px; border-radius: 3px; background: {tone(th,'coral')}"></span></button>
   </div>'''
@@ -125,7 +125,7 @@ def home(th):
     {gpill(th, ic('branch', 15, t['sec']) + 'main' + ic('chev_d', 13, t['sec'], 2.4), 'Branch: main', h=32, pad='0 10px', fs=13)}
   </div>
   <div style="position: absolute; left: 12px; right: 12px; bottom: 28px; height: 50px; border-radius: 25px; display: flex; align-items: center; gap: 2px; padding: 0 5px 0 4px; box-sizing: border-box; {glass(th)}">
-    <a href="v2-ios-sheet-context.dc.html" aria-label="Add context, model and permissions" style="width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; color: {t['ink']}">{ic('plus', 22, sw=2)}</a>
+    <a href="v2-ios-sheet-context.dc.html" aria-label="Add context and permissions" style="width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; color: {t['ink']}">{ic('plus', 22, sw=2)}</a>
     <span style="flex: 1; min-width: 0; font-size: 15.5px; color: {t['muted']}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Ask anything, @ files, / actions</span>
     <button aria-label="Dictate" style="width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; color: {t['sec']}">{ic('mic', 21)}</button>
   </div>'''
@@ -193,7 +193,8 @@ def typing(th='dark'):
     </div>
     <textarea aria-label="Message" rows="2" style="background: none; border: 0; outline: none; resize: none; padding: 0 8px; font-size: 16px; line-height: 1.4; color: {t['ink']}">Use 1000/s instead — staging is smaller than prod.</textarea>
     <div style="display: flex; align-items: center; gap: 6px">
-      <a href="v2-ios-sheet-context.dc.html" aria-label="Add context, model and permissions" style="width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; color: {t['ink']}">{ic('plus', 21, sw=2)}</a>
+      <a href="v2-ios-sheet-context.dc.html" aria-label="Add context and permissions" style="width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; color: {t['ink']}">{ic('plus', 21, sw=2)}</a>
+      {model_chip(th, h=36, fs=14, href='v2-ios-sheet-model.dc.html')}
       <span style="flex: 1"></span>
       <button aria-label="Send — long press for options" style="width: 38px; height: 38px; border-radius: 19px; {glass_prominent(th)}; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 4px {rgba(t['cta_bg'],0.18)}">{ic('up', 19, sw=2.5)}</button>
     </div>
@@ -368,14 +369,14 @@ def home_many(th='dark'):
   <div style="position: absolute; left: 20px; right: 20px; top: 124px; display: flex; align-items: center; gap: 12px">
     {app_icon(th, 40)}<span style="display: flex; flex-direction: column"><span style="font-size: 14px; color: {t['sec']}">Welcome back, Alex</span><span style="font-size: 20px; font-weight: 700; letter-spacing: -0.01em">5 things need you</span></span></div>
   <div style="position: absolute; left: 16px; right: 16px; top: 196px; display: flex; flex-direction: column; gap: 8px">
-    <div style="display: flex; justify-content: space-between; padding: 0 4px; font-size: 13px; font-weight: 600; color: {t['sec']}"><span>Needs you · 5</span><span style="font-weight: 400">Oldest first</span></div>
+    <div style="display: flex; align-items: center; justify-content: space-between; padding: 0 4px; font-size: 13px; font-weight: 600; color: {t['sec']}"><span>Needs you · 5 · oldest first</span><a href="v2-ios-review-asks.dc.html" style="display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px 0 12px; border-radius: 14px; font-size: 13px; font-weight: 600; color: {t['ink']}; text-decoration: none; {glass_btn(th)}">Approve all{ic('chev_r', 12, t['sec'], 2.4)}</a></div>
     <div style="border-radius: 18px; background: {t['card']}; border: 1px solid {t['hair']}; overflow: hidden">
       {r('terminal', 'amber', 'Add rate limiter to /transfers', 'Approve a command · 12m')}{div_}
       {r('globe', 'amber', 'Checkout flow e2e', 'Allow browser action · 8m')}{div_}
       {r('chat', 'amber', 'Migrate to Vite 7', 'Answer a question · 3m')}{div_}
       <a href="v2-ios-activity.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 50px; padding: 0 14px 0 16px; text-decoration: none"><span style="width: 34px; display: flex; justify-content: center; flex: none">{dot(tone(th, 'amber'), 8)}</span><span style="flex: 1; font-size: 15px; font-weight: 600">2 more waiting</span><span style="font-size: 13px; color: {t['sec']}">See all</span>{ic('chev_r', 16, t['muted'], 2.2)}</a>
     </div>
-    <span style="padding: 0 4px; font-size: 12.5px; color: {t['sec']}; line-height: 1.45">Each one opens its conversation so you see what you’re approving. There’s no “Approve all”.</span>
+    <span style="padding: 0 4px; font-size: 12.5px; color: {t['sec']}; line-height: 1.45">Approve all lists every command first. Risky ones stay off until you turn them on.</span>
     <div style="padding: 10px 4px 0; font-size: 13px; font-weight: 600; color: {t['sec']}">Running · 2</div>
     <div style="border-radius: 18px; background: {t['card']}; border: 1px solid {t['hair']}; overflow: hidden">
       <a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 0 14px 0 16px; text-decoration: none"><span style="width: 34px; display: flex; justify-content: center; flex: none">{arc(th, 16)}</span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600">Dark mode for settings page</span><span style="font-size: 12.5px; color: {t['sec']}">Cloud · 2 of 5 done</span></span>{ic('chev_r', 16, t['muted'], 2.2)}</a>

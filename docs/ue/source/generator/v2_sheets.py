@@ -97,8 +97,7 @@ def context(th='dark'):
         return f'<a href="{href}" style="display: flex; align-items: center; gap: 12px; min-height: {58 if sub else 52}px; padding: 0 14px 0 16px; text-decoration: none">{badge(th, tn, g)}<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 16px; font-weight: 600">{title}</span>{sb}</span>{tr}</a>'
 
     val = lambda v: f'<span style="display: flex; align-items: center; gap: 4px; font-size: 14px; color: {t["sec"]}; white-space: nowrap">{v}{ic("chev_r", 16, t["muted"], 2.2)}</span>'
-    conv_rows = [row('neutral', 'sparkle', 'Model', '', val('Gemini 4 Neon · High'), 'v2-ios-sheet-model.dc.html'), div(th),
-                 row('blue', 'shield_check', 'Permission', '', val('Auto'), 'v2-ios-sheet-permissions.dc.html')]
+    conv_rows = [row('blue', 'shield_check', 'Permission', '', val('Auto'), 'v2-ios-sheet-permissions.dc.html')]  # Model lives in the composer chip
     rows = [row('violet', 'doc', 'Files', 'Browse workspace files'), div(th),
             row('neutral', 'folder', 'Folder', 'Attach a workspace directory'), div(th),
             row('blue', 'at', 'Mentions', 'Rules, conversations & plugins'), div(th),

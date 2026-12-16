@@ -3483,6 +3483,50 @@ extension AntigravitySessionStore {
         }
     }
 
+    /// Reorders queued follow-up messages strictly within the given `cascadeId` subset,
+    /// leaving other conversations' queued items and relative positions untouched.
+    public func moveQueuedMessage(cascadeId: String, from sourceIndex: Int, to destinationIndex: Int) {
+        guard !cascadeId.isEmpty, sourceIndex != destinationIndex else { return }
+        let matchingSlots = queuedMessages.indices.filter { queuedMessages[$0].cascadeId == cascadeId }
+        guard matchingSlots.indices.contains(sourceIndex),
+              matchingSlots.indices.contains(destinationIndex) else {
+            return
+        }
+        var subset = matchingSlots.map { queuedMessages[$0] }
+        let moved = subset.remove(at: sourceIndex)
+        subset.insert(moved, at: destinationIndex)
+        for (slot, item) in zip(matchingSlots, subset) {
+            queuedMessages[slot] = item
+        }
+    }
+
+    /// SwiftUI `ForEach.onMove(perform:)` adapter delegating into `moveQueuedMessage(cascadeId:from:to:)`.
+    public func moveQueuedMessages(cascadeId: String, fromOffsets source: IndexSet, toOffset destination: Int) {
+        guard !cascadeId.isEmpty, !source.isEmpty else { return }
+        let matchingSlots = queuedMessages.indices.filter { queuedMessages[$0].cascadeId == cascadeId }
+        guard matchingSlots.count > 1 else { return }
+        if source.count == 1, let from = source.first, matchingSlots.indices.contains(from) {
+            let clampedDest = min(max(destination, 0), matchingSlots.count)
+            let to = clampedDest > from ? clampedDest - 1 : clampedDest
+            moveQueuedMessage(cascadeId: cascadeId, from: from, to: to)
+            return
+        }
+        var subset = matchingSlots.map { queuedMessages[$0] }
+        let validSource = source.filter { subset.indices.contains($0) }
+        guard !validSource.isEmpty else { return }
+        let clampedDest = min(max(destination, 0), subset.count)
+        let movingItems = validSource.map { subset[$0] }
+        let removedBeforeDest = validSource.filter { $0 < clampedDest }.count
+        let insertAt = min(max(clampedDest - removedBeforeDest, 0), subset.count - validSource.count)
+        for idx in validSource.reversed() {
+            subset.remove(at: idx)
+        }
+        subset.insert(contentsOf: movingItems, at: insertAt)
+        for (slot, item) in zip(matchingSlots, subset) {
+            queuedMessages[slot] = item
+        }
+    }
+
     public func removeQueuedMessage(id: String) {
         queuedMessages.removeAll { $0.id == id }
     }

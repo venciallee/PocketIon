@@ -4031,7 +4031,8 @@ class AndroidInteractiveE2eTest {
             },
         )
 
-        // 7. Adding another queued item -> tapping bubble -> View all opens native Bottom Sheet; Clear All empties & dismisses
+        // 7. Adding another queued item -> tapping bubble -> View all opens native Bottom Sheet;
+        // Clear All asks for confirmation ("Clear 2 queued messages?") Cancel / Clear before emptying & dismissing
         coordinator.enqueueFollowUpMessage(cascadeId = cid, text = "第三条排队消息")
         composeRule.waitForIdle()
         val thirdQueuedId = coordinator.orchestrationStore.state.value.queuedMessages[1].id
@@ -4043,6 +4044,15 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("sheet-queued-row-$secondQueuedId").assertIsDisplayed()
         composeRule.onNodeWithTag("sheet-queued-row-$thirdQueuedId").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-queued-clear-all").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dialog-queued-clear-all").assertIsDisplayed()
+        composeRule.onNodeWithText("Clear 2 queued messages?").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-queued-clear-all-cancel").performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, coordinator.orchestrationStore.state.value.queuedMessages.size)
+        composeRule.onNodeWithTag("btn-queued-clear-all").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn-queued-clear-all-confirm").performClick()
         composeRule.waitForIdle()
         assertTrue(coordinator.orchestrationStore.state.value.queuedMessages.isEmpty())
         assertEquals(0, composeRule.onAllNodesWithTag("queued-messages-sheet").fetchSemanticsNodes().size)
@@ -10991,6 +11001,225 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("btn-assistant-copy-6").assertIsDisplayed()
             composeRule.onNodeWithTag("btn-assistant-thumbs-up-6").assertIsDisplayed()
             composeRule.onNodeWithTag("btn-assistant-thumbs-down-6").assertIsDisplayed()
+        } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
+    fun atc84_queuedMessagesSheetCompactHeightDragReorderNextFlushSwipeUndoAndTalkBack() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        val cid = "cid-queued-reorder-v2"
+        val nowMs = System.currentTimeMillis()
+        coordinator.conversationSyncStore.seedFixtureData(
+            workspaces = emptyList(),
+            projects = emptyList(),
+            summaries = listOf(
+                dev.antigravity.shared.model.CascadeSummary(
+                    cascadeId = cid,
+                    title = "Add rate limiter",
+                    projectSlug = "ledger-svc",
+                    workspaceUri = "file:///Users/dev/ledger-svc",
+                    branchName = "main",
+                    status = CortexStepStatus.IN_PROGRESS,
+                    stepCount = 2,
+                    updatedAtEpochMs = nowMs,
+                ),
+            ),
+        )
+        coordinator.chatStore.setActiveCascade(cid, markLoadingIfEmpty = false)
+        coordinator.chatStore.applyLiveSteps(
+            cid,
+            listOf(
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 0,
+                    type = CortexStepType.USER_INPUT,
+                    status = CortexStepStatus.DONE,
+                    userInput = "Run load test against staging",
+                ),
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 1,
+                    type = CortexStepType.RUN_COMMAND,
+                    status = CortexStepStatus.IN_PROGRESS,
+                    runCommand = dev.antigravity.shared.model.RunCommandPayload(
+                        commandId = "cmd-load-1",
+                        commandLine = "vegeta attack -rate=2000/s",
+                        cwd = "~",
+                    ),
+                ),
+            ),
+        )
+        val firstItem = coordinator.enqueueFollowUpMessage(
+            cascadeId = cid,
+            text = "Use 1000/s instead — staging is smaller.",
+        )!!
+
+        try {
+            composeRule.setContent {
+                dev.antigravity.android.core.ui.theme.AntigravityTheme {
+                    dev.antigravity.android.ui.chat.CascadeChatScreen(
+                        coordinator = coordinator,
+                        onBack = {},
+                        onOpenDiffReview = {},
+                        onOpenPlanReview = {},
+                        onOpenAddContext = {},
+                        onOpenModelAndMode = {},
+                        onOpenOverview = {},
+                        onOpenSideQuestion = {},
+                        onOpenSwarmBoard = {},
+                        onOpenVoiceMode = {},
+                        onBiometricPrompt = { _, onSuccess -> onSuccess() },
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            // 1. Single queued message: sheet height hugs that single item tightly (no large empty gap)
+            composeRule.onNodeWithTag("btn-queued-bubble").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("btn-queued-menu-show-all").performClick()
+            composeRule.waitForIdle()
+            val singleSheetBounds = composeRule.onNodeWithTag("queued-messages-sheet")
+                .assertIsDisplayed()
+                .getUnclippedBoundsInRoot()
+            val singleSheetHeightDp = singleSheetBounds.bottom.value - singleSheetBounds.top.value
+            assertTrue(
+                "Single-item queued sheet must wrap content tightly without large empty space (got ${singleSheetHeightDp}dp)",
+                singleSheetHeightDp in 160f..360f,
+            )
+            composeRule.onNodeWithTag("btn-sheet-steer-queued-${firstItem.id}").assertIsDisplayed()
+            assertEquals(0, composeRule.onAllNodesWithTag("btn-sheet-edit-queued-${firstItem.id}").fetchSemanticsNodes().size)
+            assertEquals(0, composeRule.onAllNodesWithTag("btn-sheet-remove-queued-${firstItem.id}").fetchSemanticsNodes().size)
+
+            // 2. Add 2nd & 3rd items -> only index 0 shows Steer + "Next"; others show "Queued ..." without Steer
+            val secondItem = coordinator.enqueueFollowUpMessage(
+                cascadeId = cid,
+                text = "Then rerun go test with -race.",
+            )!!
+            val thirdItem = coordinator.enqueueFollowUpMessage(
+                cascadeId = cid,
+                text = "Open the PR when tests pass.",
+            )!!
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithText("Queued · 3").assertIsDisplayed()
+            composeRule.onNodeWithTag("sheet-queued-subtitle-${firstItem.id}", useUnmergedTree = true)
+                .assertTextContains("Next", substring = true)
+            composeRule.onNodeWithTag("btn-sheet-steer-queued-${firstItem.id}").assertIsDisplayed()
+            assertEquals(0, composeRule.onAllNodesWithTag("btn-sheet-steer-queued-${secondItem.id}").fetchSemanticsNodes().size)
+            assertEquals(0, composeRule.onAllNodesWithTag("btn-sheet-steer-queued-${thirdItem.id}").fetchSemanticsNodes().size)
+
+            // Verify TalkBack custom actions ("Move up" / "Move down")
+            val row1Actions = composeRule.onNodeWithTag("sheet-queued-row-${secondItem.id}")
+                .fetchSemanticsNode()
+                .config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
+                .map { it.label }
+            assertTrue("Middle row must expose Move up for TalkBack (got $row1Actions)", row1Actions.contains("Move up"))
+            assertTrue("Middle row must expose Move down for TalkBack (got $row1Actions)", row1Actions.contains("Move down"))
+
+            // 3. Long-press drag row 2 (index 1) up to row 1 (index 0)
+            composeRule.onNodeWithTag("queued-messages-list").performTouchInput {
+                val start = Offset(centerX, height * 0.50f)
+                val target = Offset(centerX, height * 0.10f)
+                down(start)
+                advanceEventTime(650L)
+                moveTo(target)
+                advanceEventTime(120L)
+                up()
+            }
+            composeRule.waitForIdle()
+
+            assertEquals(
+                listOf(secondItem.id, firstItem.id, thirdItem.id),
+                coordinator.orchestrationStore.queuedMessagesFor(cid).map { it.id },
+            )
+            composeRule.onNodeWithTag("sheet-queued-subtitle-${secondItem.id}", useUnmergedTree = true)
+                .assertTextContains("Next", substring = true)
+            composeRule.onNodeWithTag("btn-sheet-steer-queued-${secondItem.id}").assertIsDisplayed()
+            assertEquals(0, composeRule.onAllNodesWithTag("btn-sheet-steer-queued-${firstItem.id}").fetchSemanticsNodes().size)
+
+            // 4. Swipe left on 3rd row removes it and shows Undo snackbar; tapping Undo restores it
+            composeRule.onNodeWithTag("sheet-queued-row-${thirdItem.id}").performTouchInput {
+                swipeLeft()
+            }
+            composeRule.waitForIdle()
+            assertEquals(
+                listOf(secondItem.id, firstItem.id),
+                coordinator.orchestrationStore.queuedMessagesFor(cid).map { it.id },
+            )
+            composeRule.onNodeWithText("Undo").assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
+            assertEquals(
+                listOf(secondItem.id, firstItem.id, thirdItem.id),
+                coordinator.orchestrationStore.queuedMessagesFor(cid).map { it.id },
+            )
+
+            // 5. Close sheet, end active turn, and verify the moved item ("Then rerun go test with -race.") is sent FIRST
+            composeRule.onNodeWithTag("btn-queued-sheet-done").performClick()
+            composeRule.waitForIdle()
+
+            coordinator.conversationSyncStore.seedFixtureData(
+                workspaces = emptyList(),
+                projects = emptyList(),
+                summaries = listOf(
+                    dev.antigravity.shared.model.CascadeSummary(
+                        cascadeId = cid,
+                        title = "Add rate limiter",
+                        projectSlug = "ledger-svc",
+                        workspaceUri = "file:///Users/dev/ledger-svc",
+                        branchName = "main",
+                        status = CortexStepStatus.DONE,
+                        stepCount = 2,
+                        updatedAtEpochMs = nowMs + 1_000L,
+                    ),
+                ),
+            )
+            coordinator.chatStore.applyLiveSteps(
+                cid,
+                listOf(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 0,
+                        type = CortexStepType.USER_INPUT,
+                        status = CortexStepStatus.DONE,
+                        userInput = "Run load test against staging",
+                    ),
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 1,
+                        type = CortexStepType.RUN_COMMAND,
+                        status = CortexStepStatus.DONE,
+                        runCommand = dev.antigravity.shared.model.RunCommandPayload(
+                            commandId = "cmd-load-1",
+                            commandLine = "vegeta attack -rate=2000/s",
+                            cwd = "~",
+                        ),
+                    ),
+                ),
+            )
+            composeRule.waitForIdle()
+
+            if (coordinator.orchestrationStore.queuedMessagesFor(cid).size == 3) {
+                val flushedFirst = kotlinx.coroutines.runBlocking {
+                    coordinator.flushNextQueuedMessageIfIdle(cascadeId = cid)
+                }
+                assertNotNull("Expected first queued message to flush when idle", flushedFirst)
+                composeRule.waitForIdle()
+            }
+            assertEquals(
+                listOf(firstItem.id, thirdItem.id),
+                coordinator.orchestrationStore.queuedMessagesFor(cid).map { it.id },
+            )
+            val userInputs = coordinator.chatState.value.stepsByCascadeId[cid]
+                .orEmpty()
+                .filter { it.type == CortexStepType.USER_INPUT }
+                .mapNotNull { it.userInput }
+            assertEquals(
+                "Then rerun go test with -race.",
+                userInputs.lastOrNull(),
+            )
         } finally {
             kotlinx.coroutines.runBlocking { coordinator.close() }
         }

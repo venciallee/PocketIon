@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "name": "PocketIon",
-  "description": "Single source of truth for PocketIon v2 brand icons (Board 003) across iOS (Light/Dark/Tinted), Launch Screen, Live Activity, Share Extension, Apple Watch (56% round mask, 2.3 stroke), Android Adaptive/Monochrome/Notification/Widget, and Store listings. Edit assets/brand/* and run: python3 scripts/render-brand-icons.py",
+  "description": "Single source of truth for PocketIon v2 brand icons (Board 003) across iOS (Light/Dark/Tinted), Launch Screen, Live Activity, Share Extension, Apple Watch (75% mark on round mask, 2.3 stroke), Android Adaptive/Monochrome/Notification/Widget, and Store listings. Edit assets/brand/* and run: python3 scripts/render-brand-icons.py",
   "mark": {
     "viewBox": 24,
     "ringPath": "M19.43 8.53A8.2 8.2 0 1 1 13.42 3.92",
@@ -14,9 +14,9 @@
     },
     "strokeWidthDefault": 2.2,
     "strokeWidthWatch": 2.3,
-    "iosMarkScale": 0.5625,
-    "androidMarkScale": 0.5417,
-    "watchMarkScale": 0.5625
+    "iosMarkScale": 0.75,
+    "androidMarkScale": 0.75,
+    "watchMarkScale": 0.75
   },
   "sources": {
     "colorSvg": "app-icon.svg",
@@ -85,7 +85,7 @@
       "borderAlpha": 0.1
     },
     "androidSplashIconBackground": "#131416",
-    "androidAdaptiveSafeScale": 0.6771,
+    "androidAdaptiveSafeScale": 0.7031,
     "androidForegroundHaloOuterColor": "#000000",
     "androidForegroundHaloOuterAlpha": 0.0,
     "androidForegroundHaloInnerColor": "#000000",

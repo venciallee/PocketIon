@@ -172,7 +172,7 @@ public struct AntigravityBrandVectorBadge: View {
             }
             AntigravityBrandMonochromeMark(
                 tint: isDark ? Self.darkGlyph : Self.lightGlyph,
-                size: size * 0.43594
+                size: size * 0.58125
             )
         }
         .frame(width: size, height: size)

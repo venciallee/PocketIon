@@ -71,7 +71,8 @@ def ios_composer(text, chips_html='', bottom=28, focused=True, send='send'):
     return f'''<div style="position: absolute; left: 12px; right: 12px; bottom: {bottom}px; border-radius: 29px; padding: 12px 10px 10px; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; z-index: 3; {glass(th)}; {"border-color: rgba(255,255,255,0.22);" if focused else ""}">
       {chips_row}<div style="padding: 0 8px; font-size: 16px; line-height: 1.4; color: {t['ink']}">{text}</div>
       <div style="display: flex; align-items: center; gap: 6px">
-        <a href="v2-ios-sheet-context.dc.html" aria-label="Add context, model and permissions" style="width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; color: {t['ink']}">{ic('plus', 21, sw=2)}</a>
+        <a href="v2-ios-sheet-context.dc.html" aria-label="Add context and permissions" style="width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; color: {t['ink']}">{ic('plus', 21, sw=2)}</a>
+        {model_chip(th, h=36, fs=14, href='v2-ios-sheet-model.dc.html')}
         <span style="flex: 1"></span>
         {sendb}</div></div>'''
 
@@ -83,7 +84,7 @@ def and_composer(text, chips_html='', bottom=24, send='send'):
     return f'''<div style="position: absolute; left: 12px; right: 12px; bottom: {bottom}px; display: flex; align-items: flex-end; gap: 8px">
       <div style="flex: 1; border-radius: 28px; background: {A_HI}; padding: 8px 4px 4px; display: flex; flex-direction: column; gap: 4px; box-sizing: border-box; border: 2px solid #8EB4FF">
         {chips_row}<div style="padding: 6px 12px; font-size: 16px; line-height: 1.4">{text}</div>
-        <div style="display: flex; align-items: center; gap: 4px">{A.icon_btn(ic('plus', 22, sw=2), 'Add context, model and permissions', 'v2-and-add-context.dc.html')}<span style="flex: 1"></span></div></div>{sendb}</div>'''
+        <div style="display: flex; align-items: center; gap: 4px">{A.icon_btn(ic('plus', 22, sw=2), 'Add context and permissions', 'v2-and-add-context.dc.html')}{A.model_chip_m3()}<span style="flex: 1"></span></div></div>{sendb}</div>'''
 
 
 def file_chip(name, key, plat):
@@ -219,7 +220,7 @@ def approval_long(expanded):
               <div style="display: flex; gap: 8px">{btn('Deny', 'tonal', 'ios', h=50, fs=16, w=96)}{btn('Allow', 'mono', 'ios', h=50, fs=16, icon='faceid', grow=True)}</div></section>'''
             s_items = [bub('Run the load test for all four tenants, then clean up.', 'ios'), P('Here’s the script. It runs each tenant for 30 s and deletes the temp folder after.', 'ios')]
             return mist(th, 150) + I.nav_chat(th) + I.status_strip(th, 'waiting') + stream(s_items, 'ios', bottom=(560 if expanded else 420)) + (scrim(0.3) if expanded else '') + dock + I.composer_running(th)
-        dock = f'''<section aria-label="Approval: Run this command?" style="position: absolute; left: 12px; right: 12px; bottom: 96px; border-radius: 24px; background: {A_HI}; border: 1px solid {A_OUT}; padding: 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; z-index: 3">
+        dock = f'''<section aria-label="Approval: Run this command?" style="position: absolute; left: 12px; right: 12px; bottom: 96px; border-radius: 28px; background: {A_HI}; border: 1px solid {A_OUT}; padding: 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; z-index: 3">
           <div style="display: flex; align-items: center; gap: 12px">{A.lead_box(fi('terminal', 20, AM), rgba(AM, 0.14))}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 16px; font-weight: 600">Run this command?</span><span style="font-size: 13px; color: {t['sec']}">MacBook Pro · ledger-svc</span></span>{btn('Details', 'text', 'and', h=40, fs=14)}</div>
           {body}
           <div role="group" aria-label="Approve or deny" style="display: flex; gap: 8px"><button style="width: 120px; height: 56px; border-radius: 28px; background: #2E3033; font-size: 15px; font-weight: 600; text-align: center">Deny</button><button aria-label="Allow, confirms with fingerprint or screen lock" style="flex: 1; height: 56px; border-radius: 28px; background: {t['cta_bg']}; color: {t['cta_fg']}; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 15px; font-weight: 600">{ic('fingerprint', 20, sw=2)}Allow</button></div></section>'''
@@ -352,38 +353,50 @@ B({'id': 'voice', 'name': 'Voice input', 'custom': voice})
 
 # ================================================================== 7 · Queued messages
 # Mirrors QueuedMessagesSheetView: per item "#1 · Next" + attachments, full text, Edit · Remove · Steer; header Clear All + Done.
-QUEUE = [('#1 · Next', 1, 'Use 1000/s instead — staging is smaller than prod.'), ('#2', 0, 'Then rerun go test with -race.')]
+# Queue: tap = edit in composer, hold = drag to reorder, swipe = delete (iOS List .onMove + .swipeActions;
+# Android long-press drag + SwipeToDismissBox with Undo). One action per row: Steer (while the turn runs).
+QUEUE = [('Use 1000/s instead — staging is smaller than prod.', 'Next · 1 file'), ('Then rerun go test with -race.', 'Queued 1m ago'),
+         ('Open the PR when tests pass.', 'Queued just now')]
+GRIP = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 8.5h14M5 12h14M5 15.5h14"/></svg>'
 
 
-def q_card(plat, idx, meta, clips, body):
+def q_row(plat, n, text, sub, lifted=False, last=False):
     ios = plat == 'ios'
     amber = tone(th, 'amber', True)
-    clip = (f'<span style="display: flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px; border-radius: 10px; background: rgba(255,255,255,0.08); font-size: 11.5px; color: {t["sec"]}">{fi("clip", 11, t["sec"])}{clips}</span>' if clips else '')
-    head_ = f'<div style="display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: {amber if idx == 0 else t["sec"]}"><span style="display: flex; align-items: center; gap: 5px">{ic("history", 13, sw=2.4)}{meta}</span>{clip}</div>'
-    txt = f'<p style="margin: 0; font-size: {15 if ios else 16}px; line-height: 1.45; color: {t["ink"]}">{body}</p>'
-    ib = lambda g, lab: f'<button aria-label="{lab}" style="width: 36px; height: 36px; border-radius: 18px; display: flex; align-items: center; justify-content: center; color: {t["sec"]}; {glass_in(th) if ios else "background: rgba(255,255,255,0.06);"}">{ic(g, 17)}</button>'
-    steer = f'<button aria-label="Steer the agent with this message now" style="display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 18px; font-size: 14px; font-weight: 600; {glass_in(th) if ios else "background: #3A3C40;"}">{fi("bolt", 14, amber)}Steer</button>'
-    acts = f'<div style="display: flex; align-items: center; gap: 8px">{ib("edit", "Edit in composer")}{ib("trash", "Remove")}<span style="flex: 1"></span>{steer}</div>'
-    bg = lg_card(th) if ios else f'background: {A_CONT}'
-    return f'<div style="border-radius: {22 if ios else 20}px; padding: 14px 14px 12px; display: flex; flex-direction: column; gap: 10px; {bg}">{head_}{txt}{acts}</div>'
+    num = f'<span style="width: 24px; height: 24px; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; {("background: " + rgba(tone(th, "amber"), 0.18) + "; color: " + amber + ";") if n == 1 else ("background: rgba(255,255,255,0.08); color: " + t["sec"] + ";")}">{n}</span>'
+    sub_html = (f'<span style="font-size: 13px; color: {amber if n == 1 else t["sec"]}">{sub}</span>')
+    steer = f'<button aria-label="Steer with this message now" style="display: flex; align-items: center; gap: 5px; height: 32px; padding: 0 11px; border-radius: 16px; font-size: 13px; font-weight: 600; {glass_in(th) if ios else "background: #2B2C2F;"}">{fi("bolt", 13, amber)}Steer</button>'
+    grip = f'<span aria-label="Reorder" style="width: 28px; display: flex; justify-content: center; color: {t["muted"]}">{GRIP}</span>'
+    lift = ('transform: scale(1.03); box-shadow: 0 10px 28px rgba(0,0,0,0.45); background: rgba(70,72,78,0.92); border-radius: 18px; z-index: 2; position: relative;' if lifted else '')
+    pad = '0 10px 0 16px' if ios else '0 8px 0 16px'
+    gap = 12 if ios else 16
+    row = (f'<div role="listitem" style="display: flex; align-items: center; gap: {gap}px; min-height: {60 if ios else 72}px; padding: {pad}; box-sizing: border-box; {lift}">'
+           f'<span style="width: {34 if ios else 40}px; display: flex; justify-content: center; flex: none">{num}</span>'
+           f'<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; padding: 8px 0"><span style="font-size: 16px; {"font-weight: 600;" if ios else ""} display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">{text}</span>{sub_html}</span>{steer if n == 1 else ""}{grip}</div>')
+    div = '' if (last or lifted) else f'<div style="height: 1px; background: {t["hair"]}; margin-left: {62 if ios else 72}px"></div>'
+    return row + div
 
 
 def queued(plat):
-    cards = ''.join(q_card(plat, i, m, c, b) for i, (m, c, b) in enumerate(QUEUE))
-    note = f'<p style="margin: 0; padding: 0 6px; font-size: 13px; line-height: 1.45; color: {t["sec"]}">Sent in order after this turn. Steer sends one at the next step.</p>'
+    ios = plat == 'ios'
     coral = tone(th, 'coral', True)
-    if plat == 'ios':
+    rows = (q_row(plat, 1, *QUEUE[0]) + q_row(plat, 2, *QUEUE[1], lifted=True)
+            + f'<div aria-hidden="true" style="height: 6px"></div>' + q_row(plat, 3, *QUEUE[2], last=True))
+    note = f'<p style="margin: 0; padding: 0 6px; font-size: 13px; line-height: 1.45; color: {t["sec"]}">Sent in this order when the turn ends. Steer sends the next one now. Tap to edit, hold to reorder, swipe to delete.</p>'
+    if ios:
         hdr = f'''<div style="display: flex; align-items: center; height: 44px">
-          <button style="width: 88px; text-align: left; padding-left: 6px; font-size: 15px; color: {coral}">Clear all</button>
-          <span style="flex: 1; text-align: center; font-size: 17px; font-weight: 600">Queued · 2</span>
+          <button style="width: 88px; text-align: left; padding-left: 6px; font-size: 16px; color: {coral}">Clear all</button>
+          <span style="flex: 1; text-align: center; font-size: 17px; font-weight: 600">Queued · 3</span>
           <span style="width: 88px; display: flex; justify-content: flex-end">{gbtn(th, ic('check', 20, sw=2.4), 'Done', size=40, nested=True)}</span></div>'''
-        sheet = f'''<section aria-label="Queued messages" style="position: absolute; left: 8px; right: 8px; bottom: 8px; top: 384px; z-index: 4; border-radius: 44px; padding: 8px 16px 20px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; {lg_sheet(th)}">
-          <span aria-hidden="true" style="align-self: center; width: 36px; height: 5px; border-radius: 3px; background: rgba(255,255,255,0.28)"></span>{hdr}{note}{cards}</section>'''
+        group = f'<div role="list" style="border-radius: 22px; {lg_card(th)}">{rows}</div>'
+        sheet = f'''<section aria-label="Queued messages" style="position: absolute; left: 8px; right: 8px; bottom: 8px; top: 404px; z-index: 4; border-radius: 44px; padding: 8px 16px 22px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; {lg_sheet(th)}">
+          <span aria-hidden="true" style="align-self: center; width: 36px; height: 5px; border-radius: 3px; background: rgba(255,255,255,0.28)"></span>{hdr}{note}{group}</section>'''
         return ios_page_behind(th, 'chat') + sheet
-    hdr = f'''<div style="display: flex; align-items: center; height: 48px; padding: 0 4px 0 8px"><span style="flex: 1; font-size: 22px">Queued · 2</span>
+    hdr = f'''<div style="display: flex; align-items: center; height: 48px; padding: 0 4px 0 8px"><span style="flex: 1; font-size: 22px">Queued · 3</span>
       <button style="height: 40px; padding: 0 12px; font-size: 14px; font-weight: 500; color: {coral}">Clear all</button>{A.icon_btn(ic('close', 22, sw=2), 'Close')}</div>'''
-    sheet = f'''<section aria-label="Queued messages" style="position: absolute; left: 0; right: 0; bottom: 0; top: 452px; z-index: 4; border-radius: 28px 28px 0 0; background: #1E1F22; padding: 10px 16px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">
-      <span aria-hidden="true" style="align-self: center; width: 32px; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.3)"></span>{hdr}{note}{cards}</section>'''
+    group = f'<div role="list" style="border-radius: 20px; background: #1B1C1E">{rows}</div>'
+    sheet = f'''<section aria-label="Queued messages" style="position: absolute; left: 0; right: 0; bottom: 0; top: 432px; z-index: 4; border-radius: 28px 28px 0 0; background: #141517; padding: 10px 16px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">
+      <span aria-hidden="true" style="align-self: center; width: 32px; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.3)"></span>{hdr}{note}{group}</section>'''
     return head('and', 'running') + run_stream('and', 120) + A.input_bar('Reply to steer, or queue…', running=True) + scrim(0.35) + sheet
 
 
@@ -589,7 +602,7 @@ B({'id': 'add-context', 'name': 'Add context', 'plats': ('and',), 'kind': 'sheet
               ('group', [(('badge', 'violet', 'doc'), 'Project files', '@ mention from ledger-svc', 'chev'), (('badge', 'neutral', 'folder'), 'Folder', 'Whole directory', 'chev'),
                          (('badge', 'blue', 'at'), 'Conversations', 'Reference another chat', 'chev'), (('badge', 'emerald', 'globe'), 'Browser', '/browser · let the agent open a page', 'chev')]),
               ('eyebrow', 'This conversation'),
-              ('group', [(('badge', 'neutral', 'sparkle'), 'Model', None, ('textchev', 'Gemini 4 Neon · High')), (('badge', 'blue', 'shield_check'), 'Permission', None, ('textchev', 'Auto'))])]})
+              ('group', [(('badge', 'blue', 'shield_check'), 'Permission', None, ('textchev', 'Auto'))])]})
 
 B({'id': 'permissions', 'name': 'Permission preset', 'plats': ('and',), 'kind': 'sheet', 'title_text': 'Permissions',
    'sheet': {'and_top': 270, 'right': 'close', 'backdrop': 'chat'},
@@ -610,4 +623,4 @@ B({'id': 'settings-permissions', 'name': 'Permission policy', 'header': {'title'
               ('note', 'Auto runs only on your own Mac/PC. Changing this here also changes Antigravity on MacBook Pro.')]})
 
 print('B', len(OUT_NAMES))
-open(os.path.join(os.environ.get('NAMES_DIR', '.'), 'names_b.txt'), 'w').write('\n'.join(OUT_NAMES))
+open('/tmp/claude-0/s/428436126350/scratchpad/names_b.txt', 'w').write('\n'.join(OUT_NAMES))

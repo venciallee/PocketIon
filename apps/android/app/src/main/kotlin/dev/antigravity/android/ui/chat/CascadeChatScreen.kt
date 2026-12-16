@@ -102,6 +102,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -957,6 +961,10 @@ fun CascadeChatScreen(
         orchState.queuedMessages.filter { it.cascadeId.isEmpty() || it.cascadeId == activeCascadeId }
     }
     var showQueuedMessagesSheet by remember(activeCascadeId) { mutableStateOf(false) }
+    var queuedUndoGeneration by remember(activeCascadeId) { mutableIntStateOf(0) }
+    val queuedUndoSnackbarHostState = remember { SnackbarHostState() }
+    val queuedRemovedSnackbarMessage = tr("Message removed", "已删除排队消息")
+    val queuedUndoSnackbarAction = tr("Undo", "撤销")
     LaunchedEffect(activeQueuedMessages.size) {
         if (activeQueuedMessages.isEmpty() && showQueuedMessagesSheet) {
             showQueuedMessagesSheet = false
@@ -5027,14 +5035,39 @@ fun CascadeChatScreen(
             onSteerItem = { queued ->
                 steerOrSendQueued(queued)
             },
-            onRemoveItem = { queued ->
+            onRemoveItemWithUndo = { queued, removedIndex ->
                 coordinator.removeQueuedMessage(queued.id)
+                scope.launch {
+                    queuedUndoSnackbarHostState.currentSnackbarData?.dismiss()
+                    val result = queuedUndoSnackbarHostState.showSnackbar(
+                        message = queuedRemovedSnackbarMessage,
+                        actionLabel = queuedUndoSnackbarAction,
+                        duration = SnackbarDuration.Short,
+                    )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        queuedUndoGeneration += 1
+                        coordinator.reinsertQueuedMessage(
+                            item = queued,
+                            cascadeId = activeCascadeId,
+                            index = removedIndex,
+                        )
+                    }
+                }
+            },
+            onMoveItem = { fromIndex, toIndex ->
+                coordinator.moveQueuedMessage(
+                    cascadeId = activeCascadeId,
+                    from = fromIndex,
+                    to = toIndex,
+                )
             },
             onClearAll = {
+                queuedUndoSnackbarHostState.currentSnackbarData?.dismiss()
                 activeQueuedMessages.forEach { coordinator.removeQueuedMessage(it.id) }
                 showQueuedMessagesSheet = false
             },
             onDismiss = { showQueuedMessagesSheet = false },
+            undoGeneration = queuedUndoGeneration,
         )
     }
 
@@ -5060,6 +5093,16 @@ fun CascadeChatScreen(
             )
         }
     }
+
+    SnackbarHost(
+        hostState = queuedUndoSnackbarHostState,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = style.spacing.s16, vertical = style.spacing.s12)
+            .testTag("queued-undo-snackbar"),
+    )
     }
 }
 
