@@ -686,7 +686,7 @@
       "is_interactive": true,
       "page": "v2",
       "radius": 36,
-      "title": "Android · Agent 提问",
+      "title": "Android · Agent 提问（与审批同一面板）",
       "w": 412,
       "x": 5904,
       "y": 7222
@@ -736,7 +736,7 @@
       "is_interactive": true,
       "page": "v2",
       "radius": 36,
-      "title": "Android · ••• 会话菜单",
+      "title": "Android · ••• 菜单（Artifacts +128 −14 在第一行）",
       "w": 412,
       "x": 7872,
       "y": 7222
@@ -776,7 +776,7 @@
       "is_interactive": true,
       "page": "v2",
       "radius": 36,
-      "title": "Android · 命令详情",
+      "title": "Android · 命令 · 全屏（只读）",
       "w": 412,
       "x": 2952,
       "y": 7222
@@ -986,7 +986,7 @@
       "is_interactive": true,
       "page": "v2",
       "radius": 36,
-      "title": "Android · 排队消息",
+      "title": "Android · 排队消息（对话末尾的灰色气泡）",
       "w": 412,
       "x": 5412,
       "y": 7222
@@ -1166,7 +1166,7 @@
       "is_interactive": true,
       "page": "v2",
       "radius": 36,
-      "title": "Android · 步骤 · 行内审批",
+      "title": "Android · 多个审批（一次一个 · 1 of 3）",
       "w": 412,
       "x": 4920,
       "y": 9521
@@ -1206,7 +1206,7 @@
       "is_interactive": true,
       "page": "v2",
       "radius": 36,
-      "title": "Android · 运行中输入 + 发送菜单",
+      "title": "Android · 运行中输入（发送 = 排队，长按 = 立即发送）",
       "w": 412,
       "x": 3444,
       "y": 7222
@@ -1394,7 +1394,7 @@
       "is_interactive": true,
       "page": "v2",
       "radius": 52,
-      "title": "iOS · Agent 提问",
+      "title": "iOS · Agent 提问（与审批同一面板）",
       "w": 390,
       "x": 5904,
       "y": 6258
@@ -1454,7 +1454,7 @@
       "is_interactive": true,
       "page": "v2",
       "radius": 52,
-      "title": "iOS · ••• 会话菜单",
+      "title": "iOS · ••• 菜单（Artifacts +128 −14 在第一行）",
       "w": 390,
       "x": 7872,
       "y": 6258
@@ -1494,7 +1494,7 @@
       "is_interactive": true,
       "page": "v2",
       "radius": 52,
-      "title": "iOS · 命令详情",
+      "title": "iOS · 命令 · 全屏（只读）",
       "w": 390,
       "x": 2952,
       "y": 6258
@@ -1684,7 +1684,7 @@
       "is_interactive": true,
       "page": "v2",
       "radius": 52,
-      "title": "iOS · 排队消息",
+      "title": "iOS · 排队消息（对话末尾的灰色气泡）",
       "w": 390,
       "x": 5412,
       "y": 6258
@@ -1934,7 +1934,7 @@
       "is_interactive": true,
       "page": "v2",
       "radius": 52,
-      "title": "iOS · 步骤 · 行内审批",
+      "title": "iOS · 多个审批（一次一个 · 1 of 3）",
       "w": 390,
       "x": 4920,
       "y": 8557
@@ -1974,7 +1974,7 @@
       "is_interactive": true,
       "page": "v2",
       "radius": 52,
-      "title": "iOS · 运行中输入 + 发送菜单",
+      "title": "iOS · 运行中输入（发送 = 排队，长按 = 立即发送）",
       "w": 390,
       "x": 3444,
       "y": 6258
@@ -2274,7 +2274,7 @@
     "v2-ds-turn-states.dc.html": {
       "h": 1090,
       "page": "v2",
-      "title": "v2 · 会话运行状态（一个进行中指示、一个计时）",
+      "title": "v2 · 会话状态（一屏一个焦点：运行行 / 审批面板 / 输入框）",
       "w": 1720,
       "x": 9120,
       "y": 0
@@ -2338,6 +2338,78 @@
       "w": 1440,
       "x": 17000,
       "y": 0
+    },
+    "v2-ds-simple.dc.html": {
+      "h": 1280,
+      "page": "v2",
+      "title": "v3 · Simple：一屏一个焦点（全量审阅结论）",
+      "w": 1440,
+      "x": 18520,
+      "y": 0
+    },
+    "v2-ds-flow.dc.html": {
+      "h": 1060,
+      "page": "v2",
+      "title": "v3 · 交互动线：一个任务从头到尾（一屏一个焦点）",
+      "w": 1560,
+      "x": 20040,
+      "y": 0
+    },
+    "v2-ds-queue.dc.html": {
+      "h": 1860,
+      "page": "v2",
+      "title": "v3 · 排队消息：对话里的灰色气泡（参考 Claude，多条不叠卡）",
+      "w": 1560,
+      "x": 21680,
+      "y": 0
+    },
+    "v2-ios-queued-menu.dc.html": {
+      "h": 844,
+      "page": "v2",
+      "title": "iOS · 排队消息 · 长按（编辑 · 撤回）",
+      "w": 390,
+      "x": 21680,
+      "y": 1940
+    },
+    "v2-ios-queued-edit.dc.html": {
+      "h": 844,
+      "page": "v2",
+      "title": "iOS · 排队消息 · 原地编辑",
+      "w": 390,
+      "x": 22150,
+      "y": 1940
+    },
+    "v2-ios-queued-unsent.dc.html": {
+      "h": 844,
+      "page": "v2",
+      "title": "iOS · 排队消息 · 已撤回 · 重新编辑",
+      "w": 390,
+      "x": 22620,
+      "y": 1940
+    },
+    "v2-and-queued-menu.dc.html": {
+      "h": 915,
+      "page": "v2",
+      "title": "Android · 排队消息 · 长按（编辑 · 撤回）",
+      "w": 412,
+      "x": 23090,
+      "y": 1940
+    },
+    "v2-and-queued-edit.dc.html": {
+      "h": 915,
+      "page": "v2",
+      "title": "Android · 排队消息 · 原地编辑",
+      "w": 412,
+      "x": 23582,
+      "y": 1940
+    },
+    "v2-and-queued-unsent.dc.html": {
+      "h": 915,
+      "page": "v2",
+      "title": "Android · 排队消息 · 已撤回 · 重新编辑",
+      "w": 412,
+      "x": 24074,
+      "y": 1940
     }
   },
   "createdOnFiles": {
@@ -2889,7 +2961,16 @@
     "v2-ds-composer-model.dc.html",
     "v2-ds-process-weight.dc.html",
     "v2-ds-approve-all.dc.html",
-    "v2-launch.dc.html"
+    "v2-launch.dc.html",
+    "v2-ds-simple.dc.html",
+    "v2-ds-flow.dc.html",
+    "v2-ds-queue.dc.html",
+    "v2-ios-queued-menu.dc.html",
+    "v2-ios-queued-edit.dc.html",
+    "v2-ios-queued-unsent.dc.html",
+    "v2-and-queued-menu.dc.html",
+    "v2-and-queued-edit.dc.html",
+    "v2-and-queued-unsent.dc.html"
   ],
   "pages": [
     {

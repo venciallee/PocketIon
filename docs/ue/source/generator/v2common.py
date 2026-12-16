@@ -93,7 +93,9 @@ class Component extends DCLogic {{
 
 
 # ---------------------------------------------------------------- icons
-S = {  # stroke icons (24 grid)
+S = {
+    'diff': '<path d="M12 4v8M8 8h8M8 18.5h8"/>',
+    'undo': '<path d="M9 6 4.5 10.5 9 15"/><path d="M4.5 10.5H15a4.5 4.5 0 0 1 0 9h-3"/>',  # stroke icons (24 grid)
     'back': '<path d="m15 6-6 6 6 6"/>', 'arrow_back': '<path d="M19 12H5M11 6l-6 6 6 6"/>',
     'close': '<path d="M6 6l12 12M18 6 6 18"/>', 'chev_r': '<path d="m9 6 6 6-6 6"/>', 'chev_d': '<path d="m6 9 6 6 6-6"/>',
     'chev_u': '<path d="m6 15 6-6 6 6"/>', 'check': '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
@@ -471,12 +473,13 @@ def ios_page_behind(theme='dark', kind='home', dim=0.18):
         nav = ('<div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; gap: 8px">'
                f'<span style="width: 44px; height: 44px; border-radius: 22px; display: flex; align-items: center; justify-content: center; flex: none; {glass(theme)}">{ic("sidebar", 21)}</span>'
                f'<span style="flex: 1; display: flex; flex-direction: column; padding-left: 4px"><span style="font-size: 16px; font-weight: 600">Add rate limiter</span><span style="display: flex; align-items: center; gap: 4px; font-size: 12px; color: {t["sec"]}">ledger-svc · {br} main</span></span>'
-               f'<span style="height: 36px; padding: 0 12px; border-radius: 18px; display: flex; align-items: center; gap: 7px; font-family: JetBrains Mono, monospace; font-size: 13px; font-weight: 600; {glass(theme)}"><span style="color: {tone(theme, "emerald", True)}">+128</span><span style="color: {tone(theme, "coral", True)}">−14</span></span>'
                f'<span style="width: 44px; height: 44px; border-radius: 22px; display: flex; align-items: center; justify-content: center; flex: none; {glass(theme)}">{ic("more", 20)}</span></div>')
         body = (f'<div style="position: absolute; right: 16px; top: 130px; width: 260px; border-radius: 20px 20px 6px 20px; background: {t["bubble"]}; padding: 10px 14px; font-size: 15px">Add a token-bucket limiter to POST /transfers.</div>'
                 f'<p style="position: absolute; left: 16px; right: 16px; top: 214px; margin: 0; font-size: 15px; color: {t["body"]}">Plan approved. Running the load test against staging.</p>'
-                + card(270, 'violet', 'doc', 'Implementation Plan', 'v2 · Approved') + card(344, 'amber', 'terminal', 'Run this command?', 'vegeta attack -rate=2000/s')
-                + card(418, 'emerald', 'check', '4 of 7 steps done', '42 tests passed'))
+                # v3: the chat behind a sheet looks like the chat itself: text, grey step lines, one live line (no cards).
+                + f'<div style="position: absolute; left: 16px; right: 16px; top: 262px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 1.4; color: {t["sec"]}">'
+                + ''.join(f'<span style="min-height: 28px; display: flex; align-items: center">{x}</span>' for x in ('Read the plan · 3 files', 'Ran the race tests for middleware and router'))
+                + f'<span style="min-height: 28px; display: flex; align-items: center; gap: 8px; font-weight: 500">{arc(theme, 12, 1.8, t["sec"])}Load testing staging at 2000 rps…<span style="font-weight: 400; color: {t["muted"]}">2:41</span></span></div>')
     else:
         body = (f'<div style="position: absolute; left: 20px; right: 20px; top: 132px; font-size: 28px; font-weight: 700; letter-spacing: -0.02em">Welcome back, Alex.</div>'
                 f'<div style="position: absolute; left: 20px; top: 172px; font-size: 15px; color: {t["sec"]}">1 thing needs you · 2 agents are working</div>'

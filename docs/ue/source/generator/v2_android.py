@@ -91,36 +91,24 @@ def and_title(dot_tone=None, pressed=False):
 
 # ------------------------------------------------------------------ chat with approval
 def chat():
+    """Waiting for an approval (v3 Simple): see v2_approval."""
+    import v2_approval as AP
+    import v2_process as PR
+    PR.PLAT = 'and'
+    summ = PR.summary(th, 'done', 'Worked for 2m 41s', open_=False)
+    PR.PLAT = 'ios'
     body = f'''
   <div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">
     {icon_btn(ic('arrow_back', 24, sw=2), 'Back', 'v2-and-home.dc.html')}
     {and_title()}
-    {m3chip(f'<span style="{MONO}; font-size: 13px; color: {tone(th,"emerald",True)}">+128</span><span style="{MONO}; font-size: 13px; color: {tone(th,"coral",True)}">−14</span>', href='v2-and-artifacts.dc.html', label='Artifacts, 128 added, 14 removed')}
     {icon_btn(ic('more_v', 22), 'More options')}
   </div>
-  <div style="position: absolute; left: 16px; right: 16px; top: 110px; display: flex; flex-direction: column; gap: 6px">
-    <div style="display: flex; justify-content: space-between; font-size: 13px"><span><span style="color: {tone(th,'amber',True)}; font-weight: 600">Needs approval</span><span style="color: {t['sec']}"> · 4 of 7 done</span></span><span style="{MONO}; font-size: 12px; color: {t['sec']}">2:41</span></div>
-    {seg(th, 4, 7, 'amber', h=4, gap=4)}
-  </div>
-  <div style="position: absolute; left: 16px; right: 16px; top: 152px; bottom: 336px; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; overflow: hidden">
+  <div style="position: absolute; left: 16px; right: 16px; top: 112px; bottom: 350px; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; overflow: hidden">
     <div style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: {CONT_HI}; padding: 12px 16px; font-size: 16px">Add a token-bucket limiter to POST /transfers. Per tenant, p99 under 5 ms.</div>
-    <p style="margin: 0; font-size: 16px; color: {t['body']}">Plan approved with your 2 comments. Tests pass — next is a load test, which needs your OK.</p>
-    <div style="display: flex; flex-direction: column; gap: 2px">
-      {seg_item(lead_box(fi('doc', 20, tone(th,'violet'))), 'Implementation Plan', 'v2 · Approved · 2 comments', ic('chev_r', 20, t['sec'], 2), 'first', 'v2-and-artifacts.dc.html', 68)}
-      {seg_item(lead_box(fi('check', 20, tone(th,'emerald'))), '4 of 7 steps done', 'go test ./internal/... · 42 passed', ic('chev_d', 20, t['sec'], 2), 'last', '#', 68)}
-    </div>
+    {summ}
+    <p style="margin: 0; font-size: 16px; line-height: 1.45; color: {t['body']}">Tests pass. Next is a load test against staging, which needs your OK.</p>
   </div>
-
-  <section aria-label="Approval: Run this command?" style="position: absolute; left: 12px; right: 12px; bottom: 96px; border-radius: 28px; background: {CONT_HI}; border: 1px solid {OUTL}; padding: 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">
-    <div style="display: flex; align-items: center; gap: 12px">
-      {lead_box(fi('terminal', 20, tone(th,'amber')), rgba(tone(th,'amber'), 0.14))}
-      <span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 16px; font-weight: 600">Run this command?</span><span style="font-size: 13px; color: {t['sec']}">MacBook Pro · ledger-svc</span></span>
-      {icon_btn(ic('edit', 20), 'Edit command', extra=f'color: {t["sec"]}')}
-    </div>
-    <code style="display: block; {MONO}; font-size: 13px; line-height: 1.5; color: {t['body']}; background: {t['code']}; border-radius: 12px; padding: 10px 12px; white-space: pre-wrap">vegeta attack -rate=2000/s -duration=30s
-  | vegeta report</code>
-    <div role="group" aria-label="Approve or deny" style="display: flex; gap: 8px"><button style="width: 120px; height: 56px; border-radius: 28px; background: #2E3033; font-size: 15px; font-weight: 600; text-align: center">Deny</button><button aria-label="Allow, confirms with fingerprint or screen lock" style="flex: 1; height: 56px; border-radius: 28px; background: {t['cta_bg']}; color: {t['cta_fg']}; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 15px; font-weight: 600">{ic('fingerprint', 20, sw=2)}Allow</button></div>
-  </section>''' + input_bar('Reply to steer, or queue…')
+  {AP.panel(th, 'and', 'Run this command?', ['vegeta attack -rate=2000/s -duration=30s | vegeta report'])}''' + input_bar(AP.PLACEHOLDER)
     page('v2-and-chat', 'PocketIon v2 · Android chat', body, W, H, th, family=ROBOTO, font_size=16)
 
 

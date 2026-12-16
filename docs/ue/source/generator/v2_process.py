@@ -94,9 +94,10 @@ def cmd_open(th, text, cmd, lines, above='', code=0, k=1.0):
     return f'<div style="display: flex; flex-direction: column; padding-bottom: {px(6, k)}">{head}{c}{well}{foot}</div>'
 
 
-def live(th, title, earlier=0, k=1.0):
-    """The one running step at the bottom of a turn: a spinner and the agent's own summary of what it does
-    now ("Running the flaky test 200 times…"). The spinner is the only motion."""
+def live(th, title, earlier=0, k=1.0, clock=None):
+    """The one running step at the bottom of a turn: a spinner, the agent's own summary of what it does now
+    ("Running the flaky test 200 times…") and the turn's clock, muted, like Antigravity desktop. There is no
+    top status strip, so this line is the only running indicator. The spinner is the only motion."""
     t, SEC, MUT, _ = _c(th)
     e = ''
     if earlier:
@@ -104,18 +105,22 @@ def live(th, title, earlier=0, k=1.0):
              f'<span>{earlier} earlier steps</span>{chev(th, "r", k)}</div>')
     return (f'<div style="display: flex; flex-direction: column; flex: none">{e}'
             f'<div style="display: flex; align-items: center; gap: {px(8, k)}; min-height: {px(z("rowh"), k)}">{arc(th, round(12 * k), 1.8, SEC)}'
-            f'<span style="min-width: 0; font-size: {px(z("title"), k)}; font-weight: 500; line-height: 1.4; color: {SEC}">{title}</span></div></div>')
+            f'<span style="min-width: 0; font-size: {px(z("title"), k)}; font-weight: 500; line-height: 1.4; color: {SEC}">{title}'
+            + (f'<span style="font-weight: 400; color: {MUT}">  {clock}</span>' if clock else '') + '</span></div></div>')
 
 
 def plan(th, items, k=1.0, href=None):
-    """The turn's TODO list (Antigravity update_steps), one per turn, latest snapshot, sitting right above the
-    live line. Process weight, no card: ✓ done (muted), spinner + 500 for the current item, ○ to do (muted).
-    The count lives in the strip only. items: [(state, text)] with state done / run / todo."""
-    t, SEC, MUT, _ = _c(th)
-    mk = {'done': ic('check', round(12 * k), MUT, 2.6), 'run': arc(th, round(11 * k), 1.8, SEC),
-          'todo': f'<span style="width: {px(8, k)}; height: {px(8, k)}; border-radius: 50%; border: 1.4px solid {MUT}; box-sizing: border-box"></span>'}
-    head = (f'<{"a" if href else "div"}{f" href={chr(34)}{href}{chr(34)}" if href else ""} style="display: flex; align-items: center; gap: {px(4, k)}; min-height: {px(24, k)}; font-size: {px(z("meta"), k)}; color: {MUT}; text-decoration: none">'
-            f'Plan{chev(th, "r", k)}</{"a" if href else "div"}>')
-    rows = ''.join(f'<div style="display: flex; align-items: center; gap: {px(8, k)}; min-height: {px(22, k)}; font-size: {px(z("row"), k)}; color: {SEC if s == "run" else MUT}; {"font-weight: 500;" if s == "run" else ""}">'
-                   f'<span style="width: {px(12, k)}; display: flex; justify-content: center; flex: none">{mk[s]}</span><span style="min-width: 0">{txt}</span></div>' for s, txt in items)
-    return f'<div style="display: flex; flex-direction: column; flex: none">{head}{rows}</div>'
+    """The turn's TODO list (Antigravity update_steps), as on Antigravity desktop: one hairline box (no fill),
+    one row per item — ◉✓ done (muted), the current item in ink with a spinner (the one bright line while
+    running), ○ to do (muted). One per turn, latest snapshot, right above the live line. It is the progress:
+    no count or bar anywhere else. items: [(state, text)] with state done / run / todo."""
+    t, SEC, MUT, HAIR = _c(th)
+    ring = lambda inner, col: (f'<span style="width: {px(16, k)}; height: {px(16, k)}; border-radius: 50%; border: 1.4px solid {col}; box-sizing: border-box; '
+                               f'display: flex; align-items: center; justify-content: center">{inner}</span>')
+    mk = {'done': ring(ic('check', round(10 * k), MUT, 3), MUT), 'run': arc(th, round(16 * k), 1.8, t['ink']), 'todo': ring('', MUT)}
+    rows = ''.join(f'<div style="display: flex; align-items: center; gap: {px(10, k)}; min-height: {px(28, k)}; font-size: {px(z("row"), k)}; color: {t["ink"] if s == "run" else MUT}">'
+                   f'<span style="width: {px(16, k)}; display: flex; justify-content: center; flex: none">{mk[s]}</span><span style="min-width: 0">{txt}</span></div>' for s, txt in items)
+    tag = 'a' if href else 'div'
+    hr = f' href="{href}"' if href else ''
+    return (f'<{tag}{hr} aria-label="Plan" style="display: flex; flex-direction: column; padding: {px(6, k)} {px(12, k)}; border-radius: {px(14, k)}; border: 1px solid {HAIR}; '
+            f'text-decoration: none; color: inherit; flex: none">{rows}</{tag}>')

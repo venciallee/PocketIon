@@ -15,20 +15,8 @@ def spinner(s=14, c=None):
 
 
 def strip(kind):
-    if kind == 'none':
-        return ''
-    if kind == 'work':
-        lead, title, detail, bar = spinner(), '<b style="font-weight: 600">Working…</b>', '', ''
-    elif kind == 'plan':
-        lead, title, detail = spinner(), '<b style="font-weight: 600">Running</b>', '4 of 7 done'
-        bar = f'<div style="margin-top: 6px">{seg(th, 4, 7, "blue", h=3, gap=3)}</div>'
-    else:
-        lead, title, detail = dot(AM, 8), f'<b style="font-weight: 600; color: {AMt}">Needs approval</b>', '4 of 7 done'
-        bar = f'<div style="margin-top: 6px">{seg(th, 4, 7, "amber", h=3, gap=3)}</div>'
-    return (f'<div style="margin: 0 10px; border-radius: 18px; padding: 8px 12px; {glass(th)}">'
-            f'<div style="display: flex; align-items: center; gap: 8px; font-size: 12px"><span style="width: 16px; display: flex; justify-content: center">{lead}</span>'
-            f'<span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{title}' + (f'<span style="color: {SEC}"> · {detail}</span>' if detail else '') + '</span>'
-            f'<span style="{MONO}; font-size: 11px; color: {SEC}">11:29</span></div>{bar}</div>')
+    """v3 Simple: no top strip in any state."""
+    return ''
 
 
 def nav():
@@ -60,36 +48,37 @@ def plan_card():
 
 
 def dock():
-    return (f'<div style="margin: 0 10px; border-radius: 22px; padding: 10px; display: flex; flex-direction: column; gap: 8px; {glass(th, True)}">'
-            f'<div style="display: flex; align-items: center; gap: 8px">{badge(th, "amber", "terminal", 28, 24, 13)}<span style="flex: 1; font-size: 12.5px; font-weight: 600">Run this command?</span><span style="font-size: 11px; color: {SEC}">Details</span></div>'
-            f'<code style="display: block; {MONO}; font-size: 10.5px; color: {t["body"]}; background: {t["code"]}; border-radius: 8px; padding: 6px 8px">vegeta attack -rate=2000/s</code>'
-            f'<div style="display: flex; gap: 6px"><span style="width: 70px; height: 34px; border-radius: 17px; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; {glass_in(th)}">Deny</span>'
-            f'<span style="flex: 1; height: 34px; border-radius: 17px; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; {glass_prominent(th)}">Allow</span></div></div>')
+    """The v3 approval panel at spec-phone scale: question, subject, Deny · Allow. Nothing else."""
+    return (f'<div style="margin: 0 10px; border-radius: 22px; padding: 12px; display: flex; flex-direction: column; gap: 9px; {glass(th, True)}">'
+            f'<span style="font-size: 13.5px; font-weight: 600">Run this command?</span>'
+            f'<code style="display: block; {MONO}; font-size: 10.5px; line-height: 1.5; color: {t["body"]}; background: {t["code"]}; border-radius: 10px; padding: 7px 9px; white-space: pre-wrap; word-break: normal">vegeta attack -rate=2000/s -duration=30s</code>'
+            f'<div style="display: flex; gap: 6px"><span style="width: 76px; height: 36px; border-radius: 18px; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; {glass_in(th)}">Deny</span>'
+            f'<span style="flex: 1; height: 36px; border-radius: 18px; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; {glass_prominent(th)}">Allow</span></div></div>')
 
 
-def composer(running):
+def composer(running, placeholder=None):
     act = (f'<span style="width: 30px; height: 30px; border-radius: 15px; display: flex; align-items: center; justify-content: center; {glass_in(th)}"><span style="width: 10px; height: 10px; border-radius: 3px; background: {tone(th, "coral")}"></span></span>'
            if running else f'<span style="width: 30px; display: flex; justify-content: center; color: {SEC}">{ic("mic", 16)}</span>')
     return (f'<div style="margin: 0 10px; height: 40px; border-radius: 20px; display: flex; align-items: center; gap: 6px; padding: 0 5px 0 10px; {glass(th)}">'
-            f'{ic("plus", 16)}<span style="flex: 1; font-size: 12.5px; color: {MUT}">{"Queue a message…" if running else "Ask anything…"}</span>{act}</div>')
+            f'{ic("plus", 16)}<span style="flex: 1; font-size: 12.5px; color: {MUT}">{placeholder or ("Queue a message…" if running else "Ask anything…")}</span>{act}</div>')
 
 
-def phone(label, sub, strip_kind, stream_items, bottom, running=True, bad=False):
+def phone(label, sub, strip_kind, stream_items, bottom, running=True, bad=False, placeholder=None):
     stream_html = ''.join(stream_items)
     border = f'border: 2px solid {rgba(tone(th, "coral"), 0.8)};' if bad else f'border: 1px solid {t["hair2"]};'
     tag = (f'<span style="font-size: 12px; font-weight: 700; color: {COt}">✕ {label}</span>' if bad else f'<span style="font-size: 12px; font-weight: 700">{label}</span>')
     return (f'<div style="width: 300px; flex: none; display: flex; flex-direction: column; gap: 8px">{tag}<span style="font-size: 11.5px; color: {SEC}; line-height: 1.4; min-height: 48px">{sub}</span>'
             f'<div style="height: 520px; border-radius: 38px; background: {t["canvas"]}; {border} padding: 34px 0 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; overflow: hidden">'
-            f'{nav()}{strip(strip_kind)}<div style="flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; padding: 0 12px; overflow: hidden">{stream_html}</div>{bottom}{composer(running)}</div></div>')
+            f'{nav()}{strip(strip_kind)}<div style="flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; padding: 0 12px; overflow: hidden">{stream_html}</div>{bottom}{composer(running, placeholder)}</div></div>')
 
 
 IMG = f'<div style="align-self: flex-end; width: 150px; height: 84px; border-radius: 12px; background: #2A2C30; border: 1px solid {t["hair"]}; display: flex; align-items: center; justify-content: center; font-size: 10px; color: {SEC}">screenshot</div>'
 user = [IMG, bubble('Workspace folder 504')]
 import v2_process as PR
 K = 0.86
-current = PR.live(th, 'Searching the host folders for the 504', k=K)
-current_e = PR.live(th, 'Searching the host folders for the 504', earlier=18, k=K)
-current_plan = PR.live(th, 'Running the load test at 2000 rps', k=K)
+current = PR.live(th, 'Searching the host folders for the 504', k=K, clock='11:29')
+current_e = PR.live(th, 'Searching the host folders for the 504', earlier=18, k=K, clock='11:29')
+current_plan = PR.live(th, 'Running the load test at 2000 rps', k=K, clock='11:29')
 done_row = PR.summary(th, 'done', 'Worked for 11m 29s', open_=False, k=K)
 answer = f'<p style="margin: 0; font-size: 13px; line-height: 1.5; color: {t["body"]}">The 504 comes from SearchFiles timing out on large folders. I added a 10 s limit and a retry…</p>'
 stopped = PR.summary(th, 'stopped', 'Stopped after 2m 10s', open_=False, k=K)
@@ -104,33 +93,33 @@ bad_phone = (f'<div style="width: 300px; flex: none; display: flex; flex-directi
 
 panels = [
     bad_phone,
-    phone('① Running, no plan', 'The strip is the only “Working…” + one clock from the turn start. The stream ends in one grey live line: what the agent is doing, in its own words.',
+    phone('① Running', 'No top strip. The turn ends in one grey live line: spinner, what the agent is doing in its own words, and the turn clock — like Antigravity desktop.',
           'work', user + [current_e], '', True),
-    phone('② Running with a plan', 'Segments only in the strip. The plan sits right above the live line — no card, no second count — and follows the turn, not a step group.',
+    phone('② Running with a plan', 'The plan sits right above the live line and is the progress: no bar, no count elsewhere. It follows the turn, not a step group.',
           'plan', [bubble('Add a rate limiter, then load test.'), plan_card(), current_plan], '', True),
-    phone('③ Needs approval', 'Strip turns amber, the ask docks above the composer. Nothing else in the stream changes.',
-          'ask', [bubble('Add a rate limiter, then load test.'), earlier(6)], dock(), True),
-    phone('④ Done', 'Strip slides away. The turn folds into one grey summary line; the answer follows.',
+    phone('③ Needs approval', 'The panel above the composer is the only signal: question, command, Deny · Allow. No strip, no divider, no badge, no host line. Typing instead = deny and tell the agent.',
+          'ask', [bubble('Add a rate limiter, then load test.'), earlier(6)], dock(), True, placeholder='Or tell the agent what to do instead…'),
+    phone('④ Done', 'The live line becomes one grey summary line; the answer follows.',
           'none', user + [done_row, answer], '', False),
 ]
 
 rules = [
-    ('One live indicator', 'Only the top strip says “Working…” / “Running” / “Needs approval”. Stream rows and the inline working indicator never repeat it.'),
-    ('One clock', 'Elapsed = now − turn start from the host (trailing group <code>startedAt</code>). Opening a running chat shows 11:29, never 0:01. No clock inside the stream.'),
-    ('Strip detail', 'State, progress and clock only. What the agent is doing lives in the stream’s live line, never in the strip as well.'),
-    ('Running stream', '“N earlier steps ›” (muted) + one live line: spinner + the agent’s own summary of what it does now (13/500 sec). No raw tool call. The spinner is the only motion. Process layer weight — no card (v2-ds-process-weight).'),
+    ('One focus per state', 'Running → the live line at the bottom of the turn. Needs you → the approval panel above the composer. Idle → the composer. Nothing at the top of the screen in any state (如无必要，勿增实体).'),
+    ('Live line', 'Spinner + the agent’s own sentence (toolSummary / latest focus) + the turn clock, muted: “Searching the host folders for the 504  11:29”. 13/500 sec. No card, no “Working…” label, no second spinner.'),
+    ('One clock', 'Elapsed = now − turn start from the host (trailing group <code>startedAt</code>), on the live line only. Opening a running chat shows 11:29, never 0:01.'),
+    ('Plan (TODO)', 'As on Antigravity desktop: one hairline box, a row per item — ✓ done (grey), the current item in ink with a spinner, ○ to do (grey). From the agent’s update_steps; no plan, nothing drawn. One per turn: the latest snapshot right above the live line, whichever step group it arrived in. It is the progress — no bar or count elsewhere. Finished turns fold it into the summary line (“Worked for 5m 53s · Plan 7/7 ›”).'),
+    ('Needs approval', 'v3 approval panel (v2-ios-chat): the question as title, a risk line only when risky, the command whole and wrapped at spaces, Deny · Allow. Long-press Allow for “this chat / always”. The composer placeholder reads “Or tell the agent what to do instead…”.'),
     ('Done', 'One grey line: “Worked for 11m 29s” ›. No card, no glyph, no counts. Opening it shows one sentence per step (v2-ds-turn-expanded).'),
-    ('Plan (TODO)', 'Comes from the agent’s update_steps; no plan, nothing drawn. One per turn: always the latest snapshot, right above the live line, whichever step group it arrived in. Finished turns fold it into the summary line (“Worked for 5m 53s · Plan 7/7 ›”). No card; the count stays in the strip.'),
-    ('Stopped / failed', '“Stopped after 2m 10s” (neutral). A failed run keeps its error card with Retry; the summary row says “Failed after …”.'),
-    ('Before the first step', 'Strip only (“Working…” + clock). No empty card, no inline indicator.'),
-    ('Motion', 'Strip in/out: sheet spring 0.35 / 0.86 (iOS), defaultSpatial 0.9 / 700 (Android). Live line → summary line: cross-fade 0.2 s, no height jump.'),
+    ('Stopped / failed', '“Stopped after 2m 10s” (neutral). A failed run: “Failed after …” and the error message the agent wrote; no extra card.'),
+    ('Leaving the chat', 'Live Activity / Dynamic Island (iOS) and the ongoing notification (Android) carry the state outside the chat; inside it, nothing is repeated.'),
+    ('Motion', 'Live line → summary line: cross-fade 0.2 s, no height jump. Approval panel in/out: sheet spring 0.35 / 0.86 (iOS), defaultSpatial 0.9 / 700 (Android).'),
 ]
 rule_html = ''.join(f'<div style="display: flex; gap: 14px; padding: 7px 0; border-top: 1px solid {t["hair"]}; font-size: 13px; line-height: 1.45"><span style="width: 170px; flex: none; font-weight: 600">{a}</span><span style="color: {t["body"]}">{b}</span></div>' for a, b in rules)
 
 body = f'''
 <div style="position: absolute; inset: 0; padding: 44px 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 22px; color: {INK}">
   <div style="display: flex; flex-direction: column; gap: 6px"><h1 style="margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.02em">PocketIon v2 · Turn states</h1>
-  <span style="font-size: 15px; color: {SEC}">One live indicator and one clock per conversation. iOS shown; Android follows the same rules with M3 components.</span></div>
+  <span style="font-size: 15px; color: {SEC}">One focus per state: the live line, the approval panel or the composer. Nothing at the top. iOS shown; Android follows the same rules with M3 components.</span></div>
   <div style="display: flex; gap: 28px; overflow: hidden">{''.join(panels)}</div>
   <div style="max-width: 1340px">{rule_html}</div>
 </div>'''
