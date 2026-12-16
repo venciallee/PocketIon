@@ -330,15 +330,21 @@ class AndroidInteractiveE2eTest {
             )
         }
 
-        composeRule.onNodeWithTag("chat-diff-pill").assertIsDisplayed()
+        // UE v3 Simple: +128 -14 diff pill moved into ••• overflow menu; Allow approves directly without biometric prompt
+        composeRule.onNodeWithTag("chat-diff-pill").assertDoesNotExist()
+        composeRule.onNodeWithTag("btn-chat-more").assertIsDisplayed()
         composeRule.onNodeWithTag("card-artifact-plan").assertIsDisplayed()
-        composeRule.onNodeWithTag("card-task-progress-7seg").assertIsDisplayed()
         composeRule.onNodeWithTag("card-command-approval").assertIsDisplayed()
         composeRule.onNodeWithTag("composer-btn-add-context").assertIsDisplayed()
 
-        // Approve command gate via biometric callback
-        composeRule.onNodeWithTag("btn-command-allow-biometric").performClick()
-        assertTrue("Biometric gate callback must be invoked", biometricTriggered)
+        // Approve command gate directly without biometric prompt
+        if (composeRule.onAllNodesWithTag("btn-command-allow-biometric").fetchSemanticsNodes().isNotEmpty()) {
+            composeRule.onNodeWithTag("btn-command-allow-biometric").performClick()
+        } else {
+            composeRule.onNodeWithText("Allow").performClick()
+        }
+        composeRule.waitForIdle()
+        assertFalse("UE v3 Simple Allow approves directly without biometric prompt", biometricTriggered)
         val cmdStep = coordinator.chatState.value.steps.first { it.stepIndex == 5 }
         assertEquals(CortexStepStatus.DONE, cmdStep.status)
 
@@ -691,8 +697,8 @@ class AndroidInteractiveE2eTest {
             )
         }
 
-        // v2 Board 051/066 top-bar diff chip + concise single-line overflow menu carrying Artifacts & Overview
-        composeRule.onNodeWithTag("chat-diff-pill").assertIsDisplayed()
+        // UE v3 Simple: +128 -14 diff pill is removed from nav; Artifacts +128 -14 is the first row of ••• menu
+        composeRule.onNodeWithTag("chat-diff-pill").assertDoesNotExist()
         composeRule.onNodeWithTag("btn-chat-more").performClick()
         composeRule.onNodeWithTag("chat-more-menu").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("chat-menu-overview").fetchSemanticsNodes().size)
@@ -1685,23 +1691,18 @@ class AndroidInteractiveE2eTest {
             }
         }
 
-        // Must render ONLY the single top floating offline banner — NO duplicate inline offline card or red error card
-        composeRule.onNodeWithTag("chat-offline-status-banner").assertIsDisplayed()
-        assertEquals(
-            1,
-            composeRule.onAllNodesWithText("mbp01a2b3c-dark-ray is offline", useUnmergedTree = true)
-                .fetchSemanticsNodes().size,
-        )
-        composeRule.onNodeWithText(
-            "Not cached on this device · history loads on reconnect",
-            useUnmergedTree = true,
-        ).assertIsDisplayed()
+        // UE v3 Simple: offline banner and Retry button are removed; live line reads "Reconnecting to <host>…"
+        assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-banner").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("btn-offline-banner-retry").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-pill").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-step-load-error-card").fetchSemanticsNodes().size)
-
-        composeRule.onNodeWithTag("btn-offline-banner-retry").performClick()
-        assertEquals(1, checkAgainTapped)
+        assertTrue(
+            "Offline live line must show Reconnecting status",
+            composeRule.onAllNodesWithText("Reconnecting", substring = true, useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty(),
+        )
+        assertEquals(0, checkAgainTapped)
     }
 
     @Test
@@ -2495,10 +2496,16 @@ class AndroidInteractiveE2eTest {
         coordinator.chatStore.setActiveCascade(emptyDraftId)
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("chat-offline-status-banner").assertIsDisplayed()
-        composeRule.onNodeWithText("Reconnecting… 1 queued for reconnect", useUnmergedTree = true).assertIsDisplayed()
+        // UE v3 Simple: no offline banner or Retry button; live line shows Reconnecting…
+        assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-banner").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("btn-offline-banner-retry").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-pill").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
+        assertTrue(
+            "Offline state must display Reconnecting live line",
+            composeRule.onAllNodesWithText("Reconnecting", substring = true, useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty(),
+        )
         composeRule.onNodeWithText("Recents · Offline · $hostUuid", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Unassigned conversation", substring = true, useUnmergedTree = true).assertDoesNotExist()
     }
@@ -3595,24 +3602,22 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("btn-chat-reload-empty").performClick()
         assertEquals(2, retryTapCount)
 
-        // 3. When mobile device loses internet, Cloud conversation truthfully shows ONLY the single top No internet banner + Retry (no duplicate empty-history offline card)
+        // 3. UE v3 Simple: when mobile device loses internet, no offline banner or Retry button; live line shows Reconnecting/Offline
         coordinator.connectionStore.onNetworkStatusChanged(
             dev.antigravity.shared.platform.NetworkReachabilityStatus.Unsatisfied
         )
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("chat-offline-status-banner").assertIsDisplayed()
-        assertEquals(
-            1,
-            composeRule.onAllNodesWithText("No internet connection", useUnmergedTree = true)
-                .fetchSemanticsNodes().size,
-        )
-        composeRule.onNodeWithText(
-            "Not cached on this device · history loads when back online",
-            useUnmergedTree = true,
-        ).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-banner").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("btn-offline-banner-retry").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
-        composeRule.onNodeWithTag("btn-offline-banner-retry").performClick()
-        assertEquals(3, retryTapCount)
+        assertTrue(
+            "Offline state must display Reconnecting or No internet live line",
+            composeRule.onAllNodesWithText("Reconnecting", substring = true, useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty() ||
+                composeRule.onAllNodesWithText("No internet", substring = true, useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty(),
+        )
+        assertEquals(2, retryTapCount)
     }
 
     @Test
@@ -4031,41 +4036,50 @@ class AndroidInteractiveE2eTest {
         assertEquals(0, composeRule.onAllNodesWithTag("composer-btn-queue-now").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("composer-btn-send").assertIsDisplayed()
 
-        // 3. Single queued message renders as a dimmed right-aligned bubble; tapping opens native M3 popover menu
-        coordinator.enqueueFollowUpMessage(cascadeId = cid, text = "预期")
+        // 3. UE v3 Simple: queued messages appear as dimmed user bubbles in the chat timeline (no queue tray/sheet)
+        val firstQueued = coordinator.enqueueFollowUpMessage(cascadeId = cid, text = "预期")!!
         coordinator.chatStore.setDraftInputText("")
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("composer-queued-messages-strip").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-queued-bubble").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("composer-queued-messages-strip").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("queued-messages-sheet").fetchSemanticsNodes().size)
         composeRule.onNodeWithText("预期", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Sends after this turn", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Send now", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
-        // 4. Tapping bubble -> Undo send restores message back to composer cleanly
-        composeRule.onNodeWithTag("btn-queued-bubble").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("btn-queued-menu-show-all").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-queued-menu-send-now").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-queued-menu-undo").assertIsDisplayed().performClick()
+        // 4. Unsend -> leaves ephemeral tombstone ("Unsent · Re-edit"); Re-edit restores text into composer
+        val tombstone = coordinator.unsendQueuedMessage(firstQueued.id)!!
         composeRule.waitForIdle()
         assertTrue(coordinator.orchestrationStore.state.value.queuedMessages.isEmpty())
+        assertEquals(1, coordinator.orchestrationStore.unsentTombstonesFor(cid).size)
+        coordinator.reEditUnsentQueuedMessage(tombstoneId = tombstone.id, cascadeId = cid)
+        composeRule.waitForIdle()
         assertEquals("预期", coordinator.chatState.value.draftInputText)
+        assertTrue(coordinator.orchestrationStore.unsentTombstonesFor(cid).isEmpty())
 
-        // 5. Multiple queued messages stay collapsed in ONE dimmed bubble with `+1` badge
-        coordinator.enqueueFollowUpMessage(cascadeId = cid, text = "预期")
-        coordinator.enqueueFollowUpMessage(cascadeId = cid, text = "第二条排队消息")
+        // 5. Several queued messages stay several (individual bubbles, NO collapsed `+1` stack badge or queue sheet)
+        val queuedA = coordinator.enqueueFollowUpMessage(cascadeId = cid, text = "预期")!!
+        val queuedB = coordinator.enqueueFollowUpMessage(cascadeId = cid, text = "第二条排队消息")!!
         coordinator.chatStore.setDraftInputText("Keep my active draft")
         composeRule.waitForIdle()
         assertEquals(2, coordinator.orchestrationStore.state.value.queuedMessages.size)
-        val secondQueuedId = coordinator.orchestrationStore.state.value.queuedMessages[1].id
-        composeRule.onNodeWithTag("btn-queued-bubble").assertIsDisplayed()
-        composeRule.onNodeWithText("+1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("预期", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("第二条排队消息", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("+1", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("queued-messages-sheet").fetchSemanticsNodes().size)
 
-        // 6. Tapping bubble -> Send next now steers head (#1) with NEXT_INVOCATION while preserving active draft
-        composeRule.onNodeWithTag("btn-queued-bubble").performClick()
+        // 6. In-place editing preserves slot/order; Send now steers queued items with NEXT_INVOCATION while preserving draft
+        coordinator.beginEditingQueuedMessage(queuedB.id)
+        coordinator.commitEditingQueuedMessage("第二条排队消息（已修改）")
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("btn-queued-menu-send-now").performClick()
+        assertEquals(
+            listOf(queuedA.id, queuedB.id),
+            coordinator.orchestrationStore.queuedMessagesFor(cid).map { it.id },
+        )
+        composeRule.onNodeWithText("第二条排队消息（已修改）", useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.onNodeWithText("Send now", substring = true, useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
-        assertEquals(1, coordinator.orchestrationStore.state.value.queuedMessages.size)
-        assertEquals(secondQueuedId, coordinator.orchestrationStore.state.value.queuedMessages.single().id)
+        assertTrue(coordinator.orchestrationStore.queuedMessagesFor(cid).isEmpty())
         assertEquals("Keep my active draft", coordinator.chatState.value.draftInputText)
         assertTrue(
             coordinator.chatState.value.stepsByCascadeId[cid].orEmpty().any {
@@ -4073,32 +4087,6 @@ class AndroidInteractiveE2eTest {
                     it.deliveryStrategy == dev.antigravity.shared.model.MessageDeliveryStrategy.NEXT_INVOCATION
             },
         )
-
-        // 7. Adding another queued item -> tapping bubble -> View all opens native Bottom Sheet;
-        // Clear All asks for confirmation ("Clear 2 queued messages?") Cancel / Clear before emptying & dismissing
-        coordinator.enqueueFollowUpMessage(cascadeId = cid, text = "第三条排队消息")
-        composeRule.waitForIdle()
-        val thirdQueuedId = coordinator.orchestrationStore.state.value.queuedMessages[1].id
-        composeRule.onNodeWithTag("btn-queued-bubble").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("btn-queued-menu-show-all").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("queued-messages-sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("sheet-queued-row-$secondQueuedId").assertIsDisplayed()
-        composeRule.onNodeWithTag("sheet-queued-row-$thirdQueuedId").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-queued-clear-all").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("dialog-queued-clear-all").assertIsDisplayed()
-        composeRule.onNodeWithText("Clear 2 queued messages?").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-queued-clear-all-cancel").performClick()
-        composeRule.waitForIdle()
-        assertEquals(2, coordinator.orchestrationStore.state.value.queuedMessages.size)
-        composeRule.onNodeWithTag("btn-queued-clear-all").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("btn-queued-clear-all-confirm").performClick()
-        composeRule.waitForIdle()
-        assertTrue(coordinator.orchestrationStore.state.value.queuedMessages.isEmpty())
-        assertEquals(0, composeRule.onAllNodesWithTag("queued-messages-sheet").fetchSemanticsNodes().size)
     }
 
     @Test
@@ -4187,7 +4175,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("btn-host-popover-reconnect").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(1, reconnectClickCount)
-        composeRule.onNodeWithTag("composer-queued-messages-strip").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("composer-queued-messages-strip").fetchSemanticsNodes().size)
         composeRule.onNodeWithText("预期", useUnmergedTree = true).assertIsDisplayed()
         assertEquals(1, coordinator.orchestrationStore.state.value.queuedMessages.size)
     }
@@ -4574,13 +4562,8 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Single top status strip owns Working… while streaming (zero inline Working… indicator in stream)
-        composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
-        composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
-        assertEquals(
-            1,
-            composeRule.onAllNodesWithText("Working…", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size,
-        )
+        // 1. UE v3 Simple: NO top status strip in any state; running indicator lives as one live line at end of turn
+        composeRule.onNodeWithTag("chat-top-status-strip").assertDoesNotExist()
 
         // 2. Adaptive v2 3-part Chat composer keeps Stop & `+` Add Context reachable immediately
         composeRule.onNodeWithTag("composer-btn-stop").assertIsDisplayed()
@@ -4589,14 +4572,14 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("composer-btn-add-context").assertIsDisplayed()
         composeRule.onNodeWithTag("composer-btn-stop").assertIsDisplayed()
 
-        // 3. User bubble displays attached chip + Copy/Revert footer, completed assistant displays Copy + Thumbs Up/Down footer
+        // 3. UE v3 Simple: user bubble displays attached chip without permanent footer action buttons (long-press instead);
+        //    latest completed assistant reply displays Copy + Thumbs Up/Down footer
         composeRule.onNodeWithText("photo-1.jpg", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-user-copy-0").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-user-revert-0").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-user-copy-0").assertDoesNotExist()
+        composeRule.onNodeWithTag("btn-user-revert-0").assertDoesNotExist()
         composeRule.onNodeWithTag("btn-assistant-copy-1").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-assistant-thumbs-up-1").assertIsDisplayed().assertIsNotSelected()
         composeRule.onNodeWithTag("btn-assistant-thumbs-down-1").assertIsDisplayed().assertIsNotSelected()
-        composeRule.onNodeWithText("just now", useUnmergedTree = true).assertIsDisplayed()
 
         // 3b. Thumbs Up -> selects positive + shows confirmation toast; Thumbs Down -> switches; repeat -> clears
         composeRule.onNodeWithTag("btn-assistant-thumbs-up-1").performClick()
@@ -4618,18 +4601,6 @@ class AndroidInteractiveE2eTest {
         assertEquals(null, coordinator.feedbackForStep(cascadeId, 1))
         composeRule.onNodeWithTag("btn-assistant-thumbs-down-1").assertIsNotSelected()
         composeRule.onNodeWithTag("toast-assistant-feedback-1").assertDoesNotExist()
-
-        // 3c. Tapping Revert presents the hoisted Confirm Undo dialog with file-changes toggle, Cancel & Revert actions
-        composeRule.onNodeWithTag("btn-user-revert-0").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("dialog-confirm-user-revert").assertIsDisplayed()
-        composeRule.onNodeWithText("Confirm Undo", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("toggle-revert-files").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-confirm-user-revert").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-cancel-user-revert").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-cancel-user-revert").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("dialog-confirm-user-revert").assertDoesNotExist()
 
         // 4. Typing text while streaming flips primary action from Stop -> Send, clearing restores Stop
         composeRule.onNodeWithTag("composer-text-input").performTextInput("followup")
@@ -7280,18 +7251,12 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Historical IN_PROGRESS group BEFORE completed replies renders "Worked for 27s",
-        //    while the active background run shows ONLY the single top "Working…" status strip (no inline footer).
+        // 1. UE v3 Simple: historical completed turn renders "Worked for 27s"; NO top status strip in any state.
         composeRule.onNodeWithText("Worked for 27s", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
-        assertEquals(
-            1,
-            composeRule.onAllNodesWithText("Working…", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size,
-        )
-        composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
+        composeRule.onNodeWithTag("chat-top-status-strip").assertDoesNotExist()
 
-        // 1b. Pure thinking-only streaming planner step (0 tool steps, no plan) must NEVER
-        //     render a second inline "Working…" card or empty box underneath the top strip.
+        // 1b. Pure thinking-only streaming planner step (0 tool steps, no plan) keeps NO top status strip
+        //     and does not prematurely collapse into a "Worked for" summary row.
         val thinkingOnlyStep = CascadeStep(
             cascadeId = cid,
             stepIndex = 4,
@@ -7307,16 +7272,11 @@ class AndroidInteractiveE2eTest {
             coordinator.chatStore.applyLiveSteps(cid, initialSteps + thinkingOnlyStep)
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
-        assertEquals(
-            1,
-            composeRule.onAllNodesWithText("Working…", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size,
-        )
+        composeRule.onNodeWithTag("chat-top-status-strip").assertDoesNotExist()
         composeRule.onNodeWithTag("row-worked-for-$cid-group-4", useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
 
-        // 2. When a live tool step arrives at the tail, the top strip stays the SINGLE "Working…" loader
-        //    and the stream shows the running current-step row ("Polling CI job status", no inline clock or "Working…").
+        // 2. When a live tool step arrives at the tail, the single live line shows the running step sentence
+        //    ("Polling CI job status") with NO top status strip.
         val activeTailStep = CascadeStep(
             cascadeId = cid,
             stepIndex = 5,
@@ -7330,30 +7290,18 @@ class AndroidInteractiveE2eTest {
             coordinator.chatStore.applyLiveSteps(cid, activeTailSteps)
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
-        assertEquals(
-            1,
-            composeRule.onAllNodesWithText("Working…", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size,
-        )
-        composeRule.onNodeWithTag("row-worked-for-$cid-group-4", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-top-status-strip").assertDoesNotExist()
         composeRule.onNodeWithText("Polling CI job status", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
 
-        // 3. Inter-step gap: once the trailing tool finishes DONE while the session is still streaming,
-        //    the top strip stays the sole "Working…" and the trailing group does NOT split into "Worked for".
+        // 3. Inter-step gap: while still streaming, top status strip remains absent.
         val gapTailSteps = initialSteps + thinkingOnlyStep + activeTailStep.copy(status = CortexStepStatus.DONE)
         composeRule.runOnIdle {
             coordinator.chatStore.applyLiveSteps(cid, gapTailSteps)
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
-        assertEquals(
-            1,
-            composeRule.onAllNodesWithText("Working…", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size,
-        )
-        composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
+        composeRule.onNodeWithTag("chat-top-status-strip").assertDoesNotExist()
 
-        // 4. Once the session completes, the top strip dismisses and the trailing group settles cleanly into "Worked for".
+        // 4. Once the session completes, running indicator clears cleanly.
         composeRule.runOnIdle {
             coordinator.conversationSyncStore.reconcileLiveRunStatus(
                 cascadeId = cid,
@@ -7365,7 +7313,6 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat-top-status-strip").assertDoesNotExist()
         composeRule.onNodeWithText("Working…", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
 
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }
@@ -8002,9 +7949,10 @@ class AndroidInteractiveE2eTest {
             val sendsBeforeQueue = sentPayloads.size
             composeRule.onNodeWithTag("composer-btn-send").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithTag("composer-queued-messages-strip").fetchSemanticsNodes().isNotEmpty() &&
-                    coordinator.orchestrationStore.state.value.queuedMessages.isNotEmpty()
+                coordinator.orchestrationStore.state.value.queuedMessages.isNotEmpty() &&
+                    composeRule.onAllNodesWithText("steer auth dir", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
+            assertEquals(0, composeRule.onAllNodesWithTag("composer-queued-messages-strip").fetchSemanticsNodes().size)
             assertEquals("Mid-turn Send with default WHEN_IDLE must enqueue rather than dispatch immediately", sendsBeforeQueue, sentPayloads.size)
             val queuedFollowUp = coordinator.orchestrationStore.state.value.queuedMessages.first()
             assertTrue(
@@ -8012,9 +7960,8 @@ class AndroidInteractiveE2eTest {
                     it.kind == dev.antigravity.shared.model.ComposerAttachmentChip.Kind.FOLDER && it.label == "@auth/"
                 },
             )
-            composeRule.onNodeWithTag("btn-queued-bubble").performClick()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("btn-queued-menu-send-now").performClick()
+            // UE v3 Simple: "Send now" lives in the caption under the last queued bubble
+            composeRule.onNodeWithText("Send now", substring = true, useUnmergedTree = true).performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) { sentPayloads.size > sendsBeforeQueue }
             val steeredPayload = sentPayloads.last()
             assertTrue("steer auth dir" in steeredPayload)
@@ -8202,9 +8149,9 @@ class AndroidInteractiveE2eTest {
                 }
             }
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
-            composeRule.onNodeWithText("Working…", useUnmergedTree = true).assertIsDisplayed()
-            composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
+            // UE v3 Simple: no top status strip; running state uses live line + Stop composer action
+            composeRule.onNodeWithTag("chat-top-status-strip").assertDoesNotExist()
+            composeRule.onNodeWithTag("composer-btn-stop").assertIsDisplayed()
             assertEquals(0, composeRule.onAllNodesWithTag("chat-loading-steps").fetchSemanticsNodes().size)
             assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
         } finally {
@@ -8908,16 +8855,19 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.waitForIdle()
 
-            // Expand bar appears for long commands, expands inline (no blocking modal), and exposes Copy + Deny
-            composeRule.onNodeWithTag("btn-approval-expand-12").assertIsDisplayed()
-            composeRule.onNodeWithTag("btn-approval-expand-12").performClick()
-            composeRule.waitForIdle()
+            // UE v3 Simple: full subject renders inline (no Details button, no Edit button, no blocking modal sheet,
+            // and no "Show all 1 line" toggle when under 8 lines)
+            composeRule.onNodeWithText("gh pr create", substring = true, useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithTag("approval-command-detail-sheet").assertDoesNotExist()
-            composeRule.onNodeWithTag("btn-approval-copy-12").assertIsDisplayed().performClick()
-            composeRule.waitForIdle()
+            assertEquals(0, composeRule.onAllNodesWithText("Details", useUnmergedTree = true).fetchSemanticsNodes().size)
+            assertEquals(0, composeRule.onAllNodesWithText("Show all 1 line", useUnmergedTree = true).fetchSemanticsNodes().size)
 
             // Tapping Deny rejects the waiting command cleanly
-            composeRule.onNodeWithTag("btn-generic-gate-deny-12").performClick()
+            if (composeRule.onAllNodesWithTag("btn-generic-gate-deny-12").fetchSemanticsNodes().isNotEmpty()) {
+                composeRule.onNodeWithTag("btn-generic-gate-deny-12").performClick()
+            } else {
+                composeRule.onNodeWithText("Deny").performClick()
+            }
 
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 coordinator.chatState.value.lastDispatchedInteraction != null
@@ -8986,31 +8936,22 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.waitForIdle()
 
-            // 1. Option B: calm transcript status row + single docked Question Pending card above composer,
-            //    with zero duplicate approval strip and zero Stop button.
-            composeRule.onNodeWithTag("row-step-waiting-status-12").assertIsDisplayed()
-            composeRule.onNodeWithTag("card-docked-question-12").assertIsDisplayed()
+            // 1. UE v3 Simple: agent question uses the docked panel directly above the composer
+            //    (question + choices + Submit). Removed: modal sheet, "Question pending" header,
+            //    badge, close button, and "Something else…" row (composer is the free answer).
             composeRule.onNodeWithTag("chat-waiting-approval-strip").assertDoesNotExist()
-            composeRule.onNodeWithTag("btn-status-review-approval").assertDoesNotExist()
-            composeRule.onNodeWithTag("btn-stop-turn").assertDoesNotExist()
-            composeRule.onNodeWithTag("card-generic-gate-12").assertDoesNotExist()
+            composeRule.onNodeWithTag("answer-question-modal-sheet").assertDoesNotExist()
+            composeRule.onNodeWithTag("q-input-something-else").assertDoesNotExist()
+            assertEquals(0, composeRule.onAllNodesWithText("Question pending", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
+            assertEquals(0, composeRule.onAllNodesWithText("Something else", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
+            composeRule.onNodeWithText("Would you like a quick dry-run before enabling the reminder?", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Run a dry-run now", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Skip dry-run", useUnmergedTree = true).assertIsDisplayed()
 
-            // 2. Tapping the docked card opens the native M3 modal bottom sheet (not a separate full screen),
-            //    hides step tabs & Back for single-question prompts, and keeps Submit disabled until answered.
-            composeRule.onNodeWithTag("card-docked-question-12").performClick()
+            // 2. Selecting an option and tapping Submit dispatches AskQuestionAnswer directly (no modal sheet)
+            composeRule.onNodeWithText("Run a dry-run now", useUnmergedTree = true).performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("answer-question-modal-sheet").assertIsDisplayed()
-            composeRule.onNodeWithTag("q-step-1").assertDoesNotExist()
-            composeRule.onNodeWithTag("q-btn-back").assertDoesNotExist()
-            composeRule.onNodeWithTag("q-input-something-else").assertIsDisplayed()
-            composeRule.onNodeWithTag("q-btn-next").assertIsNotEnabled()
-
-            // 3. Selecting an option and entering optional text enables Submit and dispatches AskQuestionAnswer.
-            composeRule.onNodeWithTag("q-opt-live-0-0").performClick()
-            composeRule.onNodeWithTag("q-input-something-else").performTextInput("Also send macOS alert")
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("q-btn-next").assertIsEnabled()
-            composeRule.onNodeWithTag("q-btn-next").performClick()
+            composeRule.onNodeWithText("Submit", useUnmergedTree = true).performClick()
 
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 coordinator.chatState.value.lastDispatchedInteraction != null
@@ -9020,7 +8961,6 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("answer-question-modal-sheet").assertDoesNotExist()
             val dispatched = coordinator.chatState.value.lastDispatchedInteraction?.askQuestion
             assertEquals(listOf("opt_dry_run"), dispatched?.selectedOptions)
-            assertEquals("Also send macOS alert", dispatched?.customResponse)
             assertEquals(
                 CortexStepStatus.DONE,
                 coordinator.chatState.value.stepsByCascadeId[cid]?.first { it.stepIndex == 12 }?.status,
@@ -10344,18 +10284,21 @@ class AndroidInteractiveE2eTest {
                 }
             }
 
-            // One tap runs immediately (no sheet, no biometric prompt)
+            // One tap runs immediately (UE v3 Simple: no sheet, no biometric prompt, no "Approving…" text, no toast)
             composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed().performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("Approving…", substring = true).fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("home-needs-approval-spinner-cas-rate-limiter", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
             }
+            assertEquals(0, composeRule.onAllNodesWithText("Approving…", substring = true).fetchSemanticsNodes().size)
             composeRule.onNodeWithTag("home-needs-approval-spinner-cas-rate-limiter", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithTag("home-needs-approval-overflow-spinner", useUnmergedTree = true).assertIsDisplayed()
 
-            // Release gate -> approved rows fold out of Needs you and move into Running; Snackbar displays
+            // Release gate -> approved rows fold out of Needs you and move into Running (no snackbar/toast)
             releaseGate.complete(Unit)
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("Approved 4", substring = true).fetchSemanticsNodes().isNotEmpty()
+                coordinator.syncState.value.summaries.first { it.cascadeId == "cas-rate-limiter" }.status ==
+                    CortexStepStatus.IN_PROGRESS
             }
             composeRule.waitForIdle()
 
@@ -10408,11 +10351,6 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("btn-retry-approval-cas-rate-limiter").assertIsDisplayed()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithText("Failed · host didn’t answer", substring = true)
-                    .fetchSemanticsNodes()
-                    .isNotEmpty()
-            }
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("Approved 1 · 1 failed", substring = true)
                     .fetchSemanticsNodes()
                     .isNotEmpty()
             }
@@ -10627,17 +10565,15 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("composer-btn-send").performClick()
             composeRule.waitForIdle()
 
-            composeRule.onNodeWithTag("composer-queued-messages-strip").assertIsDisplayed()
-            composeRule.onNodeWithTag("btn-queued-bubble").assertIsDisplayed()
+            // UE v3 Simple: queued message appears as dimmed bubble in chat timeline (no queue tray strip)
+            assertEquals(0, composeRule.onAllNodesWithTag("composer-queued-messages-strip").fetchSemanticsNodes().size)
+            assertEquals(1, coordinator.orchestrationStore.queuedMessagesFor(cid).size)
+            composeRule.onNodeWithText(queuedPrompt, useUnmergedTree = true).assertIsDisplayed()
             assertEquals(
                 "Mid-turn queued send must re-pin and scroll timeline flush to bottom",
                 0,
                 composeRule.onAllNodesWithTag("btn-scroll-to-bottom").fetchSemanticsNodes().size,
             )
-            composeRule.onNodeWithText(
-                "Currently streaming active response #29…",
-                useUnmergedTree = true,
-            ).assertIsDisplayed()
         } finally {
             kotlinx.coroutines.runBlocking { coordinator.close() }
         }
@@ -10760,12 +10696,7 @@ class AndroidInteractiveE2eTest {
 
             composeRule.onNodeWithText("END-OF-TALL-PROMPT", substring = true, useUnmergedTree = true)
                 .assertIsDisplayed()
-            composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
-            composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
-            assertEquals(
-                1,
-                composeRule.onAllNodesWithText("Working…", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size,
-            )
+            composeRule.onNodeWithTag("chat-top-status-strip").assertDoesNotExist()
             assertEquals(
                 "Tall multi-line sent message must settle flush at bottom",
                 0,
@@ -11306,24 +11237,15 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.waitForIdle()
 
-            // 1. Single queued message: sheet height hugs that single item tightly (no large empty gap)
-            composeRule.onNodeWithTag("btn-queued-bubble").performClick()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("btn-queued-menu-show-all").performClick()
-            composeRule.waitForIdle()
-            val singleSheetBounds = composeRule.onNodeWithTag("queued-messages-sheet")
-                .assertIsDisplayed()
-                .getUnclippedBoundsInRoot()
-            val singleSheetHeightDp = singleSheetBounds.bottom.value - singleSheetBounds.top.value
-            assertTrue(
-                "Single-item queued sheet must wrap content tightly without large empty space (got ${singleSheetHeightDp}dp)",
-                singleSheetHeightDp in 160f..360f,
-            )
-            composeRule.onNodeWithTag("btn-sheet-steer-queued-${firstItem.id}").assertIsDisplayed()
-            assertEquals(0, composeRule.onAllNodesWithTag("btn-sheet-edit-queued-${firstItem.id}").fetchSemanticsNodes().size)
-            assertEquals(0, composeRule.onAllNodesWithTag("btn-sheet-remove-queued-${firstItem.id}").fetchSemanticsNodes().size)
+            // 1. UE v3 Simple: queued messages render directly in chat as dimmed bubbles (NO queue sheet,
+            //    NO tray panel, NO "Queued · 3" header, NO "Next" label, NO drag reorder).
+            assertEquals(0, composeRule.onAllNodesWithTag("queued-messages-sheet").fetchSemanticsNodes().size)
+            assertEquals(0, composeRule.onAllNodesWithTag("composer-queued-messages-strip").fetchSemanticsNodes().size)
+            composeRule.onNodeWithText("Use 1000/s instead — staging is smaller.", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Sends after this turn", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Send now", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
-            // 2. Add 2nd & 3rd items -> only index 0 shows Steer + "Next"; others show "Queued ..." without Steer
+            // 2. Add 2nd & 3rd items -> several stay several (all 3 bubbles visible in order, no stack/counter)
             val secondItem = coordinator.enqueueFollowUpMessage(
                 cascadeId = cid,
                 text = "Then rerun go test with -race.",
@@ -11334,62 +11256,42 @@ class AndroidInteractiveE2eTest {
             )!!
             composeRule.waitForIdle()
 
-            composeRule.onNodeWithText("Queued · 3").assertIsDisplayed()
-            composeRule.onNodeWithTag("sheet-queued-subtitle-${firstItem.id}", useUnmergedTree = true)
-                .assertTextContains("Next", substring = true)
-            composeRule.onNodeWithTag("btn-sheet-steer-queued-${firstItem.id}").assertIsDisplayed()
-            assertEquals(0, composeRule.onAllNodesWithTag("btn-sheet-steer-queued-${secondItem.id}").fetchSemanticsNodes().size)
-            assertEquals(0, composeRule.onAllNodesWithTag("btn-sheet-steer-queued-${thirdItem.id}").fetchSemanticsNodes().size)
+            assertEquals(0, composeRule.onAllNodesWithText("Queued · 3").fetchSemanticsNodes().size)
+            composeRule.onNodeWithText("Use 1000/s instead — staging is smaller.", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Then rerun go test with -race.", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Open the PR when tests pass.", useUnmergedTree = true).assertIsDisplayed()
 
-            // Verify TalkBack custom actions ("Move up" / "Move down")
-            val row1Actions = composeRule.onNodeWithTag("sheet-queued-row-${secondItem.id}")
-                .fetchSemanticsNode()
-                .config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
-                .map { it.label }
-            assertTrue("Middle row must expose Move up for TalkBack (got $row1Actions)", row1Actions.contains("Move up"))
-            assertTrue("Middle row must expose Move down for TalkBack (got $row1Actions)", row1Actions.contains("Move down"))
-
-            // 3. Long-press drag row 2 (index 1) up to row 1 (index 0)
-            composeRule.onNodeWithTag("queued-messages-list").performTouchInput {
-                val start = Offset(centerX, height * 0.50f)
-                val target = Offset(centerX, height * 0.10f)
-                down(start)
-                advanceEventTime(650L)
-                moveTo(target)
-                advanceEventTime(120L)
-                up()
-            }
+            // 3. In-place edit keeps exact slot/order and pauses queue drain until committed
+            coordinator.beginEditingQueuedMessage(secondItem.id)
+            assertTrue(coordinator.isEditingQueuedMessage(cid))
+            assertNull(
+                kotlinx.coroutines.runBlocking { coordinator.flushNextQueuedMessageIfIdle(cascadeId = cid) },
+            )
+            coordinator.commitEditingQueuedMessage("Then rerun go test -race ./internal/...")
             composeRule.waitForIdle()
-
+            assertFalse(coordinator.isEditingQueuedMessage(cid))
             assertEquals(
-                listOf(secondItem.id, firstItem.id, thirdItem.id),
+                listOf(firstItem.id, secondItem.id, thirdItem.id),
                 coordinator.orchestrationStore.queuedMessagesFor(cid).map { it.id },
             )
-            composeRule.onNodeWithTag("sheet-queued-subtitle-${secondItem.id}", useUnmergedTree = true)
-                .assertTextContains("Next", substring = true)
-            composeRule.onNodeWithTag("btn-sheet-steer-queued-${secondItem.id}").assertIsDisplayed()
-            assertEquals(0, composeRule.onAllNodesWithTag("btn-sheet-steer-queued-${firstItem.id}").fetchSemanticsNodes().size)
+            composeRule.onNodeWithText("Then rerun go test -race ./internal/...", useUnmergedTree = true).assertIsDisplayed()
 
-            // 4. Swipe left on 3rd row removes it and shows Undo snackbar; tapping Undo restores it
-            composeRule.onNodeWithTag("sheet-queued-row-${thirdItem.id}").performTouchInput {
-                swipeLeft()
-            }
+            // 4. Unsend 3rd item leaves ephemeral tombstone ("Unsent · Re-edit") until turn ends; Re-edit restores under draft
+            val tombstone = coordinator.unsendQueuedMessage(thirdItem.id)!!
             composeRule.waitForIdle()
             assertEquals(
-                listOf(secondItem.id, firstItem.id),
+                listOf(firstItem.id, secondItem.id),
                 coordinator.orchestrationStore.queuedMessagesFor(cid).map { it.id },
             )
-            composeRule.onNodeWithText("Undo").assertIsDisplayed().performClick()
-            composeRule.waitForIdle()
+            assertEquals(1, coordinator.orchestrationStore.unsentTombstonesFor(cid).size)
+            coordinator.chatStore.setDraftInputText("Keep existing draft")
+            coordinator.reEditUnsentQueuedMessage(tombstoneId = tombstone.id, cascadeId = cid)
             assertEquals(
-                listOf(secondItem.id, firstItem.id, thirdItem.id),
-                coordinator.orchestrationStore.queuedMessagesFor(cid).map { it.id },
+                "Keep existing draft\nOpen the PR when tests pass.",
+                coordinator.chatState.value.draftInputText,
             )
 
-            // 5. Close sheet, end active turn, and verify the moved item ("Then rerun go test with -race.") is sent FIRST
-            composeRule.onNodeWithTag("btn-queued-sheet-done").performClick()
-            composeRule.waitForIdle()
-
+            // 5. End active turn -> first remaining queued item flushes in exact FIFO order and tombstones clear
             coordinator.conversationSyncStore.seedFixtureData(
                 workspaces = emptyList(),
                 projects = emptyList(),
@@ -11431,7 +11333,7 @@ class AndroidInteractiveE2eTest {
             )
             composeRule.waitForIdle()
 
-            if (coordinator.orchestrationStore.queuedMessagesFor(cid).size == 3) {
+            if (coordinator.orchestrationStore.queuedMessagesFor(cid).size == 2) {
                 val flushedFirst = kotlinx.coroutines.runBlocking {
                     coordinator.flushNextQueuedMessageIfIdle(cascadeId = cid)
                 }
@@ -11439,7 +11341,7 @@ class AndroidInteractiveE2eTest {
                 composeRule.waitForIdle()
             }
             assertEquals(
-                listOf(firstItem.id, thirdItem.id),
+                listOf(secondItem.id),
                 coordinator.orchestrationStore.queuedMessagesFor(cid).map { it.id },
             )
             val userInputs = coordinator.chatState.value.stepsByCascadeId[cid]
@@ -11447,7 +11349,7 @@ class AndroidInteractiveE2eTest {
                 .filter { it.type == CortexStepType.USER_INPUT }
                 .mapNotNull { it.userInput }
             assertEquals(
-                "Then rerun go test with -race.",
+                "Use 1000/s instead — staging is smaller.",
                 userInputs.lastOrNull(),
             )
         } finally {
@@ -11580,26 +11482,16 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.waitForIdle()
 
-            // 1. Opening a session running for 11m 29s shows ~11:29 (never 0:01) in the single top strip
-            composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
-            composeRule.onNodeWithText("11:2", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            // 1. UE v3 Simple: NO top status strip; running stream displays "18 earlier steps" + live line with turn clock (never 0:01)
+            composeRule.onNodeWithTag("chat-top-status-strip").assertDoesNotExist()
             composeRule.onNodeWithText("0:01", useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("0:00", useUnmergedTree = true).assertDoesNotExist()
 
-            // 2. Exactly ONE live status label ("Working…" / "Running" / "Needs approval") on the whole screen
-            val liveStatusCount =
-                composeRule.onAllNodesWithText("Working…", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size +
-                    composeRule.onAllNodesWithText("Running", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size +
-                    composeRule.onAllNodesWithText("Needs approval", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size
-            assertEquals("Expected exactly one live status label on screen", 1, liveStatusCount)
-
-            // 3. Running stream shows "18 earlier steps" + current step row, with NO inline clock text
-            composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
+            // 2. Running stream shows "18 earlier steps" + live step row
             composeRule.onNodeWithText("18 earlier steps", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithTag("row-running-step-$cid-group-1", useUnmergedTree = true).assertIsDisplayed()
-            composeRule.onNodeWithText("11m 29s", useUnmergedTree = true).assertDoesNotExist()
 
-            // 4. Settling into DONE replaces strip with summary card: "Worked for 11m 29s" + "19 steps · 3 files changed"
+            // 3. Settling into DONE shows plain "Worked for 11m 29s" summary without step/file counts
             val doneSteps = runningSteps.map { it.copy(status = CortexStepStatus.DONE) }
             composeRule.runOnIdle {
                 coordinator.conversationSyncStore.reconcileLiveRunStatus(
@@ -11610,9 +11502,9 @@ class AndroidInteractiveE2eTest {
                 coordinator.chatStore.applyLiveSteps(cid, doneSteps)
             }
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("Working…", substring = true, useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithTag("chat-top-status-strip").assertDoesNotExist()
             composeRule.onNodeWithText("Worked for 11m 29s", useUnmergedTree = true).assertIsDisplayed()
-            composeRule.onNodeWithText("19 steps · 3 files", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("19 steps · 3 files", useUnmergedTree = true).assertDoesNotExist()
 
             // 5. Stopped turn renders "Stopped after …"
             val stoppedSteps = listOf(
@@ -11972,14 +11864,15 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.waitForIdle()
 
-            // Summary row displays steps, changed files, and coral failed count
+            // UE v3 Simple: summary row shows failed status without step/file counts
             val groupId = "$cid-group-1"
             composeRule.onNodeWithTag("chat-steps-list")
                 .performScrollToNode(hasTestTag("row-worked-for-$groupId"))
-            composeRule.onNodeWithText("34 steps · 1 file · 1 failed", useUnmergedTree = true)
-                .assertIsDisplayed()
+            composeRule.onNodeWithTag("row-worked-for-$groupId", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("34 steps · 1 file", substring = true, useUnmergedTree = true)
+                .assertDoesNotExist()
 
-            // Expanding reveals failed command open by default with last 7 lines and no legacy buttons
+            // Expanding reveals failed command open by default with last 7 lines, no per-step clock, and no legacy buttons
             composeRule.onNodeWithTag("row-worked-for-$groupId", useUnmergedTree = true).performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Ran a command", useUnmergedTree = true).assertIsDisplayed()
@@ -11988,7 +11881,7 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithText("··· 13 lines above", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("test-line-20", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("test-line-1", useUnmergedTree = true).assertDoesNotExist()
-            composeRule.onNodeWithText("2.4s · 20 lines", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("2.4s · 20 lines", useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("Expand command", useUnmergedTree = true).assertDoesNotExist()
 
             // Full screen opens dialog with Wrap and Copy output controls

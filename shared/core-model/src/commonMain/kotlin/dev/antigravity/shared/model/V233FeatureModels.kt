@@ -797,6 +797,47 @@ public data class QueuedMessageItem(
 )
 
 @Serializable
+public data class UnsentQueuedTombstone(
+    public val id: String,
+    public val cascadeId: String,
+    public val text: String,
+    public val attachments: List<ComposerAttachmentChip> = emptyList(),
+    public val slotIndex: Int = 0,
+    public val unsentAtEpochMs: Long = 0L,
+) {
+    public companion object {
+        /**
+         * Appends restored [restoredText] underneath any in-progress [existingDraft]
+         * without overwriting what the user is currently typing.
+         */
+        public fun mergeIntoDraft(existingDraft: String, restoredText: String): String {
+            val cleanRestored = restoredText.trim()
+            if (cleanRestored.isEmpty()) return existingDraft
+            if (existingDraft.isBlank()) return cleanRestored
+            return "${existingDraft.trimEnd('\n')}\n$cleanRestored"
+        }
+    }
+}
+
+public sealed interface QueuedMessageSlot {
+    public val slotKey: String
+
+    public data class Queued(public val item: QueuedMessageItem) : QueuedMessageSlot {
+        override val slotKey: String get() = "queued:${item.id}"
+    }
+
+    public data class Unsent(public val tombstone: UnsentQueuedTombstone) : QueuedMessageSlot {
+        override val slotKey: String get() = "unsent:${tombstone.id}"
+    }
+}
+
+public sealed interface QueuedMessageEditOutcome {
+    public data class Updated(public val item: QueuedMessageItem) : QueuedMessageEditOutcome
+    public data class Unsent(public val tombstone: UnsentQueuedTombstone) : QueuedMessageEditOutcome
+    public data object None : QueuedMessageEditOutcome
+}
+
+@Serializable
 public data class ConversationTurnSummary(
     public val turnIndex: Int,
     public val startStepIndex: Int,

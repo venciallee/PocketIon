@@ -37,7 +37,9 @@ import dev.antigravity.shared.model.PendingDraftConversation
 import dev.antigravity.shared.model.PermissionPresetWriteResult
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
+import dev.antigravity.shared.model.QueuedMessageEditOutcome
 import dev.antigravity.shared.model.QueuedMessageItem
+import dev.antigravity.shared.model.QueuedMessageSlot
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.EmbedResourceSource
@@ -47,6 +49,7 @@ import dev.antigravity.shared.model.SkillSummary
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.SyncedPermissionSettingsSnapshot
 import dev.antigravity.shared.model.ThinkingEffortLevel
+import dev.antigravity.shared.model.UnsentQueuedTombstone
 import dev.antigravity.shared.model.WaitingInteractionPreviewFormatter
 import dev.antigravity.shared.platform.InMemoryPreferencesStore
 import dev.antigravity.shared.platform.InMemorySecretStore
@@ -4500,6 +4503,61 @@ public class AntigravityCoreCoordinator(
         orchestrationStore.removeQueuedMessage(id = id)
     }
 
+    public fun beginEditingQueuedMessage(id: String): QueuedMessageItem? =
+        orchestrationStore.beginEditingQueuedMessage(id = id)
+
+    public fun commitEditingQueuedMessage(
+        newText: String,
+        attachments: List<ComposerAttachmentChip>? = null,
+        id: String? = null,
+    ): QueuedMessageEditOutcome =
+        orchestrationStore.commitEditingQueuedMessage(
+            newText = newText,
+            attachments = attachments,
+            id = id,
+        )
+
+    public fun cancelEditingQueuedMessage() {
+        orchestrationStore.cancelEditingQueuedMessage()
+    }
+
+    public fun unsendQueuedMessage(id: String): UnsentQueuedTombstone? =
+        orchestrationStore.unsendQueuedMessage(id = id)
+
+    /**
+     * Removes an ephemeral "Unsent · Re-edit" tombstone and restores its text underneath any
+     * existing composer draft (never overwriting what the user is currently typing).
+     */
+    public fun reEditUnsentQueuedMessage(
+        tombstoneId: String,
+        cascadeId: String = chatStore.state.value.activeCascadeId,
+    ): UnsentQueuedTombstone? {
+        val tombstone = orchestrationStore.reEditUnsentTombstone(tombstoneId) ?: return null
+        val targetCid = cascadeId.ifBlank { tombstone.cascadeId.ifBlank { chatStore.state.value.activeCascadeId } }
+        val activeCid = chatStore.state.value.activeCascadeId
+        if (targetCid == activeCid || targetCid.isBlank()) {
+            val merged = UnsentQueuedTombstone.mergeIntoDraft(
+                existingDraft = chatStore.state.value.draftInputText,
+                restoredText = tombstone.text,
+            )
+            chatStore.setDraftInputText(merged)
+        }
+        for (chip in tombstone.attachments) {
+            workspaceStore.addComposerChip(chip)
+        }
+        return tombstone
+    }
+
+    public fun clearUnsentQueuedTombstones(cascadeId: String = chatStore.state.value.activeCascadeId) {
+        orchestrationStore.clearUnsentTombstones(cascadeId = cascadeId)
+    }
+
+    public fun queuedSlotsFor(cascadeId: String = chatStore.state.value.activeCascadeId): List<QueuedMessageSlot> =
+        orchestrationStore.queuedSlotsFor(cascadeId = cascadeId)
+
+    public fun isEditingQueuedMessage(cascadeId: String = chatStore.state.value.activeCascadeId): Boolean =
+        orchestrationStore.isEditingQueuedMessage(cascadeId = cascadeId)
+
     private fun optimisticSendWindowMs(isCloud: Boolean): Long =
         if (isCloud) 150_000L else 90_000L
 
@@ -4788,8 +4846,74 @@ public class AntigravityCoreCoordinator(
     }
 
     /**
+     * Immediately dispatches all queued follow-up messages for [cascadeId] in order ("Send now").
+     * Pauses without sending while the user is actively editing a queued message for [cascadeId].
+     */
+    @Throws(Throwable::class)
+    public suspend fun steerAllQueuedMessages(
+        cascadeId: String = chatStore.state.value.activeCascadeId,
+        workspaceUri: String = "",
+        modelId: String = settingsStore.state.value.effectiveModelIdFor(cascadeId),
+        effort: ThinkingEffortLevel = settingsStore.state.value.effectiveEffortFor(cascadeId),
+        mode: CascadeExecutionMode = settingsStore.state.value.selectedMode,
+        agentPersona: String = settingsStore.state.value.selectedAgentPersona,
+        isCloud: Boolean? = null,
+        cloudProjectId: String? = null,
+        permissionPreset: AgentPermissionPreset? = null,
+        instanceUuidOverride: String? = null,
+    ): List<SendMessageOutcome> {
+        val targetCid = cascadeId.ifBlank { chatStore.state.value.activeCascadeId }
+        if (targetCid.isBlank() || orchestrationStore.isEditingQueuedMessage(targetCid)) {
+            return emptyList()
+        }
+        orchestrationStore.clearUnsentTombstones(targetCid)
+        val outcomes = mutableListOf<SendMessageOutcome>()
+        while (true) {
+            if (orchestrationStore.isEditingQueuedMessage(targetCid)) break
+            val next = orchestrationStore.dequeueNextFollowUp(targetCid) ?: break
+            val summary = conversationSyncStore.state.value.summaries.firstOrNull {
+                it.cascadeId == targetCid || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, targetCid)
+            }
+            val resolvedCloud = isCloud ?: isSummaryCloudRuntime(targetCid, summary)
+            val strategy = if (isCascadeActivelyStreaming(targetCid)) {
+                MessageDeliveryStrategy.NEXT_INVOCATION
+            } else {
+                MessageDeliveryStrategy.UNSPECIFIED
+            }
+            try {
+                val outcome = sendMessage(
+                    cascadeId = targetCid,
+                    message = next.text,
+                    workspaceUri = workspaceUri.ifBlank { summary?.workspaceUri.orEmpty() },
+                    attachments = next.attachments,
+                    modelId = modelId,
+                    effort = effort,
+                    mode = mode,
+                    agentPersona = agentPersona,
+                    isCloud = resolvedCloud,
+                    cloudProjectId = cloudProjectId ?: summary?.cloudProjectId,
+                    permissionPreset = permissionPreset ?: effectivePermissionPresetFor(cascadeId = targetCid, isRemote = resolvedCloud),
+                    instanceUuidOverride = instanceUuidOverride ?: summary?.originInstanceUuid,
+                    isOptimisticDraft = false,
+                    deliveryStrategy = strategy,
+                    preserveDraftInput = true,
+                )
+                outcomes.add(outcome)
+            } catch (c: CancellationException) {
+                orchestrationStore.reinsertQueuedMessage(item = next, cascadeId = targetCid, index = 0)
+                throw c
+            } catch (e: Throwable) {
+                orchestrationStore.reinsertQueuedMessage(item = next, cascadeId = targetCid, index = 0)
+                throw e
+            }
+        }
+        return outcomes
+    }
+
+    /**
      * Automatically flushes the next queued follow-up for [cascadeId] once the turn becomes idle
      * and the target host is online, without disturbing any in-progress draft in the composer.
+     * Pauses drain while a queued message for [cascadeId] is being edited in place.
      */
     @Throws(Throwable::class)
     public suspend fun flushNextQueuedMessageIfIdle(
@@ -4806,6 +4930,7 @@ public class AntigravityCoreCoordinator(
     ): SendMessageOutcome? {
         val targetCid = cascadeId.ifBlank { chatStore.state.value.activeCascadeId }
         if (targetCid.isBlank() || isCascadeActivelyStreaming(targetCid)) return null
+        if (orchestrationStore.isEditingQueuedMessage(targetCid)) return null
         if (chatStore.hasInFlightSend(targetCid)) return null
         val chatSnap = chatStore.state.value
         if (chatSnap.pendingWaitingStepsFor(targetCid).isNotEmpty()) return null
@@ -4832,6 +4957,7 @@ public class AntigravityCoreCoordinator(
             }
             if (!hostOnline) return null
         }
+        orchestrationStore.clearUnsentTombstones(targetCid)
         val next = orchestrationStore.dequeueNextFollowUp(targetCid) ?: return null
         return sendMessage(
             cascadeId = targetCid,
@@ -5323,6 +5449,69 @@ public class AntigravityCoreCoordinator(
         return dispatched
     }
 
+    /**
+     * UE v3 Simple composer action while waiting on an approval gate:
+     * denies the pending approval ([InteractionDecision.Reject]) and sends the user's message
+     * telling the agent what to do instead.
+     */
+    @Throws(Throwable::class)
+    public suspend fun denyPendingApprovalAndSendMessage(
+        cascadeId: String,
+        message: String,
+        waitingStepIndex: Int? = null,
+        stepOverride: CascadeStep? = null,
+        workspaceUri: String = "",
+        attachments: List<ComposerAttachmentChip> = emptyList(),
+        modelId: String = settingsStore.state.value.effectiveModelIdFor(cascadeId),
+        effort: ThinkingEffortLevel = settingsStore.state.value.effectiveEffortFor(cascadeId),
+        mode: CascadeExecutionMode = settingsStore.state.value.selectedMode,
+        agentPersona: String = settingsStore.state.value.selectedAgentPersona,
+        isCloud: Boolean? = null,
+        cloudProjectId: String? = null,
+        permissionPreset: AgentPermissionPreset? = null,
+        instanceUuidOverride: String? = null,
+        preserveDraftInput: Boolean = false,
+    ): SendMessageOutcome {
+        val targetCid = cascadeId.ifBlank { chatStore.state.value.activeCascadeId }
+        val summary = syncState.value.summaries.firstOrNull {
+            it.cascadeId == targetCid || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, targetCid)
+        }
+        val resolvedCloud = isCloud ?: isSummaryCloudRuntime(targetCid, summary)
+        val resolvedWorkspaceUri = workspaceUri.ifBlank { summary?.workspaceUri.orEmpty() }
+        val resolvedOrigin = instanceUuidOverride ?: summary?.originInstanceUuid
+        val waitingStep = stepOverride ?: waitingStepForConversation(
+            cascadeId = targetCid,
+            preferredStepIndex = waitingStepIndex,
+        )
+        if (waitingStep != null && waitingStep.isWaitingForUser && waitingStep.effectiveRequestedInteraction != null) {
+            resolveWaitingInteraction(
+                cascadeId = targetCid,
+                stepIndex = waitingStep.stepIndex,
+                decision = InteractionDecision.Reject,
+                workspaceUri = resolvedWorkspaceUri.takeIf { it.isNotBlank() },
+                instanceUuidOverride = resolvedOrigin,
+                stepOverride = waitingStep,
+            )
+        }
+        return sendMessage(
+            cascadeId = targetCid,
+            message = message,
+            workspaceUri = resolvedWorkspaceUri,
+            attachments = attachments,
+            modelId = modelId,
+            effort = effort,
+            mode = mode,
+            agentPersona = agentPersona,
+            isCloud = resolvedCloud,
+            cloudProjectId = cloudProjectId ?: summary?.cloudProjectId,
+            permissionPreset = permissionPreset,
+            instanceUuidOverride = resolvedOrigin,
+            isOptimisticDraft = false,
+            deliveryStrategy = MessageDeliveryStrategy.UNSPECIFIED,
+            preserveDraftInput = preserveDraftInput,
+        )
+    }
+
     public fun waitingStepForConversation(
         cascadeId: String,
         preferredStepIndex: Int? = null,
@@ -5651,6 +5840,9 @@ public class AntigravityCoreCoordinator(
             }
         }
         optimisticSendActiveUntilMsByCascadeId.update { it - cascadeId }
+        if (cascadeId.isNotBlank()) {
+            orchestrationStore.clearUnsentTombstones(cascadeId)
+        }
         chatStore.cancelActiveTurn(
             client = connectionStore.activeClient(),
             cascadeId = cascadeId,
@@ -5678,6 +5870,19 @@ public class AntigravityCoreCoordinator(
     ) {
         if (transitions.isNotEmpty()) {
             chatStore.syncSubagentWaitingStepsFromSummaries(transitions.map { it.updated })
+            for ((previous, updated) in transitions) {
+                val cid = updated.cascadeId
+                if (cid.isBlank()) continue
+                val wasActive = previous?.status == CortexStepStatus.IN_PROGRESS ||
+                    previous?.status == CortexStepStatus.PENDING
+                val isTurnEnded = updated.status == CortexStepStatus.DONE ||
+                    updated.status == CortexStepStatus.CANCELLED ||
+                    updated.status == CortexStepStatus.ERROR ||
+                    updated.status == CortexStepStatus.UNSPECIFIED
+                if (wasActive && isTurnEnded) {
+                    orchestrationStore.clearUnsentTombstones(cid)
+                }
+            }
         }
         if (isVerificationMode || isInitialSync || transitions.isEmpty()) return
         val appearance = settingsStore.state.value.appearance

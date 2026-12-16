@@ -3347,6 +3347,77 @@ public class CascadeChatDomainStore(
         }
     }
 
+    /**
+     * Denies the active pending approval gate for [cascadeId] (if one is waiting) and immediately
+     * sends the user's replacement instruction to the agent ("Or tell the agent what to do instead…").
+     */
+    @Throws(Throwable::class)
+    public suspend fun denyPendingApprovalAndSendMessage(
+        client: AntigravityKmpRpcClient?,
+        cascadeId: String,
+        message: String,
+        waitingStepIndex: Int? = null,
+        stepOverride: CascadeStep? = null,
+        workspaceUri: String = "",
+        attachments: List<ComposerAttachmentChip> = emptyList(),
+        modelId: String = "MODEL_PLACEHOLDER_M37",
+        effort: ThinkingEffortLevel = ThinkingEffortLevel.HIGH,
+        mode: CascadeExecutionMode = CascadeExecutionMode.PLANNING,
+        agentPersona: String = "Default",
+        isCloud: Boolean = false,
+        cloudProjectId: String? = null,
+        localProjectId: String? = null,
+        permissionPreset: AgentPermissionPreset? = null,
+        instanceUuidOverride: String? = null,
+        isDeviceNetworkReachable: Boolean = true,
+        isVerificationMode: Boolean = this.isVerificationMode,
+        summaryTrajectoryId: String? = null,
+        preserveDraftInput: Boolean = false,
+    ): SendMessageOutcome {
+        val targetCascadeId = cascadeId.ifBlank { _state.value.activeCascadeId }
+        val waitingStep = stepOverride ?: _state.value.pendingWaitingStepsFor(targetCascadeId).let { pending ->
+            if (waitingStepIndex != null && waitingStepIndex >= 0) {
+                pending.lastOrNull { it.stepIndex == waitingStepIndex } ?: pending.lastOrNull()
+            } else {
+                pending.lastOrNull()
+            }
+        }
+        if (waitingStep != null && waitingStep.isWaitingForUser && waitingStep.effectiveRequestedInteraction != null) {
+            resolveWaitingInteraction(
+                client = client,
+                cascadeId = targetCascadeId,
+                stepIndex = waitingStep.stepIndex,
+                decision = InteractionDecision.Reject,
+                workspaceUri = workspaceUri.takeIf { it.isNotBlank() },
+                instanceUuidOverride = instanceUuidOverride,
+                stepOverride = waitingStep,
+                summaryTrajectoryId = summaryTrajectoryId,
+                isCloud = isCloud,
+            )
+        }
+        return sendMessage(
+            client = client,
+            cascadeId = targetCascadeId,
+            message = message,
+            workspaceUri = workspaceUri,
+            attachments = attachments,
+            modelId = modelId,
+            effort = effort,
+            mode = mode,
+            agentPersona = agentPersona,
+            isCloud = isCloud,
+            cloudProjectId = cloudProjectId,
+            localProjectId = localProjectId,
+            permissionPreset = permissionPreset,
+            instanceUuidOverride = instanceUuidOverride,
+            isDeviceNetworkReachable = isDeviceNetworkReachable,
+            isOptimisticDraft = false,
+            isVerificationMode = isVerificationMode,
+            deliveryStrategy = MessageDeliveryStrategy.UNSPECIFIED,
+            preserveDraftInput = preserveDraftInput,
+        )
+    }
+
     @Throws(Throwable::class)
     public suspend fun cancelActiveTurn(
         client: AntigravityKmpRpcClient?,
