@@ -22,12 +22,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.semantics.Role
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -101,10 +98,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -141,7 +134,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
@@ -230,12 +222,16 @@ private data class ChatTimelineScrollCounts(
     val hiddenPrefixCount: Int,
     val hasTopLoadEarlierItem: Boolean = hiddenPrefixCount > 0,
     val subagentWaitingItemCount: Int,
+    val hasTrailingLiveRunningLine: Boolean = false,
+    val hasTrailingQueuedBubbles: Boolean = false,
     val hasTrailingOfflineLiveLine: Boolean = false,
 ) {
     val expectedLastIndex: Int
         get() = (renderedRowCount - 1) +
             (if (hasTopLoadEarlierItem) 1 else 0) +
             subagentWaitingItemCount +
+            (if (hasTrailingLiveRunningLine) 1 else 0) +
+            (if (hasTrailingQueuedBubbles) 1 else 0) +
             (if (hasTrailingOfflineLiveLine) 1 else 0)
 }
 
@@ -819,14 +815,16 @@ fun CascadeChatScreen(
             .filter { it.isWaitingForUser && (it.isSubagentWaitingStep || it.waitingInteractionKey !in mainKeys) }
             .distinctBy { it.waitingInteractionKey }
     }
-    val pendingWaitingStep = remember(
+    val allPendingWaitingSteps = remember(
         chatState.activeSteps,
         pendingOptimisticStepIndices,
         pendingSubagentWaitingSteps,
     ) {
-        pendingSubagentWaitingSteps.lastOrNull()
-            ?: CascadeStep.activeMainWaitingSteps(chatState.activeSteps, pendingOptimisticStepIndices).lastOrNull()
+        (pendingSubagentWaitingSteps + CascadeStep.activeMainWaitingSteps(chatState.activeSteps, pendingOptimisticStepIndices))
+            .distinctBy { it.waitingInteractionKey }
     }
+    val pendingWaitingStep = allPendingWaitingSteps.firstOrNull()
+    val pendingWaitingCount = allPendingWaitingSteps.size
 
     var approvalCommandDetailPreview by remember(activeCascadeId) {
         mutableStateOf<ApprovalCommandDetailPreview?>(null)
@@ -837,16 +835,7 @@ fun CascadeChatScreen(
     val terminalExpansionOverrides = remember(activeCascadeId) {
         androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
     }
-    var activeQuestionSheetStep by remember(activeCascadeId) {
-        mutableStateOf<CascadeStep?>(null)
-    }
 
-    LaunchedEffect(pendingWaitingStep?.waitingInteractionKey) {
-        val opened = activeQuestionSheetStep ?: return@LaunchedEffect
-        if (pendingWaitingStep?.waitingInteractionKey != opened.waitingInteractionKey) {
-            activeQuestionSheetStep = null
-        }
-    }
     LaunchedEffect(pendingWaitingStep?.waitingInteractionKey) {
         if (pendingWaitingStep == null) {
             isDockedApprovalExpanded = false
@@ -868,23 +857,12 @@ fun CascadeChatScreen(
             return
         }
         if (coordinator.isVerificationMode) {
-            if (decision == InteractionDecision.AllowWithBiometric) {
-                onBiometricPrompt("Approve command execution") {
-                    coordinator.chatStore.resolveWaitingInteractionLocally(
-                        cascadeId = activeCascadeId,
-                        stepIndex = step.stepIndex,
-                        approved = true,
-                        waitingInteractionKey = step.waitingInteractionKey,
-                    )
-                }
-            } else {
-                coordinator.chatStore.resolveWaitingInteractionLocally(
-                    cascadeId = activeCascadeId,
-                    stepIndex = step.stepIndex,
-                    approved = decision != InteractionDecision.Reject,
-                    waitingInteractionKey = step.waitingInteractionKey,
-                )
-            }
+            coordinator.chatStore.resolveWaitingInteractionLocally(
+                cascadeId = activeCascadeId,
+                stepIndex = step.stepIndex,
+                approved = decision != InteractionDecision.Reject,
+                waitingInteractionKey = step.waitingInteractionKey,
+            )
             return
         }
 
@@ -950,43 +928,61 @@ fun CascadeChatScreen(
             }
         }
     }
-    val defaultMidTurnStrategy = settingsState.appearance.queuedMessageDeliveryStrategy
-    val defaultMidTurnIsSteer = defaultMidTurnStrategy.isSteer
     val activeQueuedMessages = remember(orchState.queuedMessages, activeCascadeId) {
-        orchState.queuedMessages.filter { it.cascadeId.isEmpty() || it.cascadeId == activeCascadeId }
+        orchState.queuedMessagesFor(activeCascadeId)
     }
-    var showQueuedMessagesSheet by remember(activeCascadeId) { mutableStateOf(false) }
-    var queuedUndoGeneration by remember(activeCascadeId) { mutableIntStateOf(0) }
-    val queuedUndoSnackbarHostState = remember { SnackbarHostState() }
-    val queuedRemovedSnackbarMessage = tr("Message removed", "已删除排队消息")
-    val queuedUndoSnackbarAction = tr("Undo", "撤销")
-    LaunchedEffect(activeQueuedMessages.size) {
-        if (activeQueuedMessages.isEmpty() && showQueuedMessagesSheet) {
-            showQueuedMessagesSheet = false
+    val activeEditingQueuedId = orchState.editingQueuedMessageId?.takeIf {
+        orchState.isEditingQueuedMessageFor(activeCascadeId)
+    }
+    val activeUnsentSlots = remember(orchState.unsentQueuedTombstones, activeCascadeId) {
+        orchState.unsentTombstonesFor(activeCascadeId).map { tombstone ->
+            UnsentQueuedMessageSlot(
+                id = tombstone.id,
+                item = dev.antigravity.shared.model.QueuedMessageItem(
+                    id = tombstone.id,
+                    text = tombstone.text,
+                    attachments = tombstone.attachments,
+                    cascadeId = tombstone.cascadeId,
+                ),
+                originalIndex = tombstone.slotIndex,
+            )
         }
+    }
+    var preEditDraftBackup by remember(activeCascadeId) { mutableStateOf("") }
+
+    fun beginEditingQueued(queued: dev.antigravity.shared.model.QueuedMessageItem) {
+        if (activeEditingQueuedId == null) {
+            preEditDraftBackup = localDraftText
+        }
+        coordinator.beginEditingQueuedMessage(queued.id)
+        localDraftText = queued.text
+        coordinator.chatStore.setDraftInputText(queued.text)
     }
 
-    fun restoreQueuedToComposer(queued: dev.antigravity.shared.model.QueuedMessageItem) {
-        coordinator.removeQueuedMessage(queued.id)
-        val existing = localDraftText.trim()
-        val merged = when {
-            existing.isEmpty() -> queued.text
-            queued.text.isEmpty() -> localDraftText
-            else -> "${localDraftText}\n${queued.text}"
-        }
-        localDraftText = merged
-        coordinator.chatStore.setDraftInputText(merged)
-        queued.attachments.forEach { chip ->
-            coordinator.workspaceStore.addComposerChip(chip)
-        }
+    fun cancelEditingQueued() {
+        coordinator.cancelEditingQueuedMessage()
+        localDraftText = preEditDraftBackup
+        coordinator.chatStore.setDraftInputText(preEditDraftBackup)
+        preEditDraftBackup = ""
     }
 
-    fun steerOrSendQueued(queued: dev.antigravity.shared.model.QueuedMessageItem) {
+    fun confirmEditingQueued() {
+        val editingId = activeEditingQueuedId ?: return
+        coordinator.commitEditingQueuedMessage(
+            newText = localDraftText,
+            attachments = workspaceState.attachedComposerChips,
+            id = editingId,
+        )
+        localDraftText = preEditDraftBackup
+        coordinator.chatStore.setDraftInputText(preEditDraftBackup)
+        preEditDraftBackup = ""
+    }
+
+    fun sendAllQueuedNow() {
         isAutoScrollPinnedToBottom = true
         effectiveSendScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                coordinator.steerQueuedMessage(
-                    queuedId = queued.id,
+                coordinator.steerAllQueuedMessages(
                     cascadeId = activeCascadeId,
                     workspaceUri = activeSummary?.workspaceUri.orEmpty(),
                     modelId = effectiveModelId,
@@ -1020,9 +1016,11 @@ fun CascadeChatScreen(
         isActiveSessionHostOnline,
         connectionState.isDeviceNetworkReachable,
         activeQueuedMessages.size,
+        activeEditingQueuedId,
         hasPendingOrFailedSendForActive,
     ) {
         if (coordinator.isVerificationMode) return@LaunchedEffect
+        if (activeEditingQueuedId != null) return@LaunchedEffect
         if (activeCascadeId.isBlank() || isCascadeStreaming || !connectionState.isDeviceNetworkReachable) return@LaunchedEffect
         if (hasPendingOrFailedSendForActive || coordinator.chatStore.hasInFlightSend(activeCascadeId)) return@LaunchedEffect
         if (pendingWaitingStep != null ||
@@ -1174,12 +1172,43 @@ fun CascadeChatScreen(
             return
         }
 
+        // v3 Simple: Typing in composer while an approval or agent question is pending
+        // either answers the question freeform or denies the approval and redirects the agent.
+        if (!coordinator.isVerificationMode && activePendingDraft == null && pendingWaitingStep != null) {
+            val waitingReq = pendingWaitingStep.effectiveRequestedInteraction
+            if (waitingReq != null) {
+                localDraftText = ""
+                coordinator.chatStore.setDraftInputText("")
+                coordinator.workspaceStore.clearComposerChips()
+                val isWaitingQuestion = waitingReq.kind == RequestedInteraction.MemberKind.ASK_QUESTION ||
+                    waitingReq.kind == RequestedInteraction.MemberKind.ELICITATION
+                if (isWaitingQuestion) {
+                    dispatchWaitingInteractionDecision(
+                        step = pendingWaitingStep,
+                        decision = InteractionDecision.AnswerQuestion(
+                            selectedOptions = emptyList(),
+                            customWriteIn = text,
+                        ),
+                    )
+                } else {
+                    dispatchWaitingInteractionDecision(
+                        step = pendingWaitingStep,
+                        decision = InteractionDecision.Reject,
+                        denialFeedback = text,
+                    )
+                }
+                userSendScrollNonce += 1
+                return
+            }
+        }
+
         val isDraft = activeCascadeId.startsWith("cascade-new-")
         if (isMidTurnStreaming && chatState.activeSteps.isNotEmpty()) {
-            val shouldQueueMidTurn = strategyOverride == MessageDeliveryStrategy.WHEN_IDLE ||
-                (strategyOverride == null && isLiveOrPaired && defaultMidTurnStrategy == MessageDeliveryStrategy.WHEN_IDLE)
-            val shouldSteerMidTurn = strategyOverride == MessageDeliveryStrategy.NEXT_INVOCATION ||
-                (strategyOverride == null && isLiveOrPaired && defaultMidTurnStrategy == MessageDeliveryStrategy.NEXT_INVOCATION)
+            val shouldSteerMidTurn = strategyOverride == MessageDeliveryStrategy.NEXT_INVOCATION
+            val shouldQueueMidTurn = !shouldSteerMidTurn && (
+                strategyOverride == MessageDeliveryStrategy.WHEN_IDLE ||
+                    (strategyOverride == null && isLiveOrPaired)
+                )
             if (shouldQueueMidTurn) {
                 coordinator.enqueueFollowUpMessage(
                     cascadeId = activeCascadeId,
@@ -2362,116 +2391,29 @@ fun CascadeChatScreen(
                 }
 
 
-                if (waitingForDock != null && dockInteraction != null && isQuestionGate) {
-                    val questionPreview = dockInteraction.askQuestion?.question?.trim()?.takeIf { it.isNotEmpty() }
-                        ?: dockInteraction.rawSummary?.trim()?.takeIf { it.isNotEmpty() }
-                        ?: tr("Tap to answer agent question", "点击回答 Agent 的问题")
-                    val questionSubtitle = when {
-                        !waitingForDock.subagentRole.isNullOrBlank() -> tr(
-                            "${waitingForDock.subagentRole} · Question pending",
-                            "${waitingForDock.subagentRole} · 待回答问题",
-                        )
-                        waitingForDock.isSubagentWaitingStep -> tr(
-                            "Subagent question · Step ${waitingForDock.stepIndex + 1}",
-                            "子代理提问 · 第 ${waitingForDock.stepIndex + 1} 步",
-                        )
-                        else -> tr(
-                            "Question pending · Step ${waitingForDock.stepIndex + 1}",
-                            "待回答问题 · 第 ${waitingForDock.stepIndex + 1} 步",
-                        )
-                    }
-                    val cardInteraction = remember { MutableInteractionSource() }
-                    Surface(
-                        onClick = {
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
-                            activeQuestionSheetStep = waitingForDock
-                        },
-                        interactionSource = cardInteraction,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
-                            .antigravityTactilePress(cardInteraction)
-                            .testTag("card-docked-question-${waitingForDock.stepIndex}"),
-                        shape = RoundedCornerShape(18.dp),
-                        color = colors.surfaceCard,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.accentPeriwinkle),
-                            )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                Text(
-                                    text = questionPreview,
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                    color = colors.inkReading,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = questionSubtitle,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    ),
-                                    color = colors.inkSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(100.dp),
-                                color = colors.accentPeriwinkle,
-                            ) {
-                                Text(
-                                    text = tr("Answer", "回答"),
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                    color = colors.inkOnPrimaryCta,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                )
-                            }
-                        }
-                    }
+                val pendingAskQueueCountLabel = if (pendingWaitingCount > 1) {
+                    tr("1 of $pendingWaitingCount", "1 / $pendingWaitingCount")
+                } else {
+                    null
                 }
 
-                // Dimmed right-aligned queued message bubble (tap -> native M3 menu -> Bottom Sheet)
-                if (activeQueuedMessages.isNotEmpty()) {
-                    QueuedMessagesTray(
-                        items = activeQueuedMessages,
-                        isStreaming = isCascadeStreaming,
-                        onOpenSheet = {
+                if (waitingForDock != null && dockInteraction != null && isQuestionGate) {
+                    DockedAgentQuestionPanel(
+                        step = waitingForDock,
+                        requested = dockInteraction,
+                        structuredSteps = chatState.structuredQuestions,
+                        onSubmit = { decision ->
                             keyboardController?.hide()
                             focusManager.clearFocus()
-                            showQueuedMessagesSheet = true
+                            dispatchWaitingInteractionDecision(
+                                step = waitingForDock,
+                                decision = decision,
+                            )
                         },
-                        onEditItem = { queued -> restoreQueuedToComposer(queued) },
-                        onSteerItem = { queued -> steerOrSendQueued(queued) },
-                        onRemoveItem = { queued -> coordinator.removeQueuedMessage(queued.id) },
-                        onClearAll = {
-                            activeQueuedMessages.forEach { coordinator.removeQueuedMessage(it.id) }
-                        },
-                        modifier = Modifier
-                            .padding(horizontal = 12.dp)
-                            .padding(top = 6.dp, bottom = 2.dp),
+                        queueCountLabel = pendingAskQueueCountLabel,
+                        isSubmitting = chatState.isSubmittingApproval(activeCascadeId, waitingForDock),
+                        failureMessage = chatState.approvalFailureMessage(activeCascadeId, waitingForDock),
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
                     )
                 }
 
@@ -2537,6 +2479,8 @@ fun CascadeChatScreen(
                             worktreeLabel = branchForPopover.ifBlank { null },
                             isDocked = true,
                             onExpandedChange = { expanded -> isDockedApprovalExpanded = expanded },
+                            pendingAskIndex = 1,
+                            pendingAskTotal = pendingWaitingCount.coerceAtLeast(1),
                         )
                     }
                 }
@@ -2564,7 +2508,12 @@ fun CascadeChatScreen(
                     voiceContextHint = voiceContextHint,
                     isCascadeStreaming = isCascadeStreaming,
                     isMidTurnStreaming = isMidTurnStreaming,
-                    defaultMidTurnIsSteer = defaultMidTurnIsSteer,
+                    isWaitingForApproval = hasDockedApprovalCard,
+                    isWaitingForQuestion = waitingForDock != null && dockInteraction != null && isQuestionGate,
+                    isExistingChat = displayItems.isNotEmpty() || chatState.activeSteps.isNotEmpty(),
+                    isEditingQueuedMessage = activeEditingQueuedId != null,
+                    onCancelQueuedEdit = { cancelEditingQueued() },
+                    onConfirmQueuedEdit = { confirmEditingQueued() },
                     onAddContext = onOpenAddContext,
                     onOpenModelAndMode = onOpenModelAndMode,
                     onOpenVoice = {
@@ -3544,6 +3493,11 @@ fun CascadeChatScreen(
                 }
                 val hasRenderedRows = renderedRows.isNotEmpty()
                 val lastRenderedRowId = renderedRows.lastOrNull()?.id
+                val hasTrailingLiveRunningLine = isCascadeStreaming &&
+                    !isOfflineReconnecting &&
+                    pendingWaitingStep == null &&
+                    renderedRows.lastOrNull() !is CascadeTimelineRow.EvidenceGroupHeader
+                val hasTrailingQueuedBubbles = activeQueuedMessages.isNotEmpty() || activeUnsentSlots.isNotEmpty()
                 val tailFollowSignature = remember(
                     chatState.activeSteps.size,
                     displayItems.size,
@@ -3561,6 +3515,9 @@ fun CascadeChatScreen(
                     hiddenPrefixCount > 0,
                     subagentWaitingItemCount,
                     isCascadeStreaming,
+                    hasTrailingLiveRunningLine,
+                    activeQueuedMessages.size,
+                    activeUnsentSlots.size,
                     isOfflineReconnecting,
                 ) {
                     var h = chatState.activeSteps.size * 31 + displayItems.size
@@ -3578,6 +3535,8 @@ fun CascadeChatScreen(
                     h = h * 31 + if (hiddenPrefixCount > 0) 1 else 0
                     h = h * 31 + subagentWaitingItemCount
                     h = h * 31 + if (isCascadeStreaming) 1 else 0
+                    h = h * 31 + if (hasTrailingLiveRunningLine) 1 else 0
+                    h = h * 31 + activeQueuedMessages.size * 7 + activeUnsentSlots.size
                     h = h * 31 + if (isOfflineReconnecting) 1 else 0
                     h
                 }
@@ -3588,6 +3547,8 @@ fun CascadeChatScreen(
                         hiddenPrefixCount = hiddenPrefixCount,
                         hasTopLoadEarlierItem = hiddenPrefixCount > 0 || hasUnloadedServerHistoryPrefix,
                         subagentWaitingItemCount = subagentWaitingItemCount,
+                        hasTrailingLiveRunningLine = hasTrailingLiveRunningLine,
+                        hasTrailingQueuedBubbles = hasTrailingQueuedBubbles,
                         hasTrailingOfflineLiveLine = isOfflineReconnecting,
                     ),
                 )
@@ -4005,6 +3966,15 @@ fun CascadeChatScreen(
                         isSessionStreaming = isCascadeStreaming,
                     )
                 }
+                val latestAssistantReplyStepId = remember(chatState.activeSteps) {
+                    chatState.activeSteps.lastOrNull {
+                        (it.type == CortexStepType.PLANNER_RESPONSE || it.type == CortexStepType.NOTIFY_USER) &&
+                            !it.plannerResponse?.response.isNullOrBlank()
+                    }?.id
+                }
+                val activeTurnStartedAtEpochMs = remember(displayItems) {
+                    CascadeDisplayItem.activeTurnStartedAtEpochMs(displayItems)
+                }
 
                 CompositionLocalProvider(
                     LocalEmbedResourceResolver provides embedResourceResolver,
@@ -4170,6 +4140,7 @@ fun CascadeChatScreen(
                                     },
                                     onTogglePlan = { coordinator.chatStore.toggleStepPlanExpanded(group.id) },
                                     onOpenPlanReview = onOpenPlanReview,
+                                    turnStartedAtEpochMs = if (row.isTrailingItem) activeTurnStartedAtEpochMs else null,
                                 )
                             }
 
@@ -4247,12 +4218,7 @@ fun CascadeChatScreen(
                                     isTrailingItem = isTrailingItem,
                                     isSessionStreaming = isCascadeStreaming || coordinator.isVerificationMode,
                                     onApproveCommand = {
-                                        val decision = if (coordinator.isVerificationMode) {
-                                            InteractionDecision.AllowWithBiometric
-                                        } else {
-                                            InteractionDecision.AllowOnce
-                                        }
-                                        dispatchWaitingInteractionDecision(step = step, decision = decision)
+                                        dispatchWaitingInteractionDecision(step = step, decision = InteractionDecision.AllowOnce)
                                     },
                                     onDenyCommand = {
                                         dispatchWaitingInteractionDecision(step = step, decision = InteractionDecision.Reject)
@@ -4329,10 +4295,8 @@ fun CascadeChatScreen(
                                     onOpenPullRequest = { pr ->
                                         coordinator.markPullRequestOpenedExternally(pr)
                                     },
-                                    showFooterActions = !coordinator.isVerificationMode && (
-                                        step.type == CortexStepType.USER_INPUT ||
-                                            step.id in assistantFooterEligibleStepIds
-                                    ),
+                                    showFooterActions = !coordinator.isVerificationMode &&
+                                        step.id in assistantFooterEligibleStepIds,
                                     selectedFeedback = chatState.feedbackForStep(step.id),
                                     onSelectFeedback = { feedbackKind ->
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -4442,6 +4406,8 @@ fun CascadeChatScreen(
                                     },
                                     hostLabel = cleanHostLabel,
                                     workspacePath = activeSummary?.workspaceUri,
+                                    onOpenActivity = onOpenActivityCenter,
+                                    isLatestAssistantReply = step.id == latestAssistantReplyStepId,
                                 )
                                 }
                             }
@@ -4524,6 +4490,61 @@ fun CascadeChatScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    if (hasTrailingLiveRunningLine) {
+                        item(
+                            key = "chat-live-running-line",
+                            contentType = "live_running_turn_line",
+                        ) {
+                            LiveTurnRunningLine(
+                                title = CascadeDisplayItem.activeTurnLatestFocus(displayItems)
+                                    ?: tr("Thinking…", "思考中…"),
+                                turnStartedAtEpochMs = activeTurnStartedAtEpochMs,
+                                animated = !coordinator.isVerificationMode,
+                                modifier = Modifier
+                                    .padding(top = 10.dp)
+                                    .testTag("row-live-running-turn"),
+                            )
+                        }
+                    }
+
+                    if (hasTrailingQueuedBubbles) {
+                        item(
+                            key = "queued-inline-bubbles",
+                            contentType = "queued_inline_bubbles",
+                        ) {
+                            QueuedInlineBubblesSection(
+                                items = activeQueuedMessages,
+                                editingMessageId = activeEditingQueuedId,
+                                isHostOnline = !connectionState.hasPairedBackend || isActiveSessionHostOnline,
+                                hostDisplayName = cleanHostLabel,
+                                unsentSlots = activeUnsentSlots,
+                                onEditItem = { queued -> beginEditingQueued(queued) },
+                                onUnsendItem = { queued, _ ->
+                                    if (activeEditingQueuedId == queued.id) {
+                                        cancelEditingQueued()
+                                    }
+                                    coordinator.unsendQueuedMessage(queued.id)
+                                },
+                                onSendAllNow = { sendAllQueuedNow() },
+                                onReEditUnsent = { slot ->
+                                    val restored = coordinator.reEditUnsentQueuedMessage(
+                                        tombstoneId = slot.id,
+                                        cascadeId = activeCascadeId,
+                                    )
+                                    if (restored != null) {
+                                        val merged = dev.antigravity.shared.model.UnsentQueuedTombstone.mergeIntoDraft(
+                                            existingDraft = localDraftText,
+                                            restoredText = restored.text,
+                                        )
+                                        localDraftText = merged
+                                        coordinator.chatStore.setDraftInputText(merged)
+                                    }
+                                },
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
                         }
                     }
 
@@ -5056,53 +5077,6 @@ fun CascadeChatScreen(
         }
     }
 
-    if (showQueuedMessagesSheet && activeQueuedMessages.isNotEmpty()) {
-        QueuedMessagesBottomSheet(
-            items = activeQueuedMessages,
-            isStreaming = isCascadeStreaming,
-            onEditItem = { queued ->
-                restoreQueuedToComposer(queued)
-                showQueuedMessagesSheet = false
-            },
-            onSteerItem = { queued ->
-                steerOrSendQueued(queued)
-            },
-            onRemoveItemWithUndo = { queued, removedIndex ->
-                coordinator.removeQueuedMessage(queued.id)
-                scope.launch {
-                    queuedUndoSnackbarHostState.currentSnackbarData?.dismiss()
-                    val result = queuedUndoSnackbarHostState.showSnackbar(
-                        message = queuedRemovedSnackbarMessage,
-                        actionLabel = queuedUndoSnackbarAction,
-                        duration = SnackbarDuration.Short,
-                    )
-                    if (result == SnackbarResult.ActionPerformed) {
-                        queuedUndoGeneration += 1
-                        coordinator.reinsertQueuedMessage(
-                            item = queued,
-                            cascadeId = activeCascadeId,
-                            index = removedIndex,
-                        )
-                    }
-                }
-            },
-            onMoveItem = { fromIndex, toIndex ->
-                coordinator.moveQueuedMessage(
-                    cascadeId = activeCascadeId,
-                    from = fromIndex,
-                    to = toIndex,
-                )
-            },
-            onClearAll = {
-                queuedUndoSnackbarHostState.currentSnackbarData?.dismiss()
-                activeQueuedMessages.forEach { coordinator.removeQueuedMessage(it.id) }
-                showQueuedMessagesSheet = false
-            },
-            onDismiss = { showQueuedMessagesSheet = false },
-            undoGeneration = queuedUndoGeneration,
-        )
-    }
-
     approvalCommandDetailPreview?.let { preview ->
         ApprovalCommandDetailBottomSheet(
             preview = preview,
@@ -5111,37 +5085,11 @@ fun CascadeChatScreen(
     }
 
     fullScreenCommandOutputPreview?.let { preview ->
-        CommandOutputFullScreenDialog(
-            preview = preview,
+        ApprovalCommandDetailBottomSheet(
+            preview = ApprovalCommandDetailPreview.fromCommandOutput(preview = preview),
             onDismiss = { fullScreenCommandOutputPreview = null },
         )
     }
-
-    activeQuestionSheetStep?.let { questionStep ->
-        val questionReq = questionStep.effectiveRequestedInteraction
-        if (questionReq != null) {
-            AnswerQuestionBottomSheet(
-                step = questionStep,
-                requested = questionReq,
-                structuredSteps = chatState.structuredQuestions,
-                onSubmit = { decision ->
-                    activeQuestionSheetStep = null
-                    dispatchWaitingInteractionDecision(step = questionStep, decision = decision)
-                },
-                onDismiss = { activeQuestionSheetStep = null },
-            )
-        }
-    }
-
-    SnackbarHost(
-        hostState = queuedUndoSnackbarHostState,
-        modifier = Modifier
-            .align(Alignment.BottomCenter)
-            .navigationBarsPadding()
-            .imePadding()
-            .padding(horizontal = style.spacing.s16, vertical = style.spacing.s12)
-            .testTag("queued-undo-snackbar"),
-    )
     }
 }
 
@@ -5381,7 +5329,12 @@ private fun ChatComposerCard(
     voiceContextHint: String? = null,
     isCascadeStreaming: Boolean = false,
     isMidTurnStreaming: Boolean = false,
-    defaultMidTurnIsSteer: Boolean = false,
+    isWaitingForApproval: Boolean = false,
+    isWaitingForQuestion: Boolean = false,
+    isExistingChat: Boolean = true,
+    isEditingQueuedMessage: Boolean = false,
+    onCancelQueuedEdit: () -> Unit = {},
+    onConfirmQueuedEdit: () -> Unit = {},
     onAddContext: () -> Unit,
     onOpenModelAndMode: () -> Unit = {},
     onOpenVoice: () -> Unit,
@@ -5407,7 +5360,6 @@ private fun ChatComposerCard(
     var editHandoffHighlight by remember { mutableStateOf(false) }
     var isInputFocused by remember { mutableStateOf(false) }
     var chatVoiceMenuExpanded by remember { mutableStateOf(false) }
-    var sendStrategyMenuExpanded by remember { mutableStateOf(false) }
 
     // Board 060/159: Inline 2-row voice recording card replaces text composer during live dictation
     if (isVoiceToolbarActive) {
@@ -5443,16 +5395,14 @@ private fun ChatComposerCard(
     }
 
     val hasContent = draftText.isNotBlank() || chips.isNotEmpty() || !workflowCommand.isNullOrBlank()
-    val isComposerExpanded = isComposerExpandedState(
+    val isComposerExpanded = isEditingQueuedMessage || isComposerExpandedState(
         isInputFocused = isInputFocused,
         draftText = draftText,
         hasAttachments = chips.isNotEmpty(),
         workflowCommand = workflowCommand,
     )
-    val canSendNow = hasContent && !isSendBlocked
-    val showStopAction = !hasContent && isCascadeStreaming && !isSendBlocked
-    val showExternalActionButton = hasContent || showStopAction
-    val showSteerPrimaryIcon = canSendNow && isMidTurnStreaming && defaultMidTurnIsSteer
+    val showStopAction = !isEditingQueuedMessage && !hasContent && isCascadeStreaming && !isSendBlocked
+    val showExternalActionButton = isEditingQueuedMessage || hasContent || showStopAction
     val expandedToolbarAlpha by animateFloatAsState(
         targetValue = if (isComposerExpanded) 1f else 0f,
         animationSpec = AntigravityMotion.Composer.toolbarFadeSpec(
@@ -5483,31 +5433,14 @@ private fun ChatComposerCard(
     )
     val shellShape = RoundedCornerShape(style.radii.xxl28)
 
-    val actionInteraction = remember { MutableInteractionSource() }
-    val actionPressed by actionInteraction.collectIsPressedAsState()
-    val actionCornerRadius by animateDpAsState(
-        targetValue = if (actionPressed) {
-            AntigravityMotion.Composer.AndroidActionPressedRadius
-        } else {
-            AntigravityMotion.Composer.AndroidActionIdleRadius
-        },
-        animationSpec = AntigravityMotion.Composer.shapeMorphSpec(style.reducedMotion),
-        label = "chat-composer-action-radius",
+    val placeholderText = resolveComposerPlaceholder(
+        isRunning = isCascadeStreaming,
+        isWaitingForApproval = isWaitingForApproval,
+        isWaitingForQuestion = isWaitingForQuestion,
+        isExistingChat = isExistingChat,
+        isHostOffline = isHostOffline,
+        isEditingQueuedMessage = isEditingQueuedMessage,
     )
-
-    val placeholderText = when {
-        isHostOffline -> tr("Queue a message for when it’s back", "离线排队，恢复后自动发送")
-        isMidTurnStreaming && defaultMidTurnIsSteer -> tr("Reply to steer, or queue…", "回复以引导或排队…")
-        isCascadeStreaming -> tr("Reply to steer, or queue…", "回复以引导或排队…")
-        else -> tr("Ask anything…", "输入任何问题…")
-    }
-
-    val sendCd = when {
-        showStopAction -> tr("Stop agent", "停止代理")
-        showSteerPrimaryIcon -> tr("Steer agent at next step", "下一步立即引导代理")
-        isMidTurnStreaming && canSendNow -> tr("Queue follow-up message", "排队等待当前轮结束发送")
-        else -> tr("Send message", "发送消息")
-    }
 
     val chatSlashVisual = remember(colors.slotIonBlue) {
         SlashCommandHighlightVisualTransformation(
@@ -5543,6 +5476,10 @@ private fun ChatComposerCard(
             shadowElevation = 0.dp,
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
+                if (isEditingQueuedMessage) {
+                    V3EditingQueuedMessageBar(onCancel = onCancelQueuedEdit)
+                }
+
                 // Attached File / Folder / Media Chips Row (Board 057: 32dp r8 MIT-icon mono chips)
                 if (chips.isNotEmpty()) {
                     ComposerAttachmentsStrip(
@@ -5854,141 +5791,37 @@ private fun ChatComposerCard(
             }
         }
 
-        // Right Sibling 48×48dp Rounded-Square Action Button (16dp -> 12dp press morph, Boards 052, 057–059, 158)
+        // Right Sibling 48×48dp Rounded-Square Action Button (UE v3 Simple: tap = queue while running, long-press = send now, ✓ = save edit)
         if (showExternalActionButton) {
-            val actionShape = RoundedCornerShape(actionCornerRadius)
-            val actionBg = when {
-                showStopAction -> colors.surfacePopover
-                canSendNow -> colors.monochromeCtaBackground
-                else -> colors.tonalButtonBackground
-            }
-            val actionFg = if (canSendNow) colors.monochromeCtaForeground else colors.inkMuted
-            val actionEnabled = showStopAction || canSendNow
-
-            Box {
-                Box(
-                    modifier = Modifier
-                        .size(style.metrics.minTouchTarget)
-                        .clip(actionShape)
-                        .background(actionBg)
-                        .let { base ->
-                            if (showStopAction) {
-                                base.border(BorderStroke(1.dp, colors.cardBorder), actionShape)
-                            } else {
-                                base
-                            }
-                        }
-                        .combinedClickable(
-                            enabled = actionEnabled,
-                            interactionSource = actionInteraction,
-                            indication = null,
-                            role = Role.Button,
-                            onClickLabel = sendCd,
-                            onClick = {
-                                if (showStopAction) {
-                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                    onStop()
-                                } else if (canSendNow) {
-                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                    onSendWithStrategy(null)
-                                    keyboardController?.hide()
-                                    focusManager.clearFocus()
-                                }
-                            },
-                            onLongClick = {
-                                if (canSendNow && isMidTurnStreaming) {
-                                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                                    sendStrategyMenuExpanded = true
-                                }
-                            },
-                        )
-                        .semantics { contentDescription = sendCd }
-                        .testTag(if (showStopAction) "composer-btn-stop" else "composer-btn-send"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (showStopAction) {
-                        Box(
-                            modifier = Modifier
-                                .size(14.dp)
-                                .clip(RoundedCornerShape(style.radii.xs4))
-                                .background(colors.slotCoral),
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (showSteerPrimaryIcon) Icons.Rounded.Bolt else Icons.Rounded.ArrowUpward,
-                            contentDescription = sendCd,
-                            tint = actionFg,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-
-                // Board 057: "Send while running" floating menu (`260dp r16 surfacePopover`)
-                DropdownMenu(
-                    expanded = sendStrategyMenuExpanded,
-                    onDismissRequest = { sendStrategyMenuExpanded = false },
-                    shape = RoundedCornerShape(style.radii.lg16),
-                    containerColor = colors.surfacePopover,
-                    border = BorderStroke(1.dp, colors.cardBorder),
-                    shadowElevation = 8.dp,
-                    modifier = Modifier
-                        .width(260.dp)
-                        .testTag("composer-running-send-menu"),
-                ) {
-                    Text(
-                        text = tr("Send while running", "运行中发送方式"),
-                        style = style.typography.secondary.copy(
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = colors.inkSecondary,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                    )
-                    PocketIonFloatingMenuRow(
-                        title = tr("Queue", "排队发送"),
-                        subtitle = tr("Send after this step", "当前步骤结束后发送"),
-                        leadingIcon = Icons.Rounded.History,
-                        selected = !defaultMidTurnIsSteer,
-                        onClick = {
-                            sendStrategyMenuExpanded = false
-                            onSendWithStrategy(MessageDeliveryStrategy.WHEN_IDLE)
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
-                        },
-                        modifier = Modifier.testTag("send-menu-queue"),
-                    )
-                    PocketIonFloatingMenuRow(
-                        title = tr("Steer now", "立即引导"),
-                        subtitle = tr("Agent reads it mid-step", "代理将在步骤中读取"),
-                        leadingIcon = Icons.Rounded.Bolt,
-                        selected = defaultMidTurnIsSteer,
-                        onClick = {
-                            sendStrategyMenuExpanded = false
-                            onSendWithStrategy(MessageDeliveryStrategy.NEXT_INVOCATION)
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
-                        },
-                        modifier = Modifier.testTag("send-menu-steer"),
-                    )
-                    HorizontalDivider(
-                        color = colors.subtleDivider,
-                        modifier = Modifier.padding(vertical = 4.dp),
-                    )
-                    PocketIonFloatingMenuRow(
-                        title = tr("Stop & send now", "停止并立即发送"),
-                        leadingIcon = Icons.Rounded.Stop,
-                        isDestructive = true,
-                        onClick = {
-                            sendStrategyMenuExpanded = false
-                            onStop()
-                            onSendWithStrategy(MessageDeliveryStrategy.WHEN_IDLE)
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
-                        },
-                        modifier = Modifier.testTag("send-menu-stop-and-send"),
-                    )
-                }
-            }
+            V3ComposerSendButton(
+                hasContent = hasContent,
+                isRunning = isCascadeStreaming,
+                isSendBlocked = isSendBlocked,
+                isWaitingForInput = isWaitingForApproval || isWaitingForQuestion,
+                isHostOffline = isHostOffline,
+                isEditingQueuedMessage = isEditingQueuedMessage,
+                onSend = {
+                    onSendWithStrategy(null)
+                    keyboardController?.hide()
+                    focusManager.clearFocus()
+                },
+                onQueueSend = {
+                    onSendWithStrategy(MessageDeliveryStrategy.WHEN_IDLE)
+                    keyboardController?.hide()
+                    focusManager.clearFocus()
+                },
+                onSendNow = {
+                    onSendWithStrategy(MessageDeliveryStrategy.NEXT_INVOCATION)
+                    keyboardController?.hide()
+                    focusManager.clearFocus()
+                },
+                onConfirmQueuedEdit = {
+                    onConfirmQueuedEdit()
+                    keyboardController?.hide()
+                    focusManager.clearFocus()
+                },
+                onStop = onStop,
+            )
         }
     }
 }

@@ -799,7 +799,8 @@ public struct CascadeChatViewController: View {
             let latestConversationalStepIndex,
             let lastUserStepIndex,
             let isForkingConversation,
-            let showAssistantFooter
+            let showAssistantFooter,
+            let isLatestAssistantReply
         ):
             CascadeStepCellView(
                 store: store,
@@ -811,6 +812,7 @@ public struct CascadeChatViewController: View {
                 precomputedLatestConversationalStepIndex: latestConversationalStepIndex,
                 precomputedLastUserStepIndex: lastUserStepIndex,
                 showAssistantFooter: showAssistantFooter,
+                isLatestAssistantReply: isLatestAssistantReply,
                 onRequestRevert: {
                     pendingRevertStep = step
                 }
@@ -912,6 +914,7 @@ public struct CascadeChatViewController: View {
                 isCascadeStreaming: isActivelyStreamingTrailing,
                 shouldAnimateLive: shouldAnimateLive,
                 workspacePath: workspacePath,
+                turnStartedAt: isTrailingItem ? store.activeTurnStartedAt : nil,
                 lang: lang,
                 onToggleExpanded: {
                     store.toggleEvidenceGroupExpanded(groupId: groupId)
@@ -1036,6 +1039,30 @@ public struct CascadeChatViewController: View {
                 lang: lang
             )
             .padding(.top, PocketIonSpacing.s8)
+        case .queuedInlineSection(let slots, let editingItemId, let captionState):
+            QueuedInlineBubblesView(
+                slots: slots,
+                editingItemId: editingItemId,
+                captionState: captionState,
+                lang: lang,
+                onEdit: { item in
+                    store.beginEditingQueuedMessage(id: item.id)
+                    draftState.draftText = store.composerDraftText
+                },
+                onUnsend: { item in
+                    store.unsendQueuedMessage(id: item.id)
+                    draftState.draftText = store.composerDraftText
+                },
+                onSendNow: {
+                    store.sendAllQueuedMessagesNow()
+                },
+                onReedit: { unsent in
+                    store.reeditUnsentQueuedMessage(id: unsent.id)
+                    draftState.draftText = store.composerDraftText
+                }
+            )
+            .equatable()
+            .padding(.top, PocketIonSpacing.s8)
         }
     }
 
@@ -1098,7 +1125,8 @@ public struct CascadeChatViewController: View {
                         latestConversationalStepIndex: latestConversationalStepIndex,
                         lastUserStepIndex: lastUserStepIndex,
                         isForkingConversation: store.isForkingConversation,
-                        showAssistantFooter: assistantFooterEligibleStepIds.contains(step.id)
+                        showAssistantFooter: assistantFooterEligibleStepIds.contains(step.id),
+                        isLatestAssistantReply: step.id == latestAssistantReplyStepId
                     )
                 )
             case .evidenceGroupHeader(
@@ -1111,11 +1139,6 @@ public struct CascadeChatViewController: View {
                 let isTrailingItem
             ):
                 let isActivelyStreamingTrailing = isTrailingItem && store.isCascadeStreaming
-                let hasPlan = metadata.stepPlan.map { !$0.steps.isEmpty } ?? false
-                // Before the first step arrives: top strip only, zero empty card in the stream.
-                if isActivelyStreamingTrailing && stepCount == 0 && !hasPlan {
-                    continue
-                }
                 entries.append(
                     .evidenceGroupHeader(
                         groupId: groupId,
@@ -1159,6 +1182,21 @@ public struct CascadeChatViewController: View {
             }
         }
         let isHeaderOffline = store.hasPairedBackend && (!store.isDeviceNetworkReachable || !isActiveSessionHostOnline)
+        let queuedInlineSlots = mappedQueuedInlineSlots()
+        if !queuedInlineSlots.isEmpty && !isStaticESDDFixtureView {
+            let captionState: QueuedInlineCaptionState = {
+                if store.isEditingQueuedMessage { return .editingInPlace }
+                if isHeaderOffline { return .offline(hostName: activeHostDisplayName) }
+                return .online
+            }()
+            entries.append(
+                .queuedInlineSection(
+                    slots: queuedInlineSlots,
+                    editingItemId: store.editingQueuedMessageId,
+                    captionState: captionState
+                )
+            )
+        }
         if isHeaderOffline && activePendingDraft == nil && !isStaticESDDFixtureView {
             entries.append(
                 .offlineReconnecting(
@@ -1171,6 +1209,32 @@ public struct CascadeChatViewController: View {
             )
         }
         return entries
+    }
+
+    private var latestAssistantReplyStepId: String? {
+        store.activeSteps.last {
+            ($0.type == .plannerResponse || $0.type == .notifyUser)
+                && !($0.plannerResponse?.response.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                && $0.status != .error
+        }?.id
+    }
+
+    private func mappedQueuedInlineSlots() -> [QueuedInlineSlot] {
+        store.queuedChatSlots(for: store.activeCascadeId).map { slot in
+            switch slot {
+            case .queued(let item):
+                return .queued(item)
+            case .unsent(let tombstone):
+                return .unsent(
+                    QueuedUnsentMessage(
+                        id: tombstone.id,
+                        text: tombstone.text,
+                        attachments: tombstone.attachments,
+                        unsentAt: tombstone.unsentAt
+                    )
+                )
+            }
+        }
     }
 
     private func computeTimelineRenderFingerprint(
@@ -2211,7 +2275,8 @@ public struct CascadeChatViewController: View {
                                                     latestConversationalStepIndex: latestConversationalStepIndex,
                                                     lastUserStepIndex: lastUserStepIndex,
                                                     isForkingConversation: store.isForkingConversation,
-                                                    showAssistantFooter: assistantFooterEligibleStepIds.contains(step.id)
+                                                    showAssistantFooter: assistantFooterEligibleStepIds.contains(step.id),
+                                                    isLatestAssistantReply: step.id == latestAssistantReplyStepId
                                                 )
                                             )
                                         case .evidenceGroupHeader(
@@ -2224,11 +2289,6 @@ public struct CascadeChatViewController: View {
                                             let isTrailingItem
                                         ):
                                             let isActivelyStreamingTrailing = isTrailingItem && store.isCascadeStreaming
-                                            let hasPlan = metadata.stepPlan.map { !$0.steps.isEmpty } ?? false
-                                            // Before the first step arrives: top strip only, zero empty card in the stream.
-                                            if isActivelyStreamingTrailing && stepCount == 0 && !hasPlan {
-                                                continue
-                                            }
                                             entries.append(
                                                 .evidenceGroupHeader(
                                                     groupId: groupId,
@@ -2271,6 +2331,21 @@ public struct CascadeChatViewController: View {
                                             entries.append(.subagentWaiting(subStep))
                                         }
                                     }
+                                    let queuedInlineSlots = mappedQueuedInlineSlots()
+                                    if !queuedInlineSlots.isEmpty && !isStaticESDDFixtureView {
+                                        let captionState: QueuedInlineCaptionState = {
+                                            if store.isEditingQueuedMessage { return .editingInPlace }
+                                            if isHeaderOffline { return .offline(hostName: activeHostDisplayName) }
+                                            return .online
+                                        }()
+                                        entries.append(
+                                            .queuedInlineSection(
+                                                slots: queuedInlineSlots,
+                                                editingItemId: store.editingQueuedMessageId,
+                                                captionState: captionState
+                                            )
+                                        )
+                                    }
                                     if isHeaderOffline && activePendingDraft == nil && !isStaticESDDFixtureView {
                                         entries.append(
                                             .offlineReconnecting(
@@ -2288,6 +2363,10 @@ public struct CascadeChatViewController: View {
                                     var hasher = Hasher()
                                     hasher.combine(store.displayItemsRevisionByCascadeId[store.activeCascadeId] ?? 0)
                                     hasher.combine(store.timelineInteractionRevision)
+                                    hasher.combine(store.queuedMessages.count)
+                                    hasher.combine(store.editingQueuedMessageId)
+                                    hasher.combine(store.unsentQueuedMessages.count)
+                                    hasher.combine(latestAssistantReplyStepId)
                                     hasher.combine(allDisplayItems.count)
                                     hasher.combine(hiddenPrefixCount)
                                     hasher.combine(hasUnloadedServerHistoryPrefix)
@@ -2837,35 +2916,47 @@ public struct CascadeChatViewController: View {
                     .padding(.top, 4)
                 }
 
-                // Above-Composer Question Prompt Card (only for askQuestion/elicitation;
-                // command/file approvals coexist directly above the composer in `overlay:` per Boards 034/035).
                 if isStaticESDDFixtureView {
                     waitingStatusStrip(scrollProxy: scrollProxy)
                         .padding(.horizontal, 14)
                         .padding(.top, 4)
-                } else if activePendingDraft == nil,
-                          !isTurnStopped,
-                          bottomDockedApproval == nil,
-                          let waitingStep = store.pendingWaitingStep,
-                          let waitingReq = waitingStep.effectiveRequestedInteraction,
-                          (waitingReq.kind == .askQuestion || waitingReq.kind == .elicitation) {
-                    dockedQuestionPromptCard(for: waitingStep, requested: waitingReq)
-                        .padding(.horizontal, 14)
-                        .padding(.top, 6)
-                        .padding(.bottom, 2)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
                 } overlay: {
-                        // Docked Bottom Area (Boards 034 & 035):
-                        // Pending approvals dock cleanly ABOVE the live 3-part floating Liquid Glass composer
-                        // so users can still queue/steer messages while an approval waits.
+                        // Docked Bottom Area (UE v3 Simple):
+                        // One surface above the composer (approval OR agent question, one at a time with "1 of N").
+                        let pendingAsks = store.pendingWaitingSteps(for: store.activeCascadeId)
+                        let pendingAskTotal = max(1, pendingAsks.count)
+                        let pendingAskQueueCountLabel: String? = pendingAskTotal > 1
+                            ? lang.t("1 of \(pendingAskTotal)", "1 / \(pendingAskTotal)")
+                            : nil
+                        let bottomDockedQuestionStep: CascadeStep? = {
+                            guard !isStaticESDDFixtureView,
+                                  activePendingDraft == nil,
+                                  !isTurnStopped,
+                                  bottomDockedApproval == nil else { return nil }
+                            return V3DockedQuestionPanelView.activeQuestionStep(in: store)
+                        }()
                         VStack(spacing: PocketIonSpacing.s8) {
                             if let approval = bottomDockedApproval {
                                 StepInlineApprovalCardView(
                                     store: store,
                                     step: approval.step,
-                                    requested: approval.req
+                                    requested: approval.req,
+                                    presentationStyle: .docked,
+                                    pendingAskIndex: 1,
+                                    pendingAskTotal: pendingAskTotal
+                                )
+                                .padding(.horizontal, 12)
+                                .padding(.top, 4)
+                                .antigravityReadableContentWidth()
+                                .layoutPriority(1)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                            } else if let questionStep = bottomDockedQuestionStep {
+                                V3DockedQuestionPanelView(
+                                    store: store,
+                                    stepIndex: questionStep.stepIndex,
+                                    queueCountLabel: pendingAskQueueCountLabel
                                 )
                                 .padding(.horizontal, 12)
                                 .padding(.top, 4)
@@ -2881,6 +2972,8 @@ public struct CascadeChatViewController: View {
                                 isActiveSessionCloud: isActiveSessionCloud,
                                 isHostOffline: isHeaderOffline,
                                 isSendBlocked: isPendingDraftSendBlocked,
+                                isWaitingForApproval: bottomDockedApproval != nil,
+                                isWaitingForQuestion: bottomDockedQuestionStep != nil,
                                 persistsDraftToStore: !isStaticESDDFixtureView
                             ) {
                                 if let draft = activePendingDraft {
@@ -5283,6 +5376,8 @@ private struct CascadeComposerDockSection<Header: View>: View {
     let isActiveSessionCloud: Bool
     let isHostOffline: Bool
     let isSendBlocked: Bool
+    var isWaitingForApproval: Bool = false
+    var isWaitingForQuestion: Bool = false
     /// False for the static ESDD fixture view, whose sample draft must not overwrite the store draft.
     let persistsDraftToStore: Bool
     @ViewBuilder let header: () -> Header
@@ -5317,6 +5412,36 @@ private struct CascadeComposerDockSection<Header: View>: View {
                     } else {
                         draftState.isSlashPopupForced = true
                     }
+                },
+                isWaitingForApproval: isWaitingForApproval,
+                isWaitingForQuestion: isWaitingForQuestion,
+                showsQueuedMessagesPill: false,
+                isEditingQueuedMessage: store.isEditingQueuedMessage,
+                onConfirmQueuedEdit: {
+                    store.commitEditingQueuedMessage(newText: draftState.draftText)
+                    draftState.draftText = store.composerDraftText
+                },
+                onUnsendQueuedEdit: {
+                    store.commitEditingQueuedMessage(newText: "")
+                    draftState.draftText = store.composerDraftText
+                },
+                onCancelQueuedEdit: {
+                    store.cancelEditingQueuedMessage()
+                    draftState.draftText = store.composerDraftText
+                },
+                onSubmitApprovalFeedback: { text in
+                    _ = store.denyPendingApprovalAndSendMessage(text)
+                    draftState.draftText = ""
+                },
+                onSubmitQuestionAnswer: { text in
+                    _ = V3DockedQuestionPanelView.submitComposerFreeText(
+                        text,
+                        store: store,
+                        onAnswered: {
+                            draftState.draftText = ""
+                            store.composerDraftText = ""
+                        }
+                    )
                 }
             )
             .padding(.horizontal, 12)
@@ -5668,7 +5793,8 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         latestConversationalStepIndex: Int?,
         lastUserStepIndex: Int?,
         isForkingConversation: Bool,
-        showAssistantFooter: Bool
+        showAssistantFooter: Bool,
+        isLatestAssistantReply: Bool
     )
     case evidenceGroupHeader(
         groupId: String,
@@ -5702,6 +5828,11 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         pendingOutboxCount: Int,
         isUncachedEmpty: Bool
     )
+    case queuedInlineSection(
+        slots: [QueuedInlineSlot],
+        editingItemId: String?,
+        captionState: QueuedInlineCaptionState
+    )
 
     var id: String {
         switch self {
@@ -5709,7 +5840,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return "btn-load-earlier-messages"
         case .loadEarlierServerHistory:
             return "btn-load-earlier-server-history"
-        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _):
+        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _):
             return "\(step.id)-\(step.type.rawValue)"
         case .evidenceGroupHeader(let groupId, _, _, _, _, _, _, _, _, _, _):
             return groupId
@@ -5723,6 +5854,8 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return "subagent-waiting-\(step.waitingInteractionKey)"
         case .offlineReconnecting:
             return "chat-offline-reconnecting-line"
+        case .queuedInlineSection:
+            return "chat-queued-inline-section"
         }
     }
 
@@ -5752,9 +5885,9 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return .evidenceGroupHeader
         case .evidenceStepRow, .evidenceShowMoreRow:
             return .evidenceStepRow
-        case .subagentWaiting:
+        case .subagentWaiting, .queuedInlineSection:
             return .interactiveOrSpecial
-        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _):
+        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _):
             if step.isWaitingForUser || step.effectiveRequestedInteraction != nil {
                 return .interactiveOrSpecial
             }

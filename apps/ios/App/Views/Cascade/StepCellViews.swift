@@ -3437,34 +3437,11 @@ public struct CascadeStepCellView: View {
             }
 
             // Render interactive approval inline in static ESDD verification mode;
-            // in live mode, the active approval or question prompt is docked cleanly above the composer
-            // while the step inside the transcript displays a calm status line with zero duplicate buttons.
+            // UE v3 Simple: in live mode, the bottom docked approval/question panel is the sole waiting signal —
+            // never draw a duplicate "Waiting for your approval below" divider inside the transcript.
             if let waitingReq = effectiveWaitingReq {
-                let isQuestionGate = (waitingReq.kind == .askQuestion || waitingReq.kind == .elicitation)
-                // In live mode, the conversation stream never renders interactive approval popups inline;
-                // active approvals are always owned by the bottom dock above the composer.
                 let isDockedLiveApproval = shouldAnimateLive
-                if isDockedLiveApproval {
-                    // Board 034 / 035 Warm-Amber Waiting Divider Line above Docked Approval
-                    HStack(spacing: PocketIonSpacing.s10) {
-                        Rectangle()
-                            .fill(PocketIonAccentSlot.amber.swatchColor.opacity(0.28))
-                            .frame(height: 1)
-                        Text(
-                            isQuestionGate
-                                ? lang.t("Waiting for your answer below", "请在下方回答问题")
-                                : lang.t("Waiting for your approval below", "等待你在下方审批")
-                        )
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                        .fixedSize()
-                        Rectangle()
-                            .fill(PocketIonAccentSlot.amber.swatchColor.opacity(0.28))
-                            .frame(height: 1)
-                    }
-                    .padding(.vertical, PocketIonSpacing.s6)
-                    .accessibilityIdentifier("row-step-waiting-status-\(step.stepIndex)")
-                } else {
+                if !isDockedLiveApproval {
                     StepInlineApprovalCardView(
                         store: store,
                         step: step,
