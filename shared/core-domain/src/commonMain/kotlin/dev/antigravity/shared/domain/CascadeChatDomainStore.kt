@@ -482,6 +482,29 @@ public class CascadeChatDomainStore(
         MutableStateFlow<Map<String, Long>>(emptyMap())
     private val stepRangeCacheByCascadeId =
         MutableStateFlow<Map<String, Map<Int, CascadeStep>>>(emptyMap())
+    private val historyEpochVersionByCascadeId =
+        MutableStateFlow<Map<String, Long>>(emptyMap())
+
+    /**
+     * Monotonic per-conversation history epoch version that advances ONLY on destructive history
+     * transitions (revert/rollback, server truncation, or conversation reset) so normal streaming
+     * appends never invalidate in-flight older history pages while stale rollback pages are rejected.
+     */
+    public fun historyEpochVersion(cascadeId: String): Long =
+        historyEpochVersionByCascadeId.value[cascadeId] ?: 0L
+
+    internal fun bumpHistoryEpochVersion(cascadeId: String): Long {
+        if (cascadeId.isBlank()) return 0L
+        var updated = 0L
+        historyEpochVersionByCascadeId.update { prev ->
+            updated = (prev[cascadeId] ?: 0L) + 1L
+            prev + (cascadeId to updated)
+        }
+        return updated
+    }
+
+    internal fun cachedContiguousFloorBefore(cascadeId: String, beforeStepIndex: Int): Int =
+        CascadeStep.contiguousFloorBefore(cachedRangeSteps(cascadeId), beforeStepIndex)
 
     internal fun recordConfirmedStepsInRangeCache(cascadeId: String, steps: List<CascadeStep>) {
         if (cascadeId.isBlank() || steps.isEmpty()) return
@@ -1846,6 +1869,7 @@ public class CascadeChatDomainStore(
         if (previousRangeCache != null) {
             stepRangeCacheByCascadeId.update { it + (targetCascadeId to previousRangeCache.filterKeys { idx -> idx <= stepIndex }) }
         }
+        bumpHistoryEpochVersion(targetCascadeId)
         val removedIds = previousSteps.filter { it.stepIndex > stepIndex }.map { it.id }.toSet()
         val targetDraftKey = canonicalDraftKey(targetCascadeId)
         var revertedHome = ""
@@ -2562,12 +2586,25 @@ public class CascadeChatDomainStore(
             recordConfirmedStepsInRangeCache(cascadeId, confirmedBase)
         }
         recordConfirmedStepsInRangeCache(cascadeId, serverOnlyIncoming)
-        if (source != StepMergeSource.HISTORY_PAGE && source != StepMergeSource.DISK_CACHE && totalLengthHint != null && totalLengthHint >= 0) {
+        if (source != StepMergeSource.HISTORY_PAGE &&
+            source != StepMergeSource.DISK_CACHE &&
+            totalLengthHint != null &&
+            totalLengthHint >= 0
+        ) {
             val upperBound = maxOf(totalLengthHint, CascadeStep.coveredStepExtent(serverOnlyIncoming))
+            var truncatedRangeCache = false
             stepRangeCacheByCascadeId.update { prev ->
                 val cur = prev[cascadeId] ?: return@update prev
                 val trimmed = cur.filterKeys { idx -> idx < upperBound }
-                if (trimmed.size == cur.size) prev else prev + (cascadeId to trimmed)
+                if (trimmed.size == cur.size) {
+                    prev
+                } else {
+                    truncatedRangeCache = true
+                    prev + (cascadeId to trimmed)
+                }
+            }
+            if (truncatedRangeCache) {
+                bumpHistoryEpochVersion(cascadeId)
             }
         }
         val (confirmedMerged, tailPreserved) = MessageEchoReconciler.mergeServerSteps(
@@ -5153,6 +5190,9 @@ public class CascadeChatDomainStore(
         confirmedMappingsByCascadeId.value = emptyMap()
         stepMergeRevisionByCascadeId.value = emptyMap()
         stepRangeCacheByCascadeId.value = emptyMap()
+        historyEpochVersionByCascadeId.update { prev ->
+            prev.mapValues { (_, v) -> v + 1L }
+        }
         lastRealUserAccessEpochMsByCascadeId.value = emptyMap()
         userVisitCountByCascadeId.value = emptyMap()
         preloadOnlyCascadeIds.value = emptySet()

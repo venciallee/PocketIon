@@ -1879,11 +1879,25 @@ extension AntigravitySessionStore {
         availableRelayInstances = []
         connectionErrorText = nil
         connectionStatusText = "Not Connected"
+        deferredMenuHostSwitchTask?.cancel()
+        deferredMenuHostSwitchTask = nil
+        credentialPersistTask?.cancel()
+        credentialPersistTask = nil
         for task in inFlightHostRefreshTasks.values {
             task.cancel()
         }
         inFlightHostRefreshTasks.removeAll()
+        inFlightHostRefreshForceFullByKey.removeAll()
         refreshingHostScopeKeys.removeAll()
+        isVerifyingSelectedHost = false
+        verifyingTargetHostId = nil
+        isHydratingSelectedHostMetadata = false
+        targetVerificationState = nil
+        cachedSlashCommandsByHostId.removeAll()
+        lastConfirmedOnlineAtByHostId.removeAll()
+        summaryRevisionByHostKey.removeAll()
+        confirmedSyncedAtByHostKey.removeAll()
+        deviceSwitchTelemetry.clear()
         isRefreshingRelayHosts = false
         if !isVerificationMode {
             hasLiveCustomizationsCatalog = false
@@ -2089,6 +2103,8 @@ extension AntigravitySessionStore {
         guard !isVerificationMode else { return }
         guard !isNetworkingSuspended else { return }
         lastBackgroundedAt = Date()
+        isAppInForegroundForPaging = false
+        cancelSpeculativeHistoryPrefetch(cascadeId: nil, reason: "app-background")
         flushPendingStepsPersistence()
         flushPendingComposerDraftPersistence(force: true)
         isNetworkingSuspended = true
@@ -2099,11 +2115,16 @@ extension AntigravitySessionStore {
         recordConnectionDiagnostic(code: "bg-suspend", detail: "Suspended streams and timers for background")
         hostSwitchTask?.cancel()
         hostSwitchTask = nil
+        deferredMenuHostSwitchTask?.cancel()
+        deferredMenuHostSwitchTask = nil
         for task in inFlightHostRefreshTasks.values {
             task.cancel()
         }
         inFlightHostRefreshTasks.removeAll()
+        inFlightHostRefreshForceFullByKey.removeAll()
         refreshingHostScopeKeys.removeAll()
+        isVerifyingSelectedHost = false
+        verifyingTargetHostId = nil
         kmpConnectionStateTask?.cancel()
         kmpConnectionStateTask = nil
         kmpChatDeliveryStateTask?.cancel()
@@ -2142,6 +2163,7 @@ extension AntigravitySessionStore {
     /// Resumes connectivity cleanly when the screen unlocks or the app returns to `.active`:
     /// performs a single fresh reconciliation pass and restarts push streams + low-power scheduler.
     public func resumeNetworkingFromForeground() async {
+        isAppInForegroundForPaging = true
         cancelPendingBackgroundSuspension()
         guard !isVerificationMode else { return }
         if let existingTask = foregroundResumeTask {

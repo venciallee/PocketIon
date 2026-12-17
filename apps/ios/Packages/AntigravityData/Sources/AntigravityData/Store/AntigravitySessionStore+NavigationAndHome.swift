@@ -1456,19 +1456,45 @@ extension AntigravitySessionStore {
     @discardableResult
     internal func ensureInFlightHostRefreshTask(
         _ scope: AgentsHostFilterScope,
-        forceFullSync: Bool = false
+        forceFullSync: Bool = false,
+        skipRelayListRefresh: Bool = false,
+        expectedGeneration: UInt64? = nil,
+        activeSwitchId: String? = nil,
+        persistProjectionsAsync: Bool = false
     ) -> Task<Bool, Never> {
         let key = scope.id
         if let existingTask = inFlightHostRefreshTasks[key] {
-            return existingTask
+            let existingForceFull = inFlightHostRefreshForceFullByKey[key] ?? false
+            if !forceFullSync || existingForceFull {
+                if let activeSwitchId {
+                    deviceSwitchTelemetry.incrementCounters(activeSwitchId, coalescedHits: 1)
+                }
+                return existingTask
+            }
+            existingTask.cancel()
         }
 
         refreshingHostScopeKeys.insert(key)
+        inFlightHostRefreshForceFullByKey[key] = forceFullSync
+        nextHostRefreshToken &+= 1
+        let refreshToken = nextHostRefreshToken
+        inFlightHostRefreshTokenByKey[key] = refreshToken
         let task = Task<Bool, Never> { [weak self] in
             guard let self else { return false }
-            let ok = await self.executeScopedHostRefresh(scope, forceFullSync: forceFullSync)
-            self.inFlightHostRefreshTasks.removeValue(forKey: key)
-            self.refreshingHostScopeKeys.remove(key)
+            let ok = await self.executeScopedHostRefresh(
+                scope,
+                forceFullSync: forceFullSync,
+                skipRelayListRefresh: skipRelayListRefresh,
+                expectedGeneration: expectedGeneration,
+                activeSwitchId: activeSwitchId,
+                persistProjectionsAsync: persistProjectionsAsync
+            )
+            if self.inFlightHostRefreshTokenByKey[key] == refreshToken {
+                self.inFlightHostRefreshTasks.removeValue(forKey: key)
+                self.inFlightHostRefreshForceFullByKey.removeValue(forKey: key)
+                self.inFlightHostRefreshTokenByKey.removeValue(forKey: key)
+                self.refreshingHostScopeKeys.remove(key)
+            }
             return ok
         }
         inFlightHostRefreshTasks[key] = task
@@ -1481,9 +1507,20 @@ extension AntigravitySessionStore {
     @discardableResult
     public func refreshConversationsForHostScope(
         _ scope: AgentsHostFilterScope,
-        forceFullSync: Bool = false
+        forceFullSync: Bool = false,
+        skipRelayListRefresh: Bool = false,
+        expectedGeneration: UInt64? = nil,
+        activeSwitchId: String? = nil,
+        persistProjectionsAsync: Bool = false
     ) async -> Bool {
-        let task = ensureInFlightHostRefreshTask(scope, forceFullSync: forceFullSync)
+        let task = ensureInFlightHostRefreshTask(
+            scope,
+            forceFullSync: forceFullSync,
+            skipRelayListRefresh: skipRelayListRefresh,
+            expectedGeneration: expectedGeneration,
+            activeSwitchId: activeSwitchId,
+            persistProjectionsAsync: persistProjectionsAsync
+        )
         return await task.value
     }
 
@@ -1510,12 +1547,18 @@ extension AntigravitySessionStore {
 
     internal func executeScopedHostRefresh(
         _ scope: AgentsHostFilterScope,
-        forceFullSync: Bool
+        forceFullSync: Bool,
+        skipRelayListRefresh: Bool = false,
+        expectedGeneration: UInt64? = nil,
+        activeSwitchId: String? = nil,
+        persistProjectionsAsync: Bool = false
     ) async -> Bool {
         guard !isNetworkingSuspended else { return false }
         guard hostRefreshExecutorOverrideForTesting != nil || isDeviceNetworkReachable else { return false }
 
         let scopeSyncStartedAt = Date()
+        let syncStartMono = deviceSwitchTelemetry.nowMs()
+        let capturedGeneration = expectedGeneration ?? hostSwitchGeneration
         do {
             let result: ScopedWorkspaceSyncResult
             if let override = hostRefreshExecutorOverrideForTesting {
@@ -1523,7 +1566,7 @@ extension AntigravitySessionStore {
             } else if let kmpEngine {
                 let kmpSync = try await kmpEngine.refreshWorkspacesAndSummaries(
                     hostScope: scope,
-                    skipRelayListRefresh: false
+                    skipRelayListRefresh: skipRelayListRefresh
                 )
                 let succeededUuids = Set(kmpSync.succeededInstanceUuids)
                 let authoritativeUuids = Set(kmpSync.effectiveAuthoritativeSummaryInstanceUuids)
@@ -1610,14 +1653,52 @@ extension AntigravitySessionStore {
                     target: scope,
                     timeoutInterval: syncTimeout,
                     lightweightPoll: !forceFullSync && isRelay && isSummaryStreamHealthy,
-                    skipRelayListRefresh: false
+                    skipRelayListRefresh: skipRelayListRefresh
                 )
             }
 
             guard !isNetworkingSuspended else { return false }
-            await applyScopedHostRefreshResult(result, for: scope, operationStartedAt: scopeSyncStartedAt)
+            let generationStillCurrent = (hostSwitchGeneration == capturedGeneration)
+            if let activeSwitchId {
+                deviceSwitchTelemetry.recordSpan(
+                    activeSwitchId,
+                    name: "scoped_summary_workspace_sync",
+                    startedAtMonotonicMs: syncStartMono,
+                    parallelGroup: "remote_sync",
+                    reuseMode: skipRelayListRefresh ? .reused : .new,
+                    blocking: false,
+                    outcome: result.targetReachable ? "ok" : "partial"
+                )
+                if !generationStillCurrent {
+                    deviceSwitchTelemetry.incrementCounters(activeSwitchId, staleDrops: 1)
+                }
+            }
+            if result.targetReachable {
+                let now = Date()
+                if case .localHost(let id, _) = scope {
+                    lastConfirmedOnlineAtByHostId[id] = now
+                    confirmedSyncedAtByHostKey["host:\(id)"] = now
+                    summaryRevisionByHostKey["host:\(id)"] = (summaryRevisionByHostKey["host:\(id)"] ?? 0) + 1
+                } else if scope == .antigravityCloud {
+                    confirmedSyncedAtByHostKey["cloud"] = now
+                    summaryRevisionByHostKey["cloud"] = (summaryRevisionByHostKey["cloud"] ?? 0) + 1
+                }
+            }
+            await applyScopedHostRefreshResult(
+                result,
+                for: scope,
+                operationStartedAt: scopeSyncStartedAt,
+                isCurrentSwitchGeneration: generationStillCurrent,
+                persistProjectionsAsync: persistProjectionsAsync
+            )
             return result.targetReachable
         } catch {
+            if hostSwitchGeneration != capturedGeneration {
+                if let activeSwitchId {
+                    deviceSwitchTelemetry.incrementCounters(activeSwitchId, staleDrops: 1)
+                }
+                return false
+            }
             if Self.isBackendOfflineError(error) {
                 if case .localHost(let id, let name) = scope {
                     let isUnauthorized: Bool = {
@@ -1675,7 +1756,9 @@ extension AntigravitySessionStore {
     internal func applyScopedHostRefreshResult(
         _ result: ScopedWorkspaceSyncResult,
         for scope: AgentsHostFilterScope,
-        operationStartedAt: Date? = nil
+        operationStartedAt: Date? = nil,
+        isCurrentSwitchGeneration: Bool = true,
+        persistProjectionsAsync: Bool = false
     ) async {
         if !result.relayInstances.isEmpty {
             let confirmedNow = Date()
@@ -2135,22 +2218,241 @@ extension AntigravitySessionStore {
             refreshedHostKeys.insert("cloud")
             lastCloudActiveSyncAt = Date()
         }
-        if !refreshedHostKeys.isEmpty {
-            await persistHostProjections(refreshedHostKeys: refreshedHostKeys)
+        let syncedAt = Date()
+        for key in refreshedHostKeys {
+            confirmedSyncedAtByHostKey[key] = syncedAt
+            summaryRevisionByHostKey[key] = (summaryRevisionByHostKey[key] ?? 0) + 1
         }
-        settledEmptyTitleCascadeIds.removeAll()
-        preloadAttemptedAtByCascadeId.removeAll()
-        scheduleConversationPreload()
+        if !refreshedHostKeys.isEmpty {
+            if persistProjectionsAsync {
+                let keysSnapshot = refreshedHostKeys
+                Task { [weak self] in
+                    await self?.persistHostProjections(refreshedHostKeys: keysSnapshot)
+                }
+            } else {
+                await persistHostProjections(refreshedHostKeys: refreshedHostKeys)
+            }
+        }
+        invalidatePreloadCooldowns(forHostKeys: refreshedHostKeys)
+        if isCurrentSwitchGeneration {
+            scheduleConversationPreload()
+        }
+    }
+
+    /// Invalidates preload cooldowns and empty-title caches ONLY for cascades belonging to
+    /// `hostKeys`, preserving cooldown state for all unrelated hosts across A→B→A switches.
+    internal func invalidatePreloadCooldowns(forHostKeys hostKeys: Set<String>) {
+        guard !hostKeys.isEmpty else { return }
+        let affectedCascadeIds = Set(
+            summaries.compactMap { summary -> String? in
+                let key = Self.projectionHostKey(
+                    isCloud: summary.isCloud,
+                    instanceId: summary.originInstanceUuid,
+                    hostname: summary.originHostName,
+                    fallbackHostId: activeHost.instanceId,
+                    fallbackHostName: activeHost.hostname
+                )
+                return hostKeys.contains(key) ? summary.cascadeId : nil
+            }
+        )
+        for cid in affectedCascadeIds {
+            settledEmptyTitleCascadeIds.remove(cid)
+            preloadAttemptedAtByCascadeId.removeValue(forKey: cid)
+        }
+    }
+
+    internal func cacheStateForScope(_ scope: AgentsHostFilterScope) -> (layer: DeviceSwitchCacheLayer, ageMs: Int64?) {
+        let now = Date()
+        switch scope {
+        case .localHost(let id, let name):
+            let hostKey = "host:\(id)"
+            let syncedAt = confirmedSyncedAtByHostKey[hostKey]
+            let hasItems = summaries.contains { !$0.isCloud && ($0.originInstanceUuid == id || $0.originHostName == name) }
+                || projects.contains { $0.runtime != .cloud && !$0.isNoProject && ($0.originInstanceUuid == id || $0.hostName == name) }
+            if hasItems || syncedAt != nil {
+                let age = syncedAt.map { Int64(max(0, now.timeIntervalSince($0) * 1_000.0)) }
+                return (.memory, age)
+            }
+            return (.none, nil)
+        case .antigravityCloud:
+            let syncedAt = confirmedSyncedAtByHostKey["cloud"]
+            let hasItems = summaries.contains(where: \.isCloud)
+                || projects.contains { $0.runtime == .cloud && !$0.isNoProject }
+            if hasItems || syncedAt != nil {
+                let age = syncedAt.map { Int64(max(0, now.timeIntervalSince($0) * 1_000.0)) }
+                return (.memory, age)
+            }
+            return (.none, nil)
+        case .allHosts:
+            let newest = confirmedSyncedAtByHostKey.values.max() ?? (lastFullSyncAt > .distantPast ? lastFullSyncAt : nil)
+            if !summaries.isEmpty || !projects.isEmpty || newest != nil {
+                let age = newest.map { Int64(max(0, now.timeIntervalSince($0) * 1_000.0)) }
+                return (.memory, age)
+            }
+            return (.none, nil)
+        }
+    }
+
+    /// Serializes Keychain updates for active Cloud Relay host selection off the critical switch path,
+    /// guarded by a monotonic generation so late Host A writes can never overwrite Host B.
+    internal func persistActiveRelayHostCredentialsAsync(
+        host: RemoteHostInstance,
+        authUser: String? = nil
+    ) {
+        guard !isVerificationMode, host.channel == .cloudRelay else { return }
+        credentialPersistGeneration &+= 1
+        let expectedGen = credentialPersistGeneration
+        let secretStoreRef = secretStore
+        let resolvedAuthUser = authUser ?? activeAuthUser
+        let parsedTarget = RemoteHostInstance.parseRemoteControlTarget(host.endpointURL.absoluteString)
+        let originPrefix = parsedTarget?.relayOrigin ?? SAPISIDHashGenerator.defaultOrigin
+        let relayURL = URL(string: "\(originPrefix)/r/\(host.instanceId)") ?? host.endpointURL
+        let previousTask = credentialPersistTask
+        credentialPersistTask = Task { [weak self] in
+            await previousTask?.value
+            guard let self, self.credentialPersistGeneration == expectedGen else { return }
+            guard let savedCreds = await secretStoreRef.loadCredentials(),
+                  savedCreds.channel == .cloudRelay else {
+                return
+            }
+            guard self.credentialPersistGeneration == expectedGen else { return }
+            let updated = SavedBackendCredentials(
+                endpointURLString: relayURL.absoluteString,
+                channel: .cloudRelay,
+                hostname: host.hostname,
+                sessionCookie: savedCreds.sessionCookie,
+                authUser: savedCreds.authUser ?? resolvedAuthUser,
+                resolvedInstanceUuid: host.instanceId,
+                relayApiKey: savedCreds.relayApiKey
+            ).sanitizedForCloudRelayStorage(stripSessionCookie: false)
+            if savedCreds != updated {
+                await secretStoreRef.saveCredentials(updated)
+            }
+        }
+    }
+
+    /// Verifies that a remote mutating action targeting `targetInstanceUuid` (or Cloud when `isCloud`)
+    /// has an unambiguous binding and will never cross-fire onto a different host during switching.
+    public func canMutateTargetHost(
+        targetInstanceUuid: String? = nil,
+        isCloud: Bool = false
+    ) -> Bool {
+        if isVerificationMode || !hasPairedBackend { return true }
+        guard isDeviceNetworkReachable else { return false }
+        if isCloud {
+            return isCloudOnline && !isCloudReauthRequired
+        }
+        let resolvedId: String? = {
+            if let explicit = targetInstanceUuid, !explicit.isEmpty { return explicit }
+            if case .localHost(let id, _) = selectedHostScope, !id.isEmpty { return id }
+            if !activeHost.instanceId.isEmpty && activeHost.instanceId != "unpaired" { return activeHost.instanceId }
+            return nil
+        }()
+        guard let resolvedId else {
+            if let rec = deviceSwitchTelemetry.latestRecord() {
+                deviceSwitchTelemetry.incrementCounters(rec.switchId, wrongTargetBlocked: 1)
+            }
+            return false
+        }
+        if case .localHost(let scopeId, _) = selectedHostScope,
+           targetInstanceUuid == nil,
+           scopeId != resolvedId {
+            if let rec = deviceSwitchTelemetry.latestRecord() {
+                deviceSwitchTelemetry.incrementCounters(rec.switchId, wrongTargetBlocked: 1)
+            }
+            return false
+        }
+        return isLocalHostOnline(instanceId: resolvedId, hostname: nil)
+    }
+
+    /// Decoupled menu tap entry that captures exact click monotonic time, returns synchronously from
+    /// UIKit's `UIMenu` callback (avoiding collapse morph jank), and executes the switch on the very
+    /// next main-actor turn via a store-owned task (never dropped if the menu view disappears).
+    public func scheduleHostScopeSwitchFromMenu(
+        _ scope: AgentsHostFilterScope,
+        entryPoint: DeviceSwitchEntryPoint = .homeMenu
+    ) {
+        let clickedAt = deviceSwitchTelemetry.nowMs()
+        if isVerificationMode {
+            selectHostScope(scope, entryPoint: entryPoint, clickedAtMonotonicMs: clickedAt, forceRefresh: false)
+            return
+        }
+        deferredMenuHostSwitchTask?.cancel()
+        deferredMenuHostSwitchTask = Task { @MainActor [weak self] in
+            await Task.yield()
+            guard let self, !Task.isCancelled else { return }
+            self.selectHostScope(scope, entryPoint: entryPoint, clickedAtMonotonicMs: clickedAt, forceRefresh: false)
+        }
     }
 
     /// Switches the active host scope (`All Hosts`, `Antigravity Cloud`, or a specific local Mac/PC),
-    /// persists the selection, rebinds `activeHost` + `rpcClient` + push streams when a local device is chosen,
-    /// and triggers a coalesced scoped refresh so rapid repeated switches to the same host never duplicate RPCs.
+    /// immediately publishes local selection & cached content, and runs remote binding, verification,
+    /// and incremental sync non-blockingly in the background.
     public func selectHostScope(_ scope: AgentsHostFilterScope) {
-        let didChangeScope = (selectedHostScope != scope)
+        selectHostScope(
+            scope,
+            entryPoint: .programmatic,
+            clickedAtMonotonicMs: deviceSwitchTelemetry.nowMs(),
+            forceRefresh: false
+        )
+    }
+
+    public func selectHostScope(
+        _ scope: AgentsHostFilterScope,
+        entryPoint: DeviceSwitchEntryPoint,
+        clickedAtMonotonicMs: Int64? = nil,
+        forceRefresh: Bool = false
+    ) {
+        let clickedAt = clickedAtMonotonicMs ?? deviceSwitchTelemetry.nowMs()
+        let previousScope = selectedHostScope
+        let didChangeScope = (previousScope != scope)
+        let sameTargetAlreadyBound: Bool = {
+            guard !didChangeScope else { return false }
+            if case .localHost(let id, _) = scope {
+                return activeHost.instanceId == id
+            }
+            return true
+        }()
+        if sameTargetAlreadyBound && !forceRefresh && !isVerificationMode {
+            reconcileSelectedProjectForCurrentHostScope(isHostScopeSwitch: false)
+            return
+        }
+
+        let cacheState = cacheStateForScope(scope)
+        if didChangeScope {
+            selectionGeneration &+= 1
+        }
+        let currentSelectionGen = selectionGeneration
+        let hostKey = DeviceSwitchTelemetryRecorder.scopeHostKey(scope)
+
         selectedHostScope = scope
-        persistSelectedHostScope()
         kmpEngine?.syncSelectedHostScope(scope)
+
+        // Persist scope asynchronously guarded by selectionGeneration so late Host A writes never overwrite Host B.
+        Task { @MainActor [weak self] in
+            guard let self, self.selectionGeneration == currentSelectionGen else { return }
+            self.persistSelectedHostScope()
+        }
+
+        // Immediately isolate/restore per-host metadata so Host A's slash commands/permissions never flash on Host B.
+        if case .localHost(let id, _) = scope {
+            liveSlashCommands = cachedSlashCommandsByHostId[id]
+        } else if scope == .antigravityCloud {
+            liveSlashCommands = cachedSlashCommandsByHostId["cloud"]
+        }
+
+        let switchId = deviceSwitchTelemetry.startSwitch(
+            selectionGeneration: currentSelectionGen,
+            connectionGeneration: Int64(hostSwitchGeneration),
+            cacheVersion: summaryRevisionByHostKey[hostKey] ?? 0,
+            entryPoint: entryPoint,
+            accountKey: activeAuthUser,
+            fromScope: previousScope,
+            toScope: scope,
+            cacheLayer: cacheState.layer,
+            cacheAgeMs: cacheState.ageMs,
+            clickedAtMonotonicMs: clickedAt
+        )
 
         guard !isVerificationMode, hasPairedBackend || isLiveBackendConnected else {
             if case .localHost(let id, let name) = scope,
@@ -2158,102 +2460,243 @@ extension AntigravitySessionStore {
                 activeHost = matched
             }
             reconcileSelectedProjectForCurrentHostScope(isHostScopeSwitch: didChangeScope)
+            deviceSwitchTelemetry.recordSelectionVisible(switchId)
+            if cacheState.layer != .none {
+                deviceSwitchTelemetry.recordFirstContent(switchId)
+            }
+            deviceSwitchTelemetry.recordInteractiveReady(switchId)
             return
         }
 
-        reconcileSelectedProjectForCurrentHostScope(isHostScopeSwitch: didChangeScope)
+        // Local handover is synchronous and non-blocking; release switching indicator immediately.
+        isSwitchingHost = false
 
         switch scope {
         case .localHost(let id, let name):
-            let targetHost: RemoteHostInstance = {
-                if let existing = hosts.first(where: { $0.instanceId == id }) {
-                    return existing
-                }
-                if let byName = hosts.first(where: { $0.hostname == name }) {
-                    return byName
-                }
-                let parsedTarget = RemoteHostInstance.parseRemoteControlTarget(activeHost.endpointURL.absoluteString)
-                let originPrefix = parsedTarget?.relayOrigin ?? SAPISIDHashGenerator.defaultOrigin
-                if let inst = availableRelayInstances.first(where: { $0.uuid == id || $0.name == name }) {
-                    let nextURL = URL(string: "\(originPrefix)/r/\(inst.uuid)") ?? activeHost.endpointURL
-                    return RemoteHostInstance(
-                        instanceId: inst.uuid,
-                        hostname: inst.name,
-                        version: inst.version,
-                        channel: .cloudRelay,
-                        endpointURL: nextURL,
-                        isOnline: inst.status.isReachable,
-                        latencyMs: lastPingLatencyMs ?? activeHost.latencyMs
-                    )
-                }
-                let fallbackURL = URL(string: "\(originPrefix)/r/\(id)") ?? activeHost.endpointURL
-                return RemoteHostInstance(
-                    instanceId: id,
-                    hostname: name,
-                    version: activeHost.version,
-                    channel: activeHost.channel,
-                    endpointURL: fallbackURL,
-                    isOnline: isLocalHostOnline(instanceId: id, hostname: name),
-                    latencyMs: lastPingLatencyMs ?? activeHost.latencyMs
-                )
-            }()
-            if rpcClient != nil || kmpEngine != nil || hostRefreshExecutorOverrideForTesting != nil {
-                _ = ensureInFlightHostRefreshTask(
-                    .localHost(id: targetHost.instanceId, name: targetHost.hostname),
-                    forceFullSync: true
-                )
+            let targetHost = resolveTargetHostInstance(id: id, name: name)
+            activeHost = targetHost
+            if let idx = hosts.firstIndex(where: { $0.instanceId == targetHost.instanceId }) {
+                hosts[idx] = targetHost
+            } else {
+                hosts.insert(targetHost, at: 0)
             }
+            reconcileSelectedProjectForCurrentHostScope(isHostScopeSwitch: didChangeScope)
+
+            deviceSwitchTelemetry.recordSelectionVisible(switchId)
+            if cacheState.layer != .none {
+                deviceSwitchTelemetry.recordFirstContent(switchId)
+            }
+            deviceSwitchTelemetry.recordInteractiveReady(switchId)
+
+            let freshAgeMs: Int64? = {
+                guard let confirmedAt = lastConfirmedOnlineAtByHostId[targetHost.instanceId],
+                      targetHost.isOnline else {
+                    return nil
+                }
+                let age = Int64(max(0, Date().timeIntervalSince(confirmedAt) * 1_000.0))
+                return age <= 30_000 ? age : nil
+            }()
+            if isCloudReauthRequired && targetHost.channel == .cloudRelay {
+                isVerifyingSelectedHost = false
+                verifyingTargetHostId = nil
+                targetVerificationState = .authRequired(hostKey: hostKey, selectionGeneration: currentSelectionGen)
+            } else if let freshAgeMs {
+                isVerifyingSelectedHost = false
+                verifyingTargetHostId = nil
+                targetVerificationState = .verifiedReused(
+                    hostKey: hostKey,
+                    evidenceAgeMs: freshAgeMs,
+                    selectionGeneration: currentSelectionGen
+                )
+                deviceSwitchTelemetry.recordRemoteReady(switchId, reusedEvidenceAgeMs: freshAgeMs)
+            } else if !targetHost.isOnline {
+                isVerifyingSelectedHost = false
+                verifyingTargetHostId = nil
+                targetVerificationState = .unverifiedOffline(
+                    hostKey: hostKey,
+                    lastConfirmedOnlineAt: lastConfirmedOnlineAtByHostId[targetHost.instanceId],
+                    reason: "\(targetHost.hostname) is currently offline.",
+                    selectionGeneration: currentSelectionGen
+                )
+            } else {
+                isVerifyingSelectedHost = true
+                verifyingTargetHostId = targetHost.instanceId
+                targetVerificationState = .verifying(hostKey: hostKey, selectionGeneration: currentSelectionGen)
+            }
+
             hostSwitchTask?.cancel()
             hostSwitchTask = Task { [weak self] in
-                _ = await self?.switchActiveHost(targetHost)
+                _ = await self?.switchActiveHost(
+                    targetHost,
+                    awaitRemoteVerification: false,
+                    forceRefresh: forceRefresh,
+                    activeSwitchId: switchId,
+                    selectionGenerationSnapshot: currentSelectionGen
+                )
             }
 
         case .antigravityCloud, .allHosts:
-            if rpcClient != nil || kmpEngine != nil || hostRefreshExecutorOverrideForTesting != nil {
-                _ = ensureInFlightHostRefreshTask(scope, forceFullSync: true)
+            reconcileSelectedProjectForCurrentHostScope(isHostScopeSwitch: didChangeScope)
+            deviceSwitchTelemetry.recordSelectionVisible(switchId)
+            if cacheState.layer != .none {
+                deviceSwitchTelemetry.recordFirstContent(switchId)
             }
+            deviceSwitchTelemetry.recordInteractiveReady(switchId)
+
+            if isCloudReauthRequired && activeHost.channel == .cloudRelay {
+                isVerifyingSelectedHost = false
+                verifyingTargetHostId = nil
+                targetVerificationState = .authRequired(hostKey: hostKey, selectionGeneration: currentSelectionGen)
+            } else if scope == .antigravityCloud && isCloudOnline {
+                isVerifyingSelectedHost = false
+                verifyingTargetHostId = nil
+                targetVerificationState = .verifiedReused(hostKey: hostKey, evidenceAgeMs: 0, selectionGeneration: currentSelectionGen)
+                deviceSwitchTelemetry.recordRemoteReady(switchId, reusedEvidenceAgeMs: 0)
+            } else {
+                isVerifyingSelectedHost = true
+                verifyingTargetHostId = hostKey
+                targetVerificationState = .verifying(hostKey: hostKey, selectionGeneration: currentSelectionGen)
+            }
+
             hostSwitchTask?.cancel()
             hostSwitchGeneration &+= 1
             let generation = hostSwitchGeneration
-            isSwitchingHost = false
-            cancelAllSummaryStreams()
             summaryPollingTask?.cancel()
             summaryPollingTask = nil
             hostSwitchTask = Task { [weak self] in
                 guard let self else { return }
                 if scope == .antigravityCloud && self.activeHost.channel == .cloudRelay {
                     await self.clearDirectCloudNegativeCacheAndResetClient()
+                    self.cancelAllSummaryStreams()
                 }
-                _ = await self.refreshConversationsForHostScope(scope, forceFullSync: true)
-                guard self.hostSwitchGeneration == generation else { return }
-                await self.refreshModelCatalog()
-                guard self.hostSwitchGeneration == generation else { return }
-                if self.selectedTab == .automations {
-                    await self.refreshAutomations()
+                guard self.hostSwitchGeneration == generation else {
+                    self.deviceSwitchTelemetry.markCancelled(switchId, reason: "superseded")
+                    return
                 }
-                self.startSummarySubscriptionStream()
+                let ok = await self.refreshConversationsForHostScope(
+                    scope,
+                    forceFullSync: forceRefresh,
+                    skipRelayListRefresh: false,
+                    expectedGeneration: generation,
+                    activeSwitchId: switchId,
+                    persistProjectionsAsync: true
+                )
+                guard self.hostSwitchGeneration == generation else {
+                    self.deviceSwitchTelemetry.markCancelled(switchId, reason: "superseded_after_sync")
+                    return
+                }
+                self.isVerifyingSelectedHost = false
+                self.verifyingTargetHostId = nil
+                if ok {
+                    let nowMono = self.deviceSwitchTelemetry.nowMs()
+                    self.targetVerificationState = .verifiedFresh(
+                        hostKey: hostKey,
+                        verifiedAtMonotonicMs: nowMono,
+                        selectionGeneration: currentSelectionGen
+                    )
+                    self.deviceSwitchTelemetry.recordFirstContent(switchId, atMonotonicMs: nowMono)
+                    self.deviceSwitchTelemetry.recordRemoteReady(switchId, atMonotonicMs: nowMono)
+                    self.deviceSwitchTelemetry.recordLatestReady(switchId, atMonotonicMs: nowMono)
+                }
+                if scope == .allHosts {
+                    let reused = self.startSummarySubscriptionStream(preserveKmpStream: true)
+                    self.deviceSwitchTelemetry.incrementCounters(
+                        switchId,
+                        subscriptionReused: reused ? 1 : 0,
+                        subscriptionCreated: reused ? 0 : 1
+                    )
+                }
+                Task { [weak self] in
+                    guard let self, self.hostSwitchGeneration == generation else { return }
+                    self.isHydratingSelectedHostMetadata = true
+                    defer {
+                        if self.hostSwitchGeneration == generation {
+                            self.isHydratingSelectedHostMetadata = false
+                        }
+                    }
+                    await self.refreshModelCatalog()
+                    guard self.hostSwitchGeneration == generation else { return }
+                    if self.selectedTab == .automations {
+                        await self.refreshAutomations()
+                    }
+                    self.deviceSwitchTelemetry.recordAuxiliaryCompleted(switchId)
+                }
             }
         }
     }
 
+    private func resolveTargetHostInstance(id: String, name: String) -> RemoteHostInstance {
+        if let existing = hosts.first(where: { $0.instanceId == id }) {
+            return existing
+        }
+        if let byName = hosts.first(where: { $0.hostname == name }) {
+            return byName
+        }
+        let parsedTarget = RemoteHostInstance.parseRemoteControlTarget(activeHost.endpointURL.absoluteString)
+        let originPrefix = parsedTarget?.relayOrigin ?? SAPISIDHashGenerator.defaultOrigin
+        if let inst = availableRelayInstances.first(where: { $0.uuid == id || $0.name == name }) {
+            let nextURL = URL(string: "\(originPrefix)/r/\(inst.uuid)") ?? activeHost.endpointURL
+            return RemoteHostInstance(
+                instanceId: inst.uuid,
+                hostname: inst.name,
+                version: inst.version,
+                channel: .cloudRelay,
+                endpointURL: nextURL,
+                isOnline: inst.status.isReachable,
+                latencyMs: lastPingLatencyMs ?? activeHost.latencyMs
+            )
+        }
+        let fallbackURL = URL(string: "\(originPrefix)/r/\(id)") ?? activeHost.endpointURL
+        return RemoteHostInstance(
+            instanceId: id,
+            hostname: name,
+            version: activeHost.version,
+            channel: activeHost.channel,
+            endpointURL: fallbackURL,
+            isOnline: isLocalHostOnline(instanceId: id, hostname: name),
+            latencyMs: lastPingLatencyMs ?? activeHost.latencyMs
+        )
+    }
+
     /// Rebinds `activeHost`, `rpcClient`, Keychain target, and live summary streams to `host`
     /// without allowing cross-host failover to silently hijack a different machine if `host` is offline.
+    ///
+    /// - Parameter awaitRemoteVerification: `true` for Settings/Pairing callers that require verified
+    ///   remote success before dismissing; `false` for fast interactive device switching where local
+    ///   context handover completes immediately and remote verification/sync runs non-blockingly.
     @discardableResult
-    public func switchActiveHost(_ host: RemoteHostInstance) async -> Bool {
+    public func switchActiveHost(
+        _ host: RemoteHostInstance,
+        awaitRemoteVerification: Bool = true,
+        forceRefresh: Bool = false,
+        activeSwitchId: String? = nil,
+        selectionGenerationSnapshot: Int64? = nil
+    ) async -> Bool {
         let previousChannel = activeHost.channel
         let existingRelayClient = (previousChannel == .cloudRelay) ? rpcClient : nil
 
         hostSwitchGeneration &+= 1
         let generation = hostSwitchGeneration
-        cancelAllSummaryStreams()
         summaryPollingTask?.cancel()
         summaryPollingTask = nil
         stepPollingTask?.cancel()
         stepPollingTask = nil
 
         let previousScope = selectedHostScope
-        selectedHostScope = .localHost(id: host.instanceId, name: host.hostname)
-        persistSelectedHostScope()
+        let targetScope = AgentsHostFilterScope.localHost(id: host.instanceId, name: host.hostname)
+        let scopeChanged = (previousScope != targetScope)
+        if scopeChanged {
+            selectionGeneration &+= 1
+            selectedHostScope = targetScope
+            kmpEngine?.syncSelectedHostScope(targetScope)
+            let genForPersist = selectionGeneration
+            Task { @MainActor [weak self] in
+                guard let self, self.selectionGeneration == genForPersist else { return }
+                self.persistSelectedHostScope()
+            }
+        }
+        let effectiveSelectionGen = selectionGenerationSnapshot ?? selectionGeneration
+        let hostKey = "host:\(host.instanceId)"
 
         activeHost = host
         if let idx = hosts.firstIndex(where: { $0.instanceId == host.instanceId }) {
@@ -2261,24 +2704,33 @@ extension AntigravitySessionStore {
         } else {
             hosts.insert(host, at: 0)
         }
-        reconcileSelectedProjectForCurrentHostScope(isHostScopeSwitch: previousScope != selectedHostScope)
+        if scopeChanged {
+            reconcileSelectedProjectForCurrentHostScope(isHostScopeSwitch: true)
+        }
 
-        isSwitchingHost = true
+        // Only hold `isSwitchingHost` during explicit pairing/remote-verification switches;
+        // fast interactive device switches keep `isSwitchingHost = false` and use non-blocking `isVerifyingSelectedHost`.
+        isSwitchingHost = awaitRemoteVerification
+        isVerifyingSelectedHost = true
+        verifyingTargetHostId = host.instanceId
         consecutiveSyncFailures = 0
         reconnectAttemptCount = 0
         nextReconnectAt = nil
         connectionErrorText = nil
         connectionStatusText = host.isOnline
-            ? "Switching to \(host.hostname)..."
+            ? "Connected · \(host.hostname)"
             : "Offline · \(host.hostname)"
         defer {
             if self.hostSwitchGeneration == generation {
                 self.isSwitchingHost = false
+                self.isVerifyingSelectedHost = false
+                self.verifyingTargetHostId = nil
             }
         }
 
         if host.channel == .cloudRelay {
             if let client = existingRelayClient {
+                let bindStartMono = deviceSwitchTelemetry.nowMs()
                 await client.setTargetRelayInstance(uuid: host.instanceId, name: host.hostname)
                 if let engine = kmpEngine {
                     let targetInst = availableRelayInstances.first(where: { $0.uuid == host.instanceId })
@@ -2288,68 +2740,128 @@ extension AntigravitySessionStore {
                             version: host.version,
                             status: host.isOnline ? .connected : .disconnected
                         )
-                    await engine.switchToRelayInstance(targetInst)
+                    do {
+                        try await engine.switchToRelayInstance(targetInst)
+                    } catch is CancellationError {
+                        return false
+                    } catch {
+                        if let activeSwitchId {
+                            deviceSwitchTelemetry.recordSpan(
+                                activeSwitchId,
+                                name: "kmp_bind_relay_target",
+                                startedAtMonotonicMs: bindStartMono,
+                                parallelGroup: "target_bind",
+                                reuseMode: .reused,
+                                blocking: false,
+                                outcome: "error"
+                            )
+                        }
+                        if self.hostSwitchGeneration == generation {
+                            connectionErrorText = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+                            targetVerificationState = .unverifiedOffline(
+                                hostKey: hostKey,
+                                lastConfirmedOnlineAt: lastConfirmedOnlineAtByHostId[host.instanceId],
+                                reason: connectionErrorText,
+                                selectionGeneration: effectiveSelectionGen
+                            )
+                        }
+                        return false
+                    }
                 }
-                if let savedCreds = await secretStore.loadCredentials(),
-                   savedCreds.channel == .cloudRelay {
-                    let parsedTarget = RemoteHostInstance.parseRemoteControlTarget(host.endpointURL.absoluteString)
-                    let originPrefix = parsedTarget?.relayOrigin ?? SAPISIDHashGenerator.defaultOrigin
-                    let relayURL = URL(string: "\(originPrefix)/r/\(host.instanceId)") ?? host.endpointURL
-                    await secretStore.saveCredentials(
-                        SavedBackendCredentials(
-                            endpointURLString: relayURL.absoluteString,
-                            channel: .cloudRelay,
-                            hostname: host.hostname,
-                            sessionCookie: savedCreds.sessionCookie,
-                            authUser: savedCreds.authUser ?? activeAuthUser,
-                            resolvedInstanceUuid: host.instanceId,
-                            relayApiKey: savedCreds.relayApiKey
-                        ).sanitizedForCloudRelayStorage(stripSessionCookie: false)
+                if let activeSwitchId {
+                    deviceSwitchTelemetry.recordSpan(
+                        activeSwitchId,
+                        name: "kmp_bind_relay_target",
+                        startedAtMonotonicMs: bindStartMono,
+                        parallelGroup: "target_bind",
+                        reuseMode: .reused,
+                        blocking: false
                     )
                 }
                 guard self.hostSwitchGeneration == generation else { return false }
 
-                _ = await refreshConversationsForHostScope(
-                    .localHost(id: host.instanceId, name: host.hostname),
-                    forceFullSync: true
+                // Offload Keychain persistence off the critical switch path via generation-serialized writer.
+                persistActiveRelayHostCredentialsAsync(host: host)
+
+                // Reconcile summary stream diff immediately after binding (reusing if target set unchanged).
+                let streamReused = startSummarySubscriptionStream(preserveKmpStream: true)
+                if let activeSwitchId {
+                    deviceSwitchTelemetry.incrementCounters(
+                        activeSwitchId,
+                        subscriptionReused: streamReused ? 1 : 0,
+                        subscriptionCreated: streamReused ? 0 : 1
+                    )
+                }
+
+                let targetKnownAndOnline = availableRelayInstances.contains(where: {
+                    $0.uuid == host.instanceId && $0.status.isReachable
+                })
+                let refreshed = await refreshConversationsForHostScope(
+                    targetScope,
+                    forceFullSync: forceRefresh,
+                    skipRelayListRefresh: !forceRefresh && targetKnownAndOnline,
+                    expectedGeneration: generation,
+                    activeSwitchId: activeSwitchId,
+                    persistProjectionsAsync: !awaitRemoteVerification
                 )
                 guard self.hostSwitchGeneration == generation else { return false }
 
-                if activeHost.instanceId != host.instanceId,
-                   let savedCreds = await secretStore.loadCredentials(),
-                   savedCreds.channel == .cloudRelay {
-                    let parsedTarget = RemoteHostInstance.parseRemoteControlTarget(activeHost.endpointURL.absoluteString)
-                    let originPrefix = parsedTarget?.relayOrigin ?? SAPISIDHashGenerator.defaultOrigin
-                    let relayURL = URL(string: "\(originPrefix)/r/\(activeHost.instanceId)") ?? activeHost.endpointURL
-                    await secretStore.saveCredentials(
-                        SavedBackendCredentials(
-                            endpointURLString: relayURL.absoluteString,
-                            channel: .cloudRelay,
-                            hostname: activeHost.hostname,
-                            sessionCookie: savedCreds.sessionCookie,
-                            authUser: savedCreds.authUser ?? activeAuthUser,
-                            resolvedInstanceUuid: activeHost.instanceId,
-                            relayApiKey: savedCreds.relayApiKey
-                        ).sanitizedForCloudRelayStorage(stripSessionCookie: false)
-                    )
+                if activeHost.instanceId != host.instanceId {
+                    persistActiveRelayHostCredentialsAsync(host: activeHost)
                 }
 
-                startSummarySubscriptionStream()
+                let isVerifiedOnline = refreshed || (isLiveBackendConnected && activeHost.isOnline && lastConfirmedOnlineAtByHostId[activeHost.instanceId] != nil)
+                if isVerifiedOnline {
+                    let nowMono = deviceSwitchTelemetry.nowMs()
+                    lastConfirmedOnlineAtByHostId[activeHost.instanceId] = Date()
+                    targetVerificationState = .verifiedFresh(
+                        hostKey: hostKey,
+                        verifiedAtMonotonicMs: nowMono,
+                        selectionGeneration: effectiveSelectionGen
+                    )
+                    if let activeSwitchId {
+                        deviceSwitchTelemetry.recordFirstContent(activeSwitchId, atMonotonicMs: nowMono)
+                        deviceSwitchTelemetry.recordRemoteReady(activeSwitchId, atMonotonicMs: nowMono)
+                        deviceSwitchTelemetry.recordLatestReady(activeSwitchId, atMonotonicMs: nowMono)
+                    }
+                } else {
+                    targetVerificationState = isCloudReauthRequired
+                        ? .authRequired(hostKey: hostKey, selectionGeneration: effectiveSelectionGen)
+                        : .unverifiedOffline(
+                            hostKey: hostKey,
+                            lastConfirmedOnlineAt: lastConfirmedOnlineAtByHostId[host.instanceId],
+                            reason: connectionErrorText ?? "\(host.hostname) is offline",
+                            selectionGeneration: effectiveSelectionGen
+                        )
+                }
+
                 if isLiveBackendConnected && activeHost.isOnline {
                     Task { [weak self] in
-                        await self?.refreshModelCatalog()
-                        if self?.selectedTab == .automations {
-                            await self?.refreshAutomations()
+                        guard let self, self.hostSwitchGeneration == generation else { return }
+                        self.isHydratingSelectedHostMetadata = true
+                        defer {
+                            if self.hostSwitchGeneration == generation {
+                                self.isHydratingSelectedHostMetadata = false
+                            }
+                        }
+                        await self.refreshModelCatalog()
+                        guard self.hostSwitchGeneration == generation else { return }
+                        if self.selectedTab == .automations {
+                            await self.refreshAutomations()
+                        }
+                        if let activeSwitchId {
+                            self.deviceSwitchTelemetry.recordAuxiliaryCompleted(activeSwitchId)
                         }
                     }
                 }
-                return isLiveBackendConnected && activeHost.isOnline
+                return isLiveBackendConnected && activeHost.isOnline && refreshed
             }
 
             guard let cached = await loadSavedSessionCookie() else {
                 isLiveBackendConnected = false
                 connectionErrorText = "Google Sign-In required to switch to \(host.hostname)."
                 connectionStatusText = "Sign in with Google"
+                targetVerificationState = .authRequired(hostKey: hostKey, selectionGeneration: effectiveSelectionGen)
                 return false
             }
             guard self.hostSwitchGeneration == generation else { return false }
@@ -2367,25 +2879,30 @@ extension AntigravitySessionStore {
             host: host,
             csrfToken: "csrf-antigravity-ios-session-token"
         )
-        _ = await refreshConversationsForHostScope(
-            .localHost(id: host.instanceId, name: host.hostname),
-            forceFullSync: true
+        let refreshed = await refreshConversationsForHostScope(
+            targetScope,
+            forceFullSync: forceRefresh,
+            expectedGeneration: generation,
+            activeSwitchId: activeSwitchId
         )
         guard self.hostSwitchGeneration == generation else { return false }
         markPermissionsHostDisconnected()
         if isLiveBackendConnected && activeHost.isOnline {
             Task { [weak self] in
-                await self?.refreshPermissionSettings(instanceUuidOverride: host.instanceId)
+                guard let self, self.hostSwitchGeneration == generation else { return }
+                await self.refreshPermissionSettings(instanceUuidOverride: host.instanceId)
             }
         }
-        startSummarySubscriptionStream()
-        return isLiveBackendConnected && activeHost.isOnline
+        _ = startSummarySubscriptionStream(preserveKmpStream: true)
+        return isLiveBackendConnected && activeHost.isOnline && refreshed
     }
 
     /// Convenience wrapper for Settings / Remote Pairing host selection.
+    /// Preserves the true remote verification `Bool` contract and avoids duplicate KMP calls.
     @discardableResult
     public func switchToRelayInstance(_ inst: RelayInstanceInfo) async -> Bool {
-        await kmpEngine?.switchToRelayInstance(inst)
+        hostSwitchTask?.cancel()
+        hostSwitchTask = nil
         let parsedTarget = RemoteHostInstance.parseRemoteControlTarget(activeHost.endpointURL.absoluteString)
         let originPrefix = parsedTarget?.relayOrigin ?? SAPISIDHashGenerator.defaultOrigin
         let relayURL = URL(string: "\(originPrefix)/r/\(inst.uuid)")
@@ -2399,7 +2916,7 @@ extension AntigravitySessionStore {
             isOnline: inst.status.isReachable,
             latencyMs: lastPingLatencyMs ?? activeHost.latencyMs
         )
-        return await switchActiveHost(targetHost)
+        return await switchActiveHost(targetHost, awaitRemoteVerification: true, forceRefresh: false)
     }
 
     public func selectHost(_ host: RemoteHostInstance) {

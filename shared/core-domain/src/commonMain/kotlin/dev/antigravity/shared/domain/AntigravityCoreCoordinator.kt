@@ -96,6 +96,8 @@ import dev.antigravity.shared.protocol.HostCapability
 import dev.antigravity.shared.protocol.HostReachabilityProbeResult
 import dev.antigravity.shared.protocol.PreloadDiagnosticOutcome
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
+import dev.antigravity.shared.protocol.ReadInvalidationReason
+import dev.antigravity.shared.protocol.ReadRequestPriority
 import dev.antigravity.shared.protocol.RelayInstanceInfo
 import dev.antigravity.shared.protocol.RelayInstanceStatus
 import dev.antigravity.shared.protocol.RelayNetworkTrace
@@ -210,7 +212,13 @@ public class AntigravityCoreCoordinator(
     private val _capabilityErrorBanner = MutableStateFlow<String?>(null)
     public val capabilityErrorBanner: StateFlow<String?> = _capabilityErrorBanner.asStateFlow()
     private var hostSwitchJob: Job? = null
+    @kotlin.concurrent.Volatile
     private var hostSwitchGeneration: Long = 0L
+    public val deviceSwitchTelemetry: DeviceSwitchTelemetryRecorder = DeviceSwitchTelemetryRecorder()
+    private val cachedSlashCommandsByHostId = MutableStateFlow<Map<String, List<SlashCommandItem>>>(emptyMap())
+    private val cachedPermissionsByHostId = MutableStateFlow<Map<String, SyncedPermissionSettingsSnapshot>>(emptyMap())
+    private val backgroundProjectIndexJobsByHostKey = MutableStateFlow<Map<String, Job>>(emptyMap())
+    private val auxiliaryMetadataJobByHostKey = MutableStateFlow<Map<String, Job>>(emptyMap())
     private var postConnectSyncJob: Job? = null
     private var cloudBackfillJob: Job? = null
     private var connectivityHeartbeatJob: Job? = null
@@ -318,6 +326,17 @@ public class AntigravityCoreCoordinator(
 
     /** Unified P0..P5 task & network scheduler governing per-host budgets and speculative gating. */
     public val taskScheduler: UnifiedTaskNetworkScheduler = UnifiedTaskNetworkScheduler()
+
+    /**
+     * Unified monotonic-clock history paging & prefetch policy/engine coordinating post-entry idle,
+     * scroll-toward-older, and explicit top/retry triggers through one coalesced in-flight table.
+     */
+    public val historyPagingEngine: ChatHistoryScrollPagingEngine by lazy {
+        ChatHistoryScrollPagingEngine(
+            taskScheduler = taskScheduler,
+            dispatcher = workDispatcher,
+        )
+    }
 
     /** Bounded end-side decode/I/O/UI backpressure controller wired to [taskScheduler]. */
     public val streamBackpressureController: StreamBackpressureController = StreamBackpressureController(
@@ -862,7 +881,10 @@ public class AntigravityCoreCoordinator(
                     .filter { it.isNotEmpty() && !AntigravityCloudDetector.isCloudWorkspaceUri(it) }
                     .take(4)
             }
-        val scopeKey = "${instanceUuidOverride ?: connectionStore.state.value.activeHost?.instanceId.orEmpty()}|${cleanedUris.joinToString(",")}"
+        val capturedGen = hostSwitchGeneration
+        val targetHostKey = instanceUuidOverride?.takeIf { it.isNotBlank() }
+            ?: connectionStore.state.value.activeHost?.instanceId.orEmpty()
+        val scopeKey = "$targetHostKey|${cleanedUris.joinToString(",")}"
         val nowMs = currentTimeMillis()
         if (!force &&
             lastSlashCommandsScopeKey == scopeKey &&
@@ -877,10 +899,15 @@ public class AntigravityCoreCoordinator(
                 cascadeId = cascadeId,
                 instanceUuidOverride = instanceUuidOverride,
             )
-            lastSlashCommandsScopeKey = scopeKey
-            lastSlashCommandsSyncMs = currentTimeMillis()
-            if (fetched != null) {
-                settingsStore.setLiveSlashCommands(fetched)
+            if (fetched != null && targetHostKey.isNotBlank()) {
+                cachedSlashCommandsByHostId.update { it + (targetHostKey to fetched) }
+            }
+            if (hostSwitchGeneration == capturedGen) {
+                lastSlashCommandsScopeKey = scopeKey
+                lastSlashCommandsSyncMs = currentTimeMillis()
+                if (fetched != null) {
+                    settingsStore.setLiveSlashCommands(fetched)
+                }
             }
             fetched
         }
@@ -2321,16 +2348,30 @@ public class AntigravityCoreCoordinator(
     public suspend fun refreshWorkspacesAndSummaries(
         hostScope: AgentsHostFilterScope? = null,
         skipRelayListRefresh: Boolean = false,
+        forceInvalidateTargetCache: Boolean = false,
+        awaitLocalProjectIndex: Boolean = false,
+        includeJetboxSnapshot: Boolean? = null,
+        persistShardsAsync: Boolean = false,
     ): FederatedWorkspaceSyncResult = withContext(workDispatcher) {
         refreshWorkspacesAndSummariesInternal(
             hostScope = hostScope,
             skipRelayListRefresh = skipRelayListRefresh,
+            forceInvalidateTargetCache = forceInvalidateTargetCache,
+            awaitLocalProjectIndex = awaitLocalProjectIndex,
+            includeJetboxSnapshot = includeJetboxSnapshot,
+            persistShardsAsync = persistShardsAsync,
         )
     }
 
     private suspend fun refreshWorkspacesAndSummariesInternal(
         hostScope: AgentsHostFilterScope? = null,
         skipRelayListRefresh: Boolean = false,
+        forceInvalidateTargetCache: Boolean = false,
+        awaitLocalProjectIndex: Boolean = false,
+        includeJetboxSnapshot: Boolean? = null,
+        persistShardsAsync: Boolean = false,
+        activeSwitchId: String? = null,
+        expectedSwitchGeneration: Long? = null,
     ): FederatedWorkspaceSyncResult {
         val client = connectionStore.activeClient()
             ?: throw AntigravityRpcError.HttpError(503, "No active backend connection")
@@ -2349,14 +2390,26 @@ public class AntigravityCoreCoordinator(
             }
             else -> activeHost
         }
+        val capturedSwitchGen = expectedSwitchGeneration ?: hostSwitchGeneration
         val syncStartedAtMs = currentTimeMillis()
         val topologyEpochAtStart = relayTopologyEpoch.value
-        if (!skipRelayListRefresh) {
-            client.invalidateReadMicroCache()
+        if (forceInvalidateTargetCache) {
+            val scopedTargetUuid = (effectiveScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
+            if (scopedTargetUuid != null) {
+                client.invalidateReadMicroCache(targetUuid = scopedTargetUuid)
+            } else if (effectiveScope !is AgentsHostFilterScope.AntigravityCloud) {
+                client.invalidateReadMicroCache()
+            }
         }
         if (!skipRelayListRefresh && effectiveScope is AgentsHostFilterScope.AntigravityCloud) {
             connectionStore.clearDirectCloudNegativeCacheAndResetClient()
         }
+        val effectiveTargetUuid = (effectiveScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
+        val resolvedIncludeJetbox = includeJetboxSnapshot
+            ?: !(effectiveHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                effectiveTargetUuid != null &&
+                conversationSyncStore.hasHealthySummaryStreamForTarget(effectiveTargetUuid))
+        val fetchStartMono = deviceSwitchTelemetry.nowMs()
         val result = try {
             if (effectiveHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
                 effectiveScope is AgentsHostFilterScope.AllHosts
@@ -2374,6 +2427,9 @@ public class AntigravityCoreCoordinator(
                     host = effectiveHost,
                     hostScope = effectiveScope,
                     skipRelayListRefresh = skipRelayListRefresh,
+                    includeJetboxSnapshot = resolvedIncludeJetbox,
+                    awaitLocalProjectIndex = awaitLocalProjectIndex,
+                    persistShardsAsync = persistShardsAsync,
                 )
             }
         } catch (e: CancellationException) {
@@ -2515,10 +2571,52 @@ public class AntigravityCoreCoordinator(
             connectionStore.markBackendConnected(latencyMs = result.latencyMs)
         }
 
+        if (activeSwitchId != null) {
+            deviceSwitchTelemetry.recordSpan(
+                switchId = activeSwitchId,
+                name = "scoped_summary_workspace_sync",
+                startedAtMonotonicMs = fetchStartMono,
+                parallelGroup = "remote_sync",
+                reuseMode = if (skipRelayListRefresh) DeviceSwitchReuseMode.REUSED else DeviceSwitchReuseMode.NEW,
+                blocking = false,
+                outcome = if (result.succeededInstanceUuids.isNotEmpty() || result.cloudSucceeded) "ok" else "partial",
+            )
+        }
+
+        val isSwitchGenerationStillCurrent = (hostSwitchGeneration == capturedSwitchGen)
+        if (!isSwitchGenerationStillCurrent) {
+            if (activeSwitchId != null) {
+                deviceSwitchTelemetry.incrementCounters(activeSwitchId, staleDrops = 1)
+            }
+            return result
+        }
+
         reconcileSelectedProjectForScope(effectiveScope)
         settingsStore.syncConversationPermissionPresetsFromSummaries(conversationSyncStore.state.value.summaries)
         conversationSyncStore.resetSettledEmptyTitles()
         scheduleConversationPreload()
+        if (!awaitLocalProjectIndex && !isVerificationMode) {
+            val targetLocalUuids: List<String?> = if (effectiveHost.channel == RemoteConnectionChannel.CLOUD_RELAY) {
+                when (effectiveScope) {
+                    is AgentsHostFilterScope.LocalHost -> {
+                        if (effectiveHost.instanceId in result.succeededInstanceUuids) listOf(effectiveHost.instanceId) else emptyList()
+                    }
+                    AgentsHostFilterScope.AllHosts -> result.succeededInstanceUuids.take(2)
+                    AgentsHostFilterScope.AntigravityCloud -> emptyList()
+                }
+            } else {
+                listOf(null)
+            }
+            if (targetLocalUuids.isNotEmpty()) {
+                scheduleBackgroundLocalProjectIndexHydration(
+                    client = client,
+                    host = effectiveHost,
+                    targetInstanceUuids = targetLocalUuids,
+                    expectedSwitchGeneration = capturedSwitchGen,
+                    switchId = activeSwitchId,
+                )
+            }
+        }
         val connAfterSync = connectionStore.state.value
         val canQueryLocalMetadataAfterSync =
             connAfterSync.activeHost?.channel != RemoteConnectionChannel.CLOUD_RELAY ||
@@ -2527,6 +2625,7 @@ public class AntigravityCoreCoordinator(
         if (!isVerificationMode && connAfterSync.userDisplayName == null && canQueryLocalMetadataAfterSync) {
             scope.launch {
                 try {
+                    if (hostSwitchGeneration != capturedSwitchGen) return@launch
                     refreshUserProfile()
                 } catch (e: CancellationException) {
                     throw e
@@ -2538,7 +2637,8 @@ public class AntigravityCoreCoordinator(
         if (!isVerificationMode && !settingsStore.state.value.localPermissionSyncedFromHost && canQueryLocalMetadataAfterSync) {
             scope.launch {
                 try {
-                    refreshPermissionSettings()
+                    if (hostSwitchGeneration != capturedSwitchGen) return@launch
+                    refreshPermissionSettings(instanceUuidOverride = effectiveTargetUuid)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
@@ -2547,6 +2647,86 @@ public class AntigravityCoreCoordinator(
             }
         }
         return result
+    }
+
+    private fun scheduleBackgroundLocalProjectIndexHydration(
+        client: AntigravityKmpRpcClient,
+        host: RemoteHostInstance,
+        targetInstanceUuids: List<String?>,
+        expectedSwitchGeneration: Long,
+        switchId: String?,
+    ) {
+        val accountKey = connectionStore.state.value.activeAuthUser.ifBlank { "default" }
+        for (targetUuid in targetInstanceUuids) {
+            val hostKey = if (targetUuid.isNullOrBlank()) "host:${host.instanceId}" else "host:$targetUuid"
+            val existingJob = backgroundProjectIndexJobsByHostKey.value[hostKey]
+            if (existingJob?.isActive == true) continue
+            val job = scope.launch {
+                val spanStart = deviceSwitchTelemetry.nowMs()
+                conversationSyncStore.setHydratingMetadataForHost(hostKey, true)
+                var outcome = "ok"
+                try {
+                    val descriptor = ScheduledTaskDescriptor(
+                        intent = SchedulerTaskIntent.LIST_OR_PROJECT_METADATA,
+                        rpcMethod = "EnsureLocalProjectIndex",
+                        accountKey = accountKey,
+                        hostKey = hostKey,
+                        consumer = "background-project-index",
+                    )
+                    val refreshed = taskScheduler.execute(descriptor) {
+                        client.refreshLocalProjectIndexInBackground(
+                            instanceUuidOverride = targetUuid,
+                            forceRefresh = false,
+                        )
+                    }
+                    if (refreshed) {
+                        val currentWorkspaces = conversationSyncStore.state.value.workspaces.filter { ws ->
+                            !ws.isCloud && (targetUuid == null || ws.originInstanceUuid == targetUuid || ws.originInstanceUuid == null)
+                        }
+                        if (currentWorkspaces.isNotEmpty()) {
+                            val hostNames = connectionStore.state.value.knownHosts.associate { it.instanceId to it.hostname }
+                            val enriched = client.enrichWorkspacesFromCachedLocalProjects(
+                                workspaces = currentWorkspaces,
+                                defaultInstanceUuid = targetUuid ?: host.instanceId,
+                                hostNamesByInstanceUuid = hostNames,
+                            )
+                            conversationSyncStore.applyBackgroundEnrichedWorkspaces(
+                                hostKey = hostKey,
+                                host = host,
+                                enrichedWorkspaces = enriched,
+                            )
+                        }
+                    }
+                    if (switchId != null && hostSwitchGeneration == expectedSwitchGeneration) {
+                        deviceSwitchTelemetry.recordAuxiliaryCompleted(switchId)
+                    }
+                } catch (e: CancellationException) {
+                    outcome = "cancelled"
+                    throw e
+                } catch (_: SchedulerRejectedException) {
+                    outcome = "shed"
+                } catch (_: Throwable) {
+                    outcome = "error"
+                } finally {
+                    conversationSyncStore.setHydratingMetadataForHost(hostKey, false)
+                    backgroundProjectIndexJobsByHostKey.update { map ->
+                        if (map[hostKey] === coroutineContext[Job]) map - hostKey else map
+                    }
+                    if (switchId != null) {
+                        deviceSwitchTelemetry.recordSpan(
+                            switchId = switchId,
+                            name = "background_local_project_index",
+                            startedAtMonotonicMs = spanStart,
+                            parallelGroup = "background_metadata",
+                            reuseMode = DeviceSwitchReuseMode.NEW,
+                            blocking = false,
+                            outcome = outcome,
+                        )
+                    }
+                }
+            }
+            backgroundProjectIndexJobsByHostKey.update { it + (hostKey to job) }
+        }
     }
 
     // syncSteps / forceSyncSteps / refreshLatestSteps intentionally do NOT hop to workDispatcher up front:
@@ -2619,6 +2799,491 @@ public class AntigravityCoreCoordinator(
         allowFullHistory = true,
         showLatestSyncIndicator = false,
     )
+
+    private fun buildHistoryPagingTransport(
+        budgetOverride: OperationDeadlineBudget? = null,
+        isSpeculativeOverride: Boolean? = null,
+    ): ChatHistoryPagingTransport = object : ChatHistoryPagingTransport {
+        override suspend fun currentScope(
+            cascadeId: String,
+            instanceUuidOverride: String?,
+            isCloud: Boolean,
+        ): ChatPagingScopeKey {
+            val conn = connectionStore.state.value
+            val client = connectionStore.activeClient()
+            val summary = conversationSyncStore.state.value.summaries.firstOrNull {
+                it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+            }
+            val resolvedCloud = isCloud || isSummaryCloudRuntime(cascadeId, summary)
+            val resolvedTargetUuid = resolveLiveRelayTargetUuid(
+                rawUuid = instanceUuidOverride ?: summary?.originInstanceUuid,
+                hintHostName = summary?.originHostName,
+                conn = conn,
+            )
+            val activeHost = conn.activeHost
+            val channelLabel = when {
+                resolvedCloud -> "direct-cloud"
+                activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY -> "cloud-relay"
+                else -> "direct-lan"
+            }
+            return ChatPagingScopeKey(
+                accountKey = client?.readAccountContextHash()?.takeIf { it.isNotEmpty() } ?: "default",
+                channel = channelLabel,
+                hostId = resolvedTargetUuid
+                    ?: activeHost?.instanceId?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: activeHost?.endpointUrl
+                    ?: "default-host",
+                cascadeId = cascadeId,
+                connectionGeneration = hostSwitchGeneration + relayOfflineEpoch.value,
+                dataVersion = chatStore.historyEpochVersion(cascadeId),
+            )
+        }
+
+        override suspend fun currentNetworkTier(): NetworkQualityTier = currentNetworkBudget().tier
+
+        override suspend fun currentEnvironmentState(cascadeId: String, isCloud: Boolean): ChatPagingEnvironmentState {
+            val conn = connectionStore.state.value
+            val budget = currentNetworkBudget()
+            val summary = conversationSyncStore.state.value.summaries.firstOrNull {
+                it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+            }
+            val resolvedCloud = isCloud || isSummaryCloudRuntime(cascadeId, summary)
+            val isStreaming = summary?.status == CortexStepStatus.IN_PROGRESS ||
+                (liveChatStreamCascadeId == cascadeId && liveChatStreamJob?.isActive == true &&
+                    chatStore.state.value.stepsByCascadeId[cascadeId]?.lastOrNull()?.status == CortexStepStatus.IN_PROGRESS)
+            val client = connectionStore.activeClient()
+            val recSteps = client?.networkQualityTracker?.effectiveStepWindow(
+                requestedSteps = budget.historyPageSteps,
+                budget = budget,
+                isPreload = false,
+                cascadeId = cascadeId,
+            ) ?: budget.historyPageSteps
+            return ChatPagingEnvironmentState(
+                networkTier = budget.tier,
+                adjacentPagePrefetchDepth = budget.adjacentPagePrefetchDepth,
+                recommendedRemotePageSteps = recSteps.coerceAtLeast(5),
+                isNetworkReachable = conn.isDeviceNetworkReachable && !conn.isNetworkingSuspended && conn.isConnected,
+                isLowPowerMode = powerStateProvider.isLowPowerModeEnabled,
+                isThermalThrottled = powerStateProvider.isThermalThrottled,
+                isMemoryUnderPressure = powerStateProvider.isMemoryUnderPressure,
+                isCircuitBreakerOpen = streamBackpressureController.diagnosticsSnapshotUnsafe().isBackpressureActive,
+                enableSpeculativePreload = ConnectionPowerPolicy.enableSpeculativePreload,
+                isCascadeStreaming = isStreaming,
+                isCloudSession = resolvedCloud,
+                isVerificationMode = isVerificationMode,
+                isAppInForeground = isAppInForegroundState.value,
+                isInitialStepsLoading = false,
+                isAwaitingHistoricalPrefix = false,
+                isPullRefreshing = false,
+            )
+        }
+
+        override suspend fun currentRecommendedPageSize(cascadeId: String): Int {
+            val budget = currentNetworkBudget()
+            val client = connectionStore.activeClient()
+            return client?.networkQualityTracker?.effectiveStepWindow(
+                requestedSteps = budget.historyPageSteps,
+                budget = budget,
+                isPreload = false,
+                cascadeId = cascadeId,
+            ) ?: budget.historyPageSteps
+        }
+
+        override suspend fun currentEstimatedBytesPerStep(cascadeId: String): Long =
+            connectionStore.activeClient()?.networkQualityTracker?.currentEwmaBytesPerStep(cascadeId)
+                ?: AdaptiveNetworkQualityTracker.DEFAULT_BYTES_PER_STEP
+
+        override fun cachedRangeSteps(cascadeId: String): List<CascadeStep> =
+            chatStore.cachedRangeSteps(cascadeId)
+
+        override fun visibleSteps(cascadeId: String): List<CascadeStep> =
+            chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
+
+        override fun recordStepsInRangeCache(cascadeId: String, steps: List<CascadeStep>) {
+            chatStore.recordConfirmedStepsInRangeCache(cascadeId, steps)
+        }
+
+        override fun applyMergedStepsToVisibleTimeline(
+            cascadeId: String,
+            mergedSteps: List<CascadeStep>,
+            knownTotalStepCount: Int,
+        ): List<CascadeStep> {
+            val totalHint = maxOf(knownTotalStepCount, CascadeStep.coveredStepExtent(mergedSteps))
+            chatStore.applyLiveSteps(
+                cascadeId = cascadeId,
+                steps = mergedSteps,
+                keepLoadingWhileBackfillingOlder = false,
+                totalLengthHint = totalHint,
+                isSnapshotComplete = false,
+                source = dev.antigravity.shared.model.StepMergeSource.HISTORY_PAGE,
+            )
+            return chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { mergedSteps }
+        }
+
+        override fun onExplicitLoadingStateChanged(cascadeId: String, isLoading: Boolean) {
+            if (isLoading) {
+                if (chatStore.state.value.activeCascadeId != cascadeId) {
+                    chatStore.setActiveCascade(cascadeId)
+                }
+                chatStore.setLoadingSteps(cascadeId, true)
+                activeForegroundSyncCount.update { it + 1 }
+            } else {
+                chatStore.clearLoadingState(cascadeId)
+                activeForegroundSyncCount.update { (it - 1).coerceAtLeast(0) }
+            }
+        }
+
+        override suspend fun fetchBoundedRange(
+            scope: ChatPagingScopeKey,
+            interval: dev.antigravity.shared.model.StepInterval,
+            knownStepCount: Int,
+            isCloud: Boolean,
+            instanceUuidOverride: String?,
+            priority: ReadRequestPriority,
+            graceMs: Long,
+        ): List<CascadeStep> {
+            val summary = conversationSyncStore.state.value.summaries.firstOrNull {
+                it.cascadeId == scope.cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, scope.cascadeId)
+            }
+            val resolvedCloud = isCloud || isSummaryCloudRuntime(scope.cascadeId, summary)
+            // HARD INVARIANT: Never fabricate total step count from `beforeStepIndex`!
+            // Pass strictly authoritative known total (0 when unknown).
+            val authoritativeKnownTotal = maxOf(knownStepCount, summary?.stepCount ?: 0)
+            val client = connectionStore.activeClient()
+                ?: throw AntigravityRpcError.HttpError(503, "Selected Antigravity Desktop host is offline")
+            client.operationTrace.recordCacheLookup(CacheLookupTier.MISS)
+            val conn = connectionStore.state.value
+            val resolvedTargetUuid = resolveLiveRelayTargetUuid(
+                rawUuid = instanceUuidOverride ?: summary?.originInstanceUuid,
+                hintHostName = summary?.originHostName,
+                conn = conn,
+            )
+            val isExplicit = priority.rank <= ReadRequestPriority.P1_ACTIVE_CHAT.rank
+            val isSpeculativeStage = isSpeculativeOverride ?: !isExplicit
+            val budget = budgetOverride ?: OperationDeadlineBudget(
+                kind = OperationDeadlineKind.HISTORY_PAGE_LOAD,
+                clockMs = deadlineClockMs,
+            )
+            return withContext(workDispatcher) {
+                val uxHintJob = if (!isSpeculativeStage) {
+                    budget.uxHintAfterMs?.let { hintDelayMs ->
+                        launch {
+                            delay(hintDelayMs)
+                            if (budget.shouldShowUxHint()) {
+                                _historyPageUxHintActiveByCascadeId.update { it + scope.cascadeId }
+                            }
+                        }
+                    }
+                } else {
+                    null
+                }
+                try {
+                    val queueStartMs = deadlineClockMs()
+                    if (isExplicit) {
+                        preemptNonTargetPreloads(keepCascadeId = scope.cascadeId, targetCascadeId = scope.cascadeId)
+                    }
+                    val queueMs = (deadlineClockMs() - queueStartMs).coerceAtLeast(0L)
+                    if (queueMs > 0L) {
+                        budget.recordQueueWait(queueMs)
+                    }
+                    val isCloudRelay = conn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
+                    val hostKey = activeSchedulerHostKey(resolvedTargetUuid)
+                    var effectiveStartIndex = interval.startIndex
+                    val effectiveEndExclusive = interval.endIndexExclusive
+
+                    suspend fun executeBoundedPageStage(
+                        startIdx: Int,
+                        endIdxExclusive: Int,
+                        isShrinkRetry: Boolean,
+                    ): List<CascadeStep> {
+                        val stageTimeoutMs = budget.nextStageTimeoutMs()
+                        if (stageTimeoutMs <= 0L) {
+                            throw AntigravityRpcError.HttpError(
+                                statusCode = 504,
+                                body = "History page deadline budget exhausted (${budget.totalBudgetMs}ms)",
+                            )
+                        }
+                        val attemptStartMs = deadlineClockMs()
+                        try {
+                            val boxed = withTimeoutOrNull(stageTimeoutMs) {
+                                PageSliceBox(
+                                    client.fetchBoundedHistoryPage(
+                                        cascadeId = scope.cascadeId,
+                                        startIndex = startIdx,
+                                        endIndexExclusive = endIdxExclusive,
+                                        knownStepCount = authoritativeKnownTotal,
+                                        isCloud = resolvedCloud,
+                                        instanceUuidOverride = resolvedTargetUuid,
+                                        perCallTimeoutMs = stageTimeoutMs,
+                                        priority = priority,
+                                        dataVersion = scope.dataVersion,
+                                        graceMs = graceMs,
+                                    ),
+                                )
+                            }
+                            if (boxed == null) {
+                                currentCoroutineContext().ensureActive()
+                                val elapsedAttemptMs = (deadlineClockMs() - attemptStartMs).coerceAtLeast(0L)
+                                budget.recordAttempt(
+                                    attemptMs = elapsedAttemptMs,
+                                    stageTimeoutMs = stageTimeoutMs,
+                                    isShrinkRetry = isShrinkRetry,
+                                    succeeded = false,
+                                    failureTag = "stage-timeout",
+                                )
+                                throw AntigravityRpcError.HttpError(
+                                    statusCode = 504,
+                                    body = "History page timed out after ${stageTimeoutMs}ms",
+                                )
+                            }
+                            val elapsedAttemptMs = (deadlineClockMs() - attemptStartMs).coerceAtLeast(0L)
+                            budget.recordAttempt(
+                                attemptMs = elapsedAttemptMs,
+                                stageTimeoutMs = stageTimeoutMs,
+                                isShrinkRetry = isShrinkRetry,
+                                succeeded = true,
+                            )
+                            consecutiveLightTimeoutsByHostKey.update { it - hostKey }
+                            return boxed.steps
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            val elapsedAttemptMs = (deadlineClockMs() - attemptStartMs).coerceAtLeast(0L)
+                            val alreadyRecordedTimeout = e is AntigravityRpcError.HttpError &&
+                                e.statusCode == 504 &&
+                                e.message?.contains("History page timed out after") == true
+                            if (!alreadyRecordedTimeout) {
+                                val failureTag = when {
+                                    OperationDeadlineBudget.isTunnelUnavailableError(e) -> "tunnel-unavailable"
+                                    OperationDeadlineBudget.isCircuitOpenError(e) -> "circuit-open"
+                                    OperationDeadlineBudget.isTimeoutLikeError(e) -> "timeout"
+                                    else -> "error"
+                                }
+                                budget.recordAttempt(
+                                    attemptMs = elapsedAttemptMs,
+                                    stageTimeoutMs = stageTimeoutMs,
+                                    isShrinkRetry = isShrinkRetry,
+                                    succeeded = false,
+                                    failureTag = failureTag,
+                                )
+                            }
+                            throw e
+                        }
+                    }
+
+                    val slice = try {
+                        executeBoundedPageStage(
+                            startIdx = effectiveStartIndex,
+                            endIdxExclusive = effectiveEndExclusive,
+                            isShrinkRetry = false,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        val isTunnelUnavailable = OperationDeadlineBudget.isTunnelUnavailableError(e)
+                        val isCircuitOpen = OperationDeadlineBudget.isCircuitOpenError(e) ||
+                            (isCircuitOpenOverrideForTesting?.invoke(hostKey) == true)
+                        val isTimeoutLike = OperationDeadlineBudget.isTimeoutLikeError(e)
+                        val requestedSpan = effectiveEndExclusive - effectiveStartIndex
+                        val compactSpan = if (requestedSpan > 10) {
+                            (requestedSpan / 2).coerceAtLeast(5)
+                        } else {
+                            requestedSpan
+                        }
+                        if (isTimeoutLike || isTunnelUnavailable || isCircuitOpen) {
+                            val isTargetHealthy = !isTunnelUnavailable &&
+                                !isCircuitOpen &&
+                                (!isCloudRelay ||
+                                    resolvedTargetUuid.isNullOrBlank() ||
+                                    conn.isLocalHostOnline(resolvedTargetUuid, summary?.originHostName) ||
+                                    conn.isConnected)
+                            val consecutiveTimeouts = consecutiveLightTimeoutsByHostKey.value[hostKey] ?: 0
+                            val decision = budget.consumeShrinkRetry(
+                                requestedStepCount = requestedSpan,
+                                shrunkStepCount = compactSpan,
+                                isTargetHealthy = isTargetHealthy,
+                                isTunnelUnavailable = isTunnelUnavailable,
+                                isCircuitOpen = isCircuitOpen,
+                                isSpeculativePreload = isSpeculativeStage,
+                                consecutiveLightTimeouts = consecutiveTimeouts,
+                            )
+                            if (isTimeoutLike && decision.allowed && decision.nextStageTimeoutMs > 0L) {
+                                effectiveStartIndex = (effectiveEndExclusive - compactSpan).coerceAtLeast(0)
+                                executeBoundedPageStage(
+                                    startIdx = effectiveStartIndex,
+                                    endIdxExclusive = effectiveEndExclusive,
+                                    isShrinkRetry = true,
+                                )
+                            } else {
+                                throw e
+                            }
+                        } else {
+                            throw e
+                        }
+                    }
+                    lastBackendActivityAtMs = currentTimeMillis()
+                    if (slice.isEmpty()) {
+                        return@withContext emptyList()
+                    }
+                    // Defensive check: refuse unbounded offset=0 full dumps rather than silently accepting them.
+                    val existingNow = chatStore.state.value.stepsByCascadeId[scope.cascadeId].orEmpty()
+                    val anchorAtBoundary = existingNow.firstOrNull { it.stepIndex == effectiveEndExclusive }
+                    val expectedOffsetInSlice = effectiveEndExclusive - effectiveStartIndex
+                    val matchesRequestedOffset = anchorAtBoundary != null &&
+                        expectedOffsetInSlice in slice.indices &&
+                        isStepBoundaryAnchorMatch(anchorAtBoundary, slice[expectedOffsetInSlice])
+                    val matchesZeroOffset = anchorAtBoundary != null &&
+                        effectiveEndExclusive in slice.indices &&
+                        isStepBoundaryAnchorMatch(anchorAtBoundary, slice[effectiveEndExclusive])
+                    val serverIgnoredOffset = effectiveStartIndex > 0 && when {
+                        matchesRequestedOffset -> false
+                        matchesZeroOffset -> true
+                        else -> slice.firstOrNull()?.stepIndex == 0 && slice.size > (effectiveEndExclusive - effectiveStartIndex) + 2
+                    }
+                    if (serverIgnoredOffset) {
+                        throw AntigravityRpcError.HttpError(
+                            501,
+                            "Host ignored bounded history range [$effectiveStartIndex..$effectiveEndExclusive); refusing unbounded fallback",
+                        )
+                    }
+                    // Preserve any valid extra tail steps already delivered by a legacy tail-bounded response
+                    // in the Range Cache without overwriting already-repaired existing tail steps.
+                    val existingIndices = existingNow.mapTo(hashSetOf()) { it.stepIndex }
+                    val extraBoundedSteps = slice.filter {
+                        it.stepIndex >= effectiveEndExclusive && it.stepIndex !in existingIndices
+                    }
+                    if (extraBoundedSteps.isNotEmpty()) {
+                        chatStore.recordConfirmedStepsInRangeCache(scope.cascadeId, extraBoundedSteps)
+                    }
+                    slice.filter { it.stepIndex in effectiveStartIndex until effectiveEndExclusive }
+                } finally {
+                    uxHintJob?.cancel()
+                    _historyPageUxHintActiveByCascadeId.update { it - scope.cascadeId }
+                    _lastHistoryPageDeadlineTelemetry.value = budget.telemetrySnapshot()
+                }
+            }
+        }
+    }
+
+    private val historyPagingTransport: ChatHistoryPagingTransport by lazy {
+        buildHistoryPagingTransport()
+    }
+
+    /**
+     * Evaluates a low-frequency quantized viewport scroll, post-entry idle, or explicit top/retry
+     * update using the shared monotonic-clock [ChatHistoryPagingPolicy].
+     */
+    public fun evaluateHistoryScrollPaging(
+        scope: ChatPagingScopeKey,
+        viewport: ViewportScrollSignals,
+        steps: StepWindowMetrics,
+        localWindow: LocalDisplayWindowMetrics,
+        env: ChatPagingEnvironmentState,
+        triggerSource: ChatHistoryTriggerSource = ChatHistoryTriggerSource.SCROLL_PROGRESS,
+    ): ChatHistoryPagingDecision = historyPagingEngine.evaluateScrollUpdate(
+        scope = scope,
+        viewport = viewport,
+        steps = steps,
+        localWindow = localWindow,
+        env = env,
+        triggerSource = triggerSource,
+    )
+
+    /**
+     * Unified single entry point for all 3 history paging triggers (`POST_ENTRY_IDLE`,
+     * `SCROLL_PROGRESS`, `EXPLICIT_TOP_OR_RETRY`).
+     */
+    @Throws(Throwable::class)
+    public suspend fun requestEarlierHistoryPage(
+        request: ChatHistoryPageRequest,
+    ): ChatHistoryPageOutcome {
+        val outcome = historyPagingEngine.requestEarlierHistoryPage(
+            request = request,
+            transport = historyPagingTransport,
+        )
+        if (outcome.source == ChatHistoryPageSource.RANGE_CACHE_HIT) {
+            connectionStore.activeClient()?.operationTrace?.recordCacheLookup(CacheLookupTier.L1_MEMORY)
+        }
+        if (outcome.appliedToVisibleTimeline && outcome.steps.isNotEmpty()) {
+            chatStore.flushResolvedFailedSendDiskCleanup(request.cascadeId)
+            val summary = conversationSyncStore.state.value.summaries.firstOrNull {
+                it.cascadeId == request.cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, request.cascadeId)
+            }
+            chatStore.persistLiveStepsSnapshot(
+                cascadeId = request.cascadeId,
+                steps = outcome.steps,
+                summaryUpdatedAtEpochMs = summary?.updatedAtEpochMs ?: 0L,
+            )
+        }
+        return outcome
+    }
+
+    /**
+     * Speculatively prefetches one bounded earlier history page directly into the range cache
+     * (`applyToVisibleTimeline = false`) without dumping items into a scrolling list.
+     */
+    @Throws(Throwable::class)
+    public suspend fun prefetchEarlierHistoryPageToCache(
+        cascadeId: String,
+        beforeStepIndex: Int,
+        pageSize: Int = 0,
+        knownStepCount: Int = 0,
+        isCloud: Boolean = false,
+        instanceUuidOverride: String? = null,
+        triggerSource: ChatHistoryTriggerSource = ChatHistoryTriggerSource.SCROLL_PROGRESS,
+    ): ChatHistoryPageOutcome = requestEarlierHistoryPage(
+        ChatHistoryPageRequest(
+            cascadeId = cascadeId,
+            beforeStepIndex = beforeStepIndex,
+            pageSize = pageSize,
+            knownStepCount = knownStepCount,
+            isCloud = isCloud,
+            instanceUuidOverride = instanceUuidOverride,
+            triggerSource = triggerSource,
+            applyToVisibleTimeline = false,
+        ),
+    )
+
+    /**
+     * Reveals an already-cached earlier page `[max(0, beforeStepIndex - pageSize), beforeStepIndex)`
+     * from range cache into the visible timeline with 0 network RPCs.
+     */
+    public fun revealCachedEarlierHistoryPage(
+        cascadeId: String,
+        beforeStepIndex: Int,
+        pageSize: Int,
+        knownStepCount: Int = 0,
+    ): List<CascadeStep> = historyPagingEngine.revealCachedEarlierPage(
+        transport = historyPagingTransport,
+        cascadeId = cascadeId,
+        beforeStepIndex = beforeStepIndex,
+        pageSize = pageSize,
+        knownStepCount = knownStepCount,
+    )
+
+    /** Cancels active speculative prefetch waiters for [cascadeId] without cancelling shared P1 waiters. */
+    public fun cancelSpeculativeHistoryPrefetch(
+        cascadeId: String,
+        reason: String = "reversed_or_switched",
+    ) {
+        historyPagingEngine.cancelSpeculativePrefetch(cascadeId, reason)
+    }
+
+    /** Clears a paused failure boundary for [cascadeId] (e.g. after manual retry or network recovery). */
+    public fun clearHistoryPagingFailureBoundary(cascadeId: String) {
+        historyPagingEngine.policy.clearFailureBoundary(cascadeId)
+    }
+
+    /**
+     * Returns the oldest absolute server step index contiguously cached in local range cache walking
+     * backward from [beforeStepIndex], stopping at the first uncached gap.
+     */
+    public fun cachedContiguousFloorBefore(cascadeId: String, beforeStepIndex: Int): Int =
+        chatStore.cachedContiguousFloorBefore(cascadeId, beforeStepIndex)
+
+    /** Returns the sorted disjoint `[startIndex, endIndexExclusive)` intervals cached for [cascadeId]. */
+    public fun cachedCoveredIntervals(cascadeId: String): List<dev.antigravity.shared.model.StepInterval> =
+        chatStore.cachedCoveredIntervals(cascadeId)
 
     /**
      * Multi-host active-first non-blocking summary publication for Cloud Relay `AllHosts` scope.
@@ -2807,10 +3472,10 @@ public class AntigravityCoreCoordinator(
      * or before [beforeStepIndex] for on-demand scroll-up pagination.
      *
      * Governed by a single monotonic [OperationDeadlineBudget] (`HISTORY_PAGE_LOAD`: 6s stage cap,
-     * 9s total budget, 3.5s UX retry hint). Never stacks two full 12s waits, never falls back to
-     * [loadFullHistory] (`0..N`), preserves cached content on failure, and never marks a host offline
-     * on UX hint or budget exhaustion. Concurrent requests for the same `(cascadeId, range)` coalesce
-     * onto a single in-flight RPC.
+     * 9s total budget, 3.5s UX retry hint) and routed through the unified [historyPagingEngine]
+     * so concurrent idle/scroll/manual requests coalesce onto a single RPC, promote speculative
+     * prefetches to P1 priority, never fall back to [loadFullHistory] (`0..N`), preserve cached
+     * content on failure, and never mark a host offline on UX hint or budget exhaustion.
      */
     @Throws(Throwable::class)
     public suspend fun loadEarlierHistoryPage(
@@ -2844,77 +3509,6 @@ public class AntigravityCoreCoordinator(
         if (cascadeId.isBlank() || beforeStepIndex <= 0) {
             return chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
         }
-        val effectivePageSize = if (pageSize > 0) {
-            pageSize.coerceAtLeast(5)
-        } else {
-            recommendedHistoryPageSize().coerceAtLeast(5)
-        }
-        val existingBeforeFetch = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
-        val requestedWindowStart = (beforeStepIndex - effectivePageSize).coerceAtLeast(0)
-        val rangeCacheBeforeFetch = chatStore.cachedRangeSteps(cascadeId)
-        val missingRange = CascadeStep.nextMissingRangeBefore(
-            steps = rangeCacheBeforeFetch,
-            beforeStepIndex = beforeStepIndex,
-            pageSize = effectivePageSize,
-        )
-        if (missingRange == null) {
-            // 0-RTT Range Cache hit: the requested earlier window `[requestedWindowStart, beforeStepIndex)`
-            // is already cached locally (e.g., from an earlier interval before a reconnect tail jump).
-            connectionStore.activeClient()?.operationTrace?.recordCacheLookup(CacheLookupTier.L1_MEMORY)
-            val cachedPage = rangeCacheBeforeFetch.filter { it.stepIndex in requestedWindowStart until beforeStepIndex }
-            if (cachedPage.isEmpty()) {
-                return existingBeforeFetch
-            }
-            chatStore.applyLiveSteps(
-                cascadeId = cascadeId,
-                steps = cachedPage,
-                keepLoadingWhileBackfillingOlder = false,
-                totalLengthHint = maxOf(knownStepCount, CascadeStep.coveredStepExtent(cachedPage)),
-                isSnapshotComplete = false,
-                source = dev.antigravity.shared.model.StepMergeSource.HISTORY_PAGE,
-            )
-            return chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { cachedPage }
-        }
-
-        val summary = conversationSyncStore.state.value.summaries.firstOrNull {
-            it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
-        }
-        val resolvedCloud = isCloud || isSummaryCloudRuntime(cascadeId, summary)
-        val effectiveKnownCount = maxOf(knownStepCount, summary?.stepCount ?: 0, beforeStepIndex)
-        val client = connectionStore.activeClient()
-            ?: throw AntigravityRpcError.HttpError(503, "Selected Antigravity Desktop host is offline")
-        client.operationTrace.recordCacheLookup(CacheLookupTier.MISS)
-        val conn = connectionStore.state.value
-        val resolvedTargetUuid = resolveLiveRelayTargetUuid(
-            rawUuid = instanceUuidOverride ?: summary?.originInstanceUuid,
-            hintHostName = summary?.originHostName,
-            conn = conn,
-        )
-
-        val dedupKey = "$cascadeId|${missingRange.startIndex}|${missingRange.endIndexExclusive}"
-        val (inFlightDeferred, isOwner) = inFlightEarlierPageMutex.withLock {
-            val existingDeferred = inFlightEarlierPageRequests[dedupKey]
-            if (existingDeferred != null && existingDeferred.isActive) {
-                existingDeferred to false
-            } else {
-                val created = CompletableDeferred<List<CascadeStep>>()
-                inFlightEarlierPageRequests[dedupKey] = created
-                created to true
-            }
-        }
-        if (!isOwner) {
-            return inFlightDeferred.await()
-        }
-
-        if (chatStore.state.value.activeCascadeId != cascadeId) {
-            chatStore.setActiveCascade(cascadeId)
-        }
-        chatStore.setLoadingSteps(cascadeId, true)
-        activeForegroundSyncCount.update { it + 1 }
-        val budget = budgetOverride ?: OperationDeadlineBudget(
-            kind = OperationDeadlineKind.HISTORY_PAGE_LOAD,
-            clockMs = deadlineClockMs,
-        )
         val ownerJob = currentCoroutineContext()[Job]
         if (ownerJob != null) {
             activeEarlierPageJobsByCascadeId.update { current ->
@@ -2922,254 +3516,39 @@ public class AntigravityCoreCoordinator(
             }
         }
         return try {
-            val merged = withContext(workDispatcher) {
-                val uxHintJob = budget.uxHintAfterMs?.let { hintDelayMs ->
-                    launch {
-                        delay(hintDelayMs)
-                        if (budget.shouldShowUxHint()) {
-                            _historyPageUxHintActiveByCascadeId.update { it + cascadeId }
-                        }
-                    }
-                }
-                try {
-                    val queueStartMs = deadlineClockMs()
-                    preemptNonTargetPreloads(keepCascadeId = cascadeId, targetCascadeId = cascadeId)
-                    val queueMs = (deadlineClockMs() - queueStartMs).coerceAtLeast(0L)
-                    if (queueMs > 0L) {
-                        budget.recordQueueWait(queueMs)
-                    }
-                    val isCloudRelay = conn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
-                    val hostKey = activeSchedulerHostKey(resolvedTargetUuid)
-                    var effectiveStartIndex = missingRange.startIndex
-                    val effectiveEndExclusive = missingRange.endIndexExclusive
-
-                    suspend fun executeBoundedPageStage(
-                        startIdx: Int,
-                        endIdxExclusive: Int,
-                        isShrinkRetry: Boolean,
-                    ): List<CascadeStep> {
-                        val stageTimeoutMs = budget.nextStageTimeoutMs()
-                        if (stageTimeoutMs <= 0L) {
-                            throw AntigravityRpcError.HttpError(
-                                statusCode = 504,
-                                body = "History page deadline budget exhausted (${budget.totalBudgetMs}ms)",
-                            )
-                        }
-                        val attemptStartMs = deadlineClockMs()
-                        try {
-                            val boxed = withTimeoutOrNull(stageTimeoutMs) {
-                                PageSliceBox(
-                                    client.fetchBoundedHistoryPage(
-                                        cascadeId = cascadeId,
-                                        startIndex = startIdx,
-                                        endIndexExclusive = endIdxExclusive,
-                                        knownStepCount = effectiveKnownCount,
-                                        isCloud = resolvedCloud,
-                                        instanceUuidOverride = resolvedTargetUuid,
-                                        perCallTimeoutMs = stageTimeoutMs,
-                                    ),
-                                )
-                            }
-                            if (boxed == null) {
-                                currentCoroutineContext().ensureActive()
-                                val elapsedAttemptMs = (deadlineClockMs() - attemptStartMs).coerceAtLeast(0L)
-                                budget.recordAttempt(
-                                    attemptMs = elapsedAttemptMs,
-                                    stageTimeoutMs = stageTimeoutMs,
-                                    isShrinkRetry = isShrinkRetry,
-                                    succeeded = false,
-                                    failureTag = "stage-timeout",
-                                )
-                                throw AntigravityRpcError.HttpError(
-                                    statusCode = 504,
-                                    body = "History page timed out after ${stageTimeoutMs}ms",
-                                )
-                            }
-                            val elapsedAttemptMs = (deadlineClockMs() - attemptStartMs).coerceAtLeast(0L)
-                            budget.recordAttempt(
-                                attemptMs = elapsedAttemptMs,
-                                stageTimeoutMs = stageTimeoutMs,
-                                isShrinkRetry = isShrinkRetry,
-                                succeeded = true,
-                            )
-                            consecutiveLightTimeoutsByHostKey.update { it - hostKey }
-                            return boxed.steps
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Throwable) {
-                            val elapsedAttemptMs = (deadlineClockMs() - attemptStartMs).coerceAtLeast(0L)
-                            val alreadyRecordedTimeout = e is AntigravityRpcError.HttpError &&
-                                e.statusCode == 504 &&
-                                e.message?.contains("History page timed out after") == true
-                            if (!alreadyRecordedTimeout) {
-                                val failureTag = when {
-                                    OperationDeadlineBudget.isTunnelUnavailableError(e) -> "tunnel-unavailable"
-                                    OperationDeadlineBudget.isCircuitOpenError(e) -> "circuit-open"
-                                    OperationDeadlineBudget.isTimeoutLikeError(e) -> "timeout"
-                                    else -> "error"
-                                }
-                                budget.recordAttempt(
-                                    attemptMs = elapsedAttemptMs,
-                                    stageTimeoutMs = stageTimeoutMs,
-                                    isShrinkRetry = isShrinkRetry,
-                                    succeeded = false,
-                                    failureTag = failureTag,
-                                )
-                            }
-                            throw e
-                        }
-                    }
-
-                    val slice = try {
-                        executeBoundedPageStage(
-                            startIdx = effectiveStartIndex,
-                            endIdxExclusive = effectiveEndExclusive,
-                            isShrinkRetry = false,
-                        )
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        val isTunnelUnavailable = OperationDeadlineBudget.isTunnelUnavailableError(e)
-                        val isCircuitOpen = OperationDeadlineBudget.isCircuitOpenError(e) ||
-                            (isCircuitOpenOverrideForTesting?.invoke(hostKey) == true)
-                        val isTimeoutLike = OperationDeadlineBudget.isTimeoutLikeError(e)
-                        val requestedSpan = effectiveEndExclusive - effectiveStartIndex
-                        val compactSpan = if (requestedSpan > 10) {
-                            (requestedSpan / 2).coerceAtLeast(5)
-                        } else {
-                            requestedSpan
-                        }
-                        if (isTimeoutLike || isTunnelUnavailable || isCircuitOpen) {
-                            val isTargetHealthy = !isTunnelUnavailable &&
-                                !isCircuitOpen &&
-                                (!isCloudRelay ||
-                                    resolvedTargetUuid.isNullOrBlank() ||
-                                    conn.isLocalHostOnline(resolvedTargetUuid, summary?.originHostName) ||
-                                    conn.isConnected)
-                            val consecutiveTimeouts = consecutiveLightTimeoutsByHostKey.value[hostKey] ?: 0
-                            val decision = budget.consumeShrinkRetry(
-                                requestedStepCount = requestedSpan,
-                                shrunkStepCount = compactSpan,
-                                isTargetHealthy = isTargetHealthy,
-                                isTunnelUnavailable = isTunnelUnavailable,
-                                isCircuitOpen = isCircuitOpen,
-                                isSpeculativePreload = isSpeculativePreload,
-                                consecutiveLightTimeouts = consecutiveTimeouts,
-                            )
-                            if (isTimeoutLike && decision.allowed && decision.nextStageTimeoutMs > 0L) {
-                                effectiveStartIndex = (effectiveEndExclusive - compactSpan).coerceAtLeast(0)
-                                executeBoundedPageStage(
-                                    startIdx = effectiveStartIndex,
-                                    endIdxExclusive = effectiveEndExclusive,
-                                    isShrinkRetry = true,
-                                )
-                            } else {
-                                throw e
-                            }
-                        } else {
-                            throw e
-                        }
-                    }
-                    lastBackendActivityAtMs = currentTimeMillis()
-                    val existingNow = chatStore.confirmedServerSteps(cascadeId)
-                    if (slice.isEmpty()) {
-                        chatStore.clearLoadingState(cascadeId)
-                        return@withContext chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
-                    }
-                    val anchorAtBoundary = existingNow.firstOrNull { it.stepIndex == effectiveEndExclusive }
-                    val expectedOffsetInSlice = effectiveEndExclusive - effectiveStartIndex
-                    val matchesRequestedOffset = anchorAtBoundary != null &&
-                        expectedOffsetInSlice in slice.indices &&
-                        isStepBoundaryAnchorMatch(anchorAtBoundary, slice[expectedOffsetInSlice])
-                    val matchesZeroOffset = anchorAtBoundary != null &&
-                        effectiveEndExclusive in slice.indices &&
-                        isStepBoundaryAnchorMatch(anchorAtBoundary, slice[effectiveEndExclusive])
-                    val serverIgnoredOffset = effectiveStartIndex > 0 && when {
-                        matchesRequestedOffset -> false
-                        matchesZeroOffset -> true
-                        else -> {
-                            slice.size >= effectiveKnownCount &&
-                                slice.firstOrNull()?.type == CortexStepType.USER_INPUT &&
-                                slice.size >= effectiveStartIndex + 1
-                        }
-                    }
-                    val normalized = if (serverIgnoredOffset) {
-                        slice.mapIndexed { idx, step ->
-                            if (step.stepIndex == idx) step else step.copy(stepIndex = idx)
-                        }
-                    } else {
-                        slice
-                    }
-                    // Record newly fetched steps in the Range Cache and materialize the contiguous
-                    // requested window `[effectiveWindowStart, beforeStepIndex)` + `existingNow`,
-                    // seamlessly bridging disjoint cached intervals (e.g. `[0, 3574)` + `[3651, 3701)`)
-                    // without re-fetching already-cached prefix steps or exposing middle holes.
-                    chatStore.recordConfirmedStepsInRangeCache(cascadeId, normalized)
-                    val cachedBridgePrefix = if (!serverIgnoredOffset && requestedWindowStart < effectiveStartIndex) {
-                        chatStore.cachedStepsInRange(cascadeId, requestedWindowStart, effectiveStartIndex)
-                    } else {
-                        emptyList()
-                    }
-                    val combined = if (!serverIgnoredOffset && (existingNow.isNotEmpty() || cachedBridgePrefix.isNotEmpty())) {
-                        val existingByIdx = existingNow.associateBy { it.stepIndex }
-                        val mergedByIdx = LinkedHashMap<Int, CascadeStep>(
-                            cachedBridgePrefix.size + normalized.size + existingNow.size,
-                        )
-                        for (step in cachedBridgePrefix) {
-                            mergedByIdx[step.stepIndex] = step
-                        }
-                        for (step in normalized) {
-                            val existing = existingByIdx[step.stepIndex]
-                            mergedByIdx[step.stepIndex] = if (existing != null && step.stepIndex >= effectiveEndExclusive) {
-                                existing
-                            } else {
-                                step
-                            }
-                        }
-                        for (step in existingNow) {
-                            if (step.stepIndex !in mergedByIdx) {
-                                mergedByIdx[step.stepIndex] = step
-                            }
-                        }
-                        mergedByIdx.values.sortedBy { it.stepIndex }
-                    } else {
-                        normalized
-                    }
-                    chatStore.applyLiveSteps(
-                        cascadeId = cascadeId,
-                        steps = combined,
-                        keepLoadingWhileBackfillingOlder = false,
-                        totalLengthHint = maxOf(effectiveKnownCount, CascadeStep.coveredStepExtent(combined)),
-                        isSnapshotComplete = false,
-                        source = dev.antigravity.shared.model.StepMergeSource.HISTORY_PAGE,
-                    )
-                    chatStore.flushResolvedFailedSendDiskCleanup(cascadeId)
-                    val updated = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { combined }
-                    if (updated.isNotEmpty()) {
-                        chatStore.persistLiveStepsSnapshot(
-                            cascadeId = cascadeId,
-                            steps = updated,
-                            summaryUpdatedAtEpochMs = summary?.updatedAtEpochMs ?: 0L,
-                        )
-                    }
-                    updated
-                } finally {
-                    uxHintJob?.cancel()
-                    _historyPageUxHintActiveByCascadeId.update { it - cascadeId }
-                    _lastHistoryPageDeadlineTelemetry.value = budget.telemetrySnapshot()
-                }
+            val transport = if (budgetOverride != null || isSpeculativePreload) {
+                buildHistoryPagingTransport(
+                    budgetOverride = budgetOverride,
+                    isSpeculativeOverride = isSpeculativePreload,
+                )
+            } else {
+                historyPagingTransport
             }
-            inFlightDeferred.complete(merged)
-            merged
-        } catch (e: CancellationException) {
-            chatStore.clearLoadingState(cascadeId)
-            inFlightDeferred.cancel(e)
-            throw e
-        } catch (e: Throwable) {
-            // Budget exhaustion or UX hint expiry NEVER flips the host offline; cached steps stay intact.
-            chatStore.clearLoadingState(cascadeId)
-            inFlightDeferred.completeExceptionally(e)
-            throw e
+            val outcome = historyPagingEngine.requestEarlierHistoryPage(
+                request = ChatHistoryPageRequest(
+                    cascadeId = cascadeId,
+                    beforeStepIndex = beforeStepIndex,
+                    pageSize = pageSize,
+                    knownStepCount = knownStepCount,
+                    isCloud = isCloud,
+                    instanceUuidOverride = instanceUuidOverride,
+                    triggerSource = ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY,
+                    applyToVisibleTimeline = true,
+                ),
+                transport = transport,
+            )
+            if (outcome.appliedToVisibleTimeline && outcome.steps.isNotEmpty()) {
+                val summary = conversationSyncStore.state.value.summaries.firstOrNull {
+                    it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+                }
+                chatStore.flushResolvedFailedSendDiskCleanup(cascadeId)
+                chatStore.persistLiveStepsSnapshot(
+                    cascadeId = cascadeId,
+                    steps = outcome.steps,
+                    summaryUpdatedAtEpochMs = summary?.updatedAtEpochMs ?: 0L,
+                )
+            }
+            chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { outcome.steps }
         } finally {
             if (ownerJob != null) {
                 activeEarlierPageJobsByCascadeId.update { current ->
@@ -3177,12 +3556,6 @@ public class AntigravityCoreCoordinator(
                     if (remaining.isEmpty()) current - cascadeId else current + (cascadeId to remaining)
                 }
             }
-            inFlightEarlierPageMutex.withLock {
-                if (inFlightEarlierPageRequests[dedupKey] === inFlightDeferred) {
-                    inFlightEarlierPageRequests.remove(dedupKey)
-                }
-            }
-            activeForegroundSyncCount.update { (it - 1).coerceAtLeast(0) }
         }
     }
 
@@ -4488,6 +4861,7 @@ public class AntigravityCoreCoordinator(
                 knownStepCount = knownStepCount,
                 isCloud = false,
                 instanceUuidOverride = instanceUuidOverride,
+                priority = ReadRequestPriority.P3_PRELOAD,
             )
             if (tailSlice.isNotEmpty()) {
                 chatStore.applyLiveSteps(
@@ -5048,6 +5422,7 @@ public class AntigravityCoreCoordinator(
                             knownStepCount = summary.stepCount,
                             isCloud = false,
                             instanceUuidOverride = resolvedTargetUuid,
+                            priority = ReadRequestPriority.P3_PRELOAD,
                         )
                         if (tailSlice.isNotEmpty()) {
                             chatStore.applyLiveSteps(
@@ -6900,11 +7275,21 @@ public class AntigravityCoreCoordinator(
         if (cascadeId.isNotBlank()) {
             orchestrationStore.clearUnsentTombstones(cascadeId)
         }
+        val isRelayCancel = connectionStore.state.value.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
+        val resolvedCancelOrigin = if (!isRelayCancel) {
+            instanceUuidOverride
+        } else {
+            instanceUuidOverride?.takeIf { it.isNotBlank() }
+                ?: syncState.value.summaries.firstOrNull {
+                    it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+                }?.originInstanceUuid?.takeIf { it.isNotBlank() }
+                ?: (connectionStore.state.value.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
+        }
         withInteractivePriority(cascadeId.takeIf { it.isNotBlank() }) {
             chatStore.cancelActiveTurn(
                 client = connectionStore.activeClient(),
                 cascadeId = cascadeId,
-                instanceUuidOverride = instanceUuidOverride,
+                instanceUuidOverride = resolvedCancelOrigin,
             )
         }
     }
@@ -7555,51 +7940,92 @@ public class AntigravityCoreCoordinator(
         workspaceStore.clearCloudTriggerAuthNotice()
     }
 
+    /**
+     * Verifies that a remote mutating action targeting [expectedInstanceUuid] (or Cloud when [isCloud])
+     * has an unambiguous, non-conflicting target binding and will never cross-fire onto a different host.
+     */
+    public fun verifyMutationTargetBinding(
+        expectedInstanceUuid: String? = null,
+        isCloud: Boolean = false,
+    ): Boolean {
+        if (isVerificationMode) return true
+        val conn = connectionStore.state.value
+        if (!conn.hasPairedBackend) return true
+        if (!conn.isDeviceNetworkReachable) return false
+        if (isCloud) {
+            return conn.isCloudOnline && !conn.requiresCloudSignIn
+        }
+        val resolvedTarget = expectedInstanceUuid?.takeIf { it.isNotBlank() }
+            ?: (conn.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
+            ?: conn.activeHost?.instanceId?.takeIf { it.isNotBlank() && it != "unpaired" }
+            ?: run {
+                deviceSwitchTelemetry.latestRecord()?.let {
+                    deviceSwitchTelemetry.incrementCounters(it.switchId, wrongTargetBlocked = 1)
+                }
+                return false
+            }
+        if (conn.selectedHostScope is AgentsHostFilterScope.LocalHost &&
+            conn.selectedHostScope.id != resolvedTarget &&
+            expectedInstanceUuid.isNullOrBlank()
+        ) {
+            deviceSwitchTelemetry.latestRecord()?.let {
+                deviceSwitchTelemetry.incrementCounters(it.switchId, wrongTargetBlocked = 1)
+            }
+            return false
+        }
+        return conn.isLocalHostOnline(resolvedTarget, null)
+    }
+
     @Throws(Throwable::class)
     public suspend fun switchToRelayInstance(instance: RelayInstanceInfo) {
-        hostSwitchGeneration += 1L
+        val generation = ++hostSwitchGeneration
         postConnectSyncJob?.cancel()
         postConnectSyncJob = null
+        hostSwitchJob?.cancel()
+        hostSwitchJob = null
         streamErrorProbeJob?.cancel()
         streamErrorProbeJob = null
         connectionStore.switchToRelayInstance(instance)
-        reconcileSelectedProjectForScope(
-            AgentsHostFilterScope.LocalHost(instance.uuid, instance.name),
-        )
+        val localScope = AgentsHostFilterScope.LocalHost(instance.uuid, instance.name)
+        restoreOrIsolatePerHostMetadata(localScope)
+        reconcileSelectedProjectForScope(localScope, isHostScopeSwitch = true)
         val client = connectionStore.activeClient()
         val host = connectionStore.state.value.activeHost
+        val selectionGen = connectionStore.currentSelectionGeneration()
+        val hostKey = "host:${instance.uuid}"
+        val freshEvidenceAge = connectionStore.freshTargetEvidenceAgeMs(instance.uuid)
+        if (freshEvidenceAge != null) {
+            connectionStore.updateTargetSwitchStatus(
+                isSwitchingHost = false,
+                clearVerifying = true,
+                targetVerificationState = HostTargetVerificationState.VerifiedReused(
+                    hostKey = hostKey,
+                    evidenceAgeMs = freshEvidenceAge,
+                    selectionGeneration = selectionGen,
+                ),
+                expectedSelectionGeneration = selectionGen,
+            )
+        } else if (host != null && !host.isOnline) {
+            connectionStore.updateTargetSwitchStatus(
+                isSwitchingHost = false,
+                clearVerifying = true,
+                targetVerificationState = HostTargetVerificationState.UnverifiedOffline(
+                    hostKey = hostKey,
+                    lastConfirmedOnlineAtEpochMs = connectionStore.lastConfirmedOnlineAtEpochMs(instance.uuid),
+                    reason = "${instance.name} is offline",
+                    selectionGeneration = selectionGen,
+                ),
+                expectedSelectionGeneration = selectionGen,
+            )
+        }
         if (summaryStreamEnabled && client != null && host != null && host.isOnline) {
             startManagedSummaryStream(client, host)
-            settingsStore.markPermissionsHostDisconnected()
-            settingsStore.setLiveSlashCommands(null)
-            lastSlashCommandsScopeKey = null
-            scope.launch {
-                try {
-                    refreshModelCatalog(forceRefresh = false)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    // Best-effort model catalog refresh on host switch.
-                }
-            }
-            scope.launch {
-                try {
-                    refreshSlashCommands(instanceUuidOverride = instance.uuid, force = true)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    // Best-effort live slash commands sync on host switch.
-                }
-            }
-            scope.launch {
-                try {
-                    refreshPermissionSettings(instanceUuidOverride = instance.uuid)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    // Best-effort permission settings sync on host switch.
-                }
-            }
+            launchGuardedAuxiliaryMetadataTasks(
+                targetScope = localScope,
+                targetInstanceUuid = instance.uuid,
+                expectedSwitchGeneration = generation,
+                switchId = null,
+            )
         } else {
             settingsStore.markPermissionsHostDisconnected()
             conversationSyncStore.stopSummarySubscriptionStream()
@@ -7611,13 +8037,23 @@ public class AntigravityCoreCoordinator(
 
     /**
      * Synchronizes host filter scope selection from a platform shell (e.g. iOS `AntigravitySessionStore`)
-     * without launching a duplicate KMP refresh, restarting the managed summary stream when the
+     * without launching a duplicate KMP refresh, reconciling the managed summary stream diff when the
      * effective Cloud Relay stream target set changed.
      */
     public fun syncSelectedHostScope(targetScope: AgentsHostFilterScope) {
         val previousScope = connectionStore.state.value.selectedHostScope
         if (previousScope == targetScope) return
-        connectionStore.selectHostScope(targetScope)
+        val selectionGen = connectionStore.selectHostScope(targetScope, persistSynchronously = false)
+        restoreOrIsolatePerHostMetadata(targetScope)
+        scope.launch {
+            try {
+                connectionStore.persistSelectedHostScopePreference(targetScope, expectedSelectionGeneration = selectionGen)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort host scope preference persistence.
+            }
+        }
         if (!summaryStreamEnabled) return
         scope.launch {
             try {
@@ -7626,11 +8062,13 @@ public class AntigravityCoreCoordinator(
                 val host = conn.activeHost ?: return@launch
                 if (!conn.isNetworkingSuspended &&
                     conn.isDeviceNetworkReachable &&
-                    conn.isConnected &&
-                    host.isOnline &&
                     host.channel == RemoteConnectionChannel.CLOUD_RELAY
                 ) {
-                    startManagedSummaryStream(client, host)
+                    if (targetScope is AgentsHostFilterScope.AntigravityCloud) {
+                        conversationSyncStore.stopSummarySubscriptionStream()
+                    } else if (conn.isConnected && host.isOnline) {
+                        startManagedSummaryStream(client, host)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -7641,13 +8079,165 @@ public class AntigravityCoreCoordinator(
     }
 
     public fun selectHostScope(targetScope: AgentsHostFilterScope) {
-        val previousScope = connectionStore.state.value.selectedHostScope
-        connectionStore.selectHostScope(targetScope)
+        selectHostScope(
+            targetScope = targetScope,
+            entryPoint = DeviceSwitchEntryPoint.PROGRAMMATIC,
+            clickedAtMonotonicMs = deviceSwitchTelemetry.nowMs(),
+            forceRefresh = false,
+        )
+    }
+
+    public fun selectHostScope(
+        targetScope: AgentsHostFilterScope,
+        entryPoint: DeviceSwitchEntryPoint,
+        clickedAtMonotonicMs: Long = deviceSwitchTelemetry.nowMs(),
+        forceRefresh: Boolean = false,
+    ) {
+        val connBefore = connectionStore.state.value
+        val previousScope = connBefore.selectedHostScope
+        val sameTargetAlreadyBound = previousScope == targetScope && (
+            targetScope !is AgentsHostFilterScope.LocalHost ||
+                connBefore.activeHost?.instanceId == targetScope.id
+            )
+        if (sameTargetAlreadyBound && !forceRefresh && !isVerificationMode) {
+            reconcileSelectedProjectForScope(targetScope, isHostScopeSwitch = false)
+            return
+        }
+
+        val (cacheLayer, cacheAgeMs) = conversationSyncStore.cacheStateForScope(targetScope)
+        val selectionGen = connectionStore.selectHostScope(targetScope, persistSynchronously = false)
+        val hostKey = DeviceSwitchTelemetryRecorder.scopeHostKey(targetScope)
+
+        // Immediately isolate/restore per-host metadata so Host A's permissions or slash commands never flash on Host B.
+        restoreOrIsolatePerHostMetadata(targetScope)
+
+        // Synchronously align local activeHost for LocalHost switches to eliminate the split-state window
+        // where `selectedHostScope == B` while `activeHost == A`, and advance arbiter generation for A->B->A safety.
+        val resolvedImmediateTargetInstance: RelayInstanceInfo? = if (
+            targetScope is AgentsHostFilterScope.LocalHost &&
+            connBefore.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
+        ) {
+            resolveRelayTargetInstance(connBefore, targetScope).also { targetInst ->
+                connectionStore.bindLocalActiveHostImmediately(targetInst, expectedSelectionGeneration = selectionGen)
+            }
+        } else {
+            null
+        }
+
+        val switchId = deviceSwitchTelemetry.startSwitch(
+            selectionGeneration = selectionGen,
+            connectionGeneration = connectionStore.currentArbiterGeneration(),
+            cacheVersion = conversationSyncStore.state.value.summaryRevisionByHostKey[hostKey] ?: 0L,
+            entryPoint = entryPoint,
+            accountKey = connBefore.activeAuthUser,
+            fromScope = previousScope,
+            toScope = targetScope,
+            cacheLayer = cacheLayer,
+            cacheAgeMs = cacheAgeMs,
+            clickedAtMonotonicMs = clickedAtMonotonicMs,
+        )
+
         reconcileSelectedProjectForScope(targetScope, isHostScopeSwitch = (previousScope != targetScope))
-        if (isVerificationMode) return
+
+        // Local context handover is already complete: publish non-blocking interactive readiness on frame 0.
+        deviceSwitchTelemetry.recordSelectionVisible(switchId)
+        if (cacheLayer != DeviceSwitchCacheLayer.NONE) {
+            deviceSwitchTelemetry.recordFirstContent(switchId)
+        }
+        deviceSwitchTelemetry.recordInteractiveReady(switchId)
+
+        // Serialize scope preference persistence off the click path with generation guard so late A writes never overwrite B.
+        scope.launch {
+            try {
+                val persistStart = deviceSwitchTelemetry.nowMs()
+                val committed = connectionStore.persistSelectedHostScopePreference(
+                    scope = targetScope,
+                    expectedSelectionGeneration = selectionGen,
+                )
+                deviceSwitchTelemetry.recordSpan(
+                    switchId = switchId,
+                    name = "persist_selected_host_scope",
+                    startedAtMonotonicMs = persistStart,
+                    parallelGroup = "local_persistence",
+                    reuseMode = DeviceSwitchReuseMode.NEW,
+                    blocking = false,
+                    outcome = if (committed) "ok" else "stale_dropped",
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort host scope preference persistence.
+            }
+        }
+
+        if (isVerificationMode) {
+            connectionStore.updateTargetSwitchStatus(
+                isSwitchingHost = false,
+                clearVerifying = true,
+                targetVerificationState = HostTargetVerificationState.VerifiedFresh(
+                    hostKey = hostKey,
+                    verifiedAtMonotonicMs = deviceSwitchTelemetry.nowMs(),
+                    selectionGeneration = selectionGen,
+                ),
+                expectedSelectionGeneration = selectionGen,
+            )
+            deviceSwitchTelemetry.recordRemoteReady(switchId)
+            deviceSwitchTelemetry.recordLatestReady(switchId)
+            return
+        }
 
         val connState = connectionStore.state.value
         if (!connState.hasPairedBackend && !connState.isConnected) return
+
+        // Evaluate immediate fresh end-to-end evidence (strictly separate from weak relay ListInstances).
+        val immediateVerificationState: HostTargetVerificationState = when (targetScope) {
+            is AgentsHostFilterScope.LocalHost -> {
+                val freshAge = connectionStore.freshTargetEvidenceAgeMs(targetScope.id)
+                when {
+                    connState.requiresCloudSignIn && connState.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY ->
+                        HostTargetVerificationState.AuthRequired(hostKey, selectionGen)
+                    freshAge != null -> {
+                        deviceSwitchTelemetry.recordRemoteReady(switchId, reusedEvidenceAgeMs = freshAge)
+                        HostTargetVerificationState.VerifiedReused(hostKey, freshAge, selectionGen)
+                    }
+                    resolvedImmediateTargetInstance != null && !resolvedImmediateTargetInstance.status.isReachable ->
+                        HostTargetVerificationState.UnverifiedOffline(
+                            hostKey = hostKey,
+                            lastConfirmedOnlineAtEpochMs = connectionStore.lastConfirmedOnlineAtEpochMs(targetScope.id),
+                            reason = "${targetScope.name} is currently offline",
+                            selectionGeneration = selectionGen,
+                        )
+                    else -> HostTargetVerificationState.Verifying(hostKey, selectionGen)
+                }
+            }
+            AgentsHostFilterScope.AntigravityCloud -> when {
+                connState.requiresCloudSignIn -> HostTargetVerificationState.AuthRequired(hostKey, selectionGen)
+                connState.isCloudOnline -> {
+                    deviceSwitchTelemetry.recordRemoteReady(switchId, reusedEvidenceAgeMs = 0L)
+                    HostTargetVerificationState.VerifiedReused(hostKey, 0L, selectionGen)
+                }
+                else -> HostTargetVerificationState.Verifying(hostKey, selectionGen)
+            }
+            AgentsHostFilterScope.AllHosts -> {
+                if (connState.requiresCloudSignIn && connState.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY) {
+                    HostTargetVerificationState.AuthRequired(hostKey, selectionGen)
+                } else {
+                    HostTargetVerificationState.Verifying(hostKey, selectionGen)
+                }
+            }
+        }
+        val verifyingId = if (immediateVerificationState is HostTargetVerificationState.Verifying) {
+            (targetScope as? AgentsHostFilterScope.LocalHost)?.id ?: hostKey
+        } else {
+            null
+        }
+        connectionStore.updateTargetSwitchStatus(
+            isSwitchingHost = false,
+            verifyingTargetHostId = verifyingId,
+            clearVerifying = verifyingId == null,
+            targetVerificationState = immediateVerificationState,
+            expectedSelectionGeneration = selectionGen,
+        )
 
         val generation = ++hostSwitchGeneration
         val stalePostConnect = postConnectSyncJob
@@ -7657,82 +8247,349 @@ public class AntigravityCoreCoordinator(
         staleHostSwitch?.cancel()
         streamErrorProbeJob?.cancel()
         streamErrorProbeJob = null
+
+        // Launch decoupled background verification & incremental sync WITHOUT joining stale jobs!
+        // Generation checks ensure late/cancelled old jobs can never commit UI state or clear newer state.
         hostSwitchJob = scope.launch {
             try {
-                stalePostConnect?.join()
-                staleHostSwitch?.join()
                 if (!isActive || hostSwitchGeneration != generation || !connectionStore.state.value.hasPairedBackend) {
+                    deviceSwitchTelemetry.markCancelled(switchId, "superseded_before_start")
                     return@launch
                 }
                 val client = connectionStore.activeClient() ?: return@launch
+                val liveConn = connectionStore.state.value
+
                 if (targetScope is AgentsHostFilterScope.AntigravityCloud &&
-                    connState.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
+                    liveConn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
                 ) {
                     connectionStore.clearDirectCloudNegativeCacheAndResetClient()
-                }
-                if (targetScope is AgentsHostFilterScope.LocalHost &&
-                    connState.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
+                    conversationSyncStore.stopSummarySubscriptionStream()
+                } else if (targetScope is AgentsHostFilterScope.LocalHost &&
+                    liveConn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
                 ) {
-                    val matchedRelay = connState.availableRelayInstances.firstOrNull {
-                        it.uuid == targetScope.id || it.name == targetScope.name
-                    }
-                    val matchedHost = connState.knownHosts.firstOrNull {
-                        it.instanceId == targetScope.id || it.hostname == targetScope.name
-                    }
-                    val initiallyOnline = connState.availableRelayInstances.isEmpty() && (matchedHost?.isOnline == true)
-                    val targetInstance = matchedRelay ?: RelayInstanceInfo(
-                        uuid = matchedHost?.instanceId ?: targetScope.id,
-                        name = matchedHost?.hostname ?: targetScope.name,
-                        version = matchedHost?.version.orEmpty(),
-                        status = if (initiallyOnline) {
-                            RelayInstanceStatus.CONNECTED
-                        } else {
-                            RelayInstanceStatus.DISCONNECTED
-                        },
+                    val targetInstance = resolveRelayTargetInstance(liveConn, targetScope)
+                    val bindStart = deviceSwitchTelemetry.nowMs()
+                    client.setTargetRelayInstance(targetInstance.uuid, targetInstance.name)
+                    deviceSwitchTelemetry.recordSpan(
+                        switchId = switchId,
+                        name = "bind_relay_target",
+                        startedAtMonotonicMs = bindStart,
+                        parallelGroup = "target_bind",
+                        reuseMode = DeviceSwitchReuseMode.REUSED,
+                        blocking = false,
                     )
-                    connectionStore.switchToRelayInstance(targetInstance)
                     if (!isActive || hostSwitchGeneration != generation || !connectionStore.state.value.hasPairedBackend) {
+                        deviceSwitchTelemetry.markCancelled(switchId, "superseded_after_bind")
                         return@launch
                     }
                     val nextHost = connectionStore.state.value.activeHost
                     if (summaryStreamEnabled && nextHost != null && nextHost.isOnline) {
-                        startManagedSummaryStream(client, nextHost)
+                        val subStart = deviceSwitchTelemetry.nowMs()
+                        val reusedStream = startManagedSummaryStream(client, nextHost)
+                        deviceSwitchTelemetry.incrementCounters(
+                            switchId,
+                            subscriptionReused = if (reusedStream) 1 else 0,
+                            subscriptionCreated = if (reusedStream) 0 else 1,
+                        )
+                        deviceSwitchTelemetry.recordSpan(
+                            switchId = switchId,
+                            name = "summary_stream_reconcile",
+                            startedAtMonotonicMs = subStart,
+                            parallelGroup = "stream_sub",
+                            reuseMode = if (reusedStream) DeviceSwitchReuseMode.REUSED else DeviceSwitchReuseMode.NEW,
+                            blocking = false,
+                        )
                     } else {
                         conversationSyncStore.stopSummarySubscriptionStream()
                     }
+                } else if (targetScope is AgentsHostFilterScope.AllHosts &&
+                    liveConn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
+                ) {
+                    val nextHost = liveConn.activeHost
+                    if (summaryStreamEnabled && nextHost != null && (nextHost.isOnline || liveConn.hasAnyOnlineLocalHost)) {
+                        val subStart = deviceSwitchTelemetry.nowMs()
+                        val reusedStream = startManagedSummaryStream(client, nextHost)
+                        deviceSwitchTelemetry.incrementCounters(
+                            switchId,
+                            subscriptionReused = if (reusedStream) 1 else 0,
+                            subscriptionCreated = if (reusedStream) 0 else 1,
+                        )
+                        deviceSwitchTelemetry.recordSpan(
+                            switchId = switchId,
+                            name = "summary_stream_reconcile",
+                            startedAtMonotonicMs = subStart,
+                            parallelGroup = "stream_sub",
+                            reuseMode = if (reusedStream) DeviceSwitchReuseMode.REUSED else DeviceSwitchReuseMode.NEW,
+                            blocking = false,
+                        )
+                    }
                 }
+
                 if (!isActive || hostSwitchGeneration != generation || !connectionStore.state.value.hasPairedBackend) {
+                    deviceSwitchTelemetry.markCancelled(switchId, "superseded_before_sync")
                     return@launch
                 }
-                refreshWorkspacesAndSummaries(
+
+                val targetUuid = (targetScope as? AgentsHostFilterScope.LocalHost)?.id
+                val targetAlreadyKnown = targetUuid != null && client.hasKnownRelayInstance(targetUuid)
+                val targetCurrentlyOnline = targetUuid != null && connectionStore.state.value.isLocalHostOnline(targetUuid, null)
+                val shouldSkipRelayList = !forceRefresh && targetAlreadyKnown && targetCurrentlyOnline
+                val hasHealthyStream = targetUuid != null && conversationSyncStore.hasHealthySummaryStreamForTarget(targetUuid)
+
+                val syncResult = refreshWorkspacesAndSummariesInternal(
                     hostScope = targetScope,
-                    skipRelayListRefresh = false,
+                    skipRelayListRefresh = shouldSkipRelayList,
+                    forceInvalidateTargetCache = forceRefresh,
+                    awaitLocalProjectIndex = false,
+                    includeJetboxSnapshot = !hasHealthyStream,
+                    persistShardsAsync = true,
+                    activeSwitchId = switchId,
+                    expectedSwitchGeneration = generation,
                 )
-                if (isActive && hostSwitchGeneration == generation) {
-                    val latestConn = connectionStore.state.value
-                    val shouldRefreshModels = (targetScope is AgentsHostFilterScope.AntigravityCloud &&
-                        latestConn.isCloudOnline && !latestConn.requiresCloudSignIn) ||
-                        (targetScope !is AgentsHostFilterScope.AntigravityCloud &&
-                            (latestConn.isConnected || latestConn.hasAnyOnlineLocalHost || latestConn.isCloudOnlyOnline))
-                    if (shouldRefreshModels) {
-                        try {
-                            refreshModelCatalog(forceRefresh = false)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            // Best-effort model catalog alignment on host scope switch.
-                        }
+
+                if (!isActive || hostSwitchGeneration != generation) {
+                    deviceSwitchTelemetry.markCancelled(switchId, "superseded_after_sync")
+                    return@launch
+                }
+
+                val remoteVerified = when (targetScope) {
+                    is AgentsHostFilterScope.LocalHost -> {
+                        val activeNow = connectionStore.state.value.activeHost
+                        (activeNow?.channel != RemoteConnectionChannel.CLOUD_RELAY && syncResult.succeededInstanceUuids.isNotEmpty()) ||
+                            targetScope.id in syncResult.succeededInstanceUuids ||
+                            (activeNow != null && activeNow.instanceId in syncResult.succeededInstanceUuids)
                     }
+                    AgentsHostFilterScope.AntigravityCloud -> syncResult.cloudSucceeded || syncResult.cloudProjects.isNotEmpty()
+                    AgentsHostFilterScope.AllHosts -> syncResult.succeededInstanceUuids.isNotEmpty() || syncResult.cloudSucceeded
+                }
+                if (remoteVerified) {
+                    val nowMono = deviceSwitchTelemetry.nowMs()
+                    connectionStore.updateTargetSwitchStatus(
+                        isSwitchingHost = false,
+                        clearVerifying = true,
+                        targetVerificationState = HostTargetVerificationState.VerifiedFresh(
+                            hostKey = hostKey,
+                            verifiedAtMonotonicMs = nowMono,
+                            selectionGeneration = selectionGen,
+                        ),
+                        expectedSelectionGeneration = selectionGen,
+                    )
+                    deviceSwitchTelemetry.recordFirstContent(switchId, nowMono)
+                    deviceSwitchTelemetry.recordRemoteReady(switchId, atMonotonicMs = nowMono)
+                    deviceSwitchTelemetry.recordLatestReady(switchId, nowMono)
+                } else {
+                    val latestConn = connectionStore.state.value
+                    val nextVerState = if (latestConn.requiresCloudSignIn) {
+                        HostTargetVerificationState.AuthRequired(hostKey, selectionGen)
+                    } else {
+                        HostTargetVerificationState.UnverifiedOffline(
+                            hostKey = hostKey,
+                            lastConfirmedOnlineAtEpochMs = targetUuid?.let { connectionStore.lastConfirmedOnlineAtEpochMs(it) },
+                            reason = latestConn.errorText ?: "${(targetScope as? AgentsHostFilterScope.LocalHost)?.name ?: "Host"} unavailable",
+                            selectionGeneration = selectionGen,
+                        )
+                    }
+                    connectionStore.updateTargetSwitchStatus(
+                        isSwitchingHost = false,
+                        clearVerifying = true,
+                        targetVerificationState = nextVerState,
+                        expectedSelectionGeneration = selectionGen,
+                    )
+                }
+
+                if (isActive && hostSwitchGeneration == generation) {
+                    launchGuardedAuxiliaryMetadataTasks(
+                        targetScope = targetScope,
+                        targetInstanceUuid = targetUuid,
+                        expectedSwitchGeneration = generation,
+                        switchId = switchId,
+                    )
                 }
                 if (summaryStreamEnabled) {
                     startForegroundConnectivityLoopIfNeeded()
                 }
             } catch (e: CancellationException) {
+                deviceSwitchTelemetry.markCancelled(switchId, "cancelled")
                 throw e
-            } catch (_: Throwable) {
-                // Best-effort scoped refresh; offline hosts preserve their cached shards and status.
+            } catch (e: AntigravityRpcError.Unauthorized) {
+                if (hostSwitchGeneration == generation) {
+                    connectionStore.updateTargetSwitchStatus(
+                        isSwitchingHost = false,
+                        clearVerifying = true,
+                        targetVerificationState = HostTargetVerificationState.AuthRequired(hostKey, selectionGen),
+                        expectedSelectionGeneration = selectionGen,
+                    )
+                }
+            } catch (e: Throwable) {
+                if (hostSwitchGeneration == generation) {
+                    val targetUuid = (targetScope as? AgentsHostFilterScope.LocalHost)?.id
+                    connectionStore.updateTargetSwitchStatus(
+                        isSwitchingHost = false,
+                        clearVerifying = true,
+                        targetVerificationState = HostTargetVerificationState.UnverifiedOffline(
+                            hostKey = hostKey,
+                            lastConfirmedOnlineAtEpochMs = targetUuid?.let { connectionStore.lastConfirmedOnlineAtEpochMs(it) },
+                            reason = ProtocolCompatibilityEngine.formatUserFacingRpcError(e),
+                            selectionGeneration = selectionGen,
+                        ),
+                        expectedSelectionGeneration = selectionGen,
+                    )
+                }
             }
         }
+    }
+
+    private fun resolveRelayTargetInstance(
+        connState: ConnectionState,
+        targetScope: AgentsHostFilterScope.LocalHost,
+    ): RelayInstanceInfo {
+        val matchedRelay = connState.availableRelayInstances.firstOrNull {
+            it.uuid == targetScope.id || it.name == targetScope.name
+        }
+        val matchedHost = connState.knownHosts.firstOrNull {
+            it.instanceId == targetScope.id || it.hostname == targetScope.name
+        }
+        val initiallyOnline = connState.availableRelayInstances.isEmpty() && (matchedHost?.isOnline == true)
+        return matchedRelay ?: RelayInstanceInfo(
+            uuid = matchedHost?.instanceId ?: targetScope.id,
+            name = matchedHost?.hostname ?: targetScope.name,
+            version = matchedHost?.version.orEmpty(),
+            status = if (initiallyOnline) {
+                RelayInstanceStatus.CONNECTED
+            } else {
+                RelayInstanceStatus.DISCONNECTED
+            },
+        )
+    }
+
+    private fun restoreOrIsolatePerHostMetadata(targetScope: AgentsHostFilterScope) {
+        val targetHostId = when (targetScope) {
+            is AgentsHostFilterScope.LocalHost -> targetScope.id
+            AgentsHostFilterScope.AntigravityCloud -> "cloud"
+            AgentsHostFilterScope.AllHosts -> connectionStore.state.value.activeHost?.instanceId.orEmpty()
+        }
+        val cachedSlashes = cachedSlashCommandsByHostId.value[targetHostId]
+        settingsStore.setLiveSlashCommands(cachedSlashes)
+        if (cachedSlashes == null) {
+            lastSlashCommandsScopeKey = null
+        }
+        if (targetScope is AgentsHostFilterScope.LocalHost) {
+            val cachedPerms = cachedPermissionsByHostId.value[targetHostId]
+            if (cachedPerms != null) {
+                settingsStore.applySyncedPermissionSnapshot(cachedPerms)
+            } else {
+                settingsStore.markPermissionsHostDisconnected()
+            }
+        }
+    }
+
+    private fun launchGuardedAuxiliaryMetadataTasks(
+        targetScope: AgentsHostFilterScope,
+        targetInstanceUuid: String?,
+        expectedSwitchGeneration: Long,
+        switchId: String?,
+    ) {
+        val hostKey = DeviceSwitchTelemetryRecorder.scopeHostKey(targetScope)
+        auxiliaryMetadataJobByHostKey.value[hostKey]?.cancel()
+        val job = scope.launch {
+            val auxStart = deviceSwitchTelemetry.nowMs()
+            try {
+                if (!isActive || hostSwitchGeneration != expectedSwitchGeneration) return@launch
+                val latestConn = connectionStore.state.value
+                val shouldRefreshModels = (targetScope is AgentsHostFilterScope.AntigravityCloud &&
+                    latestConn.isCloudOnline && !latestConn.requiresCloudSignIn) ||
+                    (targetScope !is AgentsHostFilterScope.AntigravityCloud &&
+                        (latestConn.isConnected || latestConn.hasAnyOnlineLocalHost || latestConn.isCloudOnlyOnline))
+                val accountKey = latestConn.activeAuthUser.ifBlank { "default" }
+                if (shouldRefreshModels) {
+                    try {
+                        taskScheduler.execute(
+                            ScheduledTaskDescriptor(
+                                intent = SchedulerTaskIntent.LIST_OR_PROJECT_METADATA,
+                                rpcMethod = "RefreshModelCatalog",
+                                accountKey = accountKey,
+                                hostKey = hostKey,
+                                consumer = "host-switch-aux",
+                            ),
+                        ) {
+                            if (hostSwitchGeneration == expectedSwitchGeneration) {
+                                refreshModelCatalog(forceRefresh = false)
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        // Best-effort model catalog alignment on host scope switch.
+                    }
+                }
+                if (targetScope is AgentsHostFilterScope.LocalHost &&
+                    targetInstanceUuid != null &&
+                    hostSwitchGeneration == expectedSwitchGeneration &&
+                    connectionStore.state.value.isLocalHostOnline(targetInstanceUuid, targetScope.name)
+                ) {
+                    val hasCachedSlashes = cachedSlashCommandsByHostId.value[targetInstanceUuid] != null
+                    if (!hasCachedSlashes) {
+                        try {
+                            taskScheduler.execute(
+                                ScheduledTaskDescriptor(
+                                    intent = SchedulerTaskIntent.LIST_OR_PROJECT_METADATA,
+                                    rpcMethod = "RefreshSlashCommands",
+                                    accountKey = accountKey,
+                                    hostKey = hostKey,
+                                    consumer = "host-switch-aux",
+                                ),
+                            ) {
+                                if (hostSwitchGeneration == expectedSwitchGeneration) {
+                                    refreshSlashCommands(instanceUuidOverride = targetInstanceUuid, force = false)
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            // Best-effort live slash commands sync on host switch.
+                        }
+                    }
+                    val hasCachedPerms = cachedPermissionsByHostId.value[targetInstanceUuid] != null
+                    if (!hasCachedPerms) {
+                        try {
+                            taskScheduler.execute(
+                                ScheduledTaskDescriptor(
+                                    intent = SchedulerTaskIntent.LIST_OR_PROJECT_METADATA,
+                                    rpcMethod = "RefreshPermissionSettings",
+                                    accountKey = accountKey,
+                                    hostKey = hostKey,
+                                    consumer = "host-switch-aux",
+                                ),
+                            ) {
+                                if (hostSwitchGeneration == expectedSwitchGeneration) {
+                                    refreshPermissionSettings(instanceUuidOverride = targetInstanceUuid)
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            // Best-effort permission settings sync on host switch.
+                        }
+                    }
+                }
+                if (switchId != null && hostSwitchGeneration == expectedSwitchGeneration) {
+                    deviceSwitchTelemetry.recordAuxiliaryCompleted(switchId)
+                    deviceSwitchTelemetry.recordSpan(
+                        switchId = switchId,
+                        name = "auxiliary_metadata_tasks",
+                        startedAtMonotonicMs = auxStart,
+                        parallelGroup = "background_metadata",
+                        reuseMode = DeviceSwitchReuseMode.NEW,
+                        blocking = false,
+                    )
+                }
+            } finally {
+                auxiliaryMetadataJobByHostKey.update { map ->
+                    if (map[hostKey] === coroutineContext[Job]) map - hostKey else map
+                }
+            }
+        }
+        auxiliaryMetadataJobByHostKey.update { it + (hostKey to job) }
     }
 
     internal suspend fun awaitPendingHostScopeJobs() {
@@ -9084,6 +9941,7 @@ public class AntigravityCoreCoordinator(
         }
         stopForegroundConnectivityLoop()
         stopConversationPreload()
+        historyPagingEngine.cancelAllSpeculativePrefetches(reason = "app_backgrounded")
         stopLiveChatStream()
         cancelInFlightEarlierHistoryPages(cascadeId = null)
         cancelPeerSummaryRefreshJobs()
@@ -9407,8 +10265,16 @@ public class AntigravityCoreCoordinator(
         val activeHostSwitch = hostSwitchJob
         hostSwitchJob = null
         activeHostSwitch?.cancelAndJoin()
+        backgroundProjectIndexJobsByHostKey.value.values.forEach { it.cancel() }
+        backgroundProjectIndexJobsByHostKey.value = emptyMap()
+        auxiliaryMetadataJobByHostKey.value.values.forEach { it.cancel() }
+        auxiliaryMetadataJobByHostKey.value = emptyMap()
+        cachedSlashCommandsByHostId.value = emptyMap()
+        cachedPermissionsByHostId.value = emptyMap()
+        deviceSwitchTelemetry.clear()
         stopForegroundConnectivityLoop()
         stopConversationPreload()
+        historyPagingEngine.cancelAllSpeculativePrefetches(reason = "disconnected")
         stopLiveChatStream()
         cancelInFlightEarlierHistoryPages(cascadeId = null)
         cancelPeerSummaryRefreshJobs()
@@ -9455,6 +10321,7 @@ public class AntigravityCoreCoordinator(
         chatStore.closeDraftPersistence()
         stopForegroundConnectivityLoop()
         stopConversationPreload()
+        historyPagingEngine.close()
         stopLiveChatStream()
         cancelInFlightEarlierHistoryPages(cascadeId = null)
         cancelPeerSummaryRefreshJobs()
@@ -9595,11 +10462,21 @@ public class AntigravityCoreCoordinator(
             settingsStore.markPermissionsHostDisconnected()
             return null
         }
-        return settingsStore.refreshPermissionSettingsFromHost(
+        val capturedGen = hostSwitchGeneration
+        val snapshot = settingsStore.refreshPermissionSettingsFromHost(
             client = client,
             instanceUuidOverride = target.first,
             originHostName = target.second,
         )
+        val cacheHostId = target.first?.takeIf { it.isNotBlank() }
+            ?: connectionStore.state.value.activeHost?.instanceId?.takeIf { it.isNotBlank() }
+        if (snapshot != null && cacheHostId != null) {
+            cachedPermissionsByHostId.update { it + (cacheHostId to snapshot) }
+        }
+        if (hostSwitchGeneration != capturedGen) {
+            restoreOrIsolatePerHostMetadata(connectionStore.state.value.selectedHostScope)
+        }
+        return snapshot
     }
 
     /**
@@ -10031,11 +10908,16 @@ public class AntigravityCoreCoordinator(
     private fun startManagedSummaryStream(
         client: AntigravityKmpRpcClient,
         host: RemoteHostInstance,
-    ) {
+        forceRestart: Boolean = false,
+    ): Boolean {
         val relayTargets: List<Pair<String, String>> = if (host.channel == RemoteConnectionChannel.CLOUD_RELAY) {
             val conn = connectionStore.state.value
             val reachable = conn.availableRelayInstances.filter { it.status.isReachable }
             when (val scope = conn.selectedHostScope) {
+                AgentsHostFilterScope.AntigravityCloud -> {
+                    conversationSyncStore.stopSummarySubscriptionStream()
+                    return false
+                }
                 is AgentsHostFilterScope.LocalHost -> {
                     val exact = reachable.firstOrNull {
                         it.uuid == scope.id || it.name == scope.name || it.sameHostFamily(scope.name)
@@ -10066,7 +10948,7 @@ public class AntigravityCoreCoordinator(
         } else {
             emptyList()
         }
-        conversationSyncStore.startSummarySubscriptionStream(
+        return conversationSyncStore.startSummarySubscriptionStream(
             client = client,
             host = host,
             relayTargets = relayTargets,
@@ -10105,6 +10987,7 @@ public class AntigravityCoreCoordinator(
                     targetUuid = targetUuid,
                 )
             },
+            forceRestart = forceRestart,
         )
     }
 

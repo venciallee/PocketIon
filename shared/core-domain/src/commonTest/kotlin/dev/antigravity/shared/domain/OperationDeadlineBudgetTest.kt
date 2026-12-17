@@ -138,6 +138,7 @@ class OperationDeadlineBudgetTest {
                     // Keep all virtual-clock test RPCs strictly on StandardTestDispatcher(testScheduler)
                     // without hopping to ReadRequestCoordinator's real Dispatchers.Default thread pool.
                     client.readRequestCoordinator.shutdownNow()
+                    client.monotonicClockMs = { testScheduler.currentTime }
                 }
             },
         ).also { coord ->

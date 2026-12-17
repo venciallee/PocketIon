@@ -418,4 +418,31 @@ class ChatTailWindowPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun streamingAndApprovalAppendsWhileReadingHistoryKeepTopAnchorPinned() {
+        val initialIds = (0 until 180).map { "item-$it" }
+        val expanded = expandOlderChatTailWindow(
+            itemIds = initialIds,
+            currentHiddenPrefixCount = 120,
+            pageSize = 60,
+        )
+        assertEquals(60, expanded.first)
+        assertEquals("item-60", expanded.second)
+
+        // Streaming steps & an approval interaction card append at the tail while user reads around item-60
+        val withStreamAndApproval = initialIds + listOf("stream-180", "approval-181", "stream-182")
+        val resolved = resolveChatTailWindow(
+            itemIds = withStreamAndApproval,
+            anchoredTopItemId = expanded.second,
+            anchoredHiddenPrefixCount = expanded.first,
+            previousTotalCount = initialIds.size,
+            pageSize = 60,
+            disableWindowing = false,
+            revealPrependedPrefix = false,
+        )
+        assertEquals(60, resolved.hiddenPrefixCount)
+        assertEquals("item-60", resolved.nextAnchoredTopItemId)
+        assertFalse(resolved.didBackfillHistoryPrepend)
+    }
 }
