@@ -29,6 +29,17 @@ public sealed interface ConnectionLifecyclePhase {
  * offline detection debounce, and exponential reconnect backoff.
  */
 public object ConnectionPowerPolicy {
+    /**
+     * Internal Shared KMP rollback flag for self-learning smart heartbeat intervals.
+     *
+     * When `false`, ONLY the self-learning interval reverts to fixed baseline intervals;
+     * passive heartbeat deferral, unified 4-evidence state management, generation isolation,
+     * in-flight probe coalescing, and bounded history protection remain active.
+     * Intentionally internal (no user-facing Settings toggle, no remote config service).
+     */
+    @kotlin.concurrent.Volatile
+    public var enableAdaptiveHeartbeat: Boolean = true
+
     public val offlineBackoffScheduleSeconds: List<Double> = listOf(2.0, 4.0, 8.0, 16.0, 32.0, 60.0)
     public const val MAX_OFFLINE_BACKOFF_SECONDS: Double = 60.0
     public const val MAX_LOW_POWER_OFFLINE_BACKOFF_SECONDS: Double = 120.0
@@ -78,9 +89,24 @@ public object ConnectionPowerPolicy {
     public fun relayTopologyHeartbeatIntervalSeconds(
         isLowPowerMode: Boolean,
         isExpensiveNetwork: Boolean,
+    ): Double = relayTopologyHeartbeatIntervalSeconds(
+        isLowPowerMode = isLowPowerMode,
+        isExpensiveNetwork = isExpensiveNetwork,
+        isHostPickerOpen = true,
+    )
+
+    public fun relayTopologyHeartbeatIntervalSeconds(
+        isLowPowerMode: Boolean,
+        isExpensiveNetwork: Boolean,
+        isHostPickerOpen: Boolean,
     ): Double {
-        val base = if (isExpensiveNetwork) 25.0 else 15.0
-        return if (isLowPowerMode) base * 2.0 else base
+        val base = if (isHostPickerOpen) {
+            if (isExpensiveNetwork) 25.0 else 15.0
+        } else {
+            if (isExpensiveNetwork) 45.0 else 30.0
+        }
+        val adjusted = if (isLowPowerMode) base * 2.0 else base
+        return if (isHostPickerOpen) adjusted else min(adjusted, 60.0)
     }
 
     public fun onlineFullSyncIntervalSeconds(

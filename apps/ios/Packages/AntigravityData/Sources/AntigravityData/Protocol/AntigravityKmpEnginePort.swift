@@ -1,5 +1,54 @@
 import Foundation
 
+/// Unified 3-clock SmartHeartbeat scheduling decision bridged from Shared KMP `SmartHeartbeatCoordinator`.
+public struct SmartHeartbeatDecisionSnapshot: Sendable, Equatable {
+    public let kindLabel: String
+    public let nextDelayMs: Int64
+    public let learnedIntervalSec: Int
+    public let effectiveIntervalSec: Int
+    public let triggerReason: String
+    public let probeSourceLabel: String
+    public let generation: Int64
+    public let shouldRefreshRelayList: Bool
+    public let shouldProbeTargetLiveness: Bool
+    public let shouldVerifySessionSync: Bool
+    public let requiredIdleWindowMs: Int64
+    public let elapsedSinceLastRealEvidenceMs: Int64
+
+    public var isSkipPassiveFresh: Bool { kindLabel == "skip-passive-fresh" }
+    public var isProbeTargetE2e: Bool { kindLabel == "probe-target-e2e" }
+    public var isProbeRelayListOnly: Bool { kindLabel == "probe-relay-list" }
+    public var isVerifySessionStall: Bool { kindLabel == "verify-session-stall" }
+
+    public init(
+        kindLabel: String,
+        nextDelayMs: Int64,
+        learnedIntervalSec: Int,
+        effectiveIntervalSec: Int,
+        triggerReason: String,
+        probeSourceLabel: String,
+        generation: Int64,
+        shouldRefreshRelayList: Bool = false,
+        shouldProbeTargetLiveness: Bool = false,
+        shouldVerifySessionSync: Bool = false,
+        requiredIdleWindowMs: Int64 = 0,
+        elapsedSinceLastRealEvidenceMs: Int64 = 0
+    ) {
+        self.kindLabel = kindLabel
+        self.nextDelayMs = nextDelayMs
+        self.learnedIntervalSec = learnedIntervalSec
+        self.effectiveIntervalSec = effectiveIntervalSec
+        self.triggerReason = triggerReason
+        self.probeSourceLabel = probeSourceLabel
+        self.generation = generation
+        self.shouldRefreshRelayList = shouldRefreshRelayList
+        self.shouldProbeTargetLiveness = shouldProbeTargetLiveness
+        self.shouldVerifySessionSync = shouldVerifySessionSync
+        self.requiredIdleWindowMs = requiredIdleWindowMs
+        self.elapsedSinceLastRealEvidenceMs = elapsedSinceLastRealEvidenceMs
+    }
+}
+
 /// Outcome returned by `AntigravityKmpEnginePort.sendMessage(...)` after KMP Durable Outbox + Ktor RPC dispatch.
 public struct KmpSendMessageResult: Sendable, Equatable {
     public let resolvedCascadeId: String
@@ -450,6 +499,23 @@ public protocol AntigravityKmpEnginePort: Sendable {
 
     /// Secret-redacted connection stability diagnostic report from KMP.
     var connectionDiagnosticsReport: String { get }
+
+    /// Evaluates the shared 3-clock SmartHeartbeat decision from KMP's `SmartHeartbeatCoordinator`.
+    func evaluateSmartHeartbeatDecision(isReadingActiveChat: Bool) -> SmartHeartbeatDecisionSnapshot?
+
+    /// Feeds an active idle-probe outcome back into KMP's Mars-inspired interval learner.
+    func recordSmartHeartbeatIdleProbeOutcome(
+        isSuccess: Bool,
+        elapsedSinceLastRealEvidenceMs: Int64,
+        requiredIdleWindowMs: Int64,
+        isExcludedSample: Bool
+    )
+
+    /// Notifies KMP's shared scheduler whether the host picker UI is currently open.
+    func setHostPickerVisible(_ visible: Bool)
+
+    /// Records observed progress on an active conversation for Clock 3 (session sync watchdog).
+    func recordActiveChatProgress(cascadeId: String)
 
     /// Runtime-discovered per-host capability profiles observed by the active KMP transport client.
     func allCapabilityProfiles() async -> [String: HostCapabilityProfile]
@@ -1096,6 +1162,15 @@ public extension AntigravityKmpEnginePort {
     var isSummaryStreamHealthy: Bool { false }
     var isUsingShortPollingFallback: Bool { false }
     var connectionDiagnosticsReport: String { "" }
+    func evaluateSmartHeartbeatDecision(isReadingActiveChat: Bool) -> SmartHeartbeatDecisionSnapshot? { nil }
+    func recordSmartHeartbeatIdleProbeOutcome(
+        isSuccess: Bool,
+        elapsedSinceLastRealEvidenceMs: Int64,
+        requiredIdleWindowMs: Int64,
+        isExcludedSample: Bool
+    ) {}
+    func setHostPickerVisible(_ visible: Bool) {}
+    func recordActiveChatProgress(cascadeId: String) {}
     func allCapabilityProfiles() async -> [String: HostCapabilityProfile] { [:] }
     func isWeakNetworkLink() async -> Bool { false }
     func handleMemoryPressure(levelCode: Int) {}

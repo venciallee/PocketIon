@@ -821,6 +821,48 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         coordinator.connectionDiagnosticsReport()
     }
 
+    public func evaluateSmartHeartbeatDecision(
+        isReadingActiveChat: Bool
+    ) -> AntigravityData.SmartHeartbeatDecisionSnapshot? {
+        let decision = coordinator.evaluateSmartHeartbeatDecision(isReadingActiveChat: isReadingActiveChat)
+        return AntigravityData.SmartHeartbeatDecisionSnapshot(
+            kindLabel: decision.kind.label,
+            nextDelayMs: decision.nextDelayMs,
+            learnedIntervalSec: Int(decision.learnedIntervalSec),
+            effectiveIntervalSec: Int(decision.effectiveIntervalSec),
+            triggerReason: decision.triggerReason,
+            probeSourceLabel: decision.probeSource.label,
+            generation: decision.generation,
+            shouldRefreshRelayList: decision.shouldRefreshRelayList,
+            shouldProbeTargetLiveness: decision.shouldProbeTargetLiveness,
+            shouldVerifySessionSync: decision.shouldVerifySessionSync,
+            requiredIdleWindowMs: decision.requiredIdleWindowMs,
+            elapsedSinceLastRealEvidenceMs: decision.elapsedSinceLastRealEvidenceMs
+        )
+    }
+
+    public func recordSmartHeartbeatIdleProbeOutcome(
+        isSuccess: Bool,
+        elapsedSinceLastRealEvidenceMs: Int64,
+        requiredIdleWindowMs: Int64,
+        isExcludedSample: Bool
+    ) {
+        coordinator.recordSmartHeartbeatIdleProbeOutcome(
+            isSuccess: isSuccess,
+            elapsedSinceLastRealEvidenceMs: elapsedSinceLastRealEvidenceMs,
+            requiredIdleWindowMs: requiredIdleWindowMs,
+            isExcludedSample: isExcludedSample
+        )
+    }
+
+    public func setHostPickerVisible(_ visible: Bool) {
+        coordinator.setHostPickerVisible(visible: visible)
+    }
+
+    public func recordActiveChatProgress(cascadeId: String) {
+        coordinator.recordActiveChatProgress(cascadeId: cascadeId)
+    }
+
     public func allCapabilityProfiles() async -> [String: AntigravityData.HostCapabilityProfile] {
         guard let kmpMap = try? await coordinator.allHostCapabilityProfiles() else {
             return [:]
@@ -1422,6 +1464,10 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public var isSummaryStreamHealthy: Bool { false }
     public var isUsingShortPollingFallback: Bool { false }
     public var connectionDiagnosticsReport: String { "" }
+    public func evaluateSmartHeartbeatDecision(isReadingActiveChat: Bool) -> AntigravityData.SmartHeartbeatDecisionSnapshot? { nil }
+    public func recordSmartHeartbeatIdleProbeOutcome(isSuccess: Bool, elapsedSinceLastRealEvidenceMs: Int64, requiredIdleWindowMs: Int64, isExcludedSample: Bool) {}
+    public func setHostPickerVisible(_ visible: Bool) {}
+    public func recordActiveChatProgress(cascadeId: String) {}
     public func allCapabilityProfiles() async -> [String: AntigravityData.HostCapabilityProfile] { [:] }
     public func isWeakNetworkLink() async -> Bool { false }
     public func handleMemoryPressure(levelCode: Int) {}

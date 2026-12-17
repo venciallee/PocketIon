@@ -1003,6 +1003,9 @@ public class AntigravityKmpRpcClient(
     internal var directCloudEnsureEnvMaxWaitMs: Long = if (!ownsHttpClients) 3_000L else 120_000L
     internal var transportRetryDelayMs: Long = if (!ownsHttpClients) 0L else 250L
 
+    /** Shared 4-evidence connection arbiter & smart heartbeat coordinator attached by `ConnectionDomainStore`. */
+    public var heartbeatArbiter: SmartHeartbeatCoordinator? = null
+
     private var directOnePlatformCloudUnsupported: Boolean = false
     @kotlin.concurrent.Volatile
     private var observedDirectCloudAccountUnavailable: Boolean = false
@@ -1351,8 +1354,20 @@ public class AntigravityKmpRpcClient(
     ) {
         val nowMs = currentTimeMillis()
         val isBulkPayload = method in BULK_PAYLOAD_RPC_METHODS || responseBytes >= BULK_PAYLOAD_BYTE_THRESHOLD.toLong()
+        val key = desktopHealthKey(targetUuid)
+        val evidenceKind = if (method in EXPLICIT_USER_INTERACTIVE_WRITE_METHODS) {
+            ConnectionEvidenceKind.TARGET_SEND_ACK
+        } else {
+            ConnectionEvidenceKind.TARGET_BUSINESS_RPC
+        }
+        heartbeatArbiter?.recordTargetBusinessEvidence(
+            hostId = key,
+            kind = evidenceKind,
+            isCacheHit = false,
+            isHeadersOnly = false,
+            nowMs = nowMs,
+        )
         stateMutex.withLock {
-            val key = desktopHealthKey(targetUuid)
             val health = desktopHealthByUuid.getOrPut(key) { DesktopTransportHealth() }
             health.lastEffectiveTrafficAtMs = nowMs
             // End-to-end Desktop success proves the Relay control path is also alive.
@@ -1420,9 +1435,17 @@ public class AntigravityKmpRpcClient(
     private suspend fun recordRateLimitOrOverloadHint(
         retryAfterMs: Long,
         lockGlobalUntilDeadline: Boolean = true,
+        targetUuid: String? = null,
+        isDirectCloud: Boolean = false,
     ) {
         val nowMs = currentTimeMillis()
         lastObservedRetryAfterMs = retryAfterMs
+        heartbeatArbiter?.recordRetryAfter(
+            hostId = targetUuid,
+            retryAfterMs = retryAfterMs,
+            isDirectCloud = isDirectCloud,
+            nowMs = nowMs,
+        )
         stateMutex.withLock {
             consecutiveFastCoreSuccesses = 0
             val cooldown = max(retryAfterMs, metadataSheddingCooldownMs)
@@ -1437,8 +1460,15 @@ public class AntigravityKmpRpcClient(
     /** Records proven live stream frame activity from [targetUuid] for traffic-aware smart heartbeat. */
     public suspend fun recordEffectiveDesktopStreamActivity(targetUuid: String? = null) {
         val nowMs = currentTimeMillis()
+        val key = desktopHealthKey(targetUuid)
+        heartbeatArbiter?.recordTargetBusinessEvidence(
+            hostId = key,
+            kind = ConnectionEvidenceKind.TARGET_STREAM_FRAME,
+            isCacheHit = false,
+            isHeadersOnly = false,
+            nowMs = nowMs,
+        )
         stateMutex.withLock {
-            val key = desktopHealthKey(targetUuid)
             val health = desktopHealthByUuid.getOrPut(key) { DesktopTransportHealth() }
             health.lastEffectiveTrafficAtMs = nowMs
         }
@@ -1658,6 +1688,12 @@ public class AntigravityKmpRpcClient(
             runCatching { stale.close() }
         }
         if (didReset) {
+            heartbeatArbiter?.recordPoolReset(
+                reason = reason,
+                includeUnary = includeUnary,
+                includeStreaming = includeStreaming,
+                hostId = resolvedInstanceUuidState ?: host.instanceId,
+            )
             operationTrace.recordPoolReset(
                 reason = reason,
                 includeStreaming = includeStreaming,
@@ -2763,7 +2799,12 @@ public class AntigravityKmpRpcClient(
                 cacheOriginRelayApiKey(relayOrigin, activeApiKey!!)
             }
         }
-        return CloudRelayJspbCodec.decodeListInstancesResponse(rawBytes, respHeaders)
+        val decodedInstances = CloudRelayJspbCodec.decodeListInstancesResponse(rawBytes, respHeaders)
+        heartbeatArbiter?.recordRelayListEvidence(
+            reachableHostIds = decodedInstances.filter { it.status.isReachable }.map { it.uuid }.toSet(),
+            unreachableHostIds = decodedInstances.filter { !it.status.isReachable }.map { it.uuid }.toSet(),
+        )
+        return decodedInstances
     }
 
     @Throws(Throwable::class)
@@ -3073,6 +3114,14 @@ public class AntigravityKmpRpcClient(
                 }
             }
         }
+        if (reasonIsUnregistered) {
+            heartbeatArbiter?.recordTargetFailure(
+                hostId = clean,
+                isStrongAnomaly = true,
+                isConfirmedUnregistered = false,
+                nowMs = nowMs,
+            )
+        }
         logStepSyncDiag(
             "RelayHealth markDead target=${clean.take(8)} unregistered=$reasonIsUnregistered"
         )
@@ -3178,6 +3227,7 @@ public class AntigravityKmpRpcClient(
     }
 
     private suspend fun markDirectCloudVerified(nowMs: Long = currentTimeMillis()) {
+        heartbeatArbiter?.recordDirectCloudEvidence(success = true, nowMs = nowMs)
         stateMutex.withLock {
             lastDirectCloudVerifiedAtMs = nowMs
             observedDirectCloudAccountUnavailable = false
@@ -3733,7 +3783,9 @@ public class AntigravityKmpRpcClient(
                 candidateReachable
             } else {
                 candidateReachable.filter { inst ->
-                    inst.uuid in prevDisconnectedUuids || inst.uuid !in recentlyVerifiedIds
+                    inst.uuid in prevDisconnectedUuids ||
+                        inst.uuid !in recentlyVerifiedIds ||
+                        heartbeatArbiter?.shouldBypassFreshEvidenceReuse(inst.uuid) == true
                 }
             }
             if (toProbe.isNotEmpty()) {

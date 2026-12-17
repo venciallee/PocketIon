@@ -1074,8 +1074,30 @@ extension AntigravitySessionStore {
                     }()
                     let refreshedElapsed = Date().timeIntervalSince(referenceActivity)
 
-                    // Skip redundant heartbeat if topology probe (Relay) or push/RPC activity (LAN) already proved freshness recently
-                    if refreshedElapsed < heartbeatInterval * 0.8 && !needsFullSync && !needsCloudOnlySync {
+                    let smartDecision = self.kmpEngine?.evaluateSmartHeartbeatDecision(
+                        isReadingActiveChat: !self.activeCascadeId.isEmpty
+                    )
+                    if let smartDecision {
+                        if smartDecision.isSkipPassiveFresh && !needsFullSync && !needsCloudOnlySync {
+                            self.lastBackendActivityAt = Date()
+                            continue
+                        }
+                        if smartDecision.shouldVerifySessionSync && !self.activeCascadeId.isEmpty {
+                            self.syncStepsForCascade(
+                                self.activeCascadeId,
+                                pollUntilIdle: false,
+                                forceRefresh: false,
+                                cancelInFlight: false
+                            )
+                            if !smartDecision.shouldProbeTargetLiveness
+                                && !smartDecision.shouldRefreshRelayList
+                                && !needsFullSync
+                                && !needsCloudOnlySync {
+                                continue
+                            }
+                        }
+                    } else if refreshedElapsed < heartbeatInterval * 0.8 && !needsFullSync && !needsCloudOnlySync {
+                        // Pure-Swift fallback: skip redundant heartbeat if recent activity already proved freshness
                         continue
                     }
 
@@ -1083,7 +1105,8 @@ extension AntigravitySessionStore {
                     defer { self.isInsideSummaryPollingTick = false }
                     await self.performLightweightHeartbeatTick(
                         allowFullReconciliation: needsFullSync,
-                        cloudOnlyReconciliation: needsCloudOnlySync
+                        cloudOnlyReconciliation: needsCloudOnlySync,
+                        smartDecision: smartDecision
                     )
                 } else {
                     self.isInsideSummaryPollingTick = true
@@ -1634,13 +1657,15 @@ extension AntigravitySessionStore {
 
     internal func performLightweightHeartbeatTick(
         allowFullReconciliation: Bool,
-        cloudOnlyReconciliation: Bool = false
+        cloudOnlyReconciliation: Bool = false,
+        smartDecision: SmartHeartbeatDecisionSnapshot? = nil
     ) async {
         guard !isNetworkingSuspended, isDeviceNetworkReachable, (kmpEngine != nil || rpcClient != nil) else { return }
         let generation = hostSwitchGeneration
         let isRelay = (activeHost.channel == .cloudRelay)
         let probeTimeout: TimeInterval = isRelay ? 10.0 : 5.0
         let allowCrossHost = (selectedHostScope == .allHosts || selectedHostScope == .antigravityCloud)
+        let verifyTargetE2e = smartDecision?.isProbeTargetE2e == true
 
         do {
             let wasOfflineBeforeProbe = !isLiveBackendConnected || !activeHost.isOnline
@@ -1649,7 +1674,7 @@ extension AntigravitySessionStore {
             if let kmpEngine {
                 probe = try await kmpEngine.probeHostReachability(
                     allowCrossHostFallback: allowCrossHost,
-                    verifyEndToEnd: false,
+                    verifyEndToEnd: verifyTargetE2e,
                     deferOfflineTransition: shouldDeferKmpOffline
                 )
             } else if let client = rpcClient {
@@ -1684,7 +1709,7 @@ extension AntigravitySessionStore {
                 if let kmpEngine {
                     effectiveProbe = try await kmpEngine.probeHostReachability(
                         allowCrossHostFallback: allowCrossHost,
-                        verifyEndToEnd: false,
+                        verifyEndToEnd: verifyTargetE2e,
                         deferOfflineTransition: false
                     )
                 } else if let client = rpcClient {
@@ -1705,6 +1730,15 @@ extension AntigravitySessionStore {
                         detail: "Host confirmed offline on heartbeat recheck"
                     )
                 }
+            }
+
+            if verifyTargetE2e, let smartDecision, let kmpEngine {
+                kmpEngine.recordSmartHeartbeatIdleProbeOutcome(
+                    isSuccess: effectiveProbe.isSelectedHostOnline,
+                    elapsedSinceLastRealEvidenceMs: smartDecision.elapsedSinceLastRealEvidenceMs,
+                    requiredIdleWindowMs: smartDecision.requiredIdleWindowMs,
+                    isExcludedSample: false
+                )
             }
 
             applyRelayProbeMetadata(effectiveProbe, allowCrossHostFallback: allowCrossHost)

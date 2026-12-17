@@ -76,12 +76,16 @@ import dev.antigravity.shared.protocol.AppReleaseUpdateChecker
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.HostCapabilityProfile
 import dev.antigravity.shared.protocol.AntigravityRpcError
+import dev.antigravity.shared.protocol.ActivitySilenceProfile
 import dev.antigravity.shared.protocol.AdaptiveNetworkQualityTracker
 import dev.antigravity.shared.protocol.BackendHandshakeResult
 import dev.antigravity.shared.protocol.CacheLookupTier
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
+import dev.antigravity.shared.protocol.HeartbeatDecisionKind
+import dev.antigravity.shared.protocol.HeartbeatNetworkProfile
 import dev.antigravity.shared.protocol.NetworkQualityBudget
 import dev.antigravity.shared.protocol.NetworkQualityTier
+import dev.antigravity.shared.protocol.SmartHeartbeatDecision
 import dev.antigravity.shared.protocol.DirectOnePlatformCodec
 import dev.antigravity.shared.protocol.FederatedWorkspaceSyncResult
 import dev.antigravity.shared.protocol.GitHubPullRequestStatusClient
@@ -607,6 +611,90 @@ public class AntigravityCoreCoordinator(
             isUsingShortPollingFallback = conversationSyncStore.state.value.isUsingShortPollingFallback,
             summaryStreamLine = conversationSyncStore.formatSummaryStreamCountersForDiagnostics(),
         )
+
+    /** Notifies the shared SmartHeartbeat scheduler whether the host picker UI is currently open. */
+    public fun setHostPickerVisible(visible: Boolean) {
+        connectionStore.heartbeatArbiter.setHostPickerOpen(visible)
+    }
+
+    /** Records observed progress on an active conversation for Clock 3 (session sync watchdog). */
+    public fun recordActiveChatProgress(cascadeId: String) {
+        connectionStore.heartbeatArbiter.recordActiveChatProgress(cascadeId)
+    }
+
+    /**
+     * Evaluates the unified 3-clock SmartHeartbeat decision (Relay topology, Target Desktop
+     * liveness, and active session sync watchdog). Shared by both Android's KMP loop and iOS's
+     * single Swift foreground loop so both platforms follow one decision engine.
+     */
+    public fun evaluateSmartHeartbeatDecision(
+        isReadingActiveChat: Boolean = false,
+    ): SmartHeartbeatDecision {
+        val conn = connectionStore.state.value
+        val activeHost = conn.activeHost
+        val hostId = activeHost?.instanceId ?: "default"
+        val channel = activeHost?.channel ?: RemoteConnectionChannel.CLOUD_RELAY
+        val syncSnapshot = conversationSyncStore.state.value
+        val activeChatId = chatStore.state.value.activeCascadeId.takeIf { it.isNotBlank() }
+        val activeChatSummary = activeChatId?.let { cid ->
+            syncSnapshot.summaries.firstOrNull { it.cascadeId == cid }
+        }
+        val activeChatRunningOrWaiting = activeChatSummary?.status in setOf(
+            CortexStepStatus.IN_PROGRESS,
+            CortexStepStatus.PENDING,
+            CortexStepStatus.WAITING,
+            CortexStepStatus.BLOCKED,
+        )
+        val hasAnyActiveTask = hasActiveLiveTasks()
+        val activityProfile = when {
+            activeChatRunningOrWaiting || hasAnyActiveTask -> ActivitySilenceProfile.ACTIVE_RUNNING_OR_WAITING
+            isReadingActiveChat || activeChatId != null -> ActivitySilenceProfile.STATIC_READING
+            else -> ActivitySilenceProfile.GENERAL_IDLE
+        }
+        val networkProfile = HeartbeatNetworkProfile.fromLink(
+            isExpensiveOrConstrained = conn.isNetworkExpensiveOrConstrained,
+            ewmaRttMs = conn.lastPingLatencyMs?.toLong(),
+        )
+        return connectionStore.heartbeatArbiter.evaluateNextSchedule(
+            hostId = hostId,
+            channel = channel,
+            networkProfile = networkProfile,
+            isMeteredOrConstrained = conn.isNetworkExpensiveOrConstrained,
+            isLowPowerMode = powerStateProvider.isLowPowerModeEnabled,
+            isStreamHealthy = syncSnapshot.isStreamHealthy,
+            activityProfile = activityProfile,
+            hasActiveRunningChat = activeChatRunningOrWaiting,
+            activeChatId = activeChatId,
+        )
+    }
+
+    /**
+     * Feeds an active idle-probe outcome back into Mars-inspired interval learning.
+     * Guarded inside `SmartHeartbeatCoordinator` against offline hosts, excluded samples, and
+     * passive-traffic inflation.
+     */
+    public fun recordSmartHeartbeatIdleProbeOutcome(
+        isSuccess: Boolean,
+        elapsedSinceLastRealEvidenceMs: Long,
+        requiredIdleWindowMs: Long,
+        isExcludedSample: Boolean = false,
+    ) {
+        val conn = connectionStore.state.value
+        val hostId = conn.activeHost?.instanceId ?: return
+        val networkProfile = HeartbeatNetworkProfile.fromLink(
+            isExpensiveOrConstrained = conn.isNetworkExpensiveOrConstrained,
+            ewmaRttMs = conn.lastPingLatencyMs?.toLong(),
+        )
+        connectionStore.heartbeatArbiter.recordIdleProbeOutcome(
+            hostId = hostId,
+            profile = networkProfile,
+            isMeteredOrConstrained = conn.isNetworkExpensiveOrConstrained,
+            isSuccess = isSuccess,
+            elapsedSinceLastRealEvidenceMs = elapsedSinceLastRealEvidenceMs,
+            requiredIdleWindowMs = requiredIdleWindowMs,
+            isExcludedSample = isExcludedSample,
+        )
+    }
 
     /** Returns all runtime-discovered per-host [HostCapabilityProfile] snapshots from the active KMP client. */
     @Throws(Throwable::class)
@@ -2938,6 +3026,7 @@ public class AntigravityCoreCoordinator(
                                         monitor.receivedAnyFrame = true
                                         consecutiveStreamFailures = 0
                                         lastBackendActivityAtMs = nowMs
+                                        connectionStore.heartbeatArbiter.recordActiveChatProgress(cascadeId, nowMs)
                                         if (!resolvedIsCloud) {
                                             client.recordEffectiveDesktopStreamActivity(targetUuid)
                                             val liveTarget = targetUuid?.takeIf { it.isNotBlank() }
@@ -9911,26 +10000,49 @@ public class AntigravityCoreCoordinator(
                             nowNeedsFastCloudSync &&
                             elapsedSinceCloudSyncMs >= (activeLiveSyncSec * 1_000.0).toLong()
                         val allowCrossHost = liveConn.selectedHostScope !is AgentsHostFilterScope.LocalHost
-                        val heartbeatClient = connectionStore.activeClient()
-                        val nowHeartbeatMs = currentTimeMillis()
-                        val recentDesktopTrafficMs = heartbeatClient?.lastEffectiveDesktopTrafficAtMs(activeHost.instanceId) ?: 0L
-                        val hasFreshEffectiveDesktopTraffic = nowStreamHealthy &&
+                        val decision = evaluateSmartHeartbeatDecision(
+                            isReadingActiveChat = chatStore.state.value.activeCascadeId.isNotBlank(),
+                        )
+                        if (decision.kind == HeartbeatDecisionKind.SKIP_PASSIVE_FRESH &&
                             !needsFullSync &&
-                            !needsCloudOnlyActiveSync &&
-                            recentDesktopTrafficMs > 0L &&
-                            (nowHeartbeatMs - recentDesktopTrafficMs) in 0L until (heartbeatSec * 800.0).toLong()
-                        if (hasFreshEffectiveDesktopTraffic) {
-                            lastBackendActivityAtMs = nowHeartbeatMs
-                            if (isRelay) {
-                                lastRelayTopologyProbeAtMs = nowHeartbeatMs
-                            }
+                            !needsCloudOnlyActiveSync
+                        ) {
+                            lastBackendActivityAtMs = currentTimeMillis()
                             continue
                         }
+                        if (decision.shouldVerifySessionSync) {
+                            val stalledCid = chatStore.state.value.activeCascadeId
+                            if (stalledCid.isNotBlank()) {
+                                val stalledSummary = syncSnapshot.summaries.firstOrNull { it.cascadeId == stalledCid }
+                                scope.launch {
+                                    try {
+                                        syncSteps(
+                                            cascadeId = stalledCid,
+                                            knownStepCount = stalledSummary?.stepCount ?: 0,
+                                            isCloud = stalledSummary?.isCloud == true,
+                                            instanceUuidOverride = stalledSummary?.originInstanceUuid,
+                                        )
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Throwable) {
+                                    }
+                                }
+                            }
+                            if (!decision.shouldProbeTargetLiveness &&
+                                !decision.shouldRefreshRelayList &&
+                                !needsFullSync &&
+                                !needsCloudOnlyActiveSync
+                            ) {
+                                continue
+                            }
+                        }
 
+                        val verifyTargetE2e = decision.shouldProbeTargetLiveness &&
+                            decision.kind == HeartbeatDecisionKind.PROBE_TARGET_E2E
                         try {
                             var probe = probeHostReachabilityInternal(
                                 allowCrossHostFallback = allowCrossHost,
-                                verifyEndToEnd = false,
+                                verifyEndToEnd = verifyTargetE2e,
                                 deferOfflineTransition = isRelay,
                             )
                             if (!probe.isSelectedHostOnline && isRelay) {
@@ -9947,7 +10059,7 @@ public class AntigravityCoreCoordinator(
                                 }
                                 probe = probeHostReachabilityInternal(
                                     allowCrossHostFallback = allowCrossHost,
-                                    verifyEndToEnd = false,
+                                    verifyEndToEnd = verifyTargetE2e,
                                     deferOfflineTransition = false,
                                 )
                                 if (probe.isSelectedHostOnline) {
@@ -9961,6 +10073,13 @@ public class AntigravityCoreCoordinator(
                                         detail = "Host confirmed offline on heartbeat recheck",
                                     )
                                 }
+                            }
+                            if (verifyTargetE2e) {
+                                recordSmartHeartbeatIdleProbeOutcome(
+                                    isSuccess = probe.isSelectedHostOnline,
+                                    elapsedSinceLastRealEvidenceMs = decision.elapsedSinceLastRealEvidenceMs,
+                                    requiredIdleWindowMs = decision.requiredIdleWindowMs,
+                                )
                             }
                             if (!probe.isSelectedHostOnline) {
                                 conversationSyncStore.stopSummarySubscriptionStream()

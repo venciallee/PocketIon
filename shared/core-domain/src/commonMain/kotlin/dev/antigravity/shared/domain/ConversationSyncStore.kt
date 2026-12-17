@@ -534,6 +534,8 @@ public class ConversationSyncStore(
                                                     receivedFrame = true
                                                     lastFrameAtMs = currentTimeMillis()
                                                     consecutiveErrors = 0
+                                                    client.recordEffectiveDesktopStreamActivity(targetUuid ?: host.instanceId)
+                                                    client.heartbeatArbiter?.recordSummaryProgress(lastFrameAtMs)
                                                     onStreamActivity?.invoke()
                                                     onTargetStreamActivity?.invoke(targetUuid)
                                                     if (isFirstFrameOfAttempt && needsReconnectCatchUp) {

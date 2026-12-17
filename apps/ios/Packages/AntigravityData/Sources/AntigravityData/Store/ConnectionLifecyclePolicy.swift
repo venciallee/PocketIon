@@ -51,6 +51,11 @@ public enum ConnectionLifecyclePhase: Sendable, Equatable {
 /// Centralized, power-aware scheduling policy for mobile heartbeat, step streaming,
 /// offline detection debounce, and exponential reconnect backoff.
 public enum ConnectionPowerPolicy: Sendable {
+    /// Internal rollback flag mirroring Shared KMP `ConnectionPowerPolicy.enableAdaptiveHeartbeat`.
+    /// When `false`, ONLY self-learning interval adaptation reverts to fixed baseline intervals;
+    /// passive deferral, unified evidence arbitration, generation isolation, and coalescing stay active.
+    public nonisolated(unsafe) static var enableAdaptiveHeartbeat: Bool = true
+
     /// Exponential backoff sequence (in seconds) when the paired host is offline while the app is foregrounded.
     public static let offlineBackoffScheduleSeconds: [TimeInterval] = [2.0, 4.0, 8.0, 16.0, 32.0, 60.0]
 
@@ -156,8 +161,25 @@ public enum ConnectionPowerPolicy: Sendable {
         isLowPowerMode: Bool,
         isExpensiveNetwork: Bool
     ) -> TimeInterval {
-        let base: TimeInterval = isExpensiveNetwork ? 25.0 : 15.0
-        return isLowPowerMode ? base * 2.0 : base
+        relayTopologyHeartbeatInterval(
+            isLowPowerMode: isLowPowerMode,
+            isExpensiveNetwork: isExpensiveNetwork,
+            isHostPickerOpen: true
+        )
+    }
+
+    public static func relayTopologyHeartbeatInterval(
+        isLowPowerMode: Bool,
+        isExpensiveNetwork: Bool,
+        isHostPickerOpen: Bool
+    ) -> TimeInterval {
+        let base: TimeInterval = if isHostPickerOpen {
+            isExpensiveNetwork ? 25.0 : 15.0
+        } else {
+            isExpensiveNetwork ? 45.0 : 30.0
+        }
+        let adjusted = isLowPowerMode ? base * 2.0 : base
+        return isHostPickerOpen ? adjusted : min(adjusted, 60.0)
     }
 
     /// Interval between full federated workspace/summary reconciliations while online and push-stream healthy.

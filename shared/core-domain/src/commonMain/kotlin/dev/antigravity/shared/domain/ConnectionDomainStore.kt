@@ -22,12 +22,14 @@ import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import dev.antigravity.shared.protocol.HostReachabilityProbeResult
 import dev.antigravity.shared.protocol.OperationDiagnosticTrace
+import dev.antigravity.shared.protocol.ProbeStrength
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import dev.antigravity.shared.protocol.RelayInstanceInfo
 import dev.antigravity.shared.protocol.RelayInstanceStatus
 import dev.antigravity.shared.protocol.RelayNetworkTrace
 import dev.antigravity.shared.protocol.RelayResolutionResult
 import dev.antigravity.shared.protocol.SapisidHashGenerator
+import dev.antigravity.shared.protocol.SmartHeartbeatCoordinator
 import dev.antigravity.shared.protocol.TlsEngineConfig
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlinx.coroutines.CancellationException
@@ -444,6 +446,9 @@ public class ConnectionDomainStore(
     public var handshakeHardTimeoutMs: Long = DEFAULT_HANDSHAKE_TIMEOUT_MS
     internal var onNetworkRecovered: (() -> Unit)? = null
 
+    /** Single connection-state evidence arbiter, probe coalescer, and SmartHeartbeat scheduler. */
+    public val heartbeatArbiter: SmartHeartbeatCoordinator = SmartHeartbeatCoordinator()
+
     @kotlin.concurrent.Volatile
     private var activeHandshakeClient: AntigravityKmpRpcClient? = null
 
@@ -559,6 +564,7 @@ public class ConnectionDomainStore(
                 }
             }
             summaryStreamLine?.takeIf { it.isNotBlank() }?.let { appendLine(it) }
+            appendLine(heartbeatArbiter.formatDiagnosticsLine(snapshot.activeHost?.instanceId, nowMs))
             val events = snapshot.recentDiagnosticEvents
             if (events.isNotEmpty()) {
                 appendLine("Recent Events (${events.size}):")
@@ -602,6 +608,16 @@ public class ConnectionDomainStore(
     public fun onNetworkStatusChanged(status: NetworkReachabilityStatus) {
         val prevStatus = previousNetworkStatus
         previousNetworkStatus = status
+        val prevFpBeforeUpdate = (prevStatus as? NetworkReachabilityStatus.Satisfied)?.interfaceFingerprint
+        val nextFpBeforeUpdate = (status as? NetworkReachabilityStatus.Satisfied)?.interfaceFingerprint
+        val interfaceSwitchedForArbiter = status.isSatisfied &&
+            prevFpBeforeUpdate != null &&
+            nextFpBeforeUpdate != null &&
+            prevFpBeforeUpdate != nextFpBeforeUpdate
+        heartbeatArbiter.recordNetworkPath(
+            isReachable = status.isSatisfied,
+            interfaceChanged = interfaceSwitchedForArbiter,
+        )
         var shouldNotifyRecovery = false
         var diagnosticEvent: Pair<String, String>? = null
         _state.update { prev ->
@@ -670,6 +686,7 @@ public class ConnectionDomainStore(
 
     public fun onBackground() {
         stopNetworkMonitoring()
+        heartbeatArbiter.setSuspended(true)
         recordDiagnosticEvent("bg-suspend", "Networking suspended for background")
         _state.update { prev ->
             prev.copy(
@@ -686,6 +703,7 @@ public class ConnectionDomainStore(
 
     public fun onForeground() {
         startNetworkMonitoring()
+        heartbeatArbiter.setSuspended(false)
         recordDiagnosticEvent("fg-resume", "Networking resumed for foreground")
         _state.update { prev ->
             val resumedPhase = if (prev.lifecyclePhase is ConnectionLifecyclePhase.Suspended) {
@@ -1462,21 +1480,50 @@ public class ConnectionDomainStore(
         val probeStartedAtMs = currentTimeMillis()
         val stateAtStart = _state.value
         val probeStartedHostId = stateAtStart.activeHost?.instanceId
+        val probeHostKey = probeStartedHostId?.takeIf { it.isNotBlank() } ?: "default"
+        val probeGen = heartbeatArbiter.currentGeneration
+        val probeStartedSeq = heartbeatArbiter.currentEvidenceSeq(probeHostKey)
+        val probeStrength = if (verifyEndToEnd) ProbeStrength.STRONG_E2E else ProbeStrength.WEAK_LIST
         val shouldPreserveLiveCache = deferOfflineTransition &&
             stateAtStart.isConnected &&
             stateAtStart.activeHost?.isOnline == true &&
             stateAtStart.activeHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
             stateAtStart.isDeviceNetworkReachable
         val result = try {
-            client.probeHostReachability(
-                allowCrossHostFallback = allowCrossHostFallback,
-                verifyEndToEnd = verifyEndToEnd,
-                preserveLiveCacheOnOffline = shouldPreserveLiveCache,
-            )
+            heartbeatArbiter.coalesceProbe(
+                hostId = probeHostKey,
+                strength = probeStrength,
+                generation = probeGen,
+            ) {
+                client.probeHostReachability(
+                    allowCrossHostFallback = allowCrossHostFallback,
+                    verifyEndToEnd = verifyEndToEnd,
+                    preserveLiveCacheOnOffline = shouldPreserveLiveCache,
+                )
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             recordDiagnosticEvent("probe-error", e.message ?: e::class.simpleName ?: "probe failed")
+            val isAuthError = e is AntigravityRpcError.Unauthorized
+            val isStrongAnomaly = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
+            val isRateLimit429 = e is AntigravityRpcError.HttpError && e.statusCode == 429
+            heartbeatArbiter.recordTargetFailure(
+                hostId = probeHostKey,
+                generation = probeGen,
+                startedAtSeq = probeStartedSeq,
+                isStrongAnomaly = isStrongAnomaly,
+                isConfirmedUnregistered = isStrongAnomaly && !deferOfflineTransition,
+                isAuthError = isAuthError,
+                isRateLimit429 = isRateLimit429,
+            )
+            if (!isAuthError && !heartbeatArbiter.isEvidenceFailureCurrent(probeHostKey, probeGen, probeStartedSeq)) {
+                recordDiagnosticEvent(
+                    "stale-offline-rejected",
+                    "Ignored stale probe-error from superseded generation/sequence",
+                )
+                throw e
+            }
             if (isBackendOfflineError(e)) {
                 val isDefiniteOffline = e is AntigravityRpcError.Unauthorized ||
                     ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e) ||
@@ -1524,13 +1571,24 @@ public class ConnectionDomainStore(
             }
         } else {
             val targetHostId = result.activeRelayInstance?.uuid ?: probeStartedHostId
-            if (isOfflineTransitionStale(targetHostId, probeStartedAtMs)) {
+            val effectiveTargetKey = targetHostId?.takeIf { it.isNotBlank() } ?: probeHostKey
+            if (isOfflineTransitionStale(targetHostId, probeStartedAtMs) ||
+                !heartbeatArbiter.isEvidenceFailureCurrent(effectiveTargetKey, probeGen, probeStartedSeq)
+            ) {
                 recordDiagnosticEvent(
                     "stale-offline-rejected",
                     "Ignored stale probe-offline started before newer confirmed online state",
                 )
                 return result
             }
+            heartbeatArbiter.recordTargetFailure(
+                hostId = effectiveTargetKey,
+                generation = probeGen,
+                startedAtSeq = probeStartedSeq,
+                isStrongAnomaly = true,
+                isConfirmedUnregistered = !deferOfflineTransition,
+                nowMs = probeResolvedAtMs,
+            )
             if (wasOnline) {
                 recordDiagnosticEvent("probe-offline", "Host offline (e2e=$verifyEndToEnd)")
             }
@@ -2322,6 +2380,7 @@ public class ConnectionDomainStore(
 
     public fun cancelPendingConnectionAttempt() {
         connectGeneration += 1
+        heartbeatArbiter.advanceGeneration("connect-cancelled")
         activeHandshakeJob?.cancel(CancellationException("Connection cancelled by user"))
         activeHandshakeJob = null
         val rollbackOptimistic = isOptimisticInitialPairing && !_state.value.isConnected
@@ -2364,6 +2423,7 @@ public class ConnectionDomainStore(
         } ?: SapisidHashGenerator.DEFAULT_ORIGIN
         val prevAuthUser = _state.value.activeAuthUser
         connectGeneration += 1
+        heartbeatArbiter.advanceGeneration("disconnect", clearAuthExpired = true)
         isOptimisticInitialPairing = false
         stopNetworkMonitoring()
         replaceClient(null)
@@ -2388,6 +2448,7 @@ public class ConnectionDomainStore(
     @Throws(Throwable::class)
     public suspend fun close() {
         connectGeneration += 1
+        heartbeatArbiter.advanceGeneration("close")
         isOptimisticInitialPairing = false
         stopNetworkMonitoring()
         replaceClient(null)
@@ -2430,11 +2491,15 @@ public class ConnectionDomainStore(
     }
 
     private suspend fun replaceClient(next: AntigravityKmpRpcClient?) {
+        next?.heartbeatArbiter = heartbeatArbiter
         val previous = clientMutex.withLock {
             val prev = currentClient
             currentClient = next
             hasActiveClientFlag = (next != null)
             prev
+        }
+        if (previous !== next && next != null) {
+            heartbeatArbiter.advanceGeneration("client-switched", clearAuthExpired = true)
         }
         previous?.close()
     }
@@ -2627,6 +2692,7 @@ public class ConnectionDomainStore(
     }
 
     private suspend fun attachPersistedCapabilities(client: AntigravityKmpRpcClient) {
+        client.heartbeatArbiter = heartbeatArbiter
         val persisted = loadPersistedStrippedFieldsByHost()
         if (persisted.isNotEmpty()) {
             client.seedStrippedFieldsByHost(persisted)
