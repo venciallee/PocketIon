@@ -305,6 +305,7 @@ public struct SwarmMemberItem: Codable, Sendable, Equatable, Hashable, Identifia
     public var status: CortexStepStatus
     public var conversationId: String?
     public var currentTask: String?
+    public var wakeMode: String?
 
     public init(
         name: String,
@@ -312,7 +313,8 @@ public struct SwarmMemberItem: Codable, Sendable, Equatable, Hashable, Identifia
         modelLabel: String = "Gemini 4 Neon",
         status: CortexStepStatus = .inProgress,
         conversationId: String? = nil,
-        currentTask: String? = nil
+        currentTask: String? = nil,
+        wakeMode: String? = nil
     ) {
         self.name = name
         self.role = role
@@ -320,6 +322,7 @@ public struct SwarmMemberItem: Codable, Sendable, Equatable, Hashable, Identifia
         self.status = status
         self.conversationId = conversationId
         self.currentTask = currentTask
+        self.wakeMode = wakeMode
     }
 }
 
@@ -329,19 +332,25 @@ public struct SwarmBoardPost: Codable, Sendable, Equatable, Identifiable {
     public var mentions: [String]
     public var bodyMarkdown: String
     public var createdAt: Date
+    public var channel: String
+    public var timestampLabel: String?
 
     public init(
         id: String = UUID().uuidString,
         authorName: String,
         mentions: [String] = [],
         bodyMarkdown: String,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        channel: String = "general",
+        timestampLabel: String? = nil
     ) {
         self.id = id
         self.authorName = authorName
         self.mentions = mentions
         self.bodyMarkdown = bodyMarkdown
         self.createdAt = createdAt
+        self.channel = channel
+        self.timestampLabel = timestampLabel
     }
 }
 
@@ -352,19 +361,25 @@ public struct SwarmBoardPayload: Codable, Sendable, Equatable {
     public var status: CortexStepStatus
     public var members: [SwarmMemberItem]
     public var posts: [SwarmBoardPost]
+    public var channels: [String]
+    public var coordinatorConversationId: String?
 
     public init(
         swarmId: String,
         title: String,
         status: CortexStepStatus = .inProgress,
         members: [SwarmMemberItem] = [],
-        posts: [SwarmBoardPost] = []
+        posts: [SwarmBoardPost] = [],
+        channels: [String] = [],
+        coordinatorConversationId: String? = nil
     ) {
         self.swarmId = swarmId
         self.title = title
         self.status = status
         self.members = members
         self.posts = posts
+        self.channels = channels
+        self.coordinatorConversationId = coordinatorConversationId
     }
 }
 

@@ -54,6 +54,7 @@ import dev.antigravity.shared.model.RevertFilePreview
 import dev.antigravity.shared.model.RevertPreviewResult
 import dev.antigravity.shared.model.SidecarManageAction
 import dev.antigravity.shared.model.SlashCommandItem
+import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.SyncedPermissionSettingsSnapshot
 import dev.antigravity.shared.model.ThinkingEffortLevel
 import dev.antigravity.shared.model.WorkspaceInfo
@@ -1010,6 +1011,7 @@ public class AntigravityKmpRpcClient(
     public var heartbeatArbiter: SmartHeartbeatCoordinator? = null
 
     private var directOnePlatformCloudUnsupported: Boolean = false
+    private val standaloneDirByHostKey = linkedMapOf<String, String>()
     @kotlin.concurrent.Volatile
     private var observedDirectCloudAccountUnavailable: Boolean = false
     private var lastDirectCloudVerifiedAtMs: Long? = null
@@ -14961,6 +14963,7 @@ public class AntigravityKmpRpcClient(
         maxBytes: Int,
         instanceUuidOverride: String?,
         startOffset: Long = 0L,
+        perCallTimeoutMs: Long = 15_000L,
     ): ReadFileChunkResult? {
         val chunks = mutableListOf<ByteArray>()
         var totalBytes = 0
@@ -14977,7 +14980,7 @@ public class AntigravityKmpRpcClient(
                         if (offset > 0L) put("offset", offset)
                     },
                     instanceUuidOverride = instanceUuidOverride,
-                    perCallTimeoutMs = 15_000L,
+                    perCallTimeoutMs = perCallTimeoutMs,
                 )
             }.getOrNull() ?: break
             val rawContent = (res["content"] as? JsonPrimitive)?.contentOrNull
@@ -15542,6 +15545,240 @@ public class AntigravityKmpRpcClient(
             instanceUuidOverride = instanceUuidOverride,
         )
         return V233RpcPayloadCodec.parseConversationOverview(res)
+    }
+
+    /**
+     * Strictly lazy-loaded `/swarm` board reader supporting both:
+     * 1. Direct Cloud (`JetskiRemoteAgentProxyService`: `GetSwarmOverview` + `ListSwarmMembers` + `ListSwarmMessages`)
+     * 2. Desktop native `/swarm` over Direct LAN & Cloud Relay (`LanguageServerService/ReadFile` on
+     *    `<appData>/brain/<cascadeId>/.system_generated/swarm/{members.json, board.jsonl, swarm.json}`)
+     *
+     * Never called on chat open or message stream ticks; bounded to fast 10s per-call timeout so
+     * weak networks fail quickly without competing with main chat traffic.
+     */
+    public suspend fun fetchSwarmBoard(
+        cascadeId: String,
+        isCloudHint: Boolean = false,
+        isConversationRunning: Boolean = false,
+        instanceUuidOverride: String? = null,
+        workspaceUri: String? = null,
+        brainPathHints: List<String> = emptyList(),
+        perCallTimeoutMs: Long = 10_000L,
+    ): SwarmBoardPayload? {
+        val cleanCid = cascadeId.trim()
+        if (cleanCid.isEmpty()) return null
+
+        val isKnownCloud = isCloudHint || (
+            channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                isKnownCloudCascade(cleanCid, isCloud = false)
+            )
+        if (isKnownCloud) {
+            fetchCloudSwarmBoard(
+                swarmId = cleanCid,
+                isConversationRunning = isConversationRunning,
+                perCallTimeoutMs = perCallTimeoutMs,
+            )?.let { return it }
+        }
+
+        // Desktop native Swarm (`<appData>/brain/<cascadeId>/.system_generated/swarm/`)
+        val hostCacheKey = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
+            ?: stateMutex.withLock { selectedInstanceUuid }?.takeIf { it.isNotEmpty() }
+            ?: "default"
+        var cachedStandalone = stateMutex.withLock { standaloneDirByHostKey[hostCacheKey] }
+        var dirCandidates = SwarmBoardFileCodec.candidateSwarmDirectoryUris(
+            cascadeId = cleanCid,
+            brainPathHints = brainPathHints,
+            workspaceUri = workspaceUri,
+            standaloneDir = cachedStandalone,
+        )
+        if (dirCandidates.isEmpty()) {
+            cachedStandalone = fetchStandaloneDirCached(
+                hostCacheKey = hostCacheKey,
+                instanceUuidOverride = instanceUuidOverride,
+                perCallTimeoutMs = perCallTimeoutMs,
+            )
+            dirCandidates = SwarmBoardFileCodec.candidateSwarmDirectoryUris(
+                cascadeId = cleanCid,
+                brainPathHints = brainPathHints,
+                workspaceUri = workspaceUri,
+                standaloneDir = cachedStandalone,
+            )
+        }
+
+        for (swarmDirUri in dirCandidates) {
+            val (membersChunk, boardChunk) = coroutineScope {
+                val membersJob = async {
+                    readDesktopFileViaReadFileRpc(
+                        fileUri = "$swarmDirUri/members.json",
+                        cascadeId = cleanCid,
+                        maxBytes = 512 * 1024,
+                        instanceUuidOverride = instanceUuidOverride,
+                        perCallTimeoutMs = perCallTimeoutMs,
+                    )
+                }
+                val boardJob = async {
+                    readDesktopFileViaReadFileRpc(
+                        fileUri = "$swarmDirUri/board.jsonl",
+                        cascadeId = cleanCid,
+                        maxBytes = 1024 * 1024,
+                        instanceUuidOverride = instanceUuidOverride,
+                        perCallTimeoutMs = perCallTimeoutMs,
+                    )
+                }
+                membersJob.await() to boardJob.await()
+            }
+            val roster = membersChunk?.bytes?.decodeToString()?.let {
+                SwarmBoardFileCodec.parseMembersJson(it, isConversationRunning = isConversationRunning)
+            }
+            val posts = boardChunk?.bytes?.decodeToString()?.let {
+                SwarmBoardFileCodec.parseBoardJsonl(it)
+            }.orEmpty()
+            val assembled = SwarmBoardFileCodec.assembleBoard(
+                swarmId = cleanCid,
+                roster = roster,
+                posts = posts,
+                coordinatorConversationId = cleanCid,
+                isConversationRunning = isConversationRunning,
+            )
+            if (assembled != null) {
+                return assembled
+            }
+
+            // Remote-anchored swarm (`swarm.json` pointing at a Cloud `swarm_id`)
+            if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
+                val anchorChunk = readDesktopFileViaReadFileRpc(
+                    fileUri = "$swarmDirUri/swarm.json",
+                    cascadeId = cleanCid,
+                    maxBytes = 64 * 1024,
+                    instanceUuidOverride = instanceUuidOverride,
+                    perCallTimeoutMs = perCallTimeoutMs,
+                )
+                val anchor = anchorChunk?.bytes?.decodeToString()?.let {
+                    SwarmBoardFileCodec.parseRemoteAnchorJson(it)
+                }
+                if (anchor != null) {
+                    fetchCloudSwarmBoard(
+                        swarmId = anchor.swarmId,
+                        isConversationRunning = isConversationRunning,
+                        perCallTimeoutMs = perCallTimeoutMs,
+                    )?.let { return it }
+                }
+            }
+        }
+
+        // Last-resort Cloud fallback when relay is active and Desktop files were absent
+        if (!isKnownCloud && channel == RemoteConnectionChannel.CLOUD_RELAY) {
+            return fetchCloudSwarmBoard(
+                swarmId = cleanCid,
+                isConversationRunning = isConversationRunning,
+                perCallTimeoutMs = perCallTimeoutMs,
+            )
+        }
+        return null
+    }
+
+    private suspend fun fetchStandaloneDirCached(
+        hostCacheKey: String,
+        instanceUuidOverride: String?,
+        perCallTimeoutMs: Long,
+    ): String? {
+        stateMutex.withLock { standaloneDirByHostKey[hostCacheKey] }?.let { return it }
+        val res = runCatching {
+            callUnaryJson(
+                method = "GetStandaloneDir",
+                body = buildJsonObject {},
+                instanceUuidOverride = instanceUuidOverride,
+                perCallTimeoutMs = perCallTimeoutMs,
+            )
+        }.getOrNull() ?: return null
+        val dir = (res["standaloneDir"] as? JsonPrimitive)?.contentOrNull?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: (res["standalone_dir"] as? JsonPrimitive)?.contentOrNull?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            ?: return null
+        stateMutex.withLock {
+            if (standaloneDirByHostKey.size >= 16) {
+                standaloneDirByHostKey.keys.firstOrNull()?.let { standaloneDirByHostKey.remove(it) }
+            }
+            standaloneDirByHostKey[hostCacheKey] = dir
+        }
+        return dir
+    }
+
+    private suspend fun fetchCloudSwarmBoard(
+        swarmId: String,
+        isConversationRunning: Boolean,
+        perCallTimeoutMs: Long,
+    ): SwarmBoardPayload? {
+        if (channel != RemoteConnectionChannel.CLOUD_RELAY) return null
+        if (stateMutex.withLock { directOnePlatformCloudUnsupported }) return null
+        val cleanId = swarmId.trim()
+        if (cleanId.isEmpty()) return null
+
+        val (overviewRes, membersRes, messagesRes) = coroutineScope {
+            val overviewJob = async {
+                callDirectOnePlatformUnary(
+                    rpcMethod = "GetSwarmOverview",
+                    requestBody = DirectOnePlatformCodec.encodeGetSwarmOverviewRequest(swarmId = cleanId),
+                    perCallTimeoutMs = perCallTimeoutMs,
+                    allowNotFoundOn400 = true,
+                    maxRetries = 1,
+                )
+            }
+            val membersJob = async {
+                callDirectOnePlatformUnary(
+                    rpcMethod = "ListSwarmMembers",
+                    requestBody = DirectOnePlatformCodec.encodeListSwarmMembersRequest(swarmId = cleanId),
+                    perCallTimeoutMs = perCallTimeoutMs,
+                    allowNotFoundOn400 = true,
+                    maxRetries = 1,
+                )
+            }
+            val messagesJob = async {
+                callDirectOnePlatformUnary(
+                    rpcMethod = "ListSwarmMessages",
+                    requestBody = DirectOnePlatformCodec.encodeListSwarmMessagesRequest(swarmId = cleanId),
+                    perCallTimeoutMs = perCallTimeoutMs,
+                    allowNotFoundOn400 = true,
+                    maxRetries = 1,
+                )
+            }
+            Triple(overviewJob.await(), membersJob.await(), messagesJob.await())
+        }
+
+        val overview = (overviewRes as? DirectOnePlatformUnaryResult.Ok)?.payload?.let {
+            DirectOnePlatformCodec.decodeGetSwarmOverviewResponse(it)
+        }
+        val membersPage = (membersRes as? DirectOnePlatformUnaryResult.Ok)?.payload?.let {
+            DirectOnePlatformCodec.decodeListSwarmMembersResponse(it)
+        }
+        val messagesPage = (messagesRes as? DirectOnePlatformUnaryResult.Ok)?.payload?.let {
+            DirectOnePlatformCodec.decodeListSwarmMessagesResponse(it)
+        }
+        val members = membersPage?.members.orEmpty()
+        val posts = messagesPage?.posts.orEmpty()
+        if (overview == null && members.isEmpty() && posts.isEmpty()) return null
+
+        val roster = SwarmBoardFileCodec.DecodedRoster(
+            title = overview?.title?.takeIf { it.isNotBlank() } ?: "Agent Swarm",
+            members = members,
+        )
+        val assembled = SwarmBoardFileCodec.assembleBoard(
+            swarmId = overview?.swarmId?.takeIf { it.isNotBlank() } ?: cleanId,
+            roster = roster,
+            posts = posts,
+            coordinatorConversationId = overview?.coordinatorConversationId ?: cleanId,
+            isConversationRunning = isConversationRunning || overview?.isActive == true,
+        ) ?: return null
+        val mergedChannels = (overview?.channels.orEmpty() + assembled.channels).distinct()
+        return assembled.copy(
+            headSeq = maxOf(assembled.headSeq, overview?.headSeq ?: 0L, messagesPage?.headSeq ?: 0L),
+            channels = mergedChannels,
+            status = when {
+                overview != null && !overview.isActive -> CortexStepStatus.DONE
+                else -> assembled.status
+            },
+        )
     }
 
     public suspend fun cancelBackgroundTask(

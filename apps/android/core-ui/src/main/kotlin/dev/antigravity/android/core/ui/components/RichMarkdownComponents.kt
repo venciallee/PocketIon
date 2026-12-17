@@ -136,6 +136,7 @@ fun PocketIonMarkdownContentView(
     val language = LocalAppLanguage.current
     val uriHandler = LocalUriHandler.current
     val embedResolver = LocalEmbedResourceResolver.current
+    val openSwarmBoardHandler = LocalOpenSwarmBoardHandler.current
 
     val blocks = remember(markdown) { AndroidMarkdownAstCache.parse(markdown) }
     var inspectedArtifactUri by remember { mutableStateOf<String?>(null) }
@@ -172,11 +173,13 @@ fun PocketIonMarkdownContentView(
         }
     }
 
-    val effectiveLinkClick: (String, String?) -> Unit = remember(onLinkClick, embedResolver, uriHandler) {
+    val effectiveLinkClick: (String, String?) -> Unit = remember(onLinkClick, embedResolver, openSwarmBoardHandler, uriHandler) {
         { target, label ->
             val trimmed = target.trim()
             val desktopKind = MarkdownDesktopOnlyLinkKind.detect(trimmed, label)
-            if (desktopKind != null) {
+            if (desktopKind == MarkdownDesktopOnlyLinkKind.SWARM_UI && openSwarmBoardHandler != null) {
+                openSwarmBoardHandler()
+            } else if (desktopKind != null) {
                 desktopOnlyLinkNotice = desktopKind
             } else if (embedResolver != null && ResolvedEmbedResource.isPreviewableArtifactPath(trimmed)) {
                 inspectedArtifactUri = trimmed

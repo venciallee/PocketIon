@@ -596,6 +596,7 @@ fun MarkdownContentView(
     var inspectedArtifactUri by remember { mutableStateOf<String?>(null) }
     var desktopOnlyLinkNotice by remember { mutableStateOf<MarkdownDesktopOnlyLinkKind?>(null) }
     val embedResolver = LocalEmbedResourceResolver.current
+    val openSwarmBoardHandler = LocalOpenSwarmBoardHandler.current
     val uriHandler = LocalUriHandler.current
     val colors = LocalAntigravityColors.current
     val language = LocalAppLanguage.current
@@ -644,11 +645,13 @@ fun MarkdownContentView(
         )
     }
 
-    val effectiveLinkClick: (String, String?) -> Unit = remember(onLinkClick, embedResolver, uriHandler) {
+    val effectiveLinkClick: (String, String?) -> Unit = remember(onLinkClick, embedResolver, openSwarmBoardHandler, uriHandler) {
         { target, label ->
             val trimmed = target.trim()
             val desktopKind = MarkdownDesktopOnlyLinkKind.detect(trimmed, label)
-            if (desktopKind != null) {
+            if (desktopKind == MarkdownDesktopOnlyLinkKind.SWARM_UI && openSwarmBoardHandler != null) {
+                openSwarmBoardHandler()
+            } else if (desktopKind != null) {
                 desktopOnlyLinkNotice = desktopKind
             } else if (embedResolver != null && dev.antigravity.shared.model.ResolvedEmbedResource.isPreviewableArtifactPath(trimmed)) {
                 inspectedArtifactUri = trimmed

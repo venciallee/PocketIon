@@ -1558,7 +1558,7 @@ public struct CascadeChatViewController: View {
                     imagePreviewPresentation = presentation
                 }
                 .environment(\.antigravityShowDesktopOnlyLinkNotice) { kind in
-                    desktopOnlyLinkNotice = kind
+                    handleDesktopOnlyLink(kind)
                 }
                 // `UIHostingConfiguration` cells don't inherit custom SwiftUI
                 // environment, so forward the Duo profile for the 720pt readable measure.
@@ -1917,7 +1917,7 @@ public struct CascadeChatViewController: View {
                 imagePreviewPresentation = presentation
             }
             .environment(\.antigravityShowDesktopOnlyLinkNotice) { kind in
-                desktopOnlyLinkNotice = kind
+                handleDesktopOnlyLink(kind)
             }
 
             chatStatusBannersSection(
@@ -1925,6 +1925,14 @@ public struct CascadeChatViewController: View {
                 hasDisplayItems: !allDisplayItems.isEmpty,
                 lastUserStepIndex: lastUserStepIndex
             )
+        }
+    }
+
+    private func handleDesktopOnlyLink(_ kind: MarkdownDesktopOnlyLinkKind) {
+        if kind == .swarmUI {
+            store.presentedSheet = .activityCenter(initialTab: .swarm, initialTaskId: nil)
+        } else {
+            desktopOnlyLinkNotice = kind
         }
     }
 
@@ -2587,7 +2595,7 @@ public struct CascadeChatViewController: View {
                                             imagePreviewPresentation = presentation
                                         }
                                         .environment(\.antigravityShowDesktopOnlyLinkNotice) { kind in
-                                            desktopOnlyLinkNotice = kind
+                                            handleDesktopOnlyLink(kind)
                                         }
                                         // `UIHostingConfiguration` cells don't inherit custom SwiftUI
                                         // environment, so forward the Duo profile for the 720pt readable measure.
@@ -2846,7 +2854,7 @@ public struct CascadeChatViewController: View {
                     imagePreviewPresentation = presentation
                 }
                 .environment(\.antigravityShowDesktopOnlyLinkNotice) { kind in
-                    desktopOnlyLinkNotice = kind
+                    handleDesktopOnlyLink(kind)
                 }
 
                 let hasInlineFailedBubble: Bool = {
