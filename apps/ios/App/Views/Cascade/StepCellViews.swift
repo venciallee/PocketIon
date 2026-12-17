@@ -778,10 +778,10 @@ public struct CollapsibleThoughtRowView: View {
 
                     Spacer(minLength: PocketIonSpacing.s8)
 
-                    Image(systemName: "chevron.down")
+                    Image(systemName: "chevron.right")
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .animation(AntigravityMotion.chevronRotate(reduceMotion: reduceMotion), value: isExpanded)
                 }
                 .padding(.leading, PocketIonSpacing.rowLeadingInset)
@@ -1505,10 +1505,10 @@ private struct ExecutedCommandExpandableView: View {
                     Spacer(minLength: PocketIonSpacing.s6)
 
                     commandLineSlot {
-                        Image(systemName: "chevron.down")
+                        Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(AntigravityTheme.inkMuted)
-                            .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
                             .animation(expandAnimation, value: isExpanded)
                     }
                 }
@@ -2123,6 +2123,7 @@ public struct CascadeEvidenceShowMoreRowView: View, Equatable {
     public let remainingCount: Int
     public let lang: AppLanguage
     public let onShowMore: () -> Void
+    @State private var revealing = false
 
     nonisolated public static func == (lhs: CascadeEvidenceShowMoreRowView, rhs: CascadeEvidenceShowMoreRowView) -> Bool {
         lhs.groupId == rhs.groupId
@@ -2145,17 +2146,21 @@ public struct CascadeEvidenceShowMoreRowView: View, Equatable {
     public var body: some View {
         Button {
             AntigravityHaptics.selection()
-            onShowMore()
+            guard !revealing else { return }
+            revealing = true
         } label: {
             HStack(spacing: PocketIonSpacing.s6) {
                 Text(
                     lang.t(
-                        "\(remainingCount) earlier steps ›",
-                        "前面还有 \(remainingCount) 步 ›"
+                        "\(remainingCount) earlier steps",
+                        "前面还有 \(remainingCount) 步"
                     )
                 )
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
+                if revealing {
+                    PocketIonRingSpinner(size: 12, tint: AntigravityTheme.inkSecondary, respectsShowDelay: false)
+                }
                 Spacer(minLength: 0)
             }
             .padding(.leading, EvidenceCardMetrics.stepIndent)
@@ -2165,6 +2170,14 @@ public struct CascadeEvidenceShowMoreRowView: View, Equatable {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(revealing)
+        .task(id: revealing) {
+            guard revealing else { return }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            onShowMore()
+        }
+        .onChange(of: remainingCount) { _, _ in revealing = false }
         .accessibilityIdentifier("row-worked-for-show-more-\(groupId)")
         .padding(.bottom, EvidenceCardMetrics.processBottomSpacing)
     }
@@ -2333,10 +2346,10 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
 
                         Spacer(minLength: PocketIonSpacing.s6)
 
-                        Image(systemName: "chevron.down")
+                        Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(AntigravityTheme.inkMuted)
-                            .rotationEffect(.degrees(isInlineDetailExpanded ? 180 : 0))
+                            .rotationEffect(.degrees(isInlineDetailExpanded ? 90 : 0))
                             .animation(inlineExpandAnimation, value: isInlineDetailExpanded)
                     }
                     .padding(.leading, EvidenceCardMetrics.stepIndent)
@@ -2418,10 +2431,10 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
 
                         Spacer(minLength: PocketIonSpacing.s6)
 
-                        Image(systemName: "chevron.down")
+                        Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(AntigravityTheme.inkMuted)
-                            .rotationEffect(.degrees(isInlineDetailExpanded ? 180 : 0))
+                            .rotationEffect(.degrees(isInlineDetailExpanded ? 90 : 0))
                             .animation(inlineExpandAnimation, value: isInlineDetailExpanded)
                     }
                     .padding(.leading, EvidenceCardMetrics.stepIndent)

@@ -829,8 +829,9 @@ extension AntigravityRPCClient {
 
         // Extract optional toolSummary / tool_summary from step metadata.toolCall.argumentsJson
         let metadataToolSummary: String? = {
-            guard let meta = obj["metadata"]?.objectValue,
-                  let toolCall = (meta["toolCall"] ?? meta["tool_call"])?.objectValue else {
+            guard let meta = obj["metadata"]?.objectValue else { return nil }
+            if let summary = nonEmptyString((meta["toolSummary"] ?? meta["tool_summary"])?.stringValue) { return summary }
+            guard let toolCall = (meta["toolCall"] ?? meta["tool_call"])?.objectValue else {
                 return nil
             }
             if let argsObj = (toolCall["arguments"] ?? toolCall["args"])?.objectValue {
@@ -1394,7 +1395,17 @@ extension AntigravityRPCClient {
         }
 
         let metadataObj = obj["metadata"]?.objectValue
-        let createdDate = Self.parseProtoTimestamp(metadataObj?["createdAt"] ?? obj["createdAt"]) ?? Date(timeIntervalSince1970: 0)
+        let renderTitle: String? = {
+            guard let result = genericObj?["result"]?.objectValue,
+                  let info = (result["stepRenderInfo"] ?? result["step_render_info"])?.objectValue else { return nil }
+            let parts = (info["titleParts"] ?? info["title_parts"])?.arrayValue
+            let text = parts?.compactMap { $0.objectValue?["text"]?.stringValue }.joined()
+            guard let title = nonEmptyString(info["title"]?.stringValue) ?? nonEmptyString(text) else { return nil }
+            let prefix = nonEmptyString((info["titlePrefix"] ?? info["title_prefix"])?.stringValue) ?? ""
+            return prefix.isEmpty || title.hasPrefix(prefix) ? title : prefix + " " + title
+        }()
+        let taskMeta = (obj["taskDetails"] ?? obj["task_details"])?.objectValue
+        let createdDate = Self.parseProtoTimestamp(metadataObj?["createdAt"] ?? metadataObj?["created_at"] ?? obj["createdAt"]) ?? Date(timeIntervalSince1970: 0)
         let srcInfoObj = (metadataObj?["sourceTrajectoryStepInfo"] ?? metadataObj?["source_trajectory_step_info"])?.objectValue
         let sourceTrajectoryId = nonEmptyString(srcInfoObj?["trajectoryId"]?.stringValue)
             ?? nonEmptyString(srcInfoObj?["trajectory_id"]?.stringValue)
@@ -1470,6 +1481,11 @@ extension AntigravityRPCClient {
             errorMessage: errorMessagePayload,
             errorIsBenign: obj["error"]?.objectValue?["isBenign"]?.boolValue
                 ?? obj["error"]?.objectValue?["is_benign"]?.boolValue ?? false,
+            executionId: nonEmptyString((metadataObj?["executionId"] ?? metadataObj?["execution_id"])?.stringValue),
+            completedAt: Self.parseProtoTimestamp(metadataObj?["completedAt"] ?? metadataObj?["completed_at"]),
+            movedToBackgroundAt: Self.parseProtoTimestamp(taskMeta?["movedToBackgroundAt"] ?? taskMeta?["moved_to_background_at"]),
+            toolSummary: nonEmptyString((metadataObj?["toolSummary"] ?? metadataObj?["tool_summary"])?.stringValue) ?? renderTitle,
+            toolAction: nonEmptyString((metadataObj?["toolAction"] ?? metadataObj?["tool_action"])?.stringValue),
             requestedInteraction: interaction,
             recordedExecutionMode: recordedMode,
             recordedModelId: recordedModelId,

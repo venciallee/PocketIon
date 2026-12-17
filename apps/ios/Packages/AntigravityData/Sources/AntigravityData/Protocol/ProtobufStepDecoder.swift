@@ -832,6 +832,12 @@ public enum ProtobufStepCodec {
         var codeActionPayload: CodeActionPayload?
         var viewFilePayload: ViewFilePayload?
         var searchPayload: SearchPayload?
+        var renderTitle: String?
+        var executionId: String?
+        var completedAt: Date?
+        var movedAt: Date?
+        var toolSummary: String?
+        var toolAction: String?
         var errorIsBenign = false
         var errorMessagePayload: ErrorMessagePayload?
         var requestedInteraction: RequestedInteraction?
@@ -862,12 +868,32 @@ public enum ProtobufStepCodec {
                 if let raw = readVarint(from: data, offset: &offset) {
                     stepStatus = decodeStepStatus(Int(raw))
                 }
+            case (148, 2): // Step.task_details.moved_to_background_at
+                if let task = readLengthDelimited(from: data, offset: &offset) {
+                    movedAt = extractTimestampField(task, targetField: 8)
+                }
             case (31, 2): // Step.error -> CortexErrorDetails.is_benign
                 if let details = readLengthDelimited(from: data, offset: &offset) {
                     errorIsBenign = extractVarintField(details, targetField: 4) == 1
                 }
             case (5, 2): // CortexStepMetadata (field 1 = created_at Timestamp, field 20 = SourceTrajectoryStepInfo)
                 if let nested = readLengthDelimited(from: data, offset: &offset) {
+                    var cursor = 0
+                    while cursor < nested.count {
+                        guard let key = readVarint(from: nested, offset: &cursor) else { break }
+                        let field = Int(key >> 3)
+                        let wire = Int(key & 7)
+                        if wire == 2 && (field == 12 || field == 30 || field == 31) {
+                            guard let bytes = readLengthDelimited(from: nested, offset: &cursor) else { break }
+                            let value = nonEmpty(String(data: bytes, encoding: .utf8))
+                            if field == 12 { executionId = value }
+                            else if field == 30 { toolSummary = value }
+                            else { toolAction = value }
+                        } else {
+                            skipField(wireType: wire, data: nested, offset: &cursor)
+                        }
+                    }
+                    completedAt = extractTimestampField(nested, targetField: 8)
                     if let ts = extractTimestampField(nested, targetField: 1) {
                         createdAt = ts
                     }
@@ -1112,6 +1138,13 @@ public enum ProtobufStepCodec {
             default:
                 if wireType == 2 {
                     if let nested = readLengthDelimited(from: data, offset: &offset), fieldNumber > 6 {
+                        if fieldNumber == 140, let result = extractMessageField(nested, targetField: 2),
+                           let info = extractMessageField(result, targetField: 3) {
+                            let title = nonEmpty(extractStringField(info, targetField: 1))
+                                ?? extractMessageField(info, targetField: 9).flatMap { nonEmpty(extractStringField($0, targetField: 1)) }
+                            let prefix = nonEmpty(extractStringField(info, targetField: 5)) ?? ""
+                            renderTitle = title.map { prefix.isEmpty || $0.hasPrefix(prefix) ? $0 : prefix + " " + $0 }
+                        }
                         let isGenericCandidate = rawType == 132 || stepType == .generic || stepType == .unspecified
                         if isGenericCandidate && stepType != .ephemeralMessage,
                            let decodedTool = decodeGenericToolSubmessage(
@@ -1219,6 +1252,8 @@ public enum ProtobufStepCodec {
             search: searchPayload,
             errorMessage: errorMessagePayload,
             errorIsBenign: errorIsBenign,
+            executionId: executionId, completedAt: completedAt, movedToBackgroundAt: movedAt,
+            toolSummary: toolSummary ?? renderTitle, toolAction: toolAction,
             requestedInteraction: requestedInteraction,
             recordedExecutionMode: recordedMode,
             recordedModelId: recordedModelId,

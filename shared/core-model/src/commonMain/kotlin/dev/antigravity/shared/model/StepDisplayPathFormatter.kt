@@ -163,7 +163,7 @@ public object StepDisplayPathFormatter {
     ): StepSentence {
         val cmd = step.runCommand
         if (cmd != null) {
-            val rawSummary = cmd.summary?.trim()
+            val rawSummary = (step.activityLabel ?: cmd.summary)?.trim()
             if (!rawSummary.isNullOrEmpty() && rawSummary != cmd.commandLine.trim()) {
                 val cleanSummary = sanitizeDisplayText(
                     text = rawSummary,
@@ -178,6 +178,10 @@ public object StepDisplayPathFormatter {
                         cmd.isFailedExit -> if (isChinese) "监听 $target" else "Watch $target"
                         else -> if (isChinese) "已监听 $target" else "Watched $target"
                     })
+                }
+                if (step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING) {
+                    if (step.toolAction != null || cleanSummary.startsWith("Running ", true)) return StepSentence(cleanSummary)
+                    return StepSentence(if (isChinese) "正在运行 $cleanSummary" else "Running $cleanSummary")
                 }
                 val verb = if (isChinese) "运行" else "Ran"
                 val lower = cleanSummary.lowercase()
@@ -203,6 +207,9 @@ public object StepDisplayPathFormatter {
             return StepSentence(text = "$verb $short", monoCommandFallback = short)
         }
 
+        if (step.activityLabel != null && step.codeAction == null) {
+            return StepSentence(sanitizeDisplayText(step.activityLabel.orEmpty(), workspacePath, isChinese))
+        }
         val ca = step.codeAction
         if (ca != null) {
             val rawPath = ca.targetFileUri.ifEmpty { ca.fileName }

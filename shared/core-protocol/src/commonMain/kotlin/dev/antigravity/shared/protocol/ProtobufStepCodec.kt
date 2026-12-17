@@ -975,6 +975,12 @@ public object ProtobufStepCodec {
         var codeActionPayload: CodeActionPayload? = null
         var viewFilePayload: ViewFilePayload? = null
         var searchPayload: SearchPayload? = null
+        var renderTitle: String? = null
+        var executionId: String? = null
+        var completedAtMs = 0L
+        var movedAtMs = 0L
+        var toolSummary: String? = null
+        var toolAction: String? = null
         var errorIsBenign = false
         var errorMessagePayload: ErrorMessagePayload? = null
         var requestedInteraction: RequestedInteraction? = null
@@ -1010,11 +1016,30 @@ public object ProtobufStepCodec {
                     }
                 }
                 // Step.error (31) -> CortexErrorDetails.is_benign (4).
+                fieldNumber == 148 && wireType == 2 -> {
+                    readLengthDelimited(data, cursor)?.let { movedAtMs = extractTimestampEpochMs(it, 8) ?: 0L }
+                }
                 fieldNumber == 31 && wireType == 2 -> {
                     readLengthDelimited(data, cursor)?.let { errorIsBenign = extractVarintField(it, 4) == 1uL }
                 }
                 fieldNumber == 5 && wireType == 2 -> {
                     readLengthDelimited(data, cursor)?.let { nested ->
+                        // Scan Step.metadata once. Skip tool arguments and unrelated payloads without copying.
+                        val meta = Cursor()
+                        while (meta.offset < nested.size) {
+                            val key = readVarint(nested, meta)?.toInt() ?: break
+                            val field = key ushr 3
+                            val wire = key and 7
+                            if (wire == 2 && (field == 8 || field == 12 || field == 30 || field == 31)) {
+                                val value = readLengthDelimited(nested, meta) ?: break
+                                when (field) {
+                                    8 -> completedAtMs = timestampMillis(value) ?: 0L
+                                    12 -> executionId = nonEmpty(value.decodeToString())
+                                    30 -> toolSummary = nonEmpty(value.decodeToString())
+                                    31 -> toolAction = nonEmpty(value.decodeToString())
+                                }
+                            } else skipField(wire, nested, meta)
+                        }
                         extractTimestampEpochMs(nested, targetField = 1)?.let { createdAtEpochMs = it }
                         // CortexStepMetadata field 20 = SourceTrajectoryStepInfo { 1: trajectory_id, 2: step_index, 4: cascade_id }
                         extractMessageField(nested, 20)?.let { srcInfo ->
@@ -1282,6 +1307,16 @@ public object ProtobufStepCodec {
                 else -> {
                     if (wireType == 2 && fieldNumber >= 10) {
                         val nested = readLengthDelimited(data, cursor) ?: break
+                        // Step.generic.result.step_render_info. Do not interpret a rendered title as a command.
+                        if (fieldNumber == 140) {
+                            val info = extractMessageField(nested, 2)?.let { extractMessageField(it, 3) }
+                            if (info != null) {
+                                val title = nonEmpty(extractStringField(info, 1))
+                                    ?: extractMessageField(info, 9)?.let { nonEmpty(extractStringField(it, 1)) }
+                                val prefix = nonEmpty(extractStringField(info, 5))
+                                renderTitle = title?.let { if (prefix == null || it.startsWith(prefix)) it else "$prefix $it" }
+                            }
+                        }
                         val isGenericCandidate = rawType == 132 ||
                             stepType == CortexStepType.GENERIC ||
                             stepType == CortexStepType.UNSPECIFIED
@@ -1417,6 +1452,8 @@ public object ProtobufStepCodec {
             search = searchPayload,
             errorMessage = errorMessagePayload,
             errorIsBenign = errorIsBenign,
+            executionId = executionId, completedAtEpochMs = completedAtMs,
+            movedToBackgroundAtEpochMs = movedAtMs, toolSummary = toolSummary ?: renderTitle, toolAction = toolAction,
             requestedInteraction = requestedInteraction,
             recordedExecutionMode = recordedMode,
             recordedModelId = recordedModelId,
@@ -2911,6 +2948,10 @@ public object ProtobufStepCodec {
 
     private fun extractTimestampEpochMs(data: ByteArray, targetField: Int): Long? {
         val tsData = extractMessageField(data, targetField) ?: return null
+        return timestampMillis(tsData)
+    }
+
+    private fun timestampMillis(tsData: ByteArray): Long? {
         val secs = extractVarintField(tsData, 1)?.toLong() ?: return null
         if (secs <= 946_684_800L) return null
         val nanos = extractVarintField(tsData, 2)?.toLong() ?: 0L

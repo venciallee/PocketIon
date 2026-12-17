@@ -1084,6 +1084,14 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
     public var search: SearchPayload?
     public var errorMessage: ErrorMessagePayload?
     public var errorIsBenign: Bool
+    public var executionId: String?
+    public var completedAt: Date?
+    public var movedToBackgroundAt: Date?
+    public var toolSummary: String?
+    public var toolAction: String?
+    public var activityLabel: String? {
+        (status == .inProgress || status == .pending) ? (toolAction ?? toolSummary) : (toolSummary ?? toolAction)
+    }
     public var showsStepError: Bool { status == .error && !errorIsBenign }
     public var requestedInteraction: RequestedInteraction?
     public var recordedExecutionMode: CascadeExecutionMode?
@@ -1139,6 +1147,11 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         search: SearchPayload? = nil,
         errorMessage: ErrorMessagePayload? = nil,
         errorIsBenign: Bool = false,
+        executionId: String? = nil,
+        completedAt: Date? = nil,
+        movedToBackgroundAt: Date? = nil,
+        toolSummary: String? = nil,
+        toolAction: String? = nil,
         requestedInteraction: RequestedInteraction? = nil,
         recordedExecutionMode: CascadeExecutionMode? = nil,
         recordedModelId: String? = nil,
@@ -1179,6 +1192,11 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         self.search = search
         self.errorMessage = errorMessage
         self.errorIsBenign = errorIsBenign
+        self.executionId = executionId
+        self.completedAt = completedAt
+        self.movedToBackgroundAt = movedToBackgroundAt
+        self.toolSummary = toolSummary
+        self.toolAction = toolAction
         self.requestedInteraction = requestedInteraction
         self.recordedExecutionMode = recordedExecutionMode
         self.recordedModelId = recordedModelId
@@ -1208,7 +1226,7 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         case recordedExecutionMode, recordedModelId, subagent, dynamicWorkflow, swarmBoard, mcpToolCall
         case voiceSummary, rawTypeName, fallbackSummary, sourceTrajectoryId, sourceStepIndex
         case sourceCascadeId, subagentRole, subagentTypeName
-        case focusUpdate, stepPlan
+        case focusUpdate, stepPlan, executionId, completedAt, movedToBackgroundAt, toolSummary, toolAction
         case clientMessageId, serverMessageId, localDisplayId, isOptimisticLocal
     }
 
@@ -1230,6 +1248,11 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         self.codeAction = try c.decodeIfPresent(CodeActionPayload.self, forKey: .codeAction)
         self.viewFile = try c.decodeIfPresent(ViewFilePayload.self, forKey: .viewFile)
         self.search = try c.decodeIfPresent(SearchPayload.self, forKey: .search)
+        self.executionId = try c.decodeIfPresent(String.self, forKey: .executionId)
+        self.completedAt = try c.decodeIfPresent(Date.self, forKey: .completedAt)
+        self.movedToBackgroundAt = try c.decodeIfPresent(Date.self, forKey: .movedToBackgroundAt)
+        self.toolSummary = try c.decodeIfPresent(String.self, forKey: .toolSummary)
+        self.toolAction = try c.decodeIfPresent(String.self, forKey: .toolAction)
         self.errorIsBenign = try c.decodeIfPresent(Bool.self, forKey: .errorIsBenign) ?? false
         self.errorMessage = try c.decodeIfPresent(ErrorMessagePayload.self, forKey: .errorMessage)
         self.requestedInteraction = try c.decodeIfPresent(RequestedInteraction.self, forKey: .requestedInteraction)
@@ -1480,7 +1503,7 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
     /// Strips timestamp boilerplate and self-heals legacy cached raw parameter-key dumps
     /// (e.g. `WaitMsBeforeAsync · 10000 · toolSummary`).
     public var displayToolSummary: String? {
-        Self.sanitizeToolFallbackSummary(fallbackSummary)
+        Self.sanitizeToolFallbackSummary(activityLabel ?? fallbackSummary)
     }
 
     /// Returns true if this step carries user-visible chat, tool evidence, task progress, or approval UI.
@@ -2740,6 +2763,11 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
         var bufferFirstIdx: Int? = nil
         var bufferCascadeId: String? = nil
         var bufferAbsorbedThinkingSec = 0
+        var execution: String?
+        var executionStart: Date?
+        var executionEnd: Date?
+        var precedingSeconds: TimeInterval = 0
+        var hasWireTiming = false
         var bufferStart: Date? = nil
         var bufferEnd: Date? = nil
         var bufferFocus: String? = nil
@@ -2751,6 +2779,17 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
             if bufferFirstIdx == nil { bufferFirstIdx = step.stepIndex }
             if bufferCascadeId == nil { bufferCascadeId = step.cascadeId }
             if step.createdAt.timeIntervalSince1970 > 1_000_000_000 {
+                if executionStart == nil || execution != step.executionId {
+                    if let start = executionStart, let end = executionEnd {
+                        precedingSeconds += max(0, end.timeIntervalSince(start))
+                    }
+                    executionStart = step.createdAt
+                    execution = step.executionId
+                }
+                let moved = step.movedToBackgroundAt.flatMap { $0 >= step.createdAt ? $0 : nil }
+                let completed = step.completedAt.flatMap { $0 >= step.createdAt ? $0 : nil }
+                executionEnd = moved ?? completed ?? step.createdAt
+                hasWireTiming = hasWireTiming || execution != nil || moved != nil || completed != nil
                 if bufferStart == nil || step.createdAt < bufferStart! {
                     bufferStart = step.createdAt
                 }
@@ -2768,6 +2807,11 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
             bufferFirstIdx = nil
             bufferCascadeId = nil
             bufferAbsorbedThinkingSec = 0
+            execution = nil
+            executionStart = nil
+            executionEnd = nil
+            precedingSeconds = 0
+            hasWireTiming = false
             bufferStart = nil
             bufferEnd = nil
             bufferFocus = nil
@@ -2837,7 +2881,12 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
                 failedCommandCount: failedCommandCount,
                 outcome: groupOutcome
             )
-            let cachedDuration = bufferSteps.resolveWorkedDurationSeconds(metadata: rawMetadata)
+            let cachedDuration: Int
+            if hasWireTiming, let start = executionStart, let end = executionEnd {
+                cachedDuration = max(1, Int(precedingSeconds + max(0, end.timeIntervalSince(start))))
+            } else {
+                cachedDuration = bufferSteps.resolveWorkedDurationSeconds(metadata: rawMetadata)
+            }
             var metadata = rawMetadata
             metadata.cachedWorkedDurationSeconds = cachedDuration
             result.append(
@@ -3177,6 +3226,14 @@ public enum EvidenceRowPosition: Sendable, Equatable {
 /// `expandedEvidenceGroupIds`. Expanding a work group with hundreds of tool steps emits one
 /// `.evidenceGroupHeader` plus individual top-level `.evidenceStepRow` items so `LazyVStack`
 /// only materializes visible viewport rows instead of one giant offscreen-clipped container.
+public struct ToolGroupSummary: Sendable, Equatable {
+    public fileprivate(set) var files = 0
+    public fileprivate(set) var searches = 0
+    public fileprivate(set) var commands = 0
+    public fileprivate(set) var edits = 0
+    public fileprivate(set) var other = false
+}
+
 public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
     case singleStep(CascadeStep, isTrailingItem: Bool)
     case evidenceGroupHeader(
@@ -3188,7 +3245,7 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
         isExpanded: Bool,
         isTrailingItem: Bool
     )
-    case toolGroup(key: String, files: Int, searches: Int, expanded: Bool)
+    case toolGroup(key: String, summary: ToolGroupSummary, expanded: Bool)
     case evidenceStepRow(
         groupId: String,
         step: CascadeStep,
@@ -3205,7 +3262,7 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
             return "\(step.id)-\(step.type.rawValue)"
         case .evidenceGroupHeader(let groupId, _, _, _, _, _, _):
             return groupId
-        case .toolGroup(let key, _, _, _):
+        case .toolGroup(let key, _, _):
             return key
         case .evidenceStepRow(let groupId, let step, _):
             return "\(groupId)-step-\(step.id)"
@@ -3275,13 +3332,22 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                         if idx == end {
                             end = idx + 1
                             open = true
-                            if step.isExploration {
-                                while end < total && visibleSteps[end].isExploration { end += 1 }
-                                if end - idx > 1 && end - idx < total - start {
-                                    let key = "tools-" + visibleSteps[end - 1].id
-                                    let searches = visibleSteps[idx..<end].filter { $0.type == .search }.count
+                            let webGroup = step.executionId != nil || step.activityLabel != nil
+                            if webGroup || step.isExploration {
+                                while end < total && visibleSteps[end].executionId == step.executionId &&
+                                        (webGroup || visibleSteps[end].isExploration) { end += 1 }
+                                if end - idx > 1 && (webGroup || end - idx < total - start) {
+                                    let key = "tools-" + (webGroup ? step.id : visibleSteps[end - 1].id)
+                                    var summary = ToolGroupSummary()
+                                    for member in visibleSteps[idx..<end] {
+                                        if member.runCommand != nil || member.type == .runCommand { summary.commands += 1 }
+                                        else if member.codeAction != nil || member.type == .codeAction { summary.edits += 1 }
+                                        else if member.type == .search { summary.searches += 1 }
+                                        else if member.isExploration { summary.files += 1 }
+                                        else { summary.other = true }
+                                    }
                                     open = expandedEvidenceGroupIds.contains(key)
-                                    rows.append(.toolGroup(key: key, files: end - idx - searches, searches: searches, expanded: open))
+                                    rows.append(.toolGroup(key: key, summary: summary, expanded: open))
                                 }
                             }
                         }

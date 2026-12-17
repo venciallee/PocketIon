@@ -1357,15 +1357,12 @@ public struct CascadeChatViewController: View {
             )
             .equatable()
             .padding(.top, isFirstRow ? 0 : 2)
-        case .toolGroup(let key, let files, let searches, let expanded):
+        case .toolGroup(let key, let summary, let expanded):
             Button {
                 store.toggleEvidenceGroupExpanded(groupId: key)
             } label: {
                 HStack {
-                    Text([
-                        files > 0 ? lang.t(files == 1 ? "Explored 1 file" : "Explored \(files) files", "浏览了 \(files) 个文件") : nil,
-                        searches > 0 ? lang.t(searches == 1 ? "1 search" : "\(searches) searches", "\(searches) 次搜索") : nil
-                    ].compactMap { $0 }.joined(separator: " · "))
+                    Text(toolGroupTitle(summary))
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
                 }
                 .font(.footnote)
@@ -1551,6 +1548,24 @@ public struct CascadeChatViewController: View {
             .equatable()
             .padding(.top, PocketIonSpacing.s8)
         }
+    }
+
+    private func toolGroupTitle(_ summary: ToolGroupSummary) -> String {
+        var labels: [String] = []
+        if summary.files > 0 {
+            labels.append(lang.t(summary.files == 1 ? "Explored 1 file" : "Explored \(summary.files) files", "浏览了 \(summary.files) 个文件"))
+        } else if summary.other { labels.append(lang.t("Explored", "已查看")) }
+        if summary.searches > 0 {
+            labels.append(lang.t(summary.searches == 1 ? "1 search" : "\(summary.searches) searches", "\(summary.searches) 次搜索"))
+        }
+        if summary.commands > 0 {
+            let verb = labels.isEmpty ? "Ran" : "ran"
+            labels.append(lang.t(verb + (summary.commands == 1 ? " command" : " commands"), "执行了命令"))
+        }
+        if summary.edits > 0 {
+            labels.append(lang.t(labels.isEmpty ? "Edited files" : "edited files", "编辑了文件"))
+        }
+        return labels.joined(separator: lang.t(", ", "，"))
     }
 
     private func resolvedEvidenceOutcome(
@@ -2020,8 +2035,8 @@ public struct CascadeChatViewController: View {
                                                     isActivelyStreamingTrailing: isActivelyStreamingTrailing
                                                 )
                                             )
-                                        case .toolGroup(let key, let files, let searches, let expanded):
-                                            entries.append(.toolGroup(key, files, searches, expanded))
+                                        case .toolGroup(let key, let summary, let expanded):
+                                            entries.append(.toolGroup(key, summary, expanded))
                                         case .evidenceStepRow(let groupId, let step, let position):
                                             entries.append(
                                                 .evidenceStepRow(
@@ -5410,7 +5425,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         isPlanExpanded: Bool,
         isActivelyStreamingTrailing: Bool
     )
-    case toolGroup(String, Int, Int, Bool)
+    case toolGroup(String, ToolGroupSummary, Bool)
     case evidenceStepRow(
         groupId: String,
         step: CascadeStep,
@@ -5450,7 +5465,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return "\(step.id)-\(step.type.rawValue)"
         case .evidenceGroupHeader(let groupId, _, _, _, _, _, _, _, _, _, _):
             return groupId
-        case .toolGroup(let key, _, _, _):
+        case .toolGroup(let key, _, _):
             return key
         case .evidenceStepRow(let groupId, let step, _, _):
             return "\(groupId)-step-\(step.id)"

@@ -872,6 +872,11 @@ public data class CascadeStep(
     public val search: SearchPayload? = null,
     public val errorMessage: ErrorMessagePayload? = null,
     public val errorIsBenign: Boolean = false,
+    public val executionId: String? = null,
+    public val completedAtEpochMs: Long = 0,
+    public val movedToBackgroundAtEpochMs: Long = 0,
+    public val toolSummary: String? = null,
+    public val toolAction: String? = null,
     public val requestedInteraction: RequestedInteraction? = null,
     public val recordedExecutionMode: CascadeExecutionMode? = null,
     public val recordedModelId: String? = null,
@@ -1060,8 +1065,13 @@ public data class CascadeStep(
      * Strips timestamp boilerplate and self-heals legacy cached raw parameter-key dumps
      * (e.g. `WaitMsBeforeAsync · 10000 · toolSummary`).
      */
+    public val activityLabel: String?
+        get() = if (status == CortexStepStatus.IN_PROGRESS || status == CortexStepStatus.PENDING) {
+            toolAction ?: toolSummary
+        } else toolSummary ?: toolAction
+
     public val displayToolSummary: String?
-        get() = sanitizeToolFallbackSummary(fallbackSummary)
+        get() = sanitizeToolFallbackSummary(activityLabel ?: fallbackSummary)
 
     /**
      * Returns `true` ONLY when this step carries genuine human-readable user/agent text
@@ -2418,6 +2428,12 @@ public sealed interface CascadeDisplayItem {
             var bufferFirstIdx: Int? = null
             var bufferCascadeId: String? = null
             var bufferAbsorbedThinkingSec = 0
+            // Web measures contiguous executions separately, excluding idle gaps and background work.
+            var execution: String? = null
+            var executionStart = 0L
+            var executionEnd = 0L
+            var precedingMs = 0L
+            var hasWireTiming = false
             var bufferStartMs = 0L
             var bufferEndMs = 0L
             var bufferFocus: String? = null
@@ -2430,6 +2446,14 @@ public sealed interface CascadeDisplayItem {
                 if (bufferCascadeId == null) bufferCascadeId = step.cascadeId
                 val ts = step.createdAtEpochMs
                 if (ts > 1_000_000_000_000L) {
+                    if (executionStart == 0L || execution != step.executionId) {
+                        precedingMs += (executionEnd - executionStart).coerceAtLeast(0L)
+                        executionStart = ts
+                        execution = step.executionId
+                    }
+                    executionEnd = step.movedToBackgroundAtEpochMs.takeIf { it >= ts }
+                        ?: step.completedAtEpochMs.takeIf { it >= ts } ?: ts
+                    hasWireTiming = hasWireTiming || execution != null || executionEnd > ts
                     if (bufferStartMs == 0L || ts < bufferStartMs) bufferStartMs = ts
                     if (ts > bufferEndMs) bufferEndMs = ts
                 }
@@ -2443,6 +2467,11 @@ public sealed interface CascadeDisplayItem {
                 bufferFirstIdx = null
                 bufferCascadeId = null
                 bufferAbsorbedThinkingSec = 0
+                execution = null
+                executionStart = 0L
+                executionEnd = 0L
+                precedingMs = 0L
+                hasWireTiming = false
                 bufferStartMs = 0L
                 bufferEndMs = 0L
                 bufferFocus = null
@@ -2497,7 +2526,10 @@ public sealed interface CascadeDisplayItem {
                         EvidenceGroupOutcome.STOPPED
                     else -> EvidenceGroupOutcome.COMPLETED
                 }
-                val cachedDurationSec = EvidenceGroup.computeWorkedDurationSeconds(
+                val wireMs = precedingMs + (executionEnd - executionStart).coerceAtLeast(0L)
+                val cachedDurationSec = if (hasWireTiming && wireMs > 0L) {
+                    (wireMs / 1000).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+                } else EvidenceGroup.computeWorkedDurationSeconds(
                     steps = snapshotSteps,
                     absorbedThinkingSeconds = bufferAbsorbedThinkingSec,
                     startedAtEpochMs = bufferStartMs,
@@ -2859,6 +2891,9 @@ public sealed interface CascadeTimelineRow {
         public val files: Int,
         public val searches: Int,
         public val expanded: Boolean,
+        public val commands: Int = 0,
+        public val edits: Int = 0,
+        public val other: Boolean = false,
     ) : CascadeTimelineRow
 
     public data class EvidenceStepRow(
@@ -2914,13 +2949,33 @@ public sealed interface CascadeTimelineRow {
                                 if (idx == end) {
                                     end = idx + 1
                                     open = true
-                                    if (item.steps[idx].isExploration) {
-                                        while (end < total && item.steps[end].isExploration) end++
-                                        if (end - idx > 1 && end - idx < total - start) {
-                                            val key = "tools-" + item.steps[end - 1].id
-                                            val searches = item.steps.subList(idx, end).count { it.type == CortexStepType.SEARCH }
+                                    val first = item.steps[idx]
+                                    val webGroup = first.executionId != null || first.activityLabel != null
+                                    if (webGroup || first.isExploration) {
+                                        while (end < total) {
+                                            val next = item.steps[end]
+                                            if (next.executionId != first.executionId || (!webGroup && !next.isExploration)) break
+                                            end++
+                                        }
+                                        if (end - idx > 1 && (webGroup || end - idx < total - start)) {
+                                            val key = if (webGroup) "tools-" + first.id else "tools-" + item.steps[end - 1].id
+                                            var files = 0
+                                            var searches = 0
+                                            var commands = 0
+                                            var edits = 0
+                                            var other = false
+                                            for (j in idx until end) {
+                                                val step = item.steps[j]
+                                                when {
+                                                    step.runCommand != null || step.type == CortexStepType.RUN_COMMAND -> commands++
+                                                    step.codeAction != null || step.type == CortexStepType.CODE_ACTION -> edits++
+                                                    step.type == CortexStepType.SEARCH -> searches++
+                                                    step.isExploration -> files++
+                                                    else -> other = true
+                                                }
+                                            }
                                             open = key in expandedEvidenceGroupIds
-                                            out.add(ToolGroup(key, end - idx - searches, searches, open))
+                                            out.add(ToolGroup(key, files, searches, open, commands, edits, other))
                                         }
                                     }
                                 }

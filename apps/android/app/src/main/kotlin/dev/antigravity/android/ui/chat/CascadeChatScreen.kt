@@ -4943,10 +4943,15 @@ fun CascadeChatScreen(
                             is CascadeTimelineRow.ToolGroup -> {
                                 val files = row.files
                                 val searches = row.searches
+                                val explored = files > 0 || searches > 0 || row.other
+                                val verb = if (explored) "ran" else "Ran"
                                 val label = listOfNotNull(
-                                    if (files > 0) tr(if (files == 1) "Explored 1 file" else "Explored $files files", "浏览了 $files 个文件") else null,
+                                    if (files > 0) tr(if (files == 1) "Explored 1 file" else "Explored $files files", "浏览了 $files 个文件")
+                                    else if (row.other) tr("Explored", "已查看") else null,
                                     if (searches > 0) tr(if (searches == 1) "1 search" else "$searches searches", "$searches 次搜索") else null,
-                                ).joinToString(" · ")
+                                    if (row.commands > 0) tr(if (row.commands == 1) "$verb command" else "$verb commands", "执行了命令") else null,
+                                    if (row.edits > 0) tr(if (explored || row.commands > 0) "edited files" else "Edited files", "编辑了文件") else null,
+                                ).joinToString(tr(", ", "，"))
                                 androidx.compose.material3.TextButton(modifier = Modifier.testTag(row.id), onClick = {
                                     coordinator.chatStore.toggleEvidenceGroupExpanded(row.id)
                                 }) {

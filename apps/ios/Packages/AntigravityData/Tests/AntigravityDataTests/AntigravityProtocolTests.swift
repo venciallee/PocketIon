@@ -10966,7 +10966,7 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         let mixed = CascadeDisplayItem.buildDisplayItems(from: Array(fortyTwoSteps.prefix(2)) + [okCmd])
         let outer = mixed.first?.id ?? ""
         let groups = CascadeTimelineRow.flatten(items: mixed, expandedEvidenceGroupIds: [outer])
-        guard groups.count == 3, case .toolGroup(let key, 2, 0, false) = groups[1] else {
+        guard groups.count == 3, case .toolGroup(let key, let summary, false) = groups[1], summary.files == 2, summary.searches == 0 else {
             return XCTFail("Adjacent reads should collapse without hiding the standalone command")
         }
         let opened = CascadeTimelineRow.flatten(items: mixed, expandedEvidenceGroupIds: [outer, key])

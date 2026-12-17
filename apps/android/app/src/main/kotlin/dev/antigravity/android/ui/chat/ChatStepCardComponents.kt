@@ -1354,7 +1354,7 @@ private fun ExpandableCommandRowContent(
     }
 
     val chevronRotation by animateFloatAsState(
-        targetValue = if (isExpanded) 180f else 0f,
+        targetValue = if (isExpanded) 90f else 0f,
         animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = style.reducedMotion),
         label = "cmd-row-chevron-${command.commandId}",
     )
@@ -1437,7 +1437,7 @@ private fun ExpandableCommandRowContent(
                 },
             )
             Icon(
-                imageVector = Icons.Rounded.ExpandMore,
+                imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
                 tint = outlineColor,
                 modifier = Modifier
@@ -2122,6 +2122,13 @@ internal fun EvidenceShowMoreVirtualizedRow(
     remainingCount: Int,
     onShowMore: () -> Unit,
 ) {
+    var revealing by remember(groupId, remainingCount) { mutableStateOf(false) }
+    LaunchedEffect(revealing) {
+        if (revealing) {
+            androidx.compose.runtime.withFrameNanos { }
+            onShowMore()
+        }
+    }
     val outlineColor = MaterialTheme.colorScheme.outline
 
     Box(
@@ -2134,19 +2141,23 @@ internal fun EvidenceShowMoreVirtualizedRow(
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = EvidenceStepRowMinHeight)
                 .clip(RoundedCornerShape(8.dp))
-                .clickable(role = Role.Button, onClick = onShowMore)
+                .clickable(enabled = !revealing, role = Role.Button) { revealing = true }
                 .padding(vertical = 4.dp)
                 .testTag("row-worked-for-show-more-$groupId"),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = tr("$remainingCount earlier steps ›", "前面还有 $remainingCount 步 ›"),
+                text = tr("$remainingCount earlier steps", "前面还有 $remainingCount 步"),
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                 ),
                 color = outlineColor,
             )
+            if (revealing) {
+                Spacer(Modifier.width(6.dp))
+                PocketIonBrandRingSpinner(size = 12.dp)
+            }
         }
     }
 }
@@ -2342,7 +2353,7 @@ internal fun EvidenceStepVirtualizedRow(
                 }
                 var searchExpanded by remember(ev.id) { mutableStateOf(false) }
                 val searchChevronRotation by animateFloatAsState(
-                    targetValue = if (searchExpanded) 180f else 0f,
+                    targetValue = if (searchExpanded) 90f else 0f,
                     animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = style.reducedMotion),
                     label = "search-row-chevron-${ev.id}",
                 )
@@ -2372,7 +2383,7 @@ internal fun EvidenceStepVirtualizedRow(
                             modifier = Modifier.weight(1f),
                         )
                         Icon(
-                            imageVector = Icons.Rounded.ExpandMore,
+                            imageVector = Icons.Rounded.ChevronRight,
                             contentDescription = null,
                             tint = outlineColor,
                             modifier = Modifier
@@ -2487,7 +2498,7 @@ internal fun EvidenceStepVirtualizedRow(
                 val thinkingText = ev.plannerResponse?.thinking?.trim().orEmpty()
                 var thoughtExpanded by remember(ev.id) { mutableStateOf(false) }
                 val thoughtChevron by animateFloatAsState(
-                    targetValue = if (thoughtExpanded) 180f else 0f,
+                    targetValue = if (thoughtExpanded) 90f else 0f,
                     animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = style.reducedMotion),
                     label = "thought-evidence-chevron-${ev.id}",
                 )
@@ -2517,7 +2528,7 @@ internal fun EvidenceStepVirtualizedRow(
                             modifier = Modifier.weight(1f),
                         )
                         Icon(
-                            imageVector = Icons.Rounded.ExpandMore,
+                            imageVector = Icons.Rounded.ChevronRight,
                             contentDescription = null,
                             tint = outlineColor,
                             modifier = Modifier

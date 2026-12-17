@@ -1450,6 +1450,7 @@ public object JsonStepAndSummaryDecoder {
 
         val metadataToolSummary = run {
             val meta = obj.obj("metadata") ?: return@run null
+            (nonEmpty(meta.str("toolSummary")) ?: nonEmpty(meta.str("tool_summary")))?.let { return@run it }
             val toolCall = meta.obj("toolCall") ?: meta.obj("tool_call") ?: return@run null
             val directArgs = toolCall.obj("arguments") ?: toolCall.obj("args")
             val fromDirect = directArgs?.let { nonEmpty(it.str("toolSummary")) ?: nonEmpty(it.str("tool_summary")) }
@@ -1991,7 +1992,7 @@ public object JsonStepAndSummaryDecoder {
             plannerPayload = PlannerResponsePayload(response = "")
         }
 
-        val createdAtMs = parseProtoTimestampEpochMs(obj.obj("metadata")?.get("createdAt") ?: obj["createdAt"])
+        val createdAtMs = parseProtoTimestampEpochMs(obj.obj("metadata")?.get("createdAt") ?: obj.obj("metadata")?.get("created_at") ?: obj["createdAt"])
             ?: 0L
 
         val resolvedRawTypeName: String? = if (stepType == CortexStepType.UNSPECIFIED) {
@@ -2019,7 +2020,15 @@ public object JsonStepAndSummaryDecoder {
             else -> null
         }
 
+        val renderTitle = genericObj?.obj("result")?.let { result ->
+            val info = result.obj("stepRenderInfo") ?: result.obj("step_render_info") ?: return@let null
+            val title = nonEmpty(info.str("title")) ?: (info.arr("titleParts") ?: info.arr("title_parts"))
+                ?.mapNotNull { (it as? JsonObject)?.str("text") }?.joinToString("")?.trim()?.takeIf { it.isNotEmpty() }
+            val prefix = nonEmpty(info.str("titlePrefix")) ?: nonEmpty(info.str("title_prefix"))
+            title?.let { if (prefix == null || it.startsWith(prefix)) it else "$prefix $it" }
+        }
         val stepMeta = obj.obj("metadata")
+        val taskMeta = obj.obj("taskDetails") ?: obj.obj("task_details")
         val srcStepInfo = stepMeta?.obj("sourceTrajectoryStepInfo")
             ?: stepMeta?.obj("source_trajectory_step_info")
         val sourceTrajectoryId = nonEmpty(srcStepInfo?.str("trajectoryId"))
@@ -2045,6 +2054,11 @@ public object JsonStepAndSummaryDecoder {
             viewFile = viewFilePayload,
             search = searchPayload,
             errorMessage = errorMessagePayload,
+            executionId = nonEmpty(stepMeta?.str("executionId")) ?: nonEmpty(stepMeta?.str("execution_id")),
+            completedAtEpochMs = parseProtoTimestampEpochMs(stepMeta?.get("completedAt") ?: stepMeta?.get("completed_at")) ?: 0L,
+            movedToBackgroundAtEpochMs = parseProtoTimestampEpochMs(taskMeta?.get("movedToBackgroundAt") ?: taskMeta?.get("moved_to_background_at")) ?: 0L,
+            toolSummary = nonEmpty(stepMeta?.str("toolSummary")) ?: nonEmpty(stepMeta?.str("tool_summary")) ?: renderTitle,
+            toolAction = nonEmpty(stepMeta?.str("toolAction")) ?: nonEmpty(stepMeta?.str("tool_action")),
             errorIsBenign = obj.obj("error")?.let { it.bool("isBenign") ?: it.bool("is_benign") } ?: false,
             requestedInteraction = interaction,
             recordedExecutionMode = recordedMode,

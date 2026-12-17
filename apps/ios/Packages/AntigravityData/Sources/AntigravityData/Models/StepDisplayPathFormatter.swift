@@ -145,7 +145,7 @@ public enum StepDisplayPathFormatter {
         isChinese: Bool = false
     ) -> StepSentence {
         if let cmd = step.runCommand {
-            if let rawSummary = cmd.summary?.trimmingCharacters(in: .whitespacesAndNewlines),
+            if let rawSummary = (step.activityLabel ?? cmd.summary)?.trimmingCharacters(in: .whitespacesAndNewlines),
                !rawSummary.isEmpty, rawSummary != cmd.commandLine.trimmingCharacters(in: .whitespacesAndNewlines) {
                 let cleanSummary = sanitizeDisplayText(
                     rawSummary,
@@ -159,6 +159,10 @@ public enum StepDisplayPathFormatter {
                     }
                     if cmd.isFailedExit { return StepSentence(text: isChinese ? "监听 \(target)" : "Watch \(target)") }
                     return StepSentence(text: isChinese ? "已监听 \(target)" : "Watched \(target)")
+                }
+                if step.status == .inProgress || step.status == .pending {
+                    if step.toolAction != nil || cleanSummary.lowercased().hasPrefix("running ") { return StepSentence(text: cleanSummary) }
+                    return StepSentence(text: isChinese ? "正在运行 \(cleanSummary)" : "Running \(cleanSummary)")
                 }
                 let verb = isChinese ? "运行" : "Ran"
                 let lower = cleanSummary.lowercased()
@@ -181,6 +185,9 @@ public enum StepDisplayPathFormatter {
             return StepSentence(text: "\(verb) \(short)", monoCommandFallback: short)
         }
 
+        if let label = step.activityLabel, step.codeAction == nil {
+            return StepSentence(text: sanitizeDisplayText(label, workspacePath: workspacePath, isChinese: isChinese))
+        }
         if let ca = step.codeAction {
             let rawPath = ca.targetFileUri.isEmpty ? ca.fileName : ca.targetFileUri
             let cleanTarget = ca.hasResolvedFilePath
