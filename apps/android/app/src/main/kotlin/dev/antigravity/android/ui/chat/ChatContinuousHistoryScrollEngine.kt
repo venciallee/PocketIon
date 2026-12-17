@@ -954,7 +954,8 @@ internal class ChatRemotePrepLatencyTracker(
             NetworkQualityTier.NORMAL_WIFI -> if (isCloudRelay) 700L else 320L
             NetworkQualityTier.CELLULAR_5G -> if (isCloudRelay) 1_100L else 600L
             NetworkQualityTier.WEAK -> 1_800L
-            NetworkQualityTier.VERY_WEAK -> 2_600L
+            NetworkQualityTier.VERY_WEAK,
+            NetworkQualityTier.TEMPORARILY_UNREACHABLE -> 2_600L
         }
     }
 }
@@ -1066,7 +1067,8 @@ internal fun resolveEffectiveAdjacentPagePrefetchDepth(
         NetworkQualityTier.NORMAL_WIFI -> networkBudget.adjacentPagePrefetchDepth.coerceIn(0, 1)
         NetworkQualityTier.CELLULAR_5G,
         NetworkQualityTier.WEAK,
-        NetworkQualityTier.VERY_WEAK -> 0
+        NetworkQualityTier.VERY_WEAK,
+        NetworkQualityTier.TEMPORARILY_UNREACHABLE -> 0
     }
 }
 

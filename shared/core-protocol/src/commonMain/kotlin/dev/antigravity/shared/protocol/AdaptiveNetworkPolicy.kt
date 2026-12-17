@@ -3,15 +3,20 @@ package dev.antigravity.shared.protocol
 import kotlin.math.roundToLong
 
 /**
- * Five-tier adaptive network quality classification used to size initial chat windows,
+ * Six-tier adaptive network quality classification used to size initial chat windows,
  * on-demand history pages, ordinary read concurrency, and background smart-preload byte budgets.
+ *
+ * [TEMPORARILY_UNREACHABLE] represents a per-target circuit-open/unreachable host and enforces
+ * cache-only local reads (`ordinaryReadConcurrency == 0`, zero preloads) until a half-open
+ * verification probe succeeds.
  */
 public enum class NetworkQualityTier(public val rank: Int) {
     EXCELLENT_WIFI(0),
     NORMAL_WIFI(1),
     CELLULAR_5G(2),
     WEAK(3),
-    VERY_WEAK(4);
+    VERY_WEAK(4),
+    TEMPORARILY_UNREACHABLE(5);
 
     /** Returns the next healthier tier (at most 1 step better) for gradual recovery. */
     public fun stepUpOneTier(): NetworkQualityTier = when (this) {
@@ -20,6 +25,7 @@ public enum class NetworkQualityTier(public val rank: Int) {
         CELLULAR_5G -> NORMAL_WIFI
         WEAK -> CELLULAR_5G
         VERY_WEAK -> WEAK
+        TEMPORARILY_UNREACHABLE -> VERY_WEAK
     }
 
     /** Returns the next degraded tier (1 step worse). */
@@ -29,6 +35,7 @@ public enum class NetworkQualityTier(public val rank: Int) {
         CELLULAR_5G -> WEAK
         WEAK -> VERY_WEAK
         VERY_WEAK -> VERY_WEAK
+        TEMPORARILY_UNREACHABLE -> TEMPORARILY_UNREACHABLE
     }
 
     public companion object {
@@ -62,6 +69,10 @@ public data class NetworkQualityBudget(
             perPreloadMaxBytes > 0L &&
             perMinutePreloadMaxBytes > 0L
 
+    /** `true` when the target host is temporarily unreachable / circuit-open and restricted to local cache only. */
+    public val isCacheOnly: Boolean
+        get() = tier == NetworkQualityTier.TEMPORARILY_UNREACHABLE || ordinaryReadConcurrency <= 0
+
     /**
      * Returns a copy of this budget with all speculative background preload quotas disabled
      * while preserving interactive read windows and concurrency.
@@ -84,6 +95,7 @@ public data class NetworkQualityBudget(
             NetworkQualityTier.CELLULAR_5G -> 2
             NetworkQualityTier.WEAK -> 1
             NetworkQualityTier.VERY_WEAK -> 1
+            NetworkQualityTier.TEMPORARILY_UNREACHABLE -> 0
         }
 
         public fun forTier(tier: NetworkQualityTier): NetworkQualityBudget = when (tier) {
@@ -162,6 +174,21 @@ public data class NetworkQualityBudget(
                 ordinaryReadConcurrency = 1,
                 perDesktopBulkConcurrency = 1,
             )
+            NetworkQualityTier.TEMPORARILY_UNREACHABLE -> NetworkQualityBudget(
+                tier = tier,
+                initialWindowSteps = 0,
+                historyPageSteps = 0,
+                completedUnreadPreloadSteps = 0,
+                runningPreloadSteps = 0,
+                maxPreloadCandidates = 0,
+                relayPreloadConcurrency = 0,
+                runningMinRefreshIntervalMs = Long.MAX_VALUE,
+                adjacentPagePrefetchDepth = 0,
+                perPreloadMaxBytes = 0L,
+                perMinutePreloadMaxBytes = 0L,
+                ordinaryReadConcurrency = 0,
+                perDesktopBulkConcurrency = 0,
+            )
         }
     }
 }
@@ -218,17 +245,40 @@ public class AdaptiveNetworkQualityTracker(
 ) {
     private data class PreloadByteSample(val timestampMs: Long, val bytes: Long)
 
+    private class TargetQualityState {
+        var controlEwmaRttMs: Double = 0.0
+        var controlRttSampleCount: Int = 0
+        val recentOutcomeTimedOut: ArrayDeque<Boolean> = ArrayDeque(OUTCOME_WINDOW_SIZE)
+        var lastTunnelDegradedAtMs: Long = 0L
+        var isTemporarilyUnreachable: Boolean = false
+    }
+
     private var controlEwmaRttMs: Double = 0.0
+    private var controlRttSampleCount: Int = 0
     private var ewmaTtfbMs: Double = 0.0
     private var ewmaThroughputBytesPerSec: Double = 0.0
     private var ewmaBytesPerStep: Double = DEFAULT_BYTES_PER_STEP.toDouble()
     private val ewmaBytesPerStepBySession = LinkedHashMap<String, Double>()
+    private val targetStates = LinkedHashMap<String, TargetQualityState>()
     private val recentOutcomeTimedOut = ArrayDeque<Boolean>(OUTCOME_WINDOW_SIZE)
     private val preloadByteHistory = ArrayDeque<PreloadByteSample>()
     private var lastTunnelDegradedAtMs: Long = 0L
 
+    private fun normalizeTargetId(raw: String?): String? =
+        raw?.trim()?.takeIf { it.isNotEmpty() }
+
+    private fun getOrCreateTargetState(cleanTargetId: String): TargetQualityState {
+        val existing = targetStates[cleanTargetId]
+        if (existing != null) return existing
+        if (targetStates.size >= MAX_TRACKED_TARGETS) {
+            val eldest = targetStates.keys.firstOrNull()
+            if (eldest != null) targetStates.remove(eldest)
+        }
+        return TargetQualityState().also { targetStates[cleanTargetId] = it }
+    }
+
     /** Records RTT of a lightweight control-plane RPC (e.g. ListInstances / GetWorkspaceInfos / Heartbeat). */
-    public fun recordControlRttSample(rttMs: Long) {
+    public fun recordControlRttSample(rttMs: Long, targetId: String? = null) {
         if (rttMs <= 0L) return
         val clamped = rttMs.coerceIn(1L, 30_000L).toDouble()
         controlEwmaRttMs = if (controlEwmaRttMs <= 0.0) {
@@ -236,7 +286,19 @@ public class AdaptiveNetworkQualityTracker(
         } else {
             CONTROL_RTT_ALPHA * clamped + (1.0 - CONTROL_RTT_ALPHA) * controlEwmaRttMs
         }
-        recordRequestOutcome(timedOut = false)
+        controlRttSampleCount += 1
+        appendOutcome(recentOutcomeTimedOut, timedOut = false)
+        normalizeTargetId(targetId)?.let { key ->
+            val target = getOrCreateTargetState(key)
+            target.controlEwmaRttMs = if (target.controlEwmaRttMs <= 0.0) {
+                clamped
+            } else {
+                CONTROL_RTT_ALPHA * clamped + (1.0 - CONTROL_RTT_ALPHA) * target.controlEwmaRttMs
+            }
+            target.controlRttSampleCount += 1
+            target.isTemporarilyUnreachable = false
+            appendOutcome(target.recentOutcomeTimedOut, timedOut = false)
+        }
     }
 
     /** Records time-to-first-byte (TTFB) for response/stream latency tracking. */
@@ -267,16 +329,42 @@ public class AdaptiveNetworkQualityTracker(
     }
 
     /** Records whether a request suffered a client/gateway timeout or completed without timeout. */
-    public fun recordRequestOutcome(timedOut: Boolean) {
-        if (recentOutcomeTimedOut.size >= OUTCOME_WINDOW_SIZE) {
-            recentOutcomeTimedOut.removeFirst()
+    public fun recordRequestOutcome(timedOut: Boolean, targetId: String? = null) {
+        val cleanTarget = normalizeTargetId(targetId)
+        if (cleanTarget != null) {
+            val target = getOrCreateTargetState(cleanTarget)
+            appendOutcome(target.recentOutcomeTimedOut, timedOut = timedOut)
+        } else {
+            appendOutcome(recentOutcomeTimedOut, timedOut = timedOut)
         }
-        recentOutcomeTimedOut.addLast(timedOut)
     }
 
     /** Marks a recent Relay tunnel-unavailable blip (e.g. HTTP 400 TUNNEL_UNAVAILABLE / 503). */
-    public fun recordTunnelDegraded(nowMs: Long = clockMs()) {
-        lastTunnelDegradedAtMs = nowMs
+    public fun recordTunnelDegraded(nowMs: Long = clockMs(), targetId: String? = null) {
+        val cleanTarget = normalizeTargetId(targetId)
+        if (cleanTarget != null) {
+            getOrCreateTargetState(cleanTarget).lastTunnelDegradedAtMs = nowMs
+        } else {
+            lastTunnelDegradedAtMs = nowMs
+        }
+    }
+
+    /** Marks or clears a per-target `TEMPORARILY_UNREACHABLE` (cache-only) state until half-open probe succeeds. */
+    public fun setTargetTemporarilyUnreachable(targetId: String, unreachable: Boolean) {
+        val cleanTarget = normalizeTargetId(targetId) ?: return
+        getOrCreateTargetState(cleanTarget).isTemporarilyUnreachable = unreachable
+    }
+
+    public fun isTargetTemporarilyUnreachable(targetId: String?): Boolean {
+        val cleanTarget = normalizeTargetId(targetId) ?: return false
+        return targetStates[cleanTarget]?.isTemporarilyUnreachable == true
+    }
+
+    private fun appendOutcome(queue: ArrayDeque<Boolean>, timedOut: Boolean) {
+        if (queue.size >= OUTCOME_WINDOW_SIZE) {
+            queue.removeFirst()
+        }
+        queue.addLast(timedOut)
     }
 
     /**
@@ -324,7 +412,25 @@ public class AdaptiveNetworkQualityTracker(
         return total
     }
 
-    public fun currentControlEwmaRttMs(): Long = controlEwmaRttMs.roundToLong()
+    public fun currentControlEwmaRttMs(targetId: String? = null): Long {
+        val cleanTarget = normalizeTargetId(targetId)
+        val target = cleanTarget?.let { targetStates[it] }
+        return if (target != null && target.controlRttSampleCount > 0) {
+            target.controlEwmaRttMs.roundToLong()
+        } else {
+            controlEwmaRttMs.roundToLong()
+        }
+    }
+
+    public fun controlRttSampleCount(targetId: String? = null): Int {
+        val cleanTarget = normalizeTargetId(targetId)
+        val target = cleanTarget?.let { targetStates[it] }
+        return if (target != null && target.controlRttSampleCount > 0) {
+            target.controlRttSampleCount
+        } else {
+            controlRttSampleCount
+        }
+    }
 
     public fun currentTtfbEwmaMs(): Long = ewmaTtfbMs.roundToLong()
 
@@ -340,14 +446,25 @@ public class AdaptiveNetworkQualityTracker(
         return raw.roundToLong().coerceAtLeast(256L)
     }
 
-    public fun currentTimeoutRate(): Double {
-        if (recentOutcomeTimedOut.isEmpty()) return 0.0
-        val timeouts = recentOutcomeTimedOut.count { it }
-        return timeouts.toDouble() / recentOutcomeTimedOut.size.toDouble()
+    public fun currentTimeoutRate(targetId: String? = null): Double {
+        val cleanTarget = normalizeTargetId(targetId)
+        val targetQueue = cleanTarget?.let { targetStates[it]?.recentOutcomeTimedOut }
+        val queue = if (targetQueue != null && targetQueue.isNotEmpty()) targetQueue else recentOutcomeTimedOut
+        if (queue.isEmpty()) return 0.0
+        val timeouts = queue.count { it }
+        return timeouts.toDouble() / queue.size.toDouble()
     }
 
-    public fun isTunnelRecentlyDegraded(nowMs: Long = clockMs()): Boolean =
-        lastTunnelDegradedAtMs > 0L && (nowMs - lastTunnelDegradedAtMs) in 0L..TUNNEL_DEGRADED_WINDOW_MS
+    public fun isTunnelRecentlyDegraded(nowMs: Long = clockMs(), targetId: String? = null): Boolean {
+        val cleanTarget = normalizeTargetId(targetId)
+        if (cleanTarget != null) {
+            val targetTs = targetStates[cleanTarget]?.lastTunnelDegradedAtMs ?: 0L
+            if (targetTs > 0L && (nowMs - targetTs) in 0L..TUNNEL_DEGRADED_WINDOW_MS) {
+                return true
+            }
+        }
+        return lastTunnelDegradedAtMs > 0L && (nowMs - lastTunnelDegradedAtMs) in 0L..TUNNEL_DEGRADED_WINDOW_MS
+    }
 
     public fun classify(
         isReachable: Boolean,
@@ -357,19 +474,55 @@ public class AdaptiveNetworkQualityTracker(
         nowMs: Long = clockMs(),
         isLowPowerMode: Boolean = false,
         enableSpeculativePreload: Boolean = ConnectionPowerPolicy.enableSpeculativePreload,
+    ): NetworkQualityBudget = classifyForTarget(
+        targetId = null,
+        isReachable = isReachable,
+        isExpensiveOrCellular = isExpensiveOrCellular,
+        isConstrainedLowData = isConstrainedLowData,
+        isTunnelDegraded = isTunnelDegraded,
+        isCircuitOpen = false,
+        nowMs = nowMs,
+        isLowPowerMode = isLowPowerMode,
+        enableSpeculativePreload = enableSpeculativePreload,
+    )
+
+    /**
+     * Per-target network quality classification with conservative cold start:
+     * - If [isCircuitOpen] or [targetId] is marked `TEMPORARILY_UNREACHABLE`, returns a cache-only
+     *   [NetworkQualityTier.TEMPORARILY_UNREACHABLE] budget (`ordinaryReadConcurrency == 0`) until a
+     *   half-open probe succeeds.
+     * - With 0 RTT samples (`rttMs == 0L`), NEVER treats `0ms` as `EXCELLENT_WIFI`; starts
+     *   conservatively at [NetworkQualityTier.NORMAL_WIFI] (or `CELLULAR_5G` / `WEAK` if metered/constrained).
+     */
+    public fun classifyForTarget(
+        targetId: String?,
+        isReachable: Boolean,
+        isExpensiveOrCellular: Boolean,
+        isConstrainedLowData: Boolean,
+        isTunnelDegraded: Boolean = false,
+        isCircuitOpen: Boolean = false,
+        nowMs: Long = clockMs(),
+        isLowPowerMode: Boolean = false,
+        enableSpeculativePreload: Boolean = ConnectionPowerPolicy.enableSpeculativePreload,
     ): NetworkQualityBudget {
+        val cleanTarget = normalizeTargetId(targetId)
+        val targetState = cleanTarget?.let { targetStates[it] }
+        if (isCircuitOpen || targetState?.isTemporarilyUnreachable == true) {
+            return NetworkQualityBudget.forTier(NetworkQualityTier.TEMPORARILY_UNREACHABLE)
+        }
         if (!isReachable) {
             return NetworkQualityBudget.forTier(NetworkQualityTier.VERY_WEAK)
         }
-        val timeoutRate = currentTimeoutRate()
-        val rttMs = currentControlEwmaRttMs()
-        val tunnelBad = isTunnelDegraded || isTunnelRecentlyDegraded(nowMs)
+        val timeoutRate = currentTimeoutRate(cleanTarget)
+        val sampleCount = controlRttSampleCount(cleanTarget)
+        val rttMs = currentControlEwmaRttMs(cleanTarget)
+        val tunnelBad = isTunnelDegraded || isTunnelRecentlyDegraded(nowMs, cleanTarget)
 
         val tier = when {
             timeoutRate >= 0.40 || rttMs >= 2_500L || tunnelBad -> NetworkQualityTier.VERY_WEAK
             isConstrainedLowData || timeoutRate >= 0.20 || rttMs >= 1_200L -> NetworkQualityTier.WEAK
             isExpensiveOrCellular -> NetworkQualityTier.CELLULAR_5G
-            rttMs <= 350L && timeoutRate < 0.05 -> NetworkQualityTier.EXCELLENT_WIFI
+            sampleCount > 0 && rttMs in 1L..350L && timeoutRate < 0.05 -> NetworkQualityTier.EXCELLENT_WIFI
             else -> NetworkQualityTier.NORMAL_WIFI
         }
         val base = NetworkQualityBudget.forTier(tier)
@@ -403,6 +556,7 @@ public class AdaptiveNetworkQualityTracker(
                 NetworkQualityTier.CELLULAR_5G -> 524_288L      // 512 KiB
                 NetworkQualityTier.WEAK -> 262_144L             // 256 KiB
                 NetworkQualityTier.VERY_WEAK -> 131_072L        // 128 KiB
+                NetworkQualityTier.TEMPORARILY_UNREACHABLE -> 0L
             }
         }
         if (maxBytes <= 0L) return 0
@@ -426,10 +580,12 @@ public class AdaptiveNetworkQualityTracker(
 
     public fun reset() {
         controlEwmaRttMs = 0.0
+        controlRttSampleCount = 0
         ewmaTtfbMs = 0.0
         ewmaThroughputBytesPerSec = 0.0
         ewmaBytesPerStep = DEFAULT_BYTES_PER_STEP.toDouble()
         ewmaBytesPerStepBySession.clear()
+        targetStates.clear()
         recentOutcomeTimedOut.clear()
         preloadByteHistory.clear()
         lastTunnelDegradedAtMs = 0L
@@ -453,6 +609,7 @@ public class AdaptiveNetworkQualityTracker(
         private const val MIN_INTERACTIVE_STEP_FLOOR: Int = 5
         private const val MIN_PRELOAD_STEP_FLOOR: Int = 5
         private const val MAX_TRACKED_SESSIONS: Int = 64
+        private const val MAX_TRACKED_TARGETS: Int = 32
     }
 }
 
@@ -478,6 +635,7 @@ public class AdaptiveCongestionController(
     private var lastCongestionLevel: CongestionLevel = CongestionLevel.NONE
     private var stableSinceMs: Long? = null
     private var consecutiveHealthySamples: Int = 0
+    private var hasObservedRttSample: Boolean = false
 
     public fun currentEffectiveTier(): NetworkQualityTier = currentTier
 
@@ -487,6 +645,9 @@ public class AdaptiveCongestionController(
         signals: CongestionSignals,
         nowMs: Long = clockMs(),
     ): CongestionDecision {
+        if (signals.controlRttMs > 0L) {
+            hasObservedRttSample = true
+        }
         val rawTier = classifyRawTier(signals)
         val congestionLevel = classifyCongestionLevel(signals)
         val congestionFloorTier = when (congestionLevel) {
@@ -496,7 +657,13 @@ public class AdaptiveCongestionController(
             CongestionLevel.SEVERE -> NetworkQualityTier.VERY_WEAK
         }
 
-        if (congestionFloorTier.rank > currentTier.rank) {
+        val unmeasuredExplicitInitial = !hasObservedRttSample &&
+            signals.controlRttMs <= 0L &&
+            congestionLevel == CongestionLevel.NONE &&
+            rawTier == NetworkQualityTier.NORMAL_WIFI &&
+            currentTier == NetworkQualityTier.EXCELLENT_WIFI
+
+        if (congestionFloorTier.rank > currentTier.rank && !unmeasuredExplicitInitial) {
             // Fast downgrade: immediately drop to the congested/degraded tier with zero delay.
             currentTier = congestionFloorTier
             stableSinceMs = null
@@ -565,6 +732,7 @@ public class AdaptiveCongestionController(
         lastCongestionLevel = CongestionLevel.NONE
         stableSinceMs = null
         consecutiveHealthySamples = 0
+        hasObservedRttSample = false
     }
 
     private fun classifyRawTier(s: CongestionSignals): NetworkQualityTier = when {
@@ -574,7 +742,7 @@ public class AdaptiveCongestionController(
             NetworkQualityTier.WEAK
         s.isExpensiveOrCellular ->
             NetworkQualityTier.CELLULAR_5G
-        s.controlRttMs in 0L..350L && s.timeoutRate < 0.05 ->
+        s.controlRttMs in 1L..350L && s.timeoutRate < 0.05 ->
             NetworkQualityTier.EXCELLENT_WIFI
         else ->
             NetworkQualityTier.NORMAL_WIFI

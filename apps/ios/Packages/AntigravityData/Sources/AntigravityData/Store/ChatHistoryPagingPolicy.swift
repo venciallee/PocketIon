@@ -241,7 +241,7 @@ public struct ChatPagingEnvironmentState: Sendable, Equatable {
         switch networkTier {
         case .excellentWiFi, .normalWiFi:
             return min(1, max(0, adjacentPagePrefetchDepth))
-        case .cellular5G, .weak, .veryWeak:
+        case .cellular5G, .weak, .veryWeak, .temporarilyUnreachable:
             return 0
         }
     }
@@ -637,7 +637,7 @@ public final class ChatHistoryLatencyTracker: @unchecked Sendable {
             return isRelay ? 1_500 : 850
         case .weak:
             return isRelay ? 2_400 : 1_600
-        case .veryWeak:
+        case .veryWeak, .temporarilyUnreachable:
             return isRelay ? 3_500 : 2_500
         }
     }

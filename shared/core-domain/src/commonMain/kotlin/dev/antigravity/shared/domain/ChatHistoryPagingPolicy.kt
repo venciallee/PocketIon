@@ -106,7 +106,8 @@ public object ChatHistoryPagingConstants {
                 else -> 1_400L
             }
             NetworkQualityTier.WEAK -> 2_200L
-            NetworkQualityTier.VERY_WEAK -> 3_500L
+            NetworkQualityTier.VERY_WEAK,
+            NetworkQualityTier.TEMPORARILY_UNREACHABLE -> 3_500L
         }
     }
 }
@@ -229,7 +230,8 @@ public data class ChatPagingEnvironmentState(
             isVerificationMode ||
             networkTier == NetworkQualityTier.CELLULAR_5G ||
             networkTier == NetworkQualityTier.WEAK ||
-            networkTier == NetworkQualityTier.VERY_WEAK
+            networkTier == NetworkQualityTier.VERY_WEAK ||
+            networkTier == NetworkQualityTier.TEMPORARILY_UNREACHABLE
         ) {
             0
         } else {
@@ -1331,14 +1333,15 @@ public interface ChatHistoryPagingTransport {
  */
 public class ChatHistoryScrollPagingEngine(
     public val policy: ChatHistoryPagingPolicy = ChatHistoryPagingPolicy(),
-    private val readCoordinator: ReadRequestCoordinator = ReadRequestCoordinator(
-        monotonicClockMs = DomainMonotonicClock::nowMs,
-    ),
-    private val taskScheduler: UnifiedTaskNetworkScheduler = UnifiedTaskNetworkScheduler(
-        clockMs = DomainMonotonicClock::nowMs,
-    ),
     private val monotonicClockMs: () -> Long = DomainMonotonicClock::nowMs,
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val readCoordinator: ReadRequestCoordinator = ReadRequestCoordinator(
+        monotonicClockMs = monotonicClockMs,
+        dispatcher = dispatcher,
+    ),
+    private val taskScheduler: UnifiedTaskNetworkScheduler = UnifiedTaskNetworkScheduler(
+        clockMs = monotonicClockMs,
+    ),
 ) {
     private val speculativeJobsByCascadeId = MutableStateFlow<Map<String, Set<Job>>>(emptyMap())
     private val internalScope = CoroutineScope(
