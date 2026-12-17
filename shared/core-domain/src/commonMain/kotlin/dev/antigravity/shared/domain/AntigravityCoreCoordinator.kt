@@ -9223,8 +9223,9 @@ public class AntigravityCoreCoordinator(
             it.cascadeId == cleanId ||
                 AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cleanId)
         }
-        val isRunning = matchedSummary?.isRunning == true ||
-            (chatStore.state.value.isRunning && chatStore.state.value.activeCascadeId == cleanId)
+        val isRunning = matchedSummary?.status == CortexStepStatus.IN_PROGRESS ||
+            matchedSummary?.status == CortexStepStatus.PENDING ||
+            activeSteps.any { it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING }
         val brainHints = collectBrainPathHintsForSwarm(cleanId, activeSteps)
         val workspaceUri = matchedSummary?.workspaceUri?.takeIf { it.isNotBlank() }
         val isCloudHint = matchedSummary?.isCloud == true || cleanId in knownCloudCascadeIds.value
