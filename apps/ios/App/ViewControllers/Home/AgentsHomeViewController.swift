@@ -352,9 +352,16 @@ public struct AgentsHomeViewController: View {
                             compactManyPendingHero(waitingCount: pendingApprovals.count, runningCount: runningConversations.count)
                                 .padding(.top, PocketIonSpacing.s6)
                         } else {
-                            verticalBrandHero
-                                .padding(.top, hasActiveHomeCards ? PocketIonSpacing.s20 : max(48, (draftState.canvasHeight - 200) * 0.42))
-                                .padding(.bottom, hasActiveHomeCards ? PocketIonSpacing.s8 : PocketIonSpacing.s24)
+                            VStack(spacing: 0) {
+                                // Follow the scroll viewport without feeding keyboard motion back into Home state.
+                                Color.clear
+                                    .containerRelativeFrame(.vertical) { height, _ in
+                                        hasActiveHomeCards ? PocketIonSpacing.s20 : max(48, (height - 200) * 0.42)
+                                    }
+                                    .allowsHitTesting(false)
+                                verticalBrandHero
+                            }
+                            .padding(.bottom, hasActiveHomeCards ? PocketIonSpacing.s8 : PocketIonSpacing.s24)
                         }
 
                         if !pendingApprovals.isEmpty {
@@ -5797,7 +5804,7 @@ private struct HomeAutocompleteOverlay: View {
         let slashMatches = activeHomeSlashCommands
         let mentionContext = activeHomeMentionContext(slashMatchesEmpty: slashMatches.isEmpty)
         let isPopupVisible = !slashMatches.isEmpty || mentionContext != nil
-        let popupMaxHeight = min(340, max(120, draftState.canvasHeight - 24))
+        let popupMaxHeight: CGFloat = isPopupVisible ? min(340, max(120, draftState.canvasHeight - 24)) : 0
 
         ZStack(alignment: .bottom) {
             if !slashMatches.isEmpty {
