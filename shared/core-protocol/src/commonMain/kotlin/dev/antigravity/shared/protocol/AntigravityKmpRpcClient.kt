@@ -81,6 +81,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -96,6 +97,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -3710,7 +3712,8 @@ public class AntigravityKmpRpcClient(
                     currentRelayApiKey,
                     !currentRelayApiKey.isNullOrEmpty() &&
                         !activeSessionCookie.isNullOrBlank() &&
-                        !directOnePlatformCloudUnsupported,
+                        !directOnePlatformCloudUnsupported &&
+                        !suppressSilentRenewalForHandshake,
                 )
             }
             var prewarmProjectsDeferred = if (canPrewarmDirectCloud) {
@@ -4306,13 +4309,19 @@ public class AntigravityKmpRpcClient(
                     authoritativeWorkspaceInstanceUuids = resultAuthWorkspaceUuids,
                 )
             } finally {
-                // Cancel unconsumed Direct Cloud prewarms only if this coroutine was cancelled or target failed auth;
-                // otherwise let completed results stay cached without blocking return.
-                if (prewarmProjectsDeferred?.isCompleted == false) {
-                    prewarmProjectsDeferred.cancel()
-                }
-                if (prewarmSummariesDeferred?.isCompleted == false) {
-                    prewarmSummariesDeferred.cancel()
+                // Cancel and briefly join unfinished Direct Cloud prewarms before leaving handshake
+                // so a cancelled prewarm can never race past `suppressSilentRenewalForHandshake = false`.
+                val unfinishedProjects = prewarmProjectsDeferred?.takeIf { !it.isCompleted }
+                val unfinishedSummaries = prewarmSummariesDeferred?.takeIf { !it.isCompleted }
+                unfinishedProjects?.cancel()
+                unfinishedSummaries?.cancel()
+                if (unfinishedProjects != null || unfinishedSummaries != null) {
+                    withContext(NonCancellable) {
+                        withSafeTimeoutOrNull(250L) {
+                            unfinishedProjects?.join()
+                            unfinishedSummaries?.join()
+                        }
+                    }
                 }
             }
         } else {
@@ -9060,6 +9069,7 @@ public class AntigravityKmpRpcClient(
 
             if ((statusCode == 401 || statusCode == 403) &&
                 !attemptedSilentRenewal &&
+                currentCoroutineContext().isActive &&
                 attemptSilentSessionRenewal(reason = "http-$statusCode-DirectCloud/$rpcMethod")
             ) {
                 attemptedSilentRenewal = true
