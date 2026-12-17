@@ -323,8 +323,314 @@ public enum ChatTailWindowPolicy {
     }
 }
 
+@MainActor
+private final class DeadlineSyncRuntimeBox {
+    weak var owner: AntigravitySessionStore?
+    var clockMs: @Sendable () -> Int64 = OperationDeadlineBudget.defaultMonotonicClockMs
+    var lastHistoryPageDeadlineTelemetry: OperationDeadlineTelemetrySnapshot? = nil
+    var historyPageUxHintCascadeIds: Set<String> = []
+    var latestDataWaitHintCascadeIds: Set<String> = []
+    var inFlightHistoryPageKey: String? = nil
+    var consecutiveLightTimeoutsByHostKey: [String: Int] = [:]
+    var peerSummaryPublishTasksByKey: [String: Task<Void, Never>] = [:]
+
+    init(owner: AntigravitySessionStore) {
+        self.owner = owner
+    }
+}
+
+@MainActor
+private enum DeadlineSyncRuntimeRegistry {
+    private static var boxes: [ObjectIdentifier: DeadlineSyncRuntimeBox] = [:]
+
+    static func state(for store: AntigravitySessionStore) -> DeadlineSyncRuntimeBox {
+        let key = ObjectIdentifier(store)
+        if let existing = boxes[key], existing.owner === store {
+            return existing
+        }
+        if boxes.count >= 32 {
+            boxes = boxes.filter { $0.value.owner != nil }
+        }
+        let created = DeadlineSyncRuntimeBox(owner: store)
+        boxes[key] = created
+        return created
+    }
+}
+
 /// Summary push streams, federated host/workspace synchronization, heartbeat, offline backoff, and step polling.
 extension AntigravitySessionStore {
+    internal var deadlineBudgetClockMs: @Sendable () -> Int64 {
+        get { DeadlineSyncRuntimeRegistry.state(for: self).clockMs }
+        set { DeadlineSyncRuntimeRegistry.state(for: self).clockMs = newValue }
+    }
+
+    public var lastHistoryPageDeadlineTelemetry: OperationDeadlineTelemetrySnapshot? {
+        get { DeadlineSyncRuntimeRegistry.state(for: self).lastHistoryPageDeadlineTelemetry }
+        set { DeadlineSyncRuntimeRegistry.state(for: self).lastHistoryPageDeadlineTelemetry = newValue }
+    }
+
+    public func isHistoryPageUxHintVisible(for cascadeId: String) -> Bool {
+        DeadlineSyncRuntimeRegistry.state(for: self).historyPageUxHintCascadeIds.contains(cascadeId)
+    }
+
+    public func isLatestDataWaitHintVisible(for cascadeId: String) -> Bool {
+        DeadlineSyncRuntimeRegistry.state(for: self).latestDataWaitHintCascadeIds.contains(cascadeId)
+    }
+
+    internal func setConsecutiveLightTimeoutsForTesting(hostKey: String, count: Int) {
+        DeadlineSyncRuntimeRegistry.state(for: self).consecutiveLightTimeoutsByHostKey[hostKey] = max(0, count)
+    }
+
+    /// Evaluates the soft `WAIT_LATEST_DATA_HINT` (2s) without blocking cached reading, scrolling,
+    /// or composer input, and NEVER marks a host offline.
+    @discardableResult
+    public func evaluateLatestDataWaitHint(
+        for cascadeId: String,
+        budget: OperationDeadlineBudget,
+        nowMs: Int64? = nil
+    ) -> DeadlineOutcomeDisposition {
+        let disposition = budget.evaluateOutcomeDisposition(nowMs: nowMs)
+        let box = DeadlineSyncRuntimeRegistry.state(for: self)
+        if disposition.showUxHint {
+            box.latestDataWaitHintCascadeIds.insert(cascadeId)
+        } else {
+            box.latestDataWaitHintCascadeIds.remove(cascadeId)
+        }
+        return disposition
+    }
+
+    /// Cancels stale in-flight foreground earlier-history pagination retries (and optionally peer
+    /// summary tasks when `cascadeId == nil`) cleanly on page exit without flipping any host offline.
+    public func cancelForegroundPagingAndPeerSync(for cascadeId: String? = nil) {
+        let box = DeadlineSyncRuntimeRegistry.state(for: self)
+        if let cascadeId {
+            box.historyPageUxHintCascadeIds.remove(cascadeId)
+            box.latestDataWaitHintCascadeIds.remove(cascadeId)
+            if loadingEarlierHistoryCascadeId == cascadeId {
+                stepPollingTask?.cancel()
+                stepPollingTask = nil
+                loadingEarlierHistoryCascadeId = nil
+                activeStepSyncCascadeId = nil
+                if inFlightStepSyncCascadeId == cascadeId {
+                    inFlightStepSyncCascadeId = nil
+                }
+                if activeCascadeId == cascadeId {
+                    isLoadingSteps = false
+                }
+                box.inFlightHistoryPageKey = nil
+            }
+        } else {
+            box.historyPageUxHintCascadeIds.removeAll()
+            box.latestDataWaitHintCascadeIds.removeAll()
+            if loadingEarlierHistoryCascadeId != nil {
+                stepPollingTask?.cancel()
+                stepPollingTask = nil
+                loadingEarlierHistoryCascadeId = nil
+                activeStepSyncCascadeId = nil
+                inFlightStepSyncCascadeId = nil
+                isLoadingSteps = false
+                box.inFlightHistoryPageKey = nil
+            }
+            let tasks = Array(box.peerSummaryPublishTasksByKey.values)
+            box.peerSummaryPublishTasksByKey.removeAll()
+            for task in tasks {
+                task.cancel()
+            }
+        }
+    }
+
+    /// Multi-host active-first non-blocking summary publication parity with KMP coordinator.
+    ///
+    /// Fetches and publishes the active host immediately without waiting for slow/offline peer
+    /// hosts in a blocking group wait, then fans out peer hosts asynchronously so slow peers
+    /// never block active-host summaries, scrolling, editing, or exiting.
+    @discardableResult
+    public func publishMultiHostSummariesActiveFirst(
+        activeHostId: String,
+        hosts: [(hostId: String, hostName: String)],
+        fetchHostSummaries: @escaping @Sendable (_ hostId: String) async throws -> [CascadeSummary]
+    ) async -> [CascadeSummary] {
+        guard !hosts.isEmpty else { return [] }
+        let generation = hostSwitchGeneration
+        let activeEntry = hosts.first(where: { $0.hostId == activeHostId }) ?? hosts[0]
+        let peerEntries = hosts.filter { $0.hostId != activeEntry.hostId }
+
+        var activeSummaries: [CascadeSummary] = []
+        do {
+            activeSummaries = try await fetchHostSummaries(activeEntry.hostId)
+            if !Task.isCancelled && hostSwitchGeneration == generation && !activeSummaries.isEmpty {
+                applyDecodedJetboxSummaryBatch(
+                    upserts: activeSummaries,
+                    deletes: [],
+                    singleEvent: nil,
+                    forceCloud: false,
+                    originInstanceUuid: activeEntry.hostId,
+                    originHostName: activeEntry.hostName
+                )
+            }
+        } catch {
+            // Active host failure never blocks fan-out or falsely flips healthy peers offline.
+        }
+
+        let box = DeadlineSyncRuntimeRegistry.state(for: self)
+        for peer in peerEntries {
+            let key = "peer:\(peer.hostId)"
+            box.peerSummaryPublishTasksByKey[key]?.cancel()
+            let peerId = peer.hostId
+            let peerName = peer.hostName
+            let task = Task { [weak self] in
+                do {
+                    let peerSummaries = try await fetchHostSummaries(peerId)
+                    guard let self,
+                          !Task.isCancelled,
+                          self.hostSwitchGeneration == generation else { return }
+                    if !peerSummaries.isEmpty {
+                        self.applyDecodedJetboxSummaryBatch(
+                            upserts: peerSummaries,
+                            deletes: [],
+                            singleEvent: nil,
+                            forceCloud: false,
+                            originInstanceUuid: peerId,
+                            originHostName: peerName
+                        )
+                    }
+                } catch {
+                    // Slow or offline peer host MUST NEVER block or flip the healthy active host offline.
+                }
+                if let self {
+                    let runtime = DeadlineSyncRuntimeRegistry.state(for: self)
+                    runtime.peerSummaryPublishTasksByKey.removeValue(forKey: key)
+                }
+            }
+            box.peerSummaryPublishTasksByKey[key] = task
+        }
+
+        return activeSummaries
+    }
+
+    internal func activePeerSummaryPublishTaskCount() -> Int {
+        DeadlineSyncRuntimeRegistry.state(for: self).peerSummaryPublishTasksByKey.count
+    }
+
+    /// Executes a single logical bounded history page load under one monotonic
+    /// `OperationDeadlineBudget` (`HISTORY_PAGE_LOAD`: 6s single stage cap, 9s total budget,
+    /// 3.5s UX retry hint). Stops immediately on budget exhaustion, gates shrink retry to at most
+    /// one attempt using ONLY remaining budget, preserves cached steps, and never flips host offline.
+    public func executeBoundedHistoryPageFetch(
+        cascadeId: String,
+        beforeStepIndex: Int,
+        pageSize: Int,
+        isSpeculativePreload: Bool = false,
+        hostKey: String? = nil,
+        isTargetHealthy: Bool = true,
+        isCircuitOpen: Bool = false,
+        allowShrinkRetry: Bool = true,
+        budget overrideBudget: OperationDeadlineBudget? = nil,
+        fetchAttempt: @escaping @Sendable (_ startIndex: Int, _ endIndexExclusive: Int, _ stageTimeoutMs: Int64) async throws -> [CascadeStep]
+    ) async throws -> [CascadeStep] {
+        let runtime = DeadlineSyncRuntimeRegistry.state(for: self)
+        let clock = runtime.clockMs
+        let budget = overrideBudget ?? OperationDeadlineBudget(
+            kind: .historyPageLoad,
+            clockMs: clock
+        )
+        let resolvedHostKey = hostKey ?? activeHost.instanceId
+        let safePageSize = max(5, pageSize)
+        var effectiveStartIndex = max(0, beforeStepIndex - safePageSize)
+        let effectiveEndExclusive = max(effectiveStartIndex, beforeStepIndex)
+
+        defer {
+            runtime.lastHistoryPageDeadlineTelemetry = budget.telemetrySnapshot()
+            runtime.historyPageUxHintCascadeIds.remove(cascadeId)
+        }
+
+        func runStage(startIdx: Int, endIdx: Int, isShrinkRetry: Bool) async throws -> [CascadeStep] {
+            let stageTimeoutMs = budget.nextStageTimeoutMs()
+            guard stageTimeoutMs > 0 else {
+                throw AntigravityRPCError.httpError(
+                    statusCode: 504,
+                    body: "History page deadline budget exhausted (\(budget.totalBudgetMs)ms)"
+                )
+            }
+            let attemptStartMs = clock()
+            do {
+                let steps = try await fetchAttempt(startIdx, endIdx, stageTimeoutMs)
+                let attemptMs = max(0, clock() - attemptStartMs)
+                budget.recordAttempt(
+                    attemptMs: attemptMs,
+                    stageTimeoutMs: stageTimeoutMs,
+                    isShrinkRetry: isShrinkRetry,
+                    succeeded: true
+                )
+                runtime.consecutiveLightTimeoutsByHostKey.removeValue(forKey: resolvedHostKey)
+                return steps
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                let attemptMs = max(0, clock() - attemptStartMs)
+                let failureTag: String
+                if OperationDeadlineBudget.isTunnelUnavailableError(error) {
+                    failureTag = "tunnel-unavailable"
+                } else if OperationDeadlineBudget.isCircuitOpenError(error) {
+                    failureTag = "circuit-open"
+                } else if OperationDeadlineBudget.isTimeoutLikeError(error) {
+                    failureTag = "timeout"
+                } else {
+                    failureTag = "error"
+                }
+                budget.recordAttempt(
+                    attemptMs: attemptMs,
+                    stageTimeoutMs: stageTimeoutMs,
+                    isShrinkRetry: isShrinkRetry,
+                    succeeded: false,
+                    failureTag: failureTag
+                )
+                if budget.shouldShowUxHint() {
+                    runtime.historyPageUxHintCascadeIds.insert(cascadeId)
+                }
+                throw error
+            }
+        }
+
+        do {
+            return try await runStage(
+                startIdx: effectiveStartIndex,
+                endIdx: effectiveEndExclusive,
+                isShrinkRetry: false
+            )
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            guard allowShrinkRetry else { throw error }
+            let isTunnelUnavailable = OperationDeadlineBudget.isTunnelUnavailableError(error)
+            let isCircuitOpenErr = isCircuitOpen || OperationDeadlineBudget.isCircuitOpenError(error)
+            let isTimeoutLike = OperationDeadlineBudget.isTimeoutLikeError(error)
+            guard isTimeoutLike || isTunnelUnavailable || isCircuitOpenErr else {
+                throw error
+            }
+            let requestedSpan = effectiveEndExclusive - effectiveStartIndex
+            let compactSpan = requestedSpan > 10 ? max(5, requestedSpan / 2) : requestedSpan
+            let consecutiveTimeouts = runtime.consecutiveLightTimeoutsByHostKey[resolvedHostKey] ?? 0
+            let decision = budget.consumeShrinkRetry(
+                requestedStepCount: requestedSpan,
+                shrunkStepCount: compactSpan,
+                isTargetHealthy: isTargetHealthy && !isTunnelUnavailable && !isCircuitOpenErr,
+                isTunnelUnavailable: isTunnelUnavailable,
+                isCircuitOpen: isCircuitOpenErr,
+                isSpeculativePreload: isSpeculativePreload,
+                consecutiveLightTimeouts: consecutiveTimeouts
+            )
+            guard isTimeoutLike && decision.allowed && decision.nextStageTimeoutMs > 0 else {
+                throw error
+            }
+            effectiveStartIndex = max(0, effectiveEndExclusive - compactSpan)
+            return try await runStage(
+                startIdx: effectiveStartIndex,
+                endIdx: effectiveEndExclusive,
+                isShrinkRetry: true
+            )
+        }
+    }
     internal func ensureSummaryEnvelopeStreamRunning() {
         guard !isVerificationMode, !isNetworkingSuspended, isDeviceNetworkReachable else { return }
         guard let client = rpcClient else { return }
@@ -4043,12 +4349,24 @@ extension AntigravitySessionStore {
         if silentBackgroundPreload && (stepPollingTask != nil || loadingEarlierHistoryCascadeId != nil) {
             return
         }
+        let runtime = DeadlineSyncRuntimeRegistry.state(for: self)
+        let pageKey = "\(cascadeId)|\(firstStepIndex)"
+        // Coalesce compatible in-flight paging requests for the same `(cascadeId, beforeStepIndex)`
+        // instead of cancelling and re-sending; once finished/failed, an explicit user retry starts
+        // a fresh `OperationDeadlineBudget`.
+        if !silentBackgroundPreload,
+           loadingEarlierHistoryCascadeId == cascadeId,
+           stepPollingTask != nil,
+           runtime.inFlightHistoryPageKey == pageKey {
+            return
+        }
 
         stepPollingTask?.cancel()
         stepPollingTask = nil
         activeStepSyncCascadeId = cascadeId
         inFlightStepSyncCascadeId = cascadeId
         loadingEarlierHistoryCascadeId = cascadeId
+        runtime.inFlightHistoryPageKey = pageKey
         activeStepSyncPollsUntilIdle = false
         isSleepingBetweenStepPolls = false
         stepSyncGeneration &+= 1
@@ -4062,6 +4380,8 @@ extension AntigravitySessionStore {
             hintHostName: summary?.originHostName
         )
         let confirmedBase = confirmedServerSteps(for: cascadeId)
+        let isTargetHealthy = isSummaryHostOnline(summary)
+        let hostKey = originUuid ?? activeHost.instanceId
         stepPollingTask = Task { [weak self] in
             defer {
                 if let self, self.stepSyncGeneration == generation {
@@ -4078,30 +4398,71 @@ extension AntigravitySessionStore {
                     if self.loadingEarlierHistoryCascadeId == cascadeId {
                         self.loadingEarlierHistoryCascadeId = nil
                     }
+                    let box = DeadlineSyncRuntimeRegistry.state(for: self)
+                    if box.inFlightHistoryPageKey == pageKey {
+                        box.inFlightHistoryPageKey = nil
+                    }
+                    box.historyPageUxHintCascadeIds.remove(cascadeId)
                 }
             }
+            guard let self else { return }
+            let budget = OperationDeadlineBudget(
+                kind: .historyPageLoad,
+                clockMs: self.deadlineBudgetClockMs
+            )
+            let uxHintTask: Task<Void, Never>? = (!silentBackgroundPreload && budget.uxHintAfterMs != nil) ? Task { [weak self] in
+                guard let hintMs = budget.uxHintAfterMs else { return }
+                try? await Task.sleep(nanoseconds: UInt64(max(0, hintMs)) * 1_000_000)
+                guard !Task.isCancelled, let self, self.stepSyncGeneration == generation else { return }
+                if budget.shouldShowUxHint() {
+                    DeadlineSyncRuntimeRegistry.state(for: self).historyPageUxHintCascadeIds.insert(cascadeId)
+                }
+            } : nil
+            defer { uxHintTask?.cancel() }
             do {
-                let adaptivePageSize = self?.recommendedHistoryPageSize() ?? 50
+                let adaptivePageSize = self.recommendedHistoryPageSize()
                 let fetchedSteps: [CascadeStep]
                 if let engine {
-                    fetchedSteps = try await engine.loadEarlierHistoryPage(
+                    fetchedSteps = try await self.executeBoundedHistoryPageFetch(
                         cascadeId: cascadeId,
                         beforeStepIndex: firstStepIndex,
                         pageSize: adaptivePageSize,
-                        knownStepCount: knownCount,
-                        isCloud: false,
-                        instanceUuidOverride: originUuid
-                    )
+                        isSpeculativePreload: silentBackgroundPreload,
+                        hostKey: hostKey,
+                        isTargetHealthy: isTargetHealthy,
+                        allowShrinkRetry: false,
+                        budget: budget
+                    ) { _, _, _ in
+                        try await engine.loadEarlierHistoryPage(
+                            cascadeId: cascadeId,
+                            beforeStepIndex: firstStepIndex,
+                            pageSize: adaptivePageSize,
+                            knownStepCount: knownCount,
+                            isCloud: false,
+                            instanceUuidOverride: originUuid
+                        )
+                    }
                 } else if let fallbackRpcClient {
-                    let pageStart = max(0, firstStepIndex - adaptivePageSize)
-                    let pageSlice = try await fallbackRpcClient.fetchBoundedHistoryPage(
+                    let pageSlice = try await self.executeBoundedHistoryPageFetch(
                         cascadeId: cascadeId,
-                        startIndex: pageStart,
-                        endIndexExclusive: firstStepIndex,
-                        knownStepCount: knownCount,
-                        isCloud: false,
-                        instanceUuidOverride: originUuid
-                    )
+                        beforeStepIndex: firstStepIndex,
+                        pageSize: adaptivePageSize,
+                        isSpeculativePreload: silentBackgroundPreload,
+                        hostKey: hostKey,
+                        isTargetHealthy: isTargetHealthy,
+                        allowShrinkRetry: true,
+                        budget: budget
+                    ) { startIdx, endIdx, stageTimeoutMs in
+                        try await fallbackRpcClient.fetchBoundedHistoryPage(
+                            cascadeId: cascadeId,
+                            startIndex: startIdx,
+                            endIndexExclusive: endIdx,
+                            knownStepCount: knownCount,
+                            isCloud: false,
+                            instanceUuidOverride: originUuid,
+                            timeoutSeconds: Double(stageTimeoutMs) / 1000.0
+                        )
+                    }
                     if pageSlice.isEmpty {
                         fetchedSteps = []
                     } else {
@@ -4114,7 +4475,7 @@ extension AntigravitySessionStore {
                 } else {
                     fetchedSteps = []
                 }
-                guard let self, !Task.isCancelled, self.stepSyncGeneration == generation else { return }
+                guard !Task.isCancelled, self.stepSyncGeneration == generation else { return }
                 guard !fetchedSteps.isEmpty else {
                     if !silentBackgroundPreload {
                         self.earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
@@ -4180,7 +4541,8 @@ extension AntigravitySessionStore {
             } catch is CancellationError {
                 return
             } catch {
-                guard let self, !Task.isCancelled, self.stepSyncGeneration == generation else { return }
+                // Deadline exhaustion or UX hint expiry NEVER flips the host offline; preserve cached steps.
+                guard !Task.isCancelled, self.stepSyncGeneration == generation else { return }
                 if !silentBackgroundPreload {
                     let formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
                     self.earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
