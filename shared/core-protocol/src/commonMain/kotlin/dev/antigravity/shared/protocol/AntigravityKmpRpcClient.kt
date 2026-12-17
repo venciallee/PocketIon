@@ -5586,7 +5586,27 @@ public class AntigravityKmpRpcClient(
                         hostId = targetUuid,
                     )
                     if (transportRetryDelayMs > 0L) delay(transportRetryDelayMs)
-                    postWithKey(activeApiKey).also { recordPhoneToGoogleHttpResponse() }
+                    val retry = try {
+                        postWithKey(activeApiKey)
+                    } catch (retryError: Throwable) {
+                        // A route change can outlast the first 250 ms retry. Only replay creation
+                        // when BOTH attempts failed before connecting, never on uncertain delivery.
+                        if (method != "StartCascade" || !isPreConnect ||
+                            retryError is CancellationException || retryError is AntigravityRpcError ||
+                            !isPreConnectTransportError(retryError)
+                        ) {
+                            throw retryError
+                        }
+                        delay(1_500L)
+                        resetTransportConnectionPool(
+                            reason = "proxy_preconnect_write_retry_$method",
+                            force = true,
+                            includeStreaming = false,
+                            hostId = targetUuid,
+                        )
+                        postWithKey(activeApiKey)
+                    }
+                    retry.also { recordPhoneToGoogleHttpResponse() }
                 } else {
                     throw e
                 }

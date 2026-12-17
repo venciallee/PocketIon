@@ -165,7 +165,7 @@ class VpnSafeFallbackDnsTest {
             val startResp = """["${ByteString.of(*"""{"cascadeId":"cas-preconnect-ok"}""".encodeToByteArray()).base64()}",[["content-type","application/json"]]]"""
 
             val lock = Mutex()
-            var nextStartError: Throwable? = null
+            val startErrors = ArrayDeque<Throwable>()
             var startCalls = 0
 
             val engine = MockEngine { request ->
@@ -187,9 +187,7 @@ class VpnSafeFallbackDnsTest {
                             "StartCascade" -> {
                                 val injected = lock.withLock {
                                     startCalls += 1
-                                    val err = nextStartError
-                                    nextStartError = null
-                                    err
+                                    startErrors.removeFirstOrNull()
                                 }
                                 if (injected != null) throw injected
                                 respond(
@@ -227,7 +225,7 @@ class VpnSafeFallbackDnsTest {
             // 2. Pre-Connect UnknownHostException on StartCascade safely retries once (0 bytes reached server)
             lock.withLock {
                 startCalls = 0
-                nextStartError = UnknownHostException("VPN DNS switching")
+                startErrors += UnknownHostException("VPN DNS switching")
             }
             val started1 = client.callUnaryJson("StartCascade")
             assertEquals("cas-preconnect-ok", started1["cascadeId"]?.toString()?.trim('"'))
@@ -237,7 +235,7 @@ class VpnSafeFallbackDnsTest {
             // 3. Pre-Connect ConnectException on StartCascade safely retries once
             lock.withLock {
                 startCalls = 0
-                nextStartError = ConnectException("VPN tunnel restarting")
+                startErrors += ConnectException("VPN tunnel restarting")
             }
             val started2 = client.callUnaryJson("StartCascade")
             assertEquals("cas-preconnect-ok", started2["cascadeId"]?.toString()?.trim('"'))
@@ -247,13 +245,38 @@ class VpnSafeFallbackDnsTest {
             // 4. Post-Send IOException / SocketTimeoutException on StartCascade MUST NEVER retry
             lock.withLock {
                 startCalls = 0
-                nextStartError = IOException("connection reset after request sent")
+                startErrors += IOException("connection reset after request sent")
             }
             assertFailsWith<IOException> {
                 client.callUnaryJson("StartCascade")
             }
             assertEquals(1, lock.withLock { startCalls }, "Post-send IOException must never auto-retry StartCascade")
             assertEquals(2, client.unaryPoolResetCount)
+
+            // A handoff can span both initial attempts.
+            lock.withLock {
+                startCalls = 0
+                startErrors += ConnectException("route changing")
+                startErrors += ConnectException("route still changing")
+            }
+            val recovered = client.callUnaryJson("StartCascade")
+            assertEquals("cas-preconnect-ok", recovered["cascadeId"]?.toString()?.trim('"'))
+            assertEquals(3, lock.withLock { startCalls })
+
+            lock.withLock {
+                startCalls = 0
+                startErrors += ConnectException("route changing")
+                startErrors += SocketTimeoutException("delivery unknown")
+            }
+            assertFailsWith<SocketTimeoutException> { client.callUnaryJson("StartCascade") }
+            assertEquals(2, lock.withLock { startCalls })
+
+            lock.withLock {
+                startCalls = 0
+                repeat(3) { startErrors += ConnectException("offline") }
+            }
+            assertFailsWith<ConnectException> { client.callUnaryJson("StartCascade") }
+            assertEquals(3, lock.withLock { startCalls })
 
             client.close()
         }
