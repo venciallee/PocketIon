@@ -2573,6 +2573,28 @@ fun CascadeChatScreen(
         var earlierServerHistoryErrorMessage by remember(activeCascadeId) { mutableStateOf<String?>(null) }
         var isPullRefreshing by remember(activeCascadeId) { mutableStateOf(false) }
         var hasSettledInitialScroll by remember(activeCascadeId) { mutableStateOf(false) }
+        val commandProbe = remember(chatState.activeSteps, hasSettledInitialScroll) {
+            if (hasSettledInitialScroll) chatState.activeSteps.takeLast(50).lastOrNull {
+                it.runCommand != null && (it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING)
+            }?.id else null
+        }
+        var runningTaskCount by remember(activeCascadeId, activeSummary?.originInstanceUuid) { mutableIntStateOf(0) }
+        LaunchedEffect(activeCascadeId, activeSummary?.originInstanceUuid, activeSummary?.isCloud, commandProbe, isCascadeStreaming) {
+            runningTaskCount = 0
+            if (commandProbe != null && activeSummary?.isCloud == false && !coordinator.isVerificationMode &&
+                activeSummary.cascadeId == activeCascadeId) {
+                kotlinx.coroutines.delay(600)
+                try {
+                    runningTaskCount = coordinator.connectionStore.activeClient()
+                        ?.listRunningTasks(activeCascadeId, activeSummary.originInstanceUuid)?.size ?: 0
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Preserve normal command rows if this optional host read fails.
+                    runningTaskCount = 0
+                }
+            }
+        }
         var hasExploredHistoryInSession by remember(activeCascadeId) { mutableStateOf(false) }
         var boundedWindowFirstVisibleDisplayIndex by remember(activeCascadeId) { mutableIntStateOf(0) }
         var conversationDataVersion by remember(activeCascadeId) { mutableLongStateOf(0L) }
@@ -5235,6 +5257,14 @@ fun CascadeChatScreen(
                         }
                     }
 
+                    if (runningTaskCount > 0) {
+                        item(key = "chat-background-tasks", contentType = "background_tasks") {
+                            androidx.compose.material3.TextButton(onClick = onOpenActivityCenter) {
+                                Text(tr(if (runningTaskCount == 1) "1 task running ›" else "$runningTaskCount tasks running ›",
+                                    "$runningTaskCount 个后台任务运行中 ›"))
+                            }
+                        }
+                    }
                     if (trailingLiveStatus != null) {
                         item(
                             key = "chat-live-running-line",

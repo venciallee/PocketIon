@@ -127,12 +127,20 @@ public enum StepDisplayPathFormatter {
     ) -> StepSentence {
         if let cmd = step.runCommand {
             if let rawSummary = cmd.summary?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !rawSummary.isEmpty {
+               !rawSummary.isEmpty, rawSummary != cmd.commandLine.trimmingCharacters(in: .whitespacesAndNewlines) {
                 let cleanSummary = sanitizeDisplayText(
                     rawSummary,
                     workspacePath: workspacePath,
                     isChinese: isChinese
                 )
+                if cleanSummary.lowercased().hasPrefix("watch ") {
+                    let target = cleanSummary.dropFirst(6)
+                    if step.status == .inProgress || step.status == .pending {
+                        return StepSentence(text: isChinese ? "正在监听 \(target)…" : "Watching \(target)…")
+                    }
+                    if cmd.isFailedExit { return StepSentence(text: isChinese ? "监听 \(target)" : "Watch \(target)") }
+                    return StepSentence(text: isChinese ? "已监听 \(target)" : "Watched \(target)")
+                }
                 let verb = isChinese ? "运行" : "Ran"
                 let lower = cleanSummary.lowercased()
                 let alreadyPrefixed = isChinese
@@ -141,24 +149,11 @@ public enum StepDisplayPathFormatter {
                 let sentence = alreadyPrefixed ? cleanSummary : "\(verb) \(cleanSummary)"
                 return StepSentence(text: sentence)
             }
-            let sanitizedCmd = sanitizeDisplayText(
-                cmd.commandLine.trimmingCharacters(in: .whitespacesAndNewlines),
-                workspacePath: workspacePath,
-                isChinese: isChinese
-            )
-            let singleLine = sanitizedCmd
-                .replacingOccurrences(of: "\r\n", with: "\n")
-                .split(separator: "\n", omittingEmptySubsequences: true)
-                .first
-                .map(String.init) ?? sanitizedCmd
-            let verb = isChinese ? "运行" : "Ran"
-            if singleLine.isEmpty {
-                return StepSentence(text: isChinese ? "运行命令" : "Ran command")
+            if step.status == .inProgress || step.status == .pending {
+                return StepSentence(text: isChinese ? "正在执行命令…" : "Running command…")
             }
-            return StepSentence(
-                text: "\(verb) \(singleLine)",
-                monoCommandFallback: singleLine
-            )
+            if cmd.isFailedExit { return StepSentence(text: isChinese ? "执行命令" : "Run command") }
+            return StepSentence(text: isChinese ? "已执行命令" : "Ran command")
         }
 
         if let ca = step.codeAction {

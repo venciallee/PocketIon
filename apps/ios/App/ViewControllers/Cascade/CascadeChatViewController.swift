@@ -111,6 +111,17 @@ public struct CascadeChatViewController: View {
 
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @State private var isTurnStopped: Bool = false
+    @State private var backgroundCount = 0
+    @State private var backgroundOwner = ""
+
+    private var backgroundProbeKey: String {
+        guard hasSettledInitialScroll, !store.isVerificationMode, store.activeSummary?.isCloud == false,
+              let command = store.activeSteps.suffix(50).last(where: {
+                  $0.runCommand != nil && ($0.status == .inProgress || $0.status == .pending)
+              }) else { return "" }
+        return [store.activeCascadeId, store.activeSummary?.originInstanceUuid ?? "", command.id,
+                String(store.isCascadeStreaming)].joined(separator: "|")
+    }
     @State private var anchoredTopItemId: String? = nil
     @State private var anchoredHiddenPrefixCount: Int = 0
     @State private var hiddenSuffixCount: Int = 0
@@ -1441,6 +1452,17 @@ public struct CascadeChatViewController: View {
                 .padding(.vertical, 4)
                 .accessibilityIdentifier("row-subagent-waiting-status-\(subStep.stepIndex)")
             }
+        case .backgroundSummary(let count):
+            Button {
+                store.presentedSheet = .activityCenter(initialTab: .tasks, initialTaskId: nil)
+            } label: {
+                HStack {
+                    Text(lang.t(count == 1 ? "1 task running" : "\(count) tasks running", "\(count) 个后台任务运行中"))
+                    Image(systemName: "chevron.right")
+                }
+                .font(.footnote)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
         case .trailingLiveRunning(let sentence, let startedAt, let showClock):
             HStack(alignment: .center, spacing: 8) {
                 Group {
@@ -2021,6 +2043,9 @@ public struct CascadeChatViewController: View {
                                     ) {
                                         entries.append(trailingLiveEntry)
                                     }
+                                    if backgroundCount > 0 && backgroundOwner == store.activeCascadeId {
+                                        entries.append(.backgroundSummary(backgroundCount))
+                                    }
                                     let queuedInlineSlots = mappedQueuedInlineSlots()
                                     if !queuedInlineSlots.isEmpty && !isStaticESDDFixtureView {
                                         let captionState: QueuedInlineCaptionState = {
@@ -2084,6 +2109,7 @@ public struct CascadeChatViewController: View {
                                     hasher.combine(store.expandedEvidenceGroupIds.count)
                                     hasher.combine(store.revealedFullEvidenceGroupIds.count)
                                     hasher.combine(store.expandedStepPlanGroupIds.count)
+                                    hasher.combine(backgroundCount)
                                     hasher.combine(store.expandedTerminalStepIds.count)
                                     hasher.combine(store.collapsedFailedTerminalStepIds.count)
                                     hasher.combine(store.stepFeedbackByStepId.count)
@@ -2685,6 +2711,22 @@ public struct CascadeChatViewController: View {
 
     private func applyChatLifecycleModifiers<Content: View>(_ content: Content) -> some View {
         content
+            .task(id: backgroundProbeKey) {
+                let key = backgroundProbeKey
+                backgroundCount = 0
+                guard !key.isEmpty else { return }
+                do {
+                    try await Task.sleep(for: .milliseconds(600))
+                    let tasks = try await store.listRunningTasks()
+                    try Task.checkCancellation()
+                    guard key == backgroundProbeKey else { return }
+                    backgroundOwner = store.activeCascadeId
+                    backgroundCount = tasks.count
+                } catch {
+                    // Keep command rows available when this optional enhancement is unavailable.
+                    if !Task.isCancelled { backgroundCount = 0 }
+                }
+            }
             .onChange(of: store.isCascadeStreaming) { _, streaming in
                 if streaming {
                     isTurnStopped = false
@@ -5358,6 +5400,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
     )
     case subagentBlockedHeader(count: Int)
     case subagentWaiting(CascadeStep)
+    case backgroundSummary(Int)
     case trailingLiveRunning(sentence: String, startedAt: Date?, showClock: Bool)
     case offlineReconnecting(
         isNoInternet: Bool,
@@ -5394,6 +5437,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return "chat-subagent-blocked-header"
         case .subagentWaiting(let step):
             return "subagent-waiting-\(step.waitingInteractionKey)"
+        case .backgroundSummary: return "chat-background-tasks"
         case .trailingLiveRunning:
             return "chat-trailing-live-running-line"
         case .offlineReconnecting:
@@ -5423,7 +5467,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
 
     var reuseKind: CellReuseKind {
         switch self {
-        case .loadEarlier, .loadEarlierServerHistory, .subagentBlockedHeader, .trailingLiveRunning, .offlineReconnecting:
+        case .loadEarlier, .loadEarlierServerHistory, .subagentBlockedHeader, .trailingLiveRunning, .backgroundSummary, .offlineReconnecting:
             return .chrome
         case .evidenceGroupHeader:
             return .evidenceGroupHeader
