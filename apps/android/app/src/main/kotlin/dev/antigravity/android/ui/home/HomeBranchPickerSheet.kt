@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -19,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -260,7 +260,8 @@ fun HomeBranchPickerSheet(
         modifier = modifier,
         containerColor = colors.surfaceSheetContainer,
         sheetModifier = Modifier
-            .fillMaxHeight(sheetHeightFraction)
+            // Cap (not force) the height so short lists hug their content and the scrim stays tappable.
+            .heightIn(max = LocalConfiguration.current.screenHeightDp.dp * sheetHeightFraction)
             .imePadding()
             .testTag("home-branch-picker-sheet"),
         scrimTestTag = "home-branch-picker-scrim",
@@ -307,7 +308,7 @@ fun HomeBranchPickerSheet(
             state = listState,
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
+                .weight(1f, fill = false)
                 .testTag("branch-picker-list"),
             contentPadding = PaddingValues(bottom = spacing.s8),
         ) {
