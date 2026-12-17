@@ -249,10 +249,9 @@ extension AntigravitySessionStore {
                 // preventing offline hosts or rotated legacy shards from resurrecting phantom running tasks.
                 if s.status == .inProgress || s.status == .pending {
                     s.status = .unspecified
-                    s.statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
-                        status: .unspecified,
-                        stepCount: s.stepCount,
-                        isUnread: s.isUnread
+                    s.statusSubtitle = Self.formatStaleRunningStatusSubtitle(
+                        for: rawSummary,
+                        isHostOnline: false
                     )
                 }
                 if let existing = mergedSummariesById[s.cascadeId] {
@@ -1822,6 +1821,7 @@ extension AntigravitySessionStore {
         inFlightSendTailByChainKey.removeAll()
         sendChainAliasByCascadeId.removeAll()
         inFlightSendCountByChainKey.removeAll()
+        syncObservedInFlightSendCascadeIds()
         displayItemsCacheByCascadeId.removeAll()
         stepsStreamingDigestCacheByCascadeId.removeAll()
         migratedCascadeIdByDraftId.removeAll()
@@ -2413,6 +2413,10 @@ extension AntigravitySessionStore {
         }
 
         let resetReason = userInitiated ? "user_reconnect" : "auto_reconnect"
+        if userInitiated {
+            kmpEngine?.notifyExplicitUserReconnect(hostId: activeHost.instanceId)
+            adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: activeHost.instanceId, unreachable: false)
+        }
         await rpcClient?.resetTransportConnectionPool(reason: resetReason, force: userInitiated)
         await kmpEngine?.resetTransportConnectionPool(reason: resetReason, force: userInitiated)
 
@@ -2811,19 +2815,251 @@ extension AntigravitySessionStore {
             || lower.contains("timeout")
     }
 
+    // MARK: - Stale-Sync Running Copy, Network Quality Bridge & Fallback Classification
+
+    nonisolated public static let staleSyncRunningCopyEn = "Last synced while running"
+    nonisolated public static let staleSyncRunningCopyZh = "上次同步时任务正在运行"
+
+    /// Formats a conversation summary subtitle with stale-sync awareness:
+    /// when the owning host is offline/disconnected and the cached summary was `.inProgress`/`.pending`,
+    /// displays `"Last synced while running"` (or `"上次同步时任务正在运行"` when `preferChinese` is true)
+    /// and never asserts that the task is still running right now.
+    nonisolated public static func formatStaleRunningStatusSubtitle(
+        for summary: CascadeSummary,
+        isHostOnline: Bool,
+        preferChinese: Bool = false
+    ) -> String {
+        let wasRunning = summary.status == .inProgress
+            || summary.status == .pending
+            || summary.statusSubtitle.localizedCaseInsensitiveContains("Running")
+            || summary.statusSubtitle == staleSyncRunningCopyEn
+            || summary.statusSubtitle == staleSyncRunningCopyZh
+        if !isHostOnline && wasRunning {
+            return preferChinese ? staleSyncRunningCopyZh : staleSyncRunningCopyEn
+        }
+        return summary.statusSubtitle
+    }
+
+    /// Demotes cached `.inProgress`/`.pending` summaries belonging to an offline/disconnected host
+    /// to `.unspecified` with honest `"Last synced while running"` copy.
+    public func applyHostOfflineStaleRunningCopy(
+        instanceUuid: String? = nil,
+        hostname: String? = nil,
+        preferChinese: Bool = false
+    ) {
+        let cleanId = instanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cleanName = hostname?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let targetAllLocal = cleanId.isEmpty && cleanName.isEmpty
+        var changed = false
+        var updated = summaries
+        for idx in updated.indices {
+            let s = updated[idx]
+            if s.isCloud && !targetAllLocal { continue }
+            if !targetAllLocal {
+                let idMatch = !cleanId.isEmpty && s.originInstanceUuid == cleanId
+                let nameMatch = !cleanName.isEmpty && s.originHostName == cleanName
+                let untaggedMatch = (s.originInstanceUuid?.isEmpty ?? true) && (cleanId == activeHost.instanceId || cleanName == activeHost.hostname)
+                guard idMatch || nameMatch || untaggedMatch else { continue }
+            }
+            if s.status == .inProgress {
+                updated[idx].status = .unspecified
+                updated[idx].statusSubtitle = Self.formatStaleRunningStatusSubtitle(
+                    for: s,
+                    isHostOnline: false,
+                    preferChinese: preferChinese
+                )
+                changed = true
+            }
+        }
+        if changed {
+            summaries = updated
+        }
+    }
+
+    /// Strict guard distinguishing `EMPTY_DATA` vs `TEMPORARY_FAILURE` vs `CAPABILITY_UNSUPPORTED`.
+    /// ONLY `.capabilityUnsupported` permits falling back to a duplicate Swift RPC when KMP is attached.
+    nonisolated public static func classifyKmpFallbackReason(
+        hasKmpEngine: Bool,
+        kmpSupportsCapability: Bool,
+        kmpHasActiveClient: Bool,
+        returnedEmptyOrNil: Bool,
+        error: Error? = nil
+    ) -> KmpRpcFallbackReason {
+        guard hasKmpEngine && kmpSupportsCapability else {
+            return .capabilityUnsupported
+        }
+        if let error {
+            if ProtocolCompatibilityEngine.isMethodUnimplementedError(error) {
+                return .capabilityUnsupported
+            }
+            return .temporaryFailure
+        }
+        if returnedEmptyOrNil {
+            return kmpHasActiveClient ? .emptyData : .temporaryFailure
+        }
+        return .emptyData
+    }
+
+    /// Evaluates per-target network quality budget on iOS using real KMP/Swift samples and per-host
+    /// circuit state (`CIRCUIT_OPEN` -> `.temporarilyUnreachable` cache-only until half-open probe succeeds).
+    public func currentNetworkBudget(
+        forTarget targetHostId: String?,
+        now: TimeInterval? = nil
+    ) -> NetworkQualityBudget {
+        let cleanTarget = targetHostId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTarget = (cleanTarget?.isEmpty == false) ? cleanTarget : activeLocalOriginInstanceUuid
+        let isCircuitOpen = kmpEngine?.hostCircuitStateLabel(hostId: resolvedTarget) == "circuit-open"
+        let expensive = isNetworkExpensive || (isNetworkExpensiveOrConstrained && !isNetworkConstrained)
+        return adaptiveNetworkTracker.classifyForTarget(
+            targetId: resolvedTarget,
+            isReachable: isDeviceNetworkReachable && !isNetworkingSuspended,
+            isExpensiveOrCellular: expensive,
+            isConstrainedLowData: isNetworkConstrained,
+            isCircuitOpen: isCircuitOpen,
+            now: now,
+            isLowPowerMode: isLowPowerModeEnabled
+        )
+    }
+
+    /// Bridges live KMP network quality telemetry (control RTT, TTFB, timeout rate, tunnel health,
+    /// circuit state) into Swift's `adaptiveNetworkTracker` so iOS and Android make identical decisions.
+    @discardableResult
+    public func syncAdaptiveNetworkQualityFromKmp(
+        targetHostId: String? = nil
+    ) async -> KmpNetworkQualitySnapshot? {
+        let cleanTarget = targetHostId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTarget = (cleanTarget?.isEmpty == false) ? cleanTarget : activeLocalOriginInstanceUuid
+        if let engine = kmpEngine,
+           let snapshot = await engine.currentNetworkQualitySnapshot(targetHostId: resolvedTarget) {
+            adaptiveNetworkTracker.applyLiveKmpTelemetry(
+                targetId: resolvedTarget,
+                controlEwmaRttMs: snapshot.controlEwmaRttMs,
+                controlRttSampleCount: snapshot.controlRttSampleCount,
+                ttfbEwmaMs: snapshot.ttfbEwmaMs,
+                throughputBytesPerSec: snapshot.throughputBytesPerSec,
+                timeoutRate: snapshot.timeoutRate,
+                isTunnelDegraded: snapshot.isTunnelDegraded,
+                isCircuitOpen: snapshot.isCircuitOpen
+            )
+            return snapshot
+        }
+        if let client = rpcClient {
+            if let ewmaSec = await client.currentEwmaRttSeconds(), ewmaSec > 0 {
+                adaptiveNetworkTracker.recordControlRttSample(
+                    rttMs: ewmaSec * 1_000.0,
+                    targetId: resolvedTarget
+                )
+            }
+            if await client.isMetadataSheddingActive() {
+                adaptiveNetworkTracker.recordTunnelDegraded(targetId: resolvedTarget)
+            }
+        }
+        return nil
+    }
+
+    internal func recordSwiftTransportLatencySample(latencyMs: Int, targetHostId: String? = nil) {
+        guard latencyMs > 0 else { return }
+        let cleanTarget = targetHostId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTarget = (cleanTarget?.isEmpty == false) ? cleanTarget : activeLocalOriginInstanceUuid
+        adaptiveNetworkTracker.recordControlRttSample(
+            rttMs: Double(latencyMs),
+            targetId: resolvedTarget
+        )
+    }
+
+    internal func recordSwiftTransportFailureSample(error: Error, targetHostId: String? = nil) {
+        let cleanTarget = targetHostId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTarget = (cleanTarget?.isEmpty == false) ? cleanTarget : activeLocalOriginInstanceUuid
+        if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
+            adaptiveNetworkTracker.recordTunnelDegraded(targetId: resolvedTarget)
+            adaptiveNetworkTracker.recordRequestOutcome(timedOut: true, targetId: resolvedTarget)
+            return
+        }
+        if let rpcErr = error as? AntigravityRPCError,
+           case .httpError(let code, _) = rpcErr,
+           code == 502 || code == 503 || code == 504 || code == 408 {
+            adaptiveNetworkTracker.recordRequestOutcome(timedOut: true, targetId: resolvedTarget)
+            if code == 503 {
+                adaptiveNetworkTracker.recordTunnelDegraded(targetId: resolvedTarget)
+            }
+            return
+        }
+        if let urlErr = error as? URLError, urlErr.code == .timedOut {
+            adaptiveNetworkTracker.recordRequestOutcome(timedOut: true, targetId: resolvedTarget)
+        }
+    }
+
+    /// Sheds non-essential auxiliary metadata RPCs (`GetRepoInfos`, `ReadProject`, `ListProjects`,
+    /// models, quota, config, automations) when screen is hidden, host circuit is `SHEDDING`/`CIRCUIT_OPEN`/
+    /// `HALF_OPEN`, or device/transport is under pressure.
+    public func shouldShedAuxiliaryMetadata(
+        forTarget targetHostId: String? = nil,
+        isScreenVisible: Bool = true
+    ) -> Bool {
+        if !isScreenVisible { return true }
+        if isNetworkingSuspended || !isDeviceNetworkReachable { return true }
+        if isMemoryUnderPressure || isThermalThrottled || isLowPowerModeEnabled { return true }
+        let cleanTarget = targetHostId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTarget = (cleanTarget?.isEmpty == false) ? cleanTarget : activeLocalOriginInstanceUuid
+        if let engine = kmpEngine,
+           !engine.shouldAdmitRequest(hostId: resolvedTarget, isInteractiveOrEssential: false) {
+            return true
+        }
+        let budget = currentNetworkBudget(forTarget: resolvedTarget)
+        if budget.tier == .temporarilyUnreachable || budget.tier == .veryWeak {
+            return true
+        }
+        return false
+    }
+
     /// Marks a specific local Desktop host offline (without clobbering other healthy peer hosts) and
     /// transitions `activeHost` / `isLiveBackendConnected` offline when that host is currently active.
     internal func markLocalHostOffline(
         instanceUuid: String?,
         hostname: String? = nil,
-        error: Error
+        error: Error,
+        operationStartedAt: Date? = nil,
+        expectedGeneration: UInt64? = nil
     ) {
         guard hasPairedBackend || isLiveBackendConnected else { return }
+        let isAuthError: Bool = {
+            if case AntigravityRPCError.unauthorized = error { return true }
+            return false
+        }()
+        if !isAuthError, let expectedGeneration, expectedGeneration != hostSwitchGeneration {
+            recordConnectionDiagnostic(
+                code: "stale-offline-rejected",
+                detail: "Ignored stale markLocalHostOffline from superseded generation \(expectedGeneration)"
+            )
+            return
+        }
         let trimmedUuid = instanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let trimmedName = hostname?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let effectiveHostId = trimmedUuid.isEmpty ? activeHost.instanceId : trimmedUuid
+        let effectiveHostName = trimmedName.isEmpty ? activeHost.hostname : trimmedName
+        if shouldRejectStaleOfflineTransition(
+            hostId: effectiveHostId,
+            hostname: effectiveHostName,
+            operationStartedAt: operationStartedAt,
+            isAuthError: isAuthError
+        ) {
+            recordConnectionDiagnostic(
+                code: "stale-offline-rejected",
+                detail: "Ignored stale markLocalHostOffline for \(effectiveHostName) started before newer online confirmation"
+            )
+            return
+        }
         let targetMatchesActive = (trimmedUuid.isEmpty && trimmedName.isEmpty)
             || (!trimmedUuid.isEmpty && activeHost.instanceId == trimmedUuid)
             || (!trimmedName.isEmpty && activeHost.hostname == trimmedName)
+
+        if !effectiveHostId.isEmpty && effectiveHostId != "unpaired" {
+            adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: effectiveHostId, unreachable: true)
+        }
+        applyHostOfflineStaleRunningCopy(
+            instanceUuid: effectiveHostId,
+            hostname: effectiveHostName
+        )
 
         if !trimmedUuid.isEmpty || !trimmedName.isEmpty {
             for idx in hosts.indices {
@@ -2844,8 +3080,10 @@ extension AntigravitySessionStore {
                 || availableRelayInstances.contains(where: { $0.uuid != activeHost.instanceId && $0.status.isReachable })
             markBackendOffline(
                 error: error,
-                preservePeerOnlineStates: hasOtherOnlinePeers,
-                preserveCloudOnline: activeHost.channel == .cloudRelay && isCloudOnline
+                preservePeerOnlineStates: hasOtherOnlinePeers || activeHost.channel == .cloudRelay,
+                preserveCloudOnline: activeHost.channel == .cloudRelay && isCloudOnline,
+                operationStartedAt: operationStartedAt,
+                expectedGeneration: expectedGeneration
             )
         }
     }
@@ -2853,16 +3091,51 @@ extension AntigravitySessionStore {
     internal func markBackendOffline(
         error: Error,
         preservePeerOnlineStates: Bool = false,
-        preserveCloudOnline: Bool = false
+        preserveCloudOnline: Bool = false,
+        operationStartedAt: Date? = nil,
+        expectedGeneration: UInt64? = nil
     ) {
         guard hasPairedBackend || isLiveBackendConnected else { return }
-        cancelAllSummaryStreams()
-        isLiveBackendConnected = false
-
         let isAuthError: Bool = {
             if case AntigravityRPCError.unauthorized = error { return true }
             return false
         }()
+        if !isAuthError, let expectedGeneration, expectedGeneration != hostSwitchGeneration {
+            recordConnectionDiagnostic(
+                code: "stale-offline-rejected",
+                detail: "Ignored stale markBackendOffline from superseded generation \(expectedGeneration)"
+            )
+            return
+        }
+        if shouldRejectStaleOfflineTransition(
+            hostId: activeHost.instanceId,
+            hostname: activeHost.hostname,
+            operationStartedAt: operationStartedAt,
+            isAuthError: isAuthError
+        ) {
+            recordConnectionDiagnostic(
+                code: "stale-offline-rejected",
+                detail: "Ignored stale markBackendOffline for \(activeHost.hostname) started before newer online confirmation"
+            )
+            return
+        }
+        // Single-host isolation: never let a single-host unregistered/timeout error wipe healthy peers.
+        let isChannelWideOffline: Bool = {
+            if isAuthError || !isDeviceNetworkReachable { return true }
+            if case let AntigravityRPCError.httpError(code, body) = error,
+               code == 503 && body.localizedCaseInsensitiveContains("no reachable") {
+                return true
+            }
+            return false
+        }()
+        let hasOtherOnlinePeers = hosts.contains(where: { $0.instanceId != activeHost.instanceId && $0.isOnline })
+            || availableRelayInstances.contains(where: { $0.uuid != activeHost.instanceId && $0.status.isReachable })
+        let effectivePreservePeers = preservePeerOnlineStates
+            || (!isChannelWideOffline && (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) || hasOtherOnlinePeers))
+
+        cancelAllSummaryStreams()
+        isLiveBackendConnected = false
+
         if isAuthError && activeHost.channel == .cloudRelay {
             isCloudReauthRequired = true
             shouldClearCookiesOnNextCloudReauth = false
@@ -2881,10 +3154,17 @@ extension AntigravitySessionStore {
         var updatedHost = activeHost
         updatedHost.isOnline = false
         activeHost = updatedHost
+        if !updatedHost.instanceId.isEmpty && updatedHost.instanceId != "unpaired" {
+            adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: updatedHost.instanceId, unreachable: true)
+        }
+        applyHostOfflineStaleRunningCopy(
+            instanceUuid: effectivePreservePeers ? updatedHost.instanceId : nil,
+            hostname: effectivePreservePeers ? updatedHost.hostname : nil
+        )
         if let idx = hosts.firstIndex(where: { $0.instanceId == updatedHost.instanceId }) {
             hosts[idx] = updatedHost
         }
-        if !preservePeerOnlineStates && (updatedHost.channel == .cloudRelay || !isDeviceNetworkReachable) {
+        if !effectivePreservePeers && (updatedHost.channel == .cloudRelay || !isDeviceNetworkReachable) {
             for idx in hosts.indices where hosts[idx].channel == updatedHost.channel || !isDeviceNetworkReachable {
                 hosts[idx].isOnline = false
             }
@@ -2949,6 +3229,16 @@ extension AntigravitySessionStore {
         activeHost = updatedHost
         recordConfirmedHostOnline(updatedHost.instanceId)
         recordConfirmedHostOnline(updatedHost.hostname)
+        if !updatedHost.instanceId.isEmpty && updatedHost.instanceId != "unpaired" {
+            adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: updatedHost.instanceId, unreachable: false)
+        }
+        automationsErrorText = nil
+        if !repoBranchErrorByKey.isEmpty {
+            repoBranchErrorByKey.removeAll()
+        }
+        if lastFailedSendByCascadeId[activeCascadeId] == nil {
+            stepLoadErrorText = nil
+        }
         if let idx = hosts.firstIndex(where: { $0.instanceId == updatedHost.instanceId }) {
             hosts[idx] = updatedHost
         }
@@ -3566,6 +3856,9 @@ extension AntigravitySessionStore {
     /// dual-pool usage quota, custom agents, and Cloud GitHub repos (KMP-first when attached).
     public func refreshModelCatalog(forceRefresh: Bool = false) async {
         guard kmpEngine != nil || rpcClient != nil else { return }
+        if !forceRefresh && shouldShedAuxiliaryMetadata(forTarget: activeLocalOriginInstanceUuid) {
+            return
+        }
         let canQueryLocalHost = activeHost.channel != .cloudRelay || isLiveBackendConnected || hasAnyOnlineLocalHost
         let canQueryCloudDirect = activeHost.channel == .cloudRelay
             && isDeviceNetworkReachable
@@ -3586,8 +3879,21 @@ extension AntigravitySessionStore {
             var resolvedResult: AntigravityRPCClient.LiveModelCatalogResult? = nil
             if let engine = kmpEngine {
                 resolvedResult = await engine.fetchModelCatalog(forceRefresh: forceRefresh, preferCloud: preferCloud)
-            } else if let client = rpcClient {
-                resolvedResult = await client.fetchModelCatalog(forceRefresh: forceRefresh, preferCloud: preferCloud)
+            }
+            let needsFallback = resolvedResult == nil || resolvedResult?.isFromLiveServer == false
+            let fallbackReason = Self.classifyKmpFallbackReason(
+                hasKmpEngine: kmpEngine != nil,
+                kmpSupportsCapability: kmpEngine?.supportsNativeModelCatalog ?? false,
+                kmpHasActiveClient: kmpEngine?.hasActiveBackendClient ?? false,
+                returnedEmptyOrNil: needsFallback
+            )
+            if needsFallback,
+               fallbackReason.allowsSwiftRpcFallback,
+               let client = rpcClient {
+                let swiftResult = await client.fetchModelCatalog(forceRefresh: forceRefresh, preferCloud: preferCloud)
+                if swiftResult.isFromLiveServer || resolvedResult == nil {
+                    resolvedResult = swiftResult
+                }
             }
 
             if let result = resolvedResult {
@@ -3827,6 +4133,21 @@ extension AntigravitySessionStore {
         isCloudOnline = cloudOnline
         lastPingLatencyMs = handshake.latencyMs
         connectionErrorText = nil
+        if hostOnline {
+            let confirmedNow = Date()
+            recordConfirmedHostOnline(updatedHost.instanceId, at: confirmedNow)
+            recordConfirmedHostOnline(updatedHost.hostname, at: confirmedNow)
+            adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: updatedHost.instanceId, unreachable: false)
+            recordSwiftTransportLatencySample(latencyMs: handshake.latencyMs, targetHostId: updatedHost.instanceId)
+            for inst in handshake.availableRelayInstances where inst.status.isReachable {
+                recordConfirmedHostOnline(inst.uuid, at: confirmedNow)
+                recordConfirmedHostOnline(inst.name, at: confirmedNow)
+                adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: inst.uuid, unreachable: false)
+            }
+            if !repoBranchErrorByKey.isEmpty {
+                repoBranchErrorByKey.removeAll()
+            }
+        }
         if hostOnline {
             connectionStatusText = "Connected · \(updatedHost.hostname) · \(handshake.latencyMs)ms"
             connectionLifecyclePhase = .onlineIdle
@@ -4140,7 +4461,7 @@ extension AntigravitySessionStore {
 
         let keysToPersist = refreshedSummaryHostKeys.union(refreshedWorkspaceHostKeys)
         let isCloudRelay = updatedHost.channel == .cloudRelay
-        let shouldRefreshAutomations = (selectedTab == .automations) || !isVerificationMode
+        let shouldRefreshAutomations = (selectedTab == .automations) || (!isVerificationMode && !shouldShedAuxiliaryMetadata(forTarget: updatedHost.instanceId, isScreenVisible: selectedTab == .automations))
         let refreshAutomationsSilently = (selectedTab != .automations)
         let needsDeferredInitialSync = (hostOnline || (isCloudRelay && cloudOnline))
             && (!handshake.initialSyncCompleted || hasIncompleteSummarySync || (handshake.summaries.isEmpty && handshake.workspaces.isEmpty))
@@ -4242,9 +4563,12 @@ extension AntigravitySessionStore {
     }
 
     /// Queries the connected host via `GetUserStatus` (KMP-first when attached, falling back to
-    /// `AntigravityRPCClient`) and caches the real signed-in user's greeting name for instant cold starts.
+    /// `AntigravityRPCClient` ONLY when KMP does not support native user profile).
     public func refreshUserProfile() async {
         guard !isVerificationMode || hasPairedBackend || isLiveBackendConnected else { return }
+        if shouldShedAuxiliaryMetadata(forTarget: activeLocalOriginInstanceUuid) {
+            return
+        }
         let knownLocalCloudHostOffline = activeHost.channel == .cloudRelay
             && !isLiveBackendConnected
             && !hasAnyOnlineLocalHost
@@ -4256,7 +4580,15 @@ extension AntigravitySessionStore {
         if let engine = kmpEngine {
             resolvedName = await engine.fetchUserDisplayName()
         }
-        if resolvedName == nil, let client = rpcClient {
+        let fallbackReason = Self.classifyKmpFallbackReason(
+            hasKmpEngine: kmpEngine != nil,
+            kmpSupportsCapability: kmpEngine?.supportsNativeUserProfile ?? false,
+            kmpHasActiveClient: kmpEngine?.hasActiveBackendClient ?? false,
+            returnedEmptyOrNil: resolvedName == nil
+        )
+        if resolvedName == nil,
+           fallbackReason.allowsSwiftRpcFallback,
+           let client = rpcClient {
             resolvedName = await client.fetchUserProfile()?.displayName
         }
         if let clean = UserGreetingFormatter.formatGreetingName(resolvedName) {

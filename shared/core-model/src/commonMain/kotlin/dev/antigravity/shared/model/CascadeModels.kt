@@ -2131,6 +2131,21 @@ public sealed interface CascadeDisplayItem {
         FAILED,
     }
 
+    public enum class TrailingLiveStatusKind {
+        SENDING,
+        WORKING,
+        THINKING,
+        FOCUS,
+    }
+
+    public data class TrailingLiveStatus(
+        public val kind: TrailingLiveStatusKind,
+        public val focusText: String? = null,
+    ) {
+        public val showsClock: Boolean
+            get() = kind != TrailingLiveStatusKind.SENDING
+    }
+
     public data class EvidenceGroup(
         override val id: String,
         public val steps: List<CascadeStep>,
@@ -2484,6 +2499,80 @@ public sealed interface CascadeDisplayItem {
                 ?.latestFocus
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() }
+
+        /**
+         * Trailing inline live status for the active turn below the message timeline.
+         *
+         * Preserves the UE v3 Simple "one focus per state" invariant:
+         * - Suppresses itself when offline/reconnecting, stopped, failed, awaiting user approval,
+         *   empty draft, or when a collapsed trailing [EvidenceGroup] already renders its own live line.
+         * - Shows [TrailingLiveStatusKind.SENDING] while an online send RPC is still in flight and
+         *   Antigravity has not emitted any post-user step/focus yet.
+         * - Transitions to Antigravity's returned focus ([TrailingLiveStatusKind.FOCUS]),
+         *   active thinking ([TrailingLiveStatusKind.THINKING]), or host-accepted
+         *   [TrailingLiveStatusKind.WORKING] once sent.
+         */
+        public fun resolveTrailingLiveStatus(
+            items: List<CascadeDisplayItem>,
+            steps: List<CascadeStep>,
+            isSending: Boolean,
+            isCascadeStreaming: Boolean,
+            isOfflineReconnecting: Boolean,
+            isTurnStopped: Boolean = false,
+            hasPendingWaitingStep: Boolean = false,
+            trailingEvidenceHeaderRendersLiveLine: Boolean = false,
+            hasFailedSend: Boolean = false,
+            hasQueuedOutbox: Boolean = false,
+        ): TrailingLiveStatus? {
+            if (isOfflineReconnecting ||
+                isTurnStopped ||
+                hasPendingWaitingStep ||
+                hasFailedSend ||
+                trailingEvidenceHeaderRendersLiveLine ||
+                items.isEmpty()
+            ) {
+                return null
+            }
+
+            var hasServerResponseAfterLastUser = false
+            var hasThinkingInTrailingTurn = false
+            for (i in steps.lastIndex downTo 0) {
+                val step = steps[i]
+                if (step.type == CortexStepType.USER_INPUT) {
+                    if (!step.isQueuedInOutbox) break
+                    continue
+                }
+                val hasStepSignal = step.hasRenderableChatContent ||
+                    !step.focusUpdate.isNullOrBlank() ||
+                    step.stepPlan?.steps?.isNotEmpty() == true
+                if (hasStepSignal) {
+                    hasServerResponseAfterLastUser = true
+                }
+                if (step.type == CortexStepType.PLANNER_RESPONSE || step.type == CortexStepType.NOTIFY_USER) {
+                    val hasThinkingText = !step.plannerResponse?.thinking.isNullOrBlank()
+                    val hasThinkingDuration = (step.plannerResponse?.thinkingDurationSeconds ?: 0.0) > 0.0
+                    if (hasThinkingText || hasThinkingDuration) {
+                        hasThinkingInTrailingTurn = true
+                    }
+                }
+            }
+
+            val latestFocus = activeTurnLatestFocus(items)
+            if (latestFocus != null && isCascadeStreaming) {
+                return TrailingLiveStatus(kind = TrailingLiveStatusKind.FOCUS, focusText = latestFocus)
+            }
+            if (isSending && !hasQueuedOutbox && !hasServerResponseAfterLastUser) {
+                return TrailingLiveStatus(kind = TrailingLiveStatusKind.SENDING)
+            }
+            if (isCascadeStreaming && !hasQueuedOutbox) {
+                return if (hasThinkingInTrailingTurn) {
+                    TrailingLiveStatus(kind = TrailingLiveStatusKind.THINKING)
+                } else {
+                    TrailingLiveStatus(kind = TrailingLiveStatusKind.WORKING)
+                }
+            }
+            return null
+        }
 
         /**
          * Active step plan (`update_steps`) for the trailing turn (scanning all groups after the last confirmed `USER_INPUT`).

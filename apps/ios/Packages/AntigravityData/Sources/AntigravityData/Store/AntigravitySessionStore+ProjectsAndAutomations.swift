@@ -658,6 +658,7 @@ extension AntigravitySessionStore {
 
         var didRefreshRelayList = skipRelayMetadataProbe
         if isRelay && !skipRelayMetadataProbe {
+            let probeStartedAt = Date()
             do {
                 let wasOnlineBeforeProbe = isLiveBackendConnected && activeHost.isOnline
                 let shouldDeferSoftOffline = !verifyRelayEndToEnd && wasOnlineBeforeProbe && isDeviceNetworkReachable
@@ -713,16 +714,27 @@ extension AntigravitySessionStore {
                         )
                     }
                 }
+                if probe.isSelectedHostOnline {
+                    recordSwiftTransportLatencySample(
+                        latencyMs: probe.latencyMs,
+                        targetHostId: probe.activeRelayInstance?.uuid ?? activeHost.instanceId
+                    )
+                }
                 applyRelayProbeMetadata(probe, allowCrossHostFallback: allowCrossHostFallback)
                 didRefreshRelayList = true
             } catch is CancellationError {
                 return
             } catch let authErr as AntigravityRPCError {
                 guard self.hostSwitchGeneration == generation, !self.isNetworkingSuspended else { return }
+                recordSwiftTransportFailureSample(error: authErr, targetHostId: activeHost.instanceId)
                 if case .unauthorized = authErr {
                     isCloudReauthRequired = true
                     shouldClearCookiesOnNextCloudReauth = false
-                    markBackendOffline(error: authErr)
+                    markBackendOffline(
+                        error: authErr,
+                        operationStartedAt: probeStartedAt,
+                        expectedGeneration: generation
+                    )
                     connectionStatusText = "Google Sign-In Expired"
                     return
                 }
@@ -746,7 +758,9 @@ extension AntigravitySessionStore {
                     markLocalHostOffline(
                         instanceUuid: activeHost.instanceId,
                         hostname: activeHost.hostname,
-                        error: authErr
+                        error: authErr,
+                        operationStartedAt: probeStartedAt,
+                        expectedGeneration: generation
                     )
                     return
                 }
@@ -759,7 +773,13 @@ extension AntigravitySessionStore {
                         error: authErr
                     )
                     if consecutiveSyncFailures >= threshold {
-                        markBackendOffline(error: authErr)
+                        markLocalHostOffline(
+                            instanceUuid: activeHost.instanceId,
+                            hostname: activeHost.hostname,
+                            error: authErr,
+                            operationStartedAt: probeStartedAt,
+                            expectedGeneration: generation
+                        )
                     } else if connectionLifecyclePhase == .connecting && isLiveBackendConnected && activeHost.isOnline {
                         connectionLifecyclePhase = isCascadeStreaming ? .onlineStreaming : .onlineIdle
                     }
@@ -767,6 +787,7 @@ extension AntigravitySessionStore {
                 }
             } catch {
                 guard self.hostSwitchGeneration == generation, !self.isNetworkingSuspended else { return }
+                recordSwiftTransportFailureSample(error: error, targetHostId: activeHost.instanceId)
                 if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
                     let isRelayAlreadyOnline = activeHost.channel == .cloudRelay
                         && isLiveBackendConnected
@@ -787,7 +808,9 @@ extension AntigravitySessionStore {
                     markLocalHostOffline(
                         instanceUuid: activeHost.instanceId,
                         hostname: activeHost.hostname,
-                        error: error
+                        error: error,
+                        operationStartedAt: probeStartedAt,
+                        expectedGeneration: generation
                     )
                     return
                 }
@@ -800,7 +823,13 @@ extension AntigravitySessionStore {
                         error: error
                     )
                     if consecutiveSyncFailures >= threshold {
-                        markBackendOffline(error: error)
+                        markLocalHostOffline(
+                            instanceUuid: activeHost.instanceId,
+                            hostname: activeHost.hostname,
+                            error: error,
+                            operationStartedAt: probeStartedAt,
+                            expectedGeneration: generation
+                        )
                     } else if connectionLifecyclePhase == .connecting && isLiveBackendConnected && activeHost.isOnline {
                         connectionLifecyclePhase = isCascadeStreaming ? .onlineStreaming : .onlineIdle
                     }
@@ -1018,7 +1047,9 @@ extension AntigravitySessionStore {
                         error: AntigravityRPCError.httpError(
                             statusCode: 503,
                             body: "No reachable Antigravity Desktop instances online"
-                        )
+                        ),
+                        operationStartedAt: syncStartedAt,
+                        expectedGeneration: generation
                     )
                 }
                 return
@@ -1027,6 +1058,15 @@ extension AntigravitySessionStore {
             consecutiveSyncFailures = 0
             let syncCompletedAt = Date()
             lastBackendActivityAt = syncCompletedAt
+            let syncElapsedMs = Int(max(1.0, syncCompletedAt.timeIntervalSince(syncStartedAt) * 1_000.0))
+            if kmpEngine != nil {
+                _ = await syncAdaptiveNetworkQualityFromKmp(targetHostId: targetInstanceUuid ?? activeHost.instanceId)
+            } else {
+                recordSwiftTransportLatencySample(
+                    latencyMs: syncElapsedMs,
+                    targetHostId: targetInstanceUuid ?? activeHost.instanceId
+                )
+            }
             cloudAgentWarmingUp = federated.cloudWarmingUp
             let missingTargetedLocalSummaries: Bool = {
                 guard isRelay && includeLocal else { return false }
@@ -1474,11 +1514,24 @@ extension AntigravitySessionStore {
             scheduleConversationPreload()
         } catch {
             guard self.hostSwitchGeneration == generation else { return }
+            recordSwiftTransportFailureSample(error: error, targetHostId: targetInstanceUuid ?? activeHost.instanceId)
             if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
                 if case .localHost(let targetId, let targetName) = effectiveScope {
-                    markLocalHostOffline(instanceUuid: targetId, hostname: targetName, error: error)
+                    markLocalHostOffline(
+                        instanceUuid: targetId,
+                        hostname: targetName,
+                        error: error,
+                        operationStartedAt: syncStartedAt,
+                        expectedGeneration: generation
+                    )
                 } else {
-                    markLocalHostOffline(instanceUuid: activeHost.instanceId, hostname: activeHost.hostname, error: error)
+                    markLocalHostOffline(
+                        instanceUuid: activeHost.instanceId,
+                        hostname: activeHost.hostname,
+                        error: error,
+                        operationStartedAt: syncStartedAt,
+                        expectedGeneration: generation
+                    )
                 }
             } else if Self.isBackendOfflineError(error) {
                 consecutiveSyncFailures += 1
@@ -1491,10 +1544,23 @@ extension AntigravitySessionStore {
                         if case .localHost = effectiveScope { return true }
                         return false
                     }()
-                    markBackendOffline(
-                        error: error,
-                        preserveCloudOnline: isRelay && isLocalHostScope && isCloudOnline
-                    )
+                    if isRelay && isLocalHostScope, case .localHost(let targetId, let targetName) = effectiveScope {
+                        markLocalHostOffline(
+                            instanceUuid: targetId,
+                            hostname: targetName,
+                            error: error,
+                            operationStartedAt: syncStartedAt,
+                            expectedGeneration: generation
+                        )
+                    } else {
+                        markBackendOffline(
+                            error: error,
+                            preservePeerOnlineStates: isRelay && isLocalHostScope,
+                            preserveCloudOnline: isRelay && isLocalHostScope && isCloudOnline,
+                            operationStartedAt: syncStartedAt,
+                            expectedGeneration: generation
+                        )
+                    }
                 }
             }
             return
@@ -1621,9 +1687,10 @@ extension AntigravitySessionStore {
         return selectedProject?.id ?? "ledger-svc"
     }
 
-    /// Refreshes native Antigravity 2.0 Automations via KMP `listAutomations` (or Swift `rpcClient` fallback),
-    /// querying Cloud Direct `ListTriggers` plus local `GetSidecars` + `GetSidecarEvents` across online hosts.
-    public func refreshAutomations(silent: Bool = false) async {
+    /// Refreshes native Antigravity 2.0 Automations via KMP `listAutomations` (or Swift `rpcClient` fallback
+    /// ONLY when KMP does not support native automations), querying Cloud Direct `ListTriggers` plus
+    /// local `GetSidecars` + `GetSidecarEvents` across online hosts.
+    public func refreshAutomations(silent: Bool = false, isScreenVisible: Bool? = nil) async {
         if isVerificationMode && !isLiveBackendConnected {
             return
         }
@@ -1632,14 +1699,6 @@ extension AntigravitySessionStore {
         }
         guard (kmpEngine != nil || rpcClient != nil), (hasPairedBackend || isLiveBackendConnected) else {
             return
-        }
-        if !silent {
-            isLoadingAutomations = true
-        }
-        defer {
-            if !silent {
-                isLoadingAutomations = false
-            }
         }
         let includeAllOnlineHosts: Bool = {
             if case .localHost = selectedHostScope { return false }
@@ -1654,16 +1713,63 @@ extension AntigravitySessionStore {
             }
             return nil
         }()
+        let targetForShedding = scopedTargetInstanceUuid ?? activeLocalOriginInstanceUuid
+        let effectiveScreenVisible: Bool = isScreenVisible ?? {
+            if selectedTab == .automations { return true }
+            if case .automationDetail = activeRoute { return true }
+            return false
+        }()
+        if silent && shouldShedAuxiliaryMetadata(
+            forTarget: targetForShedding,
+            isScreenVisible: effectiveScreenVisible
+        ) {
+            return
+        }
+        if !silent {
+            isLoadingAutomations = true
+        }
+        defer {
+            if !silent {
+                isLoadingAutomations = false
+            }
+        }
         let engineRef = kmpEngine
         let clientRef = rpcClient
+        let kmpSupportsAutomations = engineRef?.supportsNativeAutomations ?? false
+        let kmpHasClient = engineRef?.hasActiveBackendClient ?? false
         do {
             async let automationsTask: (items: [AutomationItem], usedClientFallback: Bool)? = {
                 if let engineRef {
-                    let kmpItems = try await engineRef.listAutomations(
-                        includeAllOnlineLocalHosts: includeAllOnlineHosts,
-                        targetInstanceUuid: scopedTargetInstanceUuid
-                    )
-                    return kmpItems.map { ($0, false) }
+                    do {
+                        if let kmpItems = try await engineRef.listAutomations(
+                            includeAllOnlineLocalHosts: includeAllOnlineHosts,
+                            targetInstanceUuid: scopedTargetInstanceUuid
+                        ) {
+                            return (kmpItems, false)
+                        }
+                        let reason = Self.classifyKmpFallbackReason(
+                            hasKmpEngine: true,
+                            kmpSupportsCapability: kmpSupportsAutomations,
+                            kmpHasActiveClient: kmpHasClient,
+                            returnedEmptyOrNil: true
+                        )
+                        if !reason.allowsSwiftRpcFallback {
+                            return nil
+                        }
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        let reason = Self.classifyKmpFallbackReason(
+                            hasKmpEngine: true,
+                            kmpSupportsCapability: kmpSupportsAutomations,
+                            kmpHasActiveClient: kmpHasClient,
+                            returnedEmptyOrNil: false,
+                            error: error
+                        )
+                        if !reason.allowsSwiftRpcFallback {
+                            throw error
+                        }
+                    }
                 }
                 if let clientRef {
                     let swiftItems = try await clientRef.listAutomations(
@@ -1884,7 +1990,7 @@ extension AntigravitySessionStore {
                         }
                     }
                 }
-                await refreshAutomations(silent: true)
+                await refreshAutomations(silent: true, isScreenVisible: true)
                 isAwaitingCloudTriggerOAuthReturn = false
                 pendingCloudTriggerOAuthOptionId = nil
                 cloudTriggerAuthNotice = "Refreshed credentials for all automations."
@@ -1917,7 +2023,7 @@ extension AntigravitySessionStore {
             } else {
                 return
             }
-            await refreshAutomations(silent: true)
+            await refreshAutomations(silent: true, isScreenVisible: true)
             cloudTriggerAuthNotice = "Refreshed credentials for all automations."
             cloudTriggerAuthNoticeIsError = false
         } catch {
@@ -2018,7 +2124,7 @@ extension AntigravitySessionStore {
                 }
                 self.automationsErrorText = nil
                 await storeRef.saveAutomations(self.automations)
-                await self.refreshAutomations(silent: true)
+                await self.refreshAutomations(silent: true, isScreenVisible: true)
             } catch {
                 guard let self else { return }
                 self.automations.removeAll { $0.id == optimisticId }
@@ -2098,7 +2204,7 @@ extension AntigravitySessionStore {
             automations.insert(created, at: 0)
             automationsErrorText = nil
             await projectionStore.saveAutomations(automations)
-            await refreshAutomations(silent: true)
+            await refreshAutomations(silent: true, isScreenVisible: true)
             return true
         } catch {
             recordAutomationError(error)
@@ -2173,7 +2279,7 @@ extension AntigravitySessionStore {
         }
         await projectionStore.saveAutomations(automations)
         if isLive {
-            await refreshAutomations(silent: true)
+            await refreshAutomations(silent: true, isScreenVisible: true)
         }
         return true
     }
@@ -2216,10 +2322,10 @@ extension AntigravitySessionStore {
                 await storeRef.removeOutboxEntry(id: entry.id)
                 // Follow up briefly so newly spawned conversation links to `lastRunCascadeId`.
                 try? await Task.sleep(nanoseconds: 1_800_000_000)
-                await self?.refreshAutomations(silent: true)
+                await self?.refreshAutomations(silent: true, isScreenVisible: true)
                 await self?.refreshWorkspacesAndSummaries()
                 try? await Task.sleep(nanoseconds: 3_500_000_000)
-                await self?.refreshAutomations(silent: true)
+                await self?.refreshAutomations(silent: true, isScreenVisible: true)
             } catch {
                 guard let self else { return }
                 await storeRef.removeOutboxEntry(id: entry.id)
@@ -2257,7 +2363,7 @@ extension AntigravitySessionStore {
                     isPaused: true,
                     instanceUuidOverride: originUuid
                 )
-                await self?.refreshAutomations(silent: true)
+                await self?.refreshAutomations(silent: true, isScreenVisible: true)
             } catch {
                 guard let self else { return }
                 if let currentIdx = self.automations.firstIndex(where: { $0.id == automationId }) {
@@ -2300,7 +2406,7 @@ extension AntigravitySessionStore {
                     isPaused: false,
                     instanceUuidOverride: originUuid
                 )
-                await self?.refreshAutomations(silent: true)
+                await self?.refreshAutomations(silent: true, isScreenVisible: true)
             } catch {
                 guard let self else { return }
                 if let currentIdx = self.automations.firstIndex(where: { $0.id == automationId }) {
@@ -2352,7 +2458,7 @@ extension AntigravitySessionStore {
                             await storeRef.saveProjectedSummaries(self.summaries)
                         }
                     }
-                    await self.refreshAutomations(silent: true)
+                    await self.refreshAutomations(silent: true, isScreenVisible: true)
                     await self.refreshWorkspacesAndSummaries(
                         forceFullSync: true,
                         skipRelayMetadataProbe: true,
@@ -2409,7 +2515,7 @@ extension AntigravitySessionStore {
                     automationId: automationId,
                     instanceUuidOverride: originUuid
                 )
-                await self?.refreshAutomations(silent: true)
+                await self?.refreshAutomations(silent: true, isScreenVisible: true)
             } catch {
                 self?.recordAutomationError(error)
             }
@@ -2733,7 +2839,8 @@ extension AntigravitySessionStore {
         repoUri: String,
         instanceUuidOverride: String? = nil,
         forceRefresh: Bool = false,
-        freshTTL: TimeInterval = RepoBranchesSnapshot.defaultCacheFreshTTL
+        freshTTL: TimeInterval = RepoBranchesSnapshot.defaultCacheFreshTTL,
+        isScreenVisible: Bool = true
     ) async -> RepoBranchesSnapshot? {
         let trimmedUri = repoUri.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedUri.isEmpty,
@@ -2749,6 +2856,15 @@ extension AntigravitySessionStore {
             return cached
         }
         guard !isVerificationMode, (kmpEngine != nil || rpcClient != nil) else {
+            return cached
+        }
+        let targetForShedding = instanceUuidOverride ?? activeLocalOriginInstanceUuid
+        let isCircuitOpen = kmpEngine?.hostCircuitStateLabel(hostId: targetForShedding) == "circuit-open"
+            || adaptiveNetworkTracker.isTargetTemporarilyUnreachable(targetId: targetForShedding)
+        if isCircuitOpen || (!forceRefresh && shouldShedAuxiliaryMetadata(
+            forTarget: targetForShedding,
+            isScreenVisible: isScreenVisible
+        )) {
             return cached
         }
         if let existingTask = inFlightRepoBranchTasks[key] {
@@ -2771,6 +2887,8 @@ extension AntigravitySessionStore {
 
         let engineRef = kmpEngine
         let clientRef = rpcClient
+        let kmpSupportsBranches = engineRef?.supportsNativeRepoBranches ?? false
+        let kmpHasClient = engineRef?.hasActiveBackendClient ?? false
         let task = Task<RepoBranchesSnapshot?, Never> { @MainActor [weak self] in
             defer {
                 if let self {
@@ -2785,13 +2903,43 @@ extension AntigravitySessionStore {
             }
             do {
                 var fetched: RepoBranchesSnapshot? = nil
+                var allowFallback = (engineRef == nil)
                 if let engineRef {
-                    fetched = try await engineRef.fetchRepoBranches(
-                        repoUri: trimmedUri,
-                        instanceUuidOverride: instanceUuidOverride,
-                        forceRefresh: forceRefresh
-                    )
-                } else if let clientRef {
+                    do {
+                        fetched = try await engineRef.fetchRepoBranches(
+                            repoUri: trimmedUri,
+                            instanceUuidOverride: instanceUuidOverride,
+                            forceRefresh: forceRefresh
+                        )
+                        if fetched == nil {
+                            let reason = Self.classifyKmpFallbackReason(
+                                hasKmpEngine: true,
+                                kmpSupportsCapability: kmpSupportsBranches,
+                                kmpHasActiveClient: kmpHasClient,
+                                returnedEmptyOrNil: true
+                            )
+                            allowFallback = reason.allowsSwiftRpcFallback
+                        }
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        let reason = Self.classifyKmpFallbackReason(
+                            hasKmpEngine: true,
+                            kmpSupportsCapability: kmpSupportsBranches,
+                            kmpHasActiveClient: kmpHasClient,
+                            returnedEmptyOrNil: false,
+                            error: error
+                        )
+                        if reason.allowsSwiftRpcFallback {
+                            allowFallback = true
+                        } else {
+                            // Never duplicate GetRepoInfos on Swift when KMP suffered a temporary failure/timeout,
+                            // and never vote GetRepoInfos failures toward host offline!
+                            throw error
+                        }
+                    }
+                }
+                if fetched == nil, allowFallback, let clientRef {
                     let repos = try await clientRef.getRepoInfos(
                         repoUris: [trimmedUri],
                         instanceUuidOverride: instanceUuidOverride
@@ -2878,6 +3026,10 @@ extension AntigravitySessionStore {
                 try? await Task.sleep(nanoseconds: ns)
                 guard !Task.isCancelled else { break }
                 guard self.isDeviceNetworkReachable, (self.kmpEngine != nil || self.rpcClient != nil) else {
+                    continue
+                }
+                let targetForShedding = instanceUuidOverride ?? self.activeLocalOriginInstanceUuid
+                guard !self.shouldShedAuxiliaryMetadata(forTarget: targetForShedding) else {
                     continue
                 }
                 _ = await self.refreshRepoBranches(

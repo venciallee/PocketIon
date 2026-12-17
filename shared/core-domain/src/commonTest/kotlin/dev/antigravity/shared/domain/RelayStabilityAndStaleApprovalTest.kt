@@ -232,24 +232,28 @@ class RelayStabilityAndStaleApprovalTest {
             val syncStore = ConversationSyncStore(
                 projectionStorage = InMemoryProjectionStorage(),
                 scope = this,
-            )
+            ).apply {
+                singleSubscriptionRebuildDelayMs = 25L
+                summaryStreamRetryDelaysMs = longArrayOf(25L, 25L)
+            }
             syncStore.startSummarySubscriptionStream(
                 client = client,
                 host = client.host,
                 relayTargets = listOf(instanceUuid to "demo-mac"),
             )
 
-            // Wait briefly for at least 1 stream error cycle (HTTP 504 is a server response, NOT
-            // a proven local socket break, so P0-C suppresses pool resets on ordinary HTTP 504).
+            // Wait for 2 stream error cycles: 1st error performs a single-subscription rebuild,
+            // 2nd error requests a streaming pool reset which P0-C suppresses because HTTP 504
+            // is a server response, NOT a proven local socket break.
             var waited = 0
-            while (streamAttempts == 0 && waited < 40) {
+            while ((streamAttempts < 2 || client.suppressedPoolResetCount == 0) && waited < 60) {
                 delay(25L)
                 waited += 1
             }
-            delay(80L)
             syncStore.stopSummarySubscriptionStream()
 
-            assertTrue(streamAttempts >= 1, "Expected at least one summary stream attempt")
+            assertTrue(streamAttempts >= 2, "Expected at least two summary stream attempts")
+            assertTrue(syncStore.summaryStreamSingleRebuildCount >= 1, "1st stream error must perform single-subscription rebuild")
             assertEquals(
                 0,
                 client.unaryPoolResetCount,

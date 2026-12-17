@@ -109,6 +109,7 @@ public class ConversationSyncStore(
     internal var streamFirstFrameTimeoutMs: Long = ConnectionPowerPolicy.STREAM_FIRST_FRAME_TIMEOUT_MS
     internal var clockMsProvider: () -> Long = { currentTimeMillis() }
     internal var jitterRandomUnit: () -> Double = { kotlin.random.Random.nextDouble() }
+    internal var singleSubscriptionRebuildDelayMs: Long = 250L
     @kotlin.concurrent.Volatile
     public var enableFastRecoveryAcceleration: Boolean = true
     @kotlin.concurrent.Volatile
@@ -135,6 +136,12 @@ public class ConversationSyncStore(
     @kotlin.concurrent.Volatile
     internal var summaryStreamReconnectCatchUpCount: Int = 0
         private set
+    @kotlin.concurrent.Volatile
+    public var summaryStreamSingleRebuildCount: Int = 0
+        private set
+    @kotlin.concurrent.Volatile
+    public var summaryStreamPoolResetCount: Int = 0
+        private set
 
     internal fun formatSummaryStreamCountersForDiagnostics(): String? {
         val total = summaryStreamOpenAttemptCount +
@@ -144,13 +151,17 @@ public class ConversationSyncStore(
             summaryStreamFirstFrameTimeoutCount +
             summaryStreamFastRecoveryEligibleHitCount +
             summaryStreamFastRecoveryCount +
-            summaryStreamReconnectCatchUpCount
+            summaryStreamReconnectCatchUpCount +
+            summaryStreamSingleRebuildCount +
+            summaryStreamPoolResetCount
         if (total == 0) return null
         return "Summary Stream: opens=$summaryStreamOpenAttemptCount " +
             "firstFrame=$summaryStreamFirstFrameSuccessCount " +
             "stable=$summaryStreamStableRecoveryCount " +
             "silenceRecycle=$summaryStreamSilenceRecycleCount " +
             "firstFrameTimeout=$summaryStreamFirstFrameTimeoutCount " +
+            "singleRebuild=$summaryStreamSingleRebuildCount " +
+            "poolReset=$summaryStreamPoolResetCount " +
             "fastRecoveryEligible=$summaryStreamFastRecoveryEligibleHitCount " +
             "fastRecovery=$summaryStreamFastRecoveryCount " +
             "reconnectCatchUp=$summaryStreamReconnectCatchUpCount"
@@ -543,6 +554,7 @@ public class ConversationSyncStore(
                         val isPrimaryTarget = targetUuid == null || targetUuid == host.instanceId
                         launch {
                             var consecutiveErrors = 0
+                            var consecutiveEmptyEofs = 0
                             var wasDegraded = false
                             var needsReconnectCatchUp = false
                             while (isActive) {
@@ -572,6 +584,7 @@ public class ConversationSyncStore(
                                                     val isFirstFrameOfAttempt = !receivedFrame
                                                     receivedFrame = true
                                                     lastFrameAtMs = nowFrameMs
+                                                    consecutiveEmptyEofs = 0
                                                     if (isFirstFrameOfAttempt) {
                                                         firstFrameAtMs = nowFrameMs
                                                         summaryStreamFirstFrameSuccessCount += 1
@@ -764,6 +777,7 @@ public class ConversationSyncStore(
                                                         if (!probeOk) {
                                                             recycledByWatchdog = true
                                                             summaryStreamSilenceRecycleCount += 1
+                                                            val beforeResets = client.streamingPoolResetCount
                                                             try {
                                                                 // P0-C: NEVER reset unary pool on an idle stream watchdog probe failure.
                                                                 client.resetTransportConnectionPool(
@@ -776,6 +790,9 @@ public class ConversationSyncStore(
                                                             } catch (ce: CancellationException) {
                                                                 throw ce
                                                             } catch (_: Throwable) {
+                                                            }
+                                                            if (client.streamingPoolResetCount > beforeResets) {
+                                                                summaryStreamPoolResetCount += 1
                                                             }
                                                             collectorJob.cancel()
                                                             break
@@ -814,6 +831,7 @@ public class ConversationSyncStore(
                                     if (!receivedFrame) {
                                         needsReconnectCatchUp = true
                                         client.recordSummaryStreamFailure(targetUuid, failedAtMs = clockMsProvider())
+                                        consecutiveEmptyEofs += 1
                                         val (anyHealthy, anyDegraded) = healthMutex.withLock {
                                             healthyTargetKeys.remove(targetKey)
                                             healthyTargetKeys.isNotEmpty() to (degradedTargetKeys.isNotEmpty() && healthyTargetKeys.isEmpty())
@@ -823,6 +841,28 @@ public class ConversationSyncStore(
                                                 isStreamHealthy = anyHealthy,
                                                 isUsingShortPollingFallback = anyDegraded,
                                             )
+                                        }
+                                        // First empty EOF rebuilds ONLY this single subscription without
+                                        // tearing down the whole streaming pool; repeated empty EOFs request
+                                        // a streaming-only pool reset (rate-limited to 1/60s, never unary).
+                                        if (consecutiveEmptyEofs >= 2) {
+                                            val beforeResets = client.streamingPoolResetCount
+                                            try {
+                                                client.resetTransportConnectionPool(
+                                                    reason = "summary_stream_empty_eof",
+                                                    force = false,
+                                                    includeStreaming = true,
+                                                    includeUnary = false,
+                                                )
+                                            } catch (cancelErr: CancellationException) {
+                                                throw cancelErr
+                                            } catch (_: Throwable) {
+                                            }
+                                            if (client.streamingPoolResetCount > beforeResets) {
+                                                summaryStreamPoolResetCount += 1
+                                            }
+                                        } else {
+                                            summaryStreamSingleRebuildCount += 1
                                         }
                                     }
                                     delay(cleanEofDelayMs)
@@ -866,10 +906,13 @@ public class ConversationSyncStore(
                                         onStreamError?.invoke(e)
                                     }
                                     if (!isActive) break
-                                    if (!isDefiniteFatal) {
-                                        // P0-C: Pass `error = e` so non-transport errors (ordinary HTTP 5xx/503/504,
-                                        // target offline, first-frame TTFB timeouts) are suppressed instead of resetting
-                                        // the streaming pool; genuine broken sockets remain rate-limited to 1/60s.
+                                    val shouldResetStreamingPool = !isDefiniteFatal && consecutiveErrors >= 2
+                                    if (shouldResetStreamingPool) {
+                                        // P0-C: First failure does a single-subscription rebuild; repeated
+                                        // failures pass `error = e` so non-transport errors (ordinary HTTP
+                                        // 5xx/503/504, target offline, first-frame TTFB timeouts) are suppressed
+                                        // while genuine broken sockets reset ONLY the streaming pool (1/60s cap).
+                                        val beforeResets = client.streamingPoolResetCount
                                         try {
                                             client.resetTransportConnectionPool(
                                                 reason = "summary_stream_error",
@@ -882,6 +925,13 @@ public class ConversationSyncStore(
                                             throw cancelErr
                                         } catch (_: Throwable) {
                                         }
+                                        if (client.streamingPoolResetCount > beforeResets) {
+                                            summaryStreamPoolResetCount += 1
+                                        }
+                                    } else if (!isDefiniteFatal) {
+                                        // First subscription error / TTFB timeout restarts ONLY this single
+                                        // subscription cleanly without resetting the whole streaming pool.
+                                        summaryStreamSingleRebuildCount += 1
                                     }
                                     if (enterShortPollingFallback) {
                                         // P0-A: Progressive per-target backoff with jitter + event-driven wakeup
@@ -932,8 +982,13 @@ public class ConversationSyncStore(
                                             summaryStreamRetryDelaysMs.lastIndex.coerceAtLeast(0),
                                         )
                                         val baseBackoffMs = summaryStreamRetryDelaysMs.getOrElse(idx) { 5_000L }
+                                        val effectiveBaseMs = if (consecutiveErrors == 1 && !isDefiniteFatal) {
+                                            minOf(baseBackoffMs, singleSubscriptionRebuildDelayMs)
+                                        } else {
+                                            baseBackoffMs
+                                        }
                                         val jitteredBackoffMs = OperationBudgetPolicy.jitteredDelayMs(
-                                            baseMs = baseBackoffMs,
+                                            baseMs = effectiveBaseMs,
                                             randomUnit = jitterRandomUnit,
                                         )
                                         delay(jitteredBackoffMs)
@@ -2999,22 +3054,89 @@ public class ConversationSyncStore(
     /**
      * Disk-cached host projections capture whatever transient `IN_PROGRESS`/`PENDING` state existed
      * at last persist time. On cold hydration before any live host responds, demote those transient
-     * statuses to `UNSPECIFIED` (`IDLE`) so offline hosts or rotated legacy shards never resurrect
-     * phantom running tasks in the sidebar or Live Activity / Live Updates. Online hosts immediately
-     * restore real live `IN_PROGRESS` status on handshake/sync.
+     * statuses to `UNSPECIFIED` (`IDLE`) with honest `"Last synced while running"` copy so offline
+     * hosts or rotated legacy shards never assert a task is still running right now. Online hosts
+     * immediately restore real live `IN_PROGRESS` status on handshake/sync.
      */
-    private fun demoteTransientCachedStatus(summary: CascadeSummary): CascadeSummary {
+    private fun demoteTransientCachedStatus(
+        summary: CascadeSummary,
+        preferChinese: Boolean = false,
+    ): CascadeSummary {
         if (summary.status != CortexStepStatus.IN_PROGRESS && summary.status != CortexStepStatus.PENDING) {
             return summary
         }
         return summary.copy(
             status = CortexStepStatus.UNSPECIFIED,
-            statusSubtitle = JsonStepAndSummaryDecoder.buildLiveStatusSubtitle(
-                status = CortexStepStatus.UNSPECIFIED,
-                stepCount = summary.stepCount,
-                isUnread = summary.isUnread,
+            statusSubtitle = formatStaleRunningStatusSubtitle(
+                summary = summary,
+                isHostOnline = false,
+                preferChinese = preferChinese,
             ),
         )
+    }
+
+    /**
+     * Updates cached `IN_PROGRESS`/`PENDING` summaries belonging to an offline/disconnected host
+     * so they display honest `"Last synced while running"` / `"上次同步时任务正在运行"` copy instead
+     * of asserting the task is still running right now.
+     */
+    public fun applyHostOfflineStaleRunningCopy(
+        offlineHostId: String? = null,
+        preferChinese: Boolean = false,
+    ) {
+        val cleanId = offlineHostId?.trim()?.takeIf { it.isNotEmpty() }
+        _state.update { prev ->
+            var changed = false
+            val updated = prev.summaries.map { summary ->
+                if (summary.isCloud && cleanId != null) {
+                    summary
+                } else if (cleanId != null && !summary.originInstanceUuid.isNullOrBlank() &&
+                    !summary.originInstanceUuid.equals(cleanId, ignoreCase = true)
+                ) {
+                    summary
+                } else if (summary.status == CortexStepStatus.IN_PROGRESS) {
+                    changed = true
+                    demoteTransientCachedStatus(summary, preferChinese = preferChinese)
+                } else {
+                    summary
+                }
+            }
+            if (changed) prev.copy(summaries = updated) else prev
+        }
+    }
+
+    /** Clears stale sync errors automatically once the host recovers. */
+    public fun clearStaleSyncErrorOnRecovery() {
+        _state.update { prev ->
+            if (prev.errorText == null) prev else prev.copy(errorText = null)
+        }
+    }
+
+    public companion object {
+        public const val STALE_SYNC_RUNNING_COPY_EN: String = "Last synced while running"
+        public const val STALE_SYNC_RUNNING_COPY_ZH: String = "上次同步时任务正在运行"
+
+        /**
+         * Formats the subtitle for a conversation summary with stale-sync awareness:
+         * when the owning host is offline/disconnected and the cached summary was `IN_PROGRESS`
+         * or `PENDING`, displays `"Last synced while running"` (or `"上次同步时任务正在运行"`)
+         * and never asserts that the task is still running right now.
+         */
+        public fun formatStaleRunningStatusSubtitle(
+            summary: CascadeSummary,
+            isHostOnline: Boolean,
+            preferChinese: Boolean = false,
+        ): String {
+            val wasRunning = summary.status == CortexStepStatus.IN_PROGRESS ||
+                summary.status == CortexStepStatus.PENDING ||
+                summary.statusSubtitle.contains("Running", ignoreCase = true) ||
+                summary.statusSubtitle == STALE_SYNC_RUNNING_COPY_EN ||
+                summary.statusSubtitle == STALE_SYNC_RUNNING_COPY_ZH
+            if (!isHostOnline && wasRunning) {
+                return if (preferChinese) STALE_SYNC_RUNNING_COPY_ZH else STALE_SYNC_RUNNING_COPY_EN
+            }
+            return summary.statusSubtitle
+        }
     }
 
     private fun healCachedLocalShardSummary(

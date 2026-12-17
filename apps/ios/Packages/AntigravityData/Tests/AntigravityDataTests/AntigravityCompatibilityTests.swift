@@ -8233,6 +8233,192 @@ final class AntigravityCompatibilityTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testResolveTrailingLiveStatusAndObservedInFlightSendState() {
+        let cid = "cas-trailing-live-status"
+        let baseDate = Date(timeIntervalSince1970: 1_760_000_000)
+        let userOnlySteps = [
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 0,
+                type: .userInput,
+                status: .done,
+                createdAt: baseDate,
+                userInput: "Fix the chat send status"
+            )
+        ]
+        let userOnlyItems = CascadeDisplayItem.buildDisplayItems(from: userOnlySteps)
+
+        // 1. Online send in flight before Antigravity emits any step -> .sending (no clock)
+        let sending = CascadeDisplayItem.resolveTrailingLiveStatus(
+            in: userOnlyItems,
+            steps: userOnlySteps,
+            isSending: true,
+            isCascadeStreaming: true,
+            isOfflineReconnecting: false
+        )
+        XCTAssertEqual(sending?.kind, .sending)
+        XCTAssertEqual(sending?.showsClock, false)
+
+        // 1b. Sending still renders even if summary was previously in error/cancelled (isCascadeStreaming == false)
+        let sendingAfterPriorError = CascadeDisplayItem.resolveTrailingLiveStatus(
+            in: userOnlyItems,
+            steps: userOnlySteps,
+            isSending: true,
+            isCascadeStreaming: false,
+            isOfflineReconnecting: false
+        )
+        XCTAssertEqual(sendingAfterPriorError?.kind, .sending)
+
+        // 2. Send succeeded, waiting for Antigravity's first thinking/tool/focus step -> .working (with clock)
+        let working = CascadeDisplayItem.resolveTrailingLiveStatus(
+            in: userOnlyItems,
+            steps: userOnlySteps,
+            isSending: false,
+            isCascadeStreaming: true,
+            isOfflineReconnecting: false
+        )
+        XCTAssertEqual(working?.kind, .working)
+        XCTAssertEqual(working?.showsClock, true)
+
+        // 3. Antigravity returned thinking step -> .thinking (with clock)
+        let thinkingSteps = userOnlySteps + [
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 1,
+                type: .plannerResponse,
+                status: .inProgress,
+                createdAt: baseDate.addingTimeInterval(1),
+                plannerResponse: PlannerResponsePayload(response: "", thinking: "Checking chat timeline")
+            )
+        ]
+        let thinkingItems = CascadeDisplayItem.buildDisplayItems(from: thinkingSteps)
+        let thinking = CascadeDisplayItem.resolveTrailingLiveStatus(
+            in: thinkingItems,
+            steps: thinkingSteps,
+            isSending: true,
+            isCascadeStreaming: true,
+            isOfflineReconnecting: false,
+            trailingEvidenceHeaderRendersLiveLine: false
+        )
+        XCTAssertEqual(thinking?.kind, .thinking)
+        XCTAssertEqual(thinking?.showsClock, true)
+
+        // 4. Antigravity returned explicit focus -> .focus wins over sending/working/thinking
+        let focusSteps = thinkingSteps + [
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 2,
+                type: .ephemeralMessage,
+                status: .inProgress,
+                createdAt: baseDate.addingTimeInterval(2),
+                focusUpdate: "Inspecting chat send lifecycle"
+            )
+        ]
+        let focusItems = CascadeDisplayItem.buildDisplayItems(from: focusSteps)
+        let focus = CascadeDisplayItem.resolveTrailingLiveStatus(
+            in: focusItems,
+            steps: focusSteps,
+            isSending: true,
+            isCascadeStreaming: true,
+            isOfflineReconnecting: false,
+            trailingEvidenceHeaderRendersLiveLine: false
+        )
+        XCTAssertEqual(focus?.kind, .focus)
+        XCTAssertEqual(focus?.focusText, "Inspecting chat send lifecycle")
+        XCTAssertEqual(focus?.showsClock, true)
+
+        // 5. Suppressions: collapsed evidence group owning live line, offline, failed, queued, stopped, waiting, empty
+        XCTAssertNil(
+            CascadeDisplayItem.resolveTrailingLiveStatus(
+                in: focusItems,
+                steps: focusSteps,
+                isSending: false,
+                isCascadeStreaming: true,
+                isOfflineReconnecting: false,
+                trailingEvidenceHeaderRendersLiveLine: true
+            )
+        )
+        XCTAssertNil(
+            CascadeDisplayItem.resolveTrailingLiveStatus(
+                in: userOnlyItems,
+                steps: userOnlySteps,
+                isSending: true,
+                isCascadeStreaming: true,
+                isOfflineReconnecting: true
+            )
+        )
+        XCTAssertNil(
+            CascadeDisplayItem.resolveTrailingLiveStatus(
+                in: userOnlyItems,
+                steps: userOnlySteps,
+                isSending: true,
+                isCascadeStreaming: true,
+                isOfflineReconnecting: false,
+                hasFailedSend: true
+            )
+        )
+        XCTAssertNil(
+            CascadeDisplayItem.resolveTrailingLiveStatus(
+                in: userOnlyItems,
+                steps: userOnlySteps,
+                isSending: true,
+                isCascadeStreaming: true,
+                isOfflineReconnecting: false,
+                hasQueuedOutbox: true
+            )
+        )
+        XCTAssertNil(
+            CascadeDisplayItem.resolveTrailingLiveStatus(
+                in: userOnlyItems,
+                steps: userOnlySteps,
+                isSending: false,
+                isCascadeStreaming: true,
+                isOfflineReconnecting: false,
+                isTurnStopped: true
+            )
+        )
+        XCTAssertNil(
+            CascadeDisplayItem.resolveTrailingLiveStatus(
+                in: userOnlyItems,
+                steps: userOnlySteps,
+                isSending: false,
+                isCascadeStreaming: true,
+                isOfflineReconnecting: false,
+                hasPendingWaitingStep: true
+            )
+        )
+        XCTAssertNil(
+            CascadeDisplayItem.resolveTrailingLiveStatus(
+                in: [],
+                steps: [],
+                isSending: true,
+                isCascadeStreaming: true,
+                isOfflineReconnecting: false
+            )
+        )
+
+        // 6. Store observed inFlightSendCascadeIds stays in sync across draft->server alias and completion
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        store.activeCascadeId = "cas-draft-1"
+        XCTAssertFalse(store.isSendingActiveMessage)
+
+        store.inFlightSendCountByChainKey["cas-draft-1"] = 1
+        store.syncObservedInFlightSendCascadeIds()
+        XCTAssertTrue(store.isSendingActiveMessage)
+        XCTAssertTrue(store.inFlightSendCascadeIds.contains("cas-draft-1"))
+
+        store.aliasSendChain(from: "cas-draft-1", to: "srv-uuid-1")
+        store.activeCascadeId = "srv-uuid-1"
+        XCTAssertTrue(store.isSendingActiveMessage)
+        XCTAssertTrue(store.inFlightSendCascadeIds.contains("srv-uuid-1"))
+
+        store.inFlightSendCountByChainKey.removeValue(forKey: "cas-draft-1")
+        store.syncObservedInFlightSendCascadeIds()
+        XCTAssertFalse(store.isSendingActiveMessage)
+        XCTAssertTrue(store.inFlightSendCascadeIds.isEmpty)
+    }
+
     func testSwiftInteractiveWriteMetadataGuardsAndPlain504Formatting() {
         XCTAssertTrue(AntigravityRPCClient.nonCriticalMetadataRpcMethods.contains("ListTriggers"))
         XCTAssertTrue(AntigravityRPCClient.nonCriticalMetadataRpcMethods.contains("GetTriggerOptions"))

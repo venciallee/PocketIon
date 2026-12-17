@@ -52,6 +52,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -172,6 +173,7 @@ public data class CascadeChatState(
     public val retryingOutboxByCascadeId: Map<String, OutboxRetryStatus> = emptyMap(),
     public val lastMigratedCascadeIds: Map<String, String> = emptyMap(),
     public val inFlightForegroundSyncCascadeIds: Set<String> = emptySet(),
+    public val inFlightSendCascadeIds: Set<String> = emptySet(),
     public val stepFeedbackByStepId: Map<String, MessageFeedbackKind> = emptyMap(),
     public val pendingOptimisticStepIndicesByCascadeId: Map<String, Set<Int>> = emptyMap(),
     public val isForkingConversation: Boolean = false,
@@ -186,6 +188,9 @@ public data class CascadeChatState(
         get() = timelineRevisionByCascadeId[activeCascadeId] ?: 0L
     public fun isPendingOptimisticStep(cascadeId: String, stepIndex: Int): Boolean =
         pendingOptimisticStepIndicesByCascadeId[cascadeId]?.contains(stepIndex) == true
+
+    public fun hasInFlightSend(cascadeId: String): Boolean =
+        cascadeId.isNotBlank() && cascadeId in inFlightSendCascadeIds
     public val activeSteps: List<CascadeStep>
         get() = stepsByCascadeId[activeCascadeId].orEmpty()
 
@@ -366,9 +371,36 @@ public class CascadeChatDomainStore(
         return current
     }
 
+    private fun activeInFlightSendCascadeIds(snap: SendChainState): Set<String> {
+        if (snap.activeCountByKey.isEmpty()) return emptySet()
+        val active = LinkedHashSet<String>()
+        for ((key, count) in snap.activeCountByKey) {
+            if (count > 0 && key.isNotBlank()) {
+                active.add(key)
+            }
+        }
+        if (active.isEmpty()) return emptySet()
+        for (alias in snap.aliasByCascadeId.keys) {
+            if (alias.isNotBlank()) {
+                val resolved = resolveSendChainKey(snap.aliasByCascadeId, alias)
+                if ((snap.activeCountByKey[resolved] ?: 0) > 0) {
+                    active.add(alias)
+                }
+            }
+        }
+        return active
+    }
+
+    private fun syncObservedInFlightSendCascadeIds(snap: SendChainState = sendChainState.value) {
+        val active = activeInFlightSendCascadeIds(snap)
+        _state.update { prev ->
+            if (prev.inFlightSendCascadeIds == active) prev else prev.copy(inFlightSendCascadeIds = active)
+        }
+    }
+
     private fun aliasSendChain(oldId: String, newId: String) {
         if (oldId.isBlank() || newId.isBlank() || oldId == newId) return
-        sendChainState.update { prev ->
+        val updatedSnap = sendChainState.updateAndGet { prev ->
             val canonicalKey = resolveSendChainKey(prev.aliasByCascadeId, oldId)
             if (newId == canonicalKey || prev.aliasByCascadeId[newId] == canonicalKey) {
                 prev
@@ -385,11 +417,12 @@ public class CascadeChatDomainStore(
                 prev.copy(aliasByCascadeId = nextAliases)
             }
         }
+        syncObservedInFlightSendCascadeIds(updatedSnap)
     }
 
     private fun releaseSendChainTurn(chainKey: String, turn: CompletableDeferred<Unit>) {
         if (chainKey.isNotEmpty()) {
-            sendChainState.update { prev ->
+            val updatedSnap = sendChainState.updateAndGet { prev ->
                 val nextCount = ((prev.activeCountByKey[chainKey] ?: 1) - 1).coerceAtLeast(0)
                 val nextCounts = if (nextCount == 0) {
                     prev.activeCountByKey - chainKey
@@ -403,6 +436,7 @@ public class CascadeChatDomainStore(
                 }
                 prev.copy(tailByKey = nextTails, activeCountByKey = nextCounts)
             }
+            syncObservedInFlightSendCascadeIds(updatedSnap)
         }
         turn.complete(Unit)
     }
@@ -3366,7 +3400,7 @@ public class CascadeChatDomainStore(
         var sendChainKey = ""
         val mySendTurn = CompletableDeferred<Unit>()
         if (initialCascadeId.isNotEmpty()) {
-            sendChainState.update { prev ->
+            val updatedSnap = sendChainState.updateAndGet { prev ->
                 val resolvedKey = resolveSendChainKey(prev.aliasByCascadeId, initialCascadeId)
                 sendChainKey = resolvedKey
                 previousSendTurn = prev.tailByKey[resolvedKey]
@@ -3375,6 +3409,7 @@ public class CascadeChatDomainStore(
                     activeCountByKey = prev.activeCountByKey + (resolvedKey to ((prev.activeCountByKey[resolvedKey] ?: 0) + 1)),
                 )
             }
+            syncObservedInFlightSendCascadeIds(updatedSnap)
         }
         return try {
         withContext(workDispatcher) {
