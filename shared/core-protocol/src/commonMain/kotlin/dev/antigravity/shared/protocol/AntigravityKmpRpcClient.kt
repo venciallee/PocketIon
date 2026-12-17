@@ -15691,7 +15691,7 @@ public class AntigravityKmpRpcClient(
 
         // Desktop native Swarm (`<appData>/brain/<cascadeId>/.system_generated/swarm/`)
         val hostCacheKey = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
-            ?: stateMutex.withLock { selectedInstanceUuid }?.takeIf { it.isNotEmpty() }
+            ?: stateMutex.withLock { resolvedInstanceUuidState?.trim()?.takeIf { it.isNotEmpty() } }
             ?: "default"
         var cachedStandalone = stateMutex.withLock { standaloneDirByHostKey[hostCacheKey] }
         var dirCandidates = SwarmBoardFileCodec.candidateSwarmDirectoryUris(
