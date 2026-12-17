@@ -224,8 +224,8 @@ fun SettingsAndCustomizationsScreen(
     val isCloudOnlyOnline = !coordinator.isVerificationMode &&
         !isOnlineConnected &&
         connectionState.isCloudOnlyOnline
-    DisposableEffect(currentSubpage) {
-        val isHostsOpen = currentSubpage == AndroidSettingsSubpage.HOSTS
+    DisposableEffect(activeSubpage) {
+        val isHostsOpen = activeSubpage == AndroidSettingsSubpage.HOSTS
         coordinator.setHostPickerVisible(isHostsOpen)
         onDispose {
             if (isHostsOpen) {
