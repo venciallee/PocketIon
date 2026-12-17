@@ -2995,7 +2995,7 @@ public struct CascadeStepCellView: View {
             case .mcp:
                 return requested.mcpToolName ?? requested.mcpServerName ?? step.mcpToolCall?.toolName ?? ""
             case .executeUrl, .openBrowserUrl, .browserAction, .confirmBrowserSetup:
-                return requested.targetUrl ?? ""
+                return requested.executeUrl?.url ?? requested.downloadUrl?.url ?? requested.rawSummary ?? ""
             default:
                 return requested.rawSummary ?? step.displayToolSummary ?? ""
             }
