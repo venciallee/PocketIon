@@ -193,8 +193,7 @@ fun AutomationsScreen(
             when (val scope = connectionState.selectedHostScope) {
                 is AgentsHostFilterScope.LocalHost -> raw.filter { item ->
                     item.originInstanceUuid.isNullOrBlank() ||
-                        item.originInstanceUuid == scope.id ||
-                        item.originHostName.equals(scope.name, ignoreCase = true)
+                        item.originInstanceUuid == scope.id
                 }
                 else -> raw
             }
