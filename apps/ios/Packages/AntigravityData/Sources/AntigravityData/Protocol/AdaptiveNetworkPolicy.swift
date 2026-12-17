@@ -401,7 +401,7 @@ public final class AdaptiveNetworkQualityTracker: @unchecked Sendable {
     }
 
     public func recordControlRttSample(rttMs: Double, targetId: String? = nil) {
-        guard rttMs >= 0 else { return }
+        guard rttMs > 0 else { return }
         let clamped = min(max(rttMs, 1.0), 30_000.0)
         lock.lock()
         defer { lock.unlock() }

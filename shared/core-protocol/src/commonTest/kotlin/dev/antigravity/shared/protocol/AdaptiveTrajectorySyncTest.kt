@@ -2375,6 +2375,7 @@ class AdaptiveTrajectorySyncTest {
                 httpClientOverride = HttpClient(engine),
             )
             client.allowCloudDesktopRelayFallback = true
+            client.networkQualityTracker.recordControlRttSample(20L)
 
             val partialPaints = mutableListOf<List<CascadeStep>>()
             val allSteps = client.fetchAllTrajectorySteps(
@@ -7384,6 +7385,7 @@ class AdaptiveTrajectorySyncTest {
                 httpClientOverride = HttpClient(engine),
             )
             client.listRelayInstances()
+            client.networkQualityTracker.recordControlRttSample(20L)
 
             // 1. Initial open with preferTailOnly = true must issue ONLY the 48-step tail request (offset = 72)
             // and MUST NOT issue a blocking stepOffset = 0 full-history download.
@@ -7612,6 +7614,7 @@ class AdaptiveTrajectorySyncTest {
                 httpClientOverride = HttpClient(engine),
             )
             client.listRelayInstances()
+            client.networkQualityTracker.recordControlRttSample(20L)
 
             val steps = client.fetchAllTrajectorySteps(
                 cascadeId = cid,

@@ -463,6 +463,9 @@ class CircuitBreakerAndIosBudgetWiringTest {
         // 1. 0 samples / 0ms starts conservatively at NORMAL_WIFI (NEVER EXCELLENT_WIFI!).
         assertEquals(0L, tracker.currentControlEwmaRttMs())
         assertEquals(0, tracker.controlRttSampleCount())
+        tracker.recordControlRttSample(0L)
+        assertEquals(0, tracker.controlRttSampleCount(), "0ms unmeasured RTT must be ignored and must not fabricate a sample")
+        assertEquals(0L, tracker.currentControlEwmaRttMs())
         val coldStart = tracker.classify(
             isReachable = true,
             isExpensiveOrCellular = false,

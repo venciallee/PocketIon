@@ -1001,10 +1001,12 @@ public class ConnectionDomainStore(
             isOptimisticInitialPairing = false
             if (verifiedHost.isOnline) {
                 recordConfirmedHostOnline(verifiedHost.instanceId)
-                candidate.networkQualityTracker.recordControlRttSample(
-                    rttMs = handshake.latencyMs.toLong().coerceAtLeast(1L),
-                    targetId = verifiedHost.instanceId,
-                )
+                if (handshake.latencyMs > 0) {
+                    candidate.networkQualityTracker.recordControlRttSample(
+                        rttMs = handshake.latencyMs.toLong(),
+                        targetId = verifiedHost.instanceId,
+                    )
+                }
             }
             startNetworkMonitoring()
 
@@ -1327,10 +1329,12 @@ public class ConnectionDomainStore(
             val handshakeConfirmedAtMs = currentTimeMillis()
             if (verifiedHost.isOnline) {
                 recordConfirmedHostOnline(verifiedHost.instanceId, handshakeConfirmedAtMs)
-                candidate.networkQualityTracker.recordControlRttSample(
-                    rttMs = handshake.latencyMs.toLong().coerceAtLeast(1L),
-                    targetId = verifiedHost.instanceId,
-                )
+                if (handshake.latencyMs > 0) {
+                    candidate.networkQualityTracker.recordControlRttSample(
+                        rttMs = handshake.latencyMs.toLong(),
+                        targetId = verifiedHost.instanceId,
+                    )
+                }
             }
             for (inst in handshake.availableRelayInstances) {
                 if (inst.status.isReachable) {

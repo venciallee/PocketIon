@@ -2933,11 +2933,11 @@ extension AntigravitySessionStore {
     }
 
     internal func recordSwiftTransportLatencySample(latencyMs: Int, targetHostId: String? = nil) {
-        guard latencyMs >= 0 else { return }
+        guard latencyMs > 0 else { return }
         let cleanTarget = targetHostId?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedTarget = (cleanTarget?.isEmpty == false) ? cleanTarget : activeLocalOriginInstanceUuid
         adaptiveNetworkTracker.recordControlRttSample(
-            rttMs: max(1.0, Double(latencyMs)),
+            rttMs: Double(latencyMs),
             targetId: resolvedTarget
         )
     }

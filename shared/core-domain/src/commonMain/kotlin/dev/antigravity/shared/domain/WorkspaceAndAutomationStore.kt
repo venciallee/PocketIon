@@ -386,7 +386,7 @@ public class WorkspaceAndAutomationStore(
                     RpcFallbackOutcome.TEMPORARY_FAILURE
                 }
             }
-            return if (returnedEmpty) RpcFallbackOutcome.EMPTY_DATA else RpcFallbackOutcome.EMPTY_DATA
+            return RpcFallbackOutcome.EMPTY_DATA
         }
 
         private fun loadPersistedSelectedProjectByScope(preferencesStore: KeyValuePreferencesStore): Map<String, String> {

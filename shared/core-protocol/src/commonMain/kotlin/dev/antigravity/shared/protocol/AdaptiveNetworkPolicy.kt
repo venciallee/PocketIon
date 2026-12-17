@@ -279,7 +279,7 @@ public class AdaptiveNetworkQualityTracker(
 
     /** Records RTT of a lightweight control-plane RPC (e.g. ListInstances / GetWorkspaceInfos / Heartbeat). */
     public fun recordControlRttSample(rttMs: Long, targetId: String? = null) {
-        if (rttMs < 0L) return
+        if (rttMs <= 0L) return
         val clamped = rttMs.coerceIn(1L, 30_000L).toDouble()
         controlEwmaRttMs = if (controlEwmaRttMs <= 0.0) {
             clamped

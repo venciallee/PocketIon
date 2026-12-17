@@ -177,6 +177,9 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
         // 1. 0 samples / 0ms starts conservatively at NORMAL_WIFI (NEVER EXCELLENT_WIFI!).
         XCTAssertEqual(tracker.currentControlEwmaRttMs(), 0)
         XCTAssertEqual(tracker.controlRttSampleCount(), 0)
+        tracker.recordControlRttSample(rttMs: 0)
+        XCTAssertEqual(tracker.controlRttSampleCount(), 0, "0ms unmeasured RTT must be ignored and must not fabricate a sample")
+        XCTAssertEqual(tracker.currentControlEwmaRttMs(), 0)
         let coldStart = tracker.classify(
             isReachable: true,
             isExpensiveOrCellular: false,
