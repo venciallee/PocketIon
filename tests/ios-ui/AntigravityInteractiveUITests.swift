@@ -549,6 +549,16 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
 
         let jsonBody = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
 
+        // The KMP client asks for steps as binary protobuf first. This mock only speaks JSON, so it
+        // answers the way a JSON-only Desktop does: 415. The app then records proto as unsupported for
+        // this host and retries with JSON. Answering 200 with an empty JSON body (Batch #40) decoded as
+        // "no steps", so a long thread kept showing "Syncing latest messages..." forever.
+        if path.hasSuffix("/GetCascadeTrajectorySteps"),
+           !bodyData.isEmpty,
+           (try? JSONSerialization.jsonObject(with: bodyData)) == nil {
+            return (415, "text/plain", Data("unsupported media type: application/proto".utf8))
+        }
+
         if path.hasSuffix("/JetboxSubscribeToSummaries") {
             lock.lock()
             let payloadDict: [String: Any] = ["updates": summariesMap, "deletes": []]

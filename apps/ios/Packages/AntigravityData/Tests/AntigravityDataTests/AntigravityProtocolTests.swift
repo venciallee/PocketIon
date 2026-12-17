@@ -2497,6 +2497,14 @@ final class AntigravityProtocolTests: XCTestCase {
         XCTAssertFalse(store.isActiveSessionCloud)
         XCTAssertEqual(store.activePermissionPreset, .auto)
 
+        // A chat just started from Home has no summary yet: when its workspace is a known local
+        // project it stays local, even if selectedProjectId still points at a Cloud project.
+        store.selectedProjectId = cloudSameName.id
+        store.selectedWorkspaceUri = localSameName.workspaceUri
+        XCTAssertFalse(store.resolveEffectiveCloudRuntime(for: "cas-unsummarized-local"))
+        store.selectedWorkspaceUri = cloudSameName.workspaceUri
+        XCTAssertTrue(store.resolveEffectiveCloudRuntime(for: "cas-unsummarized-local"))
+
         // Switching Home project back to local updates isHomeSelectedProjectCloud even if activeCascadeId is Cloud
         store.activeCascadeId = "v1/default/jetski_remote_agents_3p/demo-cloud-session"
         store.selectedProjectId = localSameName.id
