@@ -979,54 +979,42 @@ fun SettingsAndCustomizationsScreen(
                                                     subtitle = subtitle,
                                                     segmentPosition = pos,
                                                     selected = isSelected,
-                                                    showCheckmark = isSelected && versionBadge == null,
+                                                    showCheckmark = isSelected && versionBadge == null && hostOnline,
                                                     leadingContent = {
                                                         PocketIonLeadingIconBox(
                                                             icon = Icons.Rounded.LaptopMac,
                                                             slot = if (hostOnline) PocketIonAccentSlot.EMERALD else PocketIonAccentSlot.NEUTRAL,
                                                         )
                                                     },
-                                                    trailingContent = if (!hostOnline) {
+                                                    trailingContent = if (!hostOnline || versionBadge != null) {
                                                         {
                                                             Row(
                                                                 verticalAlignment = Alignment.CenterVertically,
                                                                 horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                                                             ) {
-                                                                HostOfflinePill(label = tr("Offline", "离线"))
-                                                                if (isSelected) {
-                                                                    Icon(
-                                                                        imageVector = Icons.Rounded.Check,
-                                                                        contentDescription = null,
-                                                                        tint = colors.slotIonBlue,
-                                                                        modifier = Modifier.size(style.iconSizes.row),
-                                                                    )
+                                                                if (!hostOnline) {
+                                                                    HostOfflinePill(label = tr("Offline", "离线"))
                                                                 }
-                                                            }
-                                                        }
-                                                    } else if (versionBadge != null) {
-                                                        {
-                                                            Row(
-                                                                verticalAlignment = Alignment.CenterVertically,
-                                                                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
-                                                            ) {
-                                                                Surface(
-                                                                    shape = RoundedCornerShape(style.radii.sm8),
-                                                                    color = colors.surfaceWell,
-                                                                    modifier = Modifier
-                                                                        .testTag("settings-host-version-${host.instanceId}")
-                                                                        .semantics(mergeDescendants = true) {
-                                                                            contentDescription = versionA11y ?: versionBadge
-                                                                        },
-                                                                ) {
-                                                                    Text(
-                                                                        text = versionBadge,
-                                                                        style = style.typography.monoCompact,
-                                                                        color = colors.inkSecondary,
-                                                                        modifier = Modifier.padding(
-                                                                            horizontal = spacing.s8,
-                                                                            vertical = spacing.s4,
-                                                                        ),
-                                                                    )
+                                                                if (versionBadge != null && (hostOnline || isSelected)) {
+                                                                    Surface(
+                                                                        shape = RoundedCornerShape(style.radii.sm8),
+                                                                        color = colors.surfaceWell,
+                                                                        modifier = Modifier
+                                                                            .testTag("settings-host-version-${host.instanceId}")
+                                                                            .semantics(mergeDescendants = true) {
+                                                                                contentDescription = versionA11y ?: versionBadge
+                                                                            },
+                                                                    ) {
+                                                                        Text(
+                                                                            text = versionBadge,
+                                                                            style = style.typography.monoCompact,
+                                                                            color = colors.inkSecondary,
+                                                                            modifier = Modifier.padding(
+                                                                                horizontal = spacing.s8,
+                                                                                vertical = spacing.s4,
+                                                                            ),
+                                                                        )
+                                                                    }
                                                                 }
                                                                 if (isSelected) {
                                                                     Icon(

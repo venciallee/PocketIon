@@ -144,7 +144,11 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
             let kmpScope = KmpModelConverters.toKmpHostScope(hostScope)
             let result = try await coordinator.refreshWorkspacesAndSummaries(
                 hostScope: kmpScope,
-                skipRelayListRefresh: skipRelayListRefresh
+                skipRelayListRefresh: skipRelayListRefresh,
+                forceInvalidateTargetCache: false,
+                awaitLocalProjectIndex: false,
+                includeJetboxSnapshot: nil,
+                persistShardsAsync: false
             )
             return KmpModelConverters.toSwiftFederatedSync(result)
         } catch {
@@ -1581,7 +1585,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public func listAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> [AntigravityData.AutomationItem]? { nil }
     public func listCloudTriggerOptions() async throws -> AntigravityData.CloudTriggerAuthState? { nil }
     public func renewCloudTriggerCredentials(triggerIds: [String]) async throws -> AntigravityData.CloudTriggerRenewCredentialsResult? { nil }
-    public func switchToRelayInstance(_ instance: AntigravityData.RelayInstanceInfo) async {}
+    public func switchToRelayInstance(_ instance: AntigravityData.RelayInstanceInfo) async throws {}
     public func syncSelectedHostScope(_ scope: AntigravityData.AgentsHostFilterScope) {}
     public func summaryUpdatesStream() -> AsyncStream<[AntigravityData.CascadeSummary]> { AsyncStream { $0.finish() } }
     public func onBackground() {}
