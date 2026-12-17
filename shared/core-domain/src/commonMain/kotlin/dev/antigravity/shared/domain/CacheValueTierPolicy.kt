@@ -12,7 +12,7 @@ import dev.antigravity.shared.model.CortexStepType
  * normal read conversations.
  */
 public enum class CacheValueTier(public val priorityRank: Int, public val label: String) {
-    /** Pending sends, pending confirmations, failed sends & required attachment refs — never evicted. */
+    /** Pending sends, pending confirmations, failed sends & required attachment refs — independent durable storage, never evicted. */
     PINNED_DURABLE(priorityRank = 0, label = "durable-outbox"),
 
     /** Currently visible conversation or Waiting / Pending Approval. */
@@ -27,8 +27,32 @@ public enum class CacheValueTier(public val priorityRank: Int, public val label:
     /** Normal read history — older distant pages trimmed/evicted first. */
     TIER_C(priorityRank = 4, label = "C-read"),
 
-    /** Unopened background preloads, long-unvisited, or archived — evicted first. */
-    TIER_D(priorityRank = 5, label = "D-preload-archive"),
+    /** Unopened background preloads or long-untouched read history — evicted ahead of active/read tiers. */
+    TIER_D(priorityRank = 5, label = "D-preload-stale"),
+
+    /** Archived (without conflicting active/unread/outbox protection) or invalidated entries — evicted first. */
+    TIER_E(priorityRank = 6, label = "E-archived-invalidated"),
+}
+
+/**
+ * Separated in-memory byte footprint breakdown so eviction & telemetry never confuse
+ * compressed wire payload sizes with actual decoded RAM usage.
+ */
+public data class CacheMemoryFootprint(
+    public val stepsObjectBytes: Long = 0L,
+    public val mediaEmbedBytes: Long = 0L,
+    public val renderedMarkdownBytes: Long = 0L,
+) {
+    public val totalEstimatedBytes: Long
+        get() = stepsObjectBytes.coerceAtLeast(0L) +
+            mediaEmbedBytes.coerceAtLeast(0L) +
+            renderedMarkdownBytes.coerceAtLeast(0L)
+
+    public operator fun plus(other: CacheMemoryFootprint): CacheMemoryFootprint = CacheMemoryFootprint(
+        stepsObjectBytes = stepsObjectBytes + other.stepsObjectBytes,
+        mediaEmbedBytes = mediaEmbedBytes + other.mediaEmbedBytes,
+        renderedMarkdownBytes = renderedMarkdownBytes + other.renderedMarkdownBytes,
+    )
 }
 
 /** Device memory pressure severity mapped from iOS memory warnings and Android `onTrimMemory`. */
@@ -64,7 +88,28 @@ public data class ConversationCacheSignals(
     public val estimatedMemoryBytes: Long = 0L,
     /** True when the conversation's origin Desktop host is currently offline/sleeping (high refetch cost). */
     public val isOriginHostOffline: Boolean = false,
-)
+    /** True when explicitly invalidated (deleted, superseded, or scope-revoked) — evicted unconditionally first. */
+    public val isInvalidated: Boolean = false,
+    /** Separated memory breakdown: decoded steps/objects RAM estimate (bytes). */
+    public val stepsObjectBytes: Long = 0L,
+    /** Separated memory breakdown: decoded images/media/embeds RAM estimate (bytes). */
+    public val mediaEmbedBytes: Long = 0L,
+    /** Separated memory breakdown: rebuildable markdown/rendered display cache estimate (bytes). */
+    public val renderedMarkdownBytes: Long = 0L,
+    /** Account scope key for strict cross-account cache isolation. */
+    public val accountScopeKey: String = "",
+    /** Host scope key for strict cross-host cache isolation. */
+    public val hostScopeKey: String = "",
+) {
+    public val effectiveMemoryBytes: Long
+        get() = if (estimatedMemoryBytes > 0L) {
+            estimatedMemoryBytes
+        } else {
+            (stepsObjectBytes.coerceAtLeast(0L) +
+                mediaEmbedBytes.coerceAtLeast(0L) +
+                renderedMarkdownBytes.coerceAtLeast(0L))
+        }
+}
 
 /** Per-pressure-level cache budgets (conversations, total estimated RAM bytes, and per-session step trim targets). */
 public data class CacheBudgetConfig(
@@ -110,6 +155,9 @@ public data class CacheEvictionPlan(
     public val cascadeIdsToEvict: List<String>,
     public val cascadeStepTrimTargets: Map<String, Int>,
     public val evictionReasonsByCascadeId: Map<String, String>,
+    public val dropOffscreenRenderedCaches: Boolean = false,
+    public val cascadeIdsToPersistBeforeTrimOrEvict: List<String> = emptyList(),
+    public val evictionStagesApplied: List<String> = emptyList(),
 )
 
 /**
@@ -135,59 +183,125 @@ public object CacheValueTierPolicy {
      *
      * Rules:
      * - Multiple matching conditions always resolve to the highest effective tier (e.g., an
-     *   archived conversation that is still Running or has a pending outbox keeps its protection).
+     *   archived conversation that is still Running, Waiting, Unread, or has pending outbox
+     *   keeps its required state protected).
+     * - Running / Completed+Unread / Failed+Unread NEVER auto-demote purely by elapsed time.
      * - Preload-only conversations without a real user visit stay in [CacheValueTier.TIER_D]
      *   unless they are Waiting, Running, Unread, or have pending outbox entries.
+     * - Pure archived or invalidated entries resolve to [CacheValueTier.TIER_E].
      */
     public fun resolveTier(
         signals: ConversationCacheSignals,
         nowEpochMs: Long,
         recentAccessWindowMs: Long = DEFAULT_RECENT_ACCESS_WINDOW_MS,
+        longUntouchedWindowMs: Long = DEFAULT_LONG_UNTOUCHED_WINDOW_MS,
     ): CacheValueTier {
+        if (signals.isInvalidated) return CacheValueTier.TIER_E
         if (signals.hasPendingOutboxOrFailed) return CacheValueTier.PINNED_DURABLE
         if (signals.isActiveVisible || signals.isWaitingApproval) return CacheValueTier.TIER_S
         if (signals.isRunning || signals.isCompletedUnread || signals.isFailedUnread) return CacheValueTier.TIER_A
-        if (signals.isArchived) return CacheValueTier.TIER_D
+        if (signals.isArchived) return CacheValueTier.TIER_E
         if (signals.isPreloadOnly && signals.lastRealUserAccessEpochMs <= 0L) return CacheValueTier.TIER_D
         if (signals.isPinned) return CacheValueTier.TIER_B
-        if (signals.lastRealUserAccessEpochMs > 0L &&
-            (nowEpochMs - signals.lastRealUserAccessEpochMs) in 0L..recentAccessWindowMs
-        ) {
-            return CacheValueTier.TIER_B
+        if (signals.lastRealUserAccessEpochMs > 0L) {
+            val ageMs = nowEpochMs - signals.lastRealUserAccessEpochMs
+            if (ageMs in 0L..recentAccessWindowMs) {
+                return CacheValueTier.TIER_B
+            }
+            if (longUntouchedWindowMs > 0L && ageMs > longUntouchedWindowMs) {
+                return CacheValueTier.TIER_D
+            }
+            return CacheValueTier.TIER_C
         }
-        return if (signals.lastRealUserAccessEpochMs > 0L) CacheValueTier.TIER_C else CacheValueTier.TIER_D
+        return CacheValueTier.TIER_D
+    }
+
+    /**
+     * Estimates separated in-memory byte footprints (steps/objects, images/embeds, markdown/rendered)
+     * using decoded in-memory representations (never compressed wire payload sizes).
+     */
+    public fun estimateMemoryFootprint(
+        steps: List<CascadeStep>,
+        renderedMarkdownBytes: Long = 0L,
+    ): CacheMemoryFootprint {
+        if (steps.isEmpty()) {
+            return CacheMemoryFootprint(
+                stepsObjectBytes = 0L,
+                mediaEmbedBytes = 0L,
+                renderedMarkdownBytes = renderedMarkdownBytes.coerceAtLeast(0L),
+            )
+        }
+        var stepObjBytes = 256L
+        var mediaBytes = 0L
+        for (step in steps) {
+            stepObjBytes += 512L // object headers, metadata, collections
+            step.userInput?.let { stepObjBytes += it.length.toLong() * 2L }
+            step.plannerResponse?.let {
+                stepObjBytes += it.response.length.toLong() * 2L
+                stepObjBytes += (it.thinking?.length?.toLong() ?: 0L) * 2L
+            }
+            step.runCommand?.let {
+                stepObjBytes += it.commandLine.length.toLong() * 2L
+                stepObjBytes += (it.outputPreview?.length?.toLong() ?: 0L) * 2L
+            }
+            step.codeAction?.let {
+                stepObjBytes += (it.fileContent?.length?.toLong() ?: 0L) * 2L
+                stepObjBytes += it.diffPreviewLines.sumOf { line -> line.length.toLong() * 2L + 40L }
+            }
+            step.fallbackSummary?.let { stepObjBytes += it.length.toLong() * 2L }
+            for (media in step.attachedMedia) {
+                val inlineLen = media.inlineBase64Data?.length?.toLong() ?: 0L
+                val thumbLen = media.thumbnailBase64Data?.length?.toLong() ?: 0L
+                val isImage = media.mimeType.startsWith("image/", ignoreCase = true)
+                val inlineRam = if (inlineLen > 0L) {
+                    val decodedPayload = (inlineLen * 3L) / 4L
+                    if (isImage) maxOf(inlineLen * 2L, decodedPayload * 4L) else inlineLen * 2L
+                } else if (isImage && !media.uri.isNullOrBlank()) {
+                    32L * 1024L // conservative decoded thumbnail/embed surface placeholder
+                } else {
+                    0L
+                }
+                mediaBytes += inlineRam + thumbLen * 2L + 256L
+            }
+        }
+        return CacheMemoryFootprint(
+            stepsObjectBytes = stepObjBytes,
+            mediaEmbedBytes = mediaBytes,
+            renderedMarkdownBytes = renderedMarkdownBytes.coerceAtLeast(0L),
+        )
+    }
+
+    /**
+     * Estimates rebuildable rendered/markdown cache bytes for a conversation's renderable text
+     * (UTF-16 string + AST/layout node expansion factor, distinct from raw step objects).
+     */
+    public fun estimateRenderedMarkdownBytes(steps: List<CascadeStep>): Long {
+        if (steps.isEmpty()) return 0L
+        var total = 0L
+        for (step in steps) {
+            step.plannerResponse?.let { pr ->
+                if (pr.response.isNotEmpty()) {
+                    total += 256L + pr.response.length.toLong() * 3L
+                }
+                pr.thinking?.takeIf { it.isNotEmpty() }?.let { thinking ->
+                    total += 128L + thinking.length.toLong() * 2L
+                }
+            }
+            step.codeAction?.let { ca ->
+                if (ca.diffPreviewLines.isNotEmpty()) {
+                    total += 128L + ca.diffPreviewLines.sumOf { it.length.toLong() * 2L + 32L }
+                }
+            }
+        }
+        return total
     }
 
     /**
      * Estimates in-memory footprint (bytes) of a conversation's steps including object overhead,
      * UTF-16 text payload, and inline media blobs (never confusing compressed wire size with RAM).
      */
-    public fun estimateStepsMemoryBytes(steps: List<CascadeStep>): Long {
-        if (steps.isEmpty()) return 0L
-        var total = 256L
-        for (step in steps) {
-            total += 512L // object headers, metadata, collections
-            step.userInput?.let { total += it.length.toLong() * 2L }
-            step.plannerResponse?.let {
-                total += it.response.length.toLong() * 2L
-                total += (it.thinking?.length?.toLong() ?: 0L) * 2L
-            }
-            step.runCommand?.let {
-                total += it.commandLine.length.toLong() * 2L
-                total += (it.outputPreview?.length?.toLong() ?: 0L) * 2L
-            }
-            step.codeAction?.let {
-                total += (it.fileContent?.length?.toLong() ?: 0L) * 2L
-                total += it.diffPreviewLines.sumOf { line -> line.length.toLong() * 2L + 40L }
-            }
-            step.fallbackSummary?.let { total += it.length.toLong() * 2L }
-            for (media in step.attachedMedia) {
-                total += (media.inlineBase64Data?.length?.toLong() ?: 0L) * 2L
-                total += (media.thumbnailBase64Data?.length?.toLong() ?: 0L) * 2L + 256L
-            }
-        }
-        return total
-    }
+    public fun estimateStepsMemoryBytes(steps: List<CascadeStep>): Long =
+        estimateMemoryFootprint(steps).totalEstimatedBytes
 
     /**
      * Trims a conversation's step list to at most [maxSteps] while preserving:
@@ -211,7 +325,9 @@ public object CacheValueTierPolicy {
         }
         // Always include the latest user prompt + trailing reply even in extreme trims.
         steps.lastOrNull { it.type == CortexStepType.USER_INPUT }?.let { mustKeep[it.stepIndex] = it }
-        val tailCount = (safeMax - mustKeep.size).coerceAtLeast(4)
+        steps.lastOrNull { it.type == CortexStepType.PLANNER_RESPONSE || it.type == CortexStepType.NOTIFY_USER }
+            ?.let { mustKeep[it.stepIndex] = it }
+        val tailCount = (safeMax - mustKeep.size).coerceAtLeast(2)
         for (step in steps.takeLast(tailCount)) {
             mustKeep[step.stepIndex] = step
         }
@@ -222,12 +338,16 @@ public object CacheValueTierPolicy {
      * Computes a deterministic eviction & progressive-trimming plan to bring memory within [budget].
      *
      * Eviction order:
-     * 1. Evict lowest-value tier first (`TIER_D` -> `TIER_C` -> `TIER_B`), oldest real user access LRU within tier.
-     * 2. Under byte pressure, trim distant older pages of remaining sessions before evicting higher tiers.
-     * 3. `TIER_A` (Running / Completed+Unread / Failed+Unread) and `TIER_S` (Active / Waiting) are NEVER
-     *    evicted when count exceeds `maxConversations` alone; under extreme byte pressure, only their
-     *    non-core older history is trimmed (50 -> 20 -> core 4 steps), preserving core progress/reply.
-     * 4. `PINNED_DURABLE` (pending outbox / failed sends) is NEVER evicted or trimmed.
+     * 0. `PINNED_DURABLE` (pending/unconfirmed/failed outbox & attachment refs) NEVER enters eviction queues.
+     * 1. Invalidated entries are evicted unconditionally first.
+     * 2. Oversized single non-durable sessions are trimmed before bulk eviction.
+     * 3. Unhit preloads are evicted before touching offscreen renders or user-read chats.
+     * 4. Offscreen rebuildable renders (markdown/display caches) are dropped under byte pressure.
+     * 5. Ordinary read (`TIER_C`) far-from-viewport older pages are trimmed before evicting read/pinned chats.
+     * 6. Evict lowest-value tiers (`TIER_E` archived -> `TIER_D` long-untouched -> `TIER_C` read -> `TIER_B` recent/pinned),
+     *    preferring lowest refetch-cost weight and oldest real-user-access LRU within each tier.
+     * 7. Under extreme byte pressure, progressively shrink non-core history of high-value chats (`50 -> 20 -> 4` core)
+     *    after marking recoverable state for disk persistence; Running & Completed+Unread core content is evicted LAST.
      */
     public fun planEviction(
         entries: List<ConversationCacheSignals>,
@@ -245,15 +365,48 @@ public object CacheValueTierPolicy {
         val toEvict = mutableListOf<String>()
         val trimTargets = linkedMapOf<String, Int>()
         val reasons = linkedMapOf<String, String>()
+        val persistBeforeRelease = linkedSetOf<String>()
+        val stagesApplied = mutableListOf<String>()
+        var dropOffscreenRendered = false
 
         var remainingCount = entries.size
-        var remainingBytes = entries.sumOf { it.estimatedMemoryBytes.coerceAtLeast(0L) }
+        var remainingBytes = entries.sumOf { it.effectiveMemoryBytes }
+
+        fun effectiveRemainingBytesFor(entry: ConversationCacheSignals): Long {
+            val base = entry.effectiveMemoryBytes
+            val renderDeduction = if (dropOffscreenRendered && !entry.isActiveVisible) {
+                entry.renderedMarkdownBytes.coerceAtLeast(0L).coerceAtMost(base)
+            } else {
+                0L
+            }
+            val afterRender = (base - renderDeduction).coerceAtLeast(0L)
+            val trimmedCap = trimTargets[entry.cascadeId]
+            return if (trimmedCap != null && entry.stepCount > 0 && trimmedCap < entry.stepCount) {
+                (afterRender * trimmedCap) / entry.stepCount
+            } else {
+                afterRender
+            }
+        }
+
+        // Step 0: Evict explicitly invalidated entries unconditionally first (even when under budget).
+        val invalidatedEntries = entries.filter { it.isInvalidated }.sortedBy { it.cascadeId }
+        if (invalidatedEntries.isNotEmpty()) {
+            stagesApplied.add("invalidated")
+            for (entry in invalidatedEntries) {
+                toEvict.add(entry.cascadeId)
+                reasons[entry.cascadeId] = "evict_invalidated"
+                remainingCount -= 1
+                remainingBytes = (remainingBytes - entry.effectiveMemoryBytes).coerceAtLeast(0L)
+            }
+        }
 
         // Step 1: Trim any oversized single non-durable session first to reclaim RAM without full eviction.
         for (entry in entries) {
+            if (entry.cascadeId in reasons) continue
             val tier = tierById[entry.cascadeId] ?: CacheValueTier.TIER_D
             if (tier == CacheValueTier.PINNED_DURABLE) continue
-            if (entry.estimatedMemoryBytes > budget.maxSingleSessionBytes && entry.stepCount > budget.readSessionTrimSteps) {
+            val entryBytes = entry.effectiveMemoryBytes
+            if (entryBytes > budget.maxSingleSessionBytes && entry.stepCount > budget.readSessionTrimSteps) {
                 val targetSteps = if (tier.priorityRank <= CacheValueTier.TIER_A.priorityRank) {
                     budget.protectedSessionTrimSteps
                 } else {
@@ -261,39 +414,130 @@ public object CacheValueTierPolicy {
                 }
                 if (entry.stepCount > targetSteps) {
                     trimTargets[entry.cascadeId] = targetSteps
-                    val reclaimed = (entry.estimatedMemoryBytes * (entry.stepCount - targetSteps)) / entry.stepCount
+                    if (tier.priorityRank <= CacheValueTier.TIER_A.priorityRank) {
+                        persistBeforeRelease.add(entry.cascadeId)
+                    }
+                    val reclaimed = (entryBytes * (entry.stepCount - targetSteps)) / entry.stepCount
                     remainingBytes = (remainingBytes - reclaimed).coerceAtLeast(0L)
                 }
             }
         }
 
-        // Step 2: Evict lowest-value tiers (`TIER_D` -> `TIER_C` -> `TIER_B`), preferring lowest
-        // refetch-cost weight and oldest real-user-access LRU within each tier.
+        // Step 2: Evict unhit preloads first whenever over count or byte budget.
+        val unhitPreloads = entries
+            .filter { entry ->
+                if (entry.cascadeId in reasons) return@filter false
+                val tier = tierById[entry.cascadeId] ?: CacheValueTier.TIER_D
+                tier == CacheValueTier.TIER_D && entry.isPreloadOnly && entry.lastRealUserAccessEpochMs <= 0L
+            }
+            .sortedWith(
+                compareBy<ConversationCacheSignals> { refetchCostWeight(it) }
+                    .thenByDescending { it.effectiveMemoryBytes }
+                    .thenBy { it.cascadeId },
+            )
+        if (unhitPreloads.isNotEmpty() &&
+            (remainingCount > budget.maxConversations || remainingBytes > budget.maxTotalEstimatedBytes)
+        ) {
+            var evictedAnyPreload = false
+            for (candidate in unhitPreloads) {
+                if (remainingCount <= budget.maxConversations && remainingBytes <= budget.maxTotalEstimatedBytes) {
+                    break
+                }
+                val bytesNow = effectiveRemainingBytesFor(candidate)
+                toEvict.add(candidate.cascadeId)
+                trimTargets.remove(candidate.cascadeId)
+                reasons[candidate.cascadeId] = "evict_unhit_preload"
+                remainingCount -= 1
+                remainingBytes = (remainingBytes - bytesNow).coerceAtLeast(0L)
+                evictedAnyPreload = true
+            }
+            if (evictedAnyPreload) stagesApplied.add("unhit_preloads")
+        }
+
+        // Step 3: Under byte pressure, drop offscreen rebuildable renders (markdown/display caches)
+        // before trimming ordinary read pages or evicting higher-value tiers.
+        if (remainingBytes > budget.maxTotalEstimatedBytes) {
+            val reclaimableRenderBytes = entries.sumOf { entry ->
+                if (entry.cascadeId in reasons || entry.isActiveVisible) 0L
+                else entry.renderedMarkdownBytes.coerceAtLeast(0L)
+            }
+            if (reclaimableRenderBytes > 0L) {
+                dropOffscreenRendered = true
+                remainingBytes = (remainingBytes - reclaimableRenderBytes).coerceAtLeast(0L)
+                stagesApplied.add("offscreen_renders")
+            }
+        }
+
+        // Step 4: Under byte pressure (while within conversation count), trim far-from-viewport older pages
+        // of ordinary read chats (TIER_C) before evicting whole conversations.
+        if (remainingBytes > budget.maxTotalEstimatedBytes && remainingCount <= budget.maxConversations) {
+            val readTrimCandidates = entries
+                .filter { entry ->
+                    entry.cascadeId !in reasons &&
+                        tierById[entry.cascadeId] == CacheValueTier.TIER_C &&
+                        entry.stepCount > 0
+                }
+                .sortedWith(
+                    compareBy<ConversationCacheSignals> { refetchCostWeight(it) }
+                        .thenBy { it.lastRealUserAccessEpochMs }
+                        .thenByDescending { it.effectiveMemoryBytes }
+                        .thenBy { it.cascadeId },
+                )
+            val readShrinkStages = listOf(50, 20, 8).filter { it <= budget.readSessionTrimSteps || it < 50 }
+            var trimmedAnyRead = false
+            for (stageSteps in readShrinkStages) {
+                if (remainingBytes <= budget.maxTotalEstimatedBytes) break
+                for (candidate in readTrimCandidates) {
+                    if (remainingBytes <= budget.maxTotalEstimatedBytes) break
+                    val currentCap = trimTargets[candidate.cascadeId] ?: candidate.stepCount
+                    if (currentCap > stageSteps) {
+                        val beforeBytes = effectiveRemainingBytesFor(candidate)
+                        trimTargets[candidate.cascadeId] = stageSteps
+                        val afterBytes = effectiveRemainingBytesFor(candidate)
+                        remainingBytes = (remainingBytes - (beforeBytes - afterBytes)).coerceAtLeast(0L)
+                        trimmedAnyRead = true
+                    }
+                }
+            }
+            if (trimmedAnyRead) stagesApplied.add("ordinary_read_older_pages")
+        }
+
+        // Step 5: Evict remaining evictable tiers (`TIER_E` archived -> `TIER_D` long-untouched ->
+        // `TIER_C` ordinary read -> `TIER_B` recent/pinned), preferring lowest refetch-cost weight
+        // and oldest real-user-access LRU within each tier.
         val evictableCandidates = entries
-            .filter { (tierById[it.cascadeId] ?: CacheValueTier.TIER_D).priorityRank >= CacheValueTier.TIER_B.priorityRank }
+            .filter { entry ->
+                entry.cascadeId !in reasons &&
+                    (tierById[entry.cascadeId] ?: CacheValueTier.TIER_D).priorityRank >= CacheValueTier.TIER_B.priorityRank
+            }
             .sortedWith(
                 compareByDescending<ConversationCacheSignals> { (tierById[it.cascadeId] ?: CacheValueTier.TIER_D).priorityRank }
                     .thenBy { refetchCostWeight(it) }
                     .thenBy { it.lastRealUserAccessEpochMs }
                     .thenBy { it.userVisitCount }
-                    .thenByDescending { it.estimatedMemoryBytes }
+                    .thenByDescending { it.effectiveMemoryBytes }
                     .thenBy { it.cascadeId },
             )
 
+        var evictedOrdinaryTier = false
         for (candidate in evictableCandidates) {
             if (remainingCount <= budget.maxConversations && remainingBytes <= budget.maxTotalEstimatedBytes) {
                 break
             }
             val tier = tierById[candidate.cascadeId] ?: CacheValueTier.TIER_D
+            val bytesNow = effectiveRemainingBytesFor(candidate)
             toEvict.add(candidate.cascadeId)
             trimTargets.remove(candidate.cascadeId)
             reasons[candidate.cascadeId] = "evict_${tier.label}"
             remainingCount -= 1
-            remainingBytes = (remainingBytes - candidate.estimatedMemoryBytes).coerceAtLeast(0L)
+            remainingBytes = (remainingBytes - bytesNow).coerceAtLeast(0L)
+            evictedOrdinaryTier = true
         }
+        if (evictedOrdinaryTier) stagesApplied.add("lower_tiers")
 
-        // Step 3: If STILL over hard byte budget (e.g., many TIER_A Running/Unread sessions under CRITICAL memory),
-        // progressively shrink non-core history of TIER_A (and non-active TIER_S) while preserving core progress/final reply.
+        // Step 6: If STILL over hard byte budget (e.g. many TIER_A Running/Unread sessions under CRITICAL memory),
+        // progressively shrink non-core history of TIER_A and non-active TIER_S (`50 -> 20 -> 4` core reply/required state)
+        // while marking recoverable state for disk persistence before releasing RAM.
         if (remainingBytes > budget.maxTotalEstimatedBytes) {
             val shrinkStages = listOf(50, 20, 4)
             val protectedCandidates = entries
@@ -307,20 +551,73 @@ public object CacheValueTierPolicy {
                     compareByDescending<ConversationCacheSignals> { (tierById[it.cascadeId] ?: CacheValueTier.TIER_A).priorityRank }
                         .thenBy { refetchCostWeight(it) }
                         .thenBy { it.lastRealUserAccessEpochMs }
-                        .thenByDescending { it.estimatedMemoryBytes },
+                        .thenByDescending { it.effectiveMemoryBytes }
+                        .thenBy { it.cascadeId },
                 )
+            var shrunkHighValue = false
             for (stageSteps in shrinkStages) {
                 if (remainingBytes <= budget.maxTotalEstimatedBytes) break
                 for (candidate in protectedCandidates) {
                     if (remainingBytes <= budget.maxTotalEstimatedBytes) break
                     val currentCap = trimTargets[candidate.cascadeId] ?: candidate.stepCount
                     if (currentCap > stageSteps && candidate.stepCount > 0) {
+                        val beforeBytes = effectiveRemainingBytesFor(candidate)
                         trimTargets[candidate.cascadeId] = stageSteps
-                        val deltaSteps = currentCap - stageSteps
-                        val reclaimed = (candidate.estimatedMemoryBytes * deltaSteps) / candidate.stepCount
-                        remainingBytes = (remainingBytes - reclaimed).coerceAtLeast(0L)
+                        persistBeforeRelease.add(candidate.cascadeId)
+                        val afterBytes = effectiveRemainingBytesFor(candidate)
+                        remainingBytes = (remainingBytes - (beforeBytes - afterBytes)).coerceAtLeast(0L)
+                        shrunkHighValue = true
                     }
                 }
+            }
+            if (shrunkHighValue) stagesApplied.add("high_value_progressive_shrink")
+
+            // Step 6b: If STILL over hard cap, trim active visible session's far-from-viewport older history (`50 -> 20`).
+            if (remainingBytes > budget.maxTotalEstimatedBytes) {
+                val activeCandidates = entries.filter { entry ->
+                    entry.cascadeId !in reasons &&
+                        entry.isActiveVisible &&
+                        tierById[entry.cascadeId] != CacheValueTier.PINNED_DURABLE &&
+                        entry.stepCount > 20
+                }
+                for (stageSteps in listOf(50, 20)) {
+                    if (remainingBytes <= budget.maxTotalEstimatedBytes) break
+                    for (candidate in activeCandidates) {
+                        if (remainingBytes <= budget.maxTotalEstimatedBytes) break
+                        val currentCap = trimTargets[candidate.cascadeId] ?: candidate.stepCount
+                        if (currentCap > stageSteps) {
+                            val beforeBytes = effectiveRemainingBytesFor(candidate)
+                            trimTargets[candidate.cascadeId] = stageSteps
+                            persistBeforeRelease.add(candidate.cascadeId)
+                            val afterBytes = effectiveRemainingBytesFor(candidate)
+                            remainingBytes = (remainingBytes - (beforeBytes - afterBytes)).coerceAtLeast(0L)
+                        }
+                    }
+                }
+            }
+
+            // Step 7 (Absolute last resort): If hard byte cap STILL cannot be met after shrinking
+            // every non-durable chat to core minimal state, persist recoverable state to disk and
+            // release non-active TIER_A from RAM (Running & Completed+Unread core evicted LAST).
+            // PINNED_DURABLE (outbox) is NEVER evicted even here.
+            if (remainingBytes > budget.maxTotalEstimatedBytes) {
+                val lastResortCandidates = protectedCandidates.filter { entry ->
+                    val tier = tierById[entry.cascadeId] ?: CacheValueTier.TIER_A
+                    tier == CacheValueTier.TIER_A
+                }
+                var evictedLastResort = false
+                for (candidate in lastResortCandidates) {
+                    if (remainingBytes <= budget.maxTotalEstimatedBytes) break
+                    val bytesNow = effectiveRemainingBytesFor(candidate)
+                    persistBeforeRelease.add(candidate.cascadeId)
+                    toEvict.add(candidate.cascadeId)
+                    trimTargets.remove(candidate.cascadeId)
+                    reasons[candidate.cascadeId] = "evict_last_resort_hard_cap_${(tierById[candidate.cascadeId] ?: CacheValueTier.TIER_A).label}"
+                    remainingCount -= 1
+                    remainingBytes = (remainingBytes - bytesNow).coerceAtLeast(0L)
+                    evictedLastResort = true
+                }
+                if (evictedLastResort) stagesApplied.add("high_value_last_resort")
             }
         }
 
@@ -328,8 +625,12 @@ public object CacheValueTierPolicy {
             cascadeIdsToEvict = toEvict,
             cascadeStepTrimTargets = trimTargets,
             evictionReasonsByCascadeId = reasons,
+            dropOffscreenRenderedCaches = dropOffscreenRendered,
+            cascadeIdsToPersistBeforeTrimOrEvict = persistBeforeRelease.toList(),
+            evictionStagesApplied = stagesApplied,
         )
     }
 
     public const val DEFAULT_RECENT_ACCESS_WINDOW_MS: Long = 30L * 60L * 1_000L
+    public const val DEFAULT_LONG_UNTOUCHED_WINDOW_MS: Long = 24L * 3600L * 1_000L
 }

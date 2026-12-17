@@ -1673,14 +1673,40 @@ public data class CascadeStep(
          * starting at `stepIndex > 0` or contains disjoint cached intervals.
          */
         public fun earliestNonTerminalServerStepIndex(steps: List<CascadeStep>): Int? =
-            steps.firstOrNull { step ->
-                !step.isQueuedInOutbox && (
-                    step.status == CortexStepStatus.IN_PROGRESS ||
-                        step.status == CortexStepStatus.PENDING ||
-                        step.status == CortexStepStatus.WAITING ||
-                        step.status == CortexStepStatus.BLOCKED
-                    )
-            }?.stepIndex
+            steps.asSequence()
+                .filter { step ->
+                    !step.isQueuedInOutbox && (
+                        step.status == CortexStepStatus.IN_PROGRESS ||
+                            step.status == CortexStepStatus.PENDING ||
+                            step.status == CortexStepStatus.WAITING ||
+                            step.status == CortexStepStatus.BLOCKED
+                        )
+                }
+                .minOfOrNull { it.stepIndex }
+
+        /**
+         * Computes the safe **absolute server `stepIndex`** to anchor incremental delta sync from,
+         * even when [steps] is a tail cache starting at `stepIndex > 0` (e.g. `[3601..3700]`) or
+         * contains gaps. Never returns a 0-based array offset (`50`) in place of an absolute
+         * server index (`3651`).
+         */
+        public fun incrementalSyncAnchorServerStepIndex(
+            steps: List<CascadeStep>,
+            defaultBacktrackSteps: Int = 1,
+            maxNonTerminalBacktrack: Int = 200,
+        ): Int? {
+            val confirmed = steps.filter { !it.isQueuedInOutbox && it.stepIndex >= 0 }
+            if (confirmed.isEmpty()) return null
+            val minIndex = confirmed.minOf { it.stepIndex }
+            val maxIndex = confirmed.maxOf { it.stepIndex }
+            val defaultAnchor = maxOf(minIndex, maxIndex - defaultBacktrackSteps.coerceAtLeast(0))
+            val earliestNonTerminal = earliestNonTerminalServerStepIndex(confirmed)
+            if (earliestNonTerminal != null && earliestNonTerminal < defaultAnchor) {
+                val boundedFloor = maxOf(minIndex, maxIndex - maxNonTerminalBacktrack.coerceAtLeast(1))
+                return maxOf(earliestNonTerminal, boundedFloor)
+            }
+            return defaultAnchor
+        }
 
         /**
          * Computes maximal contiguous `[startIndex, endIndexExclusive)` intervals covered by

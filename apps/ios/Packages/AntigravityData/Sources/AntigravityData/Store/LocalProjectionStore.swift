@@ -126,6 +126,15 @@ public struct PersistedFailedSendRecord: Codable, Sendable, Equatable {
     public let attemptCount: Int
     public let failedAt: Date
     public let clientMessageId: String?
+    public let deliveryStateCode: String
+
+    public var deliveryState: SendDeliveryState {
+        SendDeliveryState.fromWireValue(deliveryStateCode)
+    }
+
+    public var isDeliveryOutcomeUnknown: Bool {
+        deliveryState == .unknownPendingReconciliation
+    }
 
     public init(
         cascadeId: String,
@@ -136,7 +145,8 @@ public struct PersistedFailedSendRecord: Codable, Sendable, Equatable {
         errorMessage: String = "Failed to send message",
         attemptCount: Int = 0,
         failedAt: Date = Date(),
-        clientMessageId: String? = nil
+        clientMessageId: String? = nil,
+        deliveryStateCode: String = SendDeliveryState.failed.rawValue
     ) {
         self.cascadeId = cascadeId
         self.stepIndex = stepIndex
@@ -147,11 +157,12 @@ public struct PersistedFailedSendRecord: Codable, Sendable, Equatable {
         self.attemptCount = attemptCount
         self.failedAt = failedAt
         self.clientMessageId = clientMessageId
+        self.deliveryStateCode = deliveryStateCode
     }
 
     private enum CodingKeys: String, CodingKey {
         case cascadeId, stepIndex, message, attachments, deliveryStrategy
-        case errorMessage, attemptCount, failedAt, clientMessageId
+        case errorMessage, attemptCount, failedAt, clientMessageId, deliveryStateCode
     }
 
     public init(from decoder: Decoder) throws {
@@ -165,6 +176,7 @@ public struct PersistedFailedSendRecord: Codable, Sendable, Equatable {
         self.attemptCount = try c.decodeIfPresent(Int.self, forKey: .attemptCount) ?? 0
         self.failedAt = try c.decodeIfPresent(Date.self, forKey: .failedAt) ?? Date()
         self.clientMessageId = try c.decodeIfPresent(String.self, forKey: .clientMessageId)
+        self.deliveryStateCode = try c.decodeIfPresent(String.self, forKey: .deliveryStateCode) ?? SendDeliveryState.failed.rawValue
     }
 }
 
@@ -571,11 +583,128 @@ public actor LocalProjectionStore {
 
     private var protectedCascadeIds: Set<String> = []
     private var lastDiskTouchAtByCascade: [String: Date] = [:]
+    private var lastRealUserAccessEpochMsByCascade: [String: Int64] = [:]
+    private var userVisitCountByCascade: [String: Int] = [:]
+    private var preloadOnlyCascadeIds: Set<String> = []
+    private var hostScopeByCascade: [String: String] = [:]
+    private var activeAccountScopeKey: String = ""
+
+    /// Records an explicit real user open/read (NEVER called by preload, preview, or summary refresh).
+    public func recordRealUserVisit(cascadeId: String, nowEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) {
+        guard !cascadeId.isEmpty else { return }
+        preloadOnlyCascadeIds.remove(cascadeId)
+        lastRealUserAccessEpochMsByCascade[cascadeId] = nowEpochMs
+        userVisitCountByCascade[cascadeId, default: 0] += 1
+    }
+
+    /// Marks a conversation as inserted solely by background preload until a real user visits it.
+    public func recordPreloadInsert(cascadeId: String) {
+        guard !cascadeId.isEmpty else { return }
+        if lastRealUserAccessEpochMsByCascade[cascadeId] == nil {
+            preloadOnlyCascadeIds.insert(cascadeId)
+        }
+    }
+
+    public func lastRealUserAccessEpochMs(for cascadeId: String) -> Int64 {
+        lastRealUserAccessEpochMsByCascade[cascadeId] ?? 0
+    }
+
+    public func isPreloadOnly(cascadeId: String) -> Bool {
+        preloadOnlyCascadeIds.contains(cascadeId)
+    }
+
+    public func setAccountScope(_ accountScopeKey: String) {
+        activeAccountScopeKey = accountScopeKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public func registerCascadeHostScope(cascadeId: String, hostScopeKey: String) {
+        let cleanHost = hostScopeKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cascadeId.isEmpty, !cleanHost.isEmpty else { return }
+        hostScopeByCascade[cascadeId] = cleanHost
+    }
+
+    /// Returns cached steps ONLY when `expectedHostScopeKey` matches the registered host scope
+    /// (zero cross-host cache hits).
+    public func loadProjectedStepsForHost(cascadeId: String, expectedHostScopeKey: String) -> [CascadeStep] {
+        guard !cascadeId.isEmpty else { return [] }
+        let expected = expectedHostScopeKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !expected.isEmpty, let registered = hostScopeByCascade[cascadeId], !registered.isEmpty, registered != expected {
+            return []
+        }
+        return loadProjectedSteps(cascadeId: cascadeId)
+    }
+
+    /// Returns separated RAM byte estimates across steps/objects, images/embeds, and markdown/rendered caches.
+    public func memoryFootprintSummary() -> CacheMemoryFootprint {
+        var total = CacheMemoryFootprint()
+        for (_, steps) in cachedStepsByCascade {
+            let rendered = CacheValueTierPolicy.estimateRenderedMarkdownBytes(steps: steps)
+            total = total + CacheValueTierPolicy.estimateMemoryFootprint(steps: steps, renderedMarkdownBytes: rendered)
+        }
+        return total
+    }
 
     /// Updates high-value cascade IDs (Active, Waiting, Running, Unread, Pending Outbox)
     /// that memory and disk pruning protect before evicting ordinary read history.
     public func updateProtectedCascadeIds(_ ids: Set<String>) {
         protectedCascadeIds = ids
+    }
+
+    /// Applies a value-tiered memory eviction & progressive window-shrinking plan (`50 -> 20 -> 4` core)
+    /// while persisting recoverable high-value state to disk BEFORE releasing RAM.
+    /// Pending outbox and failed sends remain in independent durable storage and are never evicted.
+    @discardableResult
+    public func enforceMemoryBudget(
+        signals: [ConversationCacheSignals],
+        pressureLevel: MemoryPressureLevel = .normal,
+        nowEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        budgetOverride: CacheBudgetConfig? = nil
+    ) -> CacheEvictionPlan {
+        let budget = budgetOverride ?? CacheBudgetConfig.forPressure(pressureLevel)
+        let plan = CacheValueTierPolicy.planEviction(
+            entries: signals,
+            budget: budget,
+            nowEpochMs: nowEpochMs
+        )
+        // Persist recoverable full state to disk BEFORE shrinking or evicting RAM.
+        for cid in plan.cascadeIdsToPersistBeforeTrimOrEvict {
+            if let fullSteps = cachedStepsByCascade[cid], !fullSteps.isEmpty {
+                persistStepsToDiskOnly(fullSteps, for: cid)
+            }
+        }
+        let evictSet = Set(plan.cascadeIdsToEvict)
+        for cid in evictSet {
+            cachedStepsByCascade.removeValue(forKey: cid)
+            cachedStepsAccessOrder.removeAll { $0 == cid }
+            stepReadMirror.remove(cid)
+            preloadOnlyCascadeIds.remove(cid)
+        }
+        for (cid, targetSteps) in plan.cascadeStepTrimTargets where !evictSet.contains(cid) {
+            if let existing = cachedStepsByCascade[cid], existing.count > targetSteps {
+                let trimmed = CacheValueTierPolicy.trimStepsPreservingCore(existing, maxSteps: targetSteps)
+                cachedStepsByCascade[cid] = trimmed
+                stepReadMirror.set(trimmed, for: cid)
+            }
+        }
+        return plan
+    }
+
+    private func persistStepsToDiskOnly(_ steps: [CascadeStep], for cascadeId: String) {
+        let diskSteps: [CascadeStep] = steps.map { step in
+            guard !step.isQueuedInOutbox, !step.attachedMedia.isEmpty else { return step }
+            let compacted = step.attachedMedia.map { $0.compactedForDiskCache() }
+            if compacted == step.attachedMedia { return step }
+            var copy = step
+            copy.attachedMedia = compacted
+            return copy
+        }
+        let safeKey = Self.sanitizedFileKey(for: cascadeId)
+        let fileName = "steps_\(safeKey).json"
+        let file = storageDirectory.appendingPathComponent(fileName)
+        if let data = try? JSONEncoder().encode(diskSteps) {
+            writeAtomically(data, to: file)
+            prunePersistedStepFilesIfNeeded(protectingFileName: fileName, writtenByteSize: data.count)
+        }
     }
 
     /// Trims in-memory step cache under OS memory pressure while protecting high-value cascades.
@@ -590,6 +719,7 @@ public actor LocalProjectionStore {
             if toDrop > 0 && !allProtected.contains(cid) {
                 cachedStepsByCascade.removeValue(forKey: cid)
                 stepReadMirror.remove(cid)
+                preloadOnlyCascadeIds.remove(cid)
                 toDrop -= 1
             } else {
                 kept.append(cid)
@@ -598,32 +728,51 @@ public actor LocalProjectionStore {
         cachedStepsAccessOrder = kept
     }
 
-    private func recordInMemoryStepCache(_ steps: [CascadeStep], for cascadeId: String) {
+    private func recordInMemoryStepCache(_ steps: [CascadeStep], for cascadeId: String, isPreload: Bool = false) {
         cachedStepsByCascade[cascadeId] = steps
         stepReadMirror.set(steps, for: cascadeId)
-        cachedStepsAccessOrder.removeAll { $0 == cascadeId }
-        cachedStepsAccessOrder.append(cascadeId)
+        if isPreload {
+            recordPreloadInsert(cascadeId: cascadeId)
+            if !cachedStepsAccessOrder.contains(cascadeId) {
+                cachedStepsAccessOrder.insert(cascadeId, at: 0)
+            }
+        } else {
+            cachedStepsAccessOrder.removeAll { $0 == cascadeId }
+            cachedStepsAccessOrder.append(cascadeId)
+        }
         if cachedStepsAccessOrder.count > maxInMemoryStepCascades {
             let overflow = cachedStepsAccessOrder.count - maxInMemoryStepCascades
             var dropped = 0
-            // Evict unprotected oldest-accessed entries first so Running/Waiting/Unread stay pinned.
+            // Evict unprotected unhit preloads first, then oldest unprotected entries,
+            // so Running/Waiting/Unread/Outbox stay pinned.
+            cachedStepsAccessOrder.removeAll { cid in
+                guard dropped < overflow, cid != cascadeId, !protectedCascadeIds.contains(cid), preloadOnlyCascadeIds.contains(cid) else {
+                    return false
+                }
+                cachedStepsByCascade.removeValue(forKey: cid)
+                stepReadMirror.remove(cid)
+                preloadOnlyCascadeIds.remove(cid)
+                dropped += 1
+                return true
+            }
             cachedStepsAccessOrder.removeAll { cid in
                 guard dropped < overflow, cid != cascadeId, !protectedCascadeIds.contains(cid) else {
                     return false
                 }
                 cachedStepsByCascade.removeValue(forKey: cid)
                 stepReadMirror.remove(cid)
+                preloadOnlyCascadeIds.remove(cid)
                 dropped += 1
                 return true
             }
             while cachedStepsAccessOrder.count > maxInMemoryStepCascades {
-                let evicted = cachedStepsAccessOrder.removeFirst()
-                if evicted == cascadeId {
-                    cachedStepsAccessOrder.append(evicted)
+                guard let evictedIdx = cachedStepsAccessOrder.firstIndex(where: { $0 != cascadeId && !protectedCascadeIds.contains($0) }) else {
                     break
                 }
+                let evicted = cachedStepsAccessOrder.remove(at: evictedIdx)
                 cachedStepsByCascade.removeValue(forKey: evicted)
                 stepReadMirror.remove(evicted)
+                preloadOnlyCascadeIds.remove(evicted)
             }
         }
     }
@@ -774,37 +923,69 @@ public actor LocalProjectionStore {
         return sanitized
     }
 
-    public func saveProjectedSteps(_ steps: [CascadeStep], for cascadeId: String) {
-        // Guard against downgrading an existing 0..N full history (or earlier paged prefix) on disk
-        // when persisting a server-hydrated tail slice (`first.stepIndex > 0`).
+    public func saveProjectedSteps(_ steps: [CascadeStep], for cascadeId: String, isPreload: Bool = false) {
+        // Tail-index-safe merge: preserve contiguous earlier prefixes when persisting a tail slice
+        // AND preserve existing tails when persisting an earlier loaded history page, without
+        // silently stitching across unpageable middle gaps.
         let effectiveSteps: [CascadeStep]
-        if let incomingFirstIdx = steps.first?.stepIndex, incomingFirstIdx > 0 {
+        if let incomingFirstIdx = steps.first?.stepIndex, incomingFirstIdx > 0 || (cachedStepsByCascade[cascadeId]?.first?.stepIndex ?? 0) > 0 {
             let existing = cachedStepsByCascade[cascadeId] ?? loadProjectedSteps(cascadeId: cascadeId)
-            if let existingFirstIdx = existing.first?.stepIndex, existingFirstIdx < incomingFirstIdx {
-                let preservedPrefix = existing.filter { $0.stepIndex < incomingFirstIdx }
-                effectiveSteps = preservedPrefix.isEmpty ? steps : (preservedPrefix + steps)
-            } else {
-                effectiveSteps = steps
-            }
+            effectiveSteps = existing.isEmpty
+                ? steps
+                : CacheValueTierPolicy.mergeTailAwareStepSlices(existing: existing, incoming: steps)
         } else {
             effectiveSteps = steps
         }
-        recordInMemoryStepCache(effectiveSteps, for: cascadeId)
-        let diskSteps: [CascadeStep] = effectiveSteps.map { step in
-            guard !step.isQueuedInOutbox, !step.attachedMedia.isEmpty else { return step }
-            let compacted = step.attachedMedia.map { $0.compactedForDiskCache() }
-            if compacted == step.attachedMedia { return step }
-            var copy = step
-            copy.attachedMedia = compacted
-            return copy
+        recordInMemoryStepCache(effectiveSteps, for: cascadeId, isPreload: isPreload)
+        persistStepsToDiskOnly(effectiveSteps, for: cascadeId)
+    }
+
+    /// Explicit user deletion: strictly removes RAM, disk steps, failed sends, outbox entries, and
+    /// protection flags for `cascadeId`. Business-value protection NEVER overrides explicit deletion.
+    public func deleteConversationCache(for cascadeId: String) {
+        guard !cascadeId.isEmpty else { return }
+        protectedCascadeIds.remove(cascadeId)
+        preloadOnlyCascadeIds.remove(cascadeId)
+        lastRealUserAccessEpochMsByCascade.removeValue(forKey: cascadeId)
+        userVisitCountByCascade.removeValue(forKey: cascadeId)
+        lastDiskTouchAtByCascade.removeValue(forKey: cascadeId)
+        hostScopeByCascade.removeValue(forKey: cascadeId)
+        removeProjectedSteps(for: cascadeId)
+        removeFailedSend(cascadeId: cascadeId)
+        ensureOutboxLoaded()
+        let beforeOutbox = outboxQueue.count
+        outboxQueue.removeAll { $0.cascadeId == cascadeId }
+        if outboxQueue.count != beforeOutbox {
+            persistOutbox()
         }
-        let safeKey = Self.sanitizedFileKey(for: cascadeId)
-        let fileName = "steps_\(safeKey).json"
-        let file = storageDirectory.appendingPathComponent(fileName)
-        if let data = try? JSONEncoder().encode(diskSteps) {
-            writeAtomically(data, to: file)
-            prunePersistedStepFilesIfNeeded(protectingFileName: fileName, writtenByteSize: data.count)
+    }
+
+    /// Strictly purges an unbound/removed host's projection shard and every conversation cache
+    /// bound to `hostScopeKey` (including previously protected Running/Unread sessions).
+    public func unbindHostAndPurgeCache(hostScopeKey: String, cascadeIds: Set<String> = []) {
+        let cleanHost = hostScopeKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        ensureHostProjectionsLoaded()
+        if !cleanHost.isEmpty {
+            cachedHostProjections.removeValue(forKey: cleanHost)
+            let safeKey = Self.sanitizedHostFileKey(for: cleanHost)
+            let hostFile = hostsDirectory.appendingPathComponent("host_\(safeKey).json")
+            try? FileManager.default.removeItem(at: hostFile)
         }
+        let tagged = Set(hostScopeByCascade.filter { $0.value == cleanHost }.keys)
+        for cid in tagged.union(cascadeIds) where !cid.isEmpty {
+            deleteConversationCache(for: cid)
+        }
+    }
+
+    /// Account sign-out / switch: strictly isolates and wipes all caches including outbox queue
+    /// and failed sends so zero cross-account hits or outbox leaks can ever occur.
+    public func switchAccountScope(to newAccountScopeKey: String) {
+        let cleanNew = newAccountScopeKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanNew.isEmpty && activeAccountScopeKey == cleanNew {
+            return
+        }
+        clearCachedProjections(includeOutbox: true)
+        activeAccountScopeKey = cleanNew
     }
 
     public func removeProjectedSteps(for cascadeId: String) {
@@ -1081,7 +1262,7 @@ public actor LocalProjectionStore {
 
     /// Clears persisted conversation summaries, per-host shards, paired host roster, projects,
     /// automations, and per-cascade step caches on explicit sign-out / disconnect.
-    public func clearCachedProjections() {
+    public func clearCachedProjections(includeOutbox: Bool = false) {
         cachedSummaries.removeAll()
         cachedProjects.removeAll()
         cachedHostProjections.removeAll()
@@ -1099,10 +1280,18 @@ public actor LocalProjectionStore {
         failedSendsByCascade.removeAll()
         hasLoadedFailedSendsFromDisk = true
         lastDiskTouchAtByCascade.removeAll()
+        lastRealUserAccessEpochMsByCascade.removeAll()
+        userVisitCountByCascade.removeAll()
+        preloadOnlyCascadeIds.removeAll()
+        hostScopeByCascade.removeAll()
         protectedCascadeIds.removeAll()
+        if includeOutbox {
+            outboxQueue.removeAll()
+            hasLoadedOutboxFromDisk = true
+        }
 
         let fm = FileManager.default
-        let fixedFiles = [
+        var fixedFiles = [
             "summaries_projection.json",
             "projects_projection.json",
             "hosts_projection.json",
@@ -1112,6 +1301,9 @@ public actor LocalProjectionStore {
             "customizations_catalog.json",
             "failed_sends.json"
         ]
+        if includeOutbox {
+            fixedFiles.append("outbox_queue.json")
+        }
         for name in fixedFiles {
             try? fm.removeItem(at: storageDirectory.appendingPathComponent(name))
         }

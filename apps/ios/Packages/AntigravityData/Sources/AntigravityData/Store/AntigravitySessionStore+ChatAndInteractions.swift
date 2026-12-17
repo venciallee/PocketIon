@@ -1112,15 +1112,20 @@ extension AntigravitySessionStore {
                     }
                 }
                 await preSendPersistTask.value
-                await storeRef.removeOutboxEntry(id: outboxEntry.id)
+                if usesSwiftOutboxForInFlightSend {
+                    await storeRef.removeOutboxEntry(id: outboxEntry.id)
+                }
                 if let self {
-                    self.pendingOutboxCount = await storeRef.loadPendingOutbox().count
+                    let swiftCount = await storeRef.loadPendingOutbox().count
+                    self.pendingOutboxCount = max(swiftCount, self.kmpPendingOutboxCount)
                 }
             } catch {
                 await preSendPersistTask.value
                 if let self {
-                    let stepsAdvanced = (self.stepsByCascadeId[targetCascadeId]?.count ?? 0) > currentSteps.count
-                    let confirmedMatchingUser = !isOptimisticCid
+                    let latestSteps = self.stepsByCascadeId[targetCascadeId] ?? []
+                    let stepsAdvanced = latestSteps.count > currentSteps.count
+                        || CascadeStep.coveredStepExtent(in: latestSteps) > CascadeStep.coveredStepExtent(in: currentSteps)
+                    let confirmedMatchingUser = (!didCallStartCascade || didAllocateServerCascade)
                         && !targetCascadeId.isEmpty
                         && !targetCascadeId.hasPrefix("cas-")
                         && self.hasConfirmedMatchingUserInput(
@@ -1138,8 +1143,11 @@ extension AntigravitySessionStore {
                             isDeviceNetworkReachable: self.isDeviceNetworkReachable
                         )
                     if (stepsAdvanced || confirmedMatchingUser) && !targetCascadeId.isEmpty {
-                        await storeRef.removeOutboxEntry(id: outboxEntry.id)
-                        self.pendingOutboxCount = await storeRef.loadPendingOutbox().count
+                        if usesSwiftOutboxForInFlightSend {
+                            await storeRef.removeOutboxEntry(id: outboxEntry.id)
+                        }
+                        let swiftCount = await storeRef.loadPendingOutbox().count
+                        self.pendingOutboxCount = max(swiftCount, self.kmpPendingOutboxCount)
                         self.lastFailedSendByCascadeId.removeValue(forKey: targetCascadeId)
                         // Turn already started streaming on backend despite unary HTTP timeout; keep polling steps
                         self.syncStepsForCascade(
@@ -1200,13 +1208,20 @@ extension AntigravitySessionStore {
                         }
                         self.schedulePendingOutboxAutoReplay()
                     } else {
-                        await storeRef.removeOutboxEntry(id: outboxEntry.id)
+                        if usesSwiftOutboxForInFlightSend {
+                            await storeRef.removeOutboxEntry(id: outboxEntry.id)
+                        }
                         self.retryingOutboxByCascadeId.removeValue(forKey: targetCascadeId)
                         let swiftCount = await storeRef.loadPendingOutbox().count
                         self.pendingOutboxCount = max(swiftCount, self.kmpPendingOutboxCount)
                         self.optimisticActiveUntilByCascadeId.removeValue(forKey: targetCascadeId)
                         let formatted = ProtocolCompatibilityEngine.formatUserFacingSendError(error)
                         self.stepLoadErrorText = Self.formatSendBannerMessage(formatted)
+                        let deliveryUnknown = (!didCallStartCascade || didAllocateServerCascade || summaryIsCloud)
+                            && Self.isAmbiguousMidFlightSendFailure(
+                                error,
+                                isDeviceNetworkReachable: self.isDeviceNetworkReachable
+                            )
                         let failedRecord = FailedSendSnapshot(
                             cascadeId: targetCascadeId,
                             stepIndex: nextIndex,
@@ -1216,7 +1231,10 @@ extension AntigravitySessionStore {
                             errorMessage: formatted,
                             attemptCount: 0,
                             failedAt: Date(),
-                            clientMessageId: clientMessageId
+                            clientMessageId: clientMessageId,
+                            deliveryStateCode: deliveryUnknown
+                                ? SendDeliveryState.unknownPendingReconciliation.rawValue
+                                : SendDeliveryState.failed.rawValue
                         )
                         self.lastFailedSendByCascadeId[targetCascadeId] = failedRecord
                         await storeRef.saveFailedSend(failedRecord)
@@ -1248,6 +1266,91 @@ extension AntigravitySessionStore {
             if !cid.isEmpty {
                 stepLoadErrorText = nil
                 syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: false, bypassIdleCache: true)
+            }
+            return
+        }
+        // Reconcile ambiguous UNKNOWN sends before re-dispatching in pure-Swift mode so we never
+        // duplicate an instruction that Desktop/Cloud already executed before the response dropped.
+        if failed.isDeliveryOutcomeUnknown,
+           kmpEngine == nil,
+           let clientRef = rpcClient,
+           !isVerificationMode,
+           isDeviceNetworkReachable,
+           !Self.isOptimisticLocalDraftId(cid) {
+            let probeBaseline = max(-1, failed.stepIndex - 1)
+            let normalizedPrompt = Self.normalizeOptimisticPrompt(failed.message)
+            if hasConfirmedMatchingUserInput(
+                cascadeId: cid,
+                baselineMaxStepIndex: probeBaseline,
+                normalizedPrompt: normalizedPrompt
+            ) {
+                kmpTrackedFailedSendCascadeIds.remove(cid)
+                retryingOutboxByCascadeId.removeValue(forKey: cid)
+                prunePendingOptimisticTurn(forCascadeId: cid, matching: failed)
+                if activeCascadeId == cid { stepLoadErrorText = nil }
+                let storeRef = projectionStore
+                Task { await storeRef.removeFailedSend(cascadeId: cid) }
+                return
+            }
+            // Hold the failed record until bounded tail reconciliation confirms whether the server got it.
+            lastFailedSendByCascadeId[cid] = failed
+            let currentSum = summaries.first(where: { $0.cascadeId == cid })
+            let isCloud = currentSum.map { isSummaryCloudRuntime($0) } ?? false
+            let originUuid = currentSum?.originInstanceUuid
+            let existingConfirmed = confirmedServerSteps(for: cid)
+            let knownCount = max(CascadeStep.coveredStepExtent(in: existingConfirmed), failed.stepIndex + 1)
+            let storeRef = projectionStore
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    let probeSteps = try await clientRef.fetchAllTrajectorySteps(
+                        cascadeId: cid,
+                        knownStepCount: knownCount,
+                        isCloud: isCloud,
+                        instanceUuidOverride: originUuid,
+                        existingSteps: existingConfirmed,
+                        preferTailOnly: true
+                    )
+                    let matchedOnServer = probeSteps.contains(where: { step in
+                        step.stepIndex > probeBaseline
+                            && step.type == .userInput
+                            && Self.optimisticPromptMatchesRemote(step.userInput, normalizedOptimistic: normalizedPrompt)
+                    })
+                    if matchedOnServer {
+                        self.lastFailedSendByCascadeId.removeValue(forKey: cid)
+                        self.kmpTrackedFailedSendCascadeIds.remove(cid)
+                        self.retryingOutboxByCascadeId.removeValue(forKey: cid)
+                        self.prunePendingOptimisticTurn(forCascadeId: cid, matching: failed)
+                        if self.activeCascadeId == cid { self.stepLoadErrorText = nil }
+                        await storeRef.removeFailedSend(cascadeId: cid)
+                        self.stepsByCascadeId[cid] = CacheValueTierPolicy.mergeTailAwareStepSlices(
+                            existing: self.stepsByCascadeId[cid] ?? [],
+                            incoming: probeSteps
+                        )
+                        self.confirmedServerStepsByCascadeId[cid] = probeSteps.filter { !$0.isQueuedInOutbox }
+                        return
+                    }
+                    // Verified absent on server -> demote from UNKNOWN to definite FAILED and proceed with single retry.
+                    let confirmedAbsent = FailedSendSnapshot(
+                        cascadeId: failed.cascadeId,
+                        stepIndex: failed.stepIndex,
+                        message: failed.message,
+                        attachments: failed.attachments,
+                        deliveryStrategy: failed.deliveryStrategy,
+                        errorMessage: failed.errorMessage,
+                        attemptCount: failed.attemptCount,
+                        failedAt: failed.failedAt,
+                        clientMessageId: failed.clientMessageId,
+                        deliveryStateCode: SendDeliveryState.failed.rawValue
+                    )
+                    self.lastFailedSendByCascadeId[cid] = confirmedAbsent
+                    self.retryLastFailedSend(for: cid)
+                } catch {
+                    // Fail-safe: verification probe failed; keep UNKNOWN state and NEVER blindly duplicate.
+                    if self.activeCascadeId == cid {
+                        self.stepLoadErrorText = Self.formatSendBannerMessage("Waiting to verify delivery on server before retrying")
+                    }
+                }
             }
             return
         }
@@ -1415,6 +1518,50 @@ extension AntigravitySessionStore {
         return "Failed to send message: \(trimmed)"
     }
 
+    /// Returns `true` when an online send failure occurred mid-flight after dispatch where Desktop
+    /// or Cloud may already have received and executed the instruction before the response dropped.
+    nonisolated internal static func isAmbiguousMidFlightSendFailure(
+        _ error: Error,
+        isDeviceNetworkReachable: Bool
+    ) -> Bool {
+        guard isDeviceNetworkReachable else { return false }
+        if let rpcError = error as? AntigravityRPCError {
+            switch rpcError {
+            case .httpError(let statusCode, let body):
+                let lower = body.lowercased()
+                if lower.contains("tunnel session closed") { return true }
+                if statusCode == 408 || statusCode == 504 { return true }
+                return (lower.contains("timed out") || lower.contains("timeout") || lower.contains("deadline exceeded"))
+                    && !lower.contains("connect timed out")
+                    && !lower.contains("connection timed out")
+            default:
+                return false
+            }
+        }
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorTimedOut {
+            return true
+        }
+        let lower = error.localizedDescription.lowercased()
+        if lower.contains("connect timed out") || lower.contains("connection timed out") {
+            return false
+        }
+        return lower.contains("timed out") || lower.contains("timeout") || lower.contains("deadline exceeded")
+    }
+
+    /// Explicitly records a real user open/read on `projectionStore` (never called by background
+    /// preloads, previews, or summary refreshes).
+    public func recordRealUserConversationAccess(
+        _ cascadeId: String,
+        nowEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) {
+        guard !cascadeId.isEmpty else { return }
+        let storeRef = projectionStore
+        Task(priority: .utility) {
+            await storeRef.recordRealUserVisit(cascadeId: cascadeId, nowEpochMs: nowEpochMs)
+        }
+    }
+
     internal func migrateCascadeSession(from oldId: String, to newId: String, fallbackSteps: [CascadeStep]? = nil) {
         guard !newId.isEmpty, oldId != newId else { return }
         aliasSendChain(from: oldId, to: newId)
@@ -1491,7 +1638,8 @@ extension AntigravitySessionStore {
                 errorMessage: failed.errorMessage,
                 attemptCount: failed.attemptCount,
                 failedAt: failed.failedAt,
-                clientMessageId: failed.clientMessageId
+                clientMessageId: failed.clientMessageId,
+                deliveryStateCode: failed.deliveryStateCode
             )
             lastFailedSendByCascadeId[newId] = migratedFailed
             let storeRef = projectionStore
@@ -1760,7 +1908,10 @@ extension AntigravitySessionStore {
                 errorMessage: reason,
                 attemptCount: attempts,
                 failedAt: Date(),
-                clientMessageId: clientMessageId ?? entry.clientMessageId
+                clientMessageId: clientMessageId ?? entry.clientMessageId,
+                deliveryStateCode: entry.wasDispatchedOnline
+                    ? SendDeliveryState.unknownPendingReconciliation.rawValue
+                    : SendDeliveryState.failed.rawValue
             )
             await projectionStore.saveFailedSend(failedRecord)
             let remainingCount = await projectionStore.loadPendingOutbox().count
@@ -2330,7 +2481,10 @@ extension AntigravitySessionStore {
                     errorMessage: reason,
                     attemptCount: max(entry.retryCount, maxRetries),
                     failedAt: now,
-                    clientMessageId: entry.clientMessageId
+                    clientMessageId: entry.clientMessageId,
+                    deliveryStateCode: entry.wasDispatchedOnline
+                        ? SendDeliveryState.unknownPendingReconciliation.rawValue
+                        : SendDeliveryState.failed.rawValue
                 )
                 await projectionStore.saveFailedSend(promoted)
                 failedMap[entry.cascadeId] = promoted
@@ -3454,9 +3608,12 @@ extension AntigravitySessionStore {
             let workspaceUriRef = selectedWorkspaceUri
             let originUuid = previousSummary?.originInstanceUuid
             let isRejection = (decision == .reject)
+            let usesSwiftApprovalOutbox = (engineRef?.supportsNativeDurableOutbox != true)
             let entry = OutboxEntry(cascadeId: cid, kind: .interactionApproval, messageText: "\(payload.stepIndex)")
             Task { [weak self] in
-                await storeRef.enqueueOutbox(entry)
+                if usesSwiftApprovalOutbox {
+                    await storeRef.enqueueOutbox(entry)
+                }
                 var interactionError: String? = nil
                 var interactionExpiredOnHost = false
                 do {
@@ -3483,7 +3640,9 @@ extension AntigravitySessionStore {
                         interactionError = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
                     }
                 }
-                await storeRef.removeOutboxEntry(id: entry.id)
+                if usesSwiftApprovalOutbox {
+                    await storeRef.removeOutboxEntry(id: entry.id)
+                }
                 guard let self else { return }
                 self.submittingApprovalKeys.remove(approvalKey)
 

@@ -502,6 +502,12 @@ public class CascadeChatDomainStore(
         MutableStateFlow<Map<String, Int>>(emptyMap())
     private val preloadOnlyCascadeIds =
         MutableStateFlow<Set<String>>(emptySet())
+    private val invalidatedCascadeIds =
+        MutableStateFlow<Set<String>>(emptySet())
+    private val activeAccountScopeKey =
+        MutableStateFlow("")
+    private val hostScopeByCascadeId =
+        MutableStateFlow<Map<String, String>>(emptyMap())
 
     /** Optional external metadata provider (wired by [AntigravityCoreCoordinator] from [ConversationSyncStore]). */
     public data class SummaryCacheMetadata(
@@ -519,9 +525,18 @@ public class CascadeChatDomainStore(
     public fun recordRealUserVisit(cascadeId: String, nowMs: Long = currentTimeMillis()) {
         if (cascadeId.isBlank()) return
         preloadOnlyCascadeIds.update { it - cascadeId }
+        invalidatedCascadeIds.update { it - cascadeId }
         lastRealUserAccessEpochMsByCascadeId.update { it + (cascadeId to nowMs) }
         userVisitCountByCascadeId.update { prev -> prev + (cascadeId to ((prev[cascadeId] ?: 0) + 1)) }
     }
+
+    /** Returns the epoch timestamp of the last explicit user visit for [cascadeId], or `0L` if never opened by the user. */
+    public fun lastRealUserAccessEpochMs(cascadeId: String): Long =
+        lastRealUserAccessEpochMsByCascadeId.value[cascadeId] ?: 0L
+
+    /** Returns `true` when [cascadeId] was inserted solely by background preload and never explicitly visited. */
+    public fun isPreloadOnly(cascadeId: String): Boolean =
+        cascadeId in preloadOnlyCascadeIds.value
 
     /** Marks a conversation as populated solely by background preload until a real user opens it. */
     public fun recordPreloadInsert(cascadeId: String) {
@@ -529,6 +544,150 @@ public class CascadeChatDomainStore(
         if (!lastRealUserAccessEpochMsByCascadeId.value.containsKey(cascadeId)) {
             preloadOnlyCascadeIds.update { it + cascadeId }
         }
+    }
+
+    /** Marks a cached conversation as invalidated so it is evicted ahead of all valid tiers. */
+    public fun markCascadeInvalidated(cascadeId: String) {
+        if (cascadeId.isBlank()) return
+        invalidatedCascadeIds.update { it + cascadeId }
+    }
+
+    /** Associates [cascadeId] with its originating [hostScopeKey] for strict cross-host isolation. */
+    public fun registerCascadeHostScope(cascadeId: String, hostScopeKey: String) {
+        val cleanHost = hostScopeKey.trim()
+        if (cascadeId.isBlank() || cleanHost.isEmpty()) return
+        hostScopeByCascadeId.update { it + (cascadeId to cleanHost) }
+    }
+
+    /** Sets the current account scope key without clearing (used during initial bootstrap). */
+    public fun setAccountScope(accountScopeKey: String) {
+        activeAccountScopeKey.value = accountScopeKey.trim()
+    }
+
+    /**
+     * Returns cached steps for [cascadeId] ONLY when [expectedHostScopeKey] matches the cascade's
+     * registered host scope (or no host scope was bound), preventing cross-host cache hits.
+     */
+    public fun cachedStepsForHost(cascadeId: String, expectedHostScopeKey: String): List<CascadeStep> {
+        if (cascadeId.isBlank()) return emptyList()
+        val expected = expectedHostScopeKey.trim()
+        val registered = hostScopeByCascadeId.value[cascadeId]
+        if (expected.isNotEmpty() && !registered.isNullOrEmpty() && registered != expected) {
+            return emptyList()
+        }
+        return _state.value.stepsByCascadeId[cascadeId].orEmpty()
+    }
+
+    /**
+     * Explicit user deletion of a conversation: strictly removes all RAM, range, draft, outbox,
+     * failed-send, and disk caches for [cascadeId]. Business-value tier protection NEVER overrides
+     * explicit user deletion.
+     */
+    @Throws(Throwable::class)
+    public suspend fun deleteConversationCache(cascadeId: String) {
+        if (cascadeId.isBlank()) return
+        coalescedDiskPersistMutex.withLock {
+            coalescedDiskPersistJobsByCascadeId.remove(cascadeId)?.cancel()
+            pendingCoalescedDiskPayloadByCascadeId.remove(cascadeId)
+        }
+        confirmedServerStepsByCascadeId.update { it - cascadeId }
+        stepRangeCacheByCascadeId.update { it - cascadeId }
+        syncedMarkersByCascadeId.update { it - cascadeId }
+        pendingOptimisticTurnsByCascadeId.update { it - cascadeId }
+        activeSyncGenerationByCascadeId.update { it - cascadeId }
+        lastRealUserAccessEpochMsByCascadeId.update { it - cascadeId }
+        userVisitCountByCascadeId.update { it - cascadeId }
+        preloadOnlyCascadeIds.update { it - cascadeId }
+        invalidatedCascadeIds.update { it - cascadeId }
+        hostScopeByCascadeId.update { it - cascadeId }
+        removeDraftForCascade(cascadeId)
+        _state.update { prev ->
+            val clearingActive = prev.activeCascadeId == cascadeId
+            prev.copy(
+                activeCascadeId = if (clearingActive) "" else prev.activeCascadeId,
+                stepsByCascadeId = prev.stepsByCascadeId - cascadeId,
+                displayItemsByCascadeId = prev.displayItemsByCascadeId - cascadeId,
+                timelineRevisionByCascadeId = prev.timelineRevisionByCascadeId - cascadeId,
+                lastFailedSendByCascadeId = prev.lastFailedSendByCascadeId - cascadeId,
+                retryingOutboxByCascadeId = prev.retryingOutboxByCascadeId - cascadeId,
+                pendingOptimisticStepIndicesByCascadeId = prev.pendingOptimisticStepIndicesByCascadeId - cascadeId,
+                pendingSubagentWaitingStepsByCascadeId = prev.pendingSubagentWaitingStepsByCascadeId - cascadeId,
+                isLoadingSteps = if (clearingActive) false else prev.isLoadingSteps,
+                isSyncingLatestSteps = if (clearingActive) false else prev.isSyncingLatestSteps,
+                stepLoadErrorText = if (clearingActive) null else prev.stepLoadErrorText,
+            )
+        }
+        projectionStorage.removeSteps(cascadeId)
+        projectionStorage.removeFailedSend(cascadeId)
+        val pendingOutbox = projectionStorage.loadPendingOutbox()
+        for (entry in pendingOutbox) {
+            if (entry.cascadeId == cascadeId) {
+                projectionStorage.removeOutbox(entry.id)
+            }
+        }
+        refreshOutboxCount()
+    }
+
+    /**
+     * Strictly purges all cached conversations belonging to an unbound/removed host (even if
+     * previously protected as Running/Waiting/Unread) so unbound host data never leaks.
+     */
+    @Throws(Throwable::class)
+    public suspend fun unbindHostAndPurgeCache(
+        hostScopeKey: String,
+        cascadeIds: Set<String> = emptySet(),
+    ) {
+        val cleanHost = hostScopeKey.trim()
+        val taggedIds = if (cleanHost.isEmpty()) {
+            emptySet()
+        } else {
+            hostScopeByCascadeId.value.filterValues { it == cleanHost }.keys
+        }
+        val toPurge = (taggedIds + cascadeIds).filter { it.isNotBlank() }.toSet()
+        for (cid in toPurge) {
+            deleteConversationCache(cid)
+        }
+    }
+
+    /**
+     * Account sign-out or account switch: strictly isolates and wipes all in-memory caches,
+     * drafts, pending outbox entries, failed sends, and disk projections so zero cross-account
+     * cache hits or outbox leaks can ever occur.
+     */
+    @Throws(Throwable::class)
+    public suspend fun switchAccountScope(newAccountScopeKey: String) {
+        val cleanNew = newAccountScopeKey.trim()
+        val previous = activeAccountScopeKey.value
+        if (cleanNew.isNotEmpty() && previous == cleanNew) return
+        clear(clearPersistedDrafts = true)
+        projectionStorage.clearAll()
+        activeAccountScopeKey.value = cleanNew
+        refreshOutboxCount()
+    }
+
+    /** Returns separated RAM byte estimates across steps/objects, media/embeds, and markdown/rendered caches. */
+    public fun memoryFootprintSummary(): CacheMemoryFootprint {
+        val st = _state.value
+        var stepObj = 0L
+        var media = 0L
+        var rendered = 0L
+        for ((cid, steps) in st.stepsByCascadeId) {
+            val hasDisplay = !st.displayItemsByCascadeId[cid].isNullOrEmpty()
+            val renderEst = if (hasDisplay) CacheValueTierPolicy.estimateRenderedMarkdownBytes(steps) else 0L
+            val fp = CacheValueTierPolicy.estimateMemoryFootprint(steps, renderedMarkdownBytes = renderEst)
+            stepObj += fp.stepsObjectBytes
+            media += fp.mediaEmbedBytes
+            rendered += fp.renderedMarkdownBytes
+        }
+        // Include rebuildable markdown AST cache footprint separately in renderedMarkdownBytes.
+        for (key in markdownCache.keys) {
+            rendered += 256L + key.length.toLong() * 3L
+        }
+        return CacheMemoryFootprint(
+            stepsObjectBytes = stepObj,
+            mediaEmbedBytes = media,
+            renderedMarkdownBytes = rendered,
+        )
     }
 
     /** Returns high-value cascade IDs that disk and platform caches should protect from eviction. */
@@ -549,42 +708,113 @@ public class CascadeChatDomainStore(
     }
 
     /**
-     * Enforces value-tiered RAM budgets and progressive step-window trimming (50 -> 20 -> 4 core steps).
-     * Under [MemoryPressureLevel.MODERATE] or [MemoryPressureLevel.CRITICAL], also drops rebuildable
-     * markdown AST caches and trims platform projection memory caches.
+     * Enforces value-tiered RAM budgets and progressive step-window trimming (`50 -> 20 -> 4` core steps)
+     * while persisting recoverable high-value state to [projectionStorage] BEFORE releasing RAM.
      */
-    public fun enforceMemoryBudget(
+    @Throws(Throwable::class)
+    public suspend fun enforceMemoryBudgetPersistingRecoverable(
         pressureLevel: MemoryPressureLevel = MemoryPressureLevel.NORMAL,
         nowMs: Long = currentTimeMillis(),
+        budgetOverride: CacheBudgetConfig? = null,
     ): CacheEvictionPlan {
-        val budget = CacheBudgetConfig.forPressure(pressureLevel)
-        if (pressureLevel != MemoryPressureLevel.NORMAL) {
-            markdownCache.clear()
-        }
+        val budget = budgetOverride ?: CacheBudgetConfig.forPressure(pressureLevel)
         val signals = buildCacheSignalsSnapshot(nowMs)
         val plan = CacheValueTierPolicy.planEviction(
             entries = signals,
             budget = budget,
             nowEpochMs = nowMs,
         )
-        if (plan.cascadeIdsToEvict.isNotEmpty() || plan.cascadeStepTrimTargets.isNotEmpty()) {
+        if (plan.cascadeIdsToPersistBeforeTrimOrEvict.isNotEmpty()) {
+            val currentSteps = _state.value.stepsByCascadeId
+            for (cid in plan.cascadeIdsToPersistBeforeTrimOrEvict) {
+                flushPendingCoalescedStepDiskWrites(cid)
+                val fullSteps = cachedRangeSteps(cid).ifEmpty { currentSteps[cid].orEmpty() }
+                if (fullSteps.isNotEmpty()) {
+                    saveStepsToDisk(cid, fullSteps)
+                }
+            }
+        }
+        applyEvictionPlanInMemory(plan = plan, pressureLevel = pressureLevel, budget = budget, nowMs = nowMs)
+        return plan
+    }
+
+    /**
+     * Enforces value-tiered RAM budgets and progressive step-window trimming (`50 -> 20 -> 4` core steps).
+     * Under [MemoryPressureLevel.MODERATE] or [MemoryPressureLevel.CRITICAL], also drops rebuildable
+     * markdown AST caches and offscreen display caches, and persists recoverable high-value snapshots
+     * asynchronously before trimming/evicting platform projection memory caches.
+     */
+    public fun enforceMemoryBudget(
+        pressureLevel: MemoryPressureLevel = MemoryPressureLevel.NORMAL,
+        nowMs: Long = currentTimeMillis(),
+        budgetOverride: CacheBudgetConfig? = null,
+    ): CacheEvictionPlan {
+        val budget = budgetOverride ?: CacheBudgetConfig.forPressure(pressureLevel)
+        val signals = buildCacheSignalsSnapshot(nowMs)
+        val plan = CacheValueTierPolicy.planEviction(
+            entries = signals,
+            budget = budget,
+            nowEpochMs = nowMs,
+        )
+        if (plan.cascadeIdsToPersistBeforeTrimOrEvict.isNotEmpty()) {
+            val currentSteps = _state.value.stepsByCascadeId
+            val snapshotsToPersist = plan.cascadeIdsToPersistBeforeTrimOrEvict.mapNotNull { cid ->
+                val full = cachedRangeSteps(cid).ifEmpty { currentSteps[cid].orEmpty() }
+                if (full.isNotEmpty()) cid to full else null
+            }
+            if (snapshotsToPersist.isNotEmpty()) {
+                draftPersistenceScope.launch {
+                    for ((cid, fullSteps) in snapshotsToPersist) {
+                        runCatching { saveStepsToDisk(cid, fullSteps) }
+                    }
+                }
+            }
+        }
+        applyEvictionPlanInMemory(plan = plan, pressureLevel = pressureLevel, budget = budget, nowMs = nowMs)
+        return plan
+    }
+
+    private fun applyEvictionPlanInMemory(
+        plan: CacheEvictionPlan,
+        pressureLevel: MemoryPressureLevel,
+        budget: CacheBudgetConfig,
+        nowMs: Long,
+    ) {
+        val dropOffscreenRenders = plan.dropOffscreenRenderedCaches || pressureLevel != MemoryPressureLevel.NORMAL
+        if (dropOffscreenRenders) {
+            markdownCache.clear()
+        }
+        if (plan.cascadeIdsToEvict.isNotEmpty() || plan.cascadeStepTrimTargets.isNotEmpty() || dropOffscreenRenders) {
             val evictSet = plan.cascadeIdsToEvict.toSet()
             // Precompute trimmed steps & display items outside `_state.update` so CAS retries
             // never re-run O(N) `buildDisplayItems` projection work.
             val currentStepsSnapshot = _state.value.stepsByCascadeId
-            val precomputedTrims = LinkedHashMap<String, Pair<List<CascadeStep>, List<CascadeDisplayItem>>>()
+            val activeCid = _state.value.activeCascadeId
+            val precomputedTrims = LinkedHashMap<String, Pair<List<CascadeStep>, List<CascadeDisplayItem>?>>()
             for ((cid, targetSteps) in plan.cascadeStepTrimTargets) {
                 if (cid in evictSet) continue
                 val existing = currentStepsSnapshot[cid] ?: continue
                 if (existing.size > targetSteps) {
                     val trimmed = CacheValueTierPolicy.trimStepsPreservingCore(existing, targetSteps)
-                    precomputedTrims[cid] = trimmed to CascadeDisplayItem.buildDisplayItems(trimmed)
+                    val rebuiltDisplay = if (!dropOffscreenRenders || cid == activeCid) {
+                        CascadeDisplayItem.buildDisplayItems(trimmed)
+                    } else {
+                        null
+                    }
+                    precomputedTrims[cid] = trimmed to rebuiltDisplay
                 }
             }
             _state.update { prev ->
                 val nextSteps = prev.stepsByCascadeId.toMutableMap()
                 val nextDisplay = prev.displayItemsByCascadeId.toMutableMap()
                 val nextRev = prev.timelineRevisionByCascadeId.toMutableMap()
+                if (dropOffscreenRenders) {
+                    for (cid in nextDisplay.keys.toList()) {
+                        if (cid != prev.activeCascadeId) {
+                            nextDisplay.remove(cid)
+                        }
+                    }
+                }
                 for (cid in evictSet) {
                     nextSteps.remove(cid)
                     nextDisplay.remove(cid)
@@ -593,7 +823,11 @@ public class CascadeChatDomainStore(
                 for ((cid, trimmedPair) in precomputedTrims) {
                     if (nextSteps.containsKey(cid)) {
                         nextSteps[cid] = trimmedPair.first
-                        nextDisplay[cid] = trimmedPair.second
+                        if (trimmedPair.second != null) {
+                            nextDisplay[cid] = trimmedPair.second!!
+                        } else {
+                            nextDisplay.remove(cid)
+                        }
                         nextRev[cid] = ++nextTimelineRevision
                     }
                 }
@@ -608,6 +842,33 @@ public class CascadeChatDomainStore(
                 stepRangeCacheByCascadeId.update { it - evictSet }
                 syncedMarkersByCascadeId.update { it - evictSet }
                 preloadOnlyCascadeIds.update { it - evictSet }
+                invalidatedCascadeIds.update { it - evictSet }
+            }
+            // Trim confirmed & range caches alongside visible step trims so RAM footprint genuinely drops.
+            if (precomputedTrims.isNotEmpty()) {
+                confirmedServerStepsByCascadeId.update { prev ->
+                    var next = prev
+                    for ((cid, pair) in precomputedTrims) {
+                        if (cid in next) {
+                            val confirmedTrimmed = pair.first.filterNot { it.isQueuedInOutbox }
+                            next = next + (cid to confirmedTrimmed)
+                        }
+                    }
+                    next
+                }
+                stepRangeCacheByCascadeId.update { prev ->
+                    var next = prev
+                    for ((cid, pair) in precomputedTrims) {
+                        if (cid in next) {
+                            val trimmedMap = LinkedHashMap<Int, CascadeStep>(pair.first.size)
+                            for (step in pair.first) {
+                                if (!step.isQueuedInOutbox) trimmedMap[step.stepIndex] = step
+                            }
+                            next = next + (cid to trimmedMap)
+                        }
+                    }
+                    next
+                }
             }
             for ((_, reason) in plan.evictionReasonsByCascadeId) {
                 dev.antigravity.shared.protocol.OperationDiagnosticTrace.shared.recordCacheEviction(reason, 1)
@@ -625,7 +886,6 @@ public class CascadeChatDomainStore(
                 maxEntries = budget.maxConversations,
             )
         }
-        return plan
     }
 
     private fun buildCacheSignalsSnapshot(nowMs: Long): List<ConversationCacheSignals> {
@@ -634,6 +894,9 @@ public class CascadeChatDomainStore(
         val accessMap = lastRealUserAccessEpochMsByCascadeId.value
         val visitsMap = userVisitCountByCascadeId.value
         val preloadSet = preloadOnlyCascadeIds.value
+        val invalidatedSet = invalidatedCascadeIds.value
+        val hostMap = hostScopeByCascadeId.value
+        val accountScope = activeAccountScopeKey.value
         val pendingOptimistic = pendingOptimisticTurnsByCascadeId.value
         return st.stepsByCascadeId.entries.map { (cid, steps) ->
             val summaryMeta = summaryCacheMetadataProvider?.invoke(cid)
@@ -650,6 +913,9 @@ public class CascadeChatDomainStore(
                 st.retryingOutboxByCascadeId.containsKey(cid) ||
                 st.lastFailedSendByCascadeId.containsKey(cid) ||
                 !pendingOptimistic[cid].isNullOrEmpty()
+            val hasDisplayCache = !st.displayItemsByCascadeId[cid].isNullOrEmpty()
+            val renderedBytes = if (hasDisplayCache) CacheValueTierPolicy.estimateRenderedMarkdownBytes(steps) else 0L
+            val footprint = CacheValueTierPolicy.estimateMemoryFootprint(steps, renderedMarkdownBytes = renderedBytes)
             ConversationCacheSignals(
                 cascadeId = cid,
                 isActiveVisible = cid == activeId,
@@ -664,8 +930,14 @@ public class CascadeChatDomainStore(
                 lastRealUserAccessEpochMs = accessMap[cid] ?: 0L,
                 userVisitCount = visitsMap[cid] ?: 0,
                 stepCount = steps.size,
-                estimatedMemoryBytes = CacheValueTierPolicy.estimateStepsMemoryBytes(steps),
+                estimatedMemoryBytes = footprint.totalEstimatedBytes,
                 isOriginHostOffline = summaryMeta?.isOriginHostOffline == true,
+                isInvalidated = cid in invalidatedSet,
+                stepsObjectBytes = footprint.stepsObjectBytes,
+                mediaEmbedBytes = footprint.mediaEmbedBytes,
+                renderedMarkdownBytes = footprint.renderedMarkdownBytes,
+                accountScopeKey = accountScope,
+                hostScopeKey = hostMap[cid].orEmpty(),
             )
         }
     }
@@ -848,6 +1120,11 @@ public class CascadeChatDomainStore(
                     attemptCount = maxOf(entry.retryCount, OutboxRetryPolicy.MAX_AUTO_RETRIES),
                     failedAtEpochMs = nowMs,
                     clientMessageId = entry.clientMessageId,
+                    deliveryStateCode = if (entry.wasDispatchedOnline) {
+                        SendDeliveryState.UNKNOWN_PENDING_RECONCILIATION.wireValue
+                    } else {
+                        SendDeliveryState.FAILED.wireValue
+                    },
                 )
                 projectionStorage.saveFailedSend(promoted)
                 failedMap[entry.cascadeId] = promoted
@@ -861,6 +1138,7 @@ public class CascadeChatDomainStore(
                     nextRetryAtEpochMs = entry.nextRetryAtEpochMs,
                     isRetryingNow = false,
                     lastErrorMessage = entry.lastErrorMessage,
+                    awaitingDeliveryConfirmation = entry.wasDispatchedOnline,
                 )
             }
         }
@@ -1980,6 +2258,7 @@ public class CascadeChatDomainStore(
         }
         val diskSteps = if (inMemory.isEmpty()) projectionStorage.loadSteps(cascadeId) else emptyList()
         if (diskSteps.isNotEmpty()) {
+            recordPreloadInsert(cascadeId)
             putSteps(cascadeId, diskSteps)
             val diskExtent = CascadeStep.coveredStepExtent(diskSteps)
             if (!requireRemoteRefresh && (knownStepCount <= 0 || diskExtent >= knownStepCount)) {
@@ -2080,21 +2359,35 @@ public class CascadeChatDomainStore(
         if (incoming.isEmpty()) return existingConfirmed
         if (existingConfirmed.isEmpty()) return incoming
         val firstIncomingIdx = incoming.first().stepIndex
+        val lastIncomingIdx = incoming.last().stepIndex
         val firstExistingIdx = existingConfirmed.first().stepIndex
         val lastExistingIdx = existingConfirmed.last().stepIndex
-        // Only stitch an earlier cached prefix when it touches or overlaps the incoming slice.
-        // If a fresh tail slice leaps past a far-behind stale cache (`firstIncomingIdx > lastExistingIdx + 1`),
-        // adopt the clean contiguous tail slice directly so no middle gap is created and earlier history
-        // remains cleanly pageable backward.
+        // Case A: Incoming tail or mid-slice update touches/overlaps existing prefix (`firstExistingIdx <= firstIncomingIdx <= lastExistingIdx + 1`).
+        // Stitch earlier prefix (and preserve trailing steps for mid-slice single-step/sub-range updates) while letting newer incoming steps win.
         if (firstIncomingIdx > 0 &&
-            firstExistingIdx < firstIncomingIdx &&
+            firstExistingIdx <= firstIncomingIdx &&
             firstIncomingIdx <= lastExistingIdx + 1
         ) {
             val byIndex = LinkedHashMap<Int, CascadeStep>(existingConfirmed.size + incoming.size)
             for (step in existingConfirmed) {
-                if (step.stepIndex < firstIncomingIdx) {
+                if (step.stepIndex < firstIncomingIdx || (lastIncomingIdx < lastExistingIdx && step.stepIndex > lastIncomingIdx)) {
                     byIndex[step.stepIndex] = step
                 }
+            }
+            for (step in incoming) {
+                byIndex[step.stepIndex] = step
+            }
+            return byIndex.values.sortedBy { it.stepIndex }
+        }
+        // Case B: Earlier contiguous/overlapping history page loaded before a tail cache (e.g. `[3551..3600]` before `[3601..3700]`).
+        // Stitch the earlier page ahead of the existing tail without wiping out `[3601..3700]`.
+        if (firstIncomingIdx < firstExistingIdx &&
+            lastIncomingIdx + 1 >= firstExistingIdx &&
+            lastIncomingIdx < lastExistingIdx
+        ) {
+            val byIndex = LinkedHashMap<Int, CascadeStep>(existingConfirmed.size + incoming.size)
+            for (step in existingConfirmed) {
+                byIndex[step.stepIndex] = step
             }
             for (step in incoming) {
                 byIndex[step.stepIndex] = step
@@ -2222,6 +2515,14 @@ public class CascadeChatDomainStore(
             recordConfirmedStepsInRangeCache(cascadeId, confirmedBase)
         }
         recordConfirmedStepsInRangeCache(cascadeId, steps)
+        if (totalLengthHint != null && totalLengthHint >= 0) {
+            val upperBound = maxOf(totalLengthHint, CascadeStep.coveredStepExtent(steps))
+            stepRangeCacheByCascadeId.update { prev ->
+                val cur = prev[cascadeId] ?: return@update prev
+                val trimmed = cur.filterKeys { idx -> idx < upperBound }
+                if (trimmed.size == cur.size) prev else prev + (cascadeId to trimmed)
+            }
+        }
         val confirmedMerged = mergeIncomingWithCachedPrefix(
             existing = confirmedBase,
             incoming = steps,
@@ -2247,6 +2548,7 @@ public class CascadeChatDomainStore(
         )
         val merged = mergeRemoteStepsPreservingOptimisticTurn(cascadeId, prefixMerged)
         val liveAdvanced = resolvedByConfirmed ||
+            CascadeStep.coveredStepExtent(merged) > CascadeStep.coveredStepExtent(existing) ||
             merged.size > existing.size ||
             (hadPendingOptimistic && !hasPendingOptimisticUserTurn(cascadeId))
         val shouldClearFailed = existingFailed != null && liveAdvanced
@@ -2450,7 +2752,7 @@ public class CascadeChatDomainStore(
         val needsDiskHydration = existingSteps.isEmpty() ||
             ((existingSteps.firstOrNull()?.stepIndex ?: 0) > 0 &&
                 !CascadeStep.isHydratedTailSlice(existingSteps) &&
-                knownStepCount > existingSteps.size)
+                knownStepCount > CascadeStep.coveredStepExtent(existingSteps))
         if (needsDiskHydration) {
             val cached = projectionStorage.loadSteps(cascadeId)
             val cachedCoversMore = cached.size > existingSteps.size ||
@@ -3048,7 +3350,7 @@ public class CascadeChatDomainStore(
             previousSendTurn?.await()
 
             var effectiveIsOptimisticDraft = isOptimisticDraft
-            if (targetCascadeId.isNotEmpty() && isOptimisticLocalDraftId(targetCascadeId)) {
+            if (targetCascadeId.isNotEmpty() && (isOptimisticLocalDraftId(targetCascadeId) || effectiveIsOptimisticDraft)) {
                 val migratedAfterWait = outboxMutex.withLock { migratedDraftCascadeIds[targetCascadeId] }
                 if (!migratedAfterWait.isNullOrEmpty() && migratedAfterWait != targetCascadeId) {
                     val previousId = targetCascadeId
@@ -3189,7 +3491,7 @@ public class CascadeChatDomainStore(
             var directCloudAtomicSent = false
             try {
             if (targetCascadeId.isEmpty() || effectiveIsOptimisticDraft) {
-                val draftKey = targetCascadeId.takeIf { it.isNotEmpty() && isOptimisticLocalDraftId(it) }
+                val draftKey = targetCascadeId.takeIf { it.isNotEmpty() && (isOptimisticLocalDraftId(it) || effectiveIsOptimisticDraft) }
                 var ownedStartDeferred: CompletableDeferred<String?>? = null
                 var reusedMigratedId: String? = null
                 if (draftKey != null) {
@@ -3453,7 +3755,7 @@ public class CascadeChatDomainStore(
             throw e
         } catch (e: Throwable) {
             preSendPersistJob.join()
-            if (!didCallStartCascade &&
+            if ((!didCallStartCascade || didAllocateServerCascade) &&
                 targetCascadeId.isNotEmpty() &&
                 !isOptimisticLocalDraftId(targetCascadeId) &&
                 hasConfirmedMatchingUserInput(
@@ -3521,7 +3823,7 @@ public class CascadeChatDomainStore(
                 )
             } else {
                 projectionStorage.removeOutbox(currentOutboxEntry.id)
-                val deliveryOutcomeUnknown = (!didCallStartCascade || didAllocateServerCascade) &&
+                val deliveryOutcomeUnknown = (!didCallStartCascade || didAllocateServerCascade || isCloud) &&
                     isAmbiguousMidFlightSendError(e, isDeviceNetworkReachable = effectiveNetworkReachable)
                 val deliveryState = if (deliveryOutcomeUnknown) {
                     SendDeliveryState.UNKNOWN_PENDING_RECONCILIATION
@@ -3610,6 +3912,7 @@ public class CascadeChatDomainStore(
                 baselineMaxStepIndex = probeBaseline,
                 normalizedPrompt = normalizedFailedPrompt,
             )
+            var probeSucceeded = alreadyConfirmedLocal
             val probeSteps = if (alreadyConfirmedLocal) {
                 cachedConfirmed
             } else {
@@ -3628,7 +3931,32 @@ public class CascadeChatDomainStore(
                     if (err is CancellationException) throw err
                     null
                 }
+                if (fetched != null) {
+                    probeSucceeded = true
+                }
                 fetched.orEmpty()
+            }
+            if (!probeSucceeded) {
+                // Fail-safe conservative reconciliation: never blindly re-send an ambiguous UNKNOWN
+                // turn (especially on Direct Cloud where clientMessageId may not be echoed) when the
+                // server verification probe itself failed or timed out.
+                val verifyMsg = "Waiting to verify delivery on server before retrying"
+                _state.update { prev ->
+                    prev.copy(
+                        stepLoadErrorText = if (prev.activeCascadeId == targetCascadeId) {
+                            formatSendBannerMessage(verifyMsg)
+                        } else {
+                            prev.stepLoadErrorText
+                        },
+                    )
+                }
+                return SendMessageOutcome(
+                    resolvedCascadeId = targetCascadeId,
+                    dispatchedLive = false,
+                    queuedInOutbox = false,
+                    errorMessage = verifyMsg,
+                    deliveryOutcomeUnknown = true,
+                )
             }
             val matchedOnServer = alreadyConfirmedLocal || probeSteps.any { step ->
                 step.stepIndex > probeBaseline &&
@@ -4099,6 +4427,11 @@ public class CascadeChatDomainStore(
                 attemptCount = attempts,
                 failedAtEpochMs = currentTimeMillis(),
                 clientMessageId = clientMessageId,
+                deliveryStateCode = if (entry.wasDispatchedOnline || didStart) {
+                    SendDeliveryState.UNKNOWN_PENDING_RECONCILIATION.wireValue
+                } else {
+                    SendDeliveryState.FAILED.wireValue
+                },
             )
             projectionStorage.saveFailedSend(failedRequest)
             _state.update { prev ->
@@ -4592,6 +4925,13 @@ public class CascadeChatDomainStore(
         pendingOptimisticTurnsByCascadeId.value = emptyMap()
         confirmedServerStepsByCascadeId.value = emptyMap()
         stepRangeCacheByCascadeId.value = emptyMap()
+        lastRealUserAccessEpochMsByCascadeId.value = emptyMap()
+        userVisitCountByCascadeId.value = emptyMap()
+        preloadOnlyCascadeIds.value = emptySet()
+        invalidatedCascadeIds.value = emptySet()
+        hostScopeByCascadeId.value = emptyMap()
+        migratedDraftCascadeIds.clear()
+        sendChainState.value = SendChainState()
         if (clearPersistedDrafts) {
             draftPersistJob?.cancel()
             draftPersistJob = null
@@ -4628,6 +4968,7 @@ public class CascadeChatDomainStore(
         if (existing.isEmpty()) return canonicalIncoming
         val canonicalExisting = CascadeStep.canonicalizeSteps(existing)
         val firstIncomingIdx = canonicalIncoming.first().stepIndex
+        val lastIncomingIdx = canonicalIncoming.last().stepIndex
         val firstExistingIdx = canonicalExisting.first().stepIndex
         val lastExistingIdx = canonicalExisting.last().stepIndex
         val incomingExtent = CascadeStep.coveredStepExtent(canonicalIncoming)
@@ -4639,7 +4980,11 @@ public class CascadeChatDomainStore(
         val isSparseOrPartialUpdate = firstIncomingIdx > 0 ||
             (!isSnapshotComplete && effectiveUpperBound != null && incomingExtent < effectiveUpperBound)
         val hasContiguousPrefix = !isSnapshotComplete || firstIncomingIdx <= lastExistingIdx + 1
-        val baseMerged: List<CascadeStep> = if (isSparseOrPartialUpdate && firstExistingIdx <= firstIncomingIdx && hasContiguousPrefix) {
+        val isEarlierContiguousPage = firstIncomingIdx < firstExistingIdx &&
+            lastIncomingIdx + 1 >= firstExistingIdx &&
+            lastIncomingIdx < lastExistingIdx &&
+            (totalLengthHint == null || totalLengthHint > lastIncomingIdx + 1)
+        val baseMerged: List<CascadeStep> = if ((isSparseOrPartialUpdate && firstExistingIdx <= firstIncomingIdx && hasContiguousPrefix) || isEarlierContiguousPage) {
             val byIndex = LinkedHashMap<Int, CascadeStep>(canonicalExisting.size + canonicalIncoming.size)
             for (step in canonicalExisting) {
                 if (effectiveUpperBound == null || step.stepIndex < effectiveUpperBound) {
