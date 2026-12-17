@@ -1902,7 +1902,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             createWithPromptCard.waitForExistence(timeout: 6),
             "Automations empty state must render inline 'Create with Prompt' card (btn-automations-create-with-prompt)"
         )
-        let promptInput = app.textFields["automation-prompt-input"]
+        let promptInput = app.textFields["automation-prompt-field"]
         XCTAssertTrue(
             promptInput.waitForExistence(timeout: 5),
             "Automations Create with Prompt card must render automation-prompt-input"
