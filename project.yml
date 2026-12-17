@@ -300,6 +300,11 @@ targets:
 schemes:
   PocketIon:
     build:
+      preActions:
+        - name: Sync KMP XCFramework
+          settingsTarget: PocketIon
+          script: |
+            bash "${SRCROOT}/scripts/sync-xcode.sh" --ensure-kmp-for-xcode "${PROJECT_FILE_PATH}"
       targets:
         PocketIon: all
         PocketIonUITests: [test]

@@ -18,6 +18,15 @@
 # ==============================================================================
 set -euo pipefail
 
+# Ensure Homebrew / local toolchains are discoverable when invoked from Xcode,
+# GUI Git clients, or non-login shells with minimal PATH.
+for _extra_bin in /opt/homebrew/bin /usr/local/bin; do
+  if [[ -d "$_extra_bin" && ":$PATH:" != *":$_extra_bin:"* ]]; then
+    PATH="$_extra_bin:$PATH"
+  fi
+done
+export PATH
+
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
@@ -38,6 +47,8 @@ REQUIRE_KMP=0
 CLEAN_PROJECT=0
 INSTALL_HOOKS=0
 SELF_TEST=0
+ENSURE_KMP_FOR_XCODE=0
+ENSURE_XCODEPROJ_ARG=""
 VERIFY_KMP_FOR_XCODE=0
 VERIFY_XCODEPROJ_ARG=""
 CLI_TEAM_ID=""
@@ -57,6 +68,7 @@ Options:
   --swift-only                   Skip Gradle KMP XCFramework build and generate a pure-Swift Xcode project
   --require-kmp                  Fail instead of falling back to --swift-only if JDK/Gradle cannot build the XCFramework
   --install-hooks                Configure git core.hooksPath=.githooks (Xcode auto-sync + pre-push history guard)
+  --ensure-kmp-for-xcode [path]  Xcode scheme pre-action: auto-rebuild STALE/MISSING linked KMP XCFramework before ProcessXCFramework
   --verify-kmp-for-xcode [path]  Xcode pre-build guardrail: fail fast if a linked KMP XCFramework is STALE
   --self-test                    Run offline self-tests (safe on Linux and macOS)
   -h, --help                     Show this help message
@@ -95,6 +107,13 @@ while [[ $# -gt 0 ]]; do
       ;;
     --bundle-prefix=*)
       CLI_BUNDLE_PREFIX="${arg#*=}"
+      ;;
+    --ensure-kmp-for-xcode)
+      ENSURE_KMP_FOR_XCODE=1
+      if [[ $# -ge 2 && "$2" != -* ]]; then
+        ENSURE_XCODEPROJ_ARG="$2"
+        shift
+      fi
       ;;
     --verify-kmp-for-xcode)
       VERIFY_KMP_FOR_XCODE=1
@@ -263,13 +282,31 @@ for wf in watch_files:
         print("STALE")
         sys.exit(0)
 
-skip_dirs = {"build", ".gradle", ".kotlin", ".git", "__pycache__"}
+skip_dirs = {
+    "build",
+    ".gradle",
+    ".kotlin",
+    ".git",
+    "__pycache__",
+    # Non-iOS source sets and tests do not affect AntigravityShared.xcframework.
+    "commonTest",
+    "jvmMain",
+    "jvmTest",
+    "androidMain",
+    "androidUnitTest",
+    "androidInstrumentedTest",
+    "iosTest",
+    "iosArm64Test",
+    "iosSimulatorArm64Test",
+}
 for wd in watch_dirs:
     if not wd.is_dir():
         continue
     for dirpath, dirnames, filenames in os.walk(wd):
         dirnames[:] = [d for d in dirnames if d not in skip_dirs]
         for fname in filenames:
+            if fname == ".DS_Store":
+                continue
             fpath = Path(dirpath) / fname
             try:
                 if fpath.stat().st_mtime > xcf_mtime:
@@ -817,6 +854,78 @@ decide_kmp_xcf_fallback() {
   echo "SWIFT_ONLY"
 }
 
+ensure_kmp_for_xcode_build() {
+  local repo_root="$1"
+  local xcf_dir="$2"
+  local xcodeproj_path="$3"
+
+  if [[ "${CI:-}" == "true" || "${SKIP_KMP_FRESHNESS_CHECK:-0}" == "1" || "${SKIP_KMP_AUTO_REBUILD:-0}" == "1" ]]; then
+    return 0
+  fi
+
+  local pbxproj=""
+  if [[ -n "$xcodeproj_path" && -f "$xcodeproj_path/project.pbxproj" ]]; then
+    pbxproj="$xcodeproj_path/project.pbxproj"
+  elif [[ -f "$repo_root/PocketIon.xcodeproj/project.pbxproj" ]]; then
+    pbxproj="$repo_root/PocketIon.xcodeproj/project.pbxproj"
+  fi
+
+  if [[ -n "$pbxproj" ]] && ! grep -q "AntigravityShared\.xcframework" "$pbxproj" 2>/dev/null; then
+    # Pure-Swift mode (`--swift-only`): KMP XCFramework is not linked.
+    return 0
+  fi
+
+  local resolved_xcf_dir="$xcf_dir"
+  local gradle_task=":shared:umbrella:assembleAntigravitySharedDebugXCFramework"
+  if [[ -n "$pbxproj" ]] && grep -q "XCFrameworks/release/AntigravityShared\.xcframework" "$pbxproj" 2>/dev/null; then
+    resolved_xcf_dir="$repo_root/$XCF_RELEASE_REL"
+    gradle_task=":shared:umbrella:assembleAntigravitySharedReleaseXCFramework"
+  fi
+
+  local log_file="$repo_root/.build/kmp-sync-xcode.log"
+  local status
+  status="$(check_kmp_xcframework_freshness "$repo_root" "$resolved_xcf_dir")"
+  if [[ "$status" == "FRESH" ]]; then
+    rm -f "$log_file"
+    return 0
+  fi
+
+  mkdir -p "$repo_root/.build"
+  local found_java
+  found_java="$(find_java_home || true)"
+  if [[ -z "$found_java" ]]; then
+    {
+      echo "AntigravityShared.xcframework is ${status}, and automatic rebuild could not find JDK 17/21."
+      echo "Install JDK 21 ('brew install openjdk@21') or switch to pure-Swift ('bash scripts/sync-xcode.sh --swift-only')."
+    } | tee "$log_file" >&2
+    return 1
+  fi
+
+  echo "[sync-xcode] AntigravityShared.xcframework is ${status} — auto-rebuilding via Gradle (${gradle_task})..." | tee "$log_file"
+  chmod +x "$repo_root/gradlew"
+  if JAVA_HOME="$found_java" PATH="$found_java/bin:$PATH" \
+    "$repo_root/gradlew" "$gradle_task" --no-daemon >>"$log_file" 2>&1; then
+    local post_state
+    post_state="$(check_kmp_xcframework_freshness "$repo_root" "$resolved_xcf_dir")"
+    if [[ "$post_state" == "STALE" && -f "$resolved_xcf_dir/Info.plist" ]]; then
+      # Gradle succeeded and structural validation passed (only mtime lagged because Gradle
+      # considered the iOS XCFramework UP-TO-DATE after e.g. gradle.properties / comment edits).
+      touch "$resolved_xcf_dir/Info.plist"
+      post_state="$(check_kmp_xcframework_freshness "$repo_root" "$resolved_xcf_dir")"
+    fi
+    if [[ "$post_state" == "FRESH" ]]; then
+      rm -f "$log_file"
+      echo "[sync-xcode] AntigravityShared.xcframework is up to date."
+      return 0
+    fi
+    echo "[sync-xcode] Post-build AntigravityShared.xcframework status is ${post_state}." | tee -a "$log_file" >&2
+    return 1
+  fi
+
+  echo "[sync-xcode] Gradle auto-rebuild failed for ${gradle_task}." | tee -a "$log_file" >&2
+  return 1
+}
+
 verify_kmp_for_xcode_build() {
   local repo_root="$1"
   local xcf_dir="$2"
@@ -845,12 +954,18 @@ verify_kmp_for_xcode_build() {
     rebuild_hint="bash scripts/sync-xcode.sh --release-kmp --rebuild-kmp"
   fi
 
+  local log_file="$repo_root/.build/kmp-sync-xcode.log"
   local status
   status="$(check_kmp_xcframework_freshness "$repo_root" "$resolved_xcf_dir")"
   if [[ "$status" == "FRESH" ]]; then
+    rm -f "$log_file"
     return 0
   fi
 
+  if [[ -s "$log_file" ]]; then
+    echo "note: Automatic KMP XCFramework pre-action failed (last 20 lines of .build/kmp-sync-xcode.log):" >&2
+    tail -n 20 "$log_file" >&2
+  fi
   echo "error: AntigravityShared.xcframework is ${status} (out of sync with Kotlin sources in shared/). Run '${rebuild_hint}' (or 'bash scripts/sync-xcode.sh --swift-only' if JDK 17/21 is unavailable) so Xcode does not link stale KMP networking code." >&2
   return 1
 }
@@ -953,6 +1068,28 @@ now = time.time()
 os.utime(sys.argv[2], (now - 10, now - 10))
 os.utime(sys.argv[1], (now, now))
 PY
+  # 4b. Non-iOS source sets (commonTest, jvmMain, androidMain) & .DS_Store must NOT mark XCFramework STALE
+  mkdir -p "$fake_repo/shared/core-model/src/commonTest" "$fake_repo/shared/core-protocol/src/jvmMain"
+  touch "$fake_repo/shared/core-model/src/commonTest/FooTest.kt" "$fake_repo/shared/core-protocol/src/jvmMain/JvmOnly.kt" "$fake_repo/shared/.DS_Store"
+  python3 - "$fake_repo/shared/core-model/Foo.kt" "$fake_xcf/Info.plist" "$fake_repo/shared/core-model/src/commonTest/FooTest.kt" "$fake_repo/shared/core-protocol/src/jvmMain/JvmOnly.kt" "$fake_repo/shared/.DS_Store" <<'PY'
+import os, sys, time
+now = time.time()
+os.utime(sys.argv[1], (now - 20, now - 20))
+os.utime(sys.argv[2], (now - 10, now - 10))
+for p in sys.argv[3:]:
+    os.utime(p, (now, now))
+PY
+  [[ "$(check_kmp_xcframework_freshness "$fake_repo" "$fake_xcf")" == "FRESH" ]] || {
+    echo "[FAIL] Non-iOS source sets or .DS_Store should not mark XCFramework STALE" >&2
+    exit 1
+  }
+  # Restore STALE state via commonMain source for downstream guardrail test #7
+  python3 - "$fake_repo/shared/core-model/Foo.kt" "$fake_xcf/Info.plist" <<'PY'
+import os, sys, time
+now = time.time()
+os.utime(sys.argv[2], (now - 10, now - 10))
+os.utime(sys.argv[1], (now, now))
+PY
   [[ "$(check_kmp_xcframework_freshness "$fake_repo" "$fake_xcf")" == "STALE" ]] || {
     echo "[FAIL] Expected STALE when Kotlin source is newer than XCFramework" >&2
     exit 1
@@ -1022,6 +1159,26 @@ PY
     echo "[FAIL] Expected verify_kmp_for_xcode_build to pass when linked XCFramework is FRESH" >&2
     exit 1
   fi
+  if ! CI="" SKIP_KMP_FRESHNESS_CHECK=0 ensure_kmp_for_xcode_build "$fake_repo" "$fake_xcf" "$fake_kmp_proj"; then
+    echo "[FAIL] Expected ensure_kmp_for_xcode_build to pass immediately when linked XCFramework is FRESH" >&2
+    exit 1
+  fi
+  if ! CI="" SKIP_KMP_FRESHNESS_CHECK=0 ensure_kmp_for_xcode_build "$fake_repo" "$fake_xcf" "$fake_swift_proj"; then
+    echo "[FAIL] Expected ensure_kmp_for_xcode_build to pass for --swift-only project" >&2
+    exit 1
+  fi
+
+  # 7b. Verify project.yml wires Xcode scheme preAction (--ensure-kmp-for-xcode) and .githooks/post-rewrite exists
+  python3 - "$ROOT_DIR/project.yml" "$ROOT_DIR/.githooks/post-rewrite" <<'PY'
+import sys
+from pathlib import Path
+
+proj_yml = Path(sys.argv[1]).read_text(encoding="utf-8")
+assert "--ensure-kmp-for-xcode" in proj_yml, "project.yml must wire --ensure-kmp-for-xcode in PocketIon scheme preActions"
+assert "--verify-kmp-for-xcode" in proj_yml, "project.yml must keep --verify-kmp-for-xcode preBuildScript safety net"
+post_rewrite = Path(sys.argv[2])
+assert post_rewrite.is_file(), ".githooks/post-rewrite must exist for git pull --rebase / rebase auto-sync"
+PY
 
   # 8. Tracked base LocalSigning.xcconfig sets default prefix & optionally includes gitignored local.signing.xcconfig
   python3 - "$ROOT_DIR/apps/ios/Config/LocalSigning.xcconfig" "$ROOT_DIR/.gitignore" "$ROOT_DIR/project.yml" <<'PY'
@@ -1117,16 +1274,21 @@ if [[ "$SELF_TEST" -eq 1 ]]; then
   exit 0
 fi
 
+if [[ "$ENSURE_KMP_FOR_XCODE" -eq 1 ]]; then
+  ensure_kmp_for_xcode_build "$ROOT_DIR" "$XCF_PATH" "$ENSURE_XCODEPROJ_ARG"
+  exit $?
+fi
+
 if [[ "$VERIFY_KMP_FOR_XCODE" -eq 1 ]]; then
   verify_kmp_for_xcode_build "$ROOT_DIR" "$XCF_PATH" "$VERIFY_XCODEPROJ_ARG"
   exit $?
 fi
 
 if [[ "$INSTALL_HOOKS" -eq 1 ]]; then
-  chmod +x "$ROOT_DIR/.githooks/post-merge" "$ROOT_DIR/.githooks/post-checkout" "$ROOT_DIR/.githooks/pre-push" 2>/dev/null || true
+  chmod +x "$ROOT_DIR/.githooks/post-merge" "$ROOT_DIR/.githooks/post-checkout" "$ROOT_DIR/.githooks/post-rewrite" "$ROOT_DIR/.githooks/pre-push" 2>/dev/null || true
   git config core.hooksPath .githooks
-  echo "[+] Installed Git hooks (.githooks/post-merge, post-checkout & pre-push history guard)."
-  echo "    Future 'git pull' / branch switches will automatically keep PocketIon.xcodeproj & local signing in sync."
+  echo "[+] Installed Git hooks (.githooks/post-merge, post-checkout, post-rewrite & pre-push history guard)."
+  echo "    Future 'git pull' / rebase / branch switches will automatically keep PocketIon.xcodeproj & local signing in sync."
 fi
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
@@ -1211,6 +1373,11 @@ else
       if JAVA_HOME="$FOUND_JAVA" PATH="$FOUND_JAVA/bin:$PATH" \
         "$ROOT_DIR/gradlew" "$GRADLE_XCF_TASK" --no-daemon; then
         POST_BUILD_STATE="$(check_kmp_xcframework_freshness "$ROOT_DIR" "$XCF_PATH")"
+        if [[ "$POST_BUILD_STATE" == "STALE" && -f "$XCF_PATH/Info.plist" ]]; then
+          # Gradle succeeded and structural validation passed; refresh Info.plist mtime when Gradle reports UP-TO-DATE.
+          touch "$XCF_PATH/Info.plist"
+          POST_BUILD_STATE="$(check_kmp_xcframework_freshness "$ROOT_DIR" "$XCF_PATH")"
+        fi
         if [[ "$POST_BUILD_STATE" == "FRESH" ]]; then
           USE_KMP_XCF=1
           echo "[+] KMP AntigravityShared.xcframework ready: $XCF_REL"
