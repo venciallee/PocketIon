@@ -223,6 +223,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -4265,11 +4266,12 @@ fun CascadeChatScreen(
                     }
                 }
                 LaunchedEffect(activeCascadeId, listState, openVisibilityTracker) {
+                    if (openVisibilityTracker.isFullyObserved) return@LaunchedEffect
                     snapshotFlow {
                         val visibleKeys = listState.layoutInfo.visibleItemsInfo
                             .mapNotNullTo(HashSet()) { it.key as? String }
                         Triple(visibleKeys, latestRows.value, latestBodyCompleteness.value)
-                    }.collect { (visibleKeys, rows, completeness) ->
+                    }.first { (visibleKeys, rows, completeness) ->
                         val stages = openVisibilityTracker.observeFrame(
                             nowMonotonicMs = SystemClock.elapsedRealtime(),
                             visibleRowKeys = visibleKeys,
@@ -4279,6 +4281,7 @@ fun CascadeChatScreen(
                         for (stage in stages) {
                             coordinator.recordChatOpenStage(activeCascadeId, stage)
                         }
+                        openVisibilityTracker.isFullyObserved
                     }
                 }
                 val renderedRowIdSet = remember(renderedRowIds) { renderedRowIds.toHashSet() }

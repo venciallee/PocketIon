@@ -483,7 +483,7 @@ internal class ChatOpenVisibilityTracker(
      * returns `"leave"` for `recordChatOpenStage`.
      */
     fun recordLeave(): List<String> {
-        if (leftBeforeCompletion || cascadeId.isBlank()) return emptyList()
+        if (isFullyObserved || cascadeId.isBlank()) return emptyList()
         val missing = linkedSetOf<String>()
         if (firstRowVisibleMs == null) missing.add(AndroidChatOpenStages.FIRST_ROW_VISIBLE)
         if (firstReadableBodyVisibleMs == null) missing.add(AndroidChatOpenStages.FIRST_READABLE_BODY_VISIBLE)

@@ -572,6 +572,51 @@ class ChatConsistencyAndProjectionPolicyTest {
         assertTrue(AndroidChatOpenStages.REMOTE_CONFIRMED_CAUGHT_UP in snap.unobservedMilestones)
     }
 
+    @Test
+    fun leavingCompletedProcessOnlySessionDoesNotMarkLeftBeforeCompletion() {
+        val processOnlyDoneSteps = listOf(
+            toolStep(0, "echo lint-ok", status = CortexStepStatus.DONE),
+            toolStep(1, "echo test-ok", status = CortexStepStatus.DONE),
+        )
+        val display = CascadeDisplayItem.buildDisplayItems(processOnlyDoneSteps)
+        val rows = CascadeTimelineRow.flatten(display, emptySet())
+        val headerRow = rows.filterIsInstance<CascadeTimelineRow.EvidenceGroupHeader>().first()
+        val completeness = evaluateAndroidChatBodyCompleteness(
+            steps = processOnlyDoneSteps,
+            displayItems = display,
+            summaryStatus = CortexStepStatus.DONE,
+            knownStepCount = 2,
+            pendingWaitingSteps = emptyList(),
+            isLoadingSteps = false,
+            isSyncingLatestSteps = false,
+            isForegroundSyncInFlight = false,
+            isAwaitingHistoricalPrefix = false,
+            isCascadeStreaming = false,
+        )
+        assertTrue(completeness.isLegitimateProcessOnlySession)
+
+        val tracker = ChatOpenVisibilityTracker(cascadeId = demoCascadeId, openedAtMonotonicMs = 8_000L)
+        val stages = tracker.observeFrame(
+            nowMonotonicMs = 8_140L,
+            visibleRowKeys = setOf(headerRow.id),
+            renderedRows = rows,
+            completeness = completeness,
+        )
+        assertTrue(AndroidChatOpenStages.FIRST_ROW_VISIBLE in stages)
+        assertTrue(AndroidChatOpenStages.TERMINAL_OUTCOME_VISIBLE in stages)
+        assertTrue(AndroidChatOpenStages.REMOTE_CONFIRMED_CAUGHT_UP in stages)
+        assertFalse(AndroidChatOpenStages.LATEST_REPLY_VISIBLE in stages)
+        assertTrue(tracker.isFullyObserved)
+
+        // Leaving after a legitimate process-only DONE session completed must NOT emit "leave" or mark incomplete!
+        val leaveStages = tracker.recordLeave()
+        assertTrue(leaveStages.isEmpty())
+        val snap = tracker.snapshot()
+        assertFalse(snap.wasLeftBeforeCompletion)
+        assertTrue(snap.unobservedMilestones.isEmpty())
+        assertNull(snap.latestReplyVisibleMs)
+    }
+
     // -------------------------------------------------------------------------
     // P1-1: Mid-List Mutation Invalidation (39/40/41, 63/64/65, 218, 1000 Steps)
     //       & Last-Valid Projection Preservation / Isolation
