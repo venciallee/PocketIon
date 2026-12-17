@@ -6661,6 +6661,7 @@ public class AntigravityCoreCoordinator(
             isOptimisticDraft = false,
             deliveryStrategy = MessageDeliveryStrategy.UNSPECIFIED,
             preserveDraftInput = true,
+            clientMessageId = "msg-queued-${next.id}",
         )
     }
 

@@ -711,9 +711,15 @@ struct P0HistoryDataConsistencyTests {
         store.stepsByCascadeId[cid] = tail + [optimisticStep]
         store.pendingOptimisticTurnsByCascadeId[cid] = [
             AntigravitySessionStore.PendingOptimisticUserTurn(
-                id: "opt-1",
+                identity: MessageIdentity(
+                    clientMessageId: "opt-1",
+                    cascadeId: cid,
+                    createdAtMs: 1_750_000_218_000,
+                    sendSequence: 1
+                ),
                 baselineMaxStepIndex: 217,
                 normalizedPrompt: "queued follow-up",
+                attachmentSignature: AttachmentMatchSignature(),
                 isBrandNewSession: false,
                 step: optimisticStep,
                 expiresAt: Date().addingTimeInterval(120)

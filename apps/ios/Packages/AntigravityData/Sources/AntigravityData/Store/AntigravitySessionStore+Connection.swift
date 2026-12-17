@@ -1817,6 +1817,9 @@ extension AntigravitySessionStore {
         syncedStepsMarkerByCascadeId.removeAll()
         pendingOptimisticTurnsByCascadeId.removeAll()
         confirmedServerStepsByCascadeId.removeAll()
+        confirmedMessageMappingsByCascadeId.removeAll()
+        inFlightClientMessageIds.removeAll()
+        stepMergeRevisionByCascadeId.removeAll()
         inFlightSwiftOutboxIds.removeAll()
         inFlightSendTailByChainKey.removeAll()
         sendChainAliasByCascadeId.removeAll()
@@ -2006,6 +2009,10 @@ extension AntigravitySessionStore {
                 let ageSec = max(0, Int(now.timeIntervalSince(event.timestamp)))
                 lines.append("  [-\(ageSec)s] \(event.code): \(event.detail)")
             }
+        }
+        let deliveryDiagLines = messageDeliveryDiagnostics.formatReportLines()
+        if !deliveryDiagLines.isEmpty {
+            lines.append(contentsOf: deliveryDiagLines)
         }
         return lines.joined(separator: "\n")
     }
