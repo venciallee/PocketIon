@@ -232,6 +232,41 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    public func prefetchEarlierHistoryPageToCache(
+        cascadeId: String,
+        beforeStepIndex: Int,
+        pageSize: Int,
+        knownStepCount: Int,
+        isCloud: Bool,
+        instanceUuidOverride: String?,
+        isPostEntryIdle: Bool
+    ) async throws -> [AntigravityData.CascadeStep] {
+        do {
+            let outcome = try await coordinator.prefetchEarlierHistoryPageToCache(
+                cascadeId: cascadeId,
+                beforeStepIndex: Int32(beforeStepIndex),
+                pageSize: Int32(pageSize),
+                knownStepCount: Int32(knownStepCount),
+                isCloud: isCloud,
+                instanceUuidOverride: instanceUuidOverride,
+                triggerSource: isPostEntryIdle ? .postEntryIdle : .scrollProgress
+            )
+            return outcome.steps.map(KmpModelConverters.toSwiftStep)
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
+    public func cancelSpeculativeHistoryPrefetch(
+        cascadeId: String,
+        reason: String
+    ) {
+        coordinator.cancelSpeculativeHistoryPrefetch(
+            cascadeId: cascadeId,
+            reason: reason
+        )
+    }
+
     public func fetchBinaryStepDelta(
         cascadeId: String,
         startIndex: Int,

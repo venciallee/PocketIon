@@ -2094,7 +2094,6 @@ public struct AppAppearancePreferences: Codable, Sendable, Equatable {
     public var interfaceLayout: InterfaceLayoutMode
     public var appearanceMode: AppAppearanceMode
     public var language: AppLanguage
-    public var fontSizePt: Int
     public var collapsedProjectIds: Set<String>
     public var pinnedProjectIds: Set<String>
     public var notificationsEnabled: Bool
@@ -2108,7 +2107,6 @@ public struct AppAppearancePreferences: Codable, Sendable, Equatable {
         interfaceLayout: InterfaceLayoutMode = .softwareEngineering,
         appearanceMode: AppAppearanceMode = .system,
         language: AppLanguage = .english,
-        fontSizePt: Int = 14,
         collapsedProjectIds: Set<String> = [],
         pinnedProjectIds: Set<String> = [],
         notificationsEnabled: Bool = true,
@@ -2121,7 +2119,6 @@ public struct AppAppearancePreferences: Codable, Sendable, Equatable {
         self.interfaceLayout = interfaceLayout
         self.appearanceMode = appearanceMode
         self.language = language
-        self.fontSizePt = [12, 14, 16].contains(fontSizePt) ? fontSizePt : 14
         self.collapsedProjectIds = collapsedProjectIds
         self.pinnedProjectIds = pinnedProjectIds
         self.notificationsEnabled = notificationsEnabled
@@ -2136,7 +2133,6 @@ public struct AppAppearancePreferences: Codable, Sendable, Equatable {
         case interfaceLayout
         case appearanceMode
         case language
-        case fontSizePt
         case collapsedProjectIds
         case pinnedProjectIds
         case notificationsEnabled
@@ -2164,7 +2160,6 @@ public struct AppAppearancePreferences: Codable, Sendable, Equatable {
             decodedAppearanceMode = (legacyTheme == "Everforest Light") ? .light : .system
         }
         let decodedLanguage = try container.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .english
-        let rawFontSize = try container.decodeIfPresent(Int.self, forKey: .fontSizePt) ?? 14
         let decodedCollapsed = try container.decodeIfPresent(Set<String>.self, forKey: .collapsedProjectIds) ?? []
         let decodedPinned = try container.decodeIfPresent(Set<String>.self, forKey: .pinnedProjectIds) ?? []
         let decodedNotifications = try container.decodeIfPresent(Bool.self, forKey: .notificationsEnabled) ?? true
@@ -2178,7 +2173,6 @@ public struct AppAppearancePreferences: Codable, Sendable, Equatable {
             interfaceLayout: decodedLayout,
             appearanceMode: decodedAppearanceMode,
             language: decodedLanguage,
-            fontSizePt: rawFontSize,
             collapsedProjectIds: decodedCollapsed,
             pinnedProjectIds: decodedPinned,
             notificationsEnabled: decodedNotifications,

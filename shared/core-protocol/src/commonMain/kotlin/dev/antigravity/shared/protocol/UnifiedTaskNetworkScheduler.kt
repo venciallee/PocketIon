@@ -3,12 +3,22 @@ package dev.antigravity.shared.protocol
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.Throws
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+
+internal class ActiveSchedulerPermitElement(
+    val scheduler: UnifiedTaskNetworkScheduler,
+    val permit: SchedulerPermit,
+) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<ActiveSchedulerPermitElement>
+}
 
 /**
  * Six-lane priority hierarchy for all mobile network and background tasks (P0 highest .. P5 lowest).
@@ -426,9 +436,15 @@ public class UnifiedTaskNetworkScheduler(
         descriptor: ScheduledTaskDescriptor,
         block: suspend (SchedulerPermit) -> T,
     ): T {
+        val held = currentCoroutineContext()[ActiveSchedulerPermitElement]
+        if (held != null && held.scheduler === this) {
+            return block(held.permit)
+        }
         val permit = acquirePermit(descriptor)
         return try {
-            block(permit)
+            withContext(ActiveSchedulerPermitElement(this, permit)) {
+                block(permit)
+            }
         } finally {
             withContext(NonCancellable) {
                 releasePermit(permit.permitId)

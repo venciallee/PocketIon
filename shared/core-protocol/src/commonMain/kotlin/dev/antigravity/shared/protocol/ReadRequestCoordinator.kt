@@ -1068,11 +1068,20 @@ public class ReadRequestCoordinator(
         )
     }
 
+    private suspend fun inheritedReadContext(): kotlin.coroutines.CoroutineContext {
+        val ctx = kotlin.coroutines.coroutineContext
+        var inherited: kotlin.coroutines.CoroutineContext = kotlin.coroutines.EmptyCoroutineContext
+        ctx[NetworkOperationContext]?.let { inherited += it }
+        ctx[ActiveSchedulerPermitElement]?.let { inherited += it }
+        return inherited
+    }
+
     private suspend fun <T> launchInFlightTask(
         task: InFlightTask,
         executor: suspend (ReadRequestPriority) -> T,
     ) {
-        val job = coordinatorScope.launch(start = CoroutineStart.LAZY) {
+        val inherited = inheritedReadContext()
+        val job = coordinatorScope.launch(context = inherited, start = CoroutineStart.LAZY) {
             try {
                 val result = executor(task.effectivePriority)
                 completeTaskSuccess(task, result)
@@ -1548,7 +1557,8 @@ public class ReadRequestCoordinator(
         stepIndexOf: (T) -> Int,
         fetchDelta: suspend (StepInterval, ReadRequestPriority) -> List<T>,
     ) {
-        val job = coordinatorScope.launch(start = CoroutineStart.LAZY) {
+        val inherited = inheritedReadContext()
+        val job = coordinatorScope.launch(context = inherited, start = CoroutineStart.LAZY) {
             try {
                 val fetched = fetchDelta(task.interval, task.effectivePriority)
                 completeStepRangeTaskSuccess(task, fetched, stepIndexOf)

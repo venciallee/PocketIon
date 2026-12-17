@@ -1403,13 +1403,6 @@ public struct RemotePairingViewController: View {
     private var appearanceSubpageContent: some View {
         let currentMode = store.appearancePreferences.appearanceMode
         let orderedModes: [AppAppearanceMode] = [.system, .light, .dark]
-        let fontSizeLabel: String = {
-            switch store.appearancePreferences.fontSizePt {
-            case 12: return lang.t("Compact", "紧凑")
-            case 16: return lang.t("Large", "大号")
-            default: return lang.t("Default", "默认")
-            }
-        }()
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
             // 3 Tall Theme Preview Cards (`System | Light | Dark` per Board 126)
@@ -1462,39 +1455,6 @@ public struct RemotePairingViewController: View {
             .pocketIonFont(.footnote, maxPointSize: 16)
             .foregroundStyle(AntigravityTheme.inkSecondary)
             .padding(.horizontal, PocketIonSpacing.s4)
-
-            // Backed Chat Appearance Setting (`fontSizePt` — no unbacked fake toggles)
-            PocketIonSectionEyebrow(lang.t("Chat", "对话"))
-
-            PocketIonGroupedCard {
-                Menu {
-                    ForEach([
-                        (12, lang.t("Compact", "紧凑")),
-                        (14, lang.t("Default", "默认")),
-                        (16, lang.t("Large", "大号"))
-                    ], id: \.0) { sizePt, label in
-                        Button {
-                            AntigravityHaptics.selection()
-                            store.appearancePreferences.fontSizePt = sizePt
-                            store.saveAppearancePreferences()
-                        } label: {
-                            if store.appearancePreferences.fontSizePt == sizePt {
-                                Label(label, systemImage: "checkmark")
-                            } else {
-                                Text(label)
-                            }
-                        }
-                    }
-                } label: {
-                    PocketIonListRow(
-                        title: lang.t("Text size", "文字大小"),
-                        trailingValue: fontSizeLabel,
-                        showsChevron: true,
-                        minHeight: PocketIonSpacing.streamCardMinHeight
-                    )
-                }
-                .accessibilityIdentifier("picker-chat-text-size")
-            }
         }
     }
 

@@ -1,0 +1,388 @@
+import Foundation
+import Testing
+@testable import AntigravityData
+
+@Suite("Chat History Paging Policy & Continuous Scroll")
+struct ChatHistoryPagingPolicyTests {
+
+    @Test("Pure-local offline continuous scroll across 0/1/59/60/61/300 hidden items without drag/deceleration/isLoadingSteps blocking")
+    func pureLocalOfflineContinuousScrollAllSizes() {
+        let engine = ChatHistoryScrollPagingEngine()
+        let scope = ChatPagingScopeKey(channel: "direct_lan", hostId: "host-local", cascadeId: "cas-offline")
+        let offlineAndBusyEnv = ChatPagingEnvironmentState(
+            networkTier: .veryWeak,
+            isNetworkReachable: false,
+            isCascadeStreaming: true,
+            isInitialStepsLoading: true
+        )
+
+        // 0 hidden items -> never expands locally
+        let decision0 = engine.evaluate(
+            scope: scope,
+            viewport: ViewportScrollSignals(
+                viewportHeightPts: 800,
+                distanceToLocalTopPts: 100,
+                upwardVelocityPtsPerSec: 1800,
+                isDragging: true,
+                isDecelerating: true,
+                hasSettledInitialScroll: true
+            ),
+            steps: StepWindowMetrics(oldestLoadedStepIndex: 0, oldestContiguousCachedStepIndex: 0, hasUnloadedServerHistoryPrefix: false),
+            localWindow: LocalDisplayWindowMetrics(totalLocalDisplayItemCount: 40, hiddenLocalPrefixItemCount: 0, estimatedHiddenPrefixHeightPts: 0),
+            env: offlineAndBusyEnv
+        )
+        #expect(!decision0.localExpandPlan.shouldExpand)
+        #expect(decision0.topFeedbackState.kind == .endOfHistory)
+
+        // 1, 59, 60, 61, 300 hidden items: expand smoothly offline during active drag & deceleration AND while isInitialStepsLoading == true
+        for hiddenCount in [1, 59, 60, 61, 300] {
+            let decision = engine.evaluate(
+                scope: scope,
+                viewport: ViewportScrollSignals(
+                    viewportHeightPts: 800,
+                    distanceToLocalTopPts: 1_800, // 2.25H — inside fast 2.5H threshold (2000pt)
+                    upwardVelocityPtsPerSec: 1_800,
+                    isDragging: false,
+                    isDecelerating: true,
+                    hasSettledInitialScroll: true
+                ),
+                steps: StepWindowMetrics(oldestLoadedStepIndex: 0, oldestContiguousCachedStepIndex: 0, hasUnloadedServerHistoryPrefix: false),
+                localWindow: LocalDisplayWindowMetrics(
+                    totalLocalDisplayItemCount: hiddenCount + 60,
+                    hiddenLocalPrefixItemCount: hiddenCount,
+                    estimatedHiddenPrefixHeightPts: Double(hiddenCount) * 92.0
+                ),
+                env: offlineAndBusyEnv
+            )
+            #expect(decision.localExpandPlan.shouldExpand, "Expected local expand for hiddenCount=\(hiddenCount)")
+            #expect(decision.localExpandPlan.targetHiddenPrefixCount == max(0, hiddenCount - 60))
+            #expect(decision.remotePrefetchPlan.action == .none)
+            #expect(decision.topFeedbackState.kind == .none)
+        }
+    }
+
+    @Test("Velocity-aware local thresholds (0.75H slow / 1.5H normal / 2.5H fast), cold-start exclusion, near-edge drag & manual tap")
+    func localVelocityThresholdsAndGuards() {
+        #expect(ChatHistoryScrollPagingEngine.localExpandThresholdPts(viewportHeightPts: 800, upwardVelocityPtsPerSec: 100) == 600)
+        #expect(ChatHistoryScrollPagingEngine.localExpandThresholdPts(viewportHeightPts: 800, upwardVelocityPtsPerSec: 800) == 1_200)
+        #expect(ChatHistoryScrollPagingEngine.localExpandThresholdPts(viewportHeightPts: 800, upwardVelocityPtsPerSec: 2_000) == 2_000)
+
+        let engine = ChatHistoryScrollPagingEngine()
+        let scope = ChatPagingScopeKey(channel: "direct_lan", hostId: "h1", cascadeId: "cas-vel")
+        let steps = StepWindowMetrics(oldestLoadedStepIndex: 0, oldestContiguousCachedStepIndex: 0, hasUnloadedServerHistoryPrefix: false)
+        let local = LocalDisplayWindowMetrics(totalLocalDisplayItemCount: 180, hiddenLocalPrefixItemCount: 120, estimatedHiddenPrefixHeightPts: 11_040)
+        let env = ChatPagingEnvironmentState(networkTier: .excellentWiFi)
+
+        // Cold-start / unsettled / programmatic bottom snap -> suppressed
+        let cold = engine.evaluate(
+            scope: scope,
+            viewport: ViewportScrollSignals(
+                viewportHeightPts: 800,
+                distanceToLocalTopPts: 100,
+                upwardVelocityPtsPerSec: 900,
+                isProgrammaticOrBottomSnap: true,
+                hasSettledInitialScroll: false
+            ),
+            steps: steps,
+            localWindow: local,
+            env: env
+        )
+        #expect(!cold.localExpandPlan.shouldExpand)
+
+        // Pull-to-refresh active -> suppressed
+        let ptr = engine.evaluate(
+            scope: scope,
+            viewport: ViewportScrollSignals(
+                viewportHeightPts: 800,
+                distanceToLocalTopPts: 0,
+                upwardVelocityPtsPerSec: 300,
+                isPullToRefreshActive: true,
+                hasSettledInitialScroll: true
+            ),
+            steps: steps,
+            localWindow: local,
+            env: env
+        )
+        #expect(!ptr.localExpandPlan.shouldExpand)
+
+        // Low-speed near-edge drag (v = 0, distance = 120pt <= 0.5H) -> still triggers!
+        let nearEdge = engine.evaluate(
+            scope: scope,
+            viewport: ViewportScrollSignals(
+                viewportHeightPts: 800,
+                distanceToLocalTopPts: 120,
+                upwardVelocityPtsPerSec: 0,
+                isDragging: true,
+                hasSettledInitialScroll: true
+            ),
+            steps: steps,
+            localWindow: local,
+            env: env
+        )
+        #expect(nearEdge.localExpandPlan.shouldExpand)
+
+        // Manual tap (explicitTopOrRetry) works even when pinned or stationary
+        let manual = engine.evaluate(
+            scope: scope,
+            viewport: ViewportScrollSignals(
+                viewportHeightPts: 800,
+                distanceToLocalTopPts: 2_000,
+                upwardVelocityPtsPerSec: 0,
+                isPinnedToBottom: true,
+                hasSettledInitialScroll: true
+            ),
+            steps: steps,
+            localWindow: local,
+            env: env,
+            triggerSource: .explicitTopOrRetry
+        )
+        #expect(manual.localExpandPlan.shouldExpand)
+    }
+
+    @Test("Velocity smoother ignores programmatic jumps, layout compensation, bounce, and PTR; quantizer coalesces bands")
+    func velocitySmootherAndQuantization() {
+        var smoother = ChatScrollVelocitySmoother()
+        // Initial reference sample
+        _ = smoother.recordSample(distanceFromTopPts: 2_000, timestampSeconds: 10.00, isProgrammaticOrCompensating: false, isPullToRefreshActive: false, isOverscrollBouncing: false)
+        // Genuine upward scroll: -100pt in 0.05s = +2000 pt/s
+        let v1 = smoother.recordSample(distanceFromTopPts: 1_900, timestampSeconds: 10.05, isProgrammaticOrCompensating: false, isPullToRefreshActive: false, isOverscrollBouncing: false)
+        #expect(v1 > 1_500)
+
+        // Programmatic compensation jump (+1500pt) must NOT pollute velocity with fake downward spike
+        let vComp = smoother.recordSample(distanceFromTopPts: 3_400, timestampSeconds: 10.06, isProgrammaticOrCompensating: true, isPullToRefreshActive: false, isOverscrollBouncing: false)
+        #expect(vComp == 0.0)
+
+        // Overscroll bounce must NOT pollute velocity
+        _ = smoother.recordSample(distanceFromTopPts: 100, timestampSeconds: 10.10, isProgrammaticOrCompensating: false, isPullToRefreshActive: false, isOverscrollBouncing: false)
+        let vUp = smoother.recordSample(distanceFromTopPts: 50, timestampSeconds: 10.15, isProgrammaticOrCompensating: false, isPullToRefreshActive: false, isOverscrollBouncing: false)
+        let vBounce = smoother.recordSample(distanceFromTopPts: 0, timestampSeconds: 10.17, isProgrammaticOrCompensating: false, isPullToRefreshActive: false, isOverscrollBouncing: true)
+        #expect(vBounce == vUp)
+
+        // Quantizer emits identical keys within the same coarse distance band & velocity tier (no per-frame spam)
+        let q1 = ChatScrollQuantizedKey.quantize(
+            signals: ViewportScrollSignals(viewportHeightPts: 800, distanceToLocalTopPts: 900, upwardVelocityPtsPerSec: 600, isDragging: true),
+            hiddenPrefixCount: 60,
+            oldestLoadedStepIndex: 3651
+        )
+        let q2 = ChatScrollQuantizedKey.quantize(
+            signals: ViewportScrollSignals(viewportHeightPts: 800, distanceToLocalTopPts: 920, upwardVelocityPtsPerSec: 640, isDragging: true),
+            hiddenPrefixCount: 60,
+            oldestLoadedStepIndex: 3651
+        )
+        let q3 = ChatScrollQuantizedKey.quantize(
+            signals: ViewportScrollSignals(viewportHeightPts: 800, distanceToLocalTopPts: 500, upwardVelocityPtsPerSec: 640, isDragging: true),
+            hiddenPrefixCount: 60,
+            oldestLoadedStepIndex: 3651
+        )
+        #expect(q1 == q2)
+        #expect(q1 != q3)
+    }
+
+    @Test("Remote prefetch triggers while hiddenPrefixCount > 0 via ETA, obeys stop-no-sweep & exact 3701-step ranges, cancels on fast reversal")
+    func remotePrefetchThroughHiddenPrefixStopNoSweepAndReversal() {
+        let tracker = ChatHistoryLatencyTracker()
+        // Record 900ms network + 60ms decode + 40ms layout + 180ms safety = 1180ms prep time
+        tracker.recordSuccess(channel: "cloud_relay", hostId: "host-1", networkTier: .excellentWiFi, networkMs: 900)
+        #expect(tracker.estimatedPrepTimeMs(channel: "cloud_relay", hostId: "host-1", networkTier: .excellentWiFi) == 1_180)
+
+        let engine = ChatHistoryScrollPagingEngine(latencyTracker: tracker)
+        let scope = ChatPagingScopeKey(channel: "cloud_relay", hostId: "host-1", cascadeId: "cas-3701")
+        let wifiEnv = ChatPagingEnvironmentState(networkTier: .excellentWiFi, recommendedRemotePageSteps: 50)
+
+        // 1. Zero-velocity safety: stationary viewport never auto-triggers speculative remote scroll prefetch
+        let zeroVel = engine.evaluate(
+            scope: scope,
+            viewport: ViewportScrollSignals(viewportHeightPts: 800, distanceToLocalTopPts: 200, upwardVelocityPtsPerSec: 0.0, hasSettledInitialScroll: true),
+            steps: StepWindowMetrics(oldestLoadedStepIndex: 3651, oldestContiguousCachedStepIndex: 3651, knownTotalStepCount: 3701, hasUnloadedServerHistoryPrefix: true),
+            localWindow: LocalDisplayWindowMetrics(totalLocalDisplayItemCount: 65, hiddenLocalPrefixItemCount: 5, estimatedHiddenPrefixHeightPts: 460),
+            env: wifiEnv
+        )
+        #expect(zeroVel.remotePrefetchPlan.action == .none)
+        #expect(zeroVel.remotePrefetchPlan.etaToRemoteGapMs == nil)
+
+        // 2. Fast upward scroll while hiddenPrefixCount == 5 (estimated hidden height = 460pt, distance to local top = 900pt -> distance to remote gap = 1360pt)
+        // Velocity = 2000 pt/s, prepTime = 1.18s -> remoteThreshold = clamp(2360, 600, 3200) = 2360pt >= 1360pt -> PREFETCH [3601, 3651)!
+        let prefetchDecision = engine.evaluate(
+            scope: scope,
+            viewport: ViewportScrollSignals(viewportHeightPts: 800, distanceToLocalTopPts: 900, upwardVelocityPtsPerSec: 2_000, isDecelerating: true, hasSettledInitialScroll: true),
+            steps: StepWindowMetrics(oldestLoadedStepIndex: 3651, oldestContiguousCachedStepIndex: 3651, knownTotalStepCount: 3701, hasUnloadedServerHistoryPrefix: true),
+            localWindow: LocalDisplayWindowMetrics(totalLocalDisplayItemCount: 65, hiddenLocalPrefixItemCount: 5, estimatedHiddenPrefixHeightPts: 460),
+            env: wifiEnv
+        )
+        #expect(prefetchDecision.remotePrefetchPlan.action == .prefetchToCache)
+        #expect(prefetchDecision.remotePrefetchPlan.targetRange == StepInterval(startInclusive: 3601, endExclusive: 3651))
+
+        // Mark prefetch started -> fast downward reversal (-1200 pt/s) MUST cancel speculative prefetch!
+        engine.markRemoteRequestStarted(
+            scope: scope,
+            range: StepInterval(startInclusive: 3601, endExclusive: 3651),
+            triggerSource: .scrollProgress,
+            oldestLoadedStepIndex: 3651
+        )
+        let reversal = engine.evaluate(
+            scope: scope,
+            viewport: ViewportScrollSignals(viewportHeightPts: 800, distanceToLocalTopPts: 1_100, upwardVelocityPtsPerSec: -1_200, isDragging: true, hasSettledInitialScroll: true),
+            steps: StepWindowMetrics(oldestLoadedStepIndex: 3651, oldestContiguousCachedStepIndex: 3651, knownTotalStepCount: 3701, hasUnloadedServerHistoryPrefix: true),
+            localWindow: LocalDisplayWindowMetrics(totalLocalDisplayItemCount: 65, hiddenLocalPrefixItemCount: 5, estimatedHiddenPrefixHeightPts: 460),
+            env: wifiEnv
+        )
+        #expect(reversal.cancelSpeculativePrefetch)
+        #expect(reversal.remotePrefetchPlan.action == .cancelSpeculative)
+
+        // 3. Complete [3601, 3651) into range cache (oldestLoaded is still 3651, oldestContiguousCached is now 3601).
+        // Stop-no-sweep: MUST NOT auto-trigger [3551, 3601) while user hasn't consumed [3601, 3651)!
+        engine.markRemoteRequestSucceeded(
+            scope: scope,
+            range: StepInterval(startInclusive: 3601, endExclusive: 3651),
+            triggerSource: .scrollProgress,
+            networkTier: .excellentWiFi,
+            networkMs: 850,
+            estimatedBytes: 102_400,
+            revealedImmediately: false
+        )
+        let afterArriveNoSweep = engine.evaluate(
+            scope: scope,
+            viewport: ViewportScrollSignals(viewportHeightPts: 800, distanceToLocalTopPts: 400, upwardVelocityPtsPerSec: 1_500, isDecelerating: true, hasSettledInitialScroll: true),
+            steps: StepWindowMetrics(oldestLoadedStepIndex: 3651, oldestContiguousCachedStepIndex: 3601, knownTotalStepCount: 3701, hasUnloadedServerHistoryPrefix: true),
+            localWindow: LocalDisplayWindowMetrics(totalLocalDisplayItemCount: 65, hiddenLocalPrefixItemCount: 0, estimatedHiddenPrefixHeightPts: 4_600),
+            env: wifiEnv
+        )
+        #expect(afterArriveNoSweep.remotePrefetchPlan.action == .none)
+
+        // 4. User reveals [3601, 3651) (oldestLoaded advances to 3601) and scrolls near new boundary -> now unlocks exact next range [3551, 3601)!
+        engine.markPrefetchedRangeConsumed(scope: scope, newOldestLoadedStepIndex: 3601)
+        let nextPageDecision = engine.evaluate(
+            scope: scope,
+            viewport: ViewportScrollSignals(viewportHeightPts: 800, distanceToLocalTopPts: 700, upwardVelocityPtsPerSec: 1_600, isDecelerating: true, hasSettledInitialScroll: true),
+            steps: StepWindowMetrics(oldestLoadedStepIndex: 3601, oldestContiguousCachedStepIndex: 3601, knownTotalStepCount: 3701, hasUnloadedServerHistoryPrefix: true),
+            localWindow: LocalDisplayWindowMetrics(totalLocalDisplayItemCount: 115, hiddenLocalPrefixItemCount: 0, estimatedHiddenPrefixHeightPts: 0),
+            env: wifiEnv
+        )
+        #expect(nextPageDecision.remotePrefetchPlan.action == .prefetchToCache)
+        #expect(nextPageDecision.remotePrefetchPlan.targetRange == StepInterval(startInclusive: 3551, endExclusive: 3601))
+        #expect(engine.instrumentation.snapshot().remotePrefetchHitCount == 1)
+    }
+
+    @Test("Network tier, power, thermal, memory, circuit-breaker budgets gate speculative prefetch while explicit load still works online")
+    func networkPowerPressureAndCircuitBreakerBudgets() {
+        let engine = ChatHistoryScrollPagingEngine()
+        let scope = ChatPagingScopeKey(channel: "cloud_relay", hostId: "h-budget", cascadeId: "cas-10000")
+        let steps = StepWindowMetrics(oldestLoadedStepIndex: 9950, oldestContiguousCachedStepIndex: 9950, knownTotalStepCount: 10000, hasUnloadedServerHistoryPrefix: true)
+        let local = LocalDisplayWindowMetrics(totalLocalDisplayItemCount: 50, hiddenLocalPrefixItemCount: 0, estimatedHiddenPrefixHeightPts: 0)
+        let scrollViewport = ViewportScrollSignals(viewportHeightPts: 800, distanceToLocalTopPts: 150, upwardVelocityPtsPerSec: 1200, isDragging: true, hasSettledInitialScroll: true)
+
+        let gatedEnvs: [ChatPagingEnvironmentState] = [
+            ChatPagingEnvironmentState(networkTier: .cellular5G),
+            ChatPagingEnvironmentState(networkTier: .weak),
+            ChatPagingEnvironmentState(networkTier: .veryWeak),
+            ChatPagingEnvironmentState(networkTier: .excellentWiFi, isLowPowerMode: true),
+            ChatPagingEnvironmentState(networkTier: .excellentWiFi, isThermalThrottled: true),
+            ChatPagingEnvironmentState(networkTier: .excellentWiFi, isMemoryUnderPressure: true),
+            ChatPagingEnvironmentState(networkTier: .excellentWiFi, isCircuitBreakerOpen: true),
+            ChatPagingEnvironmentState(networkTier: .excellentWiFi, enableSpeculativePreload: false),
+            ChatPagingEnvironmentState(networkTier: .excellentWiFi, isAppInForeground: false),
+            ChatPagingEnvironmentState(networkTier: .excellentWiFi, isVerificationMode: true)
+        ]
+
+        for env in gatedEnvs {
+            #expect(env.effectiveAdjacentPagePrefetchDepth == 0)
+            let spec = engine.evaluate(scope: scope, viewport: scrollViewport, steps: steps, localWindow: local, env: env, triggerSource: .scrollProgress)
+            #expect(spec.remotePrefetchPlan.action == .none)
+
+            // Explicit top reach / manual retry STILL works online even when speculative prefetch is 0!
+            let explicit = engine.evaluate(scope: scope, viewport: scrollViewport, steps: steps, localWindow: local, env: env, triggerSource: .explicitTopOrRetry)
+            #expect(explicit.remotePrefetchPlan.action == .explicitLoad)
+            #expect(explicit.remotePrefetchPlan.priority == .p1ActiveChat)
+            #expect(explicit.remotePrefetchPlan.targetRange == StepInterval(startInclusive: 9950 - env.recommendedRemotePageSteps, endExclusive: 9950))
+        }
+
+        // Offline shows offlineCachedOnly feedback and returns .none for explicit remote load
+        let offlineEnv = ChatPagingEnvironmentState(networkTier: .veryWeak, isNetworkReachable: false)
+        let offlineDecision = engine.evaluate(scope: scope, viewport: scrollViewport, steps: steps, localWindow: local, env: offlineEnv, triggerSource: .explicitTopOrRetry)
+        #expect(offlineDecision.remotePrefetchPlan.action == .none)
+        #expect(offlineDecision.topFeedbackState.kind == .offlineCachedOnly)
+    }
+
+    @Test("Failed boundary pauses auto-load until explicit retry or data version change; last partial page clamps to 0")
+    func failedBoundaryPauseAndLastPartialPage() {
+        let engine = ChatHistoryScrollPagingEngine()
+        let scopeV0 = ChatPagingScopeKey(channel: "cloud_relay", hostId: "h-fail", cascadeId: "cas-partial", dataVersion: 0)
+        let stepsPartial = StepWindowMetrics(oldestLoadedStepIndex: 35, oldestContiguousCachedStepIndex: 35, knownTotalStepCount: 300, hasUnloadedServerHistoryPrefix: true)
+        let local = LocalDisplayWindowMetrics(totalLocalDisplayItemCount: 60, hiddenLocalPrefixItemCount: 0, estimatedHiddenPrefixHeightPts: 0)
+        let wifiEnv = ChatPagingEnvironmentState(networkTier: .excellentWiFi, recommendedRemotePageSteps: 50)
+        let scrollViewport = ViewportScrollSignals(viewportHeightPts: 800, distanceToLocalTopPts: 120, upwardVelocityPtsPerSec: 900, isDragging: true, hasSettledInitialScroll: true)
+
+        // Last partial page [0, 35) clamps cleanly to 0
+        let first = engine.evaluate(scope: scopeV0, viewport: scrollViewport, steps: stepsPartial, localWindow: local, env: wifiEnv)
+        #expect(first.remotePrefetchPlan.action == .prefetchToCache)
+        #expect(first.remotePrefetchPlan.targetRange == StepInterval(startInclusive: 0, endExclusive: 35))
+
+        // Record failure at boundary 35 -> auto-load pauses and top feedback becomes retryableError
+        engine.markRemoteRequestFailed(
+            scope: scopeV0,
+            range: StepInterval(startInclusive: 0, endExclusive: 35),
+            triggerSource: .explicitTopOrRetry,
+            networkTier: .excellentWiFi,
+            message: "Timeout",
+            recordFailureBoundary: true
+        )
+        let paused = engine.evaluate(scope: scopeV0, viewport: scrollViewport, steps: stepsPartial, localWindow: local, env: wifiEnv)
+        #expect(paused.remotePrefetchPlan.action == .none)
+        #expect(paused.topFeedbackState.kind == .retryableError)
+        #expect(paused.topFeedbackState.failedBeforeStepIndex == 35)
+
+        // Data version bump (e.g. reconnect/rollback) resets failure boundary cleanly
+        let scopeV1 = ChatPagingScopeKey(channel: "cloud_relay", hostId: "h-fail", cascadeId: "cas-partial", dataVersion: 1)
+        let recovered = engine.evaluate(scope: scopeV1, viewport: scrollViewport, steps: stepsPartial, localWindow: local, env: wifiEnv)
+        #expect(recovered.remotePrefetchPlan.action == .prefetchToCache)
+        #expect(recovered.remotePrefetchPlan.targetRange == StepInterval(startInclusive: 0, endExclusive: 35))
+    }
+
+    @Test("P90 latency tracker isolates buckets and separates failure/cancel counts from success latency")
+    func latencyTrackerP90AndIsolation() {
+        let tracker = ChatHistoryLatencyTracker()
+        let samples: [Int64] = [100, 120, 140, 150, 180, 200, 220, 250, 300, 1_000]
+        for s in samples {
+            tracker.recordSuccess(channel: "direct_lan", hostId: "lan-1", networkTier: .excellentWiFi, networkMs: s, decodeMergeMs: 50, layoutPrepMs: 30)
+        }
+        tracker.recordFailure(channel: "direct_lan", hostId: "lan-1", networkTier: .excellentWiFi)
+        tracker.recordCancel(channel: "direct_lan", hostId: "lan-1", networkTier: .excellentWiFi)
+
+        let stats = tracker.statsSnapshot(channel: "direct_lan", hostId: "lan-1", networkTier: .excellentWiFi)
+        #expect(stats.failureCount == 1)
+        #expect(stats.cancelCount == 1)
+        // 90th percentile of 10 samples (1-based rank ceil(9)=9 -> index 8 = 300ms) + 50 + 30 + 180 = 560ms
+        #expect(tracker.estimatedPrepTimeMs(channel: "direct_lan", hostId: "lan-1", networkTier: .excellentWiFi) == 560)
+        // Separate relay bucket uses conservative cold default (650 + 60 + 40 + 180 = 930ms)
+        #expect(tracker.estimatedPrepTimeMs(channel: "cloud_relay", hostId: "relay-1", networkTier: .excellentWiFi) == 930)
+    }
+
+    @Test("Instrumentation counters record first-trigger distance, prep latency, anchor drift, stalls, and wasted bytes")
+    func instrumentationCounters() {
+        let inst = ChatHistoryScrollInstrumentation()
+        inst.recordLocalExpandTriggered(distanceFromTopPts: 1_450)
+        inst.recordLocalExpandTriggered(distanceFromTopPts: 900)
+        inst.recordLocalPrepLatency(ms: 4.5)
+        inst.recordAnchorDrift(pts: 0.25)
+        inst.recordAnchorDrift(pts: 1.5)
+        inst.beginTopStallIfNeeded(nowMs: 1_000)
+        inst.endTopStallIfActive(nowMs: 1_350)
+        inst.recordRemotePrefetchStarted()
+        inst.recordRemotePrefetchHit()
+        inst.recordRemotePrefetchCancelled(wastedBytes: 40_960)
+        inst.recordCoalescedInFlightHit()
+
+        let snap = inst.snapshot()
+        #expect(snap.firstTriggerTopDistancePts == 1_450)
+        #expect(snap.localExpandTriggerCount == 2)
+        #expect(snap.localPrepLatenciesMs == [4.5])
+        #expect(snap.maxAnchorDriftPts == 1.5)
+        #expect(snap.topStallCount == 1)
+        #expect(snap.totalTopStallDurationMs == 350.0)
+        #expect(snap.remotePrefetchStartedCount == 1)
+        #expect(snap.remotePrefetchHitCount == 1)
+        #expect(snap.remotePrefetchCancelledCount == 1)
+        #expect(snap.remotePrefetchWastedBytes == 40_960)
+        #expect(snap.coalescedInFlightHitCount == 1)
+    }
+}
