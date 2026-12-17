@@ -1042,7 +1042,7 @@ public struct CascadeChatViewController: View {
                 .padding(.vertical, 4)
                 .accessibilityIdentifier("row-subagent-waiting-status-\(subStep.stepIndex)")
             }
-        case .trailingLiveRunning(let startedAt):
+        case .trailingLiveRunning(let sentence, let startedAt, let showClock):
             HStack(alignment: .center, spacing: 8) {
                 Group {
                     if shouldAnimateLive {
@@ -1060,8 +1060,8 @@ public struct CascadeChatViewController: View {
                 .frame(width: 12, height: 12, alignment: .center)
 
                 LiveTurnClockSentenceView(
-                    sentence: lang.t("Thinking…", "思考中…"),
-                    startedAt: startedAt,
+                    sentence: sentence,
+                    startedAt: showClock ? startedAt : nil,
                     fallbackDurationSeconds: nil,
                     shouldAnimateLive: shouldAnimateLive
                 )
@@ -1127,6 +1127,66 @@ public struct CascadeChatViewController: View {
             return .stopped
         }
         return store.activeTurnTerminalOutcome
+    }
+
+    private func resolvedTrailingLiveRunningEntry(
+        renderedRows: [CascadeTimelineRow],
+        isHeaderOffline: Bool
+    ) -> ChatTimelineEntry? {
+        guard !isStaticESDDFixtureView else { return nil }
+        let trailingEvidenceHeaderRendersLiveLine: Bool = {
+            guard let lastRow = renderedRows.last,
+                  case .evidenceGroupHeader(_, _, let hasActiveStep, let metadata, let currentStep, let isExpanded, let isTrailingItem) = lastRow else {
+                return false
+            }
+            guard isTrailingItem && store.isCascadeStreaming && !isExpanded else { return false }
+            let hasFocus = !(metadata.latestFocus?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            return currentStep != nil || hasFocus || hasActiveStep
+        }()
+        let hasQueuedOutbox = store.activeSteps.contains(where: \.isQueuedInOutbox)
+        guard let liveStatus = CascadeDisplayItem.resolveTrailingLiveStatus(
+            in: store.displayItems,
+            steps: store.activeSteps,
+            isSending: store.isSendingActiveMessage,
+            isCascadeStreaming: store.isCascadeStreaming,
+            isOfflineReconnecting: isHeaderOffline,
+            isTurnStopped: isTurnStopped,
+            hasPendingWaitingStep: store.pendingWaitingStep != nil,
+            trailingEvidenceHeaderRendersLiveLine: trailingEvidenceHeaderRendersLiveLine,
+            hasFailedSend: store.activeFailedSend != nil,
+            hasQueuedOutbox: hasQueuedOutbox
+        ) else {
+            return nil
+        }
+        let isZh = (lang == .zhHans)
+        let workspacePath = store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri
+        let sentence: String = {
+            switch liveStatus.kind {
+            case .sending:
+                return lang.t("Sending…", "正在发送…")
+            case .working:
+                return lang.t("Working…", "处理中…")
+            case .thinking:
+                return lang.t("Thinking…", "思考中…")
+            case .focus:
+                if let rawFocus = liveStatus.focusText {
+                    let sanitized = StepDisplayPathFormatter.sanitizeDisplayText(
+                        rawFocus,
+                        workspacePath: workspacePath,
+                        isChinese: isZh
+                    )
+                    if !sanitized.isEmpty {
+                        return sanitized
+                    }
+                }
+                return lang.t("Working…", "处理中…")
+            }
+        }()
+        return .trailingLiveRunning(
+            sentence: sentence,
+            startedAt: liveStatus.showsClock ? store.activeTurnStartedAt : nil,
+            showClock: liveStatus.showsClock
+        )
     }
 
     private func buildTimelineEntries(
@@ -1231,15 +1291,11 @@ public struct CascadeChatViewController: View {
             }
         }
         let isHeaderOffline = store.hasPairedBackend && (!store.isDeviceNetworkReachable || !isActiveSessionHostOnline)
-        let trailingRowIsEvidenceGroup: Bool = {
-            guard let lastRow = renderedRows.last else { return false }
-            if case .evidenceGroupHeader = lastRow { return true }
-            if case .evidenceStepRow = lastRow { return true }
-            if case .evidenceShowMoreRow = lastRow { return true }
-            return false
-        }()
-        if store.isCascadeStreaming && !isHeaderOffline && !isTurnStopped && !isStaticESDDFixtureView && !trailingRowIsEvidenceGroup && store.pendingWaitingStep == nil {
-            entries.append(.trailingLiveRunning(startedAt: store.activeTurnStartedAt))
+        if let trailingLiveEntry = resolvedTrailingLiveRunningEntry(
+            renderedRows: renderedRows,
+            isHeaderOffline: isHeaderOffline
+        ) {
+            entries.append(trailingLiveEntry)
         }
         let queuedInlineSlots = mappedQueuedInlineSlots()
         if !queuedInlineSlots.isEmpty && !isStaticESDDFixtureView {
@@ -1317,6 +1373,9 @@ public struct CascadeChatViewController: View {
         hasher.combine(activeEarlierHistoryFailure?.message)
         hasher.combine(renderedRowsCount)
         hasher.combine(store.isCascadeStreaming)
+        hasher.combine(store.isSendingActiveMessage)
+        hasher.combine(store.activeTurnLatestFocus)
+        hasher.combine(store.activeFailedSend != nil)
         hasher.combine(isTurnStopped)
         hasher.combine(isCurrentTargetHostOnline)
         hasher.combine(isActiveSessionCloud)
@@ -1389,6 +1448,9 @@ public struct CascadeChatViewController: View {
                 _, _, _, _, let currentStep, _, let isExpanded, let isTrailing, _, _, let isActivelyStreamingTrailing
             ) = entry {
                 return isTrailing && isActivelyStreamingTrailing && !isExpanded && currentStep != nil
+            }
+            if case .trailingLiveRunning = entry {
+                return true
             }
             return false
         })?.id
@@ -1796,9 +1858,6 @@ public struct CascadeChatViewController: View {
                         if !store.isCascadeStreaming {
                             store.flushNextQueuedMessageIfIdle()
                         }
-                    }
-                    .task(id: offlineReconnectWatchKey) {
-                        await runOfflineReconnectWatch()
                     }
                     .task(
                         id: idleEarlierHistoryTaskKey(
@@ -2336,6 +2395,12 @@ public struct CascadeChatViewController: View {
                                             entries.append(.subagentWaiting(subStep))
                                         }
                                     }
+                                    if let trailingLiveEntry = resolvedTrailingLiveRunningEntry(
+                                        renderedRows: renderedRows,
+                                        isHeaderOffline: isHeaderOffline
+                                    ) {
+                                        entries.append(trailingLiveEntry)
+                                    }
                                     let queuedInlineSlots = mappedQueuedInlineSlots()
                                     if !queuedInlineSlots.isEmpty && !isStaticESDDFixtureView {
                                         let captionState: QueuedInlineCaptionState = {
@@ -2379,6 +2444,9 @@ public struct CascadeChatViewController: View {
                                     hasher.combine(activeEarlierHistoryFailure?.message)
                                     hasher.combine(renderedRows.count)
                                     hasher.combine(store.isCascadeStreaming)
+                                    hasher.combine(store.isSendingActiveMessage)
+                                    hasher.combine(store.activeTurnLatestFocus)
+                                    hasher.combine(store.activeFailedSend != nil)
                                     hasher.combine(isTurnStopped)
                                     hasher.combine(isCurrentTargetHostOnline)
                                     hasher.combine(isHeaderOffline)
@@ -2406,6 +2474,9 @@ public struct CascadeChatViewController: View {
                                         _, _, _, _, let currentStep, _, let isExpanded, let isTrailing, _, _, let isActivelyStreamingTrailing
                                     ) = entry {
                                         return isTrailing && isActivelyStreamingTrailing && !isExpanded && currentStep != nil
+                                    }
+                                    if case .trailingLiveRunning = entry {
+                                        return true
                                     }
                                     return false
                                 })?.id
@@ -3046,6 +3117,11 @@ public struct CascadeChatViewController: View {
         content
             .onChange(of: store.isCascadeStreaming) { _, streaming in
                 if streaming {
+                    isTurnStopped = false
+                }
+            }
+            .onChange(of: store.isSendingActiveMessage) { _, sending in
+                if sending {
                     isTurnStopped = false
                 }
             }
@@ -5706,7 +5782,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
     )
     case subagentBlockedHeader(count: Int)
     case subagentWaiting(CascadeStep)
-    case trailingLiveRunning(startedAt: Date?)
+    case trailingLiveRunning(sentence: String, startedAt: Date?, showClock: Bool)
     case offlineReconnecting(
         isNoInternet: Bool,
         hostName: String,
@@ -6629,6 +6705,9 @@ private struct ChatOfflineReconnectingLiveLine: View {
     }
 
     private var titleText: String {
+        if isNoInternet {
+            return lang.t("No Internet Connection", "无网络连接")
+        }
         let host = cleanHostName.isEmpty ? lang.t("host", "主机") : cleanHostName
         return lang.t("Reconnecting to \(host)…", "正在重连 \(host)…")
     }
@@ -6670,29 +6749,42 @@ private struct ChatOfflineReconnectingLiveLine: View {
             )
         }
         if pendingOutboxCount > 0 {
+            if let relative = relativeLastUpdateLabel {
+                return lang.t(
+                    "\(pendingOutboxCount) queued for reconnect · last synced \(relative)",
+                    "\(pendingOutboxCount) 条消息将在重连后发送 · 上次同步 \(relative)"
+                )
+            }
             return lang.t(
-                "\(pendingOutboxCount) queued for reconnect · the agent keeps running there",
-                "\(pendingOutboxCount) 条消息将在重连后发送 · 代理仍在主机上运行"
+                "\(pendingOutboxCount) queued for reconnect · showing cached state",
+                "\(pendingOutboxCount) 条消息将在重连后发送 · 当前展示缓存状态"
             )
         }
         if let relative = relativeLastUpdateLabel {
             return lang.t(
-                "Last update \(relative) · the agent keeps running there",
-                "上次更新 \(relative) · 代理仍在主机上运行"
+                "Last synced \(relative) · showing state as of last sync",
+                "上次同步 \(relative) · 当前展示为上次同步时的状态"
             )
         }
-        return lang.t("The agent keeps running there", "代理仍在主机上继续运行")
+        return lang.t("Offline · showing state as of last sync", "离线 · 当前展示为上次同步时的状态")
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: PocketIonSpacing.s8) {
-                AntigravityRunningArcIndicatorView(
-                    isAnimated: shouldAnimateLive,
-                    size: 12,
-                    tint: AntigravityTheme.inkSecondary
-                )
-                .frame(width: 16, height: 16)
+                if isNoInternet {
+                    Image(systemName: "wifi.slash")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .frame(width: 16, height: 16)
+                } else {
+                    AntigravityRunningArcIndicatorView(
+                        isAnimated: shouldAnimateLive,
+                        size: 12,
+                        tint: AntigravityTheme.inkSecondary
+                    )
+                    .frame(width: 16, height: 16)
+                }
 
                 Text(titleText)
                     .font(.system(size: 13, weight: .medium))

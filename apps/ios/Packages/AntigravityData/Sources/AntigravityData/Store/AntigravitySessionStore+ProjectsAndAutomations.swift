@@ -935,9 +935,14 @@ extension AntigravitySessionStore {
             if isRelay, case .localHost(let targetId, let targetName) = effectiveScope {
                 if federated.succeededInstanceUuids.isEmpty {
                     let listReportsReachable = federated.availableRelayInstances.contains { inst in
-                        (inst.uuid == targetId || inst.name == targetName) && inst.status.isReachable
+                        (inst.uuid == targetId || (!targetName.isEmpty && inst.matchesRotatedFamily(as: targetName)))
+                            && inst.status.isReachable
                     }
-                    if listReportsReachable || (isLiveBackendConnected && activeHost.isOnline && consecutiveSyncFailures == 0) {
+                    let targetMatchesActive = activeHost.instanceId == targetId
+                    let targetWasOnline = targetMatchesActive
+                        ? (isLiveBackendConnected && activeHost.isOnline)
+                        : (hosts.first(where: { $0.instanceId == targetId })?.isOnline == true)
+                    if listReportsReachable || (targetWasOnline && consecutiveSyncFailures == 0) {
                         consecutiveSyncFailures += 1
                         let baseThreshold = ConnectionPowerPolicy.offlineFailureThreshold(
                             channel: activeHost.channel,
@@ -955,10 +960,6 @@ extension AntigravitySessionStore {
                                     code: "sync-empty-local-soft-defer",
                                     detail: "Deferring offline flip on 1-shot empty local host sync"
                                 )
-                                Task { [weak self] in
-                                    try? await Task.sleep(nanoseconds: 1_000_000_000)
-                                    await self?.performLightweightHeartbeatTick(allowFullReconciliation: false)
-                                }
                             }
                             return
                         }
@@ -976,23 +977,30 @@ extension AntigravitySessionStore {
                     }
                     recordConnectionDiagnostic(
                         code: "sync-local-host-offline",
-                        detail: "\(targetName) sync returned empty (listReachable=\(listReportsReachable), failures=\(consecutiveSyncFailures))"
+                        detail: "\(targetName) sync returned empty (listReachable=\(listReportsReachable), failures=\(consecutiveSyncFailures), matchesActive=\(targetMatchesActive))"
                     )
-                    var offlineHost = activeHost
-                    offlineHost.isOnline = false
-                    activeHost = offlineHost
-                    if let idx = hosts.firstIndex(where: { $0.instanceId == offlineHost.instanceId || $0.instanceId == targetId }) {
+                    // Strictly isolate offline transition to `targetId`: NEVER mutate `activeHost` or
+                    // flip global `isLiveBackendConnected = false` when another peer host is active & online.
+                    if let idx = hosts.firstIndex(where: { $0.instanceId == targetId }) {
                         hosts[idx].isOnline = false
                     }
-                    isLiveBackendConnected = false
-                    connectionStatusText = "Offline · \(activeHost.hostname)"
-                    connectionErrorText = "\(targetName) is currently offline."
-                    let nextDelay = ConnectionPowerPolicy.offlineBackoffBaseDelay(
-                        attempt: reconnectAttemptCount,
-                        isLowPowerMode: isLowPowerModeEnabled
-                    )
-                    connectionLifecyclePhase = .offlineBackoff(attempt: reconnectAttemptCount, nextRetrySeconds: nextDelay)
-                    ensureOfflineRecoveryLoopRunning()
+                    availableRelayInstances = availableRelayInstances.map { inst in
+                        inst.uuid == targetId ? inst.withStatus(.disconnected) : inst
+                    }
+                    if targetMatchesActive {
+                        var offlineHost = activeHost
+                        offlineHost.isOnline = false
+                        activeHost = offlineHost
+                        isLiveBackendConnected = false
+                        connectionStatusText = "Offline · \(activeHost.hostname)"
+                        connectionErrorText = "\(targetName) is currently offline."
+                        let nextDelay = ConnectionPowerPolicy.offlineBackoffBaseDelay(
+                            attempt: reconnectAttemptCount,
+                            isLowPowerMode: isLowPowerModeEnabled
+                        )
+                        connectionLifecyclePhase = .offlineBackoff(attempt: reconnectAttemptCount, nextRetrySeconds: nextDelay)
+                        ensureOfflineRecoveryLoopRunning()
+                    }
                     return
                 }
                 if let liveUuid = federated.succeededInstanceUuids.first,

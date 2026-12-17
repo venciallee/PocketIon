@@ -1613,4 +1613,165 @@ class CoreModelParityTest {
             ApprovalDisplayFormatter.permissionQuestionTitle(action = "write_file", isZh = true),
         )
     }
+
+    @Test
+    fun testResolveTrailingLiveStatusCoversSendingWorkingThinkingFocusAndSuppressions() {
+        val cid = "cas-trailing-live-status"
+        val userOnlySteps = listOf(
+            CascadeStep(
+                cascadeId = cid,
+                stepIndex = 0,
+                type = CortexStepType.USER_INPUT,
+                status = CortexStepStatus.DONE,
+                createdAtEpochMs = 1_760_000_000_000L,
+                userInput = "Fix the chat send status",
+            ),
+        )
+        val userOnlyItems = CascadeDisplayItem.buildDisplayItems(userOnlySteps)
+
+        // 1. Online send in flight before Antigravity emits any step -> SENDING (no clock)
+        val sending = CascadeDisplayItem.resolveTrailingLiveStatus(
+            items = userOnlyItems,
+            steps = userOnlySteps,
+            isSending = true,
+            isCascadeStreaming = true,
+            isOfflineReconnecting = false,
+        )
+        assertEquals(CascadeDisplayItem.TrailingLiveStatusKind.SENDING, sending?.kind)
+        assertFalse(sending?.showsClock == true)
+
+        // 1b. Sending also renders even if summary was previously in error/cancelled (isCascadeStreaming == false)
+        val sendingAfterPriorError = CascadeDisplayItem.resolveTrailingLiveStatus(
+            items = userOnlyItems,
+            steps = userOnlySteps,
+            isSending = true,
+            isCascadeStreaming = false,
+            isOfflineReconnecting = false,
+        )
+        assertEquals(CascadeDisplayItem.TrailingLiveStatusKind.SENDING, sendingAfterPriorError?.kind)
+
+        // 2. Send succeeded, waiting for Antigravity's first thinking/tool/focus step -> WORKING (with clock)
+        val working = CascadeDisplayItem.resolveTrailingLiveStatus(
+            items = userOnlyItems,
+            steps = userOnlySteps,
+            isSending = false,
+            isCascadeStreaming = true,
+            isOfflineReconnecting = false,
+        )
+        assertEquals(CascadeDisplayItem.TrailingLiveStatusKind.WORKING, working?.kind)
+        assertTrue(working?.showsClock == true)
+
+        // 3. Antigravity returned thinking step (e.g. expanded group) -> THINKING (with clock)
+        val thinkingSteps = userOnlySteps + CascadeStep(
+            cascadeId = cid,
+            stepIndex = 1,
+            type = CortexStepType.PLANNER_RESPONSE,
+            status = CortexStepStatus.IN_PROGRESS,
+            createdAtEpochMs = 1_760_000_001_000L,
+            plannerResponse = PlannerResponsePayload(response = "", thinking = "Checking chat timeline"),
+        )
+        val thinkingItems = CascadeDisplayItem.buildDisplayItems(thinkingSteps)
+        val thinking = CascadeDisplayItem.resolveTrailingLiveStatus(
+            items = thinkingItems,
+            steps = thinkingSteps,
+            isSending = true,
+            isCascadeStreaming = true,
+            isOfflineReconnecting = false,
+            trailingEvidenceHeaderRendersLiveLine = false,
+        )
+        assertEquals(CascadeDisplayItem.TrailingLiveStatusKind.THINKING, thinking?.kind)
+        assertTrue(thinking?.showsClock == true)
+
+        // 4. Antigravity returned explicit focus -> FOCUS wins over SENDING/WORKING/THINKING
+        val focusSteps = thinkingSteps + CascadeStep(
+            cascadeId = cid,
+            stepIndex = 2,
+            type = CortexStepType.EPHEMERAL_MESSAGE,
+            status = CortexStepStatus.IN_PROGRESS,
+            createdAtEpochMs = 1_760_000_002_000L,
+            focusUpdate = "Inspecting chat send lifecycle",
+        )
+        val focusItems = CascadeDisplayItem.buildDisplayItems(focusSteps)
+        val focus = CascadeDisplayItem.resolveTrailingLiveStatus(
+            items = focusItems,
+            steps = focusSteps,
+            isSending = true,
+            isCascadeStreaming = true,
+            isOfflineReconnecting = false,
+            trailingEvidenceHeaderRendersLiveLine = false,
+        )
+        assertEquals(CascadeDisplayItem.TrailingLiveStatusKind.FOCUS, focus?.kind)
+        assertEquals("Inspecting chat send lifecycle", focus?.focusText)
+        assertTrue(focus?.showsClock == true)
+
+        // 5. Suppressions: collapsed evidence group owning live line, offline, failed, queued, stopped, waiting, empty
+        assertNull(
+            CascadeDisplayItem.resolveTrailingLiveStatus(
+                items = focusItems,
+                steps = focusSteps,
+                isSending = false,
+                isCascadeStreaming = true,
+                isOfflineReconnecting = false,
+                trailingEvidenceHeaderRendersLiveLine = true,
+            ),
+        )
+        assertNull(
+            CascadeDisplayItem.resolveTrailingLiveStatus(
+                items = userOnlyItems,
+                steps = userOnlySteps,
+                isSending = true,
+                isCascadeStreaming = true,
+                isOfflineReconnecting = true,
+            ),
+        )
+        assertNull(
+            CascadeDisplayItem.resolveTrailingLiveStatus(
+                items = userOnlyItems,
+                steps = userOnlySteps,
+                isSending = true,
+                isCascadeStreaming = true,
+                isOfflineReconnecting = false,
+                hasFailedSend = true,
+            ),
+        )
+        assertNull(
+            CascadeDisplayItem.resolveTrailingLiveStatus(
+                items = userOnlyItems,
+                steps = userOnlySteps,
+                isSending = true,
+                isCascadeStreaming = true,
+                isOfflineReconnecting = false,
+                hasQueuedOutbox = true,
+            ),
+        )
+        assertNull(
+            CascadeDisplayItem.resolveTrailingLiveStatus(
+                items = userOnlyItems,
+                steps = userOnlySteps,
+                isSending = false,
+                isCascadeStreaming = true,
+                isOfflineReconnecting = false,
+                isTurnStopped = true,
+            ),
+        )
+        assertNull(
+            CascadeDisplayItem.resolveTrailingLiveStatus(
+                items = userOnlyItems,
+                steps = userOnlySteps,
+                isSending = false,
+                isCascadeStreaming = true,
+                isOfflineReconnecting = false,
+                hasPendingWaitingStep = true,
+            ),
+        )
+        assertNull(
+            CascadeDisplayItem.resolveTrailingLiveStatus(
+                items = emptyList(),
+                steps = emptyList(),
+                isSending = true,
+                isCascadeStreaming = true,
+                isOfflineReconnecting = false,
+            ),
+        )
+    }
 }

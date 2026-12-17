@@ -28,6 +28,8 @@ public data class RelayRequestSample(
     public val responseBytes: Int = 0,
     public val inFlightAtStart: Int = 0,
     public val isHostTunnelUnavailable: Boolean = false,
+    public val callerSource: String? = null,
+    public val parentOperationId: Long? = null,
 )
 
 /** Which hop a slow or failed relay request should be attributed to. */
@@ -92,6 +94,7 @@ public class RelayNetworkTrace(
         val activeProbeClaim: Long? = null,
         val nextProbeClaim: Long = 1L,
         val isSegmentProbeEnabled: Boolean = false,
+        val diagnosticProbeExtraRequests: Long = 0L,
     )
 
     private val state = MutableStateFlow(TraceState())
@@ -104,6 +107,14 @@ public class RelayNetworkTrace(
 
     public val inFlightCount: Int
         get() = state.value.inFlight
+
+    public val diagnosticProbeExtraRequests: Long
+        get() = state.value.diagnosticProbeExtraRequests
+
+    public fun recordDiagnosticProbeRequests(count: Int = 1) {
+        if (count <= 0) return
+        state.update { it.copy(diagnosticProbeExtraRequests = it.diagnosticProbeExtraRequests + count) }
+    }
 
     public fun samplesSnapshot(): List<RelayRequestSample> = state.value.samples
 
@@ -172,7 +183,10 @@ public class RelayNetworkTrace(
             )
             addAll(formatMethodLines(snapshot.samples))
             val probeState = if (snapshot.isSegmentProbeEnabled) "on" else "off"
-            add("Relay Segment Probes (${snapshot.probes.size}, probe=$probeState):")
+            add(
+                "Relay Segment Probes (${snapshot.probes.size}, probe=$probeState, " +
+                    "extraProbeReqs=${snapshot.diagnosticProbeExtraRequests}):",
+            )
             for (probe in snapshot.probes.asReversed()) {
                 add("  ${formatProbeLine(probe, nowMs)}")
             }
@@ -193,7 +207,10 @@ public class RelayNetworkTrace(
     }
 
     private fun formatMethodLines(samples: List<RelayRequestSample>): List<String> =
-        samples.groupBy { it.method }
+        samples.groupBy { sample ->
+            val src = sample.callerSource?.trim()?.takeIf { it.isNotEmpty() }
+            if (src != null) "${sample.method}[$src]" else sample.method
+        }
             .map { (method, group) -> MethodStats.of(method, group) }
             .sortedWith(compareByDescending<MethodStats> { it.problemCount }.thenByDescending { it.maxMs })
             .take(MAX_REPORTED_METHODS)
@@ -212,14 +229,32 @@ public class RelayNetworkTrace(
             probe.relayRttMs == null -> "${probe.hostRttMs}ms"
             else -> "${probe.hostRttMs}ms (hop~${(probe.hostRttMs - probe.relayRttMs).coerceAtLeast(0L)}ms)"
         }
-        return "[-${ageSec}s] ${trigger.method} ${trigger.durationMs}ms $triggerStatus " +
+        val coFacts = buildString {
+            if (probe.verdict == RelaySegmentVerdict.HOST_TUNNEL_DOWN &&
+                probe.relayRttMs != null && probe.relayRttMs >= SLOW_SEGMENT_THRESHOLD_MS
+            ) {
+                append(" [+phone-relay-slow]")
+            }
+        }
+        val methodLabel = trigger.callerSource?.takeIf { it.isNotBlank() }?.let { "${trigger.method}[$it]" } ?: trigger.method
+        return "[-${ageSec}s] $methodLabel ${trigger.durationMs}ms $triggerStatus " +
             "inflight=${trigger.inFlightAtStart} | phone-relay=$relayLeg host=$hostStatus | " +
-            "via-tunnel=$hostLeg$resets => ${probe.verdict.label}: ${probe.verdict.explanation}"
+            "via-tunnel=$hostLeg$resets => ${probe.verdict.label}$coFacts: ${probe.verdict.explanation}"
     }
 
     private fun formatVerdictTally(probes: List<RelaySegmentProbeResult>): String =
         RelaySegmentVerdict.entries.joinToString(" ") { verdict ->
-            "${verdict.label}=${probes.count { it.verdict == verdict }}"
+            val count = when (verdict) {
+                RelaySegmentVerdict.HOST_TUNNEL_DOWN -> probes.count {
+                    it.verdict == verdict || it.isHostTunnelUnavailable
+                }
+                RelaySegmentVerdict.PHONE_TO_RELAY_SLOW -> probes.count {
+                    it.verdict == verdict ||
+                        (!it.isProbeRejected && it.relayRttMs != null && it.relayRttMs >= SLOW_SEGMENT_THRESHOLD_MS)
+                }
+                else -> probes.count { it.verdict == verdict }
+            }
+            "${verdict.label}=$count"
         }
 
     private data class MethodStats(
@@ -308,10 +343,10 @@ public class RelayNetworkTrace(
             isProbeRejected: Boolean = false,
         ): RelaySegmentVerdict = when {
             isProbeRejected -> RelaySegmentVerdict.INCONCLUSIVE
+            isHostTunnelUnavailable -> RelaySegmentVerdict.HOST_TUNNEL_DOWN
             relayRttMs == null || relayRttMs >= SLOW_SEGMENT_THRESHOLD_MS ->
                 RelaySegmentVerdict.PHONE_TO_RELAY_SLOW
-            isHostTunnelUnavailable ||
-                (hostRttMs == null && relayHostStatus == RelayInstanceStatus.DISCONNECTED) ->
+            hostRttMs == null && relayHostStatus == RelayInstanceStatus.DISCONNECTED ->
                 RelaySegmentVerdict.HOST_TUNNEL_DOWN
             hostRttMs == null || (hostRttMs - relayRttMs) >= SLOW_SEGMENT_THRESHOLD_MS ->
                 RelaySegmentVerdict.HOST_TUNNEL_SLOW
