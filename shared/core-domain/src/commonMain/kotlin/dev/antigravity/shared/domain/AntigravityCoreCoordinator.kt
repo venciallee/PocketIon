@@ -93,7 +93,11 @@ import dev.antigravity.shared.protocol.DirectOnePlatformCodec
 import dev.antigravity.shared.protocol.FederatedWorkspaceSyncResult
 import dev.antigravity.shared.protocol.GitHubPullRequestStatusClient
 import dev.antigravity.shared.protocol.HostCapability
+import dev.antigravity.shared.protocol.HostBusinessSyncState
 import dev.antigravity.shared.protocol.HostReachabilityProbeResult
+import dev.antigravity.shared.protocol.HostSyncHealth
+import dev.antigravity.shared.protocol.HostSyncHealthTracker
+import dev.antigravity.shared.protocol.HostTransportState
 import dev.antigravity.shared.protocol.PreloadDiagnosticOutcome
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import dev.antigravity.shared.protocol.ReadInvalidationReason
@@ -101,10 +105,13 @@ import dev.antigravity.shared.protocol.ReadRequestPriority
 import dev.antigravity.shared.protocol.RelayInstanceInfo
 import dev.antigravity.shared.protocol.RelayInstanceStatus
 import dev.antigravity.shared.protocol.RelayNetworkTrace
+import dev.antigravity.shared.protocol.RequestPurpose
+import dev.antigravity.shared.protocol.RequestPurposeContext
 import dev.antigravity.shared.protocol.SapisidHashGenerator
 import dev.antigravity.shared.protocol.ScheduledTaskDescriptor
 import dev.antigravity.shared.protocol.SchedulerRejectedException
 import dev.antigravity.shared.protocol.SchedulerTaskIntent
+import dev.antigravity.shared.protocol.TargetContext
 import dev.antigravity.shared.protocol.TlsEngineConfig
 import dev.antigravity.shared.protocol.UnifiedTaskNetworkScheduler
 import dev.antigravity.shared.protocol.currentTimeMillis
@@ -321,6 +328,11 @@ public class AntigravityCoreCoordinator(
     /** Unified P0..P5 task & network scheduler governing per-host budgets and speculative gating. */
     public val taskScheduler: UnifiedTaskNetworkScheduler = UnifiedTaskNetworkScheduler()
 
+    /** Single source of truth for approval discovery, anti-overwrite protection, and bounded running catch-up. */
+    public val approvalSyncCoordinator: ApprovalSyncCoordinator = ApprovalSyncCoordinator()
+
+    private var boundedApprovalCatchUpJob: Job? = null
+
     /**
      * Unified monotonic-clock history paging & prefetch policy/engine coordinating post-entry idle,
      * scroll-toward-older, and explicit top/retry triggers through one coalesced in-flight table.
@@ -499,7 +511,16 @@ public class AntigravityCoreCoordinator(
         clientFactory = clientFactory,
     ).also { store ->
         store.onNetworkRecovered = { handleNetworkRecovered() }
+        store.taskSchedulerProvider = { taskScheduler }
     }
+
+    /** Per-host business sync health tracker separating transport from verified data freshness. */
+    public val hostSyncHealthTracker: HostSyncHealthTracker
+        get() = connectionStore.hostSyncHealthTracker
+
+    /** Observable per-host business sync health map for Home & Diagnostics UI. */
+    public val hostSyncHealthFlow: StateFlow<Map<String, HostSyncHealth>>
+        get() = connectionStore.hostSyncHealthTracker.hostsFlow
 
     /**
      * Monotonic connect generation for the latest handshake attempt on [connectionStore].
@@ -512,7 +533,10 @@ public class AntigravityCoreCoordinator(
         scope = scope,
         projectionStorage = projectionStorage,
         onSummaryTransitions = ::handleSummaryTransitions,
-    )
+    ).also { store ->
+        store.approvalSyncCoordinator = approvalSyncCoordinator
+        store.hostSyncHealthTracker = connectionStore.hostSyncHealthTracker
+    }
 
     public val chatStore: CascadeChatDomainStore = CascadeChatDomainStore(
         projectionStorage = projectionStorage,
@@ -689,15 +713,263 @@ public class AntigravityCoreCoordinator(
         )
         val schedulerLine = taskScheduler.formatCompactLineUnsafe()
         val backpressureLine = streamBackpressureController.diagnosticsSnapshotUnsafe().formatCompactLine()
+        val connSnap = connectionStore.state.value
+        val selectedTargetId = (connSnap.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id
+            ?.takeIf { it.isNotBlank() }
+        val client = connectionStore.activeClient()
+        val approvalDiagLines = approvalSyncCoordinator.formatDiagnosticsLines(
+            hostHealthTracker = hostSyncHealthTracker,
+            selectedHostId = selectedTargetId,
+            activeHostId = connSnap.activeHost?.instanceId,
+            resolvedHostId = client?.currentResolvedInstanceUuid() ?: client?.host?.instanceId,
+            streamHostId = connectionStore.activeSummaryStreamTargetHostId,
+        )
         return buildString {
             append(base)
             if (base.isNotEmpty() && !base.endsWith("\n")) append("\n")
+            for (line in approvalDiagLines) {
+                appendLine(line)
+            }
             val opens = chatOpenTimeline.report()
             if (opens.isNotEmpty()) appendLine(opens)
             append(schedulerLine)
             append("\n")
             append(backpressureLine)
         }
+    }
+
+    /**
+     * Unified approval projection shared by Home cards, Home count, Sidebar badges, and Activity views.
+     */
+    public fun waitingApprovalSummaries(
+        hostScope: AgentsHostFilterScope = connectionStore.state.value.selectedHostScope,
+        excludedCascadeIds: Set<String> = emptySet(),
+    ): List<CascadeSummary> {
+        val scoped = conversationSyncStore.state.value.summaries.filter { summary ->
+            summaryMatchesHostScope(summary, hostScope)
+        }
+        return approvalSyncCoordinator.waitingApprovalSummaries(
+            summaries = scoped,
+            excludedCascadeIds = excludedCascadeIds,
+        )
+    }
+
+    /**
+     * Evaluates and returns the live [HostSyncHealth] for [hostId] (or the currently selected/active host).
+     */
+    public fun hostSyncHealth(hostId: String? = null): HostSyncHealth {
+        val conn = connectionStore.state.value
+        val targetHost = hostId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: (conn.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
+            ?: conn.activeHost?.instanceId?.takeIf { it.isNotBlank() && it != "unpaired" }
+            ?: if (conn.selectedHostScope == AgentsHostFilterScope.AntigravityCloud) "cloud" else "default-host"
+        val hasRunning = conversationSyncStore.state.value.summaries.any { s ->
+            !s.isArchived &&
+                (s.status == CortexStepStatus.IN_PROGRESS || s.status == CortexStepStatus.PENDING) &&
+                (targetHost == "cloud" && s.isCloud || targetHost != "cloud" && (s.originInstanceUuid.isNullOrBlank() || s.originInstanceUuid == targetHost))
+        }
+        return hostSyncHealthTracker.evaluateStaleness(
+            hostId = targetHost,
+            hasRunningConversations = hasRunning,
+        )
+    }
+
+    public fun recordHomeRenderedApprovals(
+        renderedCascadeIds: Set<String>,
+        hostId: String? = null,
+    ) {
+        val conn = connectionStore.state.value
+        val targetHost = hostId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: (conn.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
+            ?: conn.activeHost?.instanceId?.takeIf { it.isNotBlank() && it != "unpaired" }
+            ?: "default-host"
+        approvalSyncCoordinator.recordHomeRenderedApprovals(
+            hostId = targetHost,
+            renderedCascadeIds = renderedCascadeIds,
+        )
+    }
+
+    /**
+     * Lightweight foreground catch-up for brief (<12s) background transitions so approvals produced
+     * while the user briefly switched apps are still discovered immediately on return.
+     */
+    @Throws(Throwable::class)
+    public suspend fun onForegroundLightweightCatchUp() {
+        if (isVerificationMode) return
+        val conn = connectionStore.state.value
+        if (!conn.hasPairedBackend || !conn.isDeviceNetworkReachable || conn.isNetworkingSuspended) return
+        withContext(workDispatcher) {
+            try {
+                runBoundedRunningApprovalCatchUp(
+                    reason = CatchUpReason.FOREGROUND_RECOVERY,
+                    maxItems = 4,
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Non-fatal lightweight catch-up; debt remains recorded for next retry.
+            }
+        }
+    }
+
+    public fun scheduleBoundedRunningApprovalCatchUp(
+        reason: CatchUpReason = CatchUpReason.RUNNING_STALE_CHECK,
+        targetHostId: String? = null,
+        maxItems: Int = 4,
+    ) {
+        if (isVerificationMode) return
+        if (boundedApprovalCatchUpJob?.isActive == true) return
+        boundedApprovalCatchUpJob = scope.launch(workDispatcher) {
+            try {
+                runBoundedRunningApprovalCatchUp(
+                    reason = reason,
+                    targetHostId = targetHostId,
+                    maxItems = maxItems,
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Non-fatal background catch-up; failures remain queued with adaptive backoff.
+            }
+        }
+    }
+
+    /**
+     * Executes prioritized, strictly bounded tail/delta step verification for non-open `RUNNING`
+     * and stale `WAITING` conversations on [targetHostId] (never full `offset = 0` fetches).
+     */
+    @Throws(Throwable::class)
+    public suspend fun runBoundedRunningApprovalCatchUp(
+        reason: CatchUpReason = CatchUpReason.RUNNING_STALE_CHECK,
+        targetHostId: String? = null,
+        maxItems: Int = 4,
+    ): Int {
+        if (isVerificationMode) return 0
+        val conn = connectionStore.state.value
+        if (!conn.hasPairedBackend || !conn.isDeviceNetworkReachable || conn.isNetworkingSuspended) return 0
+        val client = connectionStore.activeClient() ?: return 0
+        val resolvedHostId = targetHostId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: (conn.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
+            ?: conn.activeHost?.instanceId?.takeIf { it.isNotBlank() && it != "unpaired" }
+            ?: return 0
+
+        val summaries = conversationSyncStore.state.value.summaries
+        val generation = hostSyncHealthTracker.currentGeneration(resolvedHostId)
+        val plan = approvalSyncCoordinator.planBoundedCatchUp(
+            hostId = resolvedHostId,
+            activeCascadeId = chatStore.state.value.activeCascadeId.takeIf { it.isNotBlank() },
+            summaries = summaries,
+            reason = reason,
+            maxItems = maxItems,
+        )
+        if (plan.isEmpty()) return 0
+
+        hostSyncHealthTracker.recordSyncStarted(resolvedHostId, generation = generation)
+        var verifiedCount = 0
+        for (item in plan) {
+            val summary = summaries.firstOrNull {
+                it.cascadeId == item.cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, item.cascadeId)
+            }
+            if (summary?.isCloud == true) continue
+            val itemHost = summary?.originInstanceUuid?.takeIf { it.isNotBlank() } ?: item.hostId
+            val targetContext = TargetContext(
+                accountId = conn.activeAuthUser.takeIf { it.isNotBlank() } ?: "default",
+                hostId = itemHost,
+                generation = generation,
+                cascadeId = item.cascadeId,
+                requestPurpose = RequestPurpose.APPROVAL_DISCOVERY,
+            )
+            val attemptStartMs = currentTimeMillis()
+            try {
+                val endIndex = item.fetchStartIndex + item.fetchCount
+                val steps = withContext(RequestPurposeContext(RequestPurpose.APPROVAL_DISCOVERY, targetContext)) {
+                    client.fetchTrajectoryStepsProtobuf(
+                        cascadeId = item.cascadeId,
+                        startIndex = item.fetchStartIndex,
+                        endIndex = endIndex,
+                        instanceUuidOverride = itemHost.takeIf { it != "default-host" && it != "cloud" },
+                        allowCrossHostFailover = false,
+                        allowNonCriticalRepair = false,
+                        repairUnknownSteps = false,
+                        perCallTimeoutMs = 8_000L,
+                    )
+                }
+                val elapsedMs = (currentTimeMillis() - attemptStartMs).coerceAtLeast(0L)
+                // Validate host generation before committing so stale responses never pollute another host.
+                val liveGen = hostSyncHealthTracker.currentGeneration(itemHost)
+                if (liveGen > generation) continue
+
+                hostSyncHealthTracker.recordTargetRpcSuccess(targetContext)
+                approvalSyncCoordinator.onStepPageReceived(
+                    hostId = itemHost,
+                    cascadeId = item.cascadeId,
+                    steps = steps,
+                    coveredStartIndex = item.fetchStartIndex,
+                    coveredEndExclusive = maxOf(endIndex, CascadeStep.coveredStepExtent(steps)),
+                    totalStepCount = maxOf(summary?.stepCount ?: 0, endIndex),
+                    isSnapshotComplete = item.fetchStartIndex == 0 && endIndex >= (summary?.stepCount ?: 0),
+                    generation = generation,
+                    source = ApprovalDiscoverySource.BOUNDED_CATCHUP,
+                )
+                conversationSyncStore.applyHydratedStepsMetadata(
+                    host = conn.activeHost,
+                    cascadeId = item.cascadeId,
+                    steps = steps,
+                    persist = true,
+                    isCloudHint = false,
+                    coveredStartIndex = item.fetchStartIndex,
+                    coveredEndExclusive = maxOf(endIndex, CascadeStep.coveredStepExtent(steps)),
+                    isSnapshotComplete = item.fetchStartIndex == 0 && endIndex >= (summary?.stepCount ?: 0),
+                )
+                approvalSyncCoordinator.recordCatchUpOutcome(
+                    hostId = itemHost,
+                    cascadeId = item.cascadeId,
+                    succeeded = true,
+                    queueWaitMs = elapsedMs,
+                )
+                verifiedCount += 1
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                val isAuth = err is AntigravityRpcError.Unauthorized ||
+                    (err is AntigravityRpcError.HttpError && (err.statusCode == 401 || err.statusCode == 403))
+                val isTunnel = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(err)
+                val failLabel = when {
+                    isAuth -> "auth-invalid"
+                    isTunnel -> "tunnel-unavailable"
+                    err is AntigravityRpcError.HttpError -> "http-${err.statusCode}"
+                    else -> err::class.simpleName ?: "rpc-error"
+                }
+                approvalSyncCoordinator.recordCatchUpOutcome(
+                    hostId = itemHost,
+                    cascadeId = item.cascadeId,
+                    succeeded = false,
+                    failureReason = failLabel,
+                )
+                hostSyncHealthTracker.recordSyncFailure(
+                    hostId = itemHost,
+                    reason = failLabel,
+                    isTunnelUnavailable = isTunnel,
+                    isAuthInvalidated = isAuth,
+                    generation = generation,
+                )
+            }
+        }
+
+        if (verifiedCount > 0) {
+            val remainingQueued = approvalSyncCoordinator.state.value.conversationsByKey.values.count {
+                it.hostId == resolvedHostId &&
+                    (it.catchUpState == ConversationCatchUpState.QUEUED || it.catchUpState == ConversationCatchUpState.FAILED)
+            }
+            hostSyncHealthTracker.recordApprovalVerified(
+                hostId = resolvedHostId,
+                fromCache = false,
+                pendingCatchUpCount = remainingQueued,
+                staleConversationCount = remainingQueued,
+                generation = generation,
+            )
+        }
+        return verifiedCount
     }
 
     /** Notifies the shared SmartHeartbeat scheduler whether the host picker UI is currently open. */
@@ -2529,7 +2801,52 @@ public class AntigravityCoreCoordinator(
         }
 
         reconcileSelectedProjectForScope(effectiveScope)
-        settingsStore.syncConversationPermissionPresetsFromSummaries(conversationSyncStore.state.value.summaries)
+        val currentSummariesAfterRefresh = conversationSyncStore.state.value.summaries
+        val syncNowMs = currentTimeMillis()
+        for (verifiedUuid in result.succeededInstanceUuids) {
+            if (verifiedUuid.isNotBlank()) {
+                hostSyncHealthTracker.recordSummaryVerified(hostId = verifiedUuid, fromCache = false, nowMs = syncNowMs)
+                approvalSyncCoordinator.onSummaryBatchReceived(
+                    hostId = verifiedUuid,
+                    summaries = currentSummariesAfterRefresh.filter { !it.isCloud && (it.originInstanceUuid.isNullOrBlank() || it.originInstanceUuid == verifiedUuid) },
+                    generation = hostSyncHealthTracker.currentGeneration(verifiedUuid),
+                    source = ApprovalDiscoverySource.SUMMARY_RPC,
+                    nowMs = syncNowMs,
+                )
+            }
+        }
+        if (result.cloudSucceeded) {
+            hostSyncHealthTracker.recordSummaryVerified(hostId = "cloud", fromCache = false, nowMs = syncNowMs)
+            approvalSyncCoordinator.onSummaryBatchReceived(
+                hostId = "cloud",
+                summaries = currentSummariesAfterRefresh.filter { it.isCloud },
+                generation = hostSyncHealthTracker.currentGeneration("cloud"),
+                source = ApprovalDiscoverySource.SUMMARY_RPC,
+                nowMs = syncNowMs,
+            )
+        } else if (effectiveHost.channel != RemoteConnectionChannel.CLOUD_RELAY && effectiveHost.instanceId.isNotBlank()) {
+            hostSyncHealthTracker.recordSummaryVerified(hostId = effectiveHost.instanceId, fromCache = false, nowMs = syncNowMs)
+            approvalSyncCoordinator.onSummaryBatchReceived(
+                hostId = effectiveHost.instanceId,
+                summaries = currentSummariesAfterRefresh,
+                generation = hostSyncHealthTracker.currentGeneration(effectiveHost.instanceId),
+                source = ApprovalDiscoverySource.SUMMARY_RPC,
+                nowMs = syncNowMs,
+            )
+        }
+        val targetHostForCatchUp = (effectiveScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
+            ?: effectiveHost.instanceId.takeIf { it.isNotBlank() && it != "unpaired" }
+        if (targetHostForCatchUp != null &&
+            currentSummariesAfterRefresh.any {
+                !it.isArchived && (it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING || it.status == CortexStepStatus.WAITING || it.status == CortexStepStatus.BLOCKED)
+            }
+        ) {
+            scheduleBoundedRunningApprovalCatchUp(
+                reason = CatchUpReason.RUNNING_STEP_DELTA,
+                targetHostId = targetHostForCatchUp,
+            )
+        }
+        settingsStore.syncConversationPermissionPresetsFromSummaries(currentSummariesAfterRefresh)
         conversationSyncStore.resetSettledEmptyTitles()
         scheduleConversationPreload()
         val connAfterSync = connectionStore.state.value
@@ -6582,7 +6899,6 @@ public class AntigravityCoreCoordinator(
         val targetCid = cascadeId.ifBlank { chatStore.state.value.activeCascadeId }
         if (targetCid.isNotBlank()) {
             clearNotificationStateForCascade(targetCid)
-            conversationSyncStore.clearStepConfirmedWaiting(targetCid)
         }
         var resolvedStepIndex = stepIndex
         var resolvedStepOverride = stepOverride
@@ -6591,6 +6907,16 @@ public class AntigravityCoreCoordinator(
         }
         val resolvedCloud = isSummaryCloudRuntime(targetCid, summary)
         val resolvedOrigin = instanceUuidOverride ?: summary?.originInstanceUuid
+        val approvalHostId = resolvedOrigin?.takeIf { it.isNotBlank() }
+            ?: if (resolvedCloud) "cloud" else connectionStore.state.value.activeHost?.instanceId ?: "default-host"
+        val approvalGen = hostSyncHealthTracker.currentGeneration(approvalHostId)
+        val approvalVerifyTargetContext = TargetContext(
+            accountId = connectionStore.state.value.activeAuthUser.takeIf { it.isNotBlank() } ?: "default",
+            hostId = approvalHostId,
+            generation = approvalGen,
+            cascadeId = targetCid.takeIf { it.isNotBlank() },
+            requestPurpose = RequestPurpose.APPROVAL_VERIFY,
+        )
         if (resolvedStepOverride == null && targetCid.isNotBlank()) {
             val subagentWaitings = chatStore.state.value.pendingSubagentWaitingStepsByCascadeId[targetCid].orEmpty()
             val summaryWaitings = summary?.pendingWaitingSteps.orEmpty()
@@ -6655,12 +6981,14 @@ public class AntigravityCoreCoordinator(
             val expectedStepBeforeRefresh = resolvedStepOverride
             if (expectedStepBeforeRefresh != null && !expectedStepBeforeRefresh.isSubagentWaitingStep) {
                 val freshlySynced = try {
-                    forceSyncSteps(
-                        cascadeId = targetCid,
-                        knownStepCount = summary?.stepCount ?: 0,
-                        isCloud = resolvedCloud,
-                        instanceUuidOverride = resolvedOrigin,
-                    )
+                    withContext(RequestPurposeContext(RequestPurpose.APPROVAL_VERIFY, approvalVerifyTargetContext)) {
+                        forceSyncSteps(
+                            cascadeId = targetCid,
+                            knownStepCount = summary?.stepCount ?: 0,
+                            isCloud = resolvedCloud,
+                            instanceUuidOverride = resolvedOrigin,
+                        )
+                    }
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Throwable) {
@@ -6696,20 +7024,70 @@ public class AntigravityCoreCoordinator(
             }
         }
         val summaryTrajectoryId = summary?.trajectoryId
-        val dispatched = withInteractivePriority(targetCid.takeIf { it.isNotBlank() }) {
-            chatStore.resolveWaitingInteraction(
-                client = client,
-                cascadeId = cascadeId,
+        val submissionIdentity = resolvedStepOverride?.let { step ->
+            ApprovalIdentity(
+                accountId = connectionStore.state.value.activeAuthUser.takeIf { it.isNotBlank() } ?: "default",
+                hostId = approvalHostId,
+                cascadeId = targetCid,
                 stepIndex = resolvedStepIndex,
-                decision = decision,
-                workspaceUri = workspaceUri,
-                instanceUuidOverride = resolvedOrigin,
-                stepOverride = resolvedStepOverride,
-                summaryTrajectoryId = summaryTrajectoryId,
-                isCloud = resolvedCloud,
+                interactionKey = step.waitingInteractionKey,
+                trajectoryRevision = summaryTrajectoryId ?: step.sourceTrajectoryId,
+                isSubagent = step.isSubagentWaitingStep,
+                subagentCascadeId = step.sourceCascadeId?.takeIf { it.isNotBlank() && it != targetCid },
             )
         }
+        val writeContext = TargetContext(
+            accountId = connectionStore.state.value.activeAuthUser.takeIf { it.isNotBlank() } ?: "default",
+            hostId = approvalHostId,
+            generation = approvalGen,
+            cascadeId = targetCid.takeIf { it.isNotBlank() },
+            requestPurpose = RequestPurpose.INTERACTIVE_WRITE,
+        )
+        val dispatched = try {
+            withInteractivePriority(targetCid.takeIf { it.isNotBlank() }) {
+                withContext(RequestPurposeContext(RequestPurpose.INTERACTIVE_WRITE, writeContext)) {
+                    chatStore.resolveWaitingInteraction(
+                        client = client,
+                        cascadeId = cascadeId,
+                        stepIndex = resolvedStepIndex,
+                        decision = decision,
+                        workspaceUri = workspaceUri,
+                        instanceUuidOverride = resolvedOrigin,
+                        stepOverride = resolvedStepOverride,
+                        summaryTrajectoryId = summaryTrajectoryId,
+                        isCloud = resolvedCloud,
+                    )
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (err: Throwable) {
+            if (submissionIdentity != null) {
+                val isUnknownOutcome = (err is AntigravityRpcError.HttpError && err.statusCode == 504) ||
+                    err.message?.lowercase()?.contains("timed out") == true
+                if (isUnknownOutcome) {
+                    approvalSyncCoordinator.markSubmissionResultUnknown(
+                        identity = submissionIdentity,
+                        reason = if (err is AntigravityRpcError.HttpError) "http-${err.statusCode}" else "timeout",
+                    )
+                    scheduleBoundedRunningApprovalCatchUp(
+                        reason = CatchUpReason.RECONCILE_UNKNOWN_SUBMISSION,
+                        targetHostId = approvalHostId,
+                    )
+                } else {
+                    approvalSyncCoordinator.markSubmissionFailedPreExecution(
+                        identity = submissionIdentity,
+                        reason = err.message ?: "failed",
+                    )
+                }
+            }
+            throw err
+        }
         if (targetCid.isNotBlank()) {
+            conversationSyncStore.clearStepConfirmedWaiting(targetCid)
+            if (submissionIdentity != null) {
+                approvalSyncCoordinator.markSubmissionConfirmed(submissionIdentity)
+            }
             val resolvedKey = resolvedStepOverride?.waitingInteractionKey
                 ?: "${dispatched.cascadeId}|${dispatched.effectiveTrajectoryId}|${dispatched.stepIndex}"
             conversationSyncStore.clearResolvedWaitingStep(
@@ -7148,6 +7526,17 @@ public class AntigravityCoreCoordinator(
                     updated.status == CortexStepStatus.UNSPECIFIED
                 if (wasActive && isTurnEnded) {
                     orchestrationStore.clearUnsentTombstones(cid)
+                }
+                val isRunningOrWaiting = updated.status == CortexStepStatus.IN_PROGRESS ||
+                    updated.status == CortexStepStatus.PENDING ||
+                    updated.status == CortexStepStatus.WAITING ||
+                    updated.status == CortexStepStatus.BLOCKED
+                val stepAdvanced = updated.stepCount > (previous?.stepCount ?: 0)
+                if (!isVerificationMode && !updated.isArchived && isRunningOrWaiting && stepAdvanced) {
+                    scheduleBoundedRunningApprovalCatchUp(
+                        reason = CatchUpReason.RUNNING_STEP_DELTA,
+                        targetHostId = updated.originInstanceUuid,
+                    )
                 }
             }
         }
@@ -7897,6 +8286,8 @@ public class AntigravityCoreCoordinator(
                         },
                     )
                     connectionStore.switchToRelayInstance(targetInstance)
+                    hostSyncHealthTracker.advanceGeneration(targetInstance.uuid, markSyncing = true)
+                    approvalSyncCoordinator.markHostCatchUpDebt(targetInstance.uuid, reason = "host-switched")
                     if (!isActive || hostSwitchGeneration != generation || !connectionStore.state.value.hasPairedBackend) {
                         return@launch
                     }
@@ -9296,6 +9687,13 @@ public class AntigravityCoreCoordinator(
         cancelPeerSummaryRefreshJobs()
         suspendedLiveChatTarget = activeStreamTarget
         conversationSyncStore.stopSummarySubscriptionStream()
+        connectionStore.activeSummaryStreamTargetHostId = null
+        val bgHostId = (connectionStore.state.value.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id
+            ?.takeIf { it.isNotBlank() }
+            ?: connectionStore.state.value.activeHost?.instanceId?.takeIf { it.isNotBlank() && it != "unpaired" }
+        if (bgHostId != null) {
+            approvalSyncCoordinator.markHostCatchUpDebt(bgHostId, reason = "app-background")
+        }
         connectionStore.onBackground()
         chatStore.clearLoadingState()
     }
@@ -9390,6 +9788,7 @@ public class AntigravityCoreCoordinator(
                         startManagedSummaryStream(client, host)
                     }
                     replayPendingOutbox()
+                    scheduleBoundedRunningApprovalCatchUp(reason = CatchUpReason.FOREGROUND_RECOVERY)
                     scheduleConversationPreload()
                     if (activeForegroundSyncCount.value == 0) {
                         resyncActiveConversationAfterRecovery(forceLiveStreamRestart = true)
@@ -9491,6 +9890,7 @@ public class AntigravityCoreCoordinator(
                 } catch (_: Throwable) {
                     // Best-effort outbox replay on foreground resume.
                 }
+                scheduleBoundedRunningApprovalCatchUp(reason = CatchUpReason.FOREGROUND_RECOVERY)
                 scheduleConversationPreload()
                 scheduleQuietBackgroundAutomationsRefresh()
                 resyncActiveConversationAfterRecovery(forceLiveStreamRestart = true)
@@ -10251,6 +10651,8 @@ public class AntigravityCoreCoordinator(
                     }
                     when {
                         exact != null -> listOf(exact.uuid to exact.name)
+                        scope.id.isNotBlank() && scope.id != "unpaired" ->
+                            listOf(scope.id to scope.name.ifBlank { host.hostname })
                         host.isOnline && host.instanceId.isNotBlank() && host.instanceId != "unpaired" ->
                             listOf(host.instanceId to host.hostname)
                         else -> emptyList()
@@ -10275,6 +10677,8 @@ public class AntigravityCoreCoordinator(
         } else {
             emptyList()
         }
+        connectionStore.activeSummaryStreamTargetHostId = relayTargets.firstOrNull()?.first
+            ?: if (host.channel == RemoteConnectionChannel.DIRECT_HOST) host.instanceId.takeIf { it.isNotBlank() } else null
         conversationSyncStore.startSummarySubscriptionStream(
             client = client,
             host = host,
@@ -10312,6 +10716,10 @@ public class AntigravityCoreCoordinator(
                 triggerActiveConversationSilentCatchUp(
                     reason = "stream-reconnect",
                     targetUuid = targetUuid,
+                )
+                scheduleBoundedRunningApprovalCatchUp(
+                    reason = CatchUpReason.STREAM_RECONNECT,
+                    targetHostId = targetUuid,
                 )
             },
         )
@@ -10928,6 +11336,13 @@ public class AntigravityCoreCoordinator(
                                     refreshWorkspacesAndSummaries(
                                         hostScope = AgentsHostFilterScope.AntigravityCloud,
                                         skipRelayListRefresh = true,
+                                    )
+                                }
+                                if (hasActiveLiveTasks()) {
+                                    scheduleBoundedRunningApprovalCatchUp(
+                                        reason = CatchUpReason.RUNNING_STALE_CHECK,
+                                        targetHostId = (liveConn.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id
+                                            ?: refreshedHost.instanceId,
                                     )
                                 }
                             }

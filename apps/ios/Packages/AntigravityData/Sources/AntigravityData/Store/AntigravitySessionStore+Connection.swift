@@ -1793,6 +1793,15 @@ extension AntigravitySessionStore {
         outboxAutoReplayTask = nil
         cancelAllSummaryStreams()
         cancelConversationPreload()
+        boundedApprovalCatchUpTask?.cancel()
+        boundedApprovalCatchUpTask = nil
+        let bgHostId: String = {
+            if case .localHost(let id, _) = selectedHostScope, !id.isEmpty { return id }
+            return activeHost.instanceId
+        }()
+        if !bgHostId.isEmpty && bgHostId != "unpaired" {
+            approvalSyncCoordinator.markHostCatchUpDebt(hostId: bgHostId, reason: "app-background")
+        }
         preloadPersistDebounceTask?.cancel()
         preloadPersistDebounceTask = nil
         pendingPersistHostKeys.removeAll()
@@ -1979,6 +1988,20 @@ extension AntigravitySessionStore {
                 }
             }
         }
+        if !lines.joined(separator: "\n").contains("Host Sync Health:") {
+            let selectedTargetId: String? = {
+                if case .localHost(let id, _) = selectedHostScope, !id.isEmpty { return id }
+                return nil
+            }()
+            let diagLines = approvalSyncCoordinator.formatDiagnosticsLines(
+                hostHealthTracker: hostSyncHealthTracker,
+                selectedHostId: selectedTargetId,
+                activeHostId: activeHost.instanceId,
+                resolvedHostId: activeHost.instanceId,
+                streamHostId: isSummaryStreamHealthy ? activeHost.instanceId : nil
+            )
+            lines.append(contentsOf: diagLines)
+        }
         if !recentConnectionDiagnostics.isEmpty {
             let now = Date()
             lines.append("iOS Session Events (\(recentConnectionDiagnostics.count)):")
@@ -2107,6 +2130,15 @@ extension AntigravitySessionStore {
         outboxAutoReplayTask = nil
         cancelAllSummaryStreams()
         cancelConversationPreload()
+        boundedApprovalCatchUpTask?.cancel()
+        boundedApprovalCatchUpTask = nil
+        let bgHostId: String = {
+            if case .localHost(let id, _) = selectedHostScope, !id.isEmpty { return id }
+            return activeHost.instanceId
+        }()
+        if !bgHostId.isEmpty && bgHostId != "unpaired" {
+            approvalSyncCoordinator.markHostCatchUpDebt(hostId: bgHostId, reason: "app-background")
+        }
         summaryPollingTask?.cancel()
         summaryPollingTask = nil
         stepPollingTask?.cancel()
@@ -2343,6 +2375,7 @@ extension AntigravitySessionStore {
             }
         }
         startSummarySubscriptionStream(preserveKmpStream: true)
+        scheduleBoundedRunningApprovalCatchUp(reason: .foregroundRecovery)
 
         if case .cascadeChat(let cid) = activeRoute,
            !cid.isEmpty,
