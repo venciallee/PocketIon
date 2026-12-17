@@ -9,6 +9,7 @@ import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.CascadeExecutionMode
 import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CascadeSummaryTitleResolver
 import dev.antigravity.shared.model.CascadeUserInteractionPayload
@@ -801,6 +802,9 @@ public class AntigravityCoreCoordinator(
             append(schedulerLine)
             append("\n")
             append(backpressureLine)
+            if (pendingChecks.value.isNotEmpty()) {
+                append("\nApproval checks: pending=${pendingChecks.value.size} checking=${verificationInFlight.value.size}")
+            }
         }
     }
 
@@ -7186,6 +7190,116 @@ public class AntigravityCoreCoordinator(
         }
     }
 
+    // Keep the original target, never a decision or a replayable write.
+    private val pendingChecks = MutableStateFlow<Map<String, PendingApprovalCheck>>(emptyMap())
+    public val pendingApprovalChecks: StateFlow<Map<String, PendingApprovalCheck>> = pendingChecks.asStateFlow()
+    private val verificationPermits = Semaphore(2)
+    private val verificationInFlight = MutableStateFlow<Set<String>>(emptySet())
+
+    @Throws(Throwable::class)
+    public suspend fun checkApprovalStep(
+        cascadeId: String,
+        sourceCascadeId: String,
+        index: Int,
+        origin: String?,
+        isCloud: Boolean,
+    ): CascadeStep? = withContext(workDispatcher) {
+        if (index !in 0 until Int.MAX_VALUE || sourceCascadeId.isBlank()) return@withContext null
+        val client = connectionStore.activeClient() ?: return@withContext null
+        val pending = pendingChecks.value[cascadeId]
+        val owner = origin?.takeIf { it.isNotBlank() }
+        if (!isCloud && client.channel == RemoteConnectionChannel.CLOUD_RELAY && owner == null) return@withContext null
+        if (pending != null && (pending.host != owner || pending.cloud != isCloud ||
+                pending.step.effectiveApprovalTargetCascadeId != sourceCascadeId ||
+                (pending.step.sourceStepIndex ?: pending.step.stepIndex) != index)
+        ) return@withContext null
+        val knownCount = syncState.value.summaries.firstOrNull {
+            it.cascadeId == sourceCascadeId && it.originInstanceUuid == owner
+        }?.stepCount ?: 0
+        val live = verificationPermits.withPermit {
+            client.fetchBoundedHistoryPage(
+                cascadeId = sourceCascadeId, startIndex = index, endIndexExclusive = index + 1,
+                instanceUuidOverride = owner, isCloud = isCloud, perCallTimeoutMs = 5_000L,
+                knownStepCount = if (index > 0) knownCount else 0, requireExactOwner = true, dataVersion = currentTimeMillis(),
+            )
+        }.singleOrNull { it.stepIndex == index && it.cascadeId == sourceCascadeId }
+            ?: return@withContext null
+        if (connectionStore.activeClient() !== client || !live.hasDefinitiveApprovalState()) return@withContext null
+        if (pending != null) {
+            if (pendingChecks.value[cascadeId] !== pending || !pending.step.sameApprovalSlot(live)) return@withContext null
+            val summary = syncState.value.summaries.firstOrNull { it.cascadeId == cascadeId }
+            if (summary?.originInstanceUuid?.takeIf { it.isNotBlank() }?.let { it != owner } == true) return@withContext null
+            val original = pending.step
+            val hostId = owner ?: if (isCloud) "cloud" else client.host.instanceId
+            if (!original.isSubagentWaitingStep) {
+                approvalSyncCoordinator.onStepPageReceived(
+                    hostId, cascadeId, listOf(live), index, index + 1,
+                    generation = hostSyncHealthTracker.currentGeneration(hostId),
+                    accountId = connectionStore.state.value.activeAuthUser.ifBlank { "default" },
+                    trajectoryRevision = summary?.trajectoryId ?: original.sourceTrajectoryId,
+                )
+            }
+            val current = waitingStepForConversation(cascadeId, original.stepIndex)
+            if (current == null || original.samePendingAction(current)) {
+                if (!original.isSubagentWaitingStep) {
+                    val local = chatState.value.stepsByCascadeId[cascadeId]?.firstOrNull { it.stepIndex == index }
+                    if (local == null || local.isWaitingForUser) chatStore.applyLiveSteps(cascadeId, listOf(live))
+                } else if (!live.isWaitingForUser) {
+                    val remaining = chatState.value.pendingSubagentWaitingStepsByCascadeId[cascadeId].orEmpty()
+                        .filterNot { it.waitingInteractionKey == original.waitingInteractionKey }
+                    chatStore.applySubagentWaitingSteps(cascadeId, remaining)
+                }
+                if (!live.isWaitingForUser) {
+                    val key = current?.waitingInteractionKey ?: original.waitingInteractionKey
+                    conversationSyncStore.clearResolvedWaitingStep(cascadeId, key)
+                }
+            }
+            pendingChecks.update { if (it[cascadeId] === pending) it - cascadeId else it }
+        }
+        live
+    }
+
+    public fun requestApprovalCheck(cascadeId: String) {
+        scheduleApprovalCheck(cascadeId, delayed = false)
+    }
+
+    private fun scheduleApprovalCheck(cascadeId: String, delayed: Boolean) {
+        val original = pendingChecks.value[cascadeId] ?: return
+        scope.launch {
+            try {
+                if (delayed) delay(1_000)
+                if (isAppInForegroundState.value && pendingChecks.value[cascadeId] === original) {
+                    checkPendingApproval(cascadeId)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                // Preserve the unresolved gate. Do not start another write or an unbounded retry loop.
+                if (error is AntigravityRpcError.Unauthorized) {
+                    chatStore.setStepLoadError(ProtocolCompatibilityEngine.formatUserFacingRpcError(error))
+                }
+            }
+        }
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun checkPendingApproval(cascadeId: String) {
+        val pending = pendingChecks.value[cascadeId] ?: return
+        val key = pending.step.waitingInteractionKey
+        verificationInFlight.update {
+            if (key in it) return
+            it + key
+        }
+        try {
+            checkApprovalStep(
+                cascadeId, pending.step.effectiveApprovalTargetCascadeId,
+                pending.step.sourceStepIndex ?: pending.step.stepIndex, pending.host, pending.cloud,
+            )
+        } finally {
+            verificationInFlight.update { it - key }
+        }
+    }
+
     @Throws(Throwable::class)
     public suspend fun resolveWaitingInteraction(
         cascadeId: String,
@@ -7196,8 +7310,8 @@ public class AntigravityCoreCoordinator(
         stepOverride: CascadeStep? = null,
     ): CascadeUserInteractionPayload {
         val targetCid = cascadeId.ifBlank { chatStore.state.value.activeCascadeId }
-        if (targetCid.isNotBlank()) {
-            clearNotificationStateForCascade(targetCid)
+        if (pendingChecks.value.containsKey(targetCid)) {
+            throw AntigravityRpcError.InteractionRejected("Check the previous approval before submitting again")
         }
         var resolvedStepIndex = stepIndex
         var resolvedStepOverride = stepOverride
@@ -7206,6 +7320,9 @@ public class AntigravityCoreCoordinator(
         }
         val resolvedCloud = isSummaryCloudRuntime(targetCid, summary)
         val resolvedOrigin = instanceUuidOverride ?: summary?.originInstanceUuid
+        if (!instanceUuidOverride.isNullOrBlank() && !summary?.originInstanceUuid.isNullOrBlank() &&
+            instanceUuidOverride != summary?.originInstanceUuid
+        ) throw AntigravityRpcError.HttpError(409, "Approval host changed")
         val approvalHostId = resolvedOrigin?.takeIf { it.isNotBlank() }
             ?: if (resolvedCloud) "cloud" else connectionStore.state.value.activeHost?.instanceId ?: "default-host"
         val approvalGen = hostSyncHealthTracker.currentGeneration(approvalHostId)
@@ -7260,6 +7377,9 @@ public class AntigravityCoreCoordinator(
             }
         }
         val client = connectionStore.activeClient()
+        if (client == null && !isVerificationMode && connectionStore.state.value.hasPairedBackend) {
+            throw AntigravityRpcError.InteractionRejected("Reconnect to check the pending action")
+        }
         // Pre-execution approval freshness validation (P0-5):
         // On live backends, verify the cached WAITING step is still WAITING on the origin host
         // before dispatching `HandleCascadeUserInteraction` so stale approvals already resolved on
@@ -7278,7 +7398,31 @@ public class AntigravityCoreCoordinator(
                 }
             }
             val expectedStepBeforeRefresh = resolvedStepOverride
-            if (expectedStepBeforeRefresh != null && !expectedStepBeforeRefresh.isSubagentWaitingStep) {
+            if (expectedStepBeforeRefresh != null && !resolvedCloud &&
+                client.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                expectedStepBeforeRefresh.effectiveRequestedInteraction?.kind == RequestedInteraction.MemberKind.RUN_COMMAND
+            ) {
+                val live = try {
+                    withContext(RequestPurposeContext(RequestPurpose.APPROVAL_VERIFY, approvalVerifyTargetContext)) {
+                        checkApprovalStep(
+                            targetCid, expectedStepBeforeRefresh.effectiveApprovalTargetCascadeId,
+                            expectedStepBeforeRefresh.sourceStepIndex ?: resolvedStepIndex, resolvedOrigin, false,
+                        )
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (auth: AntigravityRpcError.Unauthorized) {
+                    throw auth
+                } catch (_: Throwable) {
+                    null
+                } ?: throw AntigravityRpcError.InteractionRejected("Could not verify the pending command")
+                if (!expectedStepBeforeRefresh.samePendingAction(live)) {
+                    if (!live.isWaitingForUser) {
+                        conversationSyncStore.clearResolvedWaitingStep(targetCid, expectedStepBeforeRefresh.waitingInteractionKey)
+                    }
+                    throw AntigravityRpcError.HttpError(409, "The approval changed. Review the current request on Desktop.")
+                }
+            } else if (expectedStepBeforeRefresh != null && !expectedStepBeforeRefresh.isSubagentWaitingStep) {
                 val freshlySynced = try {
                     withContext(RequestPurposeContext(RequestPurpose.APPROVAL_VERIFY, approvalVerifyTargetContext)) {
                         forceSyncSteps(
@@ -7322,8 +7466,12 @@ public class AntigravityCoreCoordinator(
                 }
             }
         }
+        if (connectionStore.activeClient() !== client || targetCid in pendingChecks.value) {
+            throw AntigravityRpcError.InteractionRejected("Refresh the pending action before continuing")
+        }
         val summaryTrajectoryId = summary?.trajectoryId
-        val submissionIdentity = resolvedStepOverride?.let { step ->
+        val expected = resolvedStepOverride ?: waitingStepForConversation(targetCid, resolvedStepIndex)
+        val submissionIdentity = expected?.let { step ->
             ApprovalIdentity(
                 accountId = connectionStore.state.value.activeAuthUser.takeIf { it.isNotBlank() } ?: "default",
                 hostId = approvalHostId,
@@ -7358,31 +7506,26 @@ public class AntigravityCoreCoordinator(
                     )
                 }
             }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (err: Throwable) {
-            if (submissionIdentity != null) {
-                val isUnknownOutcome = (err is AntigravityRpcError.HttpError && err.statusCode == 504) ||
-                    err.message?.lowercase()?.contains("timed out") == true
-                if (isUnknownOutcome) {
+        } catch (error: Throwable) {
+            if (client != null && connectionStore.activeClient() === client && expected != null && submissionIdentity != null) {
+                if (error.isUncertainApproval() && expected.effectiveRequestedInteraction?.kind != RequestedInteraction.MemberKind.ASK_QUESTION &&
+                    expected.effectiveRequestedInteraction?.kind != RequestedInteraction.MemberKind.ELICITATION
+                ) {
                     approvalSyncCoordinator.markSubmissionResultUnknown(
                         identity = submissionIdentity,
-                        reason = if (err is AntigravityRpcError.HttpError) "http-${err.statusCode}" else "timeout",
+                        reason = if (error is AntigravityRpcError.HttpError) "http-${error.statusCode}" else "unconfirmed",
                     )
-                    scheduleBoundedRunningApprovalCatchUp(
-                        reason = CatchUpReason.RECONCILE_UNKNOWN_SUBMISSION,
-                        targetHostId = approvalHostId,
-                    )
+                    val check = PendingApprovalCheck(expected, resolvedOrigin?.takeIf { it.isNotBlank() }, resolvedCloud)
+                    pendingChecks.update { it + (targetCid to check) }
+                    if (enableForegroundHeartbeatLoop) scheduleApprovalCheck(targetCid, delayed = true)
                 } else {
-                    approvalSyncCoordinator.markSubmissionFailedPreExecution(
-                        identity = submissionIdentity,
-                        reason = err.message ?: "failed",
-                    )
+                    approvalSyncCoordinator.markSubmissionFailedPreExecution(submissionIdentity, reason = "rejected")
                 }
             }
-            throw err
+            throw error
         }
         if (targetCid.isNotBlank()) {
+            clearNotificationStateForCascade(targetCid)
             conversationSyncStore.clearStepConfirmedWaiting(targetCid)
             if (submissionIdentity != null) {
                 approvalSyncCoordinator.markSubmissionConfirmed(submissionIdentity)
@@ -7586,7 +7729,8 @@ public class AntigravityCoreCoordinator(
         ) {
             return false
         }
-        if (isVerificationMode || connectionStore.activeClient() == null) {
+        if (!isVerificationMode && connectionStore.activeClient() == null) return false
+        if (isVerificationMode) {
             val stepIdx = existingStep?.stepIndex ?: preferredStepIndex ?: (summary?.currentStepIndex ?: 0)
             chatStore.resolveWaitingInteractionLocally(resolvedCid, stepIndex = stepIdx, approved = allow)
             if (summary != null) {
@@ -7663,24 +7807,12 @@ public class AntigravityCoreCoordinator(
         }
         val resolvedCid = summary?.cascadeId ?: targetCid
 
-        // In live mode, refresh steps for this conversation before sending (without switching activeCascadeId).
-        if (!isVerificationMode && connectionStore.activeClient() != null) {
-            val isCloud = isSummaryCloudRuntime(resolvedCid, summary)
-            try {
-                forceSyncSteps(
-                    cascadeId = resolvedCid,
-                    knownStepCount = summary?.stepCount ?: 0,
-                    isCloud = isCloud,
-                    instanceUuidOverride = summary?.originInstanceUuid,
-                )
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                // Keep cached steps when transient sync fails; dispatch below will surface any live RPC error.
-            }
-        }
-
+        if (pendingChecks.value.containsKey(resolvedCid)) return BatchApprovalItemOutcome.Checking
         val currentStep = waitingStepForConversation(resolvedCid)
+        if (!isVerificationMode && (currentStep == null || target.expectedStepIndex == null)) {
+            return BatchApprovalItemOutcome.Changed
+        }
+        // resolveWaitingInteraction checks the exact command on the owner before submitting.
         val currentKind = currentStep?.effectiveRequestedInteraction?.kind
         if (currentKind == dev.antigravity.shared.model.RequestedInteraction.MemberKind.ASK_QUESTION ||
             currentKind == dev.antigravity.shared.model.RequestedInteraction.MemberKind.ELICITATION
@@ -7721,6 +7853,7 @@ public class AntigravityCoreCoordinator(
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Throwable) {
+            if (pendingChecks.value.containsKey(resolvedCid)) return BatchApprovalItemOutcome.Checking
             val raw = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
             BatchApprovalItemOutcome.Failed(raw.takeIf { it.isNotBlank() } ?: "Approval failed")
         }
@@ -10972,6 +11105,7 @@ public class AntigravityCoreCoordinator(
     }
 
     private suspend fun resyncActiveConversationAfterRecovery(forceLiveStreamRestart: Boolean) {
+        if (enableForegroundHeartbeatLoop) pendingChecks.value.keys.forEach(::requestApprovalCheck)
         val suspended = suspendedLiveChatTarget
         val activeCid = chatStore.state.value.activeCascadeId.ifBlank { suspended?.first.orEmpty() }
         if (activeCid.isBlank()) {
@@ -11045,6 +11179,7 @@ public class AntigravityCoreCoordinator(
     }
 
     private suspend fun disconnectAndClearCredentialsInternal() {
+        pendingChecks.value = emptyMap()
         isVerificationMode = false
         hostSwitchGeneration += 1L
         lastRelayTopologyProbeAtMs = 0L

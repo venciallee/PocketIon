@@ -562,6 +562,7 @@ fun CascadeChatScreen(
     val focusManager = LocalFocusManager.current
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
     val chatState by coordinator.chatState.collectAsStateWithLifecycle()
+    val pendingApprovalChecks by coordinator.pendingApprovalChecks.collectAsStateWithLifecycle()
     val syncProjects by remember(coordinator) {
         coordinator.syncState.map { it.projects }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(
@@ -2456,7 +2457,11 @@ fun CascadeChatScreen(
                 }
 
                 // Board 051/054/055: Docked approval card sits cleanly ABOVE the live composer
-                if (hasDockedApprovalCard) {
+                if (hasDockedApprovalCard && activeCascadeId in pendingApprovalChecks) {
+                    TextButton(onClick = { coordinator.requestApprovalCheck(activeCascadeId) }) {
+                        Text(tr("Approval unconfirmed · Check status", "审批结果待核对 · 查询状态"))
+                    }
+                } else if (hasDockedApprovalCard) {
                     val takeoverStep = waitingForDock!!
                     val takeoverInteraction = dockInteraction!!
                     Box(

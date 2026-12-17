@@ -576,6 +576,18 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    public var validatesRelayCommandBeforeWrite: Bool { true }
+
+    public func checkApprovalStep(cascadeId: String, sourceCascadeId: String, index: Int, origin: String?, isCloud: Bool) async throws -> AntigravityData.CascadeStep? {
+        do {
+            let step = try await coordinator.checkApprovalStep(cascadeId: cascadeId, sourceCascadeId: sourceCascadeId,
+                index: Int32(index), origin: origin, isCloud: isCloud)
+            return step.map(KmpModelConverters.toSwiftStep)
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
     public func resolveWaitingInteraction(
         step: AntigravityData.CascadeStep,
         decision: AntigravityData.InteractionDecision,

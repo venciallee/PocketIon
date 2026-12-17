@@ -365,6 +365,8 @@ public final class AntigravitySessionStore {
     public internal(set) var displayItemsRevisionByCascadeId: [String: UInt64] = [:]
     public var pendingSubagentWaitingStepsByCascadeId: [String: [CascadeStep]] = [:]
     /// Approval interaction keys currently submitting (`"\(cascadeId)|\(step.waitingInteractionKey)"`).
+    internal var pendingApprovalChecks: [String: PendingApprovalCheck] = [:]
+    @ObservationIgnored internal var checkingApprovalIDs = Set<UUID>()
     public var submittingApprovalKeys: Set<String> = []
     /// Most recent approval submission error per interaction key (`"\(cascadeId)|\(step.waitingInteractionKey)"`),
     /// rendered inline beneath the approval card title so users can retry even after leaving and re-entering the chat.

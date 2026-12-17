@@ -7984,8 +7984,14 @@ class AdaptiveTrajectorySyncTest {
                         val rpcPath = (arr[1] as JsonPrimitive).content
                         when (rpcPath.substringAfterLast('/')) {
                             "HandleCascadeUserInteraction" -> {
-                                mutex.withLock { interactionCalls += 1 }
-                                respond(
+                                val attempt = mutex.withLock { ++interactionCalls }
+                                if (attempt > 1) {
+                                    respond(
+                                        content = """[9,"tunnel not found",[["TUNNEL_UNAVAILABLE"]]]""",
+                                        status = HttpStatusCode.BadRequest,
+                                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                    )
+                                } else respond(
                                     content = encodeJspbProxyResponse("{}"),
                                     status = HttpStatusCode.OK,
                                     headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
@@ -8030,19 +8036,17 @@ class AdaptiveTrajectorySyncTest {
 
             // 1. Explicit user Submit (`HandleCascadeUserInteraction`) must NOT fail locally with fake HTTP 503;
             //    it must probe the exact target UUID live against Google Cloud Relay and succeed.
-            client.handleCascadeUserInteraction(
-                payload = dev.antigravity.shared.model.CascadeUserInteractionPayload(
-                    cascadeId = "cas-approval-heal-1",
-                    stepIndex = 5,
-                    kind = dev.antigravity.shared.model.RequestedInteraction.MemberKind.RUN_COMMAND,
-                    runCommand = dev.antigravity.shared.model.CascadeUserInteractionPayload.RunCommandAnswer(
-                        confirm = true,
-                        proposedCommandLine = "git status",
-                        submittedCommandLine = "git status",
-                    ),
+            val approval = dev.antigravity.shared.model.CascadeUserInteractionPayload(
+                cascadeId = "cas-approval-heal-1",
+                stepIndex = 5,
+                kind = dev.antigravity.shared.model.RequestedInteraction.MemberKind.RUN_COMMAND,
+                runCommand = dev.antigravity.shared.model.CascadeUserInteractionPayload.RunCommandAnswer(
+                    confirm = true,
+                    proposedCommandLine = "git status",
+                    submittedCommandLine = "git status",
                 ),
-                instanceUuidOverride = instanceUuid,
             )
+            client.handleCascadeUserInteraction(approval, instanceUuidOverride = instanceUuid)
             assertEquals(1, mutex.withLock { interactionCalls }, "Explicit approval must reach Cloud Relay instead of local fake 503")
 
             // 2. Successful live write must have restored cachedRelayInstances back to CONNECTED so
@@ -8057,6 +8061,13 @@ class AdaptiveTrajectorySyncTest {
                 trace.any { it.contains("interactive-write bypass") && it.contains("HandleCascadeUserInteraction") },
                 "Protocol diagnostic trace must record interactive-write bypass for Copy Diagnostics: $trace",
             )
+
+            // A tunnel error is not a schema rejection. No grace replay, sibling failover or wire downgrade.
+            val failure = runCatching {
+                client.handleCascadeUserInteraction(approval.copy(stepIndex = 6), instanceUuidOverride = instanceUuid)
+            }.exceptionOrNull()
+            assertTrue(failure != null && ProtocolCompatibilityEngine.isInstanceNotRegisteredError(failure))
+            assertEquals(2, mutex.withLock { interactionCalls })
         }
     }
 

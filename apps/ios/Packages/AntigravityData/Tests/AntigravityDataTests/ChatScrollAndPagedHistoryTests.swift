@@ -750,7 +750,14 @@ struct ChatScrollAndPagedHistoryTests {
         #expect(!store.isLoadingSteps)
         #expect(store.stepLoadErrorText == nil)
 
-        // Manual retry succeeds -> clears failure and prepends earlier steps 172..251.
+        // An empty successful response must not suppress the next tap during the cache TTL.
+        engine.earlierPageHandler = { _, _, _ in [] }
+        store.loadFullHistoryForCascade(cid)
+        await store.stepPollingTask?.value
+        #expect(store.earlierHistoryLoadFailureByCascadeId[cid]?.beforeStepIndex == 252)
+        #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 252)
+
+        // The next tap can prepend steps 202..251 immediately.
         engine.earlierPageHandler = { cascadeId, beforeIdx, pageSize in
             let start = max(0, beforeIdx - pageSize)
             return (start..<300).map { idx in

@@ -1275,43 +1275,51 @@ public struct StepInlineApprovalCardView: View {
             }
 
             // 4. Action buttons: Deny (104pt inner glass) + Allow (flex-1 prominent monochrome, no icon, long-press menu)
-            PocketIonApprovalActionPair(
-                denyTitle: lang.t("Deny", "拒绝"),
-                allowTitle: lang.t("Allow", "允许"),
-                allowSystemImage: nil,
-                isSubmitting: isSubmitting,
-                denyWidth: 104,
-                denyRole: isDocked ? .glass : .secondary,
-                spacing: PocketIonSpacing.s8,
-                buttonSize: isDocked ? .large : .compact,
-                denyAccessibilityIdentifier: denyAccessibilityId,
-                allowAccessibilityIdentifier: allowAccessibilityId,
-                allowAccessibilityHint: info.supportsScopedAllow
-                    ? lang.t("Long-press for more options", "长按查看更多允许选项")
-                    : nil,
-                hasAllowContextMenu: info.supportsScopedAllow,
-                onDeny: {
-                    resolve(decision: .reject)
-                },
-                onAllow: {
-                    resolve(decision: .allowOnce)
+            if store.approvalNeedsCheck(store.activeCascadeId) {
+                Button(lang.t("Approval unconfirmed · Check status", "审批结果待核对 · 查询状态")) {
+                    let cid = store.activeCascadeId
+                    Task { await store.checkPendingApproval(cid) }
                 }
-            ) {
-                Button {
-                    resolve(decision: .allowInConversation)
-                } label: {
-                    Label(
-                        lang.t("Allow for this chat", "本会话内允许"),
-                        systemImage: "checkmark.circle"
-                    )
-                }
-                Button {
-                    resolve(decision: .alwaysAllow)
-                } label: {
-                    Label(
-                        lang.t("Always allow", "始终允许"),
-                        systemImage: "checkmark.shield"
-                    )
+                .accessibilityIdentifier("btn-chat-check-approval")
+            } else {
+                PocketIonApprovalActionPair(
+                    denyTitle: lang.t("Deny", "拒绝"),
+                    allowTitle: lang.t("Allow", "允许"),
+                    allowSystemImage: nil,
+                    isSubmitting: isSubmitting,
+                    denyWidth: 104,
+                    denyRole: isDocked ? .glass : .secondary,
+                    spacing: PocketIonSpacing.s8,
+                    buttonSize: isDocked ? .large : .compact,
+                    denyAccessibilityIdentifier: denyAccessibilityId,
+                    allowAccessibilityIdentifier: allowAccessibilityId,
+                    allowAccessibilityHint: info.supportsScopedAllow
+                        ? lang.t("Long-press for more options", "长按查看更多允许选项")
+                        : nil,
+                    hasAllowContextMenu: info.supportsScopedAllow,
+                    onDeny: {
+                        resolve(decision: .reject)
+                    },
+                    onAllow: {
+                        resolve(decision: .allowOnce)
+                    }
+                ) {
+                    Button {
+                        resolve(decision: .allowInConversation)
+                    } label: {
+                        Label(
+                            lang.t("Allow for this chat", "本会话内允许"),
+                            systemImage: "checkmark.circle"
+                        )
+                    }
+                    Button {
+                        resolve(decision: .alwaysAllow)
+                    } label: {
+                        Label(
+                            lang.t("Always allow", "始终允许"),
+                            systemImage: "checkmark.shield"
+                        )
+                    }
                 }
             }
         }

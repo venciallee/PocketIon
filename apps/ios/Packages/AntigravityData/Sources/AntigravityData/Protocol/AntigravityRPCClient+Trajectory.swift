@@ -7359,6 +7359,9 @@ extension AntigravityRPCClient {
         let effectiveInstanceUuid = (channel == .cloudRelay)
             ? (pinnedInstance(for: payload.cascadeId) ?? instanceUuidOverride)
             : instanceUuidOverride
+        if let owner = instanceUuidOverride, !owner.isEmpty, owner != effectiveInstanceUuid {
+            throw AntigravityRPCError.httpError(statusCode: 409, body: "Approval owner changed")
+        }
         let effectiveTrajectoryId = payload.effectiveTrajectoryId
         var interactionObj: [String: JSONValue] = [
             "trajectoryId": .string(effectiveTrajectoryId),
@@ -7434,10 +7437,13 @@ extension AntigravityRPCClient {
                 body: requestBody,
                 instanceUuidOverride: effectiveInstanceUuid
             )
-        } catch let AntigravityRPCError.httpError(statusCode, errorBody)
-            where statusCode == 400
-                || errorBody.lowercased().contains("unknown field")
-                || errorBody.lowercased().contains("invalid_argument") {
+        } catch let AntigravityRPCError.httpError(statusCode, errorBody) {
+            let body = errorBody.lowercased()
+            let error = AntigravityRPCError.httpError(statusCode: statusCode, body: errorBody)
+            guard statusCode == 400, !ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error),
+                  !ProtocolCompatibilityEngine.isInteractionInputNotRegisteredError(error),
+                  body.contains("unknown field") || body.contains("unknown name") || body.contains("invalid_argument")
+            else { throw error }
             // Retry with strict upstream-minimal proto3 fields matching `cortex.proto`
             var fallbackObj: [String: JSONValue] = [
                 "trajectoryId": .string(effectiveTrajectoryId),

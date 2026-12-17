@@ -589,6 +589,39 @@ final class ReadRequestCoordinatorTests: XCTestCase {
         await coordinator.close()
     }
 
+    func testEmptyAndPartialPagesLeaveMissingStepsRetryable() async throws {
+        let clock = VirtualMonotonicClock()
+        let coordinator = ReadRequestCoordinator(
+            monotonicClockMs: { clock.nowMs() },
+            sleepMs: { ms in try await clock.sleep(ms: ms) }
+        )
+        let scope = StepRangeScopeKey(
+            accountContextHash: ReadRequestKey.hashAccountContext(accountId: "demo-acct-1"),
+            channel: "relay",
+            targetHostId: "demo-mac-1",
+            resourceId: "cas-demo-long",
+            method: "GetCascadeTrajectorySteps",
+            responseFormat: "application/proto",
+            connectionGeneration: 1
+        )
+        let page = StepInterval(startInclusive: 30, endExclusive: 35)
+        let options = ReadExecutionOptions(ttlMs: 30_000)
+        for indices in [[Int](), [34, 30, 34, 33]] {
+            let result = try await coordinator.executeStepRange(
+                scopeKey: scope, requestedInterval: page, options: options,
+                stepIndexOf: { (step: Int) in step }
+            ) { _, _ in indices }
+            XCTAssertEqual(result.dispatchedDeltas, [page])
+        }
+        let retry = try await coordinator.executeStepRange(
+            scopeKey: scope, requestedInterval: page, options: options,
+            stepIndexOf: { (step: Int) in step }
+        ) { delta, _ in Array(delta.startInclusive..<delta.endExclusive) }
+        XCTAssertEqual(retry.dispatchedDeltas, [StepInterval(startInclusive: 31, endExclusive: 33)])
+        XCTAssertEqual(retry.steps, Array(30..<35))
+        await coordinator.close()
+    }
+
     func testIntervalSubtraction50CachedPlus50InFlightAnd120RequestFetchesOnly20Delta() async throws {
         let clock = VirtualMonotonicClock()
         let coordinator = ReadRequestCoordinator(
