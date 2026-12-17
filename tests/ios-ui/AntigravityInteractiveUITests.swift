@@ -18,6 +18,17 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
     private var recordedFeedbackEvents: [[String: String]] = []
     private var automationsRefreshCount = 0
     private var searchWorkspaceFilesRequests: [[String: String]] = []
+    private let cascadeIdRunToken = String(UUID().uuidString.prefix(8)).lowercased()
+    /// Live mutations must move `lastModifiedTime` forward like a real Desktop. The fixed values
+    /// used before went backwards (approval 09:07, then PC messages 09:05); in Batch #38 the turns
+    /// injected after the approval never reached the chat, while the first PC message (time moving
+    /// forward) did. Caller holds `lock`.
+    private var liveModificationTick = 0
+    private func nextLiveModifiedTime() -> String {
+        liveModificationTick += 1
+        let totalSeconds = 5 * 60 + liveModificationTick
+        return String(format: "2026-11-11T09:%02d:%02d.000000000Z", totalSeconds / 60, totalSeconds % 60)
+    }
     private var searchWorkspaceFilesServerError = false
     private var searchWorkspaceFilesUnsupported = false
     private var recordedSentMessageBodies: [String] = []
@@ -356,7 +367,7 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         if var summary = summariesMap[cascadeId] {
             summary["stepCount"] = steps.count
             summary["status"] = "CASCADE_RUN_STATUS_DONE"
-            summary["lastModifiedTime"] = "2026-11-11T09:05:00.000000000Z"
+            summary["lastModifiedTime"] = nextLiveModifiedTime()
             summariesMap[cascadeId] = summary
         }
     }
@@ -387,7 +398,7 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         if var summary = summariesMap[cascadeId] {
             summary["stepCount"] = steps.count
             summary["status"] = "CASCADE_RUN_STATUS_WAITING_FOR_USER"
-            summary["lastModifiedTime"] = "2026-11-11T09:06:00.000000000Z"
+            summary["lastModifiedTime"] = nextLiveModifiedTime()
             summariesMap[cascadeId] = summary
         }
         return waitingIdx
@@ -642,7 +653,12 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
             responseDict = ["sidecarId": sid, "ok": true]
         } else if path.hasSuffix("/StartCascade") {
             createdCounter += 1
-            let newId = "cid-live-created-\(createdCounter)"
+            // Real Desktop cascade ids are UUIDs and never repeat. A per-server token keeps ids unique
+            // across tests: the app's on-disk projection cache survives relaunches, and in Batch #38 the
+            // `cid-live-created-1` that testComposeFAB made in the Cloud project was reused by the next
+            // test's new local chat, which then rendered as a Cloud session (header iOSAntigravity,
+            // no file search for `@read`).
+            let newId = "cid-live-created-\(cascadeIdRunToken)-\(createdCounter)"
             let wsUris = (jsonBody["workspaceUris"] as? [String]) ?? ["file:///Users/dev/sample_app_ai"]
             let wsUri = wsUris.first ?? "file:///Users/dev/sample_app_ai"
             summariesMap[newId] = [
@@ -723,7 +739,7 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
             if var summary = summariesMap[cid] {
                 summary["stepCount"] = steps.count
                 summary["status"] = "CASCADE_RUN_STATUS_DONE"
-                summary["lastModifiedTime"] = "2026-11-11T09:07:00.000000000Z"
+                summary["lastModifiedTime"] = nextLiveModifiedTime()
                 summariesMap[cid] = summary
             }
             responseDict = ["accepted": true]
@@ -3277,8 +3293,20 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(getStartedButton.waitForExistence(timeout: 8), "Disconnecting must present AntigravityWelcomeView")
 
         // 2. Open and dismiss the QR scanner modal sheet on Welcome to verify single `.sheet(item:)` lifecycle
-        getStartedButton.tap()
+        // Batch #38: right after Disconnect the Welcome screen was still in its entrance animation
+        // (welcome-screen frame scaled to 562x994) and the first Get Started tap was dropped. Wait for
+        // the layout to settle, then tap again once if the pairing options did not appear.
+        let welcomeScreen = app.descendants(matching: .any)["welcome-screen"].firstMatch
+        _ = waitUntilCondition(timeout: 3) {
+            getStartedButton.isHittable
+                && (!welcomeScreen.exists || welcomeScreen.frame.width <= app.windows.firstMatch.frame.width + 1)
+        }
         let scanQRButton = app.buttons["btn-welcome-scan-qr"]
+        getStartedButton.tap()
+        if !scanQRButton.waitForExistence(timeout: 3), getStartedButton.exists {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+            getStartedButton.tap()
+        }
         XCTAssertTrue(scanQRButton.waitForExistence(timeout: 5), "Get Started must reveal Pair via QR Code")
         scanQRButton.tap()
 
