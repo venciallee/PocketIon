@@ -11068,7 +11068,7 @@ final class StepErrorPresentationTests: XCTestCase {
 final class FoldedProcessTests: XCTestCase {
     func testRunningAndFinishedTurnsStayFoldedUntilTapped() throws {
         let cid = "demo-fold"
-        for count in [84, 85] {
+        for count in [84, 85, 3701] {
             for state in [CortexStepStatus.inProgress, .done] {
                 let steps = (1...count).map { index in
                     CascadeStep(cascadeId: cid, stepIndex: index, type: .runCommand,
@@ -11100,5 +11100,49 @@ final class FoldedProcessTests: XCTestCase {
             let user = CascadeStep(cascadeId: "demo", stepIndex: 2, type: .userInput, status: .done, userInput: text)
             XCTAssertTrue(user.hasRenderableChatContent)
         }
+    }
+}
+
+// Synthetic Desktop Step wire fixture. Metadata follows the payload. The second tool
+// completed at +100s but moved to the background at +17s.
+final class ExecutionProjectionTests: XCTestCase {
+    func testMixedExecutionSurvivesSparseUpdates() throws {
+        let data = try XCTUnwrap(Data(base64Encoded: "Ck0IFSAD4gEMCgpnaCBwciB2aWV3KjgKBgiA4s+qBkIGCIriz6oGYgVydW4tYfIBDGNoZWNrIHN0YXR1c/oBD0NoZWNraW5nIHN0YXR1cwpcCIQBIAPiCBsSGRoXChVLaWxsZWQgdGFzayAxMG0gdGltZXKiCQhCBgiR4s+qBiosCgYIiuLPqgZCBgjk4s+qBmIFcnVuLWHyAQD6AQ9DaGVja2luZyBzdGF0dXM="))
+        let steps = ProtobufStepCodec.decodeStepsResponse(data, cascadeId: "demo")
+        XCTAssertEqual(steps.count, 2)
+        let first = try XCTUnwrap(steps.first)
+        let last = try XCTUnwrap(steps.last)
+        let value = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"type":21,"status":3,"runCommand":{"commandLine":"gh pr view"},"metadata":{"executionId":"run-a","toolSummary":"check status","toolAction":"Checking status","createdAt":{"seconds":1700000000},"completedAt":{"seconds":1700000010}}}"#.utf8))
+        let json = try XCTUnwrap(AntigravityRPCClient.decodeJSONStep(value, cascadeId: "demo", fallbackIndex: 0))
+        XCTAssertEqual(json.executionId, "run-a")
+        XCTAssertEqual(json.completedAt, first.completedAt)
+        XCTAssertEqual(first.toolAction, "Checking status")
+        XCTAssertEqual(first.stepSentence().text, "Ran check status")
+        XCTAssertEqual(json.stepSentence().text, first.stepSentence().text)
+        XCTAssertEqual(last.stepSentence().text, "Killed task 10m timer")
+        var sparse = first
+        sparse.toolSummary = nil
+        sparse.executionId = nil
+        let merged = StepHistoryMergePolicy.selectRicherStep(existing: first, incoming: sparse, allowOverwriteSameOrLowerRichness: true)
+        XCTAssertEqual(merged.toolSummary, "check status")
+        let items = CascadeDisplayItem.buildDisplayItems(from: steps)
+        guard case .evidenceGroup(let id, _, let metadata) = items.first else { return XCTFail("Missing execution") }
+        XCTAssertEqual(metadata.cachedWorkedDurationSeconds, 17)
+        var later = first
+        later.stepIndex = 2
+        later.executionId = "run-b"
+        later.createdAt = first.createdAt.addingTimeInterval(600)
+        later.completedAt = later.createdAt.addingTimeInterval(2)
+        let mergedItems = CascadeDisplayItem.buildDisplayItems(from: steps + [later])
+        guard case .evidenceGroup(_, _, let combined) = mergedItems.first else { return XCTFail("Missing segment") }
+        XCTAssertEqual(combined.cachedWorkedDurationSeconds, 19, "Idle gap must not count")
+        var active = first
+        active.status = .inProgress
+        XCTAssertEqual(active.stepSentence().text, "Checking status")
+        let rows = CascadeTimelineRow.flatten(items: items, expandedEvidenceGroupIds: [id])
+        guard rows.count == 2, case .toolGroup(let key, let summary, false) = rows[1] else { return XCTFail("Missing folded mixed tools") }
+        XCTAssertEqual(summary.commands, 1)
+        XCTAssertTrue(summary.other)
+        XCTAssertEqual(CascadeTimelineRow.flatten(items: items, expandedEvidenceGroupIds: [id, key]).count, 4)
     }
 }

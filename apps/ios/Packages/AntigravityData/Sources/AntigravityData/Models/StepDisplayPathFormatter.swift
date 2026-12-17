@@ -124,7 +124,7 @@ public enum StepDisplayPathFormatter {
     /// zh `运行` / `读取` / `编辑` / `搜索` / `浏览` / `思考 Ns`) + the tool's summary/target.
     /// Fallback when a `run_command` has no `toolSummary`: `"Ran "` + command in mono.
     public static func outputSource(for step: CascadeStep, steps: [CascadeStep]) -> String? {
-        guard let uri = step.viewFile?.fileUri, let ref = parseAgentStepFile(uri),
+        guard step.activityLabel == nil, let uri = step.viewFile?.fileUri, let ref = parseAgentStepFile(uri),
               ref.fileName == "output.txt", ref.stepNumber < step.stepIndex,
               let source = steps.last(where: { $0.cascadeId == step.cascadeId && $0.stepIndex == ref.stepNumber }),
               let command = source.runCommand else { return nil }

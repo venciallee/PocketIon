@@ -145,6 +145,7 @@ public object StepDisplayPathFormatter {
      * Fallback when a `run_command` has no `toolSummary`: `"Ran "` + command in mono.
      */
     public fun outputSource(step: CascadeStep, steps: List<CascadeStep>): String? {
+        if (step.activityLabel != null) return null
         val ref = parseAgentStepFile(step.viewFile?.fileUri ?: return null) ?: return null
         if (ref.fileName != "output.txt" || ref.stepNumber >= step.stepIndex) return null
         val command = steps.lastOrNull { it.cascadeId == step.cascadeId && it.stepIndex == ref.stepNumber }?.runCommand ?: return null

@@ -12084,6 +12084,92 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun mixedCommandsUseWebSummaryAndIndependentDisclosure() {
+        val coordinator = AntigravityCoreCoordinator(
+            preferencesStore = dev.antigravity.shared.platform.InMemoryPreferencesStore(),
+            projectionStorage = dev.antigravity.shared.domain.InMemoryProjectionStorage(),
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+        try {
+            coordinator.isVerificationMode = false
+            val cid = "cas-v2-turn-expanded"
+            coordinator.conversationSyncStore.upsertSummary(
+                dev.antigravity.shared.model.CascadeSummary(
+                    cascadeId = cid,
+                    title = "Rate limiter load test",
+                    workspaceUri = "file:///Users/dev/demo-repo",
+                    originHostName = "demo-svc",
+                    status = CortexStepStatus.DONE,
+                    stepCount = 4,
+                ),
+            )
+            val now = 1_700_000_000_000L
+            val steps = listOf(
+                CascadeStep(cid, 0, CortexStepType.USER_INPUT, CortexStepStatus.DONE, userInput = "Check status"),
+                CascadeStep(
+                    cid, 1, CortexStepType.RUN_COMMAND, CortexStepStatus.DONE,
+                    createdAtEpochMs = now, completedAtEpochMs = now + 10_000,
+                    executionId = "demo-a", toolSummary = "check status",
+                    runCommand = dev.antigravity.shared.model.RunCommandPayload(
+                        commandId = "demo", commandLine = "gh pr view", cwd = ".", exitCode = 0,
+                        outputPreview = "All checks passed",
+                    ),
+                ),
+                CascadeStep(
+                    cid, 2, CortexStepType.GENERIC, CortexStepStatus.DONE,
+                    createdAtEpochMs = now + 10_000, completedAtEpochMs = now + 100_000,
+                    movedToBackgroundAtEpochMs = now + 17_000, executionId = "demo-a",
+                    toolSummary = "Killed task 10m timer",
+                ),
+                CascadeStep(
+                    cid, 3, CortexStepType.PLANNER_RESPONSE, CortexStepStatus.DONE,
+                    plannerResponse = dev.antigravity.shared.model.PlannerResponsePayload(response = "Ready."),
+                ),
+            )
+            coordinator.chatStore.seedFixtureSteps(
+                stepsByCascade = mapOf(cid to steps),
+                questions = emptyList(),
+            )
+            coordinator.chatStore.setActiveCascade(cid)
+
+            composeRule.setContent {
+                dev.antigravity.android.core.ui.theme.AntigravityTheme {
+                    dev.antigravity.android.ui.chat.CascadeChatScreen(
+                        coordinator = coordinator,
+                        onBack = {},
+                        onOpenDiffReview = {},
+                        onOpenPlanReview = {},
+                        onOpenAddContext = {},
+                        onOpenModelAndMode = {},
+                        onOpenPermissionsPreset = {},
+                        onOpenOverview = {},
+                        onOpenSideQuestion = {},
+                        onOpenSwarmBoard = {},
+                        onOpenVoiceMode = {},
+                        onBiometricPrompt = { _, _ -> },
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithText("Explored, ran command", substring = true).assertDoesNotExist()
+            composeRule.onNodeWithText("Worked for 17s", substring = true).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Ran check status").assertDoesNotExist()
+            composeRule.onNodeWithText("Explored, ran command", substring = true).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Killed task 10m timer", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("All checks passed").assertDoesNotExist()
+            composeRule.onNodeWithText("Ran check status").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("All checks passed", useUnmergedTree = true).assertIsDisplayed()
+        } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
     fun testWorkedForExpandedUnifiedCardFailedCommandTailFullScreenAndShowMoreCap() {
         val coordinator = AntigravityCoreCoordinator(
             preferencesStore = dev.antigravity.shared.platform.InMemoryPreferencesStore(),

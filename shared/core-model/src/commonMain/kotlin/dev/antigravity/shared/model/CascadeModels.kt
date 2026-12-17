@@ -2162,6 +2162,9 @@ public data class CascadeStep(
             } else {
                 incoming
             }
+            val sameExecution = incoming.type == existing.type && incoming.cascadeId == existing.cascadeId &&
+                incoming.stepIndex == existing.stepIndex &&
+                (incoming.executionId == null || existing.executionId == null || incoming.executionId == existing.executionId)
             if (allowOverwriteSameOrLowerRichness) {
                 val preservePlannerIfEmpty = existing.plannerResponse != null &&
                     !existing.plannerResponse.response.isBlank() &&
@@ -2199,6 +2202,11 @@ public data class CascadeStep(
                     mediaMerged.mcpToolCall
                 }
                 return mediaMerged.copy(
+                    executionId = incoming.executionId ?: existing.executionId.takeIf { sameExecution },
+                    toolSummary = incoming.toolSummary ?: existing.toolSummary.takeIf { sameExecution },
+                    toolAction = incoming.toolAction ?: existing.toolAction.takeIf { sameExecution },
+                    completedAtEpochMs = if (sameExecution && incoming.completedAtEpochMs == 0L) existing.completedAtEpochMs else incoming.completedAtEpochMs,
+                    movedToBackgroundAtEpochMs = if (sameExecution && incoming.movedToBackgroundAtEpochMs == 0L) existing.movedToBackgroundAtEpochMs else incoming.movedToBackgroundAtEpochMs,
                     createdAtEpochMs = timestamp,
                     plannerResponse = mergedPlanner,
                     runCommand = mergedRunCmd,
@@ -2249,6 +2257,11 @@ public data class CascadeStep(
             return mediaMerged.copy(
                 type = resolvedType,
                 status = resolvedStatus,
+                executionId = incoming.executionId ?: existing.executionId.takeIf { sameExecution },
+                toolSummary = incoming.toolSummary ?: existing.toolSummary.takeIf { sameExecution },
+                toolAction = incoming.toolAction ?: existing.toolAction.takeIf { sameExecution },
+                completedAtEpochMs = if (sameExecution && incoming.completedAtEpochMs == 0L) existing.completedAtEpochMs else incoming.completedAtEpochMs,
+                movedToBackgroundAtEpochMs = if (sameExecution && incoming.movedToBackgroundAtEpochMs == 0L) existing.movedToBackgroundAtEpochMs else incoming.movedToBackgroundAtEpochMs,
                 createdAtEpochMs = timestamp,
                 userInput = resolvedUserInput,
                 plannerResponse = resolvedPlanner,

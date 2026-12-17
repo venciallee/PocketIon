@@ -22,7 +22,7 @@ class ToolGroupTest {
 
     @Test
     fun activeAndFinishedSegmentsOnlyRevealTailOnTap() {
-        for (count in listOf(84, 85)) {
+        for (count in listOf(84, 85, 3701)) {
             for (status in listOf(CortexStepStatus.IN_PROGRESS, CortexStepStatus.DONE)) {
                 val steps = (1..count).map {
                     CascadeStep("demo", it, CortexStepType.RUN_COMMAND, if (it == count) status else CortexStepStatus.DONE)

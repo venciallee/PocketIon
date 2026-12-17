@@ -883,29 +883,26 @@ public enum ProtobufStepCodec {
                         guard let key = readVarint(from: nested, offset: &cursor) else { break }
                         let field = Int(key >> 3)
                         let wire = Int(key & 7)
-                        if wire == 2 && (field == 12 || field == 30 || field == 31) {
+                        switch (field, wire) {
+                        case (1, 2), (8, 2):
+                            guard let bytes = readLengthDelimited(from: nested, offset: &cursor) else { break }
+                            if let timestamp = decodeStepTimestamp(bytes) {
+                                if field == 1 { createdAt = timestamp }
+                                else { completedAt = timestamp }
+                            }
+                        case (12, 2), (30, 2), (31, 2):
                             guard let bytes = readLengthDelimited(from: nested, offset: &cursor) else { break }
                             let value = nonEmpty(String(data: bytes, encoding: .utf8))
                             if field == 12 { executionId = value }
                             else if field == 30 { toolSummary = value }
                             else { toolAction = value }
-                        } else {
+                        case (20, 2):
+                            guard let source = readLengthDelimited(from: nested, offset: &cursor) else { break }
+                            sourceTrajectoryId = nonEmpty(extractStringField(source, targetField: 1))
+                            sourceStepIndex = extractVarintField(source, targetField: 2).flatMap { Int(exactly: $0) }
+                            sourceCascadeId = nonEmpty(extractStringField(source, targetField: 4))
+                        default:
                             skipField(wireType: wire, data: nested, offset: &cursor)
-                        }
-                    }
-                    completedAt = extractTimestampField(nested, targetField: 8)
-                    if let ts = extractTimestampField(nested, targetField: 1) {
-                        createdAt = ts
-                    }
-                    if let srcInfo = extractMessageField(nested, targetField: 20) {
-                        if let tid = nonEmpty(extractStringField(srcInfo, targetField: 1)) {
-                            sourceTrajectoryId = tid
-                        }
-                        if let sIdx = extractVarintField(srcInfo, targetField: 2) {
-                            sourceStepIndex = Int(sIdx)
-                        }
-                        if let cid = nonEmpty(extractStringField(srcInfo, targetField: 4)) {
-                            sourceCascadeId = cid
                         }
                     }
                 }
@@ -2853,8 +2850,12 @@ public enum ProtobufStepCodec {
     }
 
     private static func extractTimestampField(_ data: Data, targetField: Int) -> Date? {
-        guard let tsData = extractMessageField(data, targetField: targetField),
-              let secs = extractVarintField(tsData, targetField: 1) else {
+        guard let bytes = extractMessageField(data, targetField: targetField) else { return nil }
+        return decodeStepTimestamp(bytes)
+    }
+
+    private static func decodeStepTimestamp(_ tsData: Data) -> Date? {
+        guard let secs = extractVarintField(tsData, targetField: 1) else {
             return nil
         }
         let nanos = extractVarintField(tsData, targetField: 2) ?? 0

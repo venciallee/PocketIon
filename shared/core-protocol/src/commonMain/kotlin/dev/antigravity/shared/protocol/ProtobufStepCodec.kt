@@ -1015,7 +1015,7 @@ public object ProtobufStepCodec {
                         stepStatus = decodeStepStatus(raw.toInt())
                     }
                 }
-                // Step.error (31) -> CortexErrorDetails.is_benign (4).
+                // Step.task_details (148) -> moved_to_background_at (8).
                 fieldNumber == 148 && wireType == 2 -> {
                     readLengthDelimited(data, cursor)?.let { movedAtMs = extractTimestampEpochMs(it, 8) ?: 0L }
                 }
@@ -1030,22 +1030,21 @@ public object ProtobufStepCodec {
                             val key = readVarint(nested, meta)?.toInt() ?: break
                             val field = key ushr 3
                             val wire = key and 7
-                            if (wire == 2 && (field == 8 || field == 12 || field == 30 || field == 31)) {
+                            if (wire == 2 && (field == 1 || field == 8 || field == 12 || field == 20 || field == 30 || field == 31)) {
                                 val value = readLengthDelimited(nested, meta) ?: break
                                 when (field) {
+                                    1 -> timestampMillis(value)?.let { createdAtEpochMs = it }
                                     8 -> completedAtMs = timestampMillis(value) ?: 0L
+                                    20 -> {
+                                        nonEmpty(extractStringField(value, 1))?.let { sourceTrajectoryId = it }
+                                        extractVarintField(value, 2)?.toInt()?.let { sourceStepIndex = it }
+                                        nonEmpty(extractStringField(value, 4))?.let { sourceCascadeId = it }
+                                    }
                                     12 -> executionId = nonEmpty(value.decodeToString())
                                     30 -> toolSummary = nonEmpty(value.decodeToString())
                                     31 -> toolAction = nonEmpty(value.decodeToString())
                                 }
                             } else skipField(wire, nested, meta)
-                        }
-                        extractTimestampEpochMs(nested, targetField = 1)?.let { createdAtEpochMs = it }
-                        // CortexStepMetadata field 20 = SourceTrajectoryStepInfo { 1: trajectory_id, 2: step_index, 4: cascade_id }
-                        extractMessageField(nested, 20)?.let { srcInfo ->
-                            nonEmpty(extractStringField(srcInfo, 1))?.let { sourceTrajectoryId = it }
-                            extractVarintField(srcInfo, 2)?.toInt()?.let { sourceStepIndex = it }
-                            nonEmpty(extractStringField(srcInfo, 4))?.let { sourceCascadeId = it }
                         }
                     }
                 }

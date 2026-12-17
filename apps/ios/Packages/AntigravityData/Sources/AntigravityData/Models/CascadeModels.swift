@@ -3291,12 +3291,12 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                 rows.append(.singleStep(step, isTrailingItem: isTrailing))
 
             case .evidenceGroup(let groupId, let steps, let metadata):
-                let visibleSteps = steps.filter(\.hasVisibleEvidenceRowContent)
-                let isExpanded = expandedEvidenceGroupIds.contains(groupId) && !visibleSteps.isEmpty
-                let hasActiveStep = metadata.hasActiveWork
-                    || steps.contains(where: { $0.status == .inProgress || $0.status == .pending })
-                let currentStep = visibleSteps.last(where: { $0.status == .inProgress || $0.status == .pending })
-                    ?? visibleSteps.last
+                // The collapsed path must not allocate an array of all loaded tool payloads.
+                let wantsRows = expandedEvidenceGroupIds.contains(groupId)
+                let active = steps.last { ($0.status == .inProgress || $0.status == .pending) && $0.hasVisibleEvidenceRowContent }
+                let currentStep = active ?? steps.last(where: \.hasVisibleEvidenceRowContent)
+                let hasActiveStep = metadata.hasActiveWork || active != nil
+                let isExpanded = wantsRows && currentStep != nil
                 var resolvedMetadata = metadata
                 if resolvedMetadata.cachedWorkedDurationSeconds == nil {
                     resolvedMetadata.cachedWorkedDurationSeconds = steps.resolveWorkedDurationSeconds(metadata: metadata)
@@ -3310,7 +3310,7 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                 rows.append(
                     .evidenceGroupHeader(
                         groupId: groupId,
-                        stepCount: visibleSteps.count,
+                        stepCount: currentStep == nil ? 0 : steps.count,
                         hasActiveStep: hasActiveStep,
                         metadata: resolvedMetadata,
                         currentStep: currentStep,
@@ -3319,6 +3319,7 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                     )
                 )
                 if isExpanded {
+                    let visibleSteps = steps.filter(\.hasVisibleEvidenceRowContent)
                     let total = visibleSteps.count
                     let limit = initialExpandedStepLimit.flatMap { $0 > 0 ? $0 : nil } ?? total
                     let start = max(0, total - limit - (additionalEvidenceStepsByGroup[groupId] ?? 0))

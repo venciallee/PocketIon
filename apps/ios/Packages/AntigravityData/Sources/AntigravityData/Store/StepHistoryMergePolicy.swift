@@ -518,6 +518,17 @@ public enum StepHistoryMergePolicy {
             }
         }
 
+        // Sparse live and earlier pages may omit metadata. Never cross a replacement execution.
+        if incoming.type == existing.type && incoming.cascadeId == existing.cascadeId &&
+            incoming.stepIndex == existing.stepIndex &&
+            (incoming.executionId == nil || existing.executionId == nil || incoming.executionId == existing.executionId) {
+            candidate.executionId = candidate.executionId ?? incoming.executionId ?? existing.executionId
+            candidate.completedAt = candidate.completedAt ?? incoming.completedAt ?? existing.completedAt
+            candidate.movedToBackgroundAt = candidate.movedToBackgroundAt ?? incoming.movedToBackgroundAt ?? existing.movedToBackgroundAt
+            candidate.toolSummary = candidate.toolSummary ?? incoming.toolSummary ?? existing.toolSummary
+            candidate.toolAction = candidate.toolAction ?? incoming.toolAction ?? existing.toolAction
+        }
+
         // Preserve local attachments/mentions & valid timestamp if winner lost them.
         if candidate.attachedMedia.isEmpty && !existing.attachedMedia.isEmpty {
             candidate.attachedMedia = existing.attachedMedia
