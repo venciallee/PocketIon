@@ -3543,7 +3543,7 @@ public class CascadeChatDomainStore(
                 val nextLoading = if (keepLoadingWhileBackfillingOlder) it.isLoadingSteps else false
                 val nextSyncingLatest = if (keepLoadingWhileBackfillingOlder) it.isSyncingLatestSteps else false
                 val keepFailedBanner = !shouldClearFailed && nextFailedMap.containsKey(cascadeId)
-                val keepFailedApprovalBanner = !liveAdvanced &&
+                val keepFailedApprovalBanner = !tailExtentAdvanced &&
                     it.stepLoadErrorText?.startsWith("Approval failed:") == true &&
                     normalized.any { s -> s.isWaitingForUser }
                 val nextErrorText = if (keepFailedBanner || keepFailedApprovalBanner) it.stepLoadErrorText else null
