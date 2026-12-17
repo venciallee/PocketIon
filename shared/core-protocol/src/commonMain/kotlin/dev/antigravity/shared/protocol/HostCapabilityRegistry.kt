@@ -763,7 +763,9 @@ public object ProtocolCompatibilityEngine {
      */
     public fun isInteractionInputNotRegisteredResponse(body: String): Boolean {
         val lower = body.lowercase()
-        return lower.contains("input not registered")
+        return lower.contains("input not registered") ||
+            lower.contains("already resolved on desktop") ||
+            lower.contains("already resolved")
     }
 
     public fun isInteractionInputNotRegisteredError(error: Throwable): Boolean {

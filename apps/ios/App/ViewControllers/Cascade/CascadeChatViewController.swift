@@ -5786,10 +5786,24 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             return
         }
 
-        let newIds = entries.map(\.id)
+        var newIds: [String] = []
+        newIds.reserveCapacity(entries.count)
         var newEntriesById: [String: ChatTimelineEntry] = Dictionary(minimumCapacity: entries.count)
+        var duplicateUiCount = 0
         for entry in entries {
+            if newEntriesById[entry.id] != nil {
+                duplicateUiCount += 1
+                continue
+            }
+            newIds.append(entry.id)
             newEntriesById[entry.id] = entry
+        }
+        if duplicateUiCount > 0 {
+            MessageDeliveryDiagnostics.shared.recordAnomaly(
+                kind: .duplicateUiNode,
+                cascadeId: cascadeId,
+                detail: "ios_diffable_snapshot_\(duplicateUiCount)"
+            )
         }
 
         let previousEntriesById = self.entriesById

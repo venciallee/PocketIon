@@ -570,6 +570,7 @@ public data class StepMediaAttachment(
                         r.label.ifBlank { l.label }
                     }
                     r.copy(
+                        id = if (l.hasInlineVisualData && r.inlineBase64Data == null) l.id else r.id,
                         label = preferredLabel,
                         mimeType = r.mimeType.ifBlank { l.mimeType },
                         inlineBase64Data = r.inlineBase64Data ?: l.inlineBase64Data,
@@ -778,6 +779,79 @@ public data class StepInterval(
     public fun contains(stepIndex: Int): Boolean = stepIndex in startIndex until endIndexExclusive
 }
 
+/**
+ * Unified logical identity of a user-initiated message spanning Composer -> Optimistic -> Outbox ->
+ * Network -> Server Echo -> UI Display. Scoped by account, host, and cascade to prevent cross-device
+ * or cross-session collisions.
+ */
+@Serializable
+public data class MessageIdentity(
+    public val clientMessageId: String,
+    public val accountScope: String = "",
+    public val hostId: String = "",
+    public val cascadeId: String,
+    public val serverStepIndex: Int? = null,
+    public val serverMessageId: String? = null,
+    public val createdAtMs: Long,
+    public val sendSequence: Long,
+    public val localDisplayId: String = clientMessageId,
+)
+
+/**
+ * Format-resilient attachment matching signature captured on send so image compression/re-encoding
+ * or omitted server inline bytes never prevent 1-to-1 echo reconciliation.
+ */
+@Serializable
+public data class AttachmentMatchSignature(
+    public val count: Int = 0,
+    public val mimeTypes: List<String> = emptyList(),
+    public val normalizedLabels: List<String> = emptyList(),
+    public val normalizedUris: List<String> = emptyList(),
+    public val localAttachmentIds: List<String> = emptyList(),
+) {
+    public val isEmpty: Boolean get() = count <= 0 && normalizedLabels.isEmpty() && normalizedUris.isEmpty()
+
+    public companion object {
+        public fun fromStep(step: CascadeStep): AttachmentMatchSignature {
+            val media = step.attachedMedia
+            val imageMentions = step.attachedMentions
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() && StepMediaAttachment.hasImageExtension(it) }
+            val labels = buildList {
+                for (m in media) {
+                    val clean = m.label.trim().lowercase()
+                    if (clean.isNotEmpty()) add(clean)
+                }
+                for (m in imageMentions) {
+                    if (m !in this) add(m)
+                }
+            }
+            val mimes = media.map { it.mimeType.trim().lowercase() }.filter { it.isNotEmpty() }
+            val uris = media.mapNotNull { it.uri?.trim()?.lowercase()?.takeIf { u -> u.isNotEmpty() } }
+            val ids = media.mapNotNull { it.id.trim().takeIf { id -> id.isNotEmpty() } }
+            val effectiveCount = maxOf(media.size, imageMentions.size)
+            return AttachmentMatchSignature(
+                count = effectiveCount,
+                mimeTypes = mimes,
+                normalizedLabels = labels,
+                normalizedUris = uris,
+                localAttachmentIds = ids,
+            )
+        }
+    }
+}
+
+/** Source classification governing merge semantics in `MessageEchoReconciler`. */
+public enum class StepMergeSource(public val wireTag: String) {
+    HISTORY_PAGE("history-page"),
+    TAIL_PAGE("tail-page"),
+    STREAM_DELTA("stream-delta"),
+    RECONNECT_CATCHUP("reconnect-catchup"),
+    DISK_CACHE("disk-cache"),
+    SEND_ECHO("send-echo"),
+    FULL_SNAPSHOT("full-snapshot"),
+}
+
 @Serializable
 public data class CascadeStep(
     public val cascadeId: String,
@@ -814,8 +888,16 @@ public data class CascadeStep(
     public val subagentTypeName: String? = null,
     public val focusUpdate: String? = null,
     public val stepPlan: StepPlanPayload? = null,
+    public val clientMessageId: String? = null,
+    public val serverMessageId: String? = null,
+    public val localDisplayId: String? = null,
+    public val isOptimisticLocal: Boolean = false,
 ) {
     public val id: String get() = "$cascadeId-$stepIndex"
+
+    /** Stable UI identity preserved across optimistic send -> server confirmation -> draft migration. */
+    public val displayId: String
+        get() = localDisplayId?.takeIf { it.isNotEmpty() } ?: id
 
     public val isWaitingForUser: Boolean
         get() = status == CortexStepStatus.WAITING || status == CortexStepStatus.BLOCKED
@@ -2143,7 +2225,7 @@ public sealed interface CascadeDisplayItem {
     }
 
     public data class Single(public val step: CascadeStep) : CascadeDisplayItem {
-        override val id: String get() = "${step.id}-${step.type.rawValue}"
+        override val id: String get() = "${step.displayId}-${step.type.rawValue}"
     }
 
     public enum class EvidenceGroupOutcome {
@@ -2727,7 +2809,7 @@ public sealed interface CascadeTimelineRow {
         public val step: CascadeStep,
         public val isTrailingItem: Boolean,
     ) : CascadeTimelineRow {
-        override val id: String get() = "${step.id}-${step.type.rawValue}"
+        override val id: String get() = "${step.displayId}-${step.type.rawValue}"
     }
 
     public data class EvidenceGroupHeader(

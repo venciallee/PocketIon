@@ -205,6 +205,7 @@ class MainActivity : FragmentActivity() {
                         if (coordinator.chatState.value.pendingOutboxCount > 0) {
                             coordinator.replayPendingOutbox()
                         }
+                        coordinator.onForegroundLightweightCatchUp()
                     } else {
                         coordinator.onForeground(
                             requireStrongVerify = false,

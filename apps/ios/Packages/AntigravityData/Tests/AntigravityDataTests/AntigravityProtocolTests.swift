@@ -98,17 +98,18 @@ final class AntigravityProtocolTests: XCTestCase {
     func testAgentsHomeDisplayOptionsAndContextMenuMutations() {
         let store = AntigravitySessionStore.makeESDDVerificationStore()
 
-        // UE01 badge counts: Running 2, Needs you 1, Unread 3, Pinned 2
-        XCTAssertEqual(store.runningCount, 2)
-        XCTAssertEqual(store.needsYouCount, 1)
+        // UE01 unified badge counts: cas-rate-limiter has a pending approval (pendingInteractionTitle)
+        // so it is classified under Needs you (2) rather than double-counted in Running (1).
+        XCTAssertEqual(store.runningCount, 1)
+        XCTAssertEqual(store.needsYouCount, 2)
         XCTAssertEqual(store.unreadCount, 3)
         XCTAssertEqual(store.pinnedSummaries.count, 2)
         XCTAssertEqual(store.unpinnedSummaries(forProject: "ledger-svc").count, 3)
 
-        // UE01 quick filters
+        // UE01 quick filters match Home approval count & cards
         store.quickFilter = .needsYou
-        XCTAssertEqual(store.filteredSummaries.count, 1)
-        XCTAssertEqual(store.filteredSummaries.first?.cascadeId, "cas-flaky-settlement")
+        XCTAssertEqual(store.filteredSummaries.count, 2)
+        XCTAssertEqual(Set(store.filteredSummaries.map(\.cascadeId)), Set(["cas-rate-limiter", "cas-flaky-settlement"]))
 
         store.quickFilter = .all
         store.displayOptions.sortBy = .title

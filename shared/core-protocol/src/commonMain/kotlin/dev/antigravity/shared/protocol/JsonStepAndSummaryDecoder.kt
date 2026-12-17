@@ -1225,8 +1225,22 @@ public object JsonStepAndSummaryDecoder {
         }
         var recordedMode: CascadeExecutionMode? = null
         var recordedModelId: String? = null
+        var decodedClientMessageId: String? = nonEmpty(obj.str("clientMessageId")) ?: nonEmpty(obj.str("client_message_id"))
+        var decodedServerMessageId: String? = nonEmpty(obj.str("serverMessageId"))
+            ?: nonEmpty(obj.str("server_message_id"))
+            ?: nonEmpty(obj.str("messageId"))
+            ?: nonEmpty(obj.str("message_id"))
 
         (obj.obj("userInput") ?: obj.obj("user_input"))?.let { uiObj ->
+            if (decodedClientMessageId == null) {
+                decodedClientMessageId = nonEmpty(uiObj.str("clientMessageId")) ?: nonEmpty(uiObj.str("client_message_id"))
+            }
+            if (decodedServerMessageId == null) {
+                decodedServerMessageId = nonEmpty(uiObj.str("serverMessageId"))
+                    ?: nonEmpty(uiObj.str("server_message_id"))
+                    ?: nonEmpty(uiObj.str("messageId"))
+                    ?: nonEmpty(uiObj.str("message_id"))
+            }
             val itemsJoined = uiObj.arr("items")
                 ?.mapNotNull { el ->
                     val itemObj = el as? JsonObject ?: return@mapNotNull null
@@ -2043,6 +2057,8 @@ public object JsonStepAndSummaryDecoder {
             sourceCascadeId = sourceCascadeId,
             focusUpdate = focusUpdateText,
             stepPlan = stepPlanPayload,
+            clientMessageId = decodedClientMessageId,
+            serverMessageId = decodedServerMessageId,
         )
     }
 

@@ -742,6 +742,9 @@ public class OperationDiagnosticTrace(
                     snap.stepTimings[rec.opId]?.let { add("    ${rec.opId} stages (+ms): $it") }
                 }
             }
+            if (this@OperationDiagnosticTrace === shared) {
+                addAll(MessageDeliveryDiagnostics.shared.formatReportLines(nowMs))
+            }
         }
     }
 

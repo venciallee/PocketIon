@@ -257,7 +257,16 @@ public struct ChatComposerView: View {
 
     private var activeQueuedMessages: [QueuedMessageItem] {
         guard !isHomeComposer, !store.activeCascadeId.isEmpty else { return [] }
-        return store.queuedMessages.filter { $0.cascadeId == store.activeCascadeId }
+        let cid = store.activeCascadeId
+        let activeClientIds = Set(
+            store.activeSteps.compactMap { step -> String? in
+                guard let id = step.clientMessageId, !id.isEmpty else { return nil }
+                return id
+            }
+        )
+        return store.queuedMessages.filter { item in
+            item.cascadeId == cid && !activeClientIds.contains("msg-queued-\(item.id)")
+        }
     }
 
     private var resolvedIsWaitingForQuestion: Bool {
