@@ -1279,4 +1279,235 @@ struct ChatScrollAndPagedHistoryTests {
         store.isNetworkConstrained = true
         #expect(store.recommendedHistoryPageSize() == 10)
     }
+
+    @Test("Bounded RPC range validator rejects server-ignored unbounded dumps and clips valid overlapping slices")
+    func boundedHistoryRangeValidationRejectsIgnoredRange() throws {
+        let cid = "cas-range-validate"
+        // 1. Server ignored [3601, 3651) and dumped 0..<3701 -> MUST fail clearly with 501
+        let dumpedAll = (0..<400).map { idx in
+            CascadeStep(cascadeId: cid, stepIndex: idx, type: .plannerResponse, status: .done)
+        }
+        #expect(throws: AntigravityRPCError.self) {
+            _ = try AntigravityRPCClient.validateAndSliceBoundedHistoryPage(
+                dumpedAll,
+                requestedStart: 3601,
+                requestedEndExclusive: 3651
+            )
+        }
+
+        // 2. Server returned disjoint range [0, 50) when [3601, 3651) was requested -> MUST fail with 501
+        let disjoint = (0..<50).map { idx in
+            CascadeStep(cascadeId: cid, stepIndex: idx, type: .plannerResponse, status: .done)
+        }
+        #expect(throws: AntigravityRPCError.self) {
+            _ = try AntigravityRPCClient.validateAndSliceBoundedHistoryPage(
+                disjoint,
+                requestedStart: 3601,
+                requestedEndExclusive: 3651
+            )
+        }
+
+        // 3. Valid slightly wider response [3595, 3660) -> clipped strictly to [3601, 3651)
+        let overlapping = (3595..<3660).map { idx in
+            CascadeStep(cascadeId: cid, stepIndex: idx, type: .plannerResponse, status: .done)
+        }
+        let clipped = try AntigravityRPCClient.validateAndSliceBoundedHistoryPage(
+            overlapping,
+            requestedStart: 3601,
+            requestedEndExclusive: 3651
+        )
+        #expect(clipped.count == 50)
+        #expect(clipped.first?.stepIndex == 3601)
+        #expect(clipped.last?.stepIndex == 3650)
+
+        // 4. Last partial page [0, 35) succeeds cleanly
+        let lastPartial = (0..<35).map { idx in
+            CascadeStep(cascadeId: cid, stepIndex: idx, type: .plannerResponse, status: .done)
+        }
+        let clippedPartial = try AntigravityRPCClient.validateAndSliceBoundedHistoryPage(
+            lastPartial,
+            requestedStart: 0,
+            requestedEndExclusive: 35
+        )
+        #expect(clippedPartial.count == 35)
+        #expect(clippedPartial.first?.stepIndex == 0)
+    }
+
+    @Test("Speculative prefetch writes to range cache without dumping into visible timeline, then reveals seamlessly with 0 extra RPCs")
+    @MainActor
+    func speculativePrefetchToRangeCacheAndSeamlessReveal() async {
+        let host = RemoteHostInstance(
+            instanceId: "host-range-cache-1",
+            hostname: "Demo Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/host-range-cache-1")!,
+            isOnline: true
+        )
+        let engine = PagedHistoryMockKmpEngine()
+        let cid = "cas-3701-cache"
+        let tailSteps = (3651..<3701).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .plannerResponse,
+                status: .done,
+                createdAt: Date(timeIntervalSince1970: 1_750_000_000 + Double(idx)),
+                plannerResponse: PlannerResponsePayload(response: "Tail #\(idx)")
+            )
+        }
+        engine.earlierPageHandler = { cascadeId, beforeIdx, pageSize in
+            let start = max(0, beforeIdx - pageSize)
+            return (start..<beforeIdx).map { idx in
+                CascadeStep(
+                    cascadeId: cascadeId,
+                    stepIndex: idx,
+                    type: .plannerResponse,
+                    status: .done,
+                    createdAt: Date(timeIntervalSince1970: 1_750_000_000 + Double(idx)),
+                    plannerResponse: PlannerResponsePayload(response: "Cached #\(idx)")
+                )
+            }
+        }
+
+        let store = AntigravitySessionStore(activeHost: host, kmpEngine: engine, createInitialRPCClient: false)
+        store.isVerificationMode = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "3701 Step Chat",
+                projectSlug: "demo",
+                workspaceUri: "file:///Users/dev/demo",
+                status: .done,
+                stepCount: 3701,
+                updatedAt: Date(timeIntervalSince1970: 1_750_000_500),
+                originInstanceUuid: host.instanceId,
+                originHostName: host.hostname
+            )
+        ]
+        store.activeCascadeId = cid
+        store.stepsByCascadeId[cid] = tailSteps
+        store.confirmedServerStepsByCascadeId[cid] = tailSteps
+
+        // 1. Speculative scroll prefetch -> writes ONLY to range cache (stepsByCascadeId remains 3651..<3701)
+        let prefetchTask = store.requestEarlierHistoryPage(
+            cascadeId: cid,
+            triggerSource: .scrollProgress,
+            beforeStepIndex: 3651,
+            pageSize: 50,
+            applyToVisibleTimeline: false
+        )
+        await prefetchTask?.value
+        #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 3651)
+        #expect(store.bufferedCachedStepsAboveLoaded(for: cid) == 50)
+        #expect(store.cachedContiguousFloorBefore(cascadeId: cid, beforeStepIndex: 3651) == 3601)
+        #expect(!store.isLoadingSteps)
+
+        // 2. Cache hole test: inject disjoint [3500, 3550) into cache -> contiguous floor MUST stop at 3601 (first gap!)
+        for idx in 3500..<3550 {
+            store.prefetchedHistoryStepsByCascadeId[cid, default: [:]][idx] = CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .plannerResponse,
+                status: .done
+            )
+        }
+        #expect(store.cachedContiguousFloorBefore(cascadeId: cid, beforeStepIndex: 3651) == 3601)
+
+        // 3. Explicit top reach adopts local range cache with ZERO additional network calls!
+        let revealTask = store.requestEarlierHistoryPage(
+            cascadeId: cid,
+            triggerSource: .explicitTopOrRetry,
+            pageSize: 50,
+            applyToVisibleTimeline: true
+        )
+        await revealTask?.value
+        let calls = await engine.recorder.loadEarlierCalls
+        #expect(calls.count == 1)
+        #expect(calls.first?.beforeStepIndex == 3651)
+        #expect(calls.first?.pageSize == 50)
+        #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 3601)
+        #expect(store.historyPagingEngine.instrumentation.snapshot().remotePrefetchHitCount == 1)
+    }
+
+    @Test("Concurrent idle + scroll + explicit requests coalesce into a single RPC and discard stale responses after revert")
+    @MainActor
+    func concurrentTriggersCoalesceAndRevertInvalidatesStaleResponse() async {
+        let host = RemoteHostInstance(
+            instanceId: "host-coalesce-1",
+            hostname: "Demo Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/host-coalesce-1")!,
+            isOnline: true
+        )
+        let engine = PagedHistoryMockKmpEngine()
+        let cid = "cas-coalesce-1"
+        let tailSteps = (3651..<3701).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .plannerResponse,
+                status: .done,
+                createdAt: Date(timeIntervalSince1970: 1_750_000_000 + Double(idx)),
+                plannerResponse: PlannerResponsePayload(response: "Tail #\(idx)")
+            )
+        }
+        engine.earlierPageHandler = { cascadeId, beforeIdx, pageSize in
+            Thread.sleep(forTimeInterval: 0.05)
+            let start = max(0, beforeIdx - pageSize)
+            return (start..<beforeIdx).map { idx in
+                CascadeStep(
+                    cascadeId: cascadeId,
+                    stepIndex: idx,
+                    type: .plannerResponse,
+                    status: .done,
+                    createdAt: Date(timeIntervalSince1970: 1_750_000_000 + Double(idx)),
+                    plannerResponse: PlannerResponsePayload(response: "Coalesced #\(idx)")
+                )
+            }
+        }
+
+        let store = AntigravitySessionStore(activeHost: host, kmpEngine: engine, createInitialRPCClient: false)
+        store.isVerificationMode = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Coalesce Chat",
+                projectSlug: "demo",
+                workspaceUri: "file:///Users/dev/demo",
+                status: .done,
+                stepCount: 3701,
+                updatedAt: Date(timeIntervalSince1970: 1_750_000_500),
+                originInstanceUuid: host.instanceId,
+                originHostName: host.hostname
+            )
+        ]
+        store.activeCascadeId = cid
+        store.stepsByCascadeId[cid] = tailSteps
+        store.confirmedServerStepsByCascadeId[cid] = tailSteps
+
+        // Launch post-entry idle prefetch, scroll prefetch, and explicit top load concurrently for [3601, 3651)
+        let tIdle = store.requestEarlierHistoryPage(cascadeId: cid, triggerSource: .postEntryIdle, beforeStepIndex: 3651, pageSize: 50, applyToVisibleTimeline: false)
+        let tScroll = store.requestEarlierHistoryPage(cascadeId: cid, triggerSource: .scrollProgress, beforeStepIndex: 3651, pageSize: 50, applyToVisibleTimeline: false)
+        let tExplicit = store.requestEarlierHistoryPage(cascadeId: cid, triggerSource: .explicitTopOrRetry, beforeStepIndex: 3651, pageSize: 50, applyToVisibleTimeline: true)
+
+        await tIdle?.value
+        await tScroll?.value
+        await tExplicit?.value
+
+        let calls = await engine.recorder.loadEarlierCalls
+        #expect(calls.count == 1)
+        #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 3601)
+
+        // Now launch a next-page fetch [3551, 3601) and immediately invalidate dataVersion (simulating revert/rollback)
+        let tStale = store.requestEarlierHistoryPage(cascadeId: cid, triggerSource: .explicitTopOrRetry, beforeStepIndex: 3601, pageSize: 50, applyToVisibleTimeline: true)
+        store.invalidateHistoryPagingDataVersion(for: cid, reason: "test-revert")
+        await tStale?.value
+
+        // Stale response MUST NOT overwrite or prepend into stepsByCascadeId after invalidation
+        #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 3601)
+    }
 }

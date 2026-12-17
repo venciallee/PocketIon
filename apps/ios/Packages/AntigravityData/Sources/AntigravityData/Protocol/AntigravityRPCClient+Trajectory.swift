@@ -3924,7 +3924,11 @@ extension AntigravityRPCClient {
                         mutateCapabilityProfile(for: targetUuid) { p in
                             p.recordMethodSupported("StreamAgentStateUpdates")
                         }
-                        return result.steps
+                        return try Self.validateAndSliceBoundedHistoryPage(
+                            result.steps,
+                            requestedStart: clampedStart,
+                            requestedEndExclusive: clampedEnd
+                        )
                     }
                     if result.timedOut {
                         throw AntigravityRPCError.httpError(
@@ -3974,14 +3978,21 @@ extension AntigravityRPCClient {
             }
         }
 
-        // Legacy fallback ONLY when StreamAgentStateUpdates / initialStepsPageBounds is unsupported
-        // and the remaining tail span is small enough that GetCascadeTrajectorySteps(stepOffset)
-        // cannot trigger a large multi-megabyte full-history download.
-        let effectiveTotal = max(knownStepCount, clampedEnd)
-        let tailSpanFromStart = effectiveTotal - clampedStart
+        // Legacy fallback ONLY when StreamAgentStateUpdates / initialStepsPageBounds is unsupported,
+        // `knownStepCount` is known (> 0 and >= clampedEnd), and the remaining tail span from
+        // `clampedStart` to `knownStepCount` is small enough that `GetCascadeTrajectorySteps(stepOffset)`
+        // (which only encodes `step_offset` on the wire, NEVER `endIndex`) cannot trigger an
+        // unbounded full-history download. Never fall back on unknown total (`knownStepCount == 0`)
+        // or unbounded `offset = 0`.
         let maxLegacySpan = channel == .cloudRelay ? 160 : 400
-        if streamUnsupportedOrNoFrames && !isCloud && tailSpanFromStart <= maxLegacySpan {
-            return try await fetchTrajectoryStepsProtobuf(
+        let hasKnownBoundedTotal = knownStepCount > 0 && knownStepCount >= clampedEnd
+        let tailSpanFromStart = knownStepCount - clampedStart
+        if streamUnsupportedOrNoFrames
+            && !isCloud
+            && hasKnownBoundedTotal
+            && tailSpanFromStart > 0
+            && tailSpanFromStart <= maxLegacySpan {
+            let legacySteps = try await fetchTrajectoryStepsProtobuf(
                 cascadeId: cascadeId,
                 startIndex: clampedStart,
                 endIndex: clampedEnd,
@@ -3989,6 +4000,11 @@ extension AntigravityRPCClient {
                 allowNonCriticalRepair: false,
                 repairUnknownSteps: false,
                 timeoutInterval: timeoutSeconds
+            )
+            return try Self.validateAndSliceBoundedHistoryPage(
+                legacySteps,
+                requestedStart: clampedStart,
+                requestedEndExclusive: clampedEnd
             )
         }
 
@@ -3999,6 +4015,38 @@ extension AntigravityRPCClient {
             statusCode: 501,
             body: "Host does not support bounded history paging for range [\(clampedStart)..\(clampedEnd))."
         )
+    }
+
+    /// Validates that a server response respected the requested bounded interval `[requestedStart, requestedEndExclusive)`
+    /// and clips to the exact interval. Throws HTTP 501 if the server ignored bounds (e.g. dumped from step 0
+    /// when `requestedStart > 0`, or returned only steps completely outside the requested range).
+    public static func validateAndSliceBoundedHistoryPage(
+        _ steps: [CascadeStep],
+        requestedStart: Int,
+        requestedEndExclusive: Int
+    ) throws -> [CascadeStep] {
+        guard !steps.isEmpty else { return [] }
+        let requestedLength = max(1, requestedEndExclusive - requestedStart)
+        let sorted = steps.sorted { $0.stepIndex < $1.stepIndex }
+        let minReturned = sorted.first?.stepIndex ?? 0
+        let maxReturned = sorted.last?.stepIndex ?? 0
+        let looksLikeUnboundedDump = requestedStart > 0
+            && minReturned == 0
+            && sorted.count > max(requestedLength * 3, 150)
+        if looksLikeUnboundedDump {
+            throw AntigravityRPCError.httpError(
+                statusCode: 501,
+                body: "Host ignored bounded history range [\(requestedStart)..\(requestedEndExclusive)) and returned unbounded prefix from 0 (\(sorted.count) steps)."
+            )
+        }
+        let clipped = sorted.filter { $0.stepIndex >= requestedStart && $0.stepIndex < requestedEndExclusive }
+        if clipped.isEmpty && (maxReturned < requestedStart || minReturned >= requestedEndExclusive) {
+            throw AntigravityRPCError.httpError(
+                statusCode: 501,
+                body: "Host ignored bounded history range [\(requestedStart)..\(requestedEndExclusive)) (returned [\(minReturned)..\(maxReturned + 1)))."
+            )
+        }
+        return clipped
     }
 
     /// Reads the initial trajectory snapshot from Antigravity 2.x's authoritative
