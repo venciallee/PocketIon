@@ -146,12 +146,21 @@ public object StepDisplayPathFormatter {
         val cmd = step.runCommand
         if (cmd != null) {
             val rawSummary = cmd.summary?.trim()
-            if (!rawSummary.isNullOrEmpty()) {
+            if (!rawSummary.isNullOrEmpty() && rawSummary != cmd.commandLine.trim()) {
                 val cleanSummary = sanitizeDisplayText(
                     text = rawSummary,
                     workspacePath = workspacePath,
                     isChinese = isChinese,
                 )
+                if (cleanSummary.startsWith("Watch ", ignoreCase = true)) {
+                    val target = cleanSummary.drop(6)
+                    val active = step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING
+                    return StepSentence(text = when {
+                        active -> if (isChinese) "正在监听 $target…" else "Watching $target…"
+                        cmd.isFailedExit -> if (isChinese) "监听 $target" else "Watch $target"
+                        else -> if (isChinese) "已监听 $target" else "Watched $target"
+                    })
+                }
                 val verb = if (isChinese) "运行" else "Ran"
                 val lower = cleanSummary.lowercase()
                 val alreadyPrefixed = if (isChinese) {
@@ -162,24 +171,12 @@ public object StepDisplayPathFormatter {
                 val sentence = if (alreadyPrefixed) cleanSummary else "$verb $cleanSummary"
                 return StepSentence(text = sentence)
             }
-            val sanitizedCmd = sanitizeDisplayText(
-                text = cmd.commandLine.trim(),
-                workspacePath = workspacePath,
-                isChinese = isChinese,
-            )
-            val singleLine = sanitizedCmd
-                .replace("\r\n", "\n")
-                .lineSequence()
-                .firstOrNull { it.isNotEmpty() }
-                ?: sanitizedCmd
-            val verb = if (isChinese) "运行" else "Ran"
-            if (singleLine.isEmpty()) {
-                return StepSentence(text = if (isChinese) "运行命令" else "Ran command")
-            }
-            return StepSentence(
-                text = "$verb $singleLine",
-                monoCommandFallback = singleLine,
-            )
+            val live = step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING
+            return StepSentence(text = when {
+                live -> if (isChinese) "正在执行命令…" else "Running command…"
+                cmd.isFailedExit -> if (isChinese) "执行命令" else "Run command"
+                else -> if (isChinese) "已执行命令" else "Ran command"
+            })
         }
 
         val ca = step.codeAction

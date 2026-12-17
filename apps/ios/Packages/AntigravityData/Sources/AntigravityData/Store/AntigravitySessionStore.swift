@@ -1479,6 +1479,8 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var hostSwitchTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var deferredMenuHostSwitchTask: Task<Void, Never>? = nil
     @ObservationIgnored public internal(set) var hostSwitchGeneration: UInt64 = 0
+    @ObservationIgnored internal var refreshJournal = DrawerRefreshJournal.shared
+    @ObservationIgnored internal var hostRefreshStartedByKey: [String: TimeInterval] = [:]
     @ObservationIgnored internal var inFlightHostRefreshTasks: [String: Task<Bool, Never>] = [:]
     @ObservationIgnored internal var inFlightHostRefreshForceFullByKey: [String: Bool] = [:]
     @ObservationIgnored internal var inFlightHostRefreshTokenByKey: [String: UInt64] = [:]

@@ -111,6 +111,17 @@ public struct CascadeChatViewController: View {
 
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @State private var isTurnStopped: Bool = false
+    @State private var backgroundCount = 0
+    @State private var backgroundOwner = ""
+
+    private var backgroundProbeKey: String {
+        guard hasSettledInitialScroll, !store.isVerificationMode, store.activeSummary?.isCloud == false,
+              let command = store.activeSteps.suffix(50).last(where: {
+                  $0.runCommand != nil && ($0.status == .inProgress || $0.status == .pending)
+              }) else { return "" }
+        return [store.activeCascadeId, store.activeSummary?.originInstanceUuid ?? "", command.id,
+                String(store.isCascadeStreaming)].joined(separator: "|")
+    }
     @State private var anchoredTopItemId: String? = nil
     @State private var anchoredHiddenPrefixCount: Int = 0
     @State private var hiddenSuffixCount: Int = 0
@@ -1324,7 +1335,7 @@ public struct CascadeChatViewController: View {
                 turnStartedAt: isTrailingItem ? store.activeTurnStartedAt : nil,
                 lang: lang,
                 onToggleExpanded: {
-                    store.toggleEvidenceGroupExpanded(groupId: groupId)
+                    store.toggleEvidenceGroupExpanded(groupId: isActivelyStreamingTrailing && stepCount > 1 ? "closed-" + groupId : groupId)
                 },
                 onTogglePlanExpanded: {
                     store.toggleStepPlanExpanded(groupId: groupId)
@@ -1335,6 +1346,18 @@ public struct CascadeChatViewController: View {
             )
             .equatable()
             .padding(.top, isFirstRow ? 0 : 2)
+        case .toolGroup(let key, let count, let commands, let live, let expanded):
+            Button {
+                store.toggleEvidenceGroupExpanded(groupId: live ? "closed-" + key : key)
+            } label: {
+                HStack {
+                    Text(commands ? lang.t("\(count) commands", "\(count) 条命令") : lang.t("\(count) operations", "\(count) 项操作"))
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                }
+                .font(.footnote)
+                .padding(.leading, 16)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
         case .evidenceStepRow(_, let step, let position, let isTerminalExpanded):
             let workspacePath = store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri
             let hostLabel: String? = {
@@ -1429,6 +1452,17 @@ public struct CascadeChatViewController: View {
                 .padding(.vertical, 4)
                 .accessibilityIdentifier("row-subagent-waiting-status-\(subStep.stepIndex)")
             }
+        case .backgroundSummary(let count):
+            Button {
+                store.presentedSheet = .activityCenter(initialTab: .tasks, initialTaskId: nil)
+            } label: {
+                HStack {
+                    Text(lang.t(count == 1 ? "1 task running" : "\(count) tasks running", "\(count) 个后台任务运行中"))
+                    Image(systemName: "chevron.right")
+                }
+                .font(.footnote)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
         case .trailingLiveRunning(let sentence, let startedAt, let showClock):
             HStack(alignment: .center, spacing: 8) {
                 Group {
@@ -1522,11 +1556,11 @@ public struct CascadeChatViewController: View {
     ) -> ChatTimelineEntry? {
         guard !isStaticESDDFixtureView else { return nil }
         let trailingEvidenceHeaderRendersLiveLine: Bool = {
-            guard let lastRow = renderedRows.last,
+            guard let lastRow = renderedRows.last(where: { if case .evidenceGroupHeader = $0 { return true }; return false }),
                   case .evidenceGroupHeader(_, _, let hasActiveStep, let metadata, let currentStep, let isExpanded, let isTrailingItem) = lastRow else {
                 return false
             }
-            guard isTrailingItem && store.isCascadeStreaming && !isExpanded else { return false }
+            guard isTrailingItem && store.isCascadeStreaming else { return false }
             let hasFocus = !(metadata.latestFocus?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             return currentStep != nil || hasFocus || hasActiveStep
         }()
@@ -1805,9 +1839,18 @@ public struct CascadeChatViewController: View {
             return Array(allDisplayItems[start..<end])
         }()
         let trailingDisplayItemId = allDisplayItems.last?.id
+        var effectiveExpandedIds = store.expandedEvidenceGroupIds
+        if store.isCascadeStreaming, case .evidenceGroup(let id, let groupSteps, _)? = allDisplayItems.last,
+           groupSteps.lazy.filter(\.hasVisibleEvidenceRowContent).prefix(2).count > 1 {
+            if effectiveExpandedIds.contains("closed-" + id) {
+                effectiveExpandedIds.remove(id)
+            } else {
+                effectiveExpandedIds.insert(id)
+            }
+        }
         let renderedRows = CascadeTimelineRow.flatten(
             items: renderedItems,
-            expandedEvidenceGroupIds: store.expandedEvidenceGroupIds,
+            expandedEvidenceGroupIds: effectiveExpandedIds,
             trailingDisplayItemId: trailingDisplayItemId,
             revealedFullEvidenceGroupIds: store.revealedFullEvidenceGroupIds,
             initialExpandedStepLimit: CascadeTimelineRow.defaultInitialExpandedStepLimit
@@ -1969,6 +2012,8 @@ public struct CascadeChatViewController: View {
                                                     isActivelyStreamingTrailing: isActivelyStreamingTrailing
                                                 )
                                             )
+                                        case .toolGroup(let key, let count, let commands, let live, let expanded):
+                                            entries.append(.toolGroup(key, count, commands, live, expanded))
                                         case .evidenceStepRow(let groupId, let step, let position):
                                             entries.append(
                                                 .evidenceStepRow(
@@ -1998,6 +2043,9 @@ public struct CascadeChatViewController: View {
                                         isHeaderOffline: isHeaderOffline
                                     ) {
                                         entries.append(trailingLiveEntry)
+                                    }
+                                    if backgroundCount > 0 && backgroundOwner == store.activeCascadeId {
+                                        entries.append(.backgroundSummary(backgroundCount))
                                     }
                                     let queuedInlineSlots = mappedQueuedInlineSlots()
                                     if !queuedInlineSlots.isEmpty && !isStaticESDDFixtureView {
@@ -2062,6 +2110,7 @@ public struct CascadeChatViewController: View {
                                     hasher.combine(store.expandedEvidenceGroupIds.count)
                                     hasher.combine(store.revealedFullEvidenceGroupIds.count)
                                     hasher.combine(store.expandedStepPlanGroupIds.count)
+                                    hasher.combine(backgroundCount)
                                     hasher.combine(store.expandedTerminalStepIds.count)
                                     hasher.combine(store.collapsedFailedTerminalStepIds.count)
                                     hasher.combine(store.stepFeedbackByStepId.count)
@@ -2072,7 +2121,7 @@ public struct CascadeChatViewController: View {
                                     if case .evidenceGroupHeader(
                                         _, _, _, _, let currentStep, _, let isExpanded, let isTrailing, _, _, let isActivelyStreamingTrailing
                                     ) = entry {
-                                        return isTrailing && isActivelyStreamingTrailing && !isExpanded && currentStep != nil
+                                        return isTrailing && isActivelyStreamingTrailing && currentStep != nil
                                     }
                                     if case .trailingLiveRunning = entry {
                                         return true
@@ -2663,6 +2712,22 @@ public struct CascadeChatViewController: View {
 
     private func applyChatLifecycleModifiers<Content: View>(_ content: Content) -> some View {
         content
+            .task(id: backgroundProbeKey) {
+                let key = backgroundProbeKey
+                backgroundCount = 0
+                guard !key.isEmpty else { return }
+                do {
+                    try await Task.sleep(for: .milliseconds(600))
+                    let tasks = try await store.listRunningTasks()
+                    try Task.checkCancellation()
+                    guard key == backgroundProbeKey else { return }
+                    backgroundOwner = store.activeCascadeId
+                    backgroundCount = tasks.count
+                } catch {
+                    // Keep command rows available when this optional enhancement is unavailable.
+                    if !Task.isCancelled { backgroundCount = 0 }
+                }
+            }
             .onChange(of: store.isCascadeStreaming) { _, streaming in
                 if streaming {
                     isTurnStopped = false
@@ -5323,6 +5388,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         isPlanExpanded: Bool,
         isActivelyStreamingTrailing: Bool
     )
+    case toolGroup(String, Int, Bool, Bool, Bool)
     case evidenceStepRow(
         groupId: String,
         step: CascadeStep,
@@ -5335,6 +5401,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
     )
     case subagentBlockedHeader(count: Int)
     case subagentWaiting(CascadeStep)
+    case backgroundSummary(Int)
     case trailingLiveRunning(sentence: String, startedAt: Date?, showClock: Bool)
     case offlineReconnecting(
         isNoInternet: Bool,
@@ -5361,6 +5428,8 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return "\(step.id)-\(step.type.rawValue)"
         case .evidenceGroupHeader(let groupId, _, _, _, _, _, _, _, _, _, _):
             return groupId
+        case .toolGroup(let key, _, _, _, _):
+            return key
         case .evidenceStepRow(let groupId, let step, _, _):
             return "\(groupId)-step-\(step.id)"
         case .evidenceShowMoreRow(let groupId, _):
@@ -5369,6 +5438,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return "chat-subagent-blocked-header"
         case .subagentWaiting(let step):
             return "subagent-waiting-\(step.waitingInteractionKey)"
+        case .backgroundSummary: return "chat-background-tasks"
         case .trailingLiveRunning:
             return "chat-trailing-live-running-line"
         case .offlineReconnecting:
@@ -5398,11 +5468,11 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
 
     var reuseKind: CellReuseKind {
         switch self {
-        case .loadEarlier, .loadEarlierServerHistory, .subagentBlockedHeader, .trailingLiveRunning, .offlineReconnecting:
+        case .loadEarlier, .loadEarlierServerHistory, .subagentBlockedHeader, .trailingLiveRunning, .backgroundSummary, .offlineReconnecting:
             return .chrome
         case .evidenceGroupHeader:
             return .evidenceGroupHeader
-        case .evidenceStepRow, .evidenceShowMoreRow:
+        case .toolGroup, .evidenceStepRow, .evidenceShowMoreRow:
             return .evidenceStepRow
         case .subagentWaiting, .queuedInlineSection:
             return .interactiveOrSpecial

@@ -1570,6 +1570,20 @@ internal object V233RpcPayloadCodec {
 
     // MARK: - Conversation Overview & Customizations & Search
 
+    // Desktop returns all conversations on this host. Never forward unrelated rows or log URIs.
+    fun runningTasks(res: JsonObject, conversationId: String): List<BackgroundTaskItem> {
+        if (conversationId.isBlank()) return emptyList()
+        return res.arr("tasks").orEmpty().mapNotNull { element ->
+            val row = element as? JsonObject ?: return@mapNotNull null
+            if (row.str("conversationId") != conversationId) return@mapNotNull null
+            val task = row.obj("task") ?: return@mapNotNull null
+            val id = task.str("taskId")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val title = listOf("toolSummary", "description", "toolName")
+                .firstNotNullOfOrNull { task.str(it)?.trim()?.takeIf(String::isNotEmpty) } ?: return@mapNotNull null
+            BackgroundTaskItem(id = id, title = title, commandOrKind = "")
+        }.distinctBy { it.id }
+    }
+
     fun parseConversationOverview(res: JsonObject): ConversationOverviewSnapshot {
         val subagents = (res.arr("subagents") ?: res.arr("activeSubagents") ?: JsonArray(emptyList()))
             .mapIndexedNotNull { idx, el ->

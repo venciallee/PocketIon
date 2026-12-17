@@ -129,8 +129,8 @@ class StepDisplayPathFormatterTest {
             ),
         )
         val fallbackSentence = cmdNoSummary.stepSentence(workspacePath = workspace, isChinese = false)
-        assertEquals("Ran ls -la ~/.traces/out.log", fallbackSentence.text)
-        assertEquals("ls -la ~/.traces/out.log", fallbackSentence.monoCommandFallback)
+        assertEquals("Ran command", fallbackSentence.text)
+        assertEquals(null, fallbackSentence.monoCommandFallback)
 
         val editStep = CascadeStep(
             cascadeId = "cas-1",

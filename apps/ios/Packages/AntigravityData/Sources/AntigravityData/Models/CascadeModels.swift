@@ -3014,6 +3014,7 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
         isExpanded: Bool,
         isTrailingItem: Bool
     )
+    case toolGroup(key: String, count: Int, commands: Bool, live: Bool, expanded: Bool)
     case evidenceStepRow(
         groupId: String,
         step: CascadeStep,
@@ -3030,6 +3031,8 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
             return "\(step.id)-\(step.type.rawValue)"
         case .evidenceGroupHeader(let groupId, _, _, _, _, _, _):
             return groupId
+        case .toolGroup(let key, _, _, _, _):
+            return key
         case .evidenceStepRow(let groupId, let step, _):
             return "\(groupId)-step-\(step.id)"
         case .evidenceShowMoreRow(let groupId, _):
@@ -3098,8 +3101,23 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                         shouldTruncate = false
                         displayedCount = total
                     }
+                    var end = 0
+                    var open = true
                     for idx in 0..<displayedCount {
                         let step = visibleSteps[idx]
+                        if idx == end {
+                            end = idx + 1
+                            while end < displayedCount && visibleSteps[end].type == step.type &&
+                                    (visibleSteps[end].focusUpdate ?? "").isEmpty { end += 1 }
+                            open = true
+                            if end - idx > 1 && end - idx < displayedCount {
+                                let key = "tools-" + step.id
+                                let live = visibleSteps[idx..<end].contains { $0.status == .inProgress || $0.status == .pending }
+                                open = live ? !expandedEvidenceGroupIds.contains("closed-" + key) : expandedEvidenceGroupIds.contains(key)
+                                rows.append(.toolGroup(key: key, count: end - idx, commands: step.runCommand != nil, live: live, expanded: open))
+                            }
+                        }
+                        guard open else { continue }
                         let position: EvidenceRowPosition
                         if shouldTruncate {
                             position = (idx == 0) ? .first : .middle
