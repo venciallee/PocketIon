@@ -3510,13 +3510,39 @@ extension AntigravitySessionStore {
             AntigravityCloudDetector.stripProjectScopePrefix(rawSlug)
         }
 
-        func localHostKey(for s: CascadeSummary) -> String {
-            if let uuid = s.originInstanceUuid, !uuid.isEmpty { return uuid }
-            if let hName = s.originHostName, !hName.isEmpty { return hName }
-            return ""
+        struct HostWorkspace: Hashable {
+            let host: String
+            let uri: String
         }
 
-        func partitionLocalIndicesByHost(_ indices: [Int]) -> [(hostKey: String, indices: [Int])] {
+        func partitionLocalIndicesByHost(_ indices: [Int], workspaces: [WorkspaceInfo]) -> [(hostKey: String, indices: [Int])] {
+            // A hostname-only snapshot can coexist with UUID-tagged rows after refresh.
+            // Resolve aliases only for grouping, never rewrite the conversation's RPC target.
+            var instances: [HostWorkspace: Set<String>] = [:]
+            func workspace(_ hostName: String?, _ uri: String) -> HostWorkspace? {
+                guard let host = hostName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !host.isEmpty, !uri.isEmpty else { return nil }
+                return HostWorkspace(host: host.lowercased(), uri: uri)
+            }
+            func record(_ uuid: String?, _ host: String?, _ uri: String) {
+                guard let uuid, !uuid.isEmpty, let key = workspace(host, uri) else { return }
+                instances[key, default: []].insert(uuid)
+            }
+            for idx in indices {
+                let row = summaries[idx]
+                record(row.originInstanceUuid, row.originHostName, row.workspaceUri)
+            }
+            for ws in workspaces where !ws.isCloud {
+                record(ws.originInstanceUuid, ws.originHostName, ws.workspaceUri)
+            }
+            func localHostKey(for row: CascadeSummary) -> String {
+                if let uuid = row.originInstanceUuid, !uuid.isEmpty { return uuid }
+                if let key = workspace(row.originHostName, row.workspaceUri),
+                   let ids = instances[key], ids.count == 1,
+                   let unique = ids.first { return unique }
+                return row.originHostName ?? ""
+            }
+
             var nonEmptyKeys = Set<String>()
             for idx in indices {
                 let key = localHostKey(for: summaries[idx])
@@ -3626,7 +3652,7 @@ extension AntigravitySessionStore {
             cloudWs: WorkspaceInfo?,
             allowCloudOnlyFallback: Bool
         ) {
-            let hostGroups = partitionLocalIndicesByHost(localIndices)
+            let hostGroups = partitionLocalIndicesByHost(localIndices, workspaces: matchingWorkspaces)
             let isMultiHostLocal = hostGroups.count > 1
             let singleLocalWs = matchingWorkspaces.first(where: { !$0.isCloud })
 
