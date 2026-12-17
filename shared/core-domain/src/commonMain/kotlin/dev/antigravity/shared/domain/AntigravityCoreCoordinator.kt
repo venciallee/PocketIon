@@ -282,8 +282,23 @@ public class AntigravityCoreCoordinator(
     private val activePreloadJobsByCascadeId = linkedMapOf<String, Job>()
     private var preloadWorkerJob: Job? = null
     private val activeForegroundSyncCount = MutableStateFlow(0)
+    private val activeInteractiveRequestCount = MutableStateFlow(0)
     private val uiBusyForPreload = MutableStateFlow(false)
     internal var coldStartSettlingUntilMs: Long = 0L
+    internal var recoveryPreloadQuietUntilMs: Long = 0L
+
+    private suspend inline fun <T> withInteractivePriority(
+        cascadeId: String?,
+        crossinline block: suspend () -> T,
+    ): T {
+        activeInteractiveRequestCount.update { it + 1 }
+        return try {
+            preemptNonTargetPreloads(keepCascadeId = cascadeId, targetCascadeId = cascadeId)
+            block()
+        } finally {
+            activeInteractiveRequestCount.update { (it - 1).coerceAtLeast(0) }
+        }
+    }
 
     /** Marks the cold-start settling window so background preload stays paused during app launch. */
     public fun markColdStartSettling(durationMs: Long = 2_500L) {
@@ -349,8 +364,10 @@ public class AntigravityCoreCoordinator(
         if (powerStateProvider.isThermalThrottled) return false
         if (powerStateProvider.isMemoryUnderPressure) return false
         if (uiBusyForPreload.value) return false
+        if (activeInteractiveRequestCount.value > 0) return false
         if (activeForegroundSyncCount.value > 0) return false
         if (nowMs < coldStartSettlingUntilMs) return false
+        if (nowMs < recoveryPreloadQuietUntilMs) return false
         val conn = connectionStore.state.value
         if (!conn.isConnected || conn.isNetworkingSuspended || !conn.isDeviceNetworkReachable) return false
         return currentNetworkBudget().allowBackgroundPreload
@@ -441,6 +458,7 @@ public class AntigravityCoreCoordinator(
                     isUnread = summary.isUnread,
                     isPinned = summary.isPinned,
                     isArchived = summary.isArchived,
+                    isOriginHostOffline = !isHostOnlineForSummary(summary),
                 )
             } else {
                 null
@@ -2917,6 +2935,7 @@ public class AntigravityCoreCoordinator(
                                         consecutiveStreamFailures = 0
                                         lastBackendActivityAtMs = nowMs
                                         if (!resolvedIsCloud) {
+                                            client.recordEffectiveDesktopStreamActivity(targetUuid)
                                             val liveTarget = targetUuid?.takeIf { it.isNotBlank() }
                                                 ?: connectionStore.state.value.activeHost?.instanceId
                                             if (!liveTarget.isNullOrBlank() &&
@@ -2999,6 +3018,7 @@ public class AntigravityCoreCoordinator(
                                                     cascadeId = cascadeId,
                                                     steps = effectiveSteps,
                                                     summaryUpdatedAtEpochMs = updatedSummary?.updatedAtEpochMs ?: nowMs,
+                                                    coalesceWindowMs = if (stillRunningAfterFrame) 1_000L else 0L,
                                                 )
                                             }
                                         }
@@ -5025,6 +5045,7 @@ public class AntigravityCoreCoordinator(
             workspaceUri
         }
         val outcome = try {
+            withInteractivePriority(cascadeId.takeIf { it.isNotBlank() }) {
             chatStore.sendMessageWithDeferredClient(
             client = immediateClient,
             cascadeId = cascadeId,
@@ -5107,6 +5128,7 @@ public class AntigravityCoreCoordinator(
             resolveClient = if (shouldAwaitClient) ({ awaitActiveClientIfConnecting() }) else null,
             isDeviceNetworkReachableProvider = { connectionStore.state.value.isDeviceNetworkReachable },
         )
+            }
         } finally {
             if (!effectiveIsCloud) {
                 activeLocalSendCount.update { (it - 1).coerceAtLeast(0) }
@@ -5812,17 +5834,19 @@ public class AntigravityCoreCoordinator(
         }
         val client = connectionStore.activeClient()
         val summaryTrajectoryId = summary?.trajectoryId
-        val dispatched = chatStore.resolveWaitingInteraction(
-            client = client,
-            cascadeId = cascadeId,
-            stepIndex = resolvedStepIndex,
-            decision = decision,
-            workspaceUri = workspaceUri,
-            instanceUuidOverride = resolvedOrigin,
-            stepOverride = resolvedStepOverride,
-            summaryTrajectoryId = summaryTrajectoryId,
-            isCloud = resolvedCloud,
-        )
+        val dispatched = withInteractivePriority(targetCid.takeIf { it.isNotBlank() }) {
+            chatStore.resolveWaitingInteraction(
+                client = client,
+                cascadeId = cascadeId,
+                stepIndex = resolvedStepIndex,
+                decision = decision,
+                workspaceUri = workspaceUri,
+                instanceUuidOverride = resolvedOrigin,
+                stepOverride = resolvedStepOverride,
+                summaryTrajectoryId = summaryTrajectoryId,
+                isCloud = resolvedCloud,
+            )
+        }
         if (targetCid.isNotBlank()) {
             val resolvedKey = resolvedStepOverride?.waitingInteractionKey
                 ?: "${dispatched.cascadeId}|${dispatched.effectiveTrajectoryId}|${dispatched.stepIndex}"
@@ -6184,6 +6208,7 @@ public class AntigravityCoreCoordinator(
         onItemResolved: ((cascadeId: String, outcome: BatchApprovalItemOutcome) -> Unit)? = null,
     ): Map<String, BatchApprovalItemOutcome> {
         if (targets.isEmpty()) return emptyMap()
+        return withInteractivePriority(cascadeId = null) {
         val semaphore = Semaphore(permits = maxConcurrency.coerceAtLeast(1))
         val resultsMutex = Mutex()
         val results = LinkedHashMap<String, BatchApprovalItemOutcome>(targets.size)
@@ -6200,7 +6225,8 @@ public class AntigravityCoreCoordinator(
                 }
             }.awaitAll()
         }
-        return results
+        results
+        }
     }
 
     @Throws(Throwable::class)
@@ -6218,11 +6244,13 @@ public class AntigravityCoreCoordinator(
         if (cascadeId.isNotBlank()) {
             orchestrationStore.clearUnsentTombstones(cascadeId)
         }
-        chatStore.cancelActiveTurn(
-            client = connectionStore.activeClient(),
-            cascadeId = cascadeId,
-            instanceUuidOverride = instanceUuidOverride,
-        )
+        withInteractivePriority(cascadeId.takeIf { it.isNotBlank() }) {
+            chatStore.cancelActiveTurn(
+                client = connectionStore.activeClient(),
+                cascadeId = cascadeId,
+                instanceUuidOverride = instanceUuidOverride,
+            )
+        }
     }
 
     public fun setAppForeground(isForeground: Boolean) {
@@ -8349,6 +8377,7 @@ public class AntigravityCoreCoordinator(
                 .firstOrNull { it.cascadeId == activeChatIdToFlush }?.updatedAtEpochMs ?: currentTimeMillis()
             scope.launch {
                 try {
+                    chatStore.flushPendingCoalescedStepDiskWrites()
                     chatStore.persistLiveStepsSnapshot(
                         cascadeId = activeChatIdToFlush,
                         steps = activeStepsToFlush,
@@ -8358,6 +8387,15 @@ public class AntigravityCoreCoordinator(
                     throw e
                 } catch (_: Throwable) {
                     // Best-effort background step cache flush.
+                }
+            }
+        } else if (!isVerificationMode) {
+            scope.launch {
+                try {
+                    chatStore.flushPendingCoalescedStepDiskWrites()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
                 }
             }
         }
@@ -8444,6 +8482,12 @@ public class AntigravityCoreCoordinator(
             if (client != null && conn.hasPairedBackend && conn.isDeviceNetworkReachable) {
                 if (!canReuseHealthyPool) {
                     client.resetTransportConnectionPool(reason = "foreground", force = false)
+                    // Stage foreground recovery: defer speculative preload with randomized jitter
+                    // so pending sends, approvals, active stream, and summaries settle first.
+                    recoveryPreloadQuietUntilMs = maxOf(
+                        recoveryPreloadQuietUntilMs,
+                        nowForegroundMs + kotlin.random.Random.nextLong(2_000L, 4_500L),
+                    )
                 }
                 scheduleProactiveCloudRenewalIfStale()
             }
@@ -9857,6 +9901,21 @@ public class AntigravityCoreCoordinator(
                             nowNeedsFastCloudSync &&
                             elapsedSinceCloudSyncMs >= (activeLiveSyncSec * 1_000.0).toLong()
                         val allowCrossHost = liveConn.selectedHostScope !is AgentsHostFilterScope.LocalHost
+                        val heartbeatClient = connectionStore.activeClient()
+                        val nowHeartbeatMs = currentTimeMillis()
+                        val recentDesktopTrafficMs = heartbeatClient?.lastEffectiveDesktopTrafficAtMs(activeHost.instanceId) ?: 0L
+                        val hasFreshEffectiveDesktopTraffic = nowStreamHealthy &&
+                            !needsFullSync &&
+                            !needsCloudOnlyActiveSync &&
+                            recentDesktopTrafficMs > 0L &&
+                            (nowHeartbeatMs - recentDesktopTrafficMs) in 0L until (heartbeatSec * 800.0).toLong()
+                        if (hasFreshEffectiveDesktopTraffic) {
+                            lastBackendActivityAtMs = nowHeartbeatMs
+                            if (isRelay) {
+                                lastRelayTopologyProbeAtMs = nowHeartbeatMs
+                            }
+                            continue
+                        }
 
                         try {
                             var probe = probeHostReachabilityInternal(

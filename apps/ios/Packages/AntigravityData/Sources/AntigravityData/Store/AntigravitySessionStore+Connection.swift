@@ -2213,6 +2213,7 @@ extension AntigravitySessionStore {
         if didResetPoolEarly {
             isResettingTransportForForegroundResume = true
             defer { isResettingTransportForForegroundResume = false }
+            markRecoveryPreloadQuietWindow()
             await kmpEngine?.resetTransportConnectionPool(reason: "foreground", force: true)
             await rpcClient?.resetTransportConnectionPool(reason: "foreground", force: true)
         }

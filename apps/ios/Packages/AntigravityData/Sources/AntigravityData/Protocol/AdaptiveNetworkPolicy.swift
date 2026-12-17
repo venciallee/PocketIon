@@ -116,6 +116,7 @@ public final class AdaptiveNetworkQualityTracker: @unchecked Sendable {
     private let lock = NSLock()
     private let clock: @Sendable () -> TimeInterval
     private var controlEwmaRttMs: Double = 0.0
+    private var ewmaThroughputBytesPerSec: Double = 0.0
     private var ewmaBytesPerStep: Double = Double(defaultBytesPerStep)
     private var recentOutcomeTimedOut: [Bool] = []
     private var preloadByteHistory: [(timestamp: TimeInterval, bytes: Int64)] = []
@@ -134,6 +135,21 @@ public final class AdaptiveNetworkQualityTracker: @unchecked Sendable {
             controlEwmaRttMs = clamped
         } else {
             controlEwmaRttMs = Self.controlRttAlpha * clamped + (1.0 - Self.controlRttAlpha) * controlEwmaRttMs
+        }
+        appendOutcomeLocked(timedOut: false)
+    }
+
+    /// Records throughput (bytes/sec) from a bulk trajectory/attachment transfer WITHOUT
+    /// feeding download duration into lightweight `controlEwmaRttMs`.
+    public func recordBulkTransferSample(bytes: Int64, elapsedMs: Double) {
+        guard bytes > 0, elapsedMs > 0 else { return }
+        let bytesPerSec = min(max((Double(bytes) * 1_000.0) / elapsedMs, 1_024.0), 200_000_000.0)
+        lock.lock()
+        defer { lock.unlock() }
+        if ewmaThroughputBytesPerSec <= 0 {
+            ewmaThroughputBytesPerSec = bytesPerSec
+        } else {
+            ewmaThroughputBytesPerSec = Self.bytesPerStepAlpha * bytesPerSec + (1.0 - Self.bytesPerStepAlpha) * ewmaThroughputBytesPerSec
         }
         appendOutcomeLocked(timedOut: false)
     }
@@ -180,6 +196,12 @@ public final class AdaptiveNetworkQualityTracker: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return Int64(controlEwmaRttMs.rounded())
+    }
+
+    public func currentThroughputBytesPerSec() -> Int64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return Int64(ewmaThroughputBytesPerSec.rounded())
     }
 
     public func currentEwmaBytesPerStep() -> Int64 {
@@ -270,6 +292,7 @@ public final class AdaptiveNetworkQualityTracker: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         controlEwmaRttMs = 0.0
+        ewmaThroughputBytesPerSec = 0.0
         ewmaBytesPerStep = Double(Self.defaultBytesPerStep)
         recentOutcomeTimedOut.removeAll()
         preloadByteHistory.removeAll()

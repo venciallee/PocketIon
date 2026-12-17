@@ -66,6 +66,28 @@ public object OutboxRetryPolicy {
     public val BACKOFF_DELAYS_MS: List<Long> = listOf(2_000L, 5_000L, 12_000L, 25_000L)
     public const val MAX_AUTO_RETRIES: Int = 4
     public const val STALE_OUTBOX_TTL_MS: Long = 120_000L
+
+    /** Returns backoff delay with ±15% randomized jitter to avoid thundering-herd storms on reconnect. */
+    public fun jitteredBackoffDelayMs(attemptIndex: Int): Long {
+        val base = BACKOFF_DELAYS_MS.getOrElse(attemptIndex.coerceAtLeast(0)) { BACKOFF_DELAYS_MS.last() }
+        val spread = (base * 15L) / 100L
+        if (spread <= 0L) return base
+        return (base - spread + Random.nextLong(0L, spread * 2L + 1L)).coerceAtLeast(250L)
+    }
+}
+
+/** Explicit IM-grade message send delivery lifecycle state (including ambiguous lost-response Unknown). */
+public enum class SendDeliveryState(public val wireValue: String) {
+    PENDING("PENDING"),
+    SENDING("SENDING"),
+    ACCEPTED("ACCEPTED"),
+    UNKNOWN_PENDING_RECONCILIATION("UNKNOWN_PENDING_RECONCILIATION"),
+    FAILED("FAILED");
+
+    public companion object {
+        public fun fromWireValue(raw: String?): SendDeliveryState =
+            entries.firstOrNull { it.wireValue.equals(raw?.trim(), ignoreCase = true) } ?: FAILED
+    }
 }
 
 @Serializable
@@ -92,7 +114,15 @@ public data class FailedSendRequest(
     public val attemptCount: Int = 0,
     public val failedAtEpochMs: Long = currentTimeMillis(),
     public val clientMessageId: String? = null,
-)
+    /** Wire-compatible delivery state code; defaults to `FAILED` for backward compatibility with stored JSON. */
+    public val deliveryStateCode: String = SendDeliveryState.FAILED.wireValue,
+) {
+    public val deliveryState: SendDeliveryState
+        get() = SendDeliveryState.fromWireValue(deliveryStateCode)
+
+    public val isDeliveryOutcomeUnknown: Boolean
+        get() = deliveryState == SendDeliveryState.UNKNOWN_PENDING_RECONCILIATION
+}
 
 public data class OutboxRetryStatus(
     public val cascadeId: String,
@@ -102,6 +132,7 @@ public data class OutboxRetryStatus(
     public val nextRetryAtEpochMs: Long = 0L,
     public val isRetryingNow: Boolean = false,
     public val lastErrorMessage: String? = null,
+    public val awaitingDeliveryConfirmation: Boolean = false,
 )
 
 public data class CascadeChatState(
@@ -206,6 +237,7 @@ public data class SendMessageOutcome(
     public val queuedInOutbox: Boolean,
     public val errorMessage: String? = null,
     public val hostOfflineDetected: Boolean = false,
+    public val deliveryOutcomeUnknown: Boolean = false,
 )
 
 public data class OutboxReplayResult(
@@ -442,6 +474,7 @@ public class CascadeChatDomainStore(
         val isUnread: Boolean = false,
         val isPinned: Boolean = false,
         val isArchived: Boolean = false,
+        val isOriginHostOffline: Boolean = false,
     )
 
     @kotlin.concurrent.Volatile
@@ -597,6 +630,7 @@ public class CascadeChatDomainStore(
                 userVisitCount = visitsMap[cid] ?: 0,
                 stepCount = steps.size,
                 estimatedMemoryBytes = CacheValueTierPolicy.estimateStepsMemoryBytes(steps),
+                isOriginHostOffline = summaryMeta?.isOriginHostOffline == true,
             )
         }
     }
@@ -2176,9 +2210,75 @@ public class CascadeChatDomainStore(
         }
     }
 
+    private val coalescedDiskPersistMutex = Mutex()
+    private val coalescedDiskPersistJobsByCascadeId = mutableMapOf<String, Job>()
+    private val pendingCoalescedDiskPayloadByCascadeId = mutableMapOf<String, Pair<List<CascadeStep>, Long>>()
+
+    public suspend fun flushPendingCoalescedStepDiskWrites(cascadeId: String? = null) {
+        val toFlush: List<Triple<String, List<CascadeStep>, Long>> = coalescedDiskPersistMutex.withLock {
+            if (cascadeId != null) {
+                coalescedDiskPersistJobsByCascadeId.remove(cascadeId)?.cancel()
+                val payload = pendingCoalescedDiskPayloadByCascadeId.remove(cascadeId)
+                if (payload != null) listOf(Triple(cascadeId, payload.first, payload.second)) else emptyList()
+            } else {
+                for (job in coalescedDiskPersistJobsByCascadeId.values) job.cancel()
+                coalescedDiskPersistJobsByCascadeId.clear()
+                val snapshot = pendingCoalescedDiskPayloadByCascadeId.entries.map { (cid, p) ->
+                    Triple(cid, p.first, p.second)
+                }
+                pendingCoalescedDiskPayloadByCascadeId.clear()
+                snapshot
+            }
+        }
+        for ((cid, steps, updatedAt) in toFlush) {
+            persistLiveStepsSnapshot(cascadeId = cid, steps = steps, summaryUpdatedAtEpochMs = updatedAt, coalesceWindowMs = 0L)
+        }
+    }
+
     @Throws(Throwable::class)
-    public suspend fun persistLiveStepsSnapshot(cascadeId: String, steps: List<CascadeStep>, summaryUpdatedAtEpochMs: Long = 0L) {
+    public suspend fun persistLiveStepsSnapshot(
+        cascadeId: String,
+        steps: List<CascadeStep>,
+        summaryUpdatedAtEpochMs: Long = 0L,
+        coalesceWindowMs: Long = 0L,
+    ) {
         if (cascadeId.isEmpty() || steps.isEmpty()) return
+        val hasUrgentImmediateState = steps.any {
+            it.isQueuedInOutbox || it.status == CortexStepStatus.WAITING || it.status == CortexStepStatus.BLOCKED
+        } || CascadeStep.hasTerminalTurnOutcome(steps)
+        if (coalesceWindowMs > 0L && !hasUrgentImmediateState) {
+            coalescedDiskPersistMutex.withLock {
+                pendingCoalescedDiskPayloadByCascadeId[cascadeId] = steps to summaryUpdatedAtEpochMs
+                if (coalescedDiskPersistJobsByCascadeId[cascadeId]?.isActive != true) {
+                    coalescedDiskPersistJobsByCascadeId[cascadeId] = draftPersistenceScope.launch {
+                        try {
+                            delay(coalesceWindowMs)
+                            val payload = coalescedDiskPersistMutex.withLock {
+                                coalescedDiskPersistJobsByCascadeId.remove(cascadeId)
+                                pendingCoalescedDiskPayloadByCascadeId.remove(cascadeId)
+                            }
+                            if (payload != null) {
+                                persistLiveStepsSnapshot(
+                                    cascadeId = cascadeId,
+                                    steps = payload.first,
+                                    summaryUpdatedAtEpochMs = payload.second,
+                                    coalesceWindowMs = 0L,
+                                )
+                            }
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            // Best-effort coalesced disk flush; latest state remains in RAM.
+                        }
+                    }
+                }
+            }
+            return
+        }
+        coalescedDiskPersistMutex.withLock {
+            coalescedDiskPersistJobsByCascadeId.remove(cascadeId)?.cancel()
+            pendingCoalescedDiskPayloadByCascadeId.remove(cascadeId)
+        }
         flushResolvedFailedSendDiskCleanup(cascadeId)
         val canonical = CascadeStep.canonicalizeSteps(steps)
         if (canonical.isEmpty() || CascadeStep.hasSuspiciousStepOrdering(canonical)) return
@@ -3317,6 +3417,13 @@ public class CascadeChatDomainStore(
                 )
             } else {
                 projectionStorage.removeOutbox(currentOutboxEntry.id)
+                val deliveryOutcomeUnknown = (!didCallStartCascade || didAllocateServerCascade) &&
+                    isAmbiguousMidFlightSendError(e, isDeviceNetworkReachable = effectiveNetworkReachable)
+                val deliveryState = if (deliveryOutcomeUnknown) {
+                    SendDeliveryState.UNKNOWN_PENDING_RECONCILIATION
+                } else {
+                    SendDeliveryState.FAILED
+                }
                 val failedRequest = FailedSendRequest(
                     cascadeId = targetCascadeId,
                     stepIndex = nextStepIndex,
@@ -3340,6 +3447,7 @@ public class CascadeChatDomainStore(
                     attemptCount = 0,
                     failedAtEpochMs = currentTimeMillis(),
                     clientMessageId = resolvedClientMessageId,
+                    deliveryStateCode = deliveryState.wireValue,
                 )
                 projectionStorage.saveFailedSend(failedRequest)
                 _state.update { prev ->
@@ -3356,6 +3464,7 @@ public class CascadeChatDomainStore(
                     queuedInOutbox = false,
                     errorMessage = formattedError,
                     hostOfflineDetected = false,
+                    deliveryOutcomeUnknown = deliveryOutcomeUnknown,
                 )
             }
             } finally {
@@ -3381,6 +3490,68 @@ public class CascadeChatDomainStore(
         val targetCascadeId = cascadeId.ifBlank { _state.value.activeCascadeId }
         val failed = _state.value.lastFailedSendByCascadeId[targetCascadeId] ?: return null
         val normalizedFailedPrompt = normalizeOptimisticPrompt(failed.message)
+        // Reconcile ambiguous UNKNOWN sends before re-dispatching so we never duplicate an instruction
+        // that Desktop already received and executed before the response dropped.
+        if (failed.isDeliveryOutcomeUnknown &&
+            client != null &&
+            !isVerificationMode &&
+            isDeviceNetworkReachable &&
+            !failed.isOptimisticDraft &&
+            !isOptimisticLocalDraftId(targetCascadeId)
+        ) {
+            val cachedConfirmed = confirmedServerSteps(targetCascadeId)
+            val probeBaseline = maxOf(-1, failed.stepIndex - 1)
+            val alreadyConfirmedLocal = hasConfirmedMatchingUserInput(
+                cascadeId = targetCascadeId,
+                baselineMaxStepIndex = probeBaseline,
+                normalizedPrompt = normalizedFailedPrompt,
+            )
+            val probeSteps = if (alreadyConfirmedLocal) {
+                cachedConfirmed
+            } else {
+                val fetched = runCatching {
+                    withTimeoutOrNull(4_000L) {
+                        client.fetchAllTrajectorySteps(
+                            cascadeId = targetCascadeId,
+                            knownStepCount = maxOf(failed.knownStepCount, CascadeStep.coveredStepExtent(cachedConfirmed), failed.stepIndex + 1),
+                            isCloud = failed.isCloud,
+                            instanceUuidOverride = failed.instanceUuidOverride,
+                            existingSteps = cachedConfirmed,
+                            preferTailOnly = true,
+                        )
+                    }
+                }.getOrElse { err ->
+                    if (err is CancellationException) throw err
+                    null
+                }
+                fetched.orEmpty()
+            }
+            val matchedOnServer = alreadyConfirmedLocal || probeSteps.any { step ->
+                step.stepIndex > probeBaseline &&
+                    step.type == CortexStepType.USER_INPUT &&
+                    optimisticPromptMatchesRemote(step.userInput, normalizedFailedPrompt)
+            }
+            if (matchedOnServer) {
+                if (probeSteps.isNotEmpty()) {
+                    applyLiveSteps(targetCascadeId, probeSteps)
+                }
+                prunePendingOptimisticTurnForFailed(targetCascadeId, failed)
+                projectionStorage.removeFailedSend(targetCascadeId)
+                _state.update { prev ->
+                    prev.copy(
+                        stepLoadErrorText = if (prev.activeCascadeId == targetCascadeId) null else prev.stepLoadErrorText,
+                        lastFailedSendByCascadeId = prev.lastFailedSendByCascadeId - targetCascadeId,
+                        retryingOutboxByCascadeId = prev.retryingOutboxByCascadeId - targetCascadeId,
+                    )
+                }
+                refreshOutboxCount()
+                return SendMessageOutcome(
+                    resolvedCascadeId = targetCascadeId,
+                    dispatchedLive = true,
+                    queuedInOutbox = false,
+                )
+            }
+        }
         pendingOptimisticTurnsByCascadeId.update { prev ->
             val existingPending = prev[targetCascadeId].orEmpty()
             val lastIdx = existingPending.indexOfLast {
@@ -4308,6 +4479,11 @@ public class CascadeChatDomainStore(
 
     public fun clear(clearPersistedDrafts: Boolean = false) {
         markdownCache.clear()
+        for (job in coalescedDiskPersistJobsByCascadeId.values) {
+            job.cancel()
+        }
+        coalescedDiskPersistJobsByCascadeId.clear()
+        pendingCoalescedDiskPayloadByCascadeId.clear()
         syncedMarkersByCascadeId.value = emptyMap()
         pendingOptimisticTurnsByCascadeId.value = emptyMap()
         confirmedServerStepsByCascadeId.value = emptyMap()
@@ -4879,6 +5055,27 @@ public class CascadeChatDomainStore(
         if (isAmbiguousMidFlightTunnelDrop(e)) return false
         if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)) return true
         return e is AntigravityRpcError.HttpError && e.statusCode == 503
+    }
+
+    /**
+     * Returns `true` when an online send failure occurred mid-flight after dispatch where Desktop
+     * may already have received and executed the instruction before the response dropped.
+     */
+    internal fun isAmbiguousMidFlightSendError(
+        e: Throwable,
+        isDeviceNetworkReachable: Boolean,
+    ): Boolean {
+        if (!isDeviceNetworkReachable) return false
+        if (isAmbiguousMidFlightTunnelDrop(e)) return true
+        return when (e) {
+            is AntigravityRpcError.HttpError ->
+                e.statusCode == 408 ||
+                    e.statusCode == 504 ||
+                    isOnlineRequestTimeoutMessage(e.body)
+            is AntigravityRpcError.Unauthorized -> false
+            is AntigravityRpcError -> false
+            else -> isOnlineRequestTimeoutMessage(e.message.orEmpty())
+        }
     }
 
     internal fun shouldQueueSendFailureInOutbox(

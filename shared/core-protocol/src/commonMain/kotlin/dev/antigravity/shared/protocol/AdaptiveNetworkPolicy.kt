@@ -121,6 +121,7 @@ public class AdaptiveNetworkQualityTracker(
     private data class PreloadByteSample(val timestampMs: Long, val bytes: Long)
 
     private var controlEwmaRttMs: Double = 0.0
+    private var ewmaThroughputBytesPerSec: Double = 0.0
     private var ewmaBytesPerStep: Double = DEFAULT_BYTES_PER_STEP.toDouble()
     private val recentOutcomeTimedOut = ArrayDeque<Boolean>(OUTCOME_WINDOW_SIZE)
     private val preloadByteHistory = ArrayDeque<PreloadByteSample>()
@@ -134,6 +135,22 @@ public class AdaptiveNetworkQualityTracker(
             clamped
         } else {
             CONTROL_RTT_ALPHA * clamped + (1.0 - CONTROL_RTT_ALPHA) * controlEwmaRttMs
+        }
+        recordRequestOutcome(timedOut = false)
+    }
+
+    /**
+     * Records throughput (bytes/sec) from a bulk trajectory/attachment transfer WITHOUT
+     * feeding download duration into lightweight [controlEwmaRttMs].
+     */
+    public fun recordBulkTransferSample(bytes: Long, elapsedMs: Long) {
+        if (bytes <= 0L || elapsedMs <= 0L) return
+        val bytesPerSec = ((bytes.toDouble() * 1_000.0) / elapsedMs.toDouble())
+            .coerceIn(1_024.0, 200_000_000.0)
+        ewmaThroughputBytesPerSec = if (ewmaThroughputBytesPerSec <= 0.0) {
+            bytesPerSec
+        } else {
+            THROUGHPUT_ALPHA * bytesPerSec + (1.0 - THROUGHPUT_ALPHA) * ewmaThroughputBytesPerSec
         }
         recordRequestOutcome(timedOut = false)
     }
@@ -175,6 +192,8 @@ public class AdaptiveNetworkQualityTracker(
     }
 
     public fun currentControlEwmaRttMs(): Long = controlEwmaRttMs.roundToLong()
+
+    public fun currentThroughputBytesPerSec(): Long = ewmaThroughputBytesPerSec.roundToLong()
 
     public fun currentEwmaBytesPerStep(): Long = ewmaBytesPerStep.roundToLong().coerceAtLeast(256L)
 
@@ -256,6 +275,7 @@ public class AdaptiveNetworkQualityTracker(
 
     public fun reset() {
         controlEwmaRttMs = 0.0
+        ewmaThroughputBytesPerSec = 0.0
         ewmaBytesPerStep = DEFAULT_BYTES_PER_STEP.toDouble()
         recentOutcomeTimedOut.clear()
         preloadByteHistory.clear()
@@ -272,6 +292,7 @@ public class AdaptiveNetworkQualityTracker(
     public companion object {
         public const val DEFAULT_BYTES_PER_STEP: Long = 2_048L
         private const val CONTROL_RTT_ALPHA: Double = 0.30
+        private const val THROUGHPUT_ALPHA: Double = 0.25
         private const val BYTES_PER_STEP_ALPHA: Double = 0.25
         private const val OUTCOME_WINDOW_SIZE: Int = 20
         private const val TUNNEL_DEGRADED_WINDOW_MS: Long = 25_000L

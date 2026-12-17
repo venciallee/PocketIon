@@ -1655,13 +1655,39 @@ public final class AntigravitySessionStore {
         )
     }
 
+    @ObservationIgnored internal var activeInteractiveRequestCount: Int = 0
+    @ObservationIgnored internal var recoveryPreloadQuietUntil: Date = .distantPast
+
+    /// Signals a P0 interactive user request (send, approval, stop) so speculative preloads
+    /// immediately yield bandwidth and CPU until the interactive action settles.
+    public func beginInteractivePriorityRequest() {
+        activeInteractiveRequestCount += 1
+        conversationPreloadTask?.cancel()
+        conversationPreloadTask = nil
+    }
+
+    public func endInteractivePriorityRequest() {
+        activeInteractiveRequestCount = max(0, activeInteractiveRequestCount - 1)
+    }
+
+    /// Defers speculative background preload with randomized jitter after a network or long-background recovery.
+    public func markRecoveryPreloadQuietWindow(minSeconds: TimeInterval = 2.0, maxSeconds: TimeInterval = 4.5) {
+        let jitter = TimeInterval.random(in: minSeconds...max(minSeconds, maxSeconds))
+        let target = Date().addingTimeInterval(jitter)
+        if target > recoveryPreloadQuietUntil {
+            recoveryPreloadQuietUntil = target
+        }
+    }
+
     public func isDeviceResourceIdleForPreload(now: Date = Date()) -> Bool {
         if isLowPowerModeEnabled { return false }
         if isThermalThrottled { return false }
         if isMemoryUnderPressure { return false }
         if isUiBusyForPreload { return false }
+        if activeInteractiveRequestCount > 0 { return false }
         if activeForegroundStepSyncCount > 0 { return false }
         if now < coldStartSettlingUntil { return false }
+        if now < recoveryPreloadQuietUntil { return false }
         if isNetworkingSuspended || !isDeviceNetworkReachable { return false }
         return currentNetworkBudget(now: now.timeIntervalSince1970).allowBackgroundPreload
     }

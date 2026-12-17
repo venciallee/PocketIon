@@ -62,6 +62,8 @@ public data class ConversationCacheSignals(
     public val userVisitCount: Int = 0,
     public val stepCount: Int = 0,
     public val estimatedMemoryBytes: Long = 0L,
+    /** True when the conversation's origin Desktop host is currently offline/sleeping (high refetch cost). */
+    public val isOriginHostOffline: Boolean = false,
 )
 
 /** Per-pressure-level cache budgets (conversations, total estimated RAM bytes, and per-session step trim targets). */
@@ -114,6 +116,19 @@ public data class CacheEvictionPlan(
  * Pure, deterministic value-tiered cache policy shared across KMP, iOS, and Android.
  */
 public object CacheValueTierPolicy {
+
+    /**
+     * Computes a refetch-cost retention weight (higher = more expensive/impossible to re-fetch).
+     * For example, an unread Completed/Failed result from a Desktop Mac that just went to sleep
+     * (`isOriginHostOffline = true`) receives the highest weight (`3`) so it is retained last.
+     */
+    public fun refetchCostWeight(signals: ConversationCacheSignals): Int = when {
+        signals.hasPendingOutboxOrFailed -> 4
+        signals.isOriginHostOffline && (signals.isCompletedUnread || signals.isFailedUnread || signals.isWaitingApproval) -> 3
+        signals.isOriginHostOffline && (signals.isRunning || signals.isPinned || signals.lastRealUserAccessEpochMs > 0L) -> 2
+        signals.isCompletedUnread || signals.isFailedUnread || signals.isWaitingApproval || signals.isRunning -> 1
+        else -> 0
+    }
 
     /**
      * Resolves the highest valid [CacheValueTier] for a conversation.
@@ -252,11 +267,13 @@ public object CacheValueTierPolicy {
             }
         }
 
-        // Step 2: Evict lowest-value tiers (`TIER_D` -> `TIER_C` -> `TIER_B`) using real-user-access LRU within each tier.
+        // Step 2: Evict lowest-value tiers (`TIER_D` -> `TIER_C` -> `TIER_B`), preferring lowest
+        // refetch-cost weight and oldest real-user-access LRU within each tier.
         val evictableCandidates = entries
             .filter { (tierById[it.cascadeId] ?: CacheValueTier.TIER_D).priorityRank >= CacheValueTier.TIER_B.priorityRank }
             .sortedWith(
                 compareByDescending<ConversationCacheSignals> { (tierById[it.cascadeId] ?: CacheValueTier.TIER_D).priorityRank }
+                    .thenBy { refetchCostWeight(it) }
                     .thenBy { it.lastRealUserAccessEpochMs }
                     .thenBy { it.userVisitCount }
                     .thenByDescending { it.estimatedMemoryBytes }
@@ -288,6 +305,7 @@ public object CacheValueTierPolicy {
                 }
                 .sortedWith(
                     compareByDescending<ConversationCacheSignals> { (tierById[it.cascadeId] ?: CacheValueTier.TIER_A).priorityRank }
+                        .thenBy { refetchCostWeight(it) }
                         .thenBy { it.lastRealUserAccessEpochMs }
                         .thenByDescending { it.estimatedMemoryBytes },
                 )

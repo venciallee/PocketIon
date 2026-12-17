@@ -294,6 +294,19 @@ public class AntigravityKmpRpcClient(
             "GetCascadeTrajectory",
             "LoadTrajectory",
         )
+        private val BULK_PAYLOAD_RPC_METHODS: Set<String> = setOf(
+            "GetCascadeTrajectorySteps",
+            "GetCascadeTrajectory",
+            "GetCascadeTrajectoryGeneratorMetadata",
+            "GetCascadeTrajectoryExecutorMetadata",
+            "StreamAgentStateUpdates",
+            "ReadFile",
+            "ReadArtifactFile",
+            "GetArtifactSnapshots",
+            "GetRevisionArtifact",
+        )
+        private const val BULK_PAYLOAD_BYTE_THRESHOLD: Int = 32 * 1024
+        private const val DESKTOP_SHEDDING_RECOVERY_SUCCESS_THRESHOLD: Int = 2
         // Best-effort workspace file/folder search RPCs that walk disk on Desktop (`RipgrepSearchFiles` /
         // `LocalSearchFiles`): a slow search timeout must never poison an online host or reset the unary pool,
         // yet must not be shed with 503 during weak-network recovery like background metadata probes.
@@ -1199,8 +1212,19 @@ public class AntigravityKmpRpcClient(
     private val inFlightListRelayInstances = mutableMapOf<String, CompletableDeferred<List<RelayInstanceInfo>>>()
     private val inFlightCoalescedProxyCalls =
         mutableMapOf<String, CompletableDeferred<Pair<DecodedProxyCommandResponse, String>>>()
-    private var consecutiveCoreRelayTransportFailures: Int = 0
-    private var metadataSheddingUntilMs: Long = 0L
+    private data class DesktopTransportHealth(
+        var consecutiveFailures: Int = 0,
+        var consecutiveSuccessesSinceDegraded: Int = 0,
+        var sheddingUntilMs: Long = 0L,
+        var ewmaRttMs: Double? = null,
+        var lastEffectiveTrafficAtMs: Long = 0L,
+    )
+
+    private var consecutiveRelayControlFailures: Int = 0
+    private var relayControlSheddingUntilMs: Long = 0L
+    private var relayControlEwmaRttMs: Double? = null
+    private var serverRateLimitUntilMs: Long = 0L
+    private val desktopHealthByUuid = linkedMapOf<String, DesktopTransportHealth>()
     internal var metadataSheddingCooldownMs: Long = ConnectionPowerPolicy.METADATA_SHEDDING_COOLDOWN_MS
     @kotlin.concurrent.Volatile
     internal var coalescedReadHitCount: Int = 0
@@ -1271,11 +1295,22 @@ public class AntigravityKmpRpcClient(
         }
     }
 
-    private suspend fun recordCoreRelayTransportSuccess(elapsedMs: Long? = null) {
+    private fun desktopHealthKey(targetUuid: String?): String =
+        targetUuid?.trim()?.takeIf { it.isNotEmpty() }
+            ?: resolvedInstanceUuidState?.trim()?.takeIf { it.isNotEmpty() }
+            ?: host.instanceId.trim().ifEmpty { "default" }
+
+    /**
+     * Records a Relay control-plane success (e.g. `ListInstances`).
+     * Updates Relay control-plane RTT and lifts Relay-control shedding ONLY — never clears a
+     * degraded Desktop's per-host shedding state or a server-mandated `Retry-After` window.
+     */
+    private suspend fun recordRelayControlPlaneSuccess(elapsedMs: Long? = null) {
         stateMutex.withLock {
-            consecutiveCoreRelayTransportFailures = 0
-            metadataSheddingUntilMs = 0L
+            consecutiveRelayControlFailures = 0
+            relayControlSheddingUntilMs = 0L
             if (elapsedMs != null && elapsedMs >= 0L) {
+                relayControlEwmaRttMs = ConnectionPowerPolicy.updateEwmaRttMs(relayControlEwmaRttMs, elapsedMs)
                 ewmaRttMs = ConnectionPowerPolicy.updateEwmaRttMs(ewmaRttMs, elapsedMs)
                 networkQualityTracker.recordControlRttSample(elapsedMs)
                 if (elapsedMs < ConnectionPowerPolicy.STREAM_FAST_RECOVERY_MAX_RTT_MS) {
@@ -1287,48 +1322,168 @@ public class AntigravityKmpRpcClient(
         }
     }
 
-    private suspend fun recordCoreRelayTransportFailure() {
+    private suspend fun recordRelayControlPlaneFailure() {
         val nowMs = currentTimeMillis()
         stateMutex.withLock {
             consecutiveFastCoreSuccesses = 0
-            consecutiveCoreRelayTransportFailures += 1
+            consecutiveRelayControlFailures += 1
             networkQualityTracker.recordRequestOutcome(timedOut = true)
-            if (consecutiveCoreRelayTransportFailures >= ConnectionPowerPolicy.METADATA_SHEDDING_FAILURE_THRESHOLD) {
-                metadataSheddingUntilMs = max(metadataSheddingUntilMs, nowMs + metadataSheddingCooldownMs)
+            if (consecutiveRelayControlFailures >= ConnectionPowerPolicy.METADATA_SHEDDING_FAILURE_THRESHOLD) {
+                relayControlSheddingUntilMs = max(relayControlSheddingUntilMs, nowMs + metadataSheddingCooldownMs)
             }
         }
     }
 
-    private suspend fun recordRateLimitOrOverloadHint(retryAfterMs: Long) {
+    /**
+     * Records a Desktop end-to-end RPC success for [targetUuid].
+     * - Bulk trajectory/file responses update throughput (`recordBulkTransferSample`) and effective
+     *   Desktop traffic timestamp ONLY, never polluting lightweight RTT EWMA.
+     * - Lightweight RPCs update per-Desktop RTT EWMA, clear Relay-control shedding (since traffic
+     *   traversed Relay -> Desktop), and gradually lift per-Desktop shedding after
+     *   [DESKTOP_SHEDDING_RECOVERY_SUCCESS_THRESHOLD] consecutive successes.
+     * - Never clears a server-mandated [serverRateLimitUntilMs] (`Retry-After`) cooldown.
+     */
+    private suspend fun recordDesktopTransportSuccess(
+        targetUuid: String?,
+        method: String,
+        elapsedMs: Long? = null,
+        responseBytes: Long = 0L,
+    ) {
+        val nowMs = currentTimeMillis()
+        val isBulkPayload = method in BULK_PAYLOAD_RPC_METHODS || responseBytes >= BULK_PAYLOAD_BYTE_THRESHOLD.toLong()
+        stateMutex.withLock {
+            val key = desktopHealthKey(targetUuid)
+            val health = desktopHealthByUuid.getOrPut(key) { DesktopTransportHealth() }
+            health.lastEffectiveTrafficAtMs = nowMs
+            // End-to-end Desktop success proves the Relay control path is also alive.
+            consecutiveRelayControlFailures = 0
+            relayControlSheddingUntilMs = 0L
+
+            if (isBulkPayload) {
+                if (responseBytes > 0L && elapsedMs != null && elapsedMs > 0L) {
+                    networkQualityTracker.recordBulkTransferSample(bytes = responseBytes, elapsedMs = elapsedMs)
+                }
+                return@withLock
+            }
+
+            // Gradual step-up recovery when this specific Desktop was degraded/shedding.
+            if (health.consecutiveFailures > 0 || nowMs < health.sheddingUntilMs) {
+                health.consecutiveSuccessesSinceDegraded += 1
+                if (health.consecutiveSuccessesSinceDegraded >= DESKTOP_SHEDDING_RECOVERY_SUCCESS_THRESHOLD) {
+                    health.consecutiveFailures = 0
+                    health.consecutiveSuccessesSinceDegraded = 0
+                    health.sheddingUntilMs = 0L
+                }
+            }
+            if (elapsedMs != null && elapsedMs >= 0L) {
+                health.ewmaRttMs = ConnectionPowerPolicy.updateEwmaRttMs(health.ewmaRttMs, elapsedMs)
+                ewmaRttMs = ConnectionPowerPolicy.updateEwmaRttMs(ewmaRttMs, elapsedMs)
+                networkQualityTracker.recordControlRttSample(elapsedMs)
+                if (elapsedMs < ConnectionPowerPolicy.STREAM_FAST_RECOVERY_MAX_RTT_MS) {
+                    consecutiveFastCoreSuccesses += 1
+                } else {
+                    consecutiveFastCoreSuccesses = 0
+                }
+            }
+        }
+    }
+
+    /**
+     * Records a Desktop end-to-end transport failure strictly isolated to [targetUuid].
+     * Bulk trajectory read timeouts record timeout telemetry without tripping Desktop shedding.
+     */
+    private suspend fun recordDesktopTransportFailure(
+        targetUuid: String?,
+        isBulkRead: Boolean = false,
+    ) {
+        val nowMs = currentTimeMillis()
+        stateMutex.withLock {
+            consecutiveFastCoreSuccesses = 0
+            networkQualityTracker.recordRequestOutcome(timedOut = true)
+            if (isBulkRead) return@withLock
+            val key = desktopHealthKey(targetUuid)
+            val health = desktopHealthByUuid.getOrPut(key) { DesktopTransportHealth() }
+            health.consecutiveSuccessesSinceDegraded = 0
+            health.consecutiveFailures += 1
+            if (health.consecutiveFailures >= ConnectionPowerPolicy.METADATA_SHEDDING_FAILURE_THRESHOLD) {
+                health.sheddingUntilMs = max(health.sheddingUntilMs, nowMs + metadataSheddingCooldownMs)
+            }
+        }
+    }
+
+    /**
+     * Records an explicit server `Retry-After` / rate-limit cooldown.
+     * When [lockGlobalUntilDeadline] is `true` (a request failed with 429/503 after retries),
+     * [serverRateLimitUntilMs] is maintained independently from transport shedding so unrelated
+     * successful RPCs never clear it prematurely.
+     */
+    private suspend fun recordRateLimitOrOverloadHint(
+        retryAfterMs: Long,
+        lockGlobalUntilDeadline: Boolean = true,
+    ) {
         val nowMs = currentTimeMillis()
         lastObservedRetryAfterMs = retryAfterMs
         stateMutex.withLock {
             consecutiveFastCoreSuccesses = 0
             val cooldown = max(retryAfterMs, metadataSheddingCooldownMs)
-            metadataSheddingUntilMs = max(metadataSheddingUntilMs, nowMs + cooldown)
+            if (lockGlobalUntilDeadline) {
+                serverRateLimitUntilMs = max(serverRateLimitUntilMs, nowMs + retryAfterMs)
+            } else {
+                relayControlSheddingUntilMs = max(relayControlSheddingUntilMs, nowMs + cooldown)
+            }
         }
+    }
+
+    /** Records proven live stream frame activity from [targetUuid] for traffic-aware smart heartbeat. */
+    public suspend fun recordEffectiveDesktopStreamActivity(targetUuid: String? = null) {
+        val nowMs = currentTimeMillis()
+        stateMutex.withLock {
+            val key = desktopHealthKey(targetUuid)
+            val health = desktopHealthByUuid.getOrPut(key) { DesktopTransportHealth() }
+            health.lastEffectiveTrafficAtMs = nowMs
+        }
+    }
+
+    public suspend fun lastEffectiveDesktopTrafficAtMs(targetUuid: String? = null): Long = stateMutex.withLock {
+        desktopHealthByUuid[desktopHealthKey(targetUuid)]?.lastEffectiveTrafficAtMs ?: 0L
     }
 
     internal suspend fun currentEwmaRttMs(): Long? = stateMutex.withLock {
         ewmaRttMs?.toLong()
     }
 
-    internal suspend fun adaptiveDefaultProxyTimeoutMs(): Long = stateMutex.withLock {
-        ConnectionPowerPolicy.adaptiveUnaryTimeoutMs(ewmaRttMs, defaultTimeoutMs = 12_000L)
+    internal suspend fun currentRelayControlEwmaRttMs(): Long? = stateMutex.withLock {
+        relayControlEwmaRttMs?.toLong()
+    }
+
+    internal suspend fun currentDesktopEwmaRttMs(targetUuid: String? = null): Long? = stateMutex.withLock {
+        desktopHealthByUuid[desktopHealthKey(targetUuid)]?.ewmaRttMs?.toLong()
+    }
+
+    internal suspend fun adaptiveDefaultProxyTimeoutMs(targetUuid: String? = null): Long = stateMutex.withLock {
+        val targetRtt = desktopHealthByUuid[desktopHealthKey(targetUuid)]?.ewmaRttMs ?: ewmaRttMs
+        ConnectionPowerPolicy.adaptiveUnaryTimeoutMs(targetRtt, defaultTimeoutMs = 12_000L)
+    }
+
+    private fun isMetadataSheddingActiveLocked(nowMs: Long, targetUuid: String?): Boolean {
+        if (nowMs < serverRateLimitUntilMs) return true
+        if (nowMs < relayControlSheddingUntilMs) return true
+        val health = desktopHealthByUuid[desktopHealthKey(targetUuid)]
+        return health != null && nowMs < health.sheddingUntilMs
     }
 
     @Throws(Throwable::class)
-    public suspend fun isWeakNetworkLink(): Boolean = stateMutex.withLock {
+    public suspend fun isWeakNetworkLink(targetUuid: String? = null): Boolean = stateMutex.withLock {
         val nowMs = currentTimeMillis()
-        if (nowMs < metadataSheddingUntilMs) return@withLock true
-        val ewma = ewmaRttMs ?: return@withLock false
+        if (isMetadataSheddingActiveLocked(nowMs, targetUuid)) return@withLock true
+        val ewma = desktopHealthByUuid[desktopHealthKey(targetUuid)]?.ewmaRttMs ?: ewmaRttMs ?: return@withLock false
         ewma >= ConnectionPowerPolicy.EWMA_WEAK_NETWORK_RTT_MS.toDouble()
     }
 
     @Throws(Throwable::class)
-    public suspend fun hasFastHealthyLinkForStreamRecovery(): Boolean = stateMutex.withLock {
+    public suspend fun hasFastHealthyLinkForStreamRecovery(targetUuid: String? = null): Boolean = stateMutex.withLock {
         val nowMs = currentTimeMillis()
-        nowMs >= metadataSheddingUntilMs &&
+        !isMetadataSheddingActiveLocked(nowMs, targetUuid) &&
             consecutiveFastCoreSuccesses >= ConnectionPowerPolicy.STREAM_FAST_RECOVERY_SUCCESS_THRESHOLD
     }
 
@@ -1337,9 +1492,10 @@ public class AntigravityKmpRpcClient(
         isReachable: Boolean = true,
         isExpensiveOrCellular: Boolean = false,
         isConstrainedLowData: Boolean = false,
+        targetUuid: String? = null,
     ): NetworkQualityBudget = stateMutex.withLock {
         val nowMs = currentTimeMillis()
-        val tunnelDegraded = nowMs < metadataSheddingUntilMs
+        val tunnelDegraded = isMetadataSheddingActiveLocked(nowMs, targetUuid)
         networkQualityTracker.classify(
             isReachable = isReachable,
             isExpensiveOrCellular = isExpensiveOrCellular,
@@ -1351,7 +1507,7 @@ public class AntigravityKmpRpcClient(
 
     @Throws(Throwable::class)
     public suspend fun recordTestEwmaSampleMs(sampleMs: Long) {
-        recordCoreRelayTransportSuccess(elapsedMs = sampleMs)
+        recordRelayControlPlaneSuccess(elapsedMs = sampleMs)
     }
 
     private suspend fun acquirePostResetPreWarmLeader(): CompletableDeferred<Unit>? {
@@ -1394,8 +1550,8 @@ public class AntigravityKmpRpcClient(
         return ConnectionPowerPolicy.parseRetryAfterDelayMs(raw)
     }
 
-    internal suspend fun isMetadataSheddingActive(): Boolean = stateMutex.withLock {
-        currentTimeMillis() < metadataSheddingUntilMs
+    internal suspend fun isMetadataSheddingActive(targetUuid: String? = null): Boolean = stateMutex.withLock {
+        isMetadataSheddingActiveLocked(currentTimeMillis(), targetUuid)
     }
 
     /**
@@ -1424,9 +1580,15 @@ public class AntigravityKmpRpcClient(
             unaryPoolResetCount += 1
             if (includeStreaming) {
                 streamingPoolResetCount += 1
-                consecutiveCoreRelayTransportFailures = 0
+                consecutiveRelayControlFailures = 0
                 consecutiveFastCoreSuccesses = 0
-                metadataSheddingUntilMs = 0L
+                relayControlSheddingUntilMs = 0L
+                for (health in desktopHealthByUuid.values) {
+                    health.consecutiveFailures = 0
+                    health.consecutiveSuccessesSinceDegraded = 0
+                    health.sheddingUntilMs = 0L
+                }
+                // Preserve `serverRateLimitUntilMs`: resetting local sockets does not lift server Retry-After.
                 readMicroCache.clear()
                 if (enablePostResetPreWarm) {
                     needsPostResetPreWarm = true
@@ -2378,13 +2540,13 @@ public class AntigravityKmpRpcClient(
             throw e
         } catch (e: AntigravityRpcError) {
             if (isTransportTimeoutError(e) || (e is AntigravityRpcError.HttpError && e.statusCode in setOf(502, 503, 504))) {
-                recordCoreRelayTransportFailure()
+                recordRelayControlPlaneFailure()
             }
             throw e
         } catch (e: Throwable) {
             if (!hasHandshakeBudgetAtLeast(2_500L)) {
                 recordHandshakeTrace("list(u=$activeAuthUser):err_noBudget(${e::class.simpleName})")
-                recordCoreRelayTransportFailure()
+                recordRelayControlPlaneFailure()
                 throw e
             }
             val retryTimeoutMs = remainingHandshakeBudgetMs(minMs = 1_500L, maxMs = timeoutMs)
@@ -2403,12 +2565,12 @@ public class AntigravityKmpRpcClient(
                 if (isTransportTimeoutError(retryErr) ||
                     (retryErr is AntigravityRpcError.HttpError && retryErr.statusCode in setOf(502, 503, 504))
                 ) {
-                    recordCoreRelayTransportFailure()
+                    recordRelayControlPlaneFailure()
                 }
                 throw retryErr
             } catch (retryErr: Throwable) {
                 recordHandshakeTrace("list(u=$activeAuthUser):err(${retryErr::class.simpleName})")
-                recordCoreRelayTransportFailure()
+                recordRelayControlPlaneFailure()
                 throw retryErr
             }
         }
@@ -2439,7 +2601,7 @@ public class AntigravityKmpRpcClient(
                 null
             }
             if (retryAfterMs != null) {
-                recordRateLimitOrOverloadHint(retryAfterMs)
+                recordRateLimitOrOverloadHint(retryAfterMs, lockGlobalUntilDeadline = false)
             }
             if (transportRetryDelayMs > 0L) {
                 val defaultBackoffMs = if (transientRetry == 1) 350L else 800L
@@ -2574,11 +2736,11 @@ public class AntigravityKmpRpcClient(
                 extractRetryAfterDelayMs(respHeaders)?.let { recordRateLimitOrOverloadHint(it) }
             }
             if (statusCode in setOf(429, 502, 503, 504)) {
-                recordCoreRelayTransportFailure()
+                recordRelayControlPlaneFailure()
             }
             throw AntigravityRpcError.HttpError(statusCode, unwrapErrorBodyText(rawBytes, respHeaders))
         }
-        recordCoreRelayTransportSuccess(elapsedMs = (currentTimeMillis() - listStartMs).coerceAtLeast(0L))
+        recordRelayControlPlaneSuccess(elapsedMs = (currentTimeMillis() - listStartMs).coerceAtLeast(0L))
         if (!activeApiKey.isNullOrEmpty()) {
             stateMutex.withLock { currentRelayApiKey = activeApiKey }
             if (enableSharedOriginApiKeyCache && !isLoopbackRelayOrigin) {
@@ -4024,7 +4186,9 @@ public class AntigravityKmpRpcClient(
         ignoreCachedOfflineStatus: Boolean = false,
         allowTimeoutPoolResetRetry: Boolean = true,
     ): Pair<DecodedProxyCommandResponse, String> {
-        if (method in NON_CRITICAL_METADATA_RPC_METHODS && isMetadataSheddingActive()) {
+        val sheddingCheckTarget = instanceUuidOverride?.takeIf { it.isNotBlank() }
+            ?: currentResolvedInstanceUuid()
+        if (method in NON_CRITICAL_METADATA_RPC_METHODS && isMetadataSheddingActive(targetUuid = sheddingCheckTarget)) {
             shedMetadataRpcCount += 1
             throw AntigravityRpcError.HttpError(
                 503,
@@ -4181,7 +4345,7 @@ public class AntigravityKmpRpcClient(
     ): Pair<DecodedProxyCommandResponse, String> {
         val preWarmLeaderGate = acquirePostResetPreWarmLeader()
         val url = "$relayOrigin${SapisidHashGenerator.API_SERVICE_PREFIX}/ProxyCommand?\$unique=$method"
-        val defaultTimeoutMs = adaptiveDefaultProxyTimeoutMs()
+        val defaultTimeoutMs = adaptiveDefaultProxyTimeoutMs(targetUuid = initialTargetUuid)
         val effectiveTimeoutMs = perCallTimeoutMs ?: if (method in EXPLICIT_USER_INTERACTIVE_WRITE_METHODS) {
             maxOf(defaultTimeoutMs, INTERACTIVE_WRITE_MIN_TIMEOUT_MS)
         } else {
@@ -4456,7 +4620,12 @@ public class AntigravityKmpRpcClient(
             val decoded = CloudRelayJspbCodec.decodeProxyCommandResponse(rawBytes, respHeaders)
             markRelayInstanceVerified(targetUuid)
             if (method !in NON_CRITICAL_METADATA_RPC_METHODS) {
-                recordCoreRelayTransportSuccess(elapsedMs = (currentTimeMillis() - callStartMs).coerceAtLeast(0L))
+                recordDesktopTransportSuccess(
+                    targetUuid = targetUuid,
+                    method = method,
+                    elapsedMs = (currentTimeMillis() - callStartMs).coerceAtLeast(0L),
+                    responseBytes = rawBytes.size.toLong(),
+                )
             }
             val resultPair = decoded to targetUuid
             if (enableReadMicroCache && !ignoreCachedOfflineStatus && perCallTimeoutMs == null && microCacheTtlMsForMethod(method) != null) {
@@ -4539,7 +4708,10 @@ public class AntigravityKmpRpcClient(
                 e !is AntigravityRpcError ||
                 (e is AntigravityRpcError.HttpError && e.statusCode in setOf(502, 503, 504))
             if (isTransientRelayTransportError && !isNonCriticalMetadataRpc && !isBestEffortSearchRpc && !isTightBudgetTimeout) {
-                recordCoreRelayTransportFailure()
+                recordDesktopTransportFailure(
+                    targetUuid = initialTargetUuid,
+                    isBulkRead = method in TRAJECTORY_READ_METHODS,
+                )
             }
             if (isInstanceUnregistered && !ignoreCachedOfflineStatus) {
                 markRelayInstanceDead(initialTargetUuid, reasonIsUnregistered = true)

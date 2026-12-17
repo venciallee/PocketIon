@@ -2509,6 +2509,8 @@ extension AntigravitySessionStore {
         if isLive && kmpEngine == nil && rpcClient == nil {
             return false
         }
+        beginInteractivePriorityRequest()
+        defer { endInteractivePriorityRequest() }
         optimisticActiveUntilByCascadeId.removeValue(forKey: cid)
         syncedStepsMarkerByCascadeId.removeValue(forKey: cid)
         manuallyCancelledCascadeIds.insert(cid)
@@ -2954,6 +2956,8 @@ extension AntigravitySessionStore {
         if isLive && kmpEngine == nil && rpcClient == nil {
             return false
         }
+        beginInteractivePriorityRequest()
+        defer { endInteractivePriorityRequest() }
         if targetStep == nil && isLive {
             let isCloud = resolveEffectiveCloudRuntime(for: resolvedCid, summary: summary)
             if let engine = kmpEngine {
