@@ -692,7 +692,7 @@ public class AntigravityKmpRpcClient(
     private val searchFilesTimeoutCooldownByWorkspaceKey = linkedMapOf<String, Long>()
     private val pinnedInstanceByCascadeId = linkedMapOf<String, CascadeHostPin>()
     private val monotonicOriginMark = kotlin.time.TimeSource.Monotonic.markNow()
-    internal var monotonicClockMs: () -> Long = { monotonicOriginMark.elapsedNow().inWholeMilliseconds }
+    public var monotonicClockMs: () -> Long = { monotonicOriginMark.elapsedNow().inWholeMilliseconds }
     internal var lightweightProbeBudgetMs: Long = DEFAULT_LIGHTWEIGHT_PROBE_BUDGET_MS
     internal var explicitProbeBudgetMs: Long = DEFAULT_EXPLICIT_PROBE_BUDGET_MS
     internal var probePeerFastJoinCapMs: Long = DEFAULT_PROBE_PEER_FAST_JOIN_CAP_MS
