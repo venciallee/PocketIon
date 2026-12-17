@@ -32,6 +32,53 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
     private var searchWorkspaceFilesServerError = false
     private var searchWorkspaceFilesUnsupported = false
     private var recordedSentMessageBodies: [String] = []
+    /// Ring buffer of recent requests for `[UITEST-DIAG]` output. Batch E2E only exposes the text
+    /// log, so when a live-sync assertion fails this shows which RPCs the app actually made.
+    private var requestLog: [String] = []
+    private let requestLogStart = Date()
+    private var recordedStartCascadeBodies: [String] = []
+
+    func requestLogSnapshot(matching filter: String? = nil, last count: Int = 40) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        let rows = filter.map { needle in requestLog.filter { $0.contains(needle) } } ?? requestLog
+        return rows.suffix(count).joined(separator: " | ")
+    }
+
+    func startCascadeBodiesSnapshot() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recordedStartCascadeBodies
+    }
+
+    private func recordRequest(path: String, bodyData: Data, statusCode: Int, responseBody: Data) {
+        let method = path.split(separator: "/").last.map(String.init) ?? path
+        let body = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+        var fields: [String] = []
+        let interaction = body["interaction"] as? [String: Any]
+        if let cid = (body["cascadeId"] as? String) ?? (interaction?["trajectoryId"] as? String) {
+            fields.append("cid=\(cid)")
+        }
+        if let start = body["startIndex"] { fields.append("start=\(start)") }
+        if let end = body["endIndex"] { fields.append("end=\(end)") }
+        if let uris = body["workspaceUris"] { fields.append("ws=\(uris)") }
+        if method == "GetCascadeTrajectorySteps",
+           let resp = try? JSONSerialization.jsonObject(with: responseBody) as? [String: Any],
+           let steps = resp["steps"] as? [Any] {
+            fields.append("got=\(steps.count)")
+        }
+        if method == "JetboxSubscribeToSummaries" || method == "GetAllCascadeTrajectories" {
+            let counts = summariesMap.keys.sorted().compactMap { key -> String? in
+                guard key.hasPrefix("cid-sample-review") || key.hasPrefix("cid-live-created") else { return nil }
+                return "\(key)#\(summariesMap[key]?["stepCount"] ?? "?")"
+            }
+            fields.append("sum=\(counts.joined(separator: ","))")
+        }
+        let elapsed = String(format: "%.1f", Date().timeIntervalSince(requestLogStart))
+        let row = "t+\(elapsed) \(method) \(statusCode)" + (fields.isEmpty ? "" : " " + fields.joined(separator: " "))
+        requestLog.append(row)
+        if requestLog.count > 400 { requestLog.removeFirst(requestLog.count - 400) }
+    }
 
     func searchWorkspaceFilesCount() -> Int {
         lock.lock()
@@ -468,6 +515,9 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         let bodyData = rawData.subdata(in: bodyStart..<min(rawData.count, bodyStart + expectedBodyBytes))
 
         let (statusCode, contentType, responseBody) = routeRequest(path: path, bodyData: bodyData)
+        lock.lock()
+        recordRequest(path: path, bodyData: bodyData, statusCode: statusCode, responseBody: responseBody)
+        lock.unlock()
         var headerLines = "HTTP/1.1 \(statusCode) OK\r\n"
         headerLines += "Content-Type: \(contentType)\r\n"
         headerLines += "Content-Length: \(responseBody.count)\r\n"
@@ -653,6 +703,7 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
             responseDict = ["sidecarId": sid, "ok": true]
         } else if path.hasSuffix("/StartCascade") {
             createdCounter += 1
+            recordedStartCascadeBodies.append(String(decoding: bodyData, as: UTF8.self))
             // Real Desktop cascade ids are UUIDs and never repeat. A per-server token keeps ids unique
             // across tests: the app's on-disk projection cache survives relaunches, and in Batch #38 the
             // `cid-live-created-1` that testComposeFAB made in the Cloud project was reused by the next
@@ -1168,6 +1219,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             if chatList.exists { chatList.swipeUp(velocity: .fast); chatList.swipeUp(velocity: .fast) }
             let afterManualScroll = waitForTextContaining("第 4 轮回复完成", in: app, timeout: 3)
             print("[UITEST-DIAG] long-thread miss: turn1Visible=\(first) foundAfterManualScroll=\(afterManualScroll) chatListExists=\(chatList.exists)")
+            print("[UITEST-DIAG] long-thread requests: \(server.requestLogSnapshot(last: 80))")
         }
         XCTAssertTrue(
             longThreadArrived,
@@ -2980,11 +3032,22 @@ final class AntigravityInteractiveUITests: XCTestCase {
         // Complete prompt & send -> verify server received `/plan /grill-me audit auth` + all 3 typed mention items
         composerInput.typeText("audit auth")
         XCTAssertTrue(sendButton.waitForExistence(timeout: 4) && sendButton.isEnabled)
+        let homeSelectorBeforeSend = app.descendants(matching: .any)["home-project-selector"].firstMatch
+        let homeProjectLabelBeforeSend = homeSelectorBeforeSend.exists ? homeSelectorBeforeSend.label : "<none>"
         sendButton.tap()
 
         XCTAssertTrue(
             waitForTextContaining("收到来自 iOS 真模拟器的实时指令", in: app, timeout: 15),
             "Sending combined / + @ prompt must start cascade and render streamed reply"
+        )
+        // Batch #38/#39: this new chat sometimes opened as the Cloud iOSAntigravity project, so
+        // the `@read` search below went nowhere. Log where the chat landed and what the app sent.
+        let newChatHeader = app.buttons["btn-chat-header-host-info"]
+        let newChatHeaderLabel = newChatHeader.waitForExistence(timeout: 3) ? newChatHeader.label : "<none>"
+        print(
+            "[UITEST-DIAG] slash new chat: homeProjectBeforeSend='\(homeProjectLabelBeforeSend)' "
+                + "header='\(newChatHeaderLabel)' startCascadeBodies=\(server.startCascadeBodiesSnapshot()) "
+                + "requests=\(server.requestLogSnapshot(last: 30))"
         )
         let sentComboVerified = waitUntilCondition(timeout: 6.0) {
             server.sentMessageBodiesSnapshot().contains { body in
@@ -3034,7 +3097,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             // Batch #37: the popup stayed open with no rows and no SearchWorkspaceFiles("read")
             // reached the host. Log it, then re-type the last character so the composer emits a
             // fresh text change, which is what a user would do.
-            print("[UITEST-DIAG] @read mention miss: searchReqs=\(server.searchWorkspaceFilesRequestsSnapshot())")
+            print("[UITEST-DIAG] @read mention miss: searchReqs=\(server.searchWorkspaceFilesRequestsSnapshot()) requests=\(server.requestLogSnapshot(last: 30))")
             chatInput.typeText(XCUIKeyboardKey.delete.rawValue + "d")
         }
         let readmeFound = readmeRow.waitForExistence(timeout: 6)
