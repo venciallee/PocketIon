@@ -2870,6 +2870,8 @@ final class AntigravityCompatibilityTests: XCTestCase {
             cascadeId: localCid,
             knownStepCount: 60,
             isCloud: false,
+            preferTailOnly: false,
+            allowFullHistory: true,
             onPartialSteps: { _ in }
         )
         XCTAssertEqual(steps.count, 32, "Must preserve 32 tail steps when full 0..60 ProxyCommand times out")
@@ -3044,6 +3046,8 @@ final class AntigravityCompatibilityTests: XCTestCase {
             cascadeId: cloudCid,
             knownStepCount: 0,
             isCloud: true,
+            preferTailOnly: false,
+            allowFullHistory: true,
             onPartialSteps: { _ in }
         )
         XCTAssertFalse(probeBox.sawInitialBounds(), "Relay fallback for knownStepCount=0 must NOT send a 2-RTT [0, 1) metadata probe")

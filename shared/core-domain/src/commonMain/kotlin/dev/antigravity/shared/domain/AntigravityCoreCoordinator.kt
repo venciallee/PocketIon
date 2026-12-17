@@ -78,6 +78,7 @@ import dev.antigravity.shared.protocol.HostCapabilityProfile
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.AdaptiveNetworkQualityTracker
 import dev.antigravity.shared.protocol.BackendHandshakeResult
+import dev.antigravity.shared.protocol.CacheLookupTier
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import dev.antigravity.shared.protocol.NetworkQualityBudget
 import dev.antigravity.shared.protocol.NetworkQualityTier
@@ -2417,6 +2418,7 @@ public class AntigravityCoreCoordinator(
         forceRefresh = true,
         bypassIdleCache = true,
         preferTailOnly = false,
+        allowFullHistory = true,
         showLatestSyncIndicator = false,
     )
 
@@ -2457,6 +2459,7 @@ public class AntigravityCoreCoordinator(
         if (missingRange == null) {
             // 0-RTT Range Cache hit: the requested earlier window `[requestedWindowStart, beforeStepIndex)`
             // is already cached locally (e.g., from an earlier interval before a reconnect tail jump).
+            connectionStore.activeClient()?.operationTrace?.recordCacheLookup(CacheLookupTier.L1_MEMORY)
             val cachedPage = rangeCacheBeforeFetch.filter { it.stepIndex in requestedWindowStart until beforeStepIndex }
             if (cachedPage.isEmpty()) {
                 return existingBeforeFetch
@@ -2485,6 +2488,7 @@ public class AntigravityCoreCoordinator(
         val effectiveKnownCount = maxOf(knownStepCount, summary?.stepCount ?: 0, beforeStepIndex)
         val client = connectionStore.activeClient()
             ?: throw AntigravityRpcError.HttpError(503, "Selected Antigravity Desktop host is offline")
+        client.operationTrace.recordCacheLookup(CacheLookupTier.MISS)
         val conn = connectionStore.state.value
         val resolvedTargetUuid = resolveLiveRelayTargetUuid(
             rawUuid = instanceUuidOverride ?: summary?.originInstanceUuid,
@@ -3192,6 +3196,7 @@ public class AntigravityCoreCoordinator(
                                             reason = "live_stream_stall",
                                             force = false,
                                             includeStreaming = true,
+                                            includeUnary = false,
                                         )
                                     } catch (cancelErr: CancellationException) {
                                         throw cancelErr
@@ -3232,6 +3237,7 @@ public class AntigravityCoreCoordinator(
                                     reason = "live_stream_error",
                                     force = false,
                                     includeStreaming = true,
+                                    includeUnary = false,
                                 )
                             } catch (cancelErr: CancellationException) {
                                 throw cancelErr
@@ -3596,7 +3602,8 @@ public class AntigravityCoreCoordinator(
         instanceUuidOverride: String?,
         forceRefresh: Boolean,
         bypassIdleCache: Boolean = forceRefresh,
-        preferTailOnly: Boolean = !forceRefresh,
+        preferTailOnly: Boolean = true,
+        allowFullHistory: Boolean = false,
         showLatestSyncIndicator: Boolean = false,
     ): List<CascadeStep> {
         chatStore.setActiveCascade(cascadeId, markSyncingLatest = showLatestSyncIndicator)
@@ -3769,7 +3776,8 @@ public class AntigravityCoreCoordinator(
                 forceRefresh = forceRefresh,
                 bypassIdleCache = bypassIdleCache || forceRefresh || preemptedTarget,
                 hasIncompleteSummarySync = conversationSyncStore.state.value.hasIncompleteSummarySync,
-                preferTailOnly = preferTailOnly && !forceRefresh,
+                preferTailOnly = preferTailOnly,
+                allowFullHistory = allowFullHistory,
                 showLatestSyncIndicator = showLatestSyncIndicator,
                 suppressTransientTimeoutBanner = conversationSyncStore.state.value.isStreamHealthy,
                 onPartialSteps = { partial ->
@@ -6272,7 +6280,9 @@ public class AntigravityCoreCoordinator(
         isInitialSync: Boolean,
     ) {
         if (transitions.isNotEmpty()) {
-            chatStore.syncSubagentWaitingStepsFromSummaries(transitions.map { it.updated })
+            val updatedSummaries = transitions.map { it.updated }
+            chatStore.syncSubagentWaitingStepsFromSummaries(updatedSummaries)
+            chatStore.reconcileSupersededCachedWaitingSteps(updatedSummaries)
             for ((previous, updated) in transitions) {
                 val cid = updated.cascadeId
                 if (cid.isBlank()) continue

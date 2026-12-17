@@ -29,6 +29,8 @@ import dev.antigravity.shared.platform.InMemoryPreferencesStore
 import dev.antigravity.shared.platform.KeyValuePreferencesStore
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.AntigravityRpcError
+import dev.antigravity.shared.protocol.CacheLookupTier
+import dev.antigravity.shared.protocol.OperationDiagnosticTrace
 import dev.antigravity.shared.protocol.HostCapability
 import dev.antigravity.shared.protocol.InteractionBuilder
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
@@ -181,17 +183,32 @@ public data class CascadeChatState(
             .orEmpty()
             .filter { it.isWaitingForUser }
 
-    public fun pendingWaitingStepsFor(cascadeId: String): List<CascadeStep> {
+    public fun pendingWaitingStepsFor(
+        cascadeId: String,
+        authoritativeSummary: CascadeSummary? = null,
+    ): List<CascadeStep> {
         val merged = linkedMapOf<String, CascadeStep>()
         val unconfirmedIndices = pendingOptimisticStepIndicesByCascadeId[cascadeId].orEmpty()
         for (step in CascadeStep.activeMainWaitingSteps(stepsByCascadeId[cascadeId].orEmpty(), unconfirmedIndices)) {
-            merged[step.waitingInteractionKey] = step
+            if (!isWaitingStepSupersededBySummary(step, authoritativeSummary)) {
+                merged[step.waitingInteractionKey] = step
+            }
         }
         for (step in pendingSubagentWaitingStepsByCascadeId[cascadeId].orEmpty()) {
-            if (step.isWaitingForUser) merged[step.waitingInteractionKey] = step
+            if (step.isWaitingForUser && !isWaitingStepSupersededBySummary(step, authoritativeSummary)) {
+                merged[step.waitingInteractionKey] = step
+            }
         }
         return merged.values.toList()
     }
+
+    public val isPendingApprovalSyncUnverified: Boolean
+        get() = activePendingWaitingSteps.isNotEmpty() && stepLoadErrorText != null
+
+    public fun isPendingApprovalSyncUnverifiedFor(cascadeId: String): Boolean =
+        pendingWaitingStepsFor(cascadeId).isNotEmpty() &&
+            activeCascadeId == cascadeId &&
+            stepLoadErrorText != null
 
     public val activePendingWaitingSteps: List<CascadeStep>
         get() = pendingWaitingStepsFor(activeCascadeId)
@@ -228,6 +245,24 @@ public data class CascadeChatState(
     public companion object {
         public fun approvalStateKey(cascadeId: String, step: CascadeStep): String =
             "$cascadeId|${step.waitingInteractionKey}"
+
+        public fun isWaitingStepSupersededBySummary(
+            step: CascadeStep,
+            summary: CascadeSummary?,
+        ): Boolean {
+            if (summary == null) return false
+            if (summary.status == CortexStepStatus.WAITING || summary.status == CortexStepStatus.BLOCKED) return false
+            if (summary.pendingWaitingSteps.any { it.isWaitingForUser }) return false
+            if (step.isSubagentWaitingStep && summary.blockedSubagentCount > 0) return false
+            return when (summary.status) {
+                CortexStepStatus.DONE,
+                CortexStepStatus.ERROR,
+                CortexStepStatus.CANCELLED,
+                CortexStepStatus.UNSPECIFIED -> summary.stepCount > step.stepIndex
+                CortexStepStatus.IN_PROGRESS -> summary.stepCount > step.stepIndex + 1
+                else -> false
+            }
+        }
     }
 }
 
@@ -1743,6 +1778,7 @@ public class CascadeChatDomainStore(
     public suspend fun loadCachedSteps(cascadeId: String): List<CascadeStep> {
         val cached = projectionStorage.loadSteps(cascadeId)
         if (cached.isNotEmpty()) {
+            OperationDiagnosticTrace.shared.recordCacheLookup(CacheLookupTier.L2_DISK)
             putSteps(cascadeId, cached)
         }
         return cached
@@ -1776,6 +1812,69 @@ public class CascadeChatDomainStore(
         if (cascadeId.isEmpty()) return
         syncedMarkersByCascadeId.update { prev ->
             if (cascadeId in prev) prev - cascadeId else prev
+        }
+    }
+
+    /**
+     * Resolves stale cached `WAITING` / `BLOCKED` steps when an authoritative summary proves
+     * Desktop has already moved past the approval (e.g. approved directly on Desktop while mobile
+     * step sync was failing with 504).
+     */
+    public fun reconcileSupersededCachedWaitingSteps(summaries: List<CascadeSummary>) {
+        if (summaries.isEmpty()) return
+        _state.update { prev ->
+            var nextStepsById = prev.stepsByCascadeId
+            var nextSubagentWaitings = prev.pendingSubagentWaitingStepsByCascadeId
+            var nextRevisions = prev.timelineRevisionByCascadeId
+            var changed = false
+            for (summary in summaries) {
+                val cid = summary.cascadeId
+                if (cid.isEmpty()) continue
+                val cachedSteps = nextStepsById[cid]
+                if (!cachedSteps.isNullOrEmpty()) {
+                    val unconfirmed = prev.pendingOptimisticStepIndicesByCascadeId[cid].orEmpty()
+                    var stepsMutated = false
+                    val reconciled = cachedSteps.map { step ->
+                        if (step.isWaitingForUser &&
+                            step.stepIndex !in unconfirmed &&
+                            CascadeChatState.isWaitingStepSupersededBySummary(step, summary)
+                        ) {
+                            stepsMutated = true
+                            step.copy(status = CortexStepStatus.DONE)
+                        } else {
+                            step
+                        }
+                    }
+                    if (stepsMutated) {
+                        nextStepsById = nextStepsById + (cid to reconciled)
+                        nextRevisions = nextRevisions + (cid to ((nextRevisions[cid] ?: 0L) + 1L))
+                        changed = true
+                    }
+                }
+                val subWaitings = nextSubagentWaitings[cid]
+                if (!subWaitings.isNullOrEmpty()) {
+                    val remainingSub = subWaitings.filterNot {
+                        CascadeChatState.isWaitingStepSupersededBySummary(it, summary)
+                    }
+                    if (remainingSub.size != subWaitings.size) {
+                        nextSubagentWaitings = if (remainingSub.isEmpty()) {
+                            nextSubagentWaitings - cid
+                        } else {
+                            nextSubagentWaitings + (cid to remainingSub)
+                        }
+                        changed = true
+                    }
+                }
+            }
+            if (!changed) {
+                prev
+            } else {
+                prev.copy(
+                    stepsByCascadeId = nextStepsById,
+                    pendingSubagentWaitingStepsByCascadeId = nextSubagentWaitings,
+                    timelineRevisionByCascadeId = nextRevisions,
+                )
+            }
         }
     }
 
@@ -2320,6 +2419,7 @@ public class CascadeChatDomainStore(
         forceRefresh: Boolean = false,
         bypassIdleCache: Boolean = false,
         preferTailOnly: Boolean = true,
+        allowFullHistory: Boolean = false,
         showLatestSyncIndicator: Boolean = false,
         hasIncompleteSummarySync: Boolean = false,
         suppressTransientTimeoutBanner: Boolean = false,
@@ -2444,6 +2544,7 @@ public class CascadeChatDomainStore(
                         it
                     }
                 }
+                activeClient.operationTrace.recordCacheLookup(CacheLookupTier.L1_MEMORY)
                 return existingSteps
             }
         }
@@ -2485,6 +2586,7 @@ public class CascadeChatDomainStore(
         _state.update { it.copy(inFlightForegroundSyncCascadeIds = it.inFlightForegroundSyncCascadeIds + cascadeId) }
 
         return try {
+            activeClient.operationTrace.recordCacheLookup(CacheLookupTier.MISS)
             // Run the network fetch, decode and merge off the caller thread, but only after the
             // in-flight marker above is set synchronously so UI de-dupe guards observe it immediately.
             withContext(workDispatcher) {
@@ -2498,7 +2600,9 @@ public class CascadeChatDomainStore(
                         isCloud = isCloud,
                         instanceUuidOverride = instanceUuidOverride,
                         existingSteps = if (forceRefresh) emptyList() else confirmedServerSteps(cascadeId),
-                        preferTailOnly = preferTailOnly && !forceRefresh,
+                        preferTailOnly = preferTailOnly,
+                        forceRefresh = forceRefresh,
+                        allowFullHistory = allowFullHistory,
                         onPartialSteps = { partial ->
                             if (partial.isNotEmpty()) {
                                 val hasRenderable = partial.any { it.hasRenderableChatContent }

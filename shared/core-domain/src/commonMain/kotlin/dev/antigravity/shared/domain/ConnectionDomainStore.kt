@@ -1459,6 +1459,7 @@ public class ConnectionDomainStore(
             )
         }
         val client = existingClient
+        val probeStartedAtMs = currentTimeMillis()
         val stateAtStart = _state.value
         val probeStartedHostId = stateAtStart.activeHost?.instanceId
         val shouldPreserveLiveCache = deferOfflineTransition &&
@@ -1486,6 +1487,7 @@ public class ConnectionDomainStore(
                     markAllChannelHostsOffline(
                         error = e,
                         preserveCloudOnline = stateAtStart.isCloudOnline && e !is AntigravityRpcError.Unauthorized && !isDefiniteOffline,
+                        failureStartedAtMs = probeStartedAtMs,
                     )
                 }
             }
@@ -1508,13 +1510,30 @@ public class ConnectionDomainStore(
         }
 
         val wasOnline = stateAtStart.isConnected && stateAtStart.activeHost?.isOnline == true
+        val probeResolvedAtMs = currentTimeMillis()
         if (result.isSelectedHostOnline) {
             reconnectAttempt = 0
+            recordConfirmedHostOnline(result.activeRelayInstance?.uuid ?: probeStartedHostId, probeResolvedAtMs)
+            for (inst in result.availableRelayInstances) {
+                if (inst.status.isReachable) {
+                    recordConfirmedHostOnline(inst.uuid, probeResolvedAtMs)
+                }
+            }
             if (!wasOnline) {
                 recordDiagnosticEvent("probe-recovered", "Host reachable (${result.latencyMs}ms)")
             }
-        } else if (wasOnline) {
-            recordDiagnosticEvent("probe-offline", "Host offline (e2e=$verifyEndToEnd)")
+        } else {
+            val targetHostId = result.activeRelayInstance?.uuid ?: probeStartedHostId
+            if (isOfflineTransitionStale(targetHostId, probeStartedAtMs)) {
+                recordDiagnosticEvent(
+                    "stale-offline-rejected",
+                    "Ignored stale probe-offline started before newer confirmed online state",
+                )
+                return result
+            }
+            if (wasOnline) {
+                recordDiagnosticEvent("probe-offline", "Host offline (e2e=$verifyEndToEnd)")
+            }
         }
         var hostsToPersist: List<RemoteHostInstance>? = null
         var rotatedHostToPersist: Pair<RelayInstanceInfo, String>? = null
@@ -2008,12 +2027,48 @@ public class ConnectionDomainStore(
         }
     }
 
+    private val lastConfirmedOnlineAtMsByHostIdFlow = MutableStateFlow<Map<String, Long>>(emptyMap())
+
+    public fun recordConfirmedHostOnline(
+        hostId: String?,
+        timestampMs: Long = currentTimeMillis(),
+    ) {
+        val key = hostId?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        lastConfirmedOnlineAtMsByHostIdFlow.update { prev ->
+            val existing = prev[key] ?: 0L
+            if (timestampMs > existing) prev + (key to timestampMs) else prev
+        }
+    }
+
+    public fun lastConfirmedOnlineAtMs(hostId: String?): Long {
+        val key = hostId?.trim()?.takeIf { it.isNotEmpty() } ?: return 0L
+        return lastConfirmedOnlineAtMsByHostIdFlow.value[key] ?: 0L
+    }
+
+    private fun isOfflineTransitionStale(
+        hostId: String?,
+        failureStartedAtMs: Long?,
+    ): Boolean {
+        if (failureStartedAtMs == null || failureStartedAtMs <= 0L) return false
+        val confirmedAt = lastConfirmedOnlineAtMs(hostId)
+        return confirmedAt > failureStartedAtMs
+    }
+
     public fun markAllChannelHostsOffline(
         error: Throwable? = null,
         errorMessage: String? = null,
         preserveCloudOnline: Boolean = false,
+        failureStartedAtMs: Long? = null,
     ) {
         val isAuthError = error is AntigravityRpcError.Unauthorized
+        val activeHostId = _state.value.activeHost?.instanceId
+        if (!isAuthError && isOfflineTransitionStale(activeHostId, failureStartedAtMs)) {
+            recordDiagnosticEvent(
+                code = "stale-offline-rejected",
+                detail = "Ignored stale hosts-offline started before newer online confirmation",
+            )
+            return
+        }
         val resolvedMsg = errorMessage ?: when (error) {
             is AntigravityRpcError.Unauthorized -> error.detail.ifBlank { "Google session unauthorized: please sign in again." }
             is AntigravityRpcError.HttpError -> ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
@@ -2087,7 +2142,16 @@ public class ConnectionDomainStore(
     public fun markInstanceOffline(
         instanceUuid: String? = null,
         errorMessage: String? = null,
+        failureStartedAtMs: Long? = null,
     ) {
+        val effectiveTargetId = instanceUuid?.takeIf { it.isNotBlank() } ?: _state.value.activeHost?.instanceId
+        if (isOfflineTransitionStale(effectiveTargetId, failureStartedAtMs)) {
+            recordDiagnosticEvent(
+                code = "stale-offline-rejected",
+                detail = "Ignored stale instance-offline for ${effectiveTargetId?.take(8) ?: "active"} started before newer online confirmation",
+            )
+            return
+        }
         recordDiagnosticEvent(
             code = "instance-offline",
             detail = errorMessage ?: "Instance marked offline",

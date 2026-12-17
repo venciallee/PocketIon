@@ -657,6 +657,7 @@ public class ConversationSyncStore(
                                                                 reason = "summary_stream_active_silence_watchdog",
                                                                 force = false,
                                                                 includeStreaming = true,
+                                                                includeUnary = false,
                                                             )
                                                         } catch (ce: CancellationException) {
                                                             throw ce
@@ -740,6 +741,7 @@ public class ConversationSyncStore(
                                                 reason = "summary_stream_empty_eof",
                                                 force = false,
                                                 includeStreaming = true,
+                                                includeUnary = false,
                                             )
                                         } catch (cancelErr: CancellationException) {
                                             throw cancelErr
@@ -786,13 +788,15 @@ public class ConversationSyncStore(
                                     }
                                     if (!isActive) break
                                     if (!isDefiniteFatal) {
-                                        // Evict half-open VPN/CG-NAT HTTP/2 sockets before retrying so consecutive
-                                        // stream attempts do not repeatedly fail on the exact same dead connection.
+                                        // Evict only the streaming socket pool on summary stream errors so
+                                        // single stream drops / TTFB timeouts / Desktop tunnel errors never
+                                        // tear down a healthy unary HTTP/2 connection pool.
                                         try {
                                             client.resetTransportConnectionPool(
                                                 reason = "summary_stream_error",
                                                 force = false,
                                                 includeStreaming = true,
+                                                includeUnary = false,
                                             )
                                         } catch (cancelErr: CancellationException) {
                                             throw cancelErr

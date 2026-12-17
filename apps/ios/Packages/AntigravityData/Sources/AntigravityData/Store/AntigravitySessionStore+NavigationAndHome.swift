@@ -1038,24 +1038,54 @@ extension AntigravitySessionStore {
         pendingSubagentWaitingSteps(for: activeCascadeId)
     }
 
+    internal static func isWaitingStepSuperseded(
+        _ step: CascadeStep,
+        by summary: CascadeSummary?
+    ) -> Bool {
+        guard let summary else { return false }
+        if summary.status == .waiting || summary.status == .blocked { return false }
+        if summary.pendingWaitingSteps.contains(where: \.isWaitingForUser) { return false }
+        if step.isSubagentWaitingStep && summary.blockedSubagentCount > 0 { return false }
+        switch summary.status {
+        case .done, .error, .cancelled, .unspecified:
+            return summary.stepCount > step.stepIndex
+        case .inProgress:
+            return summary.stepCount > step.stepIndex + 1
+        default:
+            return false
+        }
+    }
+
     public func pendingWaitingSteps(for cascadeId: String) -> [CascadeStep] {
         var out: [CascadeStep] = []
         var seen = Set<String>()
+        let summary = summaries.first(where: {
+            $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
+        })
         let ignoredOptimisticIndices = unconfirmedOptimisticStepIndices(for: cascadeId)
         for step in CascadeStep.activeMainWaitingSteps(
             in: stepsByCascadeId[cascadeId] ?? [],
             ignoringStepIndices: ignoredOptimisticIndices
         ) {
-            if seen.insert(step.waitingInteractionKey).inserted {
+            if !Self.isWaitingStepSuperseded(step, by: summary),
+               seen.insert(step.waitingInteractionKey).inserted {
                 out.append(step)
             }
         }
         for step in pendingSubagentWaitingSteps(for: cascadeId) {
-            if seen.insert(step.waitingInteractionKey).inserted {
+            if !Self.isWaitingStepSuperseded(step, by: summary),
+               seen.insert(step.waitingInteractionKey).inserted {
                 out.append(step)
             }
         }
         return out
+    }
+
+    /// True when the active chat is showing a cached approval card while the latest step sync failed
+    /// or the host is currently offline, so the card has not yet been re-verified against live Desktop state.
+    public var isPendingApprovalSyncUnverified: Bool {
+        !pendingWaitingSteps(for: activeCascadeId).isEmpty
+            && (stepLoadErrorText != nil || !isSummaryHostOnline(activeSummary))
     }
 
     public var pendingWaitingStep: CascadeStep? {
@@ -1471,6 +1501,7 @@ extension AntigravitySessionStore {
         guard !isNetworkingSuspended else { return false }
         guard hostRefreshExecutorOverrideForTesting != nil || isDeviceNetworkReachable else { return false }
 
+        let scopeSyncStartedAt = Date()
         do {
             let result: ScopedWorkspaceSyncResult
             if let override = hostRefreshExecutorOverrideForTesting {
@@ -1570,7 +1601,7 @@ extension AntigravitySessionStore {
             }
 
             guard !isNetworkingSuspended else { return false }
-            await applyScopedHostRefreshResult(result, for: scope)
+            await applyScopedHostRefreshResult(result, for: scope, operationStartedAt: scopeSyncStartedAt)
             return result.targetReachable
         } catch {
             if Self.isBackendOfflineError(error) {
@@ -1579,6 +1610,18 @@ extension AntigravitySessionStore {
                         if case AntigravityRPCError.unauthorized = error { return true }
                         return false
                     }()
+                    if shouldRejectStaleOfflineTransition(
+                        hostId: id,
+                        hostname: name,
+                        operationStartedAt: scopeSyncStartedAt,
+                        isAuthError: isUnauthorized
+                    ) {
+                        recordConnectionDiagnostic(
+                            code: "stale-offline-rejected",
+                            detail: "\(name) stale scoped-sync-local-host-offline ignored after newer online confirmation"
+                        )
+                        return false
+                    }
                     let isDefinite = isUnauthorized || ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error)
                     let shouldMarkOffline: Bool
                     if activeHost.channel != .cloudRelay || isDefinite || !isLocalHostOnline(instanceId: id, hostname: name) {
@@ -1617,9 +1660,15 @@ extension AntigravitySessionStore {
 
     internal func applyScopedHostRefreshResult(
         _ result: ScopedWorkspaceSyncResult,
-        for scope: AgentsHostFilterScope
+        for scope: AgentsHostFilterScope,
+        operationStartedAt: Date? = nil
     ) async {
         if !result.relayInstances.isEmpty {
+            let confirmedNow = Date()
+            for inst in result.relayInstances where inst.status.isReachable {
+                recordConfirmedHostOnline(inst.uuid, at: confirmedNow)
+                recordConfirmedHostOnline(inst.name, at: confirmedNow)
+            }
             syncRelayInstancesToHosts(
                 result.relayInstances,
                 latencyMs: result.latencyMs > 0 ? result.latencyMs : lastPingLatencyMs
@@ -1631,6 +1680,17 @@ extension AntigravitySessionStore {
         cloudAgentWarmingUp = result.cloudWarmingUp
 
         if case .localHost(let targetId, let targetName) = scope, !result.targetReachable {
+            if shouldRejectStaleOfflineTransition(
+                hostId: targetId,
+                hostname: targetName,
+                operationStartedAt: operationStartedAt
+            ) {
+                recordConnectionDiagnostic(
+                    code: "stale-offline-rejected",
+                    detail: "\(targetName) stale scoped-sync-local-host-offline ignored after newer online confirmation"
+                )
+                return
+            }
             let listReportsReachable: Bool = {
                 if !result.relayInstances.isEmpty {
                     return result.relayInstances.contains { inst in

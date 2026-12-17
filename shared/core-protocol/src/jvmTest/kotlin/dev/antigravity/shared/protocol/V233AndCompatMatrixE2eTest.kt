@@ -189,7 +189,12 @@ class V233AndCompatMatrixE2eTest {
             assertEquals(CapabilitySupportState.SUPPORTED, profile.supportState(HostCapability.SIDE_QUESTION))
 
             // 7. Verify >600-step binary Protobuf ceiling bypass (ATC-15)
-            val allSteps = client.fetchAllTrajectorySteps("cas-large-605", knownStepCount = 605)
+            val allSteps = client.fetchAllTrajectorySteps(
+                "cas-large-605",
+                knownStepCount = 605,
+                preferTailOnly = false,
+                allowFullHistory = true,
+            )
             assertTrue(allSteps.size >= 605, "Expected >= 605 decoded binary protobuf steps, got ${allSteps.size}")
 
             client.close()

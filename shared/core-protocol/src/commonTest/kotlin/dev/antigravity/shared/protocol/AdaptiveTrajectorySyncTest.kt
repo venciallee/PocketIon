@@ -2155,6 +2155,8 @@ class AdaptiveTrajectorySyncTest {
         val full = client.fetchAllTrajectorySteps(
             cascadeId = "cas-long-100",
             knownStepCount = 100,
+            preferTailOnly = false,
+            allowFullHistory = true,
             onPartialSteps = { partialSnapshots.add(it) },
         )
         assertEquals(100, full.size)
@@ -2375,6 +2377,8 @@ class AdaptiveTrajectorySyncTest {
                 cascadeId = cloudCid,
                 knownStepCount = 100,
                 isCloud = true,
+                preferTailOnly = false,
+                allowFullHistory = true,
                 onPartialSteps = { partialPaints.add(it) },
             )
 
@@ -2824,6 +2828,8 @@ class AdaptiveTrajectorySyncTest {
                 cascadeId = localCid,
                 knownStepCount = knownStepCount,
                 isCloud = false,
+                preferTailOnly = false,
+                allowFullHistory = true,
                 onPartialSteps = { partialSnapshots.add(it) },
             )
 
@@ -3212,6 +3218,8 @@ class AdaptiveTrajectorySyncTest {
                 cascadeId = bareCid,
                 knownStepCount = 0,
                 isCloud = true,
+                preferTailOnly = false,
+                allowFullHistory = true,
                 onPartialSteps = { _ -> },
             )
             val streamReq = observedStreamReq.await()
@@ -7417,6 +7425,7 @@ class AdaptiveTrajectorySyncTest {
                 instanceUuidOverride = instanceUuid,
                 existingSteps = emptyList(),
                 preferTailOnly = false,
+                allowFullHistory = true,
             )
             assertEquals(123, fullSteps.size)
             assertEquals(0, fullSteps.first().stepIndex)

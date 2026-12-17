@@ -2923,6 +2923,8 @@ extension AntigravitySessionStore {
         var updatedHost = activeHost
         updatedHost.isOnline = true
         activeHost = updatedHost
+        recordConfirmedHostOnline(updatedHost.instanceId)
+        recordConfirmedHostOnline(updatedHost.hostname)
         if let idx = hosts.firstIndex(where: { $0.instanceId == updatedHost.instanceId }) {
             hosts[idx] = updatedHost
         }

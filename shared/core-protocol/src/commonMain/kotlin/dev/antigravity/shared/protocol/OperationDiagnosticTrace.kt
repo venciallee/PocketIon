@@ -286,9 +286,19 @@ public class OperationDiagnosticTrace(
         }
     }
 
-    public fun recordPoolReset(reason: String, includeStreaming: Boolean) {
+    public fun recordPoolReset(
+        reason: String,
+        includeStreaming: Boolean,
+        includeUnary: Boolean = true,
+    ) {
         val base = sanitizeToken(reason, fallback = "reset")
-        val key = if (includeStreaming) "$base(all)" else "$base(unary)"
+        val scopeLabel = when {
+            includeUnary && includeStreaming -> "all"
+            includeStreaming -> "stream"
+            includeUnary -> "unary"
+            else -> "none"
+        }
+        val key = "$base($scopeLabel)"
         state.update { prev ->
             val existing = prev.counters.poolResetsByReason[key] ?: 0L
             prev.copy(

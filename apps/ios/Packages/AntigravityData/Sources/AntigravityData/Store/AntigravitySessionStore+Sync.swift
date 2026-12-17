@@ -549,7 +549,8 @@ extension AntigravitySessionStore {
                                 await client.resetTransportConnectionPool(
                                     reason: "summary_stream_first_frame_timeout",
                                     force: false,
-                                    includeStreaming: true
+                                    includeStreaming: true,
+                                    includeUnary: false
                                 )
                                 readerTask.cancel()
                                 break
@@ -568,7 +569,8 @@ extension AntigravitySessionStore {
                             await client.resetTransportConnectionPool(
                                 reason: "summary_stream_active_silence_watchdog",
                                 force: false,
-                                includeStreaming: true
+                                includeStreaming: true,
+                                includeUnary: false
                             )
                             readerTask.cancel()
                             break
@@ -718,7 +720,8 @@ extension AntigravitySessionStore {
                             await client.resetTransportConnectionPool(
                                 reason: "summary_stream_error",
                                 force: false,
-                                includeStreaming: true
+                                includeStreaming: true,
+                                includeUnary: false
                             )
                         }
                         // Always settle briefly (including on INSTANCE_NOT_REGISTERED / tunnel drops)
@@ -3367,7 +3370,8 @@ extension AntigravitySessionStore {
                             isCloud: summaryIsCloud,
                             instanceUuidOverride: originUuid,
                             existingSteps: (useForceOnThisAttempt && !showLatestSyncIndicator) ? [] : confirmedStepsSnapshot,
-                            preferTailOnly: !useForceOnThisAttempt || showLatestSyncIndicator,
+                            preferTailOnly: true,
+                            forceRefresh: useForceOnThisAttempt && !showLatestSyncIndicator,
                             onPartialSteps: { [weak self] partial in
                                 await MainActor.run {
                                     guard let self, self.stepSyncGeneration == generation else { return }

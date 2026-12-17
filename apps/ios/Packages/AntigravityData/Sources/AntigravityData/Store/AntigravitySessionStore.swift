@@ -1445,6 +1445,40 @@ public final class AntigravitySessionStore {
         return false
     }
     internal var consecutiveSyncFailures: Int = 0
+    /// Monotonic online-confirmation watermark per host UUID/name used to reject stale
+    /// `sync-local-host-offline` / `scoped-sync-local-host-offline` transitions from older
+    /// slow RPCs after a newer probe already confirmed the host online.
+    internal var lastConfirmedOnlineAtByHostId: [String: Date] = [:]
+
+    internal func recordConfirmedHostOnline(_ hostId: String?, at date: Date = Date()) {
+        guard let trimmed = hostId?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return
+        }
+        if let existing = lastConfirmedOnlineAtByHostId[trimmed], existing >= date {
+            return
+        }
+        lastConfirmedOnlineAtByHostId[trimmed] = date
+    }
+
+    internal func shouldRejectStaleOfflineTransition(
+        hostId: String?,
+        hostname: String? = nil,
+        operationStartedAt: Date?,
+        isAuthError: Bool = false
+    ) -> Bool {
+        guard !isAuthError, let startedAt = operationStartedAt else { return false }
+        if let id = hostId?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty,
+           let confirmedAt = lastConfirmedOnlineAtByHostId[id],
+           confirmedAt > startedAt {
+            return true
+        }
+        if let name = hostname?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty,
+           let confirmedAt = lastConfirmedOnlineAtByHostId[name],
+           confirmedAt > startedAt {
+            return true
+        }
+        return false
+    }
     internal var backgroundPollCounter: Int = 0
     internal var lastAutomationsSyncAt: Date? = nil
     internal var syncedConfigCascadeIds: Set<String> = []
@@ -2296,7 +2330,15 @@ public final class AntigravitySessionStore {
         let wasActiveChatHostOnline = isSummaryHostOnline(activeSummary)
 
         if (snapshot.isCloudRelay || activeHost.channel == .cloudRelay) && !snapshot.availableRelayInstances.isEmpty {
-            lastRelayTopologyProbeAt = Date()
+            let confirmedNow = Date()
+            for inst in snapshot.availableRelayInstances where inst.status.isReachable {
+                recordConfirmedHostOnline(inst.uuid, at: confirmedNow)
+                recordConfirmedHostOnline(inst.name, at: confirmedNow)
+            }
+            if snapshot.isConnected {
+                recordConfirmedHostOnline(snapshot.activeHostInstanceId ?? activeHost.instanceId, at: confirmedNow)
+            }
+            lastRelayTopologyProbeAt = confirmedNow
             let preferredActive: RelayInstanceInfo? = {
                 guard let activeId = snapshot.activeHostInstanceId, !activeId.isEmpty else { return nil }
                 guard let candidate = snapshot.availableRelayInstances.first(where: { $0.uuid == activeId }) else {

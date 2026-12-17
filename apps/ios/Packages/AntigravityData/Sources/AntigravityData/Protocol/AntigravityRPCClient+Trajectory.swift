@@ -2571,7 +2571,9 @@ extension AntigravityRPCClient {
         instanceUuidOverride: String? = nil,
         existingSteps: [CascadeStep] = [],
         isBackgroundPreload: Bool = false,
-        preferTailOnly: Bool = false,
+        preferTailOnly: Bool = true,
+        forceRefresh: Bool = false,
+        allowFullHistory: Bool = false,
         onPartialSteps: (@Sendable ([CascadeStep]) async -> Void)? = nil,
         onPartialStatus: (@Sendable (CortexStepStatus?, Int?) async -> Void)? = nil
     ) async throws -> [CascadeStep] {
@@ -2649,6 +2651,24 @@ extension AntigravityRPCClient {
             return instanceUuidOverride
         }()
 
+        let existingFirstIndex = existingSteps.first?.stepIndex ?? -1
+        let existingLastIndex = existingSteps.last?.stepIndex ?? -1
+        let existingCoveredExtent = CascadeStep.coveredStepExtent(in: existingSteps)
+        let existingContiguous = CascadeStep.hasContiguousStepRange(in: existingSteps)
+        let earliestNonTermPos = CascadeStep.earliestNonTerminalStepIndex(in: existingSteps)
+        let earliestNonTerminalIndex: Int = {
+            if let pos = earliestNonTermPos, pos >= 0, pos < existingSteps.count {
+                return existingSteps[pos].stepIndex
+            }
+            return -1
+        }()
+        var deltaSkipReason: String = {
+            if isRemoteCloud { return "cloud" }
+            if forceRefresh { return "force_refresh" }
+            if existingSteps.count < 2 { return "insufficient_cache" }
+            return "none"
+        }()
+
         var primaryError: Error? = nil
         if channel != .cloudRelay || primaryTarget != nil {
             final class DeltaTimeoutFlag: @unchecked Sendable {
@@ -2658,7 +2678,7 @@ extension AntigravityRPCClient {
                 func read() -> Bool { lock.lock(); defer { lock.unlock() }; return value }
             }
             let deltaTimedOutFlag = DeltaTimeoutFlag()
-            if !isRemoteCloud && existingSteps.count >= 2 {
+            if !isRemoteCloud && !forceRefresh && existingSteps.count >= 2 {
                 do {
                     if let incremental = try await tryFetchIncrementalBinaryDelta(
                         cascadeId: cascadeId,
@@ -2672,17 +2692,21 @@ extension AntigravityRPCClient {
                         let wakeKey = "\(primaryTarget ?? "direct")|\(cascadeId)"
                         wokenInstanceCascadeKeys.insert(wakeKey)
                         return incremental
+                    } else {
+                        deltaSkipReason = deltaTimedOutFlag.read()
+                            ? "rpc_timeout"
+                            : (!existingContiguous ? "non_contiguous" : "delta_ineligible")
                     }
                 } catch let AntigravityRPCError.unauthorized(msg) {
                     throw AntigravityRPCError.unauthorized(msg)
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
-                    // Fall through to compact tail / full fetch below
+                    deltaSkipReason = "exception"
+                    // Fall through to compact tail / bounded stream below
                 }
             }
             let deltaTimedOut = deltaTimedOutFlag.read()
-            let existingCoveredExtent = CascadeStep.coveredStepExtent(in: existingSteps)
             do {
                 let outcome = try await fetchStepsFromSingleInstanceOutcome(
                     cascadeId: cascadeId,
@@ -2691,11 +2715,18 @@ extension AntigravityRPCClient {
                     targetUuid: primaryTarget,
                     allowNonCriticalRepair: allowNonCriticalRepair,
                     existingStepsCount: existingSteps.count,
+                    existingFirstIndex: existingFirstIndex,
+                    existingLastIndex: existingLastIndex,
                     existingCoveredExtent: existingCoveredExtent,
+                    existingContiguous: existingContiguous,
+                    earliestNonTerminalIndex: earliestNonTerminalIndex,
+                    deltaSkipReason: deltaSkipReason,
                     existingFirstStep: existingSteps.first?.stepIndex == 0 ? existingSteps.first : nil,
                     isBackgroundPreload: isBackgroundPreload,
                     isPeerProbe: false,
                     preferTailOnly: preferTailOnly || (deltaTimedOut && channel == .cloudRelay),
+                    forceRefresh: forceRefresh,
+                    allowFullHistory: allowFullHistory,
                     forceTailOnlyOnTimeout: deltaTimedOut && channel == .cloudRelay,
                     onPartialSteps: onPartialSteps
                 )
@@ -2813,11 +2844,18 @@ extension AntigravityRPCClient {
                                 targetUuid: peer.uuid,
                                 allowNonCriticalRepair: allowNonCriticalRepair,
                                 existingStepsCount: existingSteps.count,
-                                existingCoveredExtent: CascadeStep.coveredStepExtent(in: existingSteps),
+                                existingFirstIndex: existingFirstIndex,
+                                existingLastIndex: existingLastIndex,
+                                existingCoveredExtent: existingCoveredExtent,
+                                existingContiguous: existingContiguous,
+                                earliestNonTerminalIndex: earliestNonTerminalIndex,
+                                deltaSkipReason: deltaSkipReason,
                                 existingFirstStep: existingSteps.first?.stepIndex == 0 ? existingSteps.first : nil,
                                 isBackgroundPreload: isBackgroundPreload,
                                 isPeerProbe: true,
                                 preferTailOnly: preferTailOnly,
+                                forceRefresh: forceRefresh,
+                                allowFullHistory: allowFullHistory,
                                 onPartialSteps: onPartialSteps
                             )
                             if !peerOutcome.steps.isEmpty {
@@ -2843,6 +2881,7 @@ extension AntigravityRPCClient {
                         continue
                     }
 
+                    let peerDeltaSkipReason = deltaSkipReason
                     let groupResult: (matched: (uuid: String, outcome: SingleInstanceFetchOutcome)?, firstErr: Error?) = try await withThrowingTaskGroup(of: PeerProbeOutcome.self) { group in
                         for peer in batch {
                             let peerUuid = peer.uuid
@@ -2855,11 +2894,18 @@ extension AntigravityRPCClient {
                                         targetUuid: peerUuid,
                                         allowNonCriticalRepair: allowNonCriticalRepair,
                                         existingStepsCount: existingSteps.count,
-                                        existingCoveredExtent: CascadeStep.coveredStepExtent(in: existingSteps),
+                                        existingFirstIndex: existingFirstIndex,
+                                        existingLastIndex: existingLastIndex,
+                                        existingCoveredExtent: existingCoveredExtent,
+                                        existingContiguous: existingContiguous,
+                                        earliestNonTerminalIndex: earliestNonTerminalIndex,
+                                        deltaSkipReason: peerDeltaSkipReason,
                                         existingFirstStep: existingSteps.first?.stepIndex == 0 ? existingSteps.first : nil,
                                         isBackgroundPreload: isBackgroundPreload,
                                         isPeerProbe: true,
                                         preferTailOnly: preferTailOnly,
+                                        forceRefresh: forceRefresh,
+                                        allowFullHistory: allowFullHistory,
                                         onPartialSteps: onPartialSteps
                                     )
                                     if !peerOutcome.steps.isEmpty || (isRemoteCloud && peerOutcome.authoritativeEmpty) {
@@ -2985,11 +3031,18 @@ extension AntigravityRPCClient {
         targetUuid: String?,
         allowNonCriticalRepair: Bool,
         existingStepsCount: Int = 0,
+        existingFirstIndex: Int = -1,
+        existingLastIndex: Int = -1,
         existingCoveredExtent: Int? = nil,
+        existingContiguous: Bool = true,
+        earliestNonTerminalIndex: Int = -1,
+        deltaSkipReason: String = "none",
         existingFirstStep: CascadeStep? = nil,
         isBackgroundPreload: Bool = false,
         isPeerProbe: Bool = false,
-        preferTailOnly: Bool = false,
+        preferTailOnly: Bool = true,
+        forceRefresh: Bool = false,
+        allowFullHistory: Bool = false,
         forceTailOnlyOnTimeout: Bool = false,
         onPartialSteps: (@Sendable ([CascadeStep]) async -> Void)? = nil
     ) async throws -> SingleInstanceFetchOutcome {
@@ -2997,9 +3050,18 @@ extension AntigravityRPCClient {
         let isRemoteCloud = Self.isRemoteCloudCascade(cascadeId: cascadeId, isCloud: isCloud)
         let cidTag = String(cascadeId.prefix(28))
         let targetTag = targetUuid.map { String($0.prefix(8)) } ?? "direct"
+        let enforceBounded = preferTailOnly || !allowFullHistory
+        let policyInitialWindow = 50
+        let boundedOpenWindow: Int = {
+            if channel != .cloudRelay { return min(policyInitialWindow, 48) }
+            if forceTailOnlyOnTimeout { return min(policyInitialWindow, 12) }
+            if knownStepCount >= 150 { return 20 }
+            return min(policyInitialWindow, 48)
+        }()
+        let mustStayBounded = !isRemoteCloud && enforceBounded && knownStepCount > boundedOpenWindow
         if !isBackgroundPreload {
             Self.logStepSyncDiagnostic(
-                "StepSync start engine=Swift-URLSession cid=\(cidTag) isCloud=\(isRemoteCloud) known=\(knownStepCount) existing=\(existingStepsCount) target=\(targetTag) peer=\(isPeerProbe)"
+                "StepSync start engine=Swift-URLSession cid=\(cidTag) isCloud=\(isRemoteCloud) known=\(knownStepCount) existing=\(existingStepsCount) existingFirst=\(existingFirstIndex) existingLast=\(existingLastIndex) coveredExtent=\(existingCoveredExtent ?? existingStepsCount) contiguous=\(existingContiguous) earliestNonTerm=\(earliestNonTerminalIndex) deltaSkip=\(deltaSkipReason) preferTail=\(preferTailOnly) forceRefresh=\(forceRefresh) bounded=\(mustStayBounded) window=\(boundedOpenWindow) target=\(targetTag) peer=\(isPeerProbe)"
             )
         }
         let wakeKey = "\(targetUuid ?? "direct")|\(cascadeId)"
@@ -3102,32 +3164,39 @@ extension AntigravityRPCClient {
         // Path 1 (Default for Local PC Hosts): Binary Protobuf (`application/proto`) first.
         // Saves ~65% mobile bandwidth, avoids any server-side JSON step truncation, paints recent
         // tail steps immediately on long uncached chats, emits before JSON repair, and wakes dormant sessions.
+        let boundedTailOffset = knownStepCount > boundedOpenWindow ? max(0, knownStepCount - boundedOpenWindow) : 0
+        var tailSkipReason: String = {
+            if isRemoteCloud { return "cloud" }
+            if isBinaryProtobufStepsUnsupported(for: targetUuid) { return "proto_unsupported" }
+            if !mustStayBounded && knownStepCount <= boundedOpenWindow { return "below_bounded_window" }
+            return "none"
+        }()
+        var fallbackReason = "none"
         let protoAllowed = !isRemoteCloud && !isBinaryProtobufStepsUnsupported(for: targetUuid)
         if protoAllowed {
             didAttemptProtobuf = true
             let hostKey = capabilityHostKey(for: targetUuid)
+            let offsetIgnored = stepOffsetIgnoredHosts.contains(hostKey)
+            if offsetIgnored {
+                tailSkipReason = "offset_ignored"
+            }
             var tailFastPainted = false
             var tailHitTrajectoryNotFound = false
             var tailHitTimeout = false
+            var tailReturnedEmpty = false
 
-            let tailMinSteps = (channel == .cloudRelay) ? (forceTailOnlyOnTimeout ? 24 : (preferTailOnly ? 60 : 50)) : 80
-            let tailWindow: Int = {
-                if channel != .cloudRelay { return 48 }
-                if forceTailOnlyOnTimeout { return 12 }
-                if preferTailOnly && knownStepCount >= 150 { return 20 }
-                return preferTailOnly ? 48 : 32
-            }()
-            let maxIncrementalGap = (channel == .cloudRelay) ? 24 : 250
-            let effectiveExistingExtent = max(existingStepsCount, existingCoveredExtent ?? existingStepsCount)
-            let hasLargeStaleCacheGap = existingStepsCount > 0
-                && knownStepCount >= tailMinSteps
-                && (knownStepCount - effectiveExistingExtent) > maxIncrementalGap
-            let shouldAttemptTailFirst = (onPartialSteps != nil || ((preferTailOnly || forceTailOnlyOnTimeout) && channel == .cloudRelay))
-                && (existingStepsCount == 0 || hasLargeStaleCacheGap || forceTailOnlyOnTimeout)
-                && knownStepCount >= tailMinSteps
-                && !stepOffsetIgnoredHosts.contains(hostKey)
+            let tailWindow = boundedOpenWindow
+            let tailOffset = boundedTailOffset
+            let shouldAttemptTailFirst = !offsetIgnored && (
+                mustStayBounded || (
+                    knownStepCount > tailWindow
+                        && (onPartialSteps != nil || ((preferTailOnly || forceTailOnlyOnTimeout) && channel == .cloudRelay))
+                )
+            )
+            if !shouldAttemptTailFirst && tailSkipReason == "none" {
+                tailSkipReason = knownStepCount <= tailWindow ? "below_bounded_window" : "full_history_explicit"
+            }
             if shouldAttemptTailFirst {
-                let tailOffset = max(0, knownStepCount - tailWindow)
                 let tailStart = Date()
                 do {
                     let tailSteps = try await fetchTrajectoryStepsProtobuf(
@@ -3136,15 +3205,11 @@ extension AntigravityRPCClient {
                         endIndex: knownStepCount,
                         instanceUuidOverride: targetUuid,
                         allowCrossHostFailover: false,
-                        allowNonCriticalRepair: allowNonCriticalRepair,
+                        allowNonCriticalRepair: (mustStayBounded && channel == .cloudRelay) ? false : allowNonCriticalRepair,
                         repairUnknownSteps: false,
                         timeoutInterval: (channel == .cloudRelay) ? 5.0 : nil
                     )
                     if !tailSteps.isEmpty {
-                        // GetCascadeTrajectorySteps has no endIndex on the wire: when summary.stepCount
-                        // is stale and Desktop grew past knownStepCount, tailSteps.count legitimately exceeds
-                        // tailWindow. Only conclude the server ignored stepOffset when step[0] actually
-                        // matches cached step 0 OR starts from a genuine step-0 USER_INPUT covering nearly all of knownStepCount.
                         let minIgnoredOffsetCount = max(tailWindow + 1, knownStepCount - 16)
                         let serverIgnoredOffset: Bool = {
                             guard tailOffset > 0 else { return false }
@@ -3181,19 +3246,17 @@ extension AntigravityRPCClient {
                         wokenInstanceCascadeKeys.insert(wakeKey)
                         if !isBackgroundPreload {
                             let tailMs = Int(Date().timeIntervalSince(tailStart) * 1000)
+                            let rFirst = tailSteps.first?.stepIndex ?? -1
+                            let rLast = tailSteps.last?.stepIndex ?? -1
                             Self.logStepSyncDiagnostic(
-                                "StepSync Path1(tailProto) OK cid=\(cidTag) target=\(targetTag) steps=\(tailSteps.count) offset=\(tailOffset) t=\(tailMs)ms"
+                                "StepSync Path1(tailProto) OK cid=\(cidTag) target=\(targetTag) actualStepOffset=\(tailOffset) ret=[\(rFirst),\(rLast + 1)) steps=\(tailSteps.count) tailSkip=\(tailSkipReason) renderable=\(tailSteps.contains(where: \.hasRenderableChatContent)) t=\(tailMs)ms"
                             )
                         }
                         if let onPartialSteps {
                             await onPartialSteps(tailSteps)
                         }
-                        if preferTailOnly
-                            && channel == .cloudRelay
-                            && tailSteps.contains(where: \.hasRenderableChatContent) {
-                            // Keep critical WAITING/ERROR wire repair, but never stall Cloud Relay
-                            // tail-first initial opens on a blocking 2s verbose JSON download for
-                            // non-critical CODE_ACTION diffs (loaded on demand when tapped).
+                        // In bounded mode, ALWAYS return the fetched tail immediately — even when all steps are tool calls.
+                        if mustStayBounded || (preferTailOnly && channel == .cloudRelay) {
                             let repairedTail = await repairUnrecognizedWireInteractionsIfNeeded(
                                 tailSteps,
                                 cascadeId: cascadeId,
@@ -3203,6 +3266,9 @@ extension AntigravityRPCClient {
                             )
                             return SingleInstanceFetchOutcome(steps: repairedTail)
                         }
+                    } else {
+                        tailReturnedEmpty = true
+                        fallbackReason = "tail_empty"
                     }
                 } catch let AntigravityRPCError.unauthorized(msg) {
                     throw AntigravityRPCError.unauthorized(msg)
@@ -3211,24 +3277,27 @@ extension AntigravityRPCClient {
                 } catch {
                     if Self.isBinaryProtobufUnsupportedError(error) {
                         recordBinaryProtobufStepsUnsupported(for: targetUuid)
+                        tailSkipReason = "proto_unsupported"
+                        fallbackReason = "proto_unsupported"
                     } else if ProtocolCompatibilityEngine.isTrajectoryNotFoundError(error) {
-                        // Jump straight to LoadTrajectory wake instead of repeating a doomed 0..N fetch.
                         lastError = error
                         tailHitTrajectoryNotFound = true
+                        fallbackReason = "tail_404"
                     } else if Self.isTransportTimeoutError(error) {
                         lastError = error
                         tailHitTimeout = true
+                        fallbackReason = "tail_timeout"
+                    } else {
+                        lastError = error
+                        fallbackReason = "tail_error"
                     }
                 }
             }
 
-            // Adaptive tail shrink on timeout: on media/log-heavy coding sessions over Cloud Relay,
-            // even 20 steps can exceed several MB and time out. Immediately retry a compact 10-step tail
-            // (~1-2 recent turns) with a 10s deadline so screenshot-heavy sessions finish cleanly before
-            // falling back to streaming.
+            // Adaptive tail shrink on timeout: immediately retry a compact 10-step tail before bounded streaming.
             if tailHitTimeout,
-               channel == .cloudRelay,
                !isBinaryProtobufStepsUnsupported(for: targetUuid),
+               !offsetIgnored,
                knownStepCount >= 24,
                tailWindow > 10 {
                 let compactTailWindow = 10
@@ -3251,14 +3320,16 @@ extension AntigravityRPCClient {
                         wokenInstanceCascadeKeys.insert(wakeKey)
                         if !isBackgroundPreload {
                             let compactMs = Int(Date().timeIntervalSince(compactStart) * 1000)
+                            let rFirst = compactSteps.first?.stepIndex ?? -1
+                            let rLast = compactSteps.last?.stepIndex ?? -1
                             Self.logStepSyncDiagnostic(
-                                "StepSync Path1(compactTailProto) OK cid=\(cidTag) target=\(targetTag) steps=\(compactSteps.count) offset=\(compactTailOffset) t=\(compactMs)ms"
+                                "StepSync Path1(compactTailProto) OK cid=\(cidTag) target=\(targetTag) actualStepOffset=\(compactTailOffset) ret=[\(rFirst),\(rLast + 1)) steps=\(compactSteps.count) fallbackReason=\(fallbackReason) t=\(compactMs)ms"
                             )
                         }
                         if let onPartialSteps {
                             await onPartialSteps(compactSteps)
                         }
-                        if preferTailOnly && compactSteps.contains(where: \.hasRenderableChatContent) {
+                        if mustStayBounded || preferTailOnly {
                             let repairedCompact = await repairUnrecognizedWireInteractionsIfNeeded(
                                 compactSteps,
                                 cascadeId: cascadeId,
@@ -3276,16 +3347,19 @@ extension AntigravityRPCClient {
                 } catch {
                     if Self.isBinaryProtobufUnsupportedError(error) {
                         recordBinaryProtobufStepsUnsupported(for: targetUuid)
+                        fallbackReason = "proto_unsupported"
                     } else {
                         lastError = error
+                        fallbackReason = "compact_tail_failed"
                     }
                 }
             }
 
             if !isBinaryProtobufStepsUnsupported(for: targetUuid) {
-                var shouldWakeAndRetryProto = tailHitTrajectoryNotFound && !isBackgroundPreload
+                var shouldWakeAndRetryProto = (tailHitTrajectoryNotFound || tailReturnedEmpty) && !isBackgroundPreload
                 let p1Start = Date()
-                if !tailHitTrajectoryNotFound && !tailHitTimeout {
+                // HARD INVARIANT: Never issue `startIndex = 0` when `mustStayBounded` is true.
+                if !mustStayBounded && !tailHitTrajectoryNotFound && !tailHitTimeout && !tailReturnedEmpty {
                     do {
                         let protoSteps = try await fetchTrajectoryStepsProtobuf(
                             cascadeId: cascadeId,
@@ -3301,14 +3375,12 @@ extension AntigravityRPCClient {
                             if !isBackgroundPreload {
                                 let p1Ms = Int(Date().timeIntervalSince(p1Start) * 1000)
                                 Self.logStepSyncDiagnostic(
-                                    "StepSync Path1(proto) OK cid=\(cidTag) target=\(targetTag) steps=\(protoSteps.count) t=\(p1Ms)ms"
+                                    "StepSync Path1(proto) OK cid=\(cidTag) target=\(targetTag) actualStepOffset=0 steps=\(protoSteps.count) tailSkip=\(tailSkipReason) t=\(p1Ms)ms"
                                 )
                             }
                             return SingleInstanceFetchOutcome(steps: protoSteps)
                         }
                         if !tailFastPainted {
-                            // Evict stale wake cache when Desktop returned 0 steps (e.g. after daemon
-                            // restart, trajectory eviction, or VPN flap) so foreground opens always wake.
                             _ = wokenInstanceCascadeKeys.remove(wakeKey)
                             shouldWakeAndRetryProto = !isBackgroundPreload
                         }
@@ -3328,7 +3400,7 @@ extension AntigravityRPCClient {
                         if !isBackgroundPreload {
                             let p1Ms = Int(Date().timeIntervalSince(p1Start) * 1000)
                             Self.logStepSyncDiagnostic(
-                                "StepSync Path1(proto) fail cid=\(cidTag) target=\(targetTag) err=\(String(error.localizedDescription.prefix(120))) t=\(p1Ms)ms"
+                                "StepSync Path1(proto) fail cid=\(cidTag) target=\(targetTag) actualStepOffset=0 err=\(String(error.localizedDescription.prefix(120))) t=\(p1Ms)ms"
                             )
                         }
                     }
@@ -3356,13 +3428,15 @@ extension AntigravityRPCClient {
                             loadTrajectoryServerFailed = true
                             lastError = error
                         }
-                        // Best-effort wake; skip redundant proto retry when LoadTrajectory confirmed 404/5xx.
                     }
                     if !loadTrajectoryConfirmedNotFound && !loadTrajectoryServerFailed {
-                        let useTailAfterWake = shouldAttemptTailFirst
-                            && preferTailOnly
-                            && channel == .cloudRelay
-                            && !stepOffsetIgnoredHosts.contains(hostKey)
+                        let useTailAfterWake = !offsetIgnored && (
+                            mustStayBounded || (
+                                shouldAttemptTailFirst
+                                    && preferTailOnly
+                                    && channel == .cloudRelay
+                            )
+                        )
                         if useTailAfterWake {
                             let postWakeTailOffset = max(0, knownStepCount - tailWindow)
                             let postWakeTailStart = Date()
@@ -3425,14 +3499,16 @@ extension AntigravityRPCClient {
                                     wokenInstanceCascadeKeys.insert(wakeKey)
                                     if !isBackgroundPreload {
                                         let tailMs = Int(Date().timeIntervalSince(postWakeTailStart) * 1000)
+                                        let rFirst = postWakeTail.first?.stepIndex ?? -1
+                                        let rLast = postWakeTail.last?.stepIndex ?? -1
                                         Self.logStepSyncDiagnostic(
-                                            "StepSync Path1(postWakeTailProto) OK cid=\(cidTag) target=\(targetTag) steps=\(postWakeTail.count) offset=\(postWakeTailOffset) t=\(tailMs)ms"
+                                            "StepSync Path1(postWakeTailProto) OK cid=\(cidTag) target=\(targetTag) actualStepOffset=\(postWakeTailOffset) ret=[\(rFirst),\(rLast + 1)) steps=\(postWakeTail.count) t=\(tailMs)ms"
                                         )
                                     }
                                     if let onPartialSteps {
                                         await onPartialSteps(postWakeTail)
                                     }
-                                    if postWakeTail.contains(where: \.hasRenderableChatContent) {
+                                    if mustStayBounded || preferTailOnly {
                                         let repairedTail = await repairUnrecognizedWireInteractionsIfNeeded(
                                             postWakeTail,
                                             cascadeId: cascadeId,
@@ -3455,7 +3531,8 @@ extension AntigravityRPCClient {
                                 }
                             }
                         }
-                        if !isBinaryProtobufStepsUnsupported(for: targetUuid) {
+                        // HARD INVARIANT: Never retry `startIndex = 0` after LoadTrajectory when `mustStayBounded`.
+                        if !mustStayBounded && !isBinaryProtobufStepsUnsupported(for: targetUuid) {
                             do {
                                 var retryProtoSteps = try await fetchTrajectoryStepsProtobuf(
                                     cascadeId: cascadeId,
@@ -3467,8 +3544,6 @@ extension AntigravityRPCClient {
                                     onDecodedBeforeRepair: onPartialSteps
                                 )
                                 if retryProtoSteps.isEmpty && !useTailAfterWake && !isBackgroundPreload && postWakeSettleDelayNanoseconds > 0 {
-                                    // Desktop may still be hydrating the trajectory asynchronously from SQLite/disk
-                                    // right after LoadTrajectory returns 200 OK; settle briefly once before giving up.
                                     try await Task.sleep(nanoseconds: postWakeSettleDelayNanoseconds)
                                     retryProtoSteps = try await fetchTrajectoryStepsProtobuf(
                                         cascadeId: cascadeId,
@@ -3499,10 +3574,6 @@ extension AntigravityRPCClient {
                     }
                 }
 
-                // On Cloud Relay, when BOTH Binary Protobuf `GetCascadeTrajectorySteps` AND `LoadTrajectory`
-                // confirmed `404: trajectory not found` on this window, this window does not hold the trajectory.
-                // Fail fast immediately (skipping 3.5s `StreamAgentStateUpdates` timeout and `Path2(json)` 404)
-                // so multi-window peer failover or bare-UUID Direct Cloud recovery runs without burning ~4.5s.
                 if channel == .cloudRelay,
                    (loadTrajectoryConfirmedNotFound || loadTrajectoryServerFailed),
                    cachedTailSteps.isEmpty,
@@ -3513,12 +3584,10 @@ extension AntigravityRPCClient {
                 }
             }
 
-            // Fast-path for Antigravity 2.x local sessions:
-            // 1. If Binary Protobuf returned `not_found` AFTER `LoadTrajectory`, OR
-            // 2. If full Binary Protobuf timed out / failed over Cloud Relay (e.g. giant trajectory),
-            // try compact `StreamAgentStateUpdates` (`PROD_UI` + empty metadata bounds) immediately
-            // before burning slow unary JSON fallbacks.
             let shouldFastTryLocalStream: Bool = {
+                if mustStayBounded && cachedTailSteps.isEmpty {
+                    return true
+                }
                 if didAttemptWake,
                    !isBinaryProtobufStepsUnsupported(for: targetUuid),
                    let lastError,
@@ -3529,7 +3598,17 @@ extension AntigravityRPCClient {
             }()
             if shouldFastTryLocalStream {
                 didAttemptAgentStream = true
-                let localStreamTimeout: TimeInterval = (Self.isTransportTimeoutError(lastError) || !cachedTailSteps.isEmpty) ? 10.0 : 3.5
+                let localStreamTimeout: TimeInterval = (Self.isTransportTimeoutError(lastError) || !cachedTailSteps.isEmpty) ? 10.0 : 4.5
+                let streamFallbackReason: String = {
+                    if fallbackReason != "none" { return fallbackReason }
+                    if tailSkipReason != "none" { return tailSkipReason }
+                    if Self.isTransportTimeoutError(lastError) { return "timeout" }
+                    return "local_stream_fallback"
+                }()
+                let streamStartBound: Int? = mustStayBounded
+                    ? ((tailHitTimeout && knownStepCount >= 24) ? max(0, knownStepCount - 10) : boundedTailOffset)
+                    : nil
+                let streamEndBound: Int? = mustStayBounded ? knownStepCount : nil
                 do {
                     let streamOutcome = try await fetchStepsViaAgentStateStreamOutcome(
                         cascadeId: cascadeId,
@@ -3538,30 +3617,43 @@ extension AntigravityRPCClient {
                         knownStepCount: knownStepCount,
                         timeoutSeconds: localStreamTimeout,
                         isBackgroundPreload: isBackgroundPreload,
-                        preferTailOnly: preferTailOnly,
+                        preferTailOnly: preferTailOnly || mustStayBounded,
+                        forcedTailStartIndex: streamStartBound,
+                        forcedTailEndExclusive: streamEndBound,
+                        fallbackReason: streamFallbackReason,
                         onPartialSteps: onPartialSteps
                     )
-                    if case let .snapshot(steps, authoritativeEmpty) = streamOutcome,
-                       !steps.isEmpty || authoritativeEmpty {
-                        wokenInstanceCascadeKeys.insert(wakeKey)
-                        if !isBackgroundPreload {
-                            let totalMs = Int(Date().timeIntervalSince(fetchStart) * 1000)
-                            Self.logStepSyncDiagnostic(
-                                "StepSync Path1(localStream) OK cid=\(cidTag) target=\(targetTag) steps=\(steps.count) t=\(totalMs)ms"
+                    switch streamOutcome {
+                    case let .snapshot(steps, authoritativeEmpty):
+                        if !steps.isEmpty || authoritativeEmpty {
+                            wokenInstanceCascadeKeys.insert(wakeKey)
+                            if !isBackgroundPreload {
+                                let totalMs = Int(Date().timeIntervalSince(fetchStart) * 1000)
+                                Self.logStepSyncDiagnostic(
+                                    "StepSync Path1(localStream) OK cid=\(cidTag) target=\(targetTag) steps=\(steps.count) fallbackReason=\(streamFallbackReason) t=\(totalMs)ms"
+                                )
+                            }
+                            return SingleInstanceFetchOutcome(steps: steps, authoritativeEmpty: authoritativeEmpty)
+                        }
+                    case .unsupported:
+                        if mustStayBounded && lastError == nil {
+                            lastError = AntigravityRPCError.httpError(
+                                statusCode: 501,
+                                body: "Bounded history window [\(boundedTailOffset)..\(knownStepCount)) is not supported on this host"
                             )
                         }
-                        return SingleInstanceFetchOutcome(steps: steps, authoritativeEmpty: authoritativeEmpty)
+                    case let .noData(err, _, _):
+                        if let err, lastError == nil { lastError = err }
                     }
                 } catch let AntigravityRPCError.unauthorized(msg) {
                     throw AntigravityRPCError.unauthorized(msg)
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
-                    // Fall through to cached tail or legacy JSON fallback below.
+                    if lastError == nil { lastError = error }
                 }
             }
 
-            // Never discard already-painted tail steps if full unary fetch & stream fallback both failed.
             if !cachedTailSteps.isEmpty {
                 if !isBackgroundPreload {
                     let totalMs = Int(Date().timeIntervalSince(fetchStart) * 1000)
@@ -3574,24 +3666,64 @@ extension AntigravityRPCClient {
             if let deadErr = lastError, ProtocolCompatibilityEngine.isInstanceNotRegisteredError(deadErr) {
                 throw deadErr
             }
-            // If Binary Protobuf failed with 404 during a speculative background preload, or if
-            // Binary Protobuf + LoadTrajectory + StreamAgentStateUpdates all failed with 404,
-            // do not burn extra RTTs on doomed LoadTrajectory / JSON `GetCascadeTrajectorySteps`.
+            // HARD INVARIANT: On long conversations under bounded mode (`mustStayBounded`),
+            // NEVER fall through to unbounded Path 2 JSON (`0..N`).
+            if mustStayBounded {
+                if !isBackgroundPreload {
+                    let totalMs = Int(Date().timeIntervalSince(fetchStart) * 1000)
+                    Self.logStepSyncDiagnostic(
+                        "StepSync BoundedHardStop cid=\(cidTag) target=\(targetTag) tailSkip=\(tailSkipReason) fallbackReason=\(fallbackReason) err=\(lastError.map { String($0.localizedDescription.prefix(100)) } ?? "empty") t=\(totalMs)ms"
+                    )
+                }
+                if let err = lastError { throw err }
+                return SingleInstanceFetchOutcome(steps: [])
+            }
             if ((isBackgroundPreload && !isRemoteCloud && didAttemptProtobuf) || (didAttemptWake && didAttemptAgentStream)),
                !isBinaryProtobufStepsUnsupported(for: targetUuid),
                let notFoundErr = lastError,
                ProtocolCompatibilityEngine.isTrajectoryNotFoundError(notFoundErr) {
                 throw notFoundErr
             }
-            // If compact Binary Protobuf (and StreamAgentStateUpdates) already timed out on a proto-capable host,
-            // never fall through to 3x-larger stepOffset=0 Path 2 JSON (`GetCascadeTrajectorySteps`/`GetCascadeTrajectory`),
-            // which only adds 30-40s of guaranteed timeout stalls on giant conversations.
             if !isRemoteCloud,
                didAttemptProtobuf,
                !isBinaryProtobufStepsUnsupported(for: targetUuid),
                let timeoutErr = lastError,
                Self.isTransportTimeoutError(timeoutErr) {
                 throw timeoutErr
+            }
+        } else if mustStayBounded {
+            didAttemptAgentStream = true
+            let streamOutcome = try await fetchStepsViaAgentStateStreamOutcome(
+                cascadeId: cascadeId,
+                isRemoteCloud: false,
+                targetUuid: targetUuid,
+                knownStepCount: knownStepCount,
+                timeoutSeconds: 8.0,
+                isBackgroundPreload: isBackgroundPreload,
+                preferTailOnly: true,
+                forcedTailStartIndex: boundedTailOffset,
+                forcedTailEndExclusive: knownStepCount,
+                fallbackReason: "proto_unsupported_bounded_stream",
+                onPartialSteps: onPartialSteps
+            )
+            switch streamOutcome {
+            case let .snapshot(steps, authoritativeEmpty):
+                if !steps.isEmpty || authoritativeEmpty {
+                    wokenInstanceCascadeKeys.insert(wakeKey)
+                    return SingleInstanceFetchOutcome(steps: steps, authoritativeEmpty: authoritativeEmpty)
+                }
+                return SingleInstanceFetchOutcome(steps: [])
+            case .unsupported:
+                throw AntigravityRPCError.httpError(
+                    statusCode: 501,
+                    body: "Bounded history window [\(boundedTailOffset)..\(knownStepCount)) is not supported on this host"
+                )
+            case let .noData(err, _, _):
+                if let err { throw err }
+                throw AntigravityRPCError.httpError(
+                    statusCode: 501,
+                    body: "Bounded history window [\(boundedTailOffset)..\(knownStepCount)) returned no data on this host"
+                )
             }
         }
 
@@ -3614,6 +3746,8 @@ extension AntigravityRPCClient {
                 alreadyAttemptedProtobuf: didAttemptProtobuf,
                 allowNonCriticalRepair: allowNonCriticalRepair,
                 cloudStreamSupported: isRemoteCloud && !cloudStreamWasUnsupported,
+                preferTailOnly: preferTailOnly || mustStayBounded,
+                allowFullHistory: allowFullHistory,
                 wakeFlag: wakeFlag
             )
         } catch let AntigravityRPCError.unauthorized(msg) {
@@ -3911,6 +4045,9 @@ extension AntigravityRPCClient {
         timeoutSeconds: TimeInterval = 12.0,
         isBackgroundPreload: Bool = false,
         preferTailOnly: Bool = true,
+        forcedTailStartIndex: Int? = nil,
+        forcedTailEndExclusive: Int? = nil,
+        fallbackReason: String? = nil,
         onPartialSteps: (@Sendable ([CascadeStep]) async -> Void)? = nil
     ) async throws -> AgentStateStreamOutcome {
         let hostKey = capabilityHostKey(for: targetUuid)
@@ -3918,6 +4055,7 @@ extension AntigravityRPCClient {
         if initialProfile.isMethodKnownUnsupported("StreamAgentStateUpdates") {
             return .unsupported
         }
+        let streamBoundedWindow = 50
 
         let initialStripped = initialProfile.strippedFieldsByMethod["StreamAgentStateUpdates"] ?? []
         var legacyBackendQueue: [String?] = [nil]
@@ -3931,7 +4069,7 @@ extension AntigravityRPCClient {
         var variantIndex = 0
         var appendedBackendTypeFallback = false
         var allowTailPagingForCanonical = preferTailOnly || (
-            knownStepCount >= 60
+            knownStepCount > streamBoundedWindow
                 && onPartialSteps != nil
                 && !isBackgroundPreload
                 && !initialProfile.isMethodKnownUnsupported("RequestAgentStatePageUpdate")
@@ -3952,7 +4090,7 @@ extension AntigravityRPCClient {
                 let currentProfile = capabilityProfile(forHostKey: hostKey)
                 let currentStripped = currentProfile.strippedFieldsByMethod["StreamAgentStateUpdates"] ?? []
                 let boundsStripped = Self.isStreamFieldStripped(currentStripped, camelName: "initialStepsPageBounds", snakeName: "initial_steps_page_bounds")
-                if preferTailOnly && boundsStripped && knownStepCount >= 50 {
+                if preferTailOnly && boundsStripped && (knownStepCount > streamBoundedWindow || forcedTailStartIndex != nil) {
                     return .unsupported
                 }
                 let subscriberId = "pocket-\(UUID().uuidString.lowercased())"
@@ -3962,16 +4100,26 @@ extension AntigravityRPCClient {
                     && (preferTailOnly || !currentProfile.isMethodKnownUnsupported("RequestAgentStatePageUpdate"))
                 let activeTailStartIndex: Int? = {
                     guard canUsePageBounds else { return nil }
-                    if knownStepCount >= 60 {
-                        let start = max(0, knownStepCount - 50)
+                    if let forcedTailStartIndex {
+                        if forcedTailStartIndex < 0 && negativeSliceUnsupportedHosts.contains(hostKey) {
+                            return nil
+                        }
+                        return forcedTailStartIndex
+                    }
+                    if knownStepCount > streamBoundedWindow {
+                        let start = max(0, knownStepCount - streamBoundedWindow)
                         return start > 0 ? start : nil
                     }
                     if preferTailOnly && knownStepCount == 0 && !negativeSliceUnsupportedHosts.contains(hostKey) {
-                        return -50
+                        return -streamBoundedWindow
                     }
                     return nil
                 }()
-                let activeTailEndExclusive: Int? = nil
+                let activeTailEndExclusive: Int? = {
+                    guard let start = activeTailStartIndex, start >= 0 else { return nil }
+                    if let forcedTailEndExclusive, forcedTailEndExclusive > start { return forcedTailEndExclusive }
+                    return knownStepCount > start ? knownStepCount : nil
+                }()
                 let variant = Self.buildAgentStateUpdatesRequestBody(
                     cascadeId: cascadeId,
                     subscriberId: subscriberId,
@@ -3980,6 +4128,12 @@ extension AntigravityRPCClient {
                     tailEndIndexExclusive: activeTailEndExclusive,
                     legacyBackendField: legacyBackendField
                 )
+                let streamStart = Date()
+                let boundsLabel: String = {
+                    if let s = activeTailStartIndex, let e = activeTailEndExclusive { return "[\(s),\(e))" }
+                    if let s = activeTailStartIndex { return "[\(s),*)" }
+                    return "none"
+                }()
 
                 do {
                     let result = try await readAgentStateSnapshotOnce(
@@ -4003,6 +4157,14 @@ extension AntigravityRPCClient {
                     if !result.steps.isEmpty {
                         mutateCapabilityProfile(for: targetUuid) { p in
                             p.recordMethodSupported("StreamAgentStateUpdates")
+                        }
+                        if !isBackgroundPreload {
+                            let ms = Int(Date().timeIntervalSince(streamStart) * 1000)
+                            let rFirst = result.steps.first?.stepIndex ?? -1
+                            let rLast = result.steps.last?.stepIndex ?? -1
+                            Self.logStepSyncDiagnostic(
+                                "StepSync StreamSnapshot OK cid=\(String(cascadeId.prefix(24))) target=\(targetUuid.map { String($0.prefix(8)) } ?? "direct") initialStepsPageBounds=\(boundsLabel) ret=[\(rFirst),\(rLast + 1)) steps=\(result.steps.count) declLen=\(result.reportedTotalLength ?? -1) fallbackReason=\(fallbackReason ?? "none") t=\(ms)ms"
+                            )
                         }
                         return .snapshot(steps: result.steps, authoritativeEmpty: false)
                     }
@@ -4604,8 +4766,19 @@ extension AntigravityRPCClient {
         alreadyAttemptedProtobuf: Bool = false,
         allowNonCriticalRepair: Bool = true,
         cloudStreamSupported: Bool = false,
+        preferTailOnly: Bool = true,
+        allowFullHistory: Bool = false,
         wakeFlag: WakeFlagBox? = nil
     ) async throws -> [CascadeStep] {
+        // HARD INVARIANT: Adaptive JSON has no `stepOffset` bound on `GetCascadeTrajectorySteps` /
+        // `GetCascadeTrajectory`; never execute it on a long local conversation under bounded mode.
+        if !isRemoteCloud && (preferTailOnly || !allowFullHistory) && knownStepCount > 50 {
+            if let initialError { throw initialError }
+            throw AntigravityRPCError.httpError(
+                statusCode: 501,
+                body: "Unbounded JSON fallback blocked for \(knownStepCount)-step conversation"
+            )
+        }
         var lastError = initialError
         let canUpgradeToProtobuf = !isBinaryProtobufStepsUnsupported(for: targetUuid)
 

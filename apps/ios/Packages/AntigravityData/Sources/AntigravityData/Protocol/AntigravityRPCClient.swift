@@ -1374,17 +1374,23 @@ public actor AntigravityRPCClient {
     public func resetTransportConnectionPool(
         reason: String = "reconnect",
         force: Bool = false,
-        includeStreaming: Bool = true
+        includeStreaming: Bool = true,
+        includeUnary: Bool = true
     ) {
+        guard includeUnary || includeStreaming else { return }
         let now = Date()
         if !force && now.timeIntervalSince(lastTransportPoolResetAt) < 3.0 {
             return
         }
         lastTransportPoolResetAt = now
         transportPoolResetCount += 1
-        unaryPoolResetCount += 1
+        if includeUnary {
+            unaryPoolResetCount += 1
+        }
         if includeStreaming {
             streamingPoolResetCount += 1
+        }
+        if includeUnary && includeStreaming {
             consecutiveCoreRelayTransportFailures = 0
             consecutiveFastCoreSuccesses = 0
             metadataSheddingUntil = nil
@@ -1397,22 +1403,24 @@ public actor AntigravityRPCClient {
             }
         }
         Self.logStepSyncDiagnostic(
-            "Transport pool reset reason=\(reason) includeStreaming=\(includeStreaming) custom=\(hasCustomURLSessionOverride) count=\(transportPoolResetCount)"
+            "Transport pool reset reason=\(reason) includeUnary=\(includeUnary) includeStreaming=\(includeStreaming) custom=\(hasCustomURLSessionOverride) count=\(transportPoolResetCount)"
         )
         guard !hasCustomURLSessionOverride else { return }
 
         let oldUnary = urlSession
         let oldStreaming = streamingURLSession
-        let freshUnary = Self.makeDefaultURLSession(
-            for: endpointURL,
-            pinnedFingerprintSHA256: pinnedFingerprintSHA256,
-            allowLocalSelfSignedTOFU: allowLocalSelfSignedTOFU,
-            requestTimeout: 95,
-            resourceTimeout: 300,
-            maxConnectionsPerHost: 16
-        )
-        self.urlSession = freshUnary
-        oldUnary.finishTasksAndInvalidate()
+        if includeUnary {
+            let freshUnary = Self.makeDefaultURLSession(
+                for: endpointURL,
+                pinnedFingerprintSHA256: pinnedFingerprintSHA256,
+                allowLocalSelfSignedTOFU: allowLocalSelfSignedTOFU,
+                requestTimeout: 95,
+                resourceTimeout: 300,
+                maxConnectionsPerHost: 16
+            )
+            self.urlSession = freshUnary
+            oldUnary.finishTasksAndInvalidate()
+        }
 
         if includeStreaming {
             let freshStreaming = Self.makeDefaultURLSession(

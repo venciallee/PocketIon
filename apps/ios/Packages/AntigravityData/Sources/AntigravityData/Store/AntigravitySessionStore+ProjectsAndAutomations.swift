@@ -831,6 +831,7 @@ extension AntigravitySessionStore {
             includeCloud = true
         }
 
+        let syncStartedAt = Date()
         do {
             let federated: (
                 workspaces: [WorkspaceInfo],
@@ -932,6 +933,17 @@ extension AntigravitySessionStore {
                             }
                             return
                         }
+                    }
+                    if shouldRejectStaleOfflineTransition(
+                        hostId: targetId,
+                        hostname: targetName,
+                        operationStartedAt: syncStartedAt
+                    ) {
+                        recordConnectionDiagnostic(
+                            code: "stale-offline-rejected",
+                            detail: "\(targetName) stale sync-local-host-offline ignored after newer online confirmation"
+                        )
+                        return
                     }
                     recordConnectionDiagnostic(
                         code: "sync-local-host-offline",
