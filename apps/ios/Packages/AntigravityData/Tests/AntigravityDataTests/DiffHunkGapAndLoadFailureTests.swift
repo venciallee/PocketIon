@@ -171,6 +171,7 @@ final class DiffHunkGapAndLoadFailureTests: XCTestCase {
         XCTAssertTrue(diffs.first?.lines.contains { $0.kind == .addition && $0.text == "let b = 3" } == true)
     }
 
+    @MainActor
     func testGetTurnDiffParsesUpstreamGetTrajectoryFileDiffsDirectly() async throws {
         defer { TurnDiffMockURLProtocol.storage.setHandler(nil) }
 
@@ -226,6 +227,19 @@ final class DiffHunkGapAndLoadFailureTests: XCTestCase {
         XCTAssertEqual(diffs.first?.additions, 1)
         XCTAssertEqual(diffs.first?.deletions, 1)
         XCTAssertTrue(diffs.first?.lines.contains { $0.kind == .addition && $0.text == "    let a = 2" } == true)
+
+        // Opening conversation changes must not wait for a separate artifact request.
+        capturedMethods.withLock { $0.removeAll() }
+        let store = AntigravitySessionStore(activeHost: host, createInitialRPCClient: false)
+        store.rpcClient = client
+        store.activeCascadeId = "cas-ios-100"
+        await store.loadLiveArtifactsAndDiffs(includeArtifacts: false)
+        XCTAssertEqual(capturedMethods.withLock { $0 }, ["GetTrajectoryFileDiffs"])
+        XCTAssertEqual(store.activeTurnDiffs.first?.additions, 1)
+        XCTAssertFalse(store.isLoadingTurnDiffs)
+        XCTAssertNil(store.turnDiffLoadFailure)
+        XCTAssertTrue(store.connectionDiagnosticsReport().contains("Diff.end"))
+        XCTAssertFalse(store.connectionDiagnosticsReport().contains("Sources/View.swift"))
     }
 
     func testDirectOnePlatformGetTurnDiffProtobufRoundTrip() {
