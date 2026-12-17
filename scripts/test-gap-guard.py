@@ -237,6 +237,60 @@ def find_stale_test_ids(base: str, head: str, changed: list[ChangedFile], repo_r
     return [{"id": i, "references": refs[i]} for i in gone if i in refs]
 
 
+# Shared identifier constants (`apps/ios/SharedUI/AccessibilityIDs/PocketIonAccessibilityID.swift`).
+# Views and UI tests both use `PocketIonAccessibilityID.<Namespace>.<name>`; removing a constant
+# breaks the UI-test build, but a view that STOPS using a constant (switching to another id) leaves
+# the constant compiling while no element carries it any more. That case is checked here.
+SHARED_ID_FILE = "apps/ios/SharedUI/AccessibilityIDs/PocketIonAccessibilityID.swift"
+SHARED_ID_REF_RE = re.compile(r"PocketIonAccessibilityID\.([A-Z][A-Za-z0-9]*)\.([a-z][A-Za-z0-9]*)\b(?!\s*\()")
+SHARED_ID_DECL_RE = re.compile(r'static\s+let\s+([a-z][A-Za-z0-9]*)\s*=\s*"([^"]+)"')
+SHARED_ID_NS_RE = re.compile(r"\benum\s+([A-Z][A-Za-z0-9]*)\b")
+
+
+def _shared_id_values(head: str, repo_root: Path) -> dict[str, str]:
+    """`Namespace.name` -> identifier value, parsed from the shared constants file at `head`."""
+    try:
+        text = _git(["show", f"{head}:{SHARED_ID_FILE}"], repo_root)
+    except subprocess.CalledProcessError:
+        return {}
+    values: dict[str, str] = {}
+    namespace = ""
+    for line in text.splitlines():
+        ns = SHARED_ID_NS_RE.search(line)
+        if ns and ns.group(1) != "PocketIonAccessibilityID":
+            namespace = ns.group(1)
+        decl = SHARED_ID_DECL_RE.search(line)
+        if decl and namespace:
+            values[f"{namespace}.{decl.group(1)}"] = decl.group(2)
+    return values
+
+
+def find_stale_shared_id_refs(base: str, head: str, changed: list[ChangedFile], repo_root: Path = REPO_ROOT) -> list[dict[str, Any]]:
+    """Shared constants this diff stopped using in app sources that UI tests still query."""
+    ios_paths = [c.path for c in changed if is_app_source(c.path) and c.path.startswith("apps/ios/") and c.path != SHARED_ID_FILE]
+    dropped = {f"{a}.{b}" for ln in removed_lines(base, head, ios_paths, repo_root) for a, b in SHARED_ID_REF_RE.findall(ln)}
+    if not dropped:
+        return []
+    values = _shared_id_values(head, repo_root)
+    literals = [f"PocketIonAccessibilityID.{k}" for k in sorted(dropped)]
+    still_used: set[str] = set()
+    for path, _, m in _git_grep_literals(head, literals, ["apps/ios"], repo_root):
+        if path != SHARED_ID_FILE and is_app_source(path):
+            still_used.add(m.removeprefix("PocketIonAccessibilityID."))
+    gone = [k for k in sorted(dropped) if k not in still_used and k in values]
+    if not gone:
+        return []
+    refs: dict[str, list[str]] = {}
+    for path, line, m in _git_grep_literals(head, [f"PocketIonAccessibilityID.{k}" for k in gone], ["tests/ios-ui", "tests/watchos-ui"], repo_root):
+        if is_ui_test_file(path):
+            refs.setdefault(m.removeprefix("PocketIonAccessibilityID."), []).append(f"{path}:{line}")
+    return [
+        {"id": values[k], "constant": f"PocketIonAccessibilityID.{k}", "references": refs[k]}
+        for k in gone
+        if k in refs
+    ]
+
+
 # ------------------------------------------------------------ 2. impact signals
 
 
@@ -401,6 +455,7 @@ def run_guard(base: str, head: str, subject: str, pr_body: str, labels: list[str
     result = GuardResult(base=merge_base, head=head, changed=changed)
     ignored = {m.group("id") for m in IGNORE_ID_RE.finditer(pr_body or "")}
     stale = find_stale_test_ids(merge_base, head, changed, repo_root)
+    stale += find_stale_shared_id_refs(merge_base, head, changed, repo_root)
     result.stale_ids = [s for s in stale if s["id"] not in ignored]
     result.ignored_ids = sorted(s["id"] for s in stale if s["id"] in ignored)
     result.classifier = run_release_classifier(subject or "chore: branch diff", changed)
@@ -418,7 +473,11 @@ def render_markdown(r: GuardResult, mode: str) -> str:
     lines.append(f"- Diff: `{r.base[:10]}..{r.head[:10] if len(r.head) > 10 else r.head}` ({len(r.changed)} files)")
     if r.stale_ids:
         lines += ["", "### ❌ Removed IDs still used by UI tests", ""]
-        lines += [f"- `{s['id']}` → {', '.join(s['references'][:4])}" for s in r.stale_ids]
+        lines += [
+            f"- `{s['id']}`" + (f" (`{s['constant']}`, no longer used by any view)" if s.get("constant") else "")
+            + f" → {', '.join(s['references'][:4])}"
+            for s in r.stale_ids
+        ]
         lines += ["", "Update those tests to the new identifier (or add a stable identifier back in app code)."]
     if r.ignored_ids:
         lines += ["", "- Ignored by PR body: " + ", ".join(f"`{i}`" for i in r.ignored_ids)]
@@ -521,6 +580,27 @@ def run_self_test() -> int:
         sh(repo, "git", "commit", "-qm", "test: follow rename")
         r4 = run_guard("main", "HEAD", "feat(ui): rename chat more button", "", [], repo)
         assert not r4.stale_ids and not r4.blocked_by_gap, to_json(r4)
+
+        # Shared constants: a view stops using PocketIonAccessibilityID.Chat.more -> stale.
+        ids = repo / SHARED_ID_FILE
+        ids.parent.mkdir(parents=True)
+        ids.write_text(
+            'public enum PocketIonAccessibilityID {\n    public enum Chat {\n'
+            '        public static let more = "btn-chat-more-menu"\n'
+            '        public static let title = "chat-title"\n    }\n}\n'
+        )
+        view.write_text(
+            'Button("x").accessibilityIdentifier(PocketIonAccessibilityID.Chat.more)\n'
+            'Text("y").accessibilityIdentifier(PocketIonAccessibilityID.Chat.title)\n'
+        )
+        test.write_text('func testX() { app.buttons[PocketIonAccessibilityID.Chat.more].tap() }\n')
+        sh(repo, "git", "add", "-A")
+        sh(repo, "git", "commit", "-qm", "refactor: shared ids")
+        sh(repo, "git", "branch", "-f", "main", "HEAD")
+        view.write_text('Button("x").accessibilityIdentifier("btn-chat-overflow")\nText("y").accessibilityIdentifier(PocketIonAccessibilityID.Chat.title)\n')
+        sh(repo, "git", "commit", "-qam", "feat(ui): new overflow button")
+        r5 = run_guard("main", "HEAD", "feat(ui): new overflow button", "", [], repo)
+        assert [(s["id"], s.get("constant")) for s in r5.stale_ids] == [("btn-chat-more-menu", "PocketIonAccessibilityID.Chat.more")], r5.stale_ids
 
     assert WAIVER_RE.search("- No new tests needed: docs-only rename") is not None
     assert WAIVER_RE.search("无需新增用例：") is None
