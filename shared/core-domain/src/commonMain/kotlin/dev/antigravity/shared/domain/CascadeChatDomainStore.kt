@@ -2504,8 +2504,9 @@ public class CascadeChatDomainStore(
      */
     public fun seedCachedSteps(cascadeId: String, steps: List<CascadeStep>) {
         if (cascadeId.isEmpty() || steps.isEmpty()) return
+        val incomingQueuedOutbox = steps.filter { it.isQueuedInOutbox }
         val incomingServerOnly = MessageEchoReconciler.extractConfirmedServerSteps(steps)
-        if (incomingServerOnly.isEmpty()) return
+        if (incomingServerOnly.isEmpty() && incomingQueuedOutbox.isEmpty()) return
         val confirmedBase = confirmedServerSteps(cascadeId)
         val (mergedConfirmed, _) = MessageEchoReconciler.mergeServerSteps(
             existingConfirmed = confirmedBase,
@@ -2517,12 +2518,27 @@ public class CascadeChatDomainStore(
             confirmedServerStepsByCascadeId.update { it + (cascadeId to mergedConfirmed) }
             recordConfirmedStepsInRangeCache(cascadeId, mergedConfirmed)
         }
-        val merged = mergeRemoteStepsPreservingOptimisticTurn(
+        val reconciled = mergeRemoteStepsPreservingOptimisticTurn(
             cascadeId = cascadeId,
             remoteSteps = mergedConfirmed,
             source = StepMergeSource.DISK_CACHE,
         )
+        val merged = appendUnrepresentedQueuedOutbox(reconciled, incomingQueuedOutbox)
         putSteps(cascadeId, merged)
+    }
+
+    private fun appendUnrepresentedQueuedOutbox(
+        reconciled: List<CascadeStep>,
+        incomingQueuedOutbox: List<CascadeStep>,
+    ): List<CascadeStep> {
+        if (incomingQueuedOutbox.isEmpty()) return reconciled
+        val existingClientIds = reconciled.mapNotNull { it.clientMessageId }.toSet()
+        val existingIndices = reconciled.map { it.stepIndex }.toSet()
+        val extras = incomingQueuedOutbox.filter { q ->
+            (q.clientMessageId == null || q.clientMessageId !in existingClientIds) &&
+                q.stepIndex !in existingIndices
+        }
+        return if (extras.isEmpty()) reconciled else CascadeStep.canonicalizeSteps(reconciled + extras)
     }
 
     /**
@@ -2634,11 +2650,12 @@ public class CascadeChatDomainStore(
         if (resolvedByConfirmed && existingFailed != null) {
             prunePendingOptimisticTurnForFailed(cascadeId, existingFailed)
         }
-        val merged = mergeRemoteStepsPreservingOptimisticTurn(
+        val reconciled = mergeRemoteStepsPreservingOptimisticTurn(
             cascadeId = cascadeId,
             remoteSteps = confirmedMerged,
             source = source,
         )
+        val merged = appendUnrepresentedQueuedOutbox(reconciled, steps.filter { it.isQueuedInOutbox })
         val liveAdvanced = resolvedByConfirmed ||
             CascadeStep.coveredStepExtent(merged) > CascadeStep.coveredStepExtent(existing) ||
             merged.size > existing.size ||
