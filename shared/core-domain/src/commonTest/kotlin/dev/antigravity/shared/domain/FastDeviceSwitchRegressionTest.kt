@@ -13,6 +13,7 @@ import dev.antigravity.shared.model.WorkspaceInfo
 import dev.antigravity.shared.platform.InMemoryPreferencesStore
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.AntigravityRpcError
+import dev.antigravity.shared.protocol.ReadTtlPolicy
 import dev.antigravity.shared.protocol.RelayInstanceInfo
 import dev.antigravity.shared.protocol.RelayInstanceStatus
 import io.ktor.client.HttpClient
@@ -37,6 +38,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.TimeSource
 
 class FastDeviceSwitchRegressionTest {
 
@@ -289,6 +291,7 @@ class FastDeviceSwitchRegressionTest {
         withContext(Dispatchers.Default) {
             val metricsMutex = Mutex()
             var hostASummaryFetches = 0
+            val hostASummaryFetchMarks = mutableListOf<TimeSource.Monotonic.ValueTimeMark>()
             var hostBSummaryFetches = 0
             val lateHostBGate = CompletableDeferred<Unit>()
 
@@ -308,7 +311,10 @@ class FastDeviceSwitchRegressionTest {
                         val target = extractProxyTargetUuid(bodyText)
                         when {
                             method == "GetAllCascadeTrajectories" && target == hostAUuid -> {
-                                metricsMutex.withLock { hostASummaryFetches += 1 }
+                                metricsMutex.withLock {
+                                    hostASummaryFetches += 1
+                                    hostASummaryFetchMarks += TimeSource.Monotonic.markNow()
+                                }
                                 respond(
                                     content = wrapProxyJsonResponse("""{"trajectorySummaries":{"cas-a-live":{"summary":"Alpha Live","stepCount":2,"status":"CASCADE_RUN_STATUS_IDLE","workspaces":[{"workspaceFolderAbsoluteUri":"file:///Users/dev/alpha-repo"}]}}}"""),
                                     status = HttpStatusCode.OK,
@@ -398,8 +404,18 @@ class FastDeviceSwitchRegressionTest {
             assertEquals("local:$hostAUuid|$hostAName", prefs.getString("antigravity.kmp.selectedHostScope.v1"))
             assertTrue(coordinator.verifyMutationTargetBinding(expectedInstanceUuid = hostAUuid))
             // Read micro-cache preserved across A->B->A (A's cache wasn't globally wiped!)
-            val aFetches = metricsMutex.withLock { hostASummaryFetches }
-            assertTrue(aFetches <= 2, "A->B->A must not repeatedly nuke A's micro-cache (aFetches=$aFetches)")
+            // Fetches beyond the first two are only legitimate once A's completed-summaries entry has
+            // aged past its TTL; a refetch while it is still fresh means A->B->A wiped A's cache. Judging
+            // by the gap (not a raw count) keeps this deterministic on slow runners, where the whole
+            // sequence can outlive the 750 ms summaries TTL.
+            val (aFetches, aFetchGapsMs) = metricsMutex.withLock {
+                hostASummaryFetches to hostASummaryFetchMarks.zipWithNext { prev, next -> (next - prev).inWholeMilliseconds }
+            }
+            val refetchesWhileFresh = aFetchGapsMs.drop(1).filter { it < ReadTtlPolicy.SUMMARIES_MS - 100L }
+            assertTrue(
+                refetchesWhileFresh.isEmpty(),
+                "A->B->A must not repeatedly nuke A's micro-cache (aFetches=$aFetches, gapsMs=$aFetchGapsMs)",
+            )
         }
     }
 
