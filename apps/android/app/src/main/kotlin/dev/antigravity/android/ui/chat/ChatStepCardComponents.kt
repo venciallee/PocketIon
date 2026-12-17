@@ -1411,10 +1411,13 @@ private fun ExpandableCommandRowContent(
             }
             if (isRunning && command.exitCode == null) {
                 Box(
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.size(16.dp).alignBy { it.measuredHeight / 2 },
                     contentAlignment = Alignment.Center,
                 ) {
-                    PocketIonBrandRingSpinner(size = 12.dp)
+                    PocketIonBrandRingSpinner(
+                        modifier = Modifier.testTag("command-spinner-" + command.commandId),
+                        size = 12.dp,
+                    )
                 }
             }
             Text(
@@ -1426,15 +1429,20 @@ private fun ExpandableCommandRowContent(
                 color = onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).testTag("command-label-" + command.commandId).alignBy { text ->
+                    // Subtract the distance between baselines to exclude any wrapped line.
+                    val first = text[androidx.compose.ui.layout.FirstBaseline]
+                    val last = text[androidx.compose.ui.layout.LastBaseline]
+                    (text.measuredHeight - (last - first)) / 2
+                },
             )
             Icon(
                 imageVector = Icons.Rounded.ExpandMore,
                 contentDescription = null,
                 tint = outlineColor,
                 modifier = Modifier
-                    .padding(top = 3.dp)
                     .size(14.dp)
+                    .alignBy { it.measuredHeight / 2 }
                     .rotate(chevronRotation),
             )
         }

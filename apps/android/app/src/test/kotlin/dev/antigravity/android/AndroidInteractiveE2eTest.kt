@@ -12036,6 +12036,41 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun commandSpinnerStaysCenteredOnFirstLineWhenTextWraps() {
+        composeRule.setContent {
+            dev.antigravity.android.core.ui.theme.AntigravityTheme(reducedMotionOverride = true) {
+                Column(Modifier.width(240.dp)) {
+                    listOf("Build", "Create an isolated working directory and prepare the build environment")
+                        .forEachIndexed { index, summary ->
+                            dev.antigravity.android.ui.chat.EvidenceStepVirtualizedRow(
+                                step = CascadeStep(
+                                    cascadeId = "demo",
+                                    stepIndex = index,
+                                    type = CortexStepType.RUN_COMMAND,
+                                    status = CortexStepStatus.IN_PROGRESS,
+                                    runCommand = dev.antigravity.shared.model.RunCommandPayload(
+                                        commandId = "demo-$index", commandLine = "build", cwd = ".", summary = summary,
+                                    ),
+                                ),
+                                position = dev.antigravity.shared.model.EvidenceRowPosition.ONLY,
+                                onOpenFileDiff = { _, _ -> },
+                                onOpenPlanReview = {},
+                            )
+                        }
+                }
+            }
+        }
+        fun bounds(tag: String) = composeRule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val lineHeight = bounds("command-label-demo-0").height
+        assertTrue(bounds("command-label-demo-1").height > lineHeight)
+        for (index in 0..1) {
+            val ring = bounds("command-spinner-demo-$index")
+            val text = bounds("command-label-demo-$index")
+            assertTrue(kotlin.math.abs(ring.center.y - text.top - lineHeight / 2) <= 1.5f)
+        }
+    }
+
+    @Test
     fun testWorkedForExpandedUnifiedCardFailedCommandTailFullScreenAndShowMoreCap() {
         val coordinator = AntigravityCoreCoordinator(
             preferencesStore = dev.antigravity.shared.platform.InMemoryPreferencesStore(),
