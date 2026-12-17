@@ -520,6 +520,22 @@ class ChatHistoryPagingPolicyAndEngineTest {
                 monotonicClockMs = { clock.nowMs },
             )
             try {
+                for ((total, before, size) in listOf(Triple(275, 245, 10), Triple(841, 691, 30), Triple(841, 691, 10))) {
+                    val cid = "demo-page-$total-$size"
+                    val transport = FakePagingTransport(
+                        scope = defaultScope(cascadeId = cid),
+                        env = healthyWifiEnv(pageSteps = size),
+                        totalServerSteps = total,
+                        initialVisible = makeSteps(cid, before until total),
+                    ) { interval, _ -> makeSteps(cid, interval.startIndex until interval.endIndexExclusive) }
+                    for (boundary in listOf(before, before, before - size)) {
+                        val out = engine.requestEarlierHistoryPage(ChatHistoryPageRequest(cid, boundary, size, total), transport)
+                        assertEquals((boundary - size until boundary).toList(), out.pageSteps.map { it.stepIndex })
+                        assertEquals((boundary - size until total).toList(), transport.visibleSteps(cid).map { it.stepIndex })
+                    }
+                    assertEquals(2, transport.fetchedRanges.size)
+                }
+
                 // 1. 3,701-step conversation: exact ranges [3601, 3651) then [3551, 3601), cache-only prefetch -> 0-RTT reveal!
                 val cid3701 = "cas-3701-engine"
                 val transport3701 = FakePagingTransport(
@@ -1014,6 +1030,7 @@ class ChatHistoryPagingPolicyAndEngineTest {
                     )
                     assertEquals(ChatHistoryPageSource.REMOTE_FETCHED, idleOut.source)
                     assertFalse(idleOut.appliedToVisibleTimeline)
+                    assertEquals((3601 until 3651).toList(), idleOut.pageSteps.map { it.stepIndex })
                     assertEquals(3651, coordinator.chatState.value.stepsByCascadeId[cid]?.first()?.stepIndex)
                     assertEquals(3601, coordinator.cachedContiguousFloorBefore(cid, 3651))
 
@@ -1025,7 +1042,10 @@ class ChatHistoryPagingPolicyAndEngineTest {
                     // 3. Explicit next page fetches [3551, 3601).
                     val nextVisible = coordinator.loadEarlierHistoryPage(cid, beforeStepIndex = 3601, pageSize = 50, knownStepCount = 3701)
                     assertEquals(3551, nextVisible.first().stepIndex)
-                    assertEquals(listOf(3601 to 3651, 3551 to 3601), rangesMutex.withLock { recordedRanges.toList() })
+                    val page = coordinator.loadEarlierHistorySlice(cid, 3551, 10, 3701, false, null)
+                    assertEquals((3541 until 3551).toList(), page.map { it.stepIndex })
+                    assertEquals(3541, coordinator.chatState.value.stepsByCascadeId[cid]?.first()?.stepIndex)
+                    assertEquals(listOf(3601 to 3651, 3551 to 3601, 3541 to 3551), rangesMutex.withLock { recordedRanges.toList() })
                 } finally {
                     coordinator.close()
                 }

@@ -10862,6 +10862,10 @@ class CoreDomainStoreTest {
                 assertEquals("Repaired Tail #252", page1.first { it.stepIndex == 252 }.plannerResponse?.response)
                 assertFalse(coordinator.chatState.value.isLoadingSteps)
 
+                val bridgePage = coordinator.loadEarlierHistorySlice(cid, 245, 10, serverStepCount, false, null)
+                assertEquals((235 until 245).toList(), bridgePage.map { it.stepIndex })
+                assertEquals(listOf(172), offsetMutex.withLock { requestedOffsets.toList() })
+
                 // 2. Strictly bounded paging: beforeStepIndex = 100 with pageSize = 80 requests ONLY [20, 100),
                 //    never jumping early to 0.
                 offsetMutex.withLock { requestedOffsets.clear() }

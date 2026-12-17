@@ -1537,7 +1537,20 @@ public class AntigravityKmpRpcClient(
 
     /** Returns the anonymized account-context hash isolating caches across signed-in accounts. */
     @Throws(Throwable::class)
-    public suspend fun readAccountContextHash(): String = currentReadAccountContextHash()
+    public suspend fun readAccountContextHash(): String = stateMutex.withLock {
+        // A page response may itself rotate SIDCC/PSIDTS. Keep the account and
+        // session identity in the paging fence without keying it on rolling timestamps.
+        // Per-RPC read keys still use the full live credential fingerprint.
+        val cookie = activeSessionCookie.orEmpty()
+        val seed = if (channel == RemoteConnectionChannel.CLOUD_RELAY &&
+            SapisidHashGenerator.hasRequiredGoogleAuthCookies(cookie)
+        ) {
+            val rolling = setOf("SIDCC", "__Secure-1PSIDCC", "__Secure-3PSIDCC", "__Secure-1PSIDTS", "__Secure-3PSIDTS")
+            cookie.split(';').map { it.trim() }.filterNot { it.substringBefore('=') in rolling }
+                .sorted().joinToString(";")
+        } else cookie
+        ReadRequestKey.hashAccountContext(host.instanceId, currentAuthUser, seed)
+    }
 
     private suspend fun currentReadAccountContextHash(authUserOverride: String? = null): String {
         val activeAuth = authUserOverride ?: stateMutex.withLock { currentAuthUser }

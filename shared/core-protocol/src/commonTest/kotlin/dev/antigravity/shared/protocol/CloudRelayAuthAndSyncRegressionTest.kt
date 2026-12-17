@@ -1416,8 +1416,10 @@ class CloudRelayAuthAndSyncRegressionTest {
                 onSetCookieReceived = { origin, hdrs -> forwardedSetCookies.add(origin to hdrs) },
             )
 
+            val pagingAccount = client.readAccountContextHash()
             val resolution = client.resolveCloudRelayInstance(preferredIdentifier = offlineUuid, allowCrossHostFallback = true)
             assertEquals(RelayInstanceStatus.DISCONNECTED, resolution.selected.status)
+            assertEquals(pagingAccount, client.readAccountContextHash(), "Rolling SIDCC must not invalidate an in-flight history page")
             assertEquals(
                 listOf("0"),
                 observedAuthUsers,
@@ -1444,6 +1446,8 @@ class CloudRelayAuthAndSyncRegressionTest {
                 htmlScrapeCount,
                 "Generic 403 PERMISSION_DENIED must never trigger HTML/JS scraping or API key rotation",
             )
+            assertTrue(client.applyRenewedSession("SAPISID=sap_other; SID=sid_other; SIDCC=rotated_sidcc_live_2"))
+            assertTrue(pagingAccount != client.readAccountContextHash(), "A different session must invalidate the page")
         }
     }
 

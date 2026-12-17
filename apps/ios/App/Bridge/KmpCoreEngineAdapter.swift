@@ -228,7 +228,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         instanceUuidOverride: String?
     ) async throws -> [AntigravityData.CascadeStep] {
         do {
-            let steps = try await coordinator.loadEarlierHistoryPage(
+            let steps = try await coordinator.loadEarlierHistorySlice(
                 cascadeId: cascadeId,
                 beforeStepIndex: Int32(beforeStepIndex),
                 pageSize: Int32(pageSize),
@@ -261,7 +261,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 instanceUuidOverride: instanceUuidOverride,
                 triggerSource: isPostEntryIdle ? .postEntryIdle : .scrollProgress
             )
-            return outcome.steps.map(KmpModelConverters.toSwiftStep)
+            return outcome.pageSteps.map(KmpModelConverters.toSwiftStep)
         } catch {
             throw KmpModelConverters.mapKmpError(error)
         }

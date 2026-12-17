@@ -4310,6 +4310,20 @@ public class AntigravityCoreCoordinator(
         budgetOverride = null,
     )
 
+    /** Native clients with their own timeline need the accepted page, not a later store snapshot. */
+    @Throws(Throwable::class)
+    public suspend fun loadEarlierHistorySlice(
+        cascadeId: String,
+        beforeStepIndex: Int,
+        pageSize: Int,
+        knownStepCount: Int,
+        isCloud: Boolean,
+        instanceUuidOverride: String?,
+    ): List<CascadeStep> = loadEarlierHistoryPageInternal(
+        cascadeId, beforeStepIndex, pageSize, knownStepCount, isCloud, instanceUuidOverride,
+        returnPageOnly = true,
+    )
+
     internal suspend fun loadEarlierHistoryPageInternal(
         cascadeId: String,
         beforeStepIndex: Int,
@@ -4319,9 +4333,10 @@ public class AntigravityCoreCoordinator(
         instanceUuidOverride: String? = null,
         isSpeculativePreload: Boolean = false,
         budgetOverride: OperationDeadlineBudget? = null,
+        returnPageOnly: Boolean = false,
     ): List<CascadeStep> {
         if (cascadeId.isBlank() || beforeStepIndex <= 0) {
-            return chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
+            return if (returnPageOnly) emptyList() else chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
         }
         val ownerJob = currentCoroutineContext()[Job]
         if (ownerJob != null) {
@@ -4338,6 +4353,9 @@ public class AntigravityCoreCoordinator(
             } else {
                 historyPagingTransport
             }
+            val deliveryScope = if (returnPageOnly) {
+                transport.currentScope(cascadeId, instanceUuidOverride, isCloud)
+            } else null
             val outcome = historyPagingEngine.requestEarlierHistoryPage(
                 request = ChatHistoryPageRequest(
                     cascadeId = cascadeId,
@@ -4366,7 +4384,21 @@ public class AntigravityCoreCoordinator(
                     expectedHistoryGeneration = outcome.historyGeneration,
                 )
             }
-            chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { outcome.steps }
+            if (returnPageOnly) {
+                val current = transport.currentScope(cascadeId, instanceUuidOverride, isCloud)
+                val stale = current != deliveryScope || outcome.historyGeneration != current.dataVersion
+                val start = (beforeStepIndex - pageSize.coerceAtLeast(0)).coerceAtLeast(0)
+                val page = if (stale) emptyList() else outcome.pageSteps.filter { it.stepIndex in start until beforeStepIndex }
+                if (page.isEmpty()) {
+                    connectionStore.recordDiagnosticEvent(
+                        code = "history-page-empty",
+                        detail = "source=${outcome.source} stale=$stale approved=${outcome.pageSteps.size} before=$beforeStepIndex",
+                    )
+                }
+                page
+            } else {
+                chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { outcome.steps }
+            }
         } finally {
             if (ownerJob != null) {
                 activeEarlierPageJobsByCascadeId.update { current ->
