@@ -655,19 +655,22 @@ extension AntigravityRPCClient {
         invalidateVerificationOnOffline: Bool = true
     ) async throws -> RelayLivenessOutcome {
         do {
-            _ = try await callCloudRelayProxyCommand(
+            _ = try await callCloudRelayProxyCommandWithTarget(
                 method: "GetWorkspaceInfos",
                 payload: Data("{}".utf8),
                 contentType: "application/json",
                 instanceUuidOverride: instanceUuid,
                 allowCrossHostFailover: false,
                 timeoutInterval: timeoutInterval,
-                ignoreCachedOfflineStatus: true
+                ignoreCachedOfflineStatus: true,
+                allowTimeoutPoolResetRetry: false
             )
             lastEndToEndVerifiedAtByUuid[instanceUuid] = Date()
             consecutiveTransientProbeFailuresByUuid.removeValue(forKey: instanceUuid)
             return .alive
         } catch is CancellationError {
+            throw CancellationError()
+        } catch let urlErr as URLError where urlErr.code == .cancelled {
             throw CancellationError()
         } catch let err as AntigravityRPCError {
             if case .unauthorized = err {
@@ -716,6 +719,9 @@ extension AntigravityRPCClient {
             }
             return .transientFailure
         } catch {
+            if Task.isCancelled {
+                throw CancellationError()
+            }
             return .transientFailure
         }
     }
@@ -1240,6 +1246,26 @@ extension AntigravityRPCClient {
     /// - Cloud Relay (`verifyEndToEnd == true`, e.g. Settings refresh / offline recovery): verifies each `status.isReachable` Relay instance
     ///   end-to-end with `GetWorkspaceInfos` (`allowCrossHostFailover: false`), retrying once after a brief backoff on transient failures.
     /// - Direct LAN: sends a single short-timeout `GetWorkspaceInfos` probe (HTTP 404 still proves server + auth liveness).
+    private func withProbeTimeoutOrNil<T: Sendable>(
+        seconds: TimeInterval,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T? {
+        guard seconds > 0 else { return nil }
+        let timeoutNs = UInt64(max(1.0, seconds * 1_000_000_000.0))
+        return try await withThrowingTaskGroup(of: T?.self) { group in
+            group.addTask {
+                try await operation()
+            }
+            group.addTask {
+                try await Task.sleep(nanoseconds: timeoutNs)
+                return nil
+            }
+            let first = try await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+    }
+
     public func probeHostReachability(
         timeoutInterval: TimeInterval? = nil,
         allowCrossHostFallback: Bool = false,
@@ -1247,8 +1273,18 @@ extension AntigravityRPCClient {
         preserveLiveCacheOnOffline: Bool = false
     ) async throws -> HostReachabilityProbeResult {
         let start = Date()
+        let probeStartMonoMs = monotonicClockMs()
+        let totalBudgetSeconds = max(
+            0.5,
+            timeoutInterval ?? (verifyEndToEnd ? explicitProbeBudgetSeconds : lightweightProbeBudgetSeconds)
+        )
+        let probeDeadlineMonoMs = probeStartMonoMs + Int64(totalBudgetSeconds * 1000.0)
+        func remainingProbeBudgetSeconds() -> TimeInterval {
+            let remMs = max(0, probeDeadlineMonoMs - monotonicClockMs())
+            return TimeInterval(remMs) / 1000.0
+        }
+
         if channel == .cloudRelay {
-            let effectiveTimeout = timeoutInterval ?? Self.livenessProbeTimeoutSeconds
             let prevReachableByUuid = Dictionary(
                 cachedRelayInstances.filter(\.status.isReachable).map { ($0.uuid, $0) },
                 uniquingKeysWith: { first, _ in first }
@@ -1261,7 +1297,15 @@ extension AntigravityRPCClient {
             )
             let prevActiveUuid = resolvedInstanceUuid
 
-            var instances = try await listRelayInstances(timeoutInterval: effectiveTimeout)
+            let listStageTimeout = max(0.25, min(remainingProbeBudgetSeconds(), verifyEndToEnd ? 3.5 : 2.5))
+            guard var instances = try await withProbeTimeoutOrNil(seconds: listStageTimeout, operation: {
+                try await self.listRelayInstances(timeoutInterval: listStageTimeout)
+            }) else {
+                throw AntigravityRPCError.httpError(
+                    statusCode: 504,
+                    body: "Cloud Relay ListInstances probe timed out within \(totalBudgetSeconds)s budget"
+                )
+            }
             let reachableNowIds = Set(instances.filter(\.status.isReachable).map(\.uuid))
             let retainedLiveIds = preserveLiveCacheOnOffline ? reachableNowIds.union(prevReachableIds) : reachableNowIds
             for key in Array(lastEndToEndVerifiedAtByUuid.keys) where !retainedLiveIds.contains(key) {
@@ -1294,51 +1338,293 @@ extension AntigravityRPCClient {
             }()
             var definitelyFailedUuids = Set<String>()
             var transientFailedOnlineCandidates = Set<String>()
-            if !instancesToVerify.isEmpty {
-                let perHostTimeout = min(effectiveTimeout, Self.livenessProbeTimeoutSeconds)
-                let probeOutcomes: [(String, RelayLivenessOutcome)] = try await withThrowingTaskGroup(
-                    of: (String, RelayLivenessOutcome).self
-                ) { group in
-                    for inst in instancesToVerify {
-                        let isKnownLive = knownLiveIds.contains(inst.uuid)
-                        let allowUnregisteredGraceRetry = isKnownLive
-                            || (verifyEndToEnd && !prevDisconnectedIds.contains(inst.uuid))
-                        let invalidateOnOffline = !preserveLiveCacheOnOffline || !prevReachableIds.contains(inst.uuid)
-                        let graceDelays = self.transientTunnelGraceRetryDelaysNanoseconds(allowSecondRetry: true)
-                        group.addTask {
-                            var outcome = try await self.probeRelayInstanceLiveness(
-                                instanceUuid: inst.uuid,
-                                timeoutInterval: perHostTimeout,
-                                invalidateVerificationOnOffline: invalidateOnOffline
-                            )
-                            if outcome == .definitelyOffline && allowUnregisteredGraceRetry {
-                                // Ride out Desktop's ~1.2-3.4s WebChannel drain/reconnect window before
-                                // downgrading a host that was previously verified online (even if idle > 2 min).
-                                for retryDelayNs in graceDelays {
-                                    try await Task.sleep(nanoseconds: retryDelayNs)
-                                    outcome = try await self.probeRelayInstanceLiveness(
-                                        instanceUuid: inst.uuid,
-                                        timeoutInterval: perHostTimeout,
-                                        invalidateVerificationOnOffline: invalidateOnOffline
-                                    )
-                                    if outcome != .definitelyOffline { break }
-                                }
-                            } else if outcome == .transientFailure && verifyEndToEnd {
-                                try await Task.sleep(nanoseconds: Self.explicitVerifyRetryDelayNanoseconds)
-                                outcome = try await self.probeRelayInstanceLiveness(
-                                    instanceUuid: inst.uuid,
-                                    timeoutInterval: perHostTimeout,
-                                    invalidateVerificationOnOffline: invalidateOnOffline
-                                )
-                            }
-                            return (inst.uuid, outcome)
+            if !instancesToVerify.isEmpty && remainingProbeBudgetSeconds() > 0 {
+                let activeCandidateUuid: String? = {
+                    if let prevActiveUuid, instancesToVerify.contains(where: { $0.uuid == prevActiveUuid }) {
+                        return prevActiveUuid
+                    }
+                    if !Self.isWildcardRelayIdentifier(targetInstanceIdentifier),
+                       let matched = instancesToVerify.first(where: { $0.matches(identifier: targetInstanceIdentifier) }) {
+                        return matched.uuid
+                    }
+                    return instancesToVerify.first?.uuid
+                }()
+                let activeInst = activeCandidateUuid.flatMap { id in instancesToVerify.first(where: { $0.uuid == id }) }
+                let peerInsts = instancesToVerify.filter { $0.uuid != activeInst?.uuid }
+                let perAttemptCap: TimeInterval = verifyEndToEnd ? 3.5 : 2.5
+                let minRetryBudget: TimeInterval = 0.6
+                let fastJoinCap = probePeerFastJoinCapSeconds
+
+                final class PeerOutcomesCollectorBox: @unchecked Sendable {
+                    private let lock = NSLock()
+                    private let expectedCount: Int
+                    private var finalOutcomes: [String: RelayLivenessOutcome] = [:]
+                    private var provisionalOutcomes: [String: RelayLivenessOutcome] = [:]
+                    private var settledCount: Int = 0
+                    private var unauthorizedError: Error?
+                    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+                    init(expectedCount: Int) {
+                        self.expectedCount = expectedCount
+                    }
+
+                    func recordProvisional(_ uuid: String, _ outcome: RelayLivenessOutcome) {
+                        lock.lock()
+                        provisionalOutcomes[uuid] = outcome
+                        lock.unlock()
+                    }
+
+                    func record(_ outcome: (String, RelayLivenessOutcome)) {
+                        let toResume: [CheckedContinuation<Void, Never>]
+                        lock.lock()
+                        finalOutcomes[outcome.0] = outcome.1
+                        provisionalOutcomes.removeValue(forKey: outcome.0)
+                        settledCount += 1
+                        if settledCount >= expectedCount {
+                            toResume = waiters
+                            waiters.removeAll()
+                        } else {
+                            toResume = []
+                        }
+                        lock.unlock()
+                        for waiter in toResume {
+                            waiter.resume()
                         }
                     }
-                    var collected: [(String, RelayLivenessOutcome)] = []
-                    for try await pair in group {
-                        collected.append(pair)
+
+                    func recordUnauthorized(_ error: Error) {
+                        let toResume: [CheckedContinuation<Void, Never>]
+                        lock.lock()
+                        if unauthorizedError == nil {
+                            unauthorizedError = error
+                        }
+                        settledCount += 1
+                        toResume = waiters
+                        waiters.removeAll()
+                        lock.unlock()
+                        for waiter in toResume {
+                            waiter.resume()
+                        }
                     }
-                    return collected
+
+                    func markSettledWithoutOutcome() {
+                        let toResume: [CheckedContinuation<Void, Never>]
+                        lock.lock()
+                        settledCount += 1
+                        if settledCount >= expectedCount {
+                            toResume = waiters
+                            waiters.removeAll()
+                        } else {
+                            toResume = []
+                        }
+                        lock.unlock()
+                        for waiter in toResume {
+                            waiter.resume()
+                        }
+                    }
+
+                    func takeUnauthorizedError() -> Error? {
+                        lock.lock()
+                        defer { lock.unlock() }
+                        return unauthorizedError
+                    }
+
+                    func snapshot() -> [(String, RelayLivenessOutcome)] {
+                        lock.lock()
+                        defer { lock.unlock() }
+                        var merged = provisionalOutcomes
+                        for (uuid, outcome) in finalOutcomes {
+                            merged[uuid] = outcome
+                        }
+                        return merged.map { ($0.key, $0.value) }
+                    }
+
+                    func waitUntilAllOrTimeout(seconds: TimeInterval) async {
+                        guard expectedCount > 0, seconds > 0 else { return }
+                        let alreadyDone: Bool = {
+                            lock.lock()
+                            defer { lock.unlock() }
+                            return settledCount >= expectedCount || unauthorizedError != nil
+                        }()
+                        if alreadyDone { return }
+                        let timeoutNs = UInt64(max(1.0, seconds * 1_000_000_000.0))
+                        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                            let shouldResumeNow: Bool = {
+                                lock.lock()
+                                defer { lock.unlock() }
+                                if settledCount >= expectedCount || unauthorizedError != nil {
+                                    return true
+                                }
+                                waiters.append(cont)
+                                return false
+                            }()
+                            if shouldResumeNow {
+                                cont.resume()
+                                return
+                            }
+                            Task { [weak self] in
+                                try? await Task.sleep(nanoseconds: timeoutNs)
+                                guard let self else { return }
+                                let pending: [CheckedContinuation<Void, Never>] = {
+                                    self.lock.lock()
+                                    defer { self.lock.unlock() }
+                                    let copy = self.waiters
+                                    self.waiters.removeAll()
+                                    return copy
+                                }()
+                                for w in pending {
+                                    w.resume()
+                                }
+                            }
+                        }
+                    }
+                }
+
+                let peerBox = PeerOutcomesCollectorBox(expectedCount: peerInsts.count)
+
+                let probeSingleHost: @Sendable (RelayInstanceInfo, Bool) async throws -> (String, RelayLivenessOutcome) = { inst, recordProvisional in
+                    let isKnownLive = knownLiveIds.contains(inst.uuid)
+                    let allowUnregisteredGraceRetry = isKnownLive
+                        || (verifyEndToEnd && !prevDisconnectedIds.contains(inst.uuid))
+                    let invalidateOnOffline = !preserveLiveCacheOnOffline || !prevReachableIds.contains(inst.uuid)
+                    let graceDelays = await self.transientTunnelGraceRetryDelaysNanoseconds(allowSecondRetry: true)
+
+                    let rem0 = await {
+                        let nowMono = await self.monotonicClockMs()
+                        return TimeInterval(max(0, probeDeadlineMonoMs - nowMono)) / 1000.0
+                    }()
+                    let firstTimeout = min(rem0, perAttemptCap)
+                    if firstTimeout <= 0 {
+                        return (inst.uuid, .transientFailure)
+                    }
+                    var outcome = try await self.withProbeTimeoutOrNil(seconds: firstTimeout) {
+                        try await self.probeRelayInstanceLiveness(
+                            instanceUuid: inst.uuid,
+                            timeoutInterval: firstTimeout,
+                            invalidateVerificationOnOffline: invalidateOnOffline
+                        )
+                    } ?? .transientFailure
+                    if recordProvisional {
+                        peerBox.recordProvisional(inst.uuid, outcome)
+                    }
+
+                    if outcome == .definitelyOffline && allowUnregisteredGraceRetry {
+                        for retryDelayNs in graceDelays {
+                            let delaySec = TimeInterval(retryDelayNs) / 1_000_000_000.0
+                            let remBefore = TimeInterval(max(0, probeDeadlineMonoMs - (await self.monotonicClockMs()))) / 1000.0
+                            if remBefore <= delaySec + minRetryBudget { break }
+                            try await Task.sleep(nanoseconds: retryDelayNs)
+                            let retryTimeout = min(
+                                TimeInterval(max(0, probeDeadlineMonoMs - (await self.monotonicClockMs()))) / 1000.0,
+                                perAttemptCap
+                            )
+                            if retryTimeout < minRetryBudget { break }
+                            outcome = try await self.withProbeTimeoutOrNil(seconds: retryTimeout) {
+                                try await self.probeRelayInstanceLiveness(
+                                    instanceUuid: inst.uuid,
+                                    timeoutInterval: retryTimeout,
+                                    invalidateVerificationOnOffline: invalidateOnOffline
+                                )
+                            } ?? .transientFailure
+                            if recordProvisional {
+                                peerBox.recordProvisional(inst.uuid, outcome)
+                            }
+                            if outcome != .definitelyOffline { break }
+                        }
+                    } else if outcome == .transientFailure && verifyEndToEnd {
+                        let delaySec = TimeInterval(Self.explicitVerifyRetryDelayNanoseconds) / 1_000_000_000.0
+                        let remBefore = TimeInterval(max(0, probeDeadlineMonoMs - (await self.monotonicClockMs()))) / 1000.0
+                        if remBefore > delaySec + minRetryBudget {
+                            try await Task.sleep(nanoseconds: Self.explicitVerifyRetryDelayNanoseconds)
+                            let retryTimeout = min(
+                                TimeInterval(max(0, probeDeadlineMonoMs - (await self.monotonicClockMs()))) / 1000.0,
+                                perAttemptCap
+                            )
+                            if retryTimeout >= minRetryBudget {
+                                outcome = try await self.withProbeTimeoutOrNil(seconds: retryTimeout) {
+                                    try await self.probeRelayInstanceLiveness(
+                                        instanceUuid: inst.uuid,
+                                        timeoutInterval: retryTimeout,
+                                        invalidateVerificationOnOffline: invalidateOnOffline
+                                    )
+                                } ?? .transientFailure
+                                if recordProvisional {
+                                    peerBox.recordProvisional(inst.uuid, outcome)
+                                }
+                            }
+                        }
+                    }
+                    return (inst.uuid, outcome)
+                }
+
+                var probeOutcomes: [(String, RelayLivenessOutcome)] = []
+                let peerTasks: [Task<Void, Never>] = peerInsts.map { peer in
+                    Task {
+                        do {
+                            let pair = try await probeSingleHost(peer, true)
+                            peerBox.record(pair)
+                        } catch let authErr as AntigravityRPCError {
+                            if case .unauthorized = authErr {
+                                peerBox.recordUnauthorized(authErr)
+                            } else {
+                                peerBox.markSettledWithoutOutcome()
+                            }
+                        } catch {
+                            peerBox.markSettledWithoutOutcome()
+                        }
+                    }
+                }
+
+                if let activeInst {
+                    let activeRem = remainingProbeBudgetSeconds()
+                    let activePair: (String, RelayLivenessOutcome)
+                    if activeRem > 0 {
+                        activePair = try await withProbeTimeoutOrNil(seconds: activeRem) {
+                            try await probeSingleHost(activeInst, false)
+                        } ?? (activeInst.uuid, .transientFailure)
+                    } else {
+                        activePair = (activeInst.uuid, .transientFailure)
+                    }
+                    probeOutcomes.append(activePair)
+
+                    if activePair.1 == .alive, let onResolved = onProbeActiveHostResolved {
+                        let elapsedActiveMs = max(1, Int(monotonicClockMs() - probeStartMonoMs))
+                        await onResolved(
+                            HostReachabilityProbeResult(
+                                latencyMs: elapsedActiveMs,
+                                availableRelayInstances: instances,
+                                activeRelayInstance: activeInst,
+                                relayTopologyChanged: false,
+                                relayMetadataChanged: false,
+                                isSelectedHostOnline: true,
+                                isCloudReachable: true
+                            )
+                        )
+                    }
+
+                    let peerJoinSeconds: TimeInterval = (activePair.1 == .alive || !allowCrossHostFallback)
+                        ? min(remainingProbeBudgetSeconds(), fastJoinCap)
+                        : remainingProbeBudgetSeconds()
+                    await peerBox.waitUntilAllOrTimeout(seconds: peerJoinSeconds)
+                    for task in peerTasks {
+                        task.cancel()
+                    }
+                    if let authErr = peerBox.takeUnauthorizedError() {
+                        throw authErr
+                    }
+                    probeOutcomes.append(contentsOf: peerBox.snapshot())
+                } else if !peerTasks.isEmpty {
+                    let peerBudget = verifyEndToEnd
+                        ? remainingProbeBudgetSeconds()
+                        : min(remainingProbeBudgetSeconds(), 1.5)
+                    await peerBox.waitUntilAllOrTimeout(seconds: peerBudget)
+                    for task in peerTasks {
+                        task.cancel()
+                    }
+                    if let authErr = peerBox.takeUnauthorizedError() {
+                        throw authErr
+                    }
+                    probeOutcomes.append(contentsOf: peerBox.snapshot())
                 }
 
                 var failedUuids = Set<String>()
@@ -1420,11 +1706,15 @@ extension AntigravityRPCClient {
                 if instances.isEmpty,
                    let directUuid = resolvedInstanceUuid,
                    !directUuid.isEmpty,
-                   !Self.isWildcardRelayIdentifier(directUuid) {
-                    let directOutcome = try await probeRelayInstanceLiveness(
-                        instanceUuid: directUuid,
-                        timeoutInterval: min(effectiveTimeout, Self.livenessProbeTimeoutSeconds)
-                    )
+                   !Self.isWildcardRelayIdentifier(directUuid),
+                   remainingProbeBudgetSeconds() > 0.25 {
+                    let directTimeout = min(remainingProbeBudgetSeconds(), 3.0)
+                    let directOutcome = try await withProbeTimeoutOrNil(seconds: directTimeout) {
+                        try await self.probeRelayInstanceLiveness(
+                            instanceUuid: directUuid,
+                            timeoutInterval: directTimeout
+                        )
+                    } ?? .transientFailure
                     if directOutcome == .alive {
                         let elapsedMs = max(1, Int(Date().timeIntervalSince(start) * 1000.0))
                         return HostReachabilityProbeResult(
@@ -1453,8 +1743,24 @@ extension AntigravityRPCClient {
                 let cloudReachable: Bool
                 if !verifyEndToEnd && isDirectCloudRecentlyVerified(now: start) {
                     cloudReachable = true
+                } else if remainingProbeBudgetSeconds() >= 0.3 {
+                    let cloudTimeout = min(remainingProbeBudgetSeconds(), 3.0)
+                    do {
+                        cloudReachable = try await withProbeTimeoutOrNil(seconds: cloudTimeout) {
+                            try await self.probeDirectOnePlatformCloudLiveness(timeoutInterval: cloudTimeout)
+                        } ?? false
+                    } catch let authErr as AntigravityRPCError {
+                        if case .unauthorized = authErr {
+                            throw authErr
+                        }
+                        cloudReachable = false
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        cloudReachable = false
+                    }
                 } else {
-                    cloudReachable = try await probeDirectOnePlatformCloudLiveness(timeoutInterval: min(effectiveTimeout, 6.0))
+                    cloudReachable = false
                 }
                 if cloudReachable || preserveLiveCacheOnOffline {
                     let effectiveInstances = instances.isEmpty ? cachedRelayInstances : instances
