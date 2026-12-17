@@ -4602,6 +4602,7 @@ extension AntigravitySessionStore {
             targetHostId: scope.hostId,
             resourceId: cascadeId,
             method: "GetCascadeTrajectorySteps",
+            fieldsSignature: "v=\(scope.dataVersion)",
             connectionGeneration: scope.connectionGeneration
         )
         let requestPriority: ReadRequestPriority = {
@@ -4776,6 +4777,12 @@ extension AntigravitySessionStore {
                 }
                 let networkMs = max(1, pagingEngine.nowMonotonicMs() - startedMs)
                 let fetchedPage = outcome.steps
+                if fetchedPage.isEmpty || isExplicit {
+                    self.recordConnectionDiagnostic(
+                        code: "history-page",
+                        detail: "explicit=\(isExplicit) before=\(targetBeforeIndex) rows=\(fetchedPage.count) dispatched=\(outcome.dispatchedDeltas.count) joined=\(outcome.inFlightIntervalsJoined.count) cached=\(outcome.cachedIntervalsUsed.count)"
+                    )
+                }
                 guard !fetchedPage.isEmpty else {
                     pagingEngine.markRemoteRequestFailed(
                         scope: scope,
@@ -4862,6 +4869,10 @@ extension AntigravitySessionStore {
                     isSnapshotComplete: false
                 )
 
+                self.recordConnectionDiagnostic(
+                    code: "history-merge",
+                    detail: "before=\(targetBeforeIndex) first=\(effective.first?.stepIndex ?? -1)"
+                )
                 if (effective.first?.stepIndex ?? targetBeforeIndex) >= targetBeforeIndex {
                     pagingEngine.markRemoteRequestFailed(
                         scope: scope,
@@ -4925,6 +4936,12 @@ extension AntigravitySessionStore {
                       self.hostSwitchGeneration == capturedHostGen,
                       (self.historyDataVersionByCascadeId[cascadeId] ?? 0) == capturedDataVersion else {
                     return
+                }
+                if isExplicit {
+                    self.recordConnectionDiagnostic(
+                        code: "history-error",
+                        detail: "before=\(targetBeforeIndex) type=\(String(describing: type(of: error)))"
+                    )
                 }
                 let formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
                 pagingEngine.markRemoteRequestFailed(
