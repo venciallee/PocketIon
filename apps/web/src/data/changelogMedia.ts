@@ -1,6 +1,4 @@
 import iosApprovalImg from '@repo/docs/ue/ios/v2-ios-chat.png';
-import androidHomeImg from '@repo/docs/images/screenshots/android/ue01-agents-home.png';
-import watchApprovalImg from '@repo/docs/images/screenshots/watch/w08-approval-notification.png';
 
 export interface ReleaseScreenshot {
   src: string;
@@ -16,7 +14,5 @@ export interface ReleaseScreenshot {
 export const CHANGELOG_MEDIA: Record<string, ReleaseScreenshot[]> = {
   'v0.0.1': [
     { src: iosApprovalImg, alt: 'iOS Cascade Chat', caption: 'iOS' },
-    { src: androidHomeImg, alt: 'Android Home', caption: 'Android' },
-    { src: watchApprovalImg, alt: 'Apple Watch Approval', caption: 'Apple Watch' },
   ],
 };

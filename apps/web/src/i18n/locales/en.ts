@@ -32,10 +32,12 @@ export const en: TranslationSchema = {
     headline: 'Native mobile app for Antigravity.',
     subtitle:
       'Grab coffee without babysitting your terminal. Keep your agents moving, glance at the changes, and tap Allow from your phone or watch.',
-    downloadIos: 'Download for iOS',
+    downloadIos: 'Download on App Store',
     downloadAndroid: 'Download for Android',
     comingSoonBadge: 'Coming soon',
-    platformsComingSoon: 'iOS, Apple Watch & Android — coming soon',
+    iosLiveStatus: 'iOS available on the App Store',
+    otherPlatformsComingSoon: 'Apple Watch & Android — coming soon',
+    platformsComingSoon: 'iOS on App Store · Apple Watch & Android coming soon',
     viewOnGithub: 'View on GitHub',
     unofficialCaption:
       'Unofficial open-source app · MIT Licensed · Not affiliated with Google LLC',
@@ -90,10 +92,10 @@ export const en: TranslationSchema = {
       },
     ],
     downloadModal: {
-      iosTitle: 'iOS & Apple Watch — Coming Soon',
+      iosTitle: 'PocketIon for iOS',
       androidTitle: 'Android — Coming Soon',
       iosDesc:
-        'PocketIon for iOS & Apple Watch is preparing for App Store & TestFlight launch. In the meantime, you can follow releases or compile directly from our MIT open-source repository.',
+        'PocketIon for iOS is now available on the App Store (outside Mainland China). You can also follow releases or build directly from our MIT open-source repository.',
       androidDesc:
         'PocketIon for Android is preparing for Google Play launch. In the meantime, you can follow GitHub Releases or build directly from source.',
       openReleases: 'View GitHub Releases',

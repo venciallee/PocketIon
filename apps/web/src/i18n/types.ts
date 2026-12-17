@@ -35,6 +35,8 @@ export interface TranslationSchema {
     downloadIos: string;
     downloadAndroid: string;
     comingSoonBadge: string;
+    iosLiveStatus: string;
+    otherPlatformsComingSoon: string;
     platformsComingSoon: string;
     viewOnGithub: string;
     unofficialCaption: string;

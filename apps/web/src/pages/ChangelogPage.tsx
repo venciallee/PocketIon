@@ -18,19 +18,27 @@ function parseChangelogReleases(raw: string): ParsedRelease[] {
     .replace(/<!--\s*RELEASE_NOTES:END\s*-->/g, '')
     .replace(/\r\n/g, '\n');
 
-  const headingRegex = /^##\s+(v[^\s(]+)(?:\s*\(([^)]+)\))?\s*$/gm;
-  const matches = [...cleaned.matchAll(headingRegex)];
+  const anyH2Regex = /^##\s+(.+)$/gm;
+  const allSections = [...cleaned.matchAll(anyH2Regex)];
 
-  return matches.map((match, idx) => {
+  const releases: ParsedRelease[] = [];
+  for (let idx = 0; idx < allSections.length; idx += 1) {
+    const match = allSections[idx];
+    const versionMatch = /^(v[^\s(]+)(?:\s*\(([^)]+)\))?\s*$/.exec(match[1].trim());
+    if (!versionMatch) continue;
+
     const start = (match.index ?? 0) + match[0].length;
     const end =
-      idx + 1 < matches.length ? (matches[idx + 1].index ?? cleaned.length) : cleaned.length;
-    return {
-      version: match[1].trim(),
-      date: (match[2] ?? '').trim(),
+      idx + 1 < allSections.length ? (allSections[idx + 1].index ?? cleaned.length) : cleaned.length;
+
+    releases.push({
+      version: versionMatch[1].trim(),
+      date: (versionMatch[2] ?? '').trim(),
       body: cleaned.slice(start, end).trim(),
-    };
-  });
+    });
+  }
+
+  return releases;
 }
 
 export function ChangelogPage() {
@@ -101,7 +109,15 @@ export function ChangelogPage() {
                 </div>
 
                 {screenshots.length > 0 && (
-                  <div className="mt-6 grid gap-4 border-t border-brand-border pt-6 sm:grid-cols-3">
+                  <div
+                    className={`mt-6 grid gap-4 border-t border-brand-border pt-6 ${
+                      screenshots.length === 1
+                        ? 'max-w-xs'
+                        : screenshots.length === 2
+                          ? 'sm:grid-cols-2'
+                          : 'sm:grid-cols-3'
+                    }`}
+                  >
                     {screenshots.map((shot) => (
                       <figure
                         key={shot.caption}
