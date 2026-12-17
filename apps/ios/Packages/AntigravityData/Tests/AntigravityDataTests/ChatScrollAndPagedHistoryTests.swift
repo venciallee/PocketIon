@@ -402,8 +402,12 @@ struct ChatScrollAndPagedHistoryTests {
 
         store.startKmpSummarySubscriptionIfNeeded()
         // Prime initial reconciled state once, then verify a second identical emission triggers 0 sidebar writes and 0 step syncs.
+        let revisionBeforePrime = store.sidebarSnapshotRevision
         streamContinuation?.yield([summary])
-        try? await Task.sleep(for: .milliseconds(80))
+        let primeDeadline = ContinuousClock.now + .seconds(3)
+        while store.sidebarSnapshotRevision == revisionBeforePrime && ContinuousClock.now < primeDeadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
         let revisionAfterPrime = store.sidebarSnapshotRevision
 
         streamContinuation?.yield([summary])
