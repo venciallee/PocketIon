@@ -4676,6 +4676,7 @@ public class AntigravityKmpRpcClient(
         allowStripUnknownFields: Boolean = true,
         perCallTimeoutMs: Long? = null,
         allowTimeoutPoolResetRetry: Boolean = true,
+        allowMicroCacheWithTimeout: Boolean = false,
         timing: StepReadTiming? = null,
     ): JsonObject {
         // Inverse-allowlist negative cache: fast-fail any non-core RPC previously rejected as
@@ -4697,6 +4698,7 @@ public class AntigravityKmpRpcClient(
                 allowStripUnknownFields = allowStripUnknownFields,
                 perCallTimeoutMs = perCallTimeoutMs,
                 allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
+                allowMicroCacheWithTimeout = allowMicroCacheWithTimeout,
             )
         }
 
@@ -4771,6 +4773,7 @@ public class AntigravityKmpRpcClient(
         allowStripUnknownFields: Boolean = true,
         perCallTimeoutMs: Long? = null,
         allowTimeoutPoolResetRetry: Boolean = true,
+        allowMicroCacheWithTimeout: Boolean = false,
         timing: StepReadTiming? = null,
     ): JsonObject {
         if (method in localDesktopOnlyMethods) {
@@ -4818,6 +4821,7 @@ public class AntigravityKmpRpcClient(
                     allowCrossHostFailover = effectiveFailover,
                     perCallTimeoutMs = perCallTimeoutMs,
                     allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
+                    allowMicroCacheWithTimeout = allowMicroCacheWithTimeout,
                 )
             } catch (err: Throwable) {
                 if (err is AntigravityRpcError.HttpError &&
@@ -4971,6 +4975,7 @@ public class AntigravityKmpRpcClient(
         perCallTimeoutMs: Long? = null,
         ignoreCachedOfflineStatus: Boolean = false,
         allowTimeoutPoolResetRetry: Boolean = true,
+        allowMicroCacheWithTimeout: Boolean = false,
         timing: StepReadTiming? = null,
     ): Pair<DecodedProxyCommandResponse, String> {
         val sheddingCheckTarget = instanceUuidOverride?.takeIf { it.isNotBlank() }
@@ -5039,7 +5044,7 @@ public class AntigravityKmpRpcClient(
             ReadRequestPolicy.isWhitelistedReadOnlyMethod(method)
         ) {
             val isStrongProbe = ignoreCachedOfflineStatus ||
-                (perCallTimeoutMs != null && method in SINGLE_FLIGHT_COALESCED_PROXY_METHODS)
+                (perCallTimeoutMs != null && !allowMicroCacheWithTimeout && method in SINGLE_FLIGHT_COALESCED_PROXY_METHODS)
             val ttlMs = if (enableReadMicroCache && !isStrongProbe) {
                 microCacheTtlMsForMethod(method) ?: 0L
             } else {
@@ -5758,6 +5763,7 @@ public class AntigravityKmpRpcClient(
         perCallTimeoutMs: Long? = null,
         allowTimeoutPoolResetRetry: Boolean = true,
         reuseInFlightPrimary: Boolean = true,
+        allowMicroCacheWithTimeout: Boolean = false,
     ): List<WorkspaceInfo> {
         val effectiveUuid = instanceUuidOverride ?: currentResolvedInstanceUuid()
         if (reuseInFlightPrimary && effectiveUuid != null) {
@@ -5781,6 +5787,7 @@ public class AntigravityKmpRpcClient(
             instanceUuidOverride = instanceUuidOverride,
             perCallTimeoutMs = perCallTimeoutMs,
             allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
+            allowMicroCacheWithTimeout = allowMicroCacheWithTimeout,
         )
         val arr = (res["workspaces"] as? JsonArray) ?: (res["workspaceInfos"] as? JsonArray) ?: return emptyList()
         return arr.mapNotNull {
@@ -5809,6 +5816,7 @@ public class AntigravityKmpRpcClient(
         perCallTimeoutMs: Long? = null,
         allowTimeoutPoolResetRetry: Boolean = true,
         reuseInFlightPrimary: Boolean = true,
+        allowMicroCacheWithTimeout: Boolean = false,
     ): List<CascadeSummary> {
         val effectiveUuid = instanceUuidOverride ?: currentResolvedInstanceUuid()
         if (reuseInFlightPrimary && effectiveUuid != null) {
@@ -5832,6 +5840,7 @@ public class AntigravityKmpRpcClient(
             instanceUuidOverride = instanceUuidOverride,
             perCallTimeoutMs = perCallTimeoutMs,
             allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
+            allowMicroCacheWithTimeout = allowMicroCacheWithTimeout,
         )
         val nowMs = currentTimeMillis()
         val effectiveHost = originHostName ?: host.hostname
@@ -5848,6 +5857,64 @@ public class AntigravityKmpRpcClient(
     }
 
     @Throws(Throwable::class)
+    public suspend fun hasKnownRelayInstance(instanceUuid: String): Boolean {
+        val trimmed = instanceUuid.trim()
+        if (trimmed.isEmpty()) return false
+        return stateMutex.withLock {
+            cachedRelayInstances.any { it.uuid == trimmed }
+        }
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun currentBoundRelayInstanceUuid(): String? = currentResolvedInstanceUuid()
+
+    @Throws(Throwable::class)
+    public suspend fun refreshLocalProjectIndexInBackground(
+        instanceUuidOverride: String? = null,
+        forceRefresh: Boolean = false,
+        perCallTimeoutMs: Long = 5_000L,
+        totalBudgetMs: Long = 6_000L,
+    ): Boolean {
+        val isWeakRelayForProjects = channel == RemoteConnectionChannel.CLOUD_RELAY && isWeakNetworkLink()
+        if (isWeakRelayForProjects && !forceRefresh) return false
+        val effectiveBudget = if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
+            totalBudgetMs.coerceAtLeast(2_000L)
+        } else {
+            minOf(totalBudgetMs, 3_000L).coerceAtLeast(1_000L)
+        }
+        val effectivePerCall = if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
+            perCallTimeoutMs.coerceAtLeast(2_500L)
+        } else {
+            minOf(perCallTimeoutMs, 2_500L)
+        }
+        val beforeCount = stateMutex.withLock { cachedLocalProjectsByHostAndId.size }
+        withSafeTimeoutOrNull(effectiveBudget + 150L) {
+            ensureLocalProjectIndex(
+                instanceUuidOverride = instanceUuidOverride,
+                forceRefresh = forceRefresh,
+                perCallTimeoutMs = effectivePerCall,
+                totalBudgetMs = effectiveBudget,
+            )
+        }
+        val afterCount = stateMutex.withLock { cachedLocalProjectsByHostAndId.size }
+        return afterCount != beforeCount || stateMutex.withLock {
+            val hostKey = hostCapabilityKey(instanceUuidOverride)
+            (lastLocalProjectFetchMsByHost[hostKey] ?: 0L) > 0L
+        }
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun enrichWorkspacesFromCachedLocalProjects(
+        workspaces: List<WorkspaceInfo>,
+        defaultInstanceUuid: String? = null,
+        hostNamesByInstanceUuid: Map<String, String> = emptyMap(),
+    ): List<WorkspaceInfo> = enrichLocalWorkspacesFromCache(
+        workspaces = workspaces,
+        defaultInstanceUuid = defaultInstanceUuid,
+        hostNamesByInstanceUuid = hostNamesByInstanceUuid,
+    )
+
+    @Throws(Throwable::class)
     public suspend fun fetchFederatedWorkspacesAndSummaries(
         skipRelayListRefresh: Boolean = false,
         targetInstanceUuid: String? = null,
@@ -5856,6 +5923,7 @@ public class AntigravityKmpRpcClient(
         includeJetboxSnapshot: Boolean = true,
         perCallTimeoutMs: Long? = null,
         lightweightPoll: Boolean = false,
+        awaitLocalProjectIndex: Boolean = true,
     ): FederatedWorkspaceSyncResult = fetchFederatedWorkspacesAndSummariesInternal(
         skipRelayListRefresh = skipRelayListRefresh,
         targetInstanceUuid = targetInstanceUuid,
@@ -5864,6 +5932,7 @@ public class AntigravityKmpRpcClient(
         includeJetboxSnapshot = includeJetboxSnapshot,
         perCallTimeoutMs = perCallTimeoutMs,
         lightweightPoll = lightweightPoll,
+        awaitLocalProjectIndex = awaitLocalProjectIndex,
     )
 
     private suspend fun fetchFederatedWorkspacesAndSummariesInternal(
@@ -5878,6 +5947,7 @@ public class AntigravityKmpRpcClient(
         prewarmSummariesDeferred: kotlinx.coroutines.Deferred<Triple<List<CascadeSummary>, Boolean, Boolean>?>? = null,
         isInitialHandshake: Boolean = false,
         outTrajectorySucceededUuids: MutableSet<String>? = null,
+        awaitLocalProjectIndex: Boolean = true,
     ): FederatedWorkspaceSyncResult {
         val startMs = currentTimeMillis()
         if (channel == RemoteConnectionChannel.DIRECT_HOST) {
@@ -5910,8 +5980,8 @@ public class AntigravityKmpRpcClient(
                     }
                 }
                 val localProjBudgetMs = minOf(perCallTimeoutMs ?: 3_000L, 3_000L).coerceAtLeast(1_000L)
-                val localProjDeferred = async {
-                    if (!lightweightPoll) {
+                val localProjDeferred = if (awaitLocalProjectIndex && !lightweightPoll) {
+                    async {
                         try {
                             withSafeTimeoutOrNull(localProjBudgetMs + 150L) {
                                 ensureLocalProjectIndex(
@@ -5927,11 +5997,13 @@ public class AntigravityKmpRpcClient(
                             // Best-effort authoritative local project metadata refresh.
                         }
                     }
+                } else {
+                    null
                 }
                 val (wsSucceeded, wsResult) = wsDeferred.await()
                 val sumResult = sumDeferred.await()
                 val jbResult = jbDeferred.await()
-                localProjDeferred.await()
+                localProjDeferred?.await()
                 DirectHostFetchOutcome(wsSucceeded, wsResult, sumResult, jbResult)
             }
             val mergedDirectSummaries = linkedMapOf<String, CascadeSummary>()
@@ -6177,6 +6249,7 @@ public class AntigravityKmpRpcClient(
                                             originHostName = inst.name,
                                             perCallTimeoutMs = instCallTimeoutMs,
                                             allowTimeoutPoolResetRetry = !isInitialHandshake,
+                                            allowMicroCacheWithTimeout = true,
                                         ),
                                         null as Throwable?,
                                     )
@@ -6210,6 +6283,7 @@ public class AntigravityKmpRpcClient(
                                             originHostName = inst.name,
                                             perCallTimeoutMs = instTrajectoriesTimeoutMs,
                                             allowTimeoutPoolResetRetry = !isInitialHandshake,
+                                            allowMicroCacheWithTimeout = true,
                                         )
                                     )
                                 } catch (e: CancellationException) {
@@ -6250,8 +6324,8 @@ public class AntigravityKmpRpcClient(
                         } else {
                             minOf(instCallTimeoutMs, 2_500L)
                         }
-                        val localProjDeferred = async {
-                            if (!lightweightPoll && !isWeakRelayForProjects && (!isInitialHandshake || isPrimaryTarget)) {
+                        val localProjDeferred = if (awaitLocalProjectIndex && !lightweightPoll && !isWeakRelayForProjects && (!isInitialHandshake || isPrimaryTarget)) {
+                            async {
                                 try {
                                     withSafeTimeoutOrNull(localProjBudgetMs + 150L) {
                                         ensureLocalProjectIndex(
@@ -6269,11 +6343,13 @@ public class AntigravityKmpRpcClient(
                                     // GetWorkspaceInfos / GetAllCascadeTrajectories.
                                 }
                             }
+                        } else {
+                            null
                         }
                         val (wsOk, wsList, wsErr) = wsDeferred.await()
                         val trajRes = trajDeferred.await()
                         val jbResult = jbDeferred.await()
-                        localProjDeferred.await()
+                        localProjDeferred?.await()
                         LocalInstanceFetchOutcome(inst, wsOk, wsList, trajRes, jbResult, wsErr)
                     }
                 }

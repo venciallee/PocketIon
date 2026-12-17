@@ -119,6 +119,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.domain.SettingsState
 import dev.antigravity.shared.model.AgentPermissionPreset
@@ -374,7 +375,11 @@ fun SettingsAndCustomizationsScreen(
             }
 
             AndroidSettingsSubpage.NONE -> {
-                val hostDisplayName = activeHost?.hostname?.takeIf { it.isNotBlank() } ?: "MacBook Pro"
+                val hostDisplayName = when (val scope = connectionState.selectedHostScope) {
+                    is AgentsHostFilterScope.AntigravityCloud -> "Antigravity Cloud"
+                    is AgentsHostFilterScope.LocalHost -> scope.name.ifBlank { activeHost?.hostname ?: "MacBook Pro" }
+                    AgentsHostFilterScope.AllHosts -> activeHost?.hostname?.takeIf { it.isNotBlank() } ?: "MacBook Pro"
+                }
                 val hostSubtitleText = when {
                     isConnectingHero -> tr("Connecting…", "连接中…")
                     isDemoMode -> tr("Offline Demo", "离线演示")
@@ -937,8 +942,13 @@ fun SettingsAndCustomizationsScreen(
                                                         )
                                                     },
                                                     onClick = {
+                                                        val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
                                                         selectedHostId = ANTIGRAVITY_CLOUD_HOST_ID
-                                                        coordinator.selectHostScope(AgentsHostFilterScope.AntigravityCloud)
+                                                        coordinator.selectHostScope(
+                                                            targetScope = AgentsHostFilterScope.AntigravityCloud,
+                                                            entryPoint = DeviceSwitchEntryPoint.SETTINGS_HOSTS,
+                                                            clickedAtMonotonicMs = clickedAt,
+                                                        )
                                                     },
                                                     modifier = Modifier.testTag("settings-host-$ANTIGRAVITY_CLOUD_HOST_ID"),
                                                 )
@@ -969,41 +979,42 @@ fun SettingsAndCustomizationsScreen(
                                                     subtitle = subtitle,
                                                     segmentPosition = pos,
                                                     selected = isSelected,
-                                                    showCheckmark = isSelected && versionBadge == null,
+                                                    showCheckmark = isSelected && versionBadge == null && hostOnline,
                                                     leadingContent = {
                                                         PocketIonLeadingIconBox(
                                                             icon = Icons.Rounded.LaptopMac,
                                                             slot = if (hostOnline) PocketIonAccentSlot.EMERALD else PocketIonAccentSlot.NEUTRAL,
                                                         )
                                                     },
-                                                    trailingContent = if (!hostOnline && !isSelected) {
-                                                        {
-                                                            HostOfflinePill(label = tr("Offline", "离线"))
-                                                        }
-                                                    } else if (versionBadge != null) {
+                                                    trailingContent = if (!hostOnline || versionBadge != null) {
                                                         {
                                                             Row(
                                                                 verticalAlignment = Alignment.CenterVertically,
                                                                 horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                                                             ) {
-                                                                Surface(
-                                                                    shape = RoundedCornerShape(style.radii.sm8),
-                                                                    color = colors.surfaceWell,
-                                                                    modifier = Modifier
-                                                                        .testTag("settings-host-version-${host.instanceId}")
-                                                                        .semantics(mergeDescendants = true) {
-                                                                            contentDescription = versionA11y ?: versionBadge
-                                                                        },
-                                                                ) {
-                                                                    Text(
-                                                                        text = versionBadge,
-                                                                        style = style.typography.monoCompact,
-                                                                        color = colors.inkSecondary,
-                                                                        modifier = Modifier.padding(
-                                                                            horizontal = spacing.s8,
-                                                                            vertical = spacing.s4,
-                                                                        ),
-                                                                    )
+                                                                if (!hostOnline) {
+                                                                    HostOfflinePill(label = tr("Offline", "离线"))
+                                                                }
+                                                                if (versionBadge != null && (hostOnline || isSelected)) {
+                                                                    Surface(
+                                                                        shape = RoundedCornerShape(style.radii.sm8),
+                                                                        color = colors.surfaceWell,
+                                                                        modifier = Modifier
+                                                                            .testTag("settings-host-version-${host.instanceId}")
+                                                                            .semantics(mergeDescendants = true) {
+                                                                                contentDescription = versionA11y ?: versionBadge
+                                                                            },
+                                                                    ) {
+                                                                        Text(
+                                                                            text = versionBadge,
+                                                                            style = style.typography.monoCompact,
+                                                                            color = colors.inkSecondary,
+                                                                            modifier = Modifier.padding(
+                                                                                horizontal = spacing.s8,
+                                                                                vertical = spacing.s4,
+                                                                            ),
+                                                                        )
+                                                                    }
                                                                 }
                                                                 if (isSelected) {
                                                                     Icon(
@@ -1017,9 +1028,12 @@ fun SettingsAndCustomizationsScreen(
                                                         }
                                                     } else null,
                                                     onClick = {
+                                                        val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
                                                         selectedHostId = host.instanceId
                                                         coordinator.selectHostScope(
-                                                            AgentsHostFilterScope.LocalHost(id = host.instanceId, name = host.hostname),
+                                                            targetScope = AgentsHostFilterScope.LocalHost(id = host.instanceId, name = host.hostname),
+                                                            entryPoint = DeviceSwitchEntryPoint.SETTINGS_HOSTS,
+                                                            clickedAtMonotonicMs = clickedAt,
                                                         )
                                                     },
                                                     modifier = Modifier.testTag("settings-host-${host.instanceId}"),
@@ -1694,7 +1708,7 @@ private fun SettingsPermissionsSubpage(
         ?: connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() }
         ?: "MacBook Pro"
 
-    LaunchedEffect(isLivePaired, isDesktopOnlineForSync) {
+    LaunchedEffect(isLivePaired, isDesktopOnlineForSync, connectionState.selectedHostScope) {
         if (isLivePaired && isDesktopOnlineForSync) {
             try {
                 coordinator.refreshPermissionSettings()

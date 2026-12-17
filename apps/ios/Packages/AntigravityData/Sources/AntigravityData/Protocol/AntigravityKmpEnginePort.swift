@@ -550,7 +550,7 @@ public protocol AntigravityKmpEnginePort: Sendable {
 
     func renewCloudTriggerCredentials(triggerIds: [String]) async throws -> CloudTriggerRenewCredentialsResult?
 
-    func switchToRelayInstance(_ instance: RelayInstanceInfo) async
+    func switchToRelayInstance(_ instance: RelayInstanceInfo) async throws
 
     func syncSelectedHostScope(_ scope: AgentsHostFilterScope)
 
