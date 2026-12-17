@@ -5614,7 +5614,7 @@ public class AntigravityKmpRpcClient(
                 SchedulerTaskIntent.USER_PAGE_HISTORY
             purpose == RequestPurpose.SUMMARY_SYNC || method == "GetAllCascadeTrajectories" ->
                 SchedulerTaskIntent.ESSENTIAL_SUMMARY_SYNC
-            purpose == RequestPurpose.PRELOAD || effectivePriority == SchedulerPriority.P3_RUNNING_PRELOAD ->
+            purpose == RequestPurpose.PRELOAD ->
                 SchedulerTaskIntent.RUNNING_INCREMENTAL_PRELOAD
             purpose == RequestPurpose.METADATA || method in NON_CRITICAL_METADATA_RPC_METHODS ->
                 SchedulerTaskIntent.LIST_OR_PROJECT_METADATA
@@ -5624,6 +5624,14 @@ public class AntigravityKmpRpcClient(
                 SchedulerTaskIntent.ESSENTIAL_SUMMARY_SYNC
         }
         val targetCtx = purposeContext?.targetContext
+        val resolvedPriority = when {
+            purpose == RequestPurpose.INTERACTIVE_WRITE ||
+                purpose == RequestPurpose.APPROVAL_DISCOVERY ||
+                purpose == RequestPurpose.APPROVAL_VERIFY ||
+                isP0PriorityRelayMethod(method) -> intent.defaultPriority
+            effectivePriority != null -> effectivePriority
+            else -> intent.defaultPriority
+        }
         return ScheduledTaskDescriptor(
             intent = intent,
             rpcMethod = method,
@@ -5631,9 +5639,11 @@ public class AntigravityKmpRpcClient(
             hostKey = targetUuid.trim().ifEmpty { "default-host" },
             cascadeId = targetCtx?.cascadeId,
             consumer = "rpc-client",
+            priority = resolvedPriority,
             deadlineMs = deadlineBudget?.let { currentTimeMillis() + it.remainingMs() }
                 ?: if (intent.isSpeculative) currentTimeMillis() + timeoutMs else null,
             generation = targetCtx?.generation ?: 0L,
+            isSpeculative = intent.isSpeculative,
         )
     }
 
