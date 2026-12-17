@@ -8473,6 +8473,12 @@ class CoreDomainStoreTest {
                         status = HttpStatusCode.InternalServerError,
                         headers = headersOf(HttpHeaders.ContentType, "application/json"),
                     )
+                } else if (url.contains("GetAllCascadeTrajectories")) {
+                    respond(
+                        content = """{"trajectorySummaries":{"$cid":{"summary":"Approval rollback test","stepCount":4,"status":"CASCADE_RUN_STATUS_WAITING_FOR_USER"}}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
                 } else {
                     respond(
                         content = """{"steps":[{"stepIndex":3,"type":"CORTEX_STEP_TYPE_RUN_COMMAND","status":"CORTEX_STEP_STATUS_WAITING","runCommand":{"commandLine":"git status"}}]}""",

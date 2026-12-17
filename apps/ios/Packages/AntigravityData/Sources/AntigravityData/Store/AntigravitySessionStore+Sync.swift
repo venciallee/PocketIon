@@ -1261,26 +1261,38 @@ extension AntigravitySessionStore {
     /// - iPhone no network (`!isDeviceNetworkReachable`): zero requests until `NWPathMonitor` reports recovery.
     /// - Online idle: relies on push stream + lightweight single-RPC heartbeat (`30s–60s` Relay / `15s–30s` LAN).
     /// - Host offline: exponential backoff with jitter (`3s → 6s → 12s → 24s → 45s → 60s`, ×2 in Low Power Mode).
-    public func startSummarySubscriptionStream(preserveKmpStream: Bool = false) {
+    @discardableResult
+    public func startSummarySubscriptionStream(
+        preserveKmpStream: Bool = false,
+        forceRestart: Bool = false
+    ) -> Bool {
+        let requestedTargetKey = "\(activeHost.channel.rawValue)|\(selectedHostScope.id)|\(activeHost.instanceId)"
+        if !forceRestart,
+           activeSummaryStreamTargetKey == requestedTargetKey,
+           isSummaryStreamHealthy,
+           summaryPollingTask != nil {
+            return true
+        }
         if !preserveKmpStream || kmpEngine == nil {
             cancelAllSummaryStreams()
         }
         summaryPollingTask?.cancel()
         summaryPollingTask = nil
 
-        guard !isVerificationMode, !isNetworkingSuspended else { return }
-        guard kmpEngine != nil || rpcClient != nil else { return }
+        guard !isVerificationMode, !isNetworkingSuspended else { return false }
+        guard kmpEngine != nil || rpcClient != nil else { return false }
 
         startNetworkPathMonitoringIfNeeded()
         guard isDeviceNetworkReachable else {
             connectionLifecyclePhase = .noNetwork
             connectionStatusText = "No Internet Connection"
-            return
+            return false
         }
 
         if isLiveBackendConnected && activeHost.isOnline {
             lastStreamReopenAttemptAt = .distantPast
             ensureActiveSummaryStreamRunning()
+            activeSummaryStreamTargetKey = requestedTargetKey
             connectionLifecyclePhase = isCascadeStreaming ? .onlineStreaming : .onlineIdle
         }
 
@@ -1486,6 +1498,7 @@ extension AntigravitySessionStore {
                 }
             }
         }
+        return false
     }
 
     /// Ensures the foreground offline recovery backoff loop is running immediately after a host
@@ -1847,32 +1860,7 @@ extension AntigravitySessionStore {
                     endpointURLString: updatedEndpoint
                 )
             )
-            let secretStoreRef = secretStore
-            Task {
-                if var saved = await secretStoreRef.loadCredentials(),
-                   saved.channel == .cloudRelay {
-                    var changed = false
-                    if saved.hostname != updatedHostname {
-                        saved.hostname = updatedHostname
-                        changed = true
-                    }
-                    if saved.resolvedInstanceUuid != updatedUuid {
-                        saved.resolvedInstanceUuid = updatedUuid
-                        changed = true
-                    }
-                    if saved.endpointURLString != updatedEndpoint {
-                        saved.endpointURLString = updatedEndpoint
-                        changed = true
-                    }
-                    if !updatedAuthUser.isEmpty && saved.authUser != updatedAuthUser {
-                        saved.authUser = updatedAuthUser
-                        changed = true
-                    }
-                    if changed {
-                        await secretStoreRef.saveCredentials(saved)
-                    }
-                }
-            }
+            persistActiveRelayHostCredentialsAsync(host: activeHost, authUser: updatedAuthUser)
         }
         reconcileSelectedHostScopeWithHosts()
     }

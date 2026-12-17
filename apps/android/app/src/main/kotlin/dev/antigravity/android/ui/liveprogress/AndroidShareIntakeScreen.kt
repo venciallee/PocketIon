@@ -78,6 +78,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ProjectRuntimeTarget
@@ -149,8 +150,12 @@ fun AndroidShareIntakeScreen(
     val knownLocalHosts = remember(connectionState.knownHosts) {
         connectionState.knownHosts.filter { it.instanceId.isNotBlank() && it.hostname.isNotBlank() }
     }
-    val allProjects = remember(workspaceState.projects, syncState.projects) {
-        (workspaceState.projects + syncState.projects).distinctBy { it.id }
+    val allProjects = remember(workspaceState.projects, syncState.projects, hostScope, connectionState.knownHosts, connectionState.activeHost) {
+        (workspaceState.projects + syncState.projects)
+            .distinctBy { it.id }
+            .filter { project ->
+                !project.isNoProject && coordinator.projectMatchesHostScope(project, hostScope)
+            }
     }
     val selectedProject = remember(allProjects, workspaceState.selectedProjectId) {
         allProjects.firstOrNull { it.id == workspaceState.selectedProjectId }
@@ -353,12 +358,15 @@ fun AndroidShareIntakeScreen(
                                 null
                             },
                             onClick = {
+                                val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
                                 hostMenuExpanded = false
                                 coordinator.selectHostScope(
-                                    AgentsHostFilterScope.LocalHost(
+                                    targetScope = AgentsHostFilterScope.LocalHost(
                                         id = host.instanceId,
                                         name = host.hostname,
                                     ),
+                                    entryPoint = DeviceSwitchEntryPoint.SHARE_INTAKE,
+                                    clickedAtMonotonicMs = clickedAt,
                                 )
                             },
                         )
@@ -391,8 +399,13 @@ fun AndroidShareIntakeScreen(
                             null
                         },
                         onClick = {
+                            val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
                             hostMenuExpanded = false
-                            coordinator.selectHostScope(AgentsHostFilterScope.AntigravityCloud)
+                            coordinator.selectHostScope(
+                                targetScope = AgentsHostFilterScope.AntigravityCloud,
+                                entryPoint = DeviceSwitchEntryPoint.SHARE_INTAKE,
+                                clickedAtMonotonicMs = clickedAt,
+                            )
                         },
                     )
                 }

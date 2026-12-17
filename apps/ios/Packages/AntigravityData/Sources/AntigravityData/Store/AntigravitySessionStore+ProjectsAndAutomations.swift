@@ -1506,8 +1506,7 @@ extension AntigravitySessionStore {
             if !refreshedHostKeys.isEmpty {
                 await persistHostProjections(refreshedHostKeys: refreshedHostKeys)
             }
-            settledEmptyTitleCascadeIds.removeAll()
-            preloadAttemptedAtByCascadeId.removeAll()
+            invalidatePreloadCooldowns(forHostKeys: refreshedHostKeys)
             scheduleConversationPreload()
         } catch {
             guard self.hostSwitchGeneration == generation else { return }

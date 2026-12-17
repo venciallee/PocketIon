@@ -141,7 +141,7 @@ public struct AgentsHomeViewController: View {
     }
 
     private func approvalSubtitleText(for summary: CascadeSummary) -> String {
-        if !isCurrentHostOnline {
+        if !store.isSummaryHostOnline(summary) {
             return lang.t("Host offline", "主机离线")
         }
         if let failureReason = failedApprovalReasonsByCascadeId[summary.cascadeId] {
@@ -448,6 +448,10 @@ public struct AgentsHomeViewController: View {
             }
         }
         .onChange(of: store.selectedHostScope) { _, _ in
+            // Clear transient approval UI state from the previous host scope so Host A's rows/errors
+            // never bleed into Host B.
+            failedApprovalReasonsByCascadeId.removeAll()
+            approvingCascadeIds.removeAll()
             // Live `store.selectHostScope(_:)` already reconciles the selected project synchronously;
             // avoid running a duplicate `UserDefaults` decode & project scan on the same frame.
             if !usesLiveStoreData {
@@ -456,7 +460,9 @@ public struct AgentsHomeViewController: View {
             syncHomePeriodicBranchRefresh()
         }
         .onChange(of: store.activeHost.instanceId) { _, _ in
-            syncSelectedProjectWithLiveStore()
+            if !usesLiveStoreData {
+                syncSelectedProjectWithLiveStore()
+            }
             syncHomePeriodicBranchRefresh()
         }
         .onChange(of: store.projects.map { "\($0.id):\($0.runtime.rawValue):\($0.originInstanceUuid ?? ""):\($0.hostName)" }) { _, _ in
@@ -1559,7 +1565,6 @@ private struct HomeHostSwitcherMenuView: View {
 
     @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var colorScheme
-    @State private var deferredSwitchTask: Task<Void, Never>?
 
     private var lang: AppLanguage {
         store.appearancePreferences.language
@@ -1827,20 +1832,11 @@ private struct HomeHostSwitcherMenuView: View {
         #endif
     }
 
-    /// Defers live host-scope switching past UIKit's `UIMenu` collapse morph so the source capsule
-    /// does not resize/swap to a spinner or run synchronous `UserDefaults` + stream teardown mid-collapse.
+    /// Yields past UIKit's synchronous `UIMenu` tap callback without an artificial 140ms stall,
+    /// delegating to a store-owned task so navigating away never drops the host switch.
     private func selectHostScopeAfterMenuCollapse(_ target: AgentsHostFilterScope) {
         guard store.selectedHostScope != target else { return }
-        deferredSwitchTask?.cancel()
-        if store.isVerificationMode {
-            store.selectHostScope(target)
-            return
-        }
-        deferredSwitchTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(140))
-            guard !Task.isCancelled else { return }
-            store.selectHostScope(target)
-        }
+        store.scheduleHostScopeSwitchFromMenu(target, entryPoint: .homeMenu)
     }
 
     var body: some View {
@@ -1972,7 +1968,7 @@ private struct HomeHostSwitcherMenuView: View {
             }
         } label: {
             Group {
-                if isConnectingToHost || store.isSwitchingHost {
+                if isConnectingToHost || store.isSwitchingHost || store.isVerifyingSelectedHost {
                     HStack(spacing: PocketIonSpacing.s8) {
                         PocketIonRingSpinner(
                             isLoading: true,
@@ -2022,10 +2018,6 @@ private struct HomeHostSwitcherMenuView: View {
             _ = DeviceStatusMenuIconRenderer.selectedSymbolImage(systemName: "square.stack.3d.up.fill", isDark: isDark, scale: displayScale)
             _ = DeviceStatusMenuIconRenderer.selectedSymbolImage(systemName: "cloud.fill", isDark: isDark, scale: displayScale)
             #endif
-        }
-        .onDisappear {
-            deferredSwitchTask?.cancel()
-            deferredSwitchTask = nil
         }
     }
 }
