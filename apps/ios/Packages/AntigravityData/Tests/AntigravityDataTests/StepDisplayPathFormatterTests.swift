@@ -115,8 +115,8 @@ final class StepDisplayPathFormatterTests: XCTestCase {
             )
         )
         let fallbackSentence = cmdNoSummary.stepSentence(workspacePath: workspace, isChinese: false)
-        XCTAssertEqual(fallbackSentence.text, "Ran ls -la ~/.traces/out.log")
-        XCTAssertEqual(fallbackSentence.monoCommandFallback, "ls -la ~/.traces/out.log")
+        XCTAssertEqual(fallbackSentence.text, "Ran command")
+        XCTAssertNil(fallbackSentence.monoCommandFallback)
 
         let editStep = CascadeStep(
             cascadeId: "cas-1",

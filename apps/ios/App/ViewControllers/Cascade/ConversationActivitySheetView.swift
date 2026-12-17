@@ -55,8 +55,11 @@ public struct ConversationActivitySheetView: View {
 
     private var lang: AppLanguage { store.appearancePreferences.language }
 
+    @State private var runningTasks: [BackgroundTaskItem]?
+    @State private var tasksUnavailable = false
+
     private var snapshot: ConversationActivitySnapshot {
-        store.currentConversationActivitySnapshot(preferredSwarmStepIndex: preferredSwarmStepIndex)
+        store.currentConversationActivitySnapshot(preferredSwarmStepIndex: preferredSwarmStepIndex, runningTasks: runningTasks)
     }
 
     private var effectiveTab: ConversationActivityTab {
@@ -108,6 +111,19 @@ public struct ConversationActivitySheetView: View {
         }
         .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
         .accessibilityIdentifier(rootAccessibilityId)
+        .task(id: store.activeCascadeId) {
+            runningTasks = nil
+            tasksUnavailable = false
+            guard !store.isVerificationMode, store.activeSummary?.isCloud == false else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(450))
+                let tasks = try await store.listRunningTasks()
+                try Task.checkCancellation()
+                runningTasks = tasks
+            } catch {
+                if !Task.isCancelled { tasksUnavailable = true }
+            }
+        }
     }
 
     // MARK: - Root List View (Boards 096 & 097)
@@ -138,6 +154,9 @@ public struct ConversationActivitySheetView: View {
             .padding(.top, PocketIonSpacing.s14)
             .padding(.bottom, PocketIonSpacing.s10)
 
+            if tasksUnavailable {
+                Text(lang.t("Background tasks unavailable", "暂时无法读取后台任务")).font(.footnote)
+            }
             if snapshot.showsTabSwitcher {
                 AntigravitySegmentedPill(
                     options: [ConversationActivityTab.tasks, ConversationActivityTab.swarm],

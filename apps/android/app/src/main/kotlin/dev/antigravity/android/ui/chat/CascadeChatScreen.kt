@@ -2573,6 +2573,28 @@ fun CascadeChatScreen(
         var earlierServerHistoryErrorMessage by remember(activeCascadeId) { mutableStateOf<String?>(null) }
         var isPullRefreshing by remember(activeCascadeId) { mutableStateOf(false) }
         var hasSettledInitialScroll by remember(activeCascadeId) { mutableStateOf(false) }
+        val commandProbe = remember(chatState.activeSteps, hasSettledInitialScroll) {
+            if (hasSettledInitialScroll) chatState.activeSteps.takeLast(50).lastOrNull {
+                it.runCommand != null && (it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING)
+            }?.id else null
+        }
+        var runningTaskCount by remember(activeCascadeId, activeSummary?.originInstanceUuid) { mutableIntStateOf(0) }
+        LaunchedEffect(activeCascadeId, activeSummary?.originInstanceUuid, activeSummary?.isCloud, commandProbe, isCascadeStreaming) {
+            runningTaskCount = 0
+            if (commandProbe != null && activeSummary?.isCloud == false && !coordinator.isVerificationMode &&
+                activeSummary.cascadeId == activeCascadeId) {
+                kotlinx.coroutines.delay(600)
+                try {
+                    runningTaskCount = coordinator.connectionStore.activeClient()
+                        ?.listRunningTasks(activeCascadeId, activeSummary.originInstanceUuid)?.size ?: 0
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Preserve normal command rows if this optional host read fails.
+                    runningTaskCount = 0
+                }
+            }
+        }
         var hasExploredHistoryInSession by remember(activeCascadeId) { mutableStateOf(false) }
         var boundedWindowFirstVisibleDisplayIndex by remember(activeCascadeId) { mutableIntStateOf(0) }
         var conversationDataVersion by remember(activeCascadeId) { mutableLongStateOf(0L) }
@@ -3821,12 +3843,24 @@ fun CascadeChatScreen(
                     }
                 }
                 val lastActiveStep = chatState.activeSteps.lastOrNull()
+                val tailEvidence = displayItems.lastOrNull() as? CascadeDisplayItem.EvidenceGroup
+                val liveTail = tailEvidence != null && tailEvidence.steps.size > 1 &&
+                    (isCascadeStreaming || (coordinator.isVerificationMode && tailEvidence.isRunningWork))
+                val effectiveExpandedIds = remember(chatState.expandedEvidenceGroupIds, liveTail, displayItems.lastOrNull()?.id) {
+                    val ids = chatState.expandedEvidenceGroupIds
+                    val tail = displayItems.lastOrNull()?.id
+                    when {
+                        !liveTail || tail == null -> ids
+                        "closed-$tail" in ids -> ids - tail
+                        else -> ids + tail
+                    }
+                }
                 val trailingDisplayItemId = displayItems.lastOrNull()?.id
                 val shouldOffloadRowFlatten = !coordinator.isVerificationMode && renderedItems.size > 120
                 val syncFlattenedRows = remember(
                     shouldOffloadRowFlatten,
                     renderedItems,
-                    chatState.expandedEvidenceGroupIds,
+                    effectiveExpandedIds,
                     chatState.revealedFullEvidenceGroupIds,
                     trailingDisplayItemId,
                 ) {
@@ -3835,7 +3869,7 @@ fun CascadeChatScreen(
                     } else {
                         CascadeTimelineRow.flatten(
                             items = renderedItems,
-                            expandedEvidenceGroupIds = chatState.expandedEvidenceGroupIds,
+                            expandedEvidenceGroupIds = effectiveExpandedIds,
                             trailingDisplayItemId = trailingDisplayItemId,
                             revealedFullEvidenceGroupIds = chatState.revealedFullEvidenceGroupIds,
                             initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
@@ -3846,13 +3880,13 @@ fun CascadeChatScreen(
                     initialValue = syncFlattenedRows.orEmpty(),
                     key1 = shouldOffloadRowFlatten,
                     key2 = renderedItems,
-                    key3 = chatState.expandedEvidenceGroupIds to chatState.revealedFullEvidenceGroupIds,
+                    key3 = effectiveExpandedIds to chatState.revealedFullEvidenceGroupIds,
                 ) {
                     if (!shouldOffloadRowFlatten) {
                         value = syncFlattenedRows.orEmpty()
                         return@produceState
                     }
-                    val expandedIds = chatState.expandedEvidenceGroupIds
+                    val expandedIds = effectiveExpandedIds
                     val revealedIds = chatState.revealedFullEvidenceGroupIds
                     val trailingId = trailingDisplayItemId
                     val itemsSnapshot = renderedItems
@@ -3917,11 +3951,11 @@ fun CascadeChatScreen(
                 val lastRenderedRowId = renderedRows.lastOrNull()?.id
                 val isSendingActiveMessage = chatState.hasInFlightSend(activeCascadeId)
                 val trailingEvidenceHeaderRendersLiveLine = run {
-                    val lastHeader = renderedRows.lastOrNull() as? CascadeTimelineRow.EvidenceGroupHeader
+                    val lastHeader = renderedRows.lastOrNull { it is CascadeTimelineRow.EvidenceGroupHeader } as? CascadeTimelineRow.EvidenceGroupHeader
                         ?: return@run false
                     val isHeaderRunning = lastHeader.isTrailingItem &&
                         (isCascadeStreaming || (coordinator.isVerificationMode && lastHeader.group.isRunningWork))
-                    if (!isHeaderRunning || lastHeader.isExpanded) return@run false
+                    if (!isHeaderRunning) return@run false
                     val group = lastHeader.group
                     val hasFocus = !group.latestFocus.isNullOrBlank()
                     val hasActivePlanTitle = group.stepPlan?.steps
@@ -4141,7 +4175,7 @@ fun CascadeChatScreen(
                 val latestHiddenPrefixCount by rememberUpdatedState(hiddenPrefixCount)
                 val latestAllItemIds by rememberUpdatedState(allItemIds)
                 val latestDisplayItems by rememberUpdatedState(displayItems)
-                val latestExpandedEvidenceIds by rememberUpdatedState(chatState.expandedEvidenceGroupIds)
+                val latestExpandedEvidenceIds by rememberUpdatedState(effectiveExpandedIds)
                 val latestRevealedFullEvidenceIds by rememberUpdatedState(chatState.revealedFullEvidenceGroupIds)
                 val latestTrailingDisplayItemId by rememberUpdatedState(trailingDisplayItemId)
                 val latestIsVerificationMode by rememberUpdatedState(coordinator.isVerificationMode)
@@ -4800,6 +4834,7 @@ fun CascadeChatScreen(
                         key = { it.id },
                         contentType = { row ->
                             when (row) {
+                                is CascadeTimelineRow.ToolGroup -> "tool_group"
                                 is CascadeTimelineRow.EvidenceGroupHeader -> "evidence_group_header"
                                 is CascadeTimelineRow.EvidenceStepRow -> when {
                                     row.step.codeAction != null -> "evidence_row_code"
@@ -4851,7 +4886,9 @@ fun CascadeChatScreen(
                                             // do not yank the viewport away if expanded rows overflow below.
                                             isAutoScrollPinnedToBottom = false
                                         }
-                                        coordinator.chatStore.toggleEvidenceGroupExpanded(group.id)
+                                        coordinator.chatStore.toggleEvidenceGroupExpanded(
+                                            if (row.isTrailingItem && liveTail) "closed-${group.id}" else group.id
+                                        )
                                     },
                                     onTogglePlan = { coordinator.chatStore.toggleStepPlanExpanded(group.id) },
                                     onOpenPlanReview = onOpenPlanReview,
@@ -4859,10 +4896,19 @@ fun CascadeChatScreen(
                                 )
                             }
 
+                            is CascadeTimelineRow.ToolGroup -> {
+                                val label = if (row.commands) tr("${row.count} commands", "${row.count} 条命令")
+                                    else tr("${row.count} operations", "${row.count} 项操作")
+                                androidx.compose.material3.TextButton(modifier = Modifier.testTag(row.id), onClick = {
+                                    coordinator.chatStore.toggleEvidenceGroupExpanded(if (row.live) "closed-${row.id}" else row.id)
+                                }) {
+                                    Text(label + if (row.expanded) " ⌄" else " ›")
+                                }
+                            }
                             is CascadeTimelineRow.EvidenceStepRow -> {
                                 val stepCmd = row.step.runCommand
                                 val isCmdExpanded = if (stepCmd != null) {
-                                    terminalExpansionOverrides[row.step.id] ?: stepCmd.isFailedExit
+                                    terminalExpansionOverrides[row.step.id] ?: false
                                 } else {
                                     false
                                 }
@@ -5108,11 +5154,11 @@ fun CascadeChatScreen(
                                         }
                                     },
                                     isTerminalExpanded = step.runCommand?.let { cmd ->
-                                        terminalExpansionOverrides[step.id] ?: cmd.isFailedExit
+                                        terminalExpansionOverrides[step.id] ?: false
                                     },
                                     onToggleTerminalExpanded = step.runCommand?.let { cmd ->
                                         {
-                                            val current = terminalExpansionOverrides[step.id] ?: cmd.isFailedExit
+                                            val current = terminalExpansionOverrides[step.id] ?: false
                                             terminalExpansionOverrides[step.id] = !current
                                         }
                                     },
@@ -5212,6 +5258,14 @@ fun CascadeChatScreen(
                         }
                     }
 
+                    if (runningTaskCount > 0) {
+                        item(key = "chat-background-tasks", contentType = "background_tasks") {
+                            androidx.compose.material3.TextButton(onClick = onOpenActivityCenter) {
+                                Text(tr(if (runningTaskCount == 1) "1 task running ›" else "$runningTaskCount tasks running ›",
+                                    "$runningTaskCount 个后台任务运行中 ›"))
+                            }
+                        }
+                    }
                     if (trailingLiveStatus != null) {
                         item(
                             key = "chat-live-running-line",

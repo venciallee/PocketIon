@@ -1880,9 +1880,11 @@ extension AntigravitySessionStore {
         deferredMenuHostSwitchTask = nil
         credentialPersistTask?.cancel()
         credentialPersistTask = nil
-        for task in inFlightHostRefreshTasks.values {
+        for (key, task) in inFlightHostRefreshTasks {
+            refreshJournal.record("\(inFlightHostRefreshTokenByKey[key] ?? 0) cancel-request suspended=\(isNetworkingSuspended)")
             task.cancel()
         }
+        hostRefreshStartedByKey.removeAll()
         inFlightHostRefreshTasks.removeAll()
         inFlightHostRefreshForceFullByKey.removeAll()
         refreshingHostScopeKeys.removeAll()
@@ -1972,6 +1974,7 @@ extension AntigravitySessionStore {
         } else {
             lines.append("Runtime Engine: swift-only (KMP unavailable)")
         }
+        lines.append(refreshJournal.report())
         if let kmpReport = kmpEngine?.connectionDiagnosticsReport,
            !kmpReport.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             lines.append(kmpReport)
@@ -2135,9 +2138,11 @@ extension AntigravitySessionStore {
         hostSwitchTask = nil
         deferredMenuHostSwitchTask?.cancel()
         deferredMenuHostSwitchTask = nil
-        for task in inFlightHostRefreshTasks.values {
+        for (key, task) in inFlightHostRefreshTasks {
+            refreshJournal.record("\(inFlightHostRefreshTokenByKey[key] ?? 0) cancel-request suspended=\(isNetworkingSuspended)")
             task.cancel()
         }
+        hostRefreshStartedByKey.removeAll()
         inFlightHostRefreshTasks.removeAll()
         inFlightHostRefreshForceFullByKey.removeAll()
         refreshingHostScopeKeys.removeAll()
@@ -2263,6 +2268,7 @@ extension AntigravitySessionStore {
                 )
             }
         }
+        refreshJournal.record("foreground suspended=\(wasSuspended) \(refreshEvidence(selectedHostScope))")
         recordConnectionDiagnostic(code: "fg-resume", detail: "Resuming foreground networking (wasSuspended=\(wasSuspended))")
         startNetworkPathMonitoringIfNeeded()
 
@@ -4174,6 +4180,7 @@ extension AntigravitySessionStore {
         client: AntigravityRPCClient,
         handshake: BackendHandshakeResult
     ) {
+        refreshJournal.record("handshake host=\(DrawerRefreshJournal.tag(host.instanceId)) online=\(handshake.isSelectedHostOnline) summaries=\(handshake.summaries.count)")
         let wasAlreadyPaired = hasPairedBackend
         let hostOnline = handshake.isSelectedHostOnline
         let cloudOnline = (host.channel == .cloudRelay)

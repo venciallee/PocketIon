@@ -447,8 +447,11 @@ public final class LiveActivityCoordinator {
                 lastAlertedWaitingKey = alertKey
                 let isZh = appLanguage.isChinese
                 alertTitle = isZh ? "需要你确认" : "Needs approval"
-                // Privacy-safe alert body (never leak raw command on Lock Screen banner).
-                alertBody = summary.title
+                // Privacy-safe alert body (never leak raw command on Lock Screen banner or pass empty body).
+                let trimmedTitle = summary.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                alertBody = trimmedTitle.isEmpty
+                    ? (isZh ? "有待确认操作 · 打开 PocketIon 查看" : "Action requires approval · Open PocketIon")
+                    : trimmedTitle
             }
         }
 

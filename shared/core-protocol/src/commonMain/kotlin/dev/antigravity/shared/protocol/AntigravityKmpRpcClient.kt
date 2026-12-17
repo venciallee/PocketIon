@@ -5658,6 +5658,7 @@ public class AntigravityKmpRpcClient(
         allowMicroCacheWithTimeout: Boolean = false,
         timing: StepReadTiming? = null,
     ): Pair<DecodedProxyCommandResponse, String> {
+        val observe = currentCoroutineContext()[ScopedRefreshTrace]?.read(method)
         val sheddingCheckTarget = instanceUuidOverride?.takeIf { it.isNotBlank() }
             ?: currentResolvedInstanceUuid()
         if (method in NON_CRITICAL_METADATA_RPC_METHODS && isMetadataSheddingActive(targetUuid = sheddingCheckTarget)) {
@@ -5710,6 +5711,7 @@ public class AntigravityKmpRpcClient(
                     throw AntigravityRpcError.HttpError(503, "Selected Antigravity Desktop host is offline")
                 }
             } else {
+                observe?.invoke(sheddingCheckTarget.orEmpty(), "blocked=offline")
                 throw AntigravityRpcError.HttpError(503, "Selected Antigravity Desktop host is offline")
             }
         }
@@ -5725,6 +5727,7 @@ public class AntigravityKmpRpcClient(
                 allowCrossHostFailover = allowCrossHostFailover,
                 perCallTimeoutMs = perCallTimeoutMs,
                 ignoreCachedOfflineStatus = ignoreCachedOfflineStatus,
+                observe = observe,
                 timing = timing,
                 allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
             )
@@ -5754,6 +5757,7 @@ public class AntigravityKmpRpcClient(
                 connectionGeneration = currentReadConnectionGeneration(),
             )
             val capturedOpCtx = currentNetworkOperationContext()
+            observe?.invoke(initialTargetUuid, "read")
             timing?.mark("read")
             val outcome = readRequestCoordinator.executeWithOutcome(
                 key = readKey,
@@ -5785,6 +5789,7 @@ public class AntigravityKmpRpcClient(
                             allowCrossHostFailover = allowCrossHostFailover,
                             perCallTimeoutMs = perCallTimeoutMs,
                             ignoreCachedOfflineStatus = ignoreCachedOfflineStatus,
+                            observe = observe,
                             timing = timing,
                             allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
                         )
@@ -5799,12 +5804,14 @@ public class AntigravityKmpRpcClient(
                         allowCrossHostFailover = allowCrossHostFailover,
                         perCallTimeoutMs = perCallTimeoutMs,
                         ignoreCachedOfflineStatus = ignoreCachedOfflineStatus,
+                        observe = observe,
                         timing = timing,
                         allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
                     )
                 }
             }
             timing?.mark(outcome.hitKind.name + (outcome.taskId?.let { "#$it" } ?: ""))
+            observe?.invoke(initialTargetUuid, outcome.hitKind.name)
             when (outcome.hitKind) {
                 ReadHitKind.IN_FLIGHT_COALESCED,
                 ReadHitKind.GRACE_REJOIN,
@@ -5826,6 +5833,7 @@ public class AntigravityKmpRpcClient(
             allowCrossHostFailover = allowCrossHostFailover,
             perCallTimeoutMs = perCallTimeoutMs,
             ignoreCachedOfflineStatus = ignoreCachedOfflineStatus,
+            observe = observe,
             timing = timing,
             allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
         )
@@ -5841,6 +5849,7 @@ public class AntigravityKmpRpcClient(
         perCallTimeoutMs: Long?,
         ignoreCachedOfflineStatus: Boolean,
         allowTimeoutPoolResetRetry: Boolean = true,
+        observe: ((String, String) -> Unit)?,
         timing: StepReadTiming? = null,
     ): Pair<DecodedProxyCommandResponse, String> {
         timing?.mark("dispatch")
@@ -5869,12 +5878,15 @@ public class AntigravityKmpRpcClient(
                     allowCrossHostFailover = allowCrossHostFailover,
                     perCallTimeoutMs = perCallTimeoutMs,
                     ignoreCachedOfflineStatus = ignoreCachedOfflineStatus,
+                    observe = observe,
                     timing = timing,
                     allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
                 )
             } else {
+                observe?.invoke(initialTargetUuid, "queue")
                 timing?.mark("queue")
                 cloudRelayReadSemaphore.withPermit {
+                    observe?.invoke(initialTargetUuid, "permit")
                     timing?.mark("permit")
                     executeCloudRelayProxyCommandWithTargetBody(
                         url = url,
@@ -5888,6 +5900,7 @@ public class AntigravityKmpRpcClient(
                         allowCrossHostFailover = allowCrossHostFailover,
                         perCallTimeoutMs = perCallTimeoutMs,
                         ignoreCachedOfflineStatus = ignoreCachedOfflineStatus,
+                        observe = observe,
                         timing = timing,
                         allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
                     )
@@ -5911,6 +5924,7 @@ public class AntigravityKmpRpcClient(
         perCallTimeoutMs: Long?,
         ignoreCachedOfflineStatus: Boolean,
         allowTimeoutPoolResetRetry: Boolean = true,
+        observe: ((String, String) -> Unit)?,
         timing: StepReadTiming? = null,
     ): Pair<DecodedProxyCommandResponse, String> {
 
@@ -5953,6 +5967,7 @@ public class AntigravityKmpRpcClient(
                         requestBytes = jspbBody.size,
                     ) {
                         withSafeTimeoutOrNull(clampedTimeoutMs) {
+                            observe?.invoke(targetUuid, "post-start")
                             val response = httpClient.post(url) {
                                 for ((k, v) in headers) {
                                     if (!k.equals("Content-Type", ignoreCase = true)) header(k, v)
@@ -5965,6 +5980,7 @@ public class AntigravityKmpRpcClient(
                             recordResponseSetCookies(relayOrigin, response)
                             response to bytes
                         }.also { result ->
+                            observe?.invoke(targetUuid, if (result == null) "client-timeout" else "http=${result.first.status.value}")
                             timing?.mark(if (result == null) "timeout" else "status${result.first.status.value}")
                         }
                     }
@@ -6789,9 +6805,11 @@ public class AntigravityKmpRpcClient(
             )
         }
 
+        val evidence = currentCoroutineContext()[ScopedRefreshTrace]
         val relayInstances = if (!skipRelayListRefresh) {
             try {
                 val refreshedRaw = listRelayInstances()
+                evidence?.record("list=fresh count=${refreshedRaw.size}")
                 if (refreshedRaw.isNotEmpty()) {
                     stateMutex.withLock {
                         val filtered = applyHealthCooldownsLocked(
@@ -6813,6 +6831,7 @@ public class AntigravityKmpRpcClient(
             } catch (e: AntigravityRpcError.Unauthorized) {
                 throw e
             } catch (_: Throwable) {
+                evidence?.record("list=error fallback=cache")
                 currentCachedRelayInstances()
             }
         } else {
@@ -6864,6 +6883,7 @@ public class AntigravityKmpRpcClient(
             else -> reachableInstances
         }
 
+        evidence?.record("targets=${targets.size} exact=${targets.any { it.uuid == targetInstanceUuid }}")
         val mergedWorkspaces = linkedMapOf<String, WorkspaceInfo>()
         val mergedSummaries = linkedMapOf<String, CascadeSummary>()
         val succeededUuids = mutableListOf<String>()
@@ -17498,6 +17518,21 @@ public class AntigravityKmpRpcClient(
             instanceUuidOverride = instanceUuidOverride,
         )
         return V233RpcPayloadCodec.parseConversationOverview(res)
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun listRunningTasks(
+        conversationId: String,
+        instanceUuid: String?,
+    ): List<dev.antigravity.shared.model.BackgroundTaskItem> {
+        require(conversationId.isNotBlank())
+        val response = callUnaryJson(
+            method = "ListBackgroundTasks",
+            instanceUuidOverride = instanceUuid,
+            allowCrossHostFailover = false,
+            perCallTimeoutMs = 5000L,
+        )
+        return V233RpcPayloadCodec.runningTasks(response, conversationId)
     }
 
     /**
