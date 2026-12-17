@@ -25,6 +25,7 @@ The workflow prepared `.gemini/context.json` containing:
 - `client_rules_markdown`: iOS Swift 6 / KMP / Android rules to apply
 - `security_rules_markdown`: Security, privacy, App Store/Play Store, and compliance rules to apply
 - `layer1_static_findings`: read-only deterministic Layer 1 findings already detected
+- `test_gap_audit`: deterministic output of `scripts/test-gap-guard.py` for this diff (`stale_test_ids`, `must_review`, `signals`, `classifier_must_review`, `waiver_reason`); apply the "Test Gap Review" section of the client rules to it
 
 ```json
 @{.gemini/context.json}
@@ -42,7 +43,9 @@ The workflow prepared `.gemini/context.json` containing:
 2. **Security & Compliance Lens (threat-driven)**:
    - Apply every relevant rule from `security_rules_markdown` (`SEC-DATA-*`, `SEC-NET-*`, `SEC-AUTH-*`, `SEC-IPC-*`, `SEC-CI-*`, `COMP-PRIV-*`, `COMP-STORE-*`, `COMP-OSS-*`, `COMP-AUDIT-*`).
    - Audit any inline `// cr-ignore: <RULE-ID> reason=<...> ticket=<...>` exemptions and flag malformed or unjustified suppressions.
-3. **Self-Validation Pass**:
+3. **Test-Gap Lens** (only when `test_gap_audit.must_review` or `test_gap_audit.stale_test_ids` is non-empty):
+   - Follow the `TEST-GAP-*` rules in `client_rules_markdown`: name the concrete behaviours this diff changes that no test covers, and the test file/case that should cover each one. Do not re-list items verbatim; turn them into test cases.
+4. **Self-Validation Pass**:
    - Critically refute every candidate finding: drop anything prevented by existing guards, pre-existing, stylistic, or below 80% confidence.
 
 ### Step 3: Submit Review via GitHub MCP Tools
@@ -54,5 +57,6 @@ The workflow prepared `.gemini/context.json` containing:
    - **Risk & Impact Rating** (`🟢 LOW` / `🟡 MEDIUM` / `🔴 HIGH`, rated independently of finding count)
    - **High-Risk Paths Touched Checklist** (if `high_risk_paths_touched` is non-empty)
    - **Human Reviewer Focus Areas** (2–4 bullet points where human judgement matters most)
+   - **Test Gap Review** (if `test_gap_audit` reported anything): up to 5 missing test cases as `file → case: behaviour it locks`, and whether the PR's `无需新增用例` waiver reason (if any) actually holds
    - **Summary Table** of any `P0`/`P1`/`P2` findings and any detected `cr-ignore` exemptions
 """

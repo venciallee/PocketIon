@@ -67,7 +67,7 @@ Options:
   --release-kmp                  Build and link Release KMP XCFramework (shared/umbrella/build/XCFrameworks/release/AntigravityShared.xcframework) for App Store/TestFlight archives
   --swift-only                   Skip Gradle KMP XCFramework build and generate a pure-Swift Xcode project
   --require-kmp                  Fail instead of falling back to --swift-only if JDK/Gradle cannot build the XCFramework
-  --install-hooks                Configure git core.hooksPath=.githooks (Xcode auto-sync + pre-push history guard)
+  --install-hooks                Configure git core.hooksPath=.githooks (Xcode auto-sync + pre-push history & test-gap guard)
   --ensure-kmp-for-xcode [path]  Xcode scheme pre-action: auto-rebuild STALE/MISSING linked KMP XCFramework before ProcessXCFramework
   --verify-kmp-for-xcode [path]  Xcode pre-build guardrail: fail fast if a linked KMP XCFramework is STALE
   --self-test                    Run offline self-tests (safe on Linux and macOS)
@@ -1287,7 +1287,7 @@ fi
 if [[ "$INSTALL_HOOKS" -eq 1 ]]; then
   chmod +x "$ROOT_DIR/.githooks/post-merge" "$ROOT_DIR/.githooks/post-checkout" "$ROOT_DIR/.githooks/post-rewrite" "$ROOT_DIR/.githooks/pre-push" 2>/dev/null || true
   git config core.hooksPath .githooks
-  echo "[+] Installed Git hooks (.githooks/post-merge, post-checkout, post-rewrite & pre-push history guard)."
+  echo "[+] Installed Git hooks (.githooks/post-merge, post-checkout, post-rewrite & pre-push history + test-gap guard)."
   echo "    Future 'git pull' / rebase / branch switches will automatically keep PocketIon.xcodeproj & local signing in sync."
 fi
 
