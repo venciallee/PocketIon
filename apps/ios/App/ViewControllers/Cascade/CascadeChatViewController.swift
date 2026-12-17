@@ -1859,9 +1859,6 @@ public struct CascadeChatViewController: View {
                             store.flushNextQueuedMessageIfIdle()
                         }
                     }
-                    .task(id: offlineReconnectWatchKey) {
-                        await runOfflineReconnectWatch()
-                    }
                     .task(
                         id: idleEarlierHistoryTaskKey(
                             hiddenPrefixCount: hiddenPrefixCount,
@@ -6708,6 +6705,9 @@ private struct ChatOfflineReconnectingLiveLine: View {
     }
 
     private var titleText: String {
+        if isNoInternet {
+            return lang.t("No Internet Connection", "无网络连接")
+        }
         let host = cleanHostName.isEmpty ? lang.t("host", "主机") : cleanHostName
         return lang.t("Reconnecting to \(host)…", "正在重连 \(host)…")
     }
@@ -6749,29 +6749,42 @@ private struct ChatOfflineReconnectingLiveLine: View {
             )
         }
         if pendingOutboxCount > 0 {
+            if let relative = relativeLastUpdateLabel {
+                return lang.t(
+                    "\(pendingOutboxCount) queued for reconnect · last synced \(relative)",
+                    "\(pendingOutboxCount) 条消息将在重连后发送 · 上次同步 \(relative)"
+                )
+            }
             return lang.t(
-                "\(pendingOutboxCount) queued for reconnect · the agent keeps running there",
-                "\(pendingOutboxCount) 条消息将在重连后发送 · 代理仍在主机上运行"
+                "\(pendingOutboxCount) queued for reconnect · showing cached state",
+                "\(pendingOutboxCount) 条消息将在重连后发送 · 当前展示缓存状态"
             )
         }
         if let relative = relativeLastUpdateLabel {
             return lang.t(
-                "Last update \(relative) · the agent keeps running there",
-                "上次更新 \(relative) · 代理仍在主机上运行"
+                "Last synced \(relative) · showing state as of last sync",
+                "上次同步 \(relative) · 当前展示为上次同步时的状态"
             )
         }
-        return lang.t("The agent keeps running there", "代理仍在主机上继续运行")
+        return lang.t("Offline · showing state as of last sync", "离线 · 当前展示为上次同步时的状态")
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: PocketIonSpacing.s8) {
-                AntigravityRunningArcIndicatorView(
-                    isAnimated: shouldAnimateLive,
-                    size: 12,
-                    tint: AntigravityTheme.inkSecondary
-                )
-                .frame(width: 16, height: 16)
+                if isNoInternet {
+                    Image(systemName: "wifi.slash")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .frame(width: 16, height: 16)
+                } else {
+                    AntigravityRunningArcIndicatorView(
+                        isAnimated: shouldAnimateLive,
+                        size: 12,
+                        tint: AntigravityTheme.inkSecondary
+                    )
+                    .frame(width: 16, height: 16)
+                }
 
                 Text(titleText)
                     .font(.system(size: 13, weight: .medium))

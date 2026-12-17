@@ -5949,12 +5949,12 @@ private fun OfflineReconnectingLiveLine(
             "当前设备未缓存 · 重连后自动加载历史",
         )
         pendingOutboxCount > 0 -> tr(
-            "$pendingOutboxCount queued · the agent keeps running there",
-            "$pendingOutboxCount 条消息已排队 · 代理仍在后台运行",
+            "$pendingOutboxCount queued for reconnect · showing state as of last sync",
+            "$pendingOutboxCount 条消息已排队 · 当前展示为上次同步时的状态",
         )
         else -> tr(
-            "The agent keeps running there",
-            "代理仍在后台运行",
+            "Offline · showing state as of last sync",
+            "离线 · 当前展示为上次同步时的状态",
         )
     }
 
@@ -5978,11 +5978,15 @@ private fun OfflineReconnectingLiveLine(
                     size = 12.dp,
                     strokeWidth = 1.8.dp,
                     tint = colors.inkSecondary,
-                    animated = animated,
+                    animated = animated && !isNoInternet,
                 )
             }
             Text(
-                text = tr("Reconnecting to $hostLabel…", "正在重连 $hostLabel…"),
+                text = if (isNoInternet) {
+                    tr("No Internet Connection", "无网络连接")
+                } else {
+                    tr("Reconnecting to $hostLabel…", "正在重连 $hostLabel…")
+                },
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,

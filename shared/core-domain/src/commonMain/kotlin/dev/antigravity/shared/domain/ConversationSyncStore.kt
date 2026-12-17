@@ -786,6 +786,7 @@ public class ConversationSyncStore(
                                                                     includeStreaming = true,
                                                                     includeUnary = false,
                                                                     error = probeErr,
+                                                                    hostId = targetUuid,
                                                                 )
                                                             } catch (ce: CancellationException) {
                                                                 throw ce

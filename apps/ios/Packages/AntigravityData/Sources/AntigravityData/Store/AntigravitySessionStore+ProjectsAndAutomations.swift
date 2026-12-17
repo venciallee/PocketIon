@@ -938,8 +938,13 @@ extension AntigravitySessionStore {
                 let isTargetActiveHost = (targetId == activeHost.instanceId || targetName == activeHost.hostname)
                 if federated.succeededInstanceUuids.isEmpty {
                     let listReportsReachable = federated.availableRelayInstances.contains { inst in
-                        (inst.uuid == targetId || inst.name == targetName) && inst.status.isReachable
+                        (inst.uuid == targetId || (!targetName.isEmpty && inst.matchesRotatedFamily(as: targetName)))
+                            && inst.status.isReachable
                     }
+                    let targetMatchesActive = activeHost.instanceId == targetId
+                    let targetWasOnline = targetMatchesActive
+                        ? (isLiveBackendConnected && activeHost.isOnline)
+                        : (hosts.first(where: { $0.instanceId == targetId })?.isOnline == true)
                     let nextFailures = incrementSyncFailureCount(for: targetId)
                     let baseThreshold = ConnectionPowerPolicy.offlineFailureThreshold(
                         channel: activeHost.channel,
@@ -951,9 +956,8 @@ extension AntigravitySessionStore {
                     let threshold = (activeHost.channel == .cloudRelay && isSummaryStreamHealthy)
                         ? max(baseThreshold, 3)
                         : baseThreshold
-                    if (listReportsReachable || (isTargetActiveHost && isLiveBackendConnected && activeHost.isOnline)) &&
-                        nextFailures < threshold {
-                        if !listReportsReachable && isTargetActiveHost {
+                    if (listReportsReachable || targetWasOnline) && nextFailures < threshold {
+                        if !listReportsReachable && targetMatchesActive {
                             recordConnectionDiagnostic(
                                 code: "sync-empty-local-soft-defer",
                                 detail: "Deferring offline flip on empty local host sync (failures=\(nextFailures))"
@@ -979,31 +983,31 @@ extension AntigravitySessionStore {
                     }
                     recordConnectionDiagnostic(
                         code: "sync-local-host-offline",
-                        detail: "\(targetName) sync returned empty (listReachable=\(listReportsReachable), failures=\(nextFailures), active=\(isTargetActiveHost))"
+                        detail: "\(targetName) sync returned empty (listReachable=\(listReportsReachable), failures=\(nextFailures), matchesActive=\(targetMatchesActive))"
                     )
-                    if let idx = hosts.firstIndex(where: { $0.instanceId == targetId || $0.hostname == targetName }) {
+                    // P0-C Host Ownership: strictly isolate offline transition to `targetId` —
+                    // NEVER mutate `activeHost`, flip `isLiveBackendConnected = false`, or stop healthy
+                    // active-host streams when another peer host is active & online.
+                    if let idx = hosts.firstIndex(where: { $0.instanceId == targetId }) {
                         hosts[idx].isOnline = false
                     }
-                    // P0-C Host Ownership: an empty sync for a non-active host MUST NEVER overwrite
-                    // `activeHost` offline or stop healthy active-host streams.
-                    guard isTargetActiveHost else {
-                        return
+                    availableRelayInstances = availableRelayInstances.map { inst in
+                        inst.uuid == targetId ? inst.withStatus(.disconnected) : inst
                     }
-                    var offlineHost = activeHost
-                    offlineHost.isOnline = false
-                    activeHost = offlineHost
-                    if let idx = hosts.firstIndex(where: { $0.instanceId == offlineHost.instanceId || $0.instanceId == targetId }) {
-                        hosts[idx].isOnline = false
+                    if targetMatchesActive {
+                        var offlineHost = activeHost
+                        offlineHost.isOnline = false
+                        activeHost = offlineHost
+                        isLiveBackendConnected = false
+                        connectionStatusText = "Offline · \(activeHost.hostname)"
+                        connectionErrorText = "\(targetName) is currently offline."
+                        let nextDelay = ConnectionPowerPolicy.offlineBackoffBaseDelay(
+                            attempt: reconnectAttemptCount,
+                            isLowPowerMode: isLowPowerModeEnabled
+                        )
+                        connectionLifecyclePhase = .offlineBackoff(attempt: reconnectAttemptCount, nextRetrySeconds: nextDelay)
+                        ensureOfflineRecoveryLoopRunning()
                     }
-                    isLiveBackendConnected = false
-                    connectionStatusText = "Offline · \(activeHost.hostname)"
-                    connectionErrorText = "\(targetName) is currently offline."
-                    let nextDelay = ConnectionPowerPolicy.offlineBackoffBaseDelay(
-                        attempt: reconnectAttemptCount,
-                        isLowPowerMode: isLowPowerModeEnabled
-                    )
-                    connectionLifecyclePhase = .offlineBackoff(attempt: reconnectAttemptCount, nextRetrySeconds: nextDelay)
-                    ensureOfflineRecoveryLoopRunning()
                     return
                 }
                 for succeededUuid in federated.succeededInstanceUuids {

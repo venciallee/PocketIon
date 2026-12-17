@@ -346,9 +346,6 @@ fun AntigravityAppRoot(
         dismissKeyboard()
         isDrawerOpen = true
         dragDrawerProgress = null
-        if (!coordinator.isVerificationMode) {
-            coordinator.scheduleConversationPreload()
-        }
         drawerAnimJobHolder.job?.cancel()
         drawerAnimJobHolder.job = scope.launch {
             if (immediate) {
@@ -789,7 +786,8 @@ fun AntigravityAppRoot(
             coordinator.reviewStore.resetForConversation()
             coordinator.orchestrationStore.resetForConversation()
             if (!cascadeId.startsWith("cascade-new-")) {
-                coordinator.chatStore.setDraftInputText("")
+                // Do NOT call `setDraftInputText("")` before `setActiveCascade`: doing so erases
+                // the outgoing conversation's saved draft. `setActiveCascade` restores each chat's own draft.
                 coordinator.workspaceStore.clearComposerChips()
             }
         }

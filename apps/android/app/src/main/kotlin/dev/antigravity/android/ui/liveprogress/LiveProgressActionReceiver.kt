@@ -35,14 +35,17 @@ class LiveProgressActionReceiver : BroadcastReceiver() {
                 val coordinator = AppGraph.coordinator(context)
                 AppGraph.appScope.launch {
                     try {
-                        val denyResult = runCatching {
+                        val summary = coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == cascadeId }
+                        val resolvedResult = runCatching {
                             coordinator.resolveWaitingInteraction(
                                 cascadeId = cascadeId,
                                 stepIndex = stepIndex,
                                 decision = InteractionDecision.Reject,
+                                workspaceUri = summary?.workspaceUri,
+                                instanceUuidOverride = summary?.originInstanceUuid,
                             )
                         }
-                        if (denyResult.isSuccess) {
+                        if (resolvedResult.isSuccess) {
                             val manager = context.getSystemService(NotificationManager::class.java)
                             manager?.cancel(AgentProgressForegroundService.NOTIFICATION_ID)
                             manager?.cancel(AndroidLiveUpdateBuilder.alertNotificationId(cascadeId))
@@ -63,13 +66,11 @@ class LiveProgressActionReceiver : BroadcastReceiver() {
                 val coordinator = AppGraph.coordinator(context)
                 AppGraph.appScope.launch {
                     try {
-                        val originUuid = coordinator.syncState.value.summaries
-                            .firstOrNull { it.cascadeId == cascadeId }
-                            ?.originInstanceUuid
+                        val summary = coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == cascadeId }
                         val stopResult = runCatching {
                             coordinator.cancelActiveTurn(
                                 cascadeId = cascadeId,
-                                instanceUuidOverride = originUuid,
+                                instanceUuidOverride = summary?.originInstanceUuid,
                             )
                         }
                         if (stopResult.isSuccess) {
