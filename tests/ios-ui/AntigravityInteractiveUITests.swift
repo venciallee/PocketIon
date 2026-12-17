@@ -2728,9 +2728,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
         // Same settle-and-retry as the Home path above: a swipe that lands while the push is still
         // animating is dropped by the navigation stack.
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-        performContentSwipeBack(in: welcomeApp)
-        if !welcomeSettingsBtn.waitForExistence(timeout: 2.5) {
-            performContentSwipeBack(in: welcomeApp)
+        // Batch #40: both swipes at mid-height were swallowed, likely by a horizontal control in the
+        // Settings list under that point. Retry at other heights before failing.
+        for dy in [0.5, 0.78, 0.32] as [CGFloat] {
+            performContentSwipeBack(in: welcomeApp, dy: dy)
+            if welcomeSettingsBtn.waitForExistence(timeout: 2.5) { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         }
         XCTAssertTrue(
             welcomeSettingsBtn.waitForExistence(timeout: 5),
@@ -3602,6 +3605,19 @@ final class AntigravityInteractiveUITests: XCTestCase {
         }
     }
 
+    /// Taps `+` and waits for the Add Context menu. A tap that lands while Home is still settling
+    /// after a host or project switch is sometimes dropped (Batch #40), so it retries a few times.
+    @discardableResult
+    private func openAddContextMenu(_ button: XCUIElement, in app: XCUIApplication) -> Bool {
+        let menu = app.descendants(matching: .any)["add-context-live-menu"].firstMatch
+        for _ in 0..<3 {
+            button.tap()
+            if menu.waitForExistence(timeout: 3) { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        }
+        return menu.exists
+    }
+
     private func performEdgeSwipeBack(in app: XCUIApplication) {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
@@ -3633,15 +3649,19 @@ final class AntigravityInteractiveUITests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        for attempt in 0..<2 {
+        let attempts = 3
+        for attempt in 0..<attempts {
             projectSelector.tap()
             let option = app.buttons[name].firstMatch
-            XCTAssertTrue(
-                option.waitForExistence(timeout: 5),
-                "Project \(name) must appear in Home project selector menu",
-                file: file,
-                line: line
-            )
+            // The selector tap right after another menu closes is sometimes dropped (Batch #40), so
+            // only the last attempt fails the test when the menu row never shows.
+            guard option.waitForExistence(timeout: 5) else {
+                if attempt == attempts - 1 {
+                    XCTFail("Project \(name) must appear in Home project selector menu", file: file, line: line)
+                }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+                continue
+            }
             RunLoop.current.run(until: Date().addingTimeInterval(0.35))
             option.tap()
             let deadline = Date().addingTimeInterval(3)
@@ -3649,7 +3669,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.2))
             }
             if projectSelector.label.contains(name) { break }
-            if attempt == 1 {
+            if attempt == attempts - 1 {
                 XCTFail(
                     "Home project selector must switch to \(name) (still '\(projectSelector.label)')",
                     file: file,
@@ -3713,9 +3733,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         let addContextButton = app.descendants(matching: .any)["composer-btn-add-context"].firstMatch
         XCTAssertTrue(addContextButton.waitForExistence(timeout: 5))
-        addContextButton.tap()
-
-        XCTAssertTrue(app.descendants(matching: .any)["add-context-live-menu"].waitForExistence(timeout: 5))
+        XCTAssertTrue(openAddContextMenu(addContextButton, in: app), "Tapping + must open the Add Context menu")
         XCTAssertTrue(app.buttons["ctx-row-pick-photos"].exists)
         XCTAssertTrue(app.buttons["ctx-row-attach-device-file"].exists)
         XCTAssertTrue(app.buttons["ctx-menu-mentions"].exists)
@@ -3738,8 +3756,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         // 1. Open '+' Add Context live menu on Desktop and verify all Remote Control Web-parity items
         //    (Drive stays hidden while the Google Drive plugin is unconfigured on the host; PR #337)
-        addContextButton.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["add-context-live-menu"].waitForExistence(timeout: 5))
+        XCTAssertTrue(openAddContextMenu(addContextButton, in: app), "Tapping + must open the Add Context menu")
         XCTAssertTrue(app.buttons["ctx-row-pick-photos"].exists)
         XCTAssertTrue(app.buttons["ctx-row-attach-device-file"].exists)
         XCTAssertTrue(app.buttons["ctx-menu-files"].exists)
@@ -3764,7 +3781,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(server.searchWorkspaceFilesCount(), 1)
 
         // 3. Drill into Folder -> select internal/tag/ -> Add to message
-        addContextButton.tap()
+        XCTAssertTrue(openAddContextMenu(addContextButton, in: app))
         XCTAssertTrue(app.buttons["ctx-menu-folder"].waitForExistence(timeout: 5))
         app.buttons["ctx-menu-folder"].tap()
         let folderRow = app.buttons["ctx-row-file:internal/tag/"].firstMatch
@@ -3774,7 +3791,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(waitForNonExistence(app.descendants(matching: .any)["add-context-workspace-picker"].firstMatch, timeout: 4))
 
         // 4. Tap Mentions -> closes sheet & opens floating composer-mention-popup with Google Drive row -> select Conversation
-        addContextButton.tap()
+        XCTAssertTrue(openAddContextMenu(addContextButton, in: app))
         XCTAssertTrue(app.buttons["ctx-menu-mentions"].waitForExistence(timeout: 5))
         app.buttons["ctx-menu-mentions"].tap()
         let mentionPopup = app.descendants(matching: .any)["composer-mention-popup"].firstMatch
@@ -3805,7 +3822,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(waitForNonExistence(slashPopup, timeout: 4))
 
         // 5. Tap Browser -> attaches removable /browser workflow pill
-        addContextButton.tap()
+        XCTAssertTrue(openAddContextMenu(addContextButton, in: app))
         XCTAssertTrue(app.buttons["ctx-menu-browser"].waitForExistence(timeout: 5))
         app.buttons["ctx-menu-browser"].tap()
         XCTAssertTrue(app.buttons["composer-workflow-chip"].waitForExistence(timeout: 5), "Tapping Browser must attach /browser workflow pill")
