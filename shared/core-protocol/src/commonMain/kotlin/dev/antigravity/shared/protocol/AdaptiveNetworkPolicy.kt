@@ -3,6 +3,20 @@ package dev.antigravity.shared.protocol
 import kotlin.math.roundToLong
 
 /**
+ * Three-state knowledge of a conversation's total step length.
+ *
+ * Explicitly separates:
+ * - [UNKNOWN]: summary missing or unhydrated (must NOT bypass bounded tail protection)
+ * - [EXPLICITLY_EMPTY]: confirmed 0-step brand-new or settled empty conversation
+ * - [KNOWN_POSITIVE]: positive total known from summary or local cache lower bound (`cachedMaxIndex + 1`)
+ */
+public enum class StepCountKnowledge {
+    UNKNOWN,
+    EXPLICITLY_EMPTY,
+    KNOWN_POSITIVE,
+}
+
+/**
  * Six-tier adaptive network quality classification used to size initial chat windows,
  * on-demand history pages, ordinary read concurrency, and background smart-preload byte budgets.
  *

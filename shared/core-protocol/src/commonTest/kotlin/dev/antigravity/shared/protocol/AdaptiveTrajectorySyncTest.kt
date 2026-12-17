@@ -3695,6 +3695,7 @@ class AdaptiveTrajectorySyncTest {
 
             val localSteps = client.fetchAllTrajectorySteps(
                 cascadeId = localCid,
+                knownStepCount = 1,
                 isCloud = false,
                 instanceUuidOverride = instWrong,
             )
@@ -3704,6 +3705,7 @@ class AdaptiveTrajectorySyncTest {
 
             val recoveredCloud = client.fetchAllTrajectorySteps(
                 cascadeId = bareCloudCid,
+                knownStepCount = 1,
                 isCloud = false,
                 instanceUuidOverride = instWrong,
             )
@@ -6790,14 +6792,24 @@ class AdaptiveTrajectorySyncTest {
                 httpClientOverride = HttpClient(engine),
             )
 
-            // 1. Even with knownStepCount == 0 and empty 200 `{}` from GetCascadeTrajectorySteps, must try GetCascadeTrajectory
-            val viaTraj = client.fetchAllTrajectorySteps(cascadeId = cid, knownStepCount = 0, isCloud = false)
+            // 1. Explicitly empty local chat (`knownStepCount == 0`, EXPLICITLY_EMPTY) with empty 200 `{}` from GetCascadeTrajectorySteps tries GetCascadeTrajectory
+            val viaTraj = client.fetchAllTrajectorySteps(
+                cascadeId = cid,
+                knownStepCount = 0,
+                isCloud = false,
+                stepCountKnowledge = StepCountKnowledge.EXPLICITLY_EMPTY,
+            )
             assertEquals(1, viaTraj.size)
             assertEquals("Recovered via GetCascadeTrajectory", viaTraj.first().userInput)
 
-            // 2. When GetCascadeTrajectory ALSO returns empty `{}`, must fall back to StreamAgentStateUpdates and survive Frame-1 empty stub
+            // 2. When GetCascadeTrajectory ALSO returns empty `{}`, falls back to StreamAgentStateUpdates and survives Frame-1 empty stub
             returnFromGetTrajectory = false
-            val viaStream = client.fetchAllTrajectorySteps(cascadeId = "$cid-stream", knownStepCount = 0, isCloud = false)
+            val viaStream = client.fetchAllTrajectorySteps(
+                cascadeId = "$cid-stream",
+                knownStepCount = 0,
+                isCloud = false,
+                stepCountKnowledge = StepCountKnowledge.EXPLICITLY_EMPTY,
+            )
             assertEquals(1, viaStream.size)
             assertEquals("Recovered via StreamAgentStateUpdates", viaStream.first().userInput)
             val methodsSnapshot = mutex.withLock { calledMethods.toList() }
@@ -6885,7 +6897,7 @@ class AdaptiveTrajectorySyncTest {
 
             val steps = client.fetchAllTrajectorySteps(
                 cascadeId = cid,
-                knownStepCount = 0,
+                knownStepCount = 1,
                 isCloud = false,
                 instanceUuidOverride = winA,
             )
@@ -7802,6 +7814,9 @@ class AdaptiveTrajectorySyncTest {
 
             // 2. Growing chat (1700 -> 1760) where tailOffset 1680 lands on USER_INPUT must NOT falsely mark
             //    stepOffsetIgnoredHosts or re-index steps to 0..79.
+            //    Restore healthy Wi-Fi tier after Step 1's simulated 504 timeout (VERY_WEAK legitimately narrows window to 8).
+            repeat(6) { client.networkQualityTracker.recordRequestOutcome(timedOut = false) }
+            repeat(4) { client.networkQualityTracker.recordControlRttSample(20L) }
             mutex.withLock {
                 requestedOffsets.clear()
                 fail48TailWith504 = false

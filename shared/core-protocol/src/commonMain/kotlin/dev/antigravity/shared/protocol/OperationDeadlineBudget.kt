@@ -55,6 +55,29 @@ public enum class OperationDeadlineKind(
         defaultSingleStageCapMs = 6_000L,
         defaultUxHintAfterMs = 2_000L,
     ),
+
+    /**
+     * Uncached first-screen chat open (6–8s total deadline, 2s lightweight UX hint, 5.5s single-stage cap).
+     * Shared across preload takeover wait, coalescing, route warm-up, queue wait, HTTP, retry, and decode.
+     * Never grants a fresh full timeout per stage and never directly marks a host offline on expiry.
+     */
+    CHAT_FIRST_OPEN(
+        label = "chat-first-open",
+        defaultTotalBudgetMs = 7_500L,
+        defaultSingleStageCapMs = 5_500L,
+        defaultUxHintAfterMs = 2_000L,
+    ),
+
+    /**
+     * Independent small background budget for post-first-screen non-critical wire repair.
+     * Failure or expiry never clears or blocks already-rendered first-screen content.
+     */
+    BACKGROUND_WIRE_REPAIR(
+        label = "background-wire-repair",
+        defaultTotalBudgetMs = 3_000L,
+        defaultSingleStageCapMs = 2_500L,
+        defaultUxHintAfterMs = null,
+    ),
 }
 
 /** Deterministic reason why a shrink retry was skipped. */
