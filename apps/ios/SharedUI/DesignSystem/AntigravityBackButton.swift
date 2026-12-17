@@ -253,17 +253,37 @@ public extension View {
     }
 
     /// Applies native iOS 26 soft top scroll-edge blur beneath floating Liquid Glass chrome,
-    /// leaving iOS 18–25 scroll views unchanged.
+    /// with a soft top gradient-mask fallback on iOS 18–25 so scrolled text never bleeds through.
     @ViewBuilder
-    func antigravitySoftTopScrollEdge() -> some View {
+    func antigravitySoftTopScrollEdge(fadeHeight: CGFloat = 24) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             self.scrollEdgeEffectStyle(.soft, for: .top)
         } else {
-            self
+            self.mask(
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [.clear, .black],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: fadeHeight)
+                    Color.black
+                }
+            )
         }
         #else
-        self
+        self.mask(
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [.clear, .black],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: fadeHeight)
+                Color.black
+            }
+        )
         #endif
     }
 }

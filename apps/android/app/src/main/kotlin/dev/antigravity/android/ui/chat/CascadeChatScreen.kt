@@ -3987,7 +3987,7 @@ fun CascadeChatScreen(
                         .fillMaxSize()
                         .antigravityInteractiveScrollDismissIme()
                         .testTag("chat-steps-list"),
-                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 56.dp),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 64.dp),
                     verticalArrangement = Arrangement.Top,
                 ) {
                     if (hiddenPrefixCount > 0) {
@@ -4596,12 +4596,12 @@ fun CascadeChatScreen(
                     testTag = "btn-scroll-to-bottom",
                 )
 
-                // Soft top scroll edge so scrolled transcript lines fade cleanly beneath the top chrome
+                // Soft top scroll edge (24 dp) so scrolled transcript lines fade cleanly beneath the top chrome
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .height(20.dp)
+                        .height(24.dp)
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(

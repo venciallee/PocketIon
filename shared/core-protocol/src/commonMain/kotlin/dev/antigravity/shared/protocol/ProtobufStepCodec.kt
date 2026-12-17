@@ -2522,12 +2522,14 @@ public object ProtobufStepCodec {
         // 2. Terminal command (`run_command`)
         if (cmdLine != null) {
             val cwd = nonEmpty(kvLower["cwd"]) ?: "~"
+            val cmdSummary = nonEmpty(kvLower["toolsummary"]) ?: nonEmpty(kvLower["tool_summary"])
             return DecodedGenericTool.RunCommand(
                 RunCommandPayload(
                     commandId = "cmd-$defaultIndex",
                     commandLine = cmdLine,
                     proposedCommandLine = cmdLine,
                     cwd = cwd,
+                    summary = cmdSummary,
                 )
             )
         }

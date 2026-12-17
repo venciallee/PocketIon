@@ -1,6 +1,16 @@
 package dev.antigravity.shared.model
 
 /**
+ * Single-sentence process step presentation matching Antigravity desktop (`v2-ds-process-weight`).
+ * When [monoCommandFallback] is non-null (a `run_command` without `toolSummary`), the UI renders
+ * `"Ran "` (zh `"运行 "`) followed by [monoCommandFallback] in monospace.
+ */
+public data class StepSentence(
+    public val text: String,
+    public val monoCommandFallback: String? = null,
+)
+
+/**
  * Parsed metadata for an Antigravity agent step file under `…/brain/<id>/…/steps/<N>/<file>`.
  */
 public data class AgentStepFileReference(
@@ -111,7 +121,7 @@ public object StepDisplayPathFormatter {
         val cleaned = cleanDisplayPath(uri, workspacePath = workspacePath)
         val target = cleaned.ifEmpty { cleanDisplayPath(fallbackFileName, workspacePath = workspacePath) }
         val verb = when {
-            isDirectory -> if (isChinese) "列出" else "Listed"
+            isDirectory -> if (isChinese) "浏览" else "Explored"
             else -> if (isChinese) "读取" else "Read"
         }
         return ReadStepDisplayParts(
@@ -120,6 +130,147 @@ public object StepDisplayPathFormatter {
             metaSuffix = null,
             isAgentStepFile = false,
         )
+    }
+
+    /**
+     * Formats a step into one plain grey sentence (`v2-ds-process-weight` & `v2-ds-turn-expanded`):
+     * our verb (`Ran` / `Read` / `Edited` / `Searched` / `Explored` / `Thought for Ns`;
+     * zh `运行` / `读取` / `编辑` / `搜索` / `浏览` / `思考 Ns`) + the tool's summary/target.
+     * Fallback when a `run_command` has no `toolSummary`: `"Ran "` + command in mono.
+     */
+    public fun stepSentence(
+        step: CascadeStep,
+        workspacePath: String? = null,
+        isChinese: Boolean = false,
+    ): StepSentence {
+        val cmd = step.runCommand
+        if (cmd != null) {
+            val rawSummary = cmd.summary?.trim()
+            if (!rawSummary.isNullOrEmpty()) {
+                val cleanSummary = sanitizeDisplayText(
+                    text = rawSummary,
+                    workspacePath = workspacePath,
+                    isChinese = isChinese,
+                )
+                val verb = if (isChinese) "运行" else "Ran"
+                val lower = cleanSummary.lowercase()
+                val alreadyPrefixed = if (isChinese) {
+                    cleanSummary.startsWith("运行")
+                } else {
+                    lower.startsWith("ran ") || lower == "ran"
+                }
+                val sentence = if (alreadyPrefixed) cleanSummary else "$verb $cleanSummary"
+                return StepSentence(text = sentence)
+            }
+            val sanitizedCmd = sanitizeDisplayText(
+                text = cmd.commandLine.trim(),
+                workspacePath = workspacePath,
+                isChinese = isChinese,
+            )
+            val singleLine = sanitizedCmd
+                .replace("\r\n", "\n")
+                .lineSequence()
+                .firstOrNull { it.isNotEmpty() }
+                ?: sanitizedCmd
+            val verb = if (isChinese) "运行" else "Ran"
+            if (singleLine.isEmpty()) {
+                return StepSentence(text = if (isChinese) "运行命令" else "Ran command")
+            }
+            return StepSentence(
+                text = "$verb $singleLine",
+                monoCommandFallback = singleLine,
+            )
+        }
+
+        val ca = step.codeAction
+        if (ca != null) {
+            val rawPath = ca.targetFileUri.ifEmpty { ca.fileName }
+            val cleanTarget = if (ca.hasResolvedFilePath) {
+                cleanDisplayPath(rawPath, workspacePath = workspacePath)
+            } else {
+                ""
+            }
+            val target = cleanTarget.ifEmpty { cleanDisplayPath(ca.fileName, workspacePath = workspacePath) }
+            if (target.isEmpty()) {
+                return StepSentence(text = if (isChinese) "编辑文件" else "Edited file")
+            }
+            return StepSentence(text = if (isChinese) "编辑 $target" else "Edited $target")
+        }
+
+        val vf = step.viewFile
+        if (vf != null) {
+            if (step.type == CortexStepType.LIST_DIRECTORY) {
+                val rawPath = vf.fileUri.ifEmpty { vf.fileName }
+                val target = cleanDisplayPath(rawPath, workspacePath = workspacePath)
+                if (target.isEmpty()) {
+                    return StepSentence(text = if (isChinese) "浏览工作区" else "Explored workspace")
+                }
+                return StepSentence(text = if (isChinese) "浏览 $target" else "Explored $target")
+            }
+            formatAgentStepFileLabel(vf.fileUri, isChinese = isChinese)?.let {
+                return StepSentence(text = it)
+            }
+            val rawPath = vf.fileUri.ifEmpty { vf.fileName }
+            val cleanTarget = cleanDisplayPath(rawPath, workspacePath = workspacePath)
+            val target = cleanTarget.ifEmpty { cleanDisplayPath(vf.fileName, workspacePath = workspacePath) }
+            if (target.isEmpty()) {
+                return StepSentence(text = if (isChinese) "读取文件" else "Read file")
+            }
+            return StepSentence(text = if (isChinese) "读取 $target" else "Read $target")
+        }
+
+        val sc = step.search
+        if (sc != null) {
+            val cleanQuery = sanitizeDisplayText(
+                text = sc.query.trim(),
+                workspacePath = workspacePath,
+                isChinese = isChinese,
+            )
+            if (cleanQuery.isEmpty()) {
+                return StepSentence(text = if (isChinese) "搜索工作区" else "Searched workspace")
+            }
+            return StepSentence(text = if (isChinese) "搜索 $cleanQuery" else "Searched $cleanQuery")
+        }
+
+        if (step.type == CortexStepType.READ_URL_CONTENT) {
+            val rawUrl = step.plannerResponse?.response?.trim().orEmpty()
+            val cleanUrl = sanitizeDisplayText(rawUrl, workspacePath = workspacePath, isChinese = isChinese)
+            if (cleanUrl.isEmpty()) {
+                return StepSentence(text = if (isChinese) "读取网页" else "Read web page")
+            }
+            return StepSentence(text = if (isChinese) "读取 $cleanUrl" else "Read $cleanUrl")
+        }
+
+        if (step.type == CortexStepType.BROWSER_SUBAGENT) {
+            val raw = (step.plannerResponse?.response ?: step.displayToolSummary ?: "").trim()
+            val clean = sanitizeDisplayText(raw, workspacePath = workspacePath, isChinese = isChinese)
+            if (clean.isEmpty()) {
+                return StepSentence(text = if (isChinese) "浏览网页" else "Explored web page")
+            }
+            return StepSentence(text = if (isChinese) "浏览 $clean" else "Explored $clean")
+        }
+
+        val thinking = step.plannerResponse?.thinking?.trim()
+        if (!thinking.isNullOrEmpty()) {
+            val seconds = step.plannerResponse?.thinkingDurationSeconds?.toInt() ?: 0
+            return if (seconds > 0) {
+                StepSentence(text = if (isChinese) "思考 ${seconds}s" else "Thought for ${seconds}s")
+            } else {
+                StepSentence(text = if (isChinese) "思考" else "Thought")
+            }
+        }
+
+        val rawSummary = step.displayToolSummary?.trim()
+        if (!rawSummary.isNullOrEmpty()) {
+            val cleanSummary = sanitizeDisplayText(
+                text = rawSummary,
+                workspacePath = workspacePath,
+                isChinese = isChinese,
+            )
+            return StepSentence(text = cleanSummary)
+        }
+
+        return StepSentence(text = if (isChinese) "执行工具" else "Ran tool")
     }
 
     public fun sanitizeDisplayText(
@@ -211,3 +362,12 @@ public object StepDisplayPathFormatter {
         return bytes.decodeToString(0, outLen)
     }
 }
+
+public fun CascadeStep.stepSentence(
+    workspacePath: String? = null,
+    isChinese: Boolean = false,
+): StepSentence = StepDisplayPathFormatter.stepSentence(
+    step = this,
+    workspacePath = workspacePath,
+    isChinese = isChinese,
+)

@@ -2389,12 +2389,14 @@ public enum ProtobufStepCodec {
         // 2. Terminal command (`run_command`)
         if let cmdLine {
             let cwd = nonEmpty(kvLower["cwd"]) ?? "~"
+            let cmdSummary = nonEmpty(kvLower["toolsummary"]) ?? nonEmpty(kvLower["tool_summary"])
             return .runCommand(
                 RunCommandPayload(
                     commandId: "cmd-\(defaultIndex)",
                     commandLine: cmdLine,
                     proposedCommandLine: cmdLine,
-                    cwd: cwd
+                    cwd: cwd,
+                    summary: cmdSummary
                 )
             )
         }

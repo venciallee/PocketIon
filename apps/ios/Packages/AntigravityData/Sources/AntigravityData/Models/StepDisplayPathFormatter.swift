@@ -1,5 +1,18 @@
 import Foundation
 
+/// Single-sentence process step presentation matching Antigravity desktop (`v2-ds-process-weight`).
+/// When `monoCommandFallback` is non-nil (a `run_command` without `toolSummary`), the UI renders
+/// `"Ran "` (zh `"运行 "`) followed by `monoCommandFallback` in mono.
+public struct StepSentence: Equatable, Sendable {
+    public let text: String
+    public let monoCommandFallback: String?
+
+    public init(text: String, monoCommandFallback: String? = nil) {
+        self.text = text
+        self.monoCommandFallback = monoCommandFallback
+    }
+}
+
 /// Parsed metadata for an Antigravity agent step file under `…/brain/<id>/…/steps/<N>/<file>`.
 public struct AgentStepFileReference: Equatable, Sendable {
     public let fileName: String
@@ -96,11 +109,142 @@ public enum StepDisplayPathFormatter {
             : cleaned
         let verb: String
         if isDirectory {
-            verb = isChinese ? "列出" : "Listed"
+            verb = isChinese ? "浏览" : "Explored"
         } else {
             verb = isChinese ? "读取" : "Read"
         }
         return (verb, target, nil, false)
+    }
+
+    /// Formats a step into one plain grey sentence (`v2-ds-process-weight` & `v2-ds-turn-expanded`):
+    /// our verb (`Ran` / `Read` / `Edited` / `Searched` / `Explored` / `Thought for Ns`;
+    /// zh `运行` / `读取` / `编辑` / `搜索` / `浏览` / `思考 Ns`) + the tool's summary/target.
+    /// Fallback when a `run_command` has no `toolSummary`: `"Ran "` + command in mono.
+    public static func stepSentence(
+        for step: CascadeStep,
+        workspacePath: String? = nil,
+        isChinese: Bool = false
+    ) -> StepSentence {
+        if let cmd = step.runCommand {
+            if let rawSummary = cmd.summary?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !rawSummary.isEmpty {
+                let cleanSummary = sanitizeDisplayText(
+                    rawSummary,
+                    workspacePath: workspacePath,
+                    isChinese: isChinese
+                )
+                let verb = isChinese ? "运行" : "Ran"
+                let lower = cleanSummary.lowercased()
+                let alreadyPrefixed = isChinese
+                    ? cleanSummary.hasPrefix("运行")
+                    : (lower.hasPrefix("ran ") || lower == "ran")
+                let sentence = alreadyPrefixed ? cleanSummary : "\(verb) \(cleanSummary)"
+                return StepSentence(text: sentence)
+            }
+            let sanitizedCmd = sanitizeDisplayText(
+                cmd.commandLine.trimmingCharacters(in: .whitespacesAndNewlines),
+                workspacePath: workspacePath,
+                isChinese: isChinese
+            )
+            let singleLine = sanitizedCmd
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .split(separator: "\n", omittingEmptySubsequences: true)
+                .first
+                .map(String.init) ?? sanitizedCmd
+            let verb = isChinese ? "运行" : "Ran"
+            if singleLine.isEmpty {
+                return StepSentence(text: isChinese ? "运行命令" : "Ran command")
+            }
+            return StepSentence(
+                text: "\(verb) \(singleLine)",
+                monoCommandFallback: singleLine
+            )
+        }
+
+        if let ca = step.codeAction {
+            let rawPath = ca.targetFileUri.isEmpty ? ca.fileName : ca.targetFileUri
+            let cleanTarget = ca.hasResolvedFilePath
+                ? cleanDisplayPath(rawPath, workspacePath: workspacePath)
+                : ""
+            let target = cleanTarget.isEmpty ? cleanDisplayPath(ca.fileName, workspacePath: workspacePath) : cleanTarget
+            if target.isEmpty {
+                return StepSentence(text: isChinese ? "编辑文件" : "Edited file")
+            }
+            return StepSentence(text: isChinese ? "编辑 \(target)" : "Edited \(target)")
+        }
+
+        if let vf = step.viewFile {
+            if step.type == .listDirectory {
+                let rawPath = vf.fileUri.isEmpty ? vf.fileName : vf.fileUri
+                let target = cleanDisplayPath(rawPath, workspacePath: workspacePath)
+                if target.isEmpty {
+                    return StepSentence(text: isChinese ? "浏览工作区" : "Explored workspace")
+                }
+                return StepSentence(text: isChinese ? "浏览 \(target)" : "Explored \(target)")
+            }
+            if let agentLabel = formatAgentStepFileLabel(vf.fileUri, isChinese: isChinese) {
+                return StepSentence(text: agentLabel)
+            }
+            let rawPath = vf.fileUri.isEmpty ? vf.fileName : vf.fileUri
+            let cleanTarget = cleanDisplayPath(rawPath, workspacePath: workspacePath)
+            let target = cleanTarget.isEmpty ? cleanDisplayPath(vf.fileName, workspacePath: workspacePath) : cleanTarget
+            if target.isEmpty {
+                return StepSentence(text: isChinese ? "读取文件" : "Read file")
+            }
+            return StepSentence(text: isChinese ? "读取 \(target)" : "Read \(target)")
+        }
+
+        if let sc = step.search {
+            let cleanQuery = sanitizeDisplayText(
+                sc.query.trimmingCharacters(in: .whitespacesAndNewlines),
+                workspacePath: workspacePath,
+                isChinese: isChinese
+            )
+            if cleanQuery.isEmpty {
+                return StepSentence(text: isChinese ? "搜索工作区" : "Searched workspace")
+            }
+            return StepSentence(text: isChinese ? "搜索 \(cleanQuery)" : "Searched \(cleanQuery)")
+        }
+
+        if step.type == .readUrlContent {
+            let rawUrl = step.plannerResponse?.response.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let cleanUrl = sanitizeDisplayText(rawUrl, workspacePath: workspacePath, isChinese: isChinese)
+            if cleanUrl.isEmpty {
+                return StepSentence(text: isChinese ? "读取网页" : "Read web page")
+            }
+            return StepSentence(text: isChinese ? "读取 \(cleanUrl)" : "Read \(cleanUrl)")
+        }
+
+        if step.type == .browserSubagent {
+            let raw = (step.plannerResponse?.response ?? step.displayToolSummary ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let clean = sanitizeDisplayText(raw, workspacePath: workspacePath, isChinese: isChinese)
+            if clean.isEmpty {
+                return StepSentence(text: isChinese ? "浏览网页" : "Explored web page")
+            }
+            return StepSentence(text: isChinese ? "浏览 \(clean)" : "Explored \(clean)")
+        }
+
+        if let thinking = step.plannerResponse?.thinking?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !thinking.isEmpty {
+            let seconds = Int(step.plannerResponse?.thinkingDurationSeconds ?? 0)
+            if seconds > 0 {
+                return StepSentence(text: isChinese ? "思考 \(seconds)s" : "Thought for \(seconds)s")
+            }
+            return StepSentence(text: isChinese ? "思考" : "Thought")
+        }
+
+        if let rawSummary = step.displayToolSummary?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawSummary.isEmpty {
+            let cleanSummary = sanitizeDisplayText(
+                rawSummary,
+                workspacePath: workspacePath,
+                isChinese: isChinese
+            )
+            return StepSentence(text: cleanSummary)
+        }
+
+        return StepSentence(text: isChinese ? "执行工具" : "Ran tool")
     }
 
     /// Formats a single-string label for an agent brain step file (`"Read output.txt · step 52"`).
@@ -193,5 +337,19 @@ private extension String {
             copy.removeLast()
         }
         return copy
+    }
+}
+
+public extension CascadeStep {
+    /// Single-sentence process description (`v2-ds-process-weight` & `v2-ds-turn-expanded`).
+    func stepSentence(
+        workspacePath: String? = nil,
+        isChinese: Bool = false
+    ) -> StepSentence {
+        StepDisplayPathFormatter.stepSentence(
+            for: self,
+            workspacePath: workspacePath,
+            isChinese: isChinese
+        )
     }
 }

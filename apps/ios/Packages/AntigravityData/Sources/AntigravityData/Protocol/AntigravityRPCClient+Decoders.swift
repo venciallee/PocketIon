@@ -811,6 +811,29 @@ extension AntigravityRPCClient {
             }
         }
 
+        // Extract optional toolSummary / tool_summary from step metadata.toolCall.argumentsJson
+        let metadataToolSummary: String? = {
+            guard let meta = obj["metadata"]?.objectValue,
+                  let toolCall = (meta["toolCall"] ?? meta["tool_call"])?.objectValue else {
+                return nil
+            }
+            if let argsObj = (toolCall["arguments"] ?? toolCall["args"])?.objectValue {
+                if let hit = nonEmptyString(argsObj["toolSummary"]?.stringValue)
+                    ?? nonEmptyString(argsObj["tool_summary"]?.stringValue) {
+                    return hit
+                }
+            }
+            if let argsJsonStr = nonEmptyString(toolCall["argumentsJson"]?.stringValue)
+                ?? nonEmptyString(toolCall["arguments_json"]?.stringValue),
+               let data = argsJsonStr.data(using: .utf8),
+               let parsed = try? JSONDecoder().decode(JSONValue.self, from: data),
+               let argsObj = parsed.objectValue {
+                return nonEmptyString(argsObj["toolSummary"]?.stringValue)
+                    ?? nonEmptyString(argsObj["tool_summary"]?.stringValue)
+            }
+            return nil
+        }()
+
         // Decode runCommand / shellExec + sendCommandInput + requestedInteraction
         var runCmdPayload: RunCommandPayload?
         var interaction: RequestedInteraction?
@@ -823,6 +846,9 @@ extension AntigravityRPCClient {
             let cwd = nonEmptyString(rc["cwd"]?.stringValue)
                 ?? nonEmptyString(rc["Cwd"]?.stringValue)
                 ?? "~"
+            let rcSummary = nonEmptyString(rc["toolSummary"]?.stringValue)
+                ?? nonEmptyString(rc["tool_summary"]?.stringValue)
+                ?? metadataToolSummary
             if !cmdLine.isEmpty {
                 runCmdPayload = RunCommandPayload(
                     commandId: rc["commandId"]?.stringValue ?? "cmd-\(stepIndex)",
@@ -832,7 +858,8 @@ extension AntigravityRPCClient {
                     exitCode: rc["exitCode"]?.intValue,
                     outputPreview: nonEmptyString(rc["combinedOutput"]?.objectValue?["full"]?.stringValue)
                         ?? nonEmptyString(rc["outputPreview"]?.stringValue)
-                        ?? nonEmptyString(rc["output"]?.stringValue)
+                        ?? nonEmptyString(rc["output"]?.stringValue),
+                    summary: rcSummary
                 )
                 if stepType == .unspecified {
                     stepType = .runCommand
@@ -1289,12 +1316,18 @@ extension AntigravityRPCClient {
                       let genericCmdLine,
                       genericToolName == nil || genericToolName == "run_command" || genericToolName == "shell_exec" {
                 let cwd = nonEmptyString(argSrc["Cwd"]?.stringValue) ?? nonEmptyString(argSrc["cwd"]?.stringValue) ?? "~"
+                let cmdSummary = nonEmptyString(argSrc["toolSummary"]?.stringValue)
+                    ?? nonEmptyString(argSrc["tool_summary"]?.stringValue)
+                    ?? nonEmptyString(genericObj["toolSummary"]?.stringValue)
+                    ?? nonEmptyString(genericObj["tool_summary"]?.stringValue)
+                    ?? metadataToolSummary
                 runCmdPayload = RunCommandPayload(
                     commandId: genericObj["commandId"]?.stringValue ?? "cmd-\(stepIndex)",
                     commandLine: genericCmdLine,
                     proposedCommandLine: genericCmdLine,
                     cwd: cwd,
-                    exitCode: genericObj["exitCode"]?.intValue
+                    exitCode: genericObj["exitCode"]?.intValue,
+                    summary: cmdSummary
                 )
                 if stepType == .unspecified || stepType == .generic {
                     stepType = .runCommand

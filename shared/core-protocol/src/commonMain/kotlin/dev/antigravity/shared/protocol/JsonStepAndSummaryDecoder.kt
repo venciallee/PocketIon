@@ -1432,6 +1432,19 @@ public object JsonStepAndSummaryDecoder {
             }
         }
 
+        val metadataToolSummary = run {
+            val meta = obj.obj("metadata") ?: return@run null
+            val toolCall = meta.obj("toolCall") ?: meta.obj("tool_call") ?: return@run null
+            val directArgs = toolCall.obj("arguments") ?: toolCall.obj("args")
+            val fromDirect = directArgs?.let { nonEmpty(it.str("toolSummary")) ?: nonEmpty(it.str("tool_summary")) }
+            if (fromDirect != null) return@run fromDirect
+            val argsJsonStr = nonEmpty(toolCall.str("argumentsJson")) ?: nonEmpty(toolCall.str("arguments_json"))
+                ?: return@run null
+            val parsedObj = runCatching { Json.parseToJsonElement(argsJsonStr) as? JsonObject }.getOrNull()
+                ?: return@run null
+            nonEmpty(parsedObj.str("toolSummary")) ?: nonEmpty(parsedObj.str("tool_summary"))
+        }
+
         var runCmdPayload: RunCommandPayload? = null
         val rc = obj.obj("runCommand") ?: obj.obj("shellExec")
         val sci = obj.obj("sendCommandInput")
@@ -1442,6 +1455,9 @@ public object JsonStepAndSummaryDecoder {
                 ?: nonEmpty(rc.str("CommandLine"))
                 ?: ""
             val cwd = nonEmpty(rc.str("cwd")) ?: nonEmpty(rc.str("Cwd")) ?: "~"
+            val rcSummary = nonEmpty(rc.str("toolSummary"))
+                ?: nonEmpty(rc.str("tool_summary"))
+                ?: metadataToolSummary
             if (cmdLine.isNotEmpty()) {
                 runCmdPayload = RunCommandPayload(
                     commandId = rc.str("commandId") ?: "cmd-$stepIndex",
@@ -1452,6 +1468,7 @@ public object JsonStepAndSummaryDecoder {
                     outputPreview = nonEmpty(rc.obj("combinedOutput")?.str("full"))
                         ?: nonEmpty(rc.str("outputPreview"))
                         ?: nonEmpty(rc.str("output")),
+                    summary = rcSummary,
                 )
                 if (stepType == CortexStepType.UNSPECIFIED) stepType = CortexStepType.RUN_COMMAND
             }
@@ -1893,12 +1910,18 @@ public object JsonStepAndSummaryDecoder {
                 (genericToolName == null || genericToolName == "run_command" || genericToolName == "shell_exec")
             ) {
                 val cwd = nonEmpty(argSrc.str("Cwd")) ?: nonEmpty(argSrc.str("cwd")) ?: "~"
+                val cmdSummary = nonEmpty(argSrc.str("toolSummary"))
+                    ?: nonEmpty(argSrc.str("tool_summary"))
+                    ?: nonEmpty(genericObj.str("toolSummary"))
+                    ?: nonEmpty(genericObj.str("tool_summary"))
+                    ?: metadataToolSummary
                 runCmdPayload = RunCommandPayload(
                     commandId = genericObj.str("commandId") ?: "cmd-$stepIndex",
                     commandLine = genericCmdLine,
                     proposedCommandLine = genericCmdLine,
                     cwd = cwd,
                     exitCode = genericObj.int("exitCode"),
+                    summary = cmdSummary,
                 )
                 if (stepType == CortexStepType.UNSPECIFIED || stepType == CortexStepType.GENERIC) {
                     stepType = CortexStepType.RUN_COMMAND

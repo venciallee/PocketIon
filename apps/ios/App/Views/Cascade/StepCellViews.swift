@@ -1386,44 +1386,29 @@ public struct StepPlanCardView: View {
 }
 
 private enum EvidenceCardMetrics {
-    static let summaryLeadingInset: CGFloat = 2
-    static let summaryGlyphSlotWidth: CGFloat = 16
-    /// Hairline rail center aligned dead-center under the summary glyph.
-    static let railCenterX: CGFloat = summaryLeadingInset + (summaryGlyphSlotWidth / 2)
-    static let rowLeadingInset: CGFloat = 22
-    static let leadSlotWidth: CGFloat = 18
-    static let leadGap: CGFloat = 6
-    static let textLeadingInset: CGFloat = rowLeadingInset + leadSlotWidth + leadGap
+    static let stepIndent: CGFloat = 16
     static let trailingInset: CGFloat = 2
     static let rowMinHeight: CGFloat = 28
+    static let summaryMinHeight: CGFloat = 44
     static let processTopSpacing: CGFloat = 6
     static let processBottomSpacing: CGFloat = 10
     static let expandSpring: Animation = .spring(response: 0.32, dampingFraction: 0.90)
 }
 
-/// Transparent rail container for expanded process steps (`v2-ds-process-weight`).
-/// Draws a single 1 px hairline vertical rail aligned with the summary glyph — zero card fill,
-/// zero card border, and zero row dividers.
-private struct EvidenceRailRowContainer<Content: View>: View {
-    @Environment(\.displayScale) private var displayScale
-    private let content: Content
-
-    init(@ViewBuilder content: () -> Content) {
-        self.content = content()
+/// Renders a single-sentence process step (`Ran …`, `Read …`, `Edited …`, etc.) using Dynamic Type
+/// `.footnote` in `inkSecondary`, switching the trailing command fallback to monospaced when present.
+private func stepSentenceText(_ sentence: StepSentence, lang: AppLanguage) -> Text {
+    if let monoCommand = sentence.monoCommandFallback, !monoCommand.isEmpty {
+        return Text(lang.t("Ran ", "运行 "))
+            .font(.footnote)
+            .foregroundStyle(AntigravityTheme.inkSecondary)
+            + Text(monoCommand)
+                .font(.footnote.monospaced())
+                .foregroundStyle(AntigravityTheme.inkSecondary)
     }
-
-    var body: some View {
-        let hairlineWidth = 1.0 / max(1.0, displayScale)
-        content
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .leading) {
-                Rectangle()
-                    .fill(AntigravityTheme.glassHairline)
-                    .frame(width: hairlineWidth)
-                    .padding(.leading, EvidenceCardMetrics.railCenterX - (hairlineWidth / 2))
-                    .allowsHitTesting(false)
-            }
-    }
+    return Text(sentence.text)
+        .font(.footnote)
+        .foregroundStyle(AntigravityTheme.inkSecondary)
 }
 
 /// Leaf view that owns the single host-anchored live turn clock (`now - startedAt`) on the active
@@ -1437,7 +1422,7 @@ private struct LiveTurnClockSentenceView: View {
 
     private func formattedLine(clockLabel: String?) -> some View {
         let base = Text(sentence)
-            .font(.system(size: 13, weight: .medium))
+            .font(.footnote.weight(.medium))
             .foregroundStyle(AntigravityTheme.inkSecondary)
 
         let combined: Text = {
@@ -1445,7 +1430,7 @@ private struct LiveTurnClockSentenceView: View {
                 return base
             }
             return base + Text("  \(clockLabel)")
-                .font(.system(size: 13, weight: .regular).monospacedDigit())
+                .font(.footnote.monospacedDigit())
                 .foregroundStyle(AntigravityTheme.inkMuted)
         }()
 
@@ -1483,6 +1468,7 @@ private struct LiveTurnClockSentenceView: View {
 /// Shared expandable command row implementing `v2-ds-process-weight` & `v2-ds-turn-expanded`.
 private struct ExecutedCommandExpandableView: View {
     let command: RunCommandPayload
+    let sentence: StepSentence
     let isRunning: Bool
     let shouldAnimateLive: Bool
     let isExpanded: Bool
@@ -1509,14 +1495,6 @@ private struct ExecutedCommandExpandableView: View {
         )
     }
 
-    private var singleLineCommand: String {
-        sanitizedCommandLine
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .split(separator: "\n", omittingEmptySubsequences: true)
-            .first
-            .map(String.init) ?? sanitizedCommandLine
-    }
-
     private var outputTail: (totalLines: Int, hiddenAboveCount: Int, tailLines: [String]) {
         guard let raw = command.outputPreview, !raw.isEmpty else {
             return (0, 0, [])
@@ -1533,52 +1511,55 @@ private struct ExecutedCommandExpandableView: View {
         return (preview.totalLines, preview.hiddenAboveCount, sanitizedLines)
     }
 
-    private var metadataLabel: String? {
-        let total = outputTail.totalLines
-        guard total > 0 else { return nil }
-        return total == 1 ? lang.t("1 line", "1 行") : lang.t("\(total) lines", "\(total) 行")
-    }
-
     private var rowLeadingInset: CGFloat {
-        isInsideEvidenceCard ? EvidenceCardMetrics.rowLeadingInset : EvidenceCardMetrics.summaryLeadingInset
+        isInsideEvidenceCard ? EvidenceCardMetrics.stepIndent : 0
     }
 
-    private var contentLeadingInset: CGFloat {
-        rowLeadingInset + EvidenceCardMetrics.leadSlotWidth + EvidenceCardMetrics.leadGap
+    private var headerSentenceText: Text {
+        var combined = stepSentenceText(sentence, lang: lang)
+        if command.isFailedExit, let code = command.exitCode {
+            combined = combined
+                + Text(" · ")
+                    .font(.footnote)
+                    .foregroundStyle(AntigravityTheme.inkMuted)
+                + Text(lang.t("Exited with code \(code)", "退出码 \(code)"))
+                    .font(.footnote)
+                    .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+        }
+        return combined
     }
 
     var body: some View {
         let tail = outputTail
         VStack(alignment: .leading, spacing: 0) {
-            // Entire header row acts as the expand/collapse toggle
+            // Entire sentence row acts as the expand/collapse toggle
             Button {
                 AntigravityHaptics.selection()
                 withAnimation(expandAnimation) {
                     onToggleExpanded()
                 }
             } label: {
-                HStack(spacing: EvidenceCardMetrics.leadGap) {
-                    Image(systemName: "terminal")
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .frame(width: EvidenceCardMetrics.leadSlotWidth, alignment: .center)
-
-                    if isExpanded {
-                        Text(lang.t("Ran a command", "运行了命令"))
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                    } else {
-                        Text(singleLineCommand)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s6) {
+                    if isRunning && shouldAnimateLive && command.exitCode == nil {
+                        PocketIonRingSpinner(
+                            size: 12,
+                            tint: AntigravityTheme.inkSecondary,
+                            respectsShowDelay: false
+                        )
                     }
+
+                    headerSentenceText
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     Spacer(minLength: PocketIonSpacing.s6)
 
-                    trailingStatusAndChevron
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(AntigravityTheme.inkMuted)
+                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                        .animation(expandAnimation, value: isExpanded)
                 }
                 .padding(.leading, rowLeadingInset)
                 .padding(.trailing, EvidenceCardMetrics.trailingInset)
@@ -1593,8 +1574,7 @@ private struct ExecutedCommandExpandableView: View {
                     Text(sanitizedCommandLine)
                         .font(.caption.monospaced())
                         .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .lineLimit(3)
-                        .truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: true)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -1628,16 +1608,6 @@ private struct ExecutedCommandExpandableView: View {
                     }
 
                     HStack(spacing: 14) {
-                        if let metadataLabel {
-                            Text(metadataLabel)
-                                .font(.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(AntigravityTheme.inkMuted)
-                                .lineLimit(1)
-                        }
-
-                        Spacer(minLength: PocketIonSpacing.s6)
-
                         Button {
                             AntigravityHaptics.selection()
                             MarkdownClipboardHelper.copyText(command.commandLine)
@@ -1662,6 +1632,11 @@ private struct ExecutedCommandExpandableView: View {
                         .buttonStyle(.plain)
 
                         if let onOpenFullScreen {
+                            Text("·")
+                                .font(.caption)
+                                .foregroundStyle(AntigravityTheme.inkMuted)
+                                .accessibilityHidden(true)
+
                             Button {
                                 AntigravityHaptics.selection()
                                 onOpenFullScreen()
@@ -1676,46 +1651,16 @@ private struct ExecutedCommandExpandableView: View {
                             }
                             .buttonStyle(.plain)
                         }
+
+                        Spacer(minLength: 0)
                     }
                     .padding(.top, 2)
                 }
-                .padding(.leading, contentLeadingInset)
+                .padding(.leading, rowLeadingInset)
                 .padding(.trailing, EvidenceCardMetrics.trailingInset)
                 .padding(.bottom, 8)
                 .transition(.opacity.animation(.easeOut(duration: 0.15)))
             }
-        }
-    }
-
-    @ViewBuilder
-    private var trailingStatusAndChevron: some View {
-        HStack(spacing: 6) {
-            if let code = command.exitCode {
-                Text(code == 0 ? "exit 0" : "exit \(code)")
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(
-                        code == 0
-                            ? PocketIonAccentSlot.emerald.textColor
-                            : PocketIonAccentSlot.coral.textColor
-                    )
-            } else if isRunning && shouldAnimateLive {
-                HStack(spacing: 5) {
-                    PocketIonRingSpinner(
-                        size: 11,
-                        tint: AntigravityTheme.inkSecondary,
-                        respectsShowDelay: false
-                    )
-                    Text(lang.t("running", "运行中"))
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(AntigravityTheme.inkMuted)
-                }
-            }
-
-            Image(systemName: "chevron.down")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(AntigravityTheme.inkMuted)
-                .rotationEffect(.degrees(isExpanded ? 180 : 0))
-                .animation(expandAnimation, value: isExpanded)
         }
     }
 }
@@ -2050,7 +1995,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
 
     private func summaryLineText(plan: StepPlanPayload?) -> Text {
         var combined = Text(summaryTitle)
-            .font(.system(size: 13, weight: .medium))
+            .font(.footnote.weight(.medium))
             .foregroundStyle(AntigravityTheme.inkSecondary)
 
         if let plan {
@@ -2060,13 +2005,13 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
                     " · 计划 \(plan.completedCount)/\(plan.totalCount)"
                 )
             )
-            .font(.system(size: 13, weight: .regular).monospacedDigit())
+            .font(.footnote.monospacedDigit())
             .foregroundStyle(AntigravityTheme.inkMuted)
         }
 
-        if resolvedOutcome == .failed && metadata.failedCommandCount > 0 {
+        if metadata.failedCommandCount > 0 {
             combined = combined + Text(" · ")
-                .font(.system(size: 13, weight: .regular))
+                .font(.footnote)
                 .foregroundStyle(AntigravityTheme.inkMuted)
             combined = combined + Text(
                 lang.t(
@@ -2074,7 +2019,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
                     "\(metadata.failedCommandCount) 个失败"
                 )
             )
-            .font(.system(size: 13, weight: .regular))
+            .font(.footnote)
             .foregroundStyle(PocketIonAccentSlot.coral.textColor)
         }
 
@@ -2138,7 +2083,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         Button(action: triggerToggleExpanded) {
             HStack(spacing: 4) {
                 Text(label)
-                    .font(.system(size: 12, weight: .regular))
+                    .font(.caption)
                     .foregroundStyle(AntigravityTheme.inkMuted)
                     .lineLimit(1)
                 Image(systemName: "chevron.right")
@@ -2148,7 +2093,6 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
                     .animation(chevronAnimation, value: isExpanded)
                 Spacer(minLength: 0)
             }
-            .padding(.leading, EvidenceCardMetrics.summaryLeadingInset)
             .padding(.vertical, 3)
             .frame(minHeight: 26)
             .contentShape(Rectangle())
@@ -2167,66 +2111,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         guard let step else {
             return lang.t("Thinking…", "思考中…")
         }
-        if let cmd = step.runCommand {
-            if let rawSummary = step.displayToolSummary?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !rawSummary.isEmpty {
-                let summary = StepDisplayPathFormatter.sanitizeDisplayText(
-                    rawSummary,
-                    workspacePath: workspacePath,
-                    isChinese: isZh
-                )
-                if !summary.isEmpty {
-                    return summary
-                }
-            }
-            let command = StepDisplayPathFormatter.sanitizeDisplayText(
-                cmd.commandLine.trimmingCharacters(in: .whitespacesAndNewlines),
-                workspacePath: workspacePath,
-                isChinese: isZh
-            )
-            return command.isEmpty
-                ? lang.t("Running command", "正在运行命令")
-                : lang.t("Running \(command)", "正在运行 \(command)")
-        }
-        if let ca = step.codeAction {
-            return ca.hasResolvedFilePath
-                ? lang.t("Editing \(ca.fileName)", "正在编辑 \(ca.fileName)")
-                : lang.t("Editing file", "正在编辑文件")
-        }
-        if let vf = step.viewFile {
-            let parts = StepDisplayPathFormatter.formatReadStepParts(
-                uri: vf.fileUri,
-                fallbackFileName: vf.fileName,
-                isDirectory: step.type == .listDirectory,
-                workspacePath: workspacePath,
-                isChinese: isZh
-            )
-            if parts.isAgentStepFile, let meta = parts.metaSuffix, !meta.isEmpty {
-                return "\(parts.verb) \(parts.object) · \(meta)"
-            }
-            return "\(parts.verb) \(parts.object)"
-        }
-        if let sc = step.search {
-            let query = StepDisplayPathFormatter.sanitizeDisplayText(
-                sc.query.trimmingCharacters(in: .whitespacesAndNewlines),
-                workspacePath: workspacePath,
-                isChinese: isZh
-            )
-            return query.isEmpty
-                ? lang.t("Searching", "正在搜索")
-                : lang.t("Searching \(query)", "正在搜索 \(query)")
-        }
-        if let rawSummary = step.displayToolSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !rawSummary.isEmpty {
-            let summary = StepDisplayPathFormatter.sanitizeDisplayText(
-                rawSummary,
-                workspacePath: workspacePath,
-                isChinese: isZh
-            )
-            if !summary.isEmpty {
-                return summary
-            }
-        }
-        return lang.t("Thinking…", "思考中…")
+        return step.stepSentence(workspacePath: workspacePath, isChinese: isZh).text
     }
 
     @ViewBuilder
@@ -2257,7 +2142,6 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
 
             Spacer(minLength: 0)
         }
-        .padding(.leading, EvidenceCardMetrics.summaryLeadingInset)
         .padding(.trailing, EvidenceCardMetrics.trailingInset)
         .padding(.vertical, 3)
         .frame(minHeight: EvidenceCardMetrics.rowMinHeight)
@@ -2306,10 +2190,9 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
 
             Spacer(minLength: 0)
         }
-        .padding(.leading, EvidenceCardMetrics.summaryLeadingInset)
         .padding(.trailing, EvidenceCardMetrics.trailingInset)
-        .frame(minHeight: 30)
-        .contentShape(Rectangle().inset(by: -7))
+        .frame(minHeight: EvidenceCardMetrics.summaryMinHeight)
+        .contentShape(Rectangle())
 
         if isExpandable {
             Button {
@@ -2356,37 +2239,35 @@ public struct CascadeEvidenceShowMoreRowView: View, Equatable {
     }
 
     public var body: some View {
-        EvidenceRailRowContainer {
-            Button {
-                AntigravityHaptics.selection()
-                onShowMore()
-            } label: {
-                HStack(spacing: EvidenceCardMetrics.leadGap) {
-                    Text(
-                        lang.t(
-                            "Show \(remainingCount) more",
-                            "显示其余 \(remainingCount) 个"
-                        )
+        Button {
+            AntigravityHaptics.selection()
+            onShowMore()
+        } label: {
+            HStack(spacing: PocketIonSpacing.s6) {
+                Text(
+                    lang.t(
+                        "Show \(remainingCount) more",
+                        "显示其余 \(remainingCount) 个"
                     )
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    Spacer(minLength: 0)
-                }
-                .padding(.leading, EvidenceCardMetrics.textLeadingInset)
-                .padding(.trailing, EvidenceCardMetrics.trailingInset)
-                .padding(.vertical, 4)
-                .frame(minHeight: EvidenceCardMetrics.rowMinHeight)
-                .contentShape(Rectangle())
+                )
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("row-worked-for-show-more-\(groupId)")
+            .padding(.leading, EvidenceCardMetrics.stepIndent)
+            .padding(.trailing, EvidenceCardMetrics.trailingInset)
+            .padding(.vertical, 4)
+            .frame(minHeight: EvidenceCardMetrics.rowMinHeight)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("row-worked-for-show-more-\(groupId)")
         .padding(.bottom, EvidenceCardMetrics.processBottomSpacing)
     }
 }
 
-/// Individual virtualized row inside an expanded evidence group, rendered directly as a top-level
-/// `LazyVStack` item on a 1 px hairline rail with zero card fill or border.
+/// Individual virtualized row inside an expanded evidence group — one borderless sentence per step
+/// indented 16pt under the summary line (zero card fill, zero border, zero rail, zero leading icons).
 public struct CascadeEvidenceStepRowView: View, Equatable {
     public let step: CascadeStep
     public let position: EvidenceRowPosition
@@ -2442,57 +2323,26 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
             : EvidenceCardMetrics.expandSpring
     }
 
-    private func verbObjectText(verb: String, object: String) -> Text {
-        Text("\(verb) ")
-            .font(.footnote)
-            .foregroundStyle(AntigravityTheme.inkSecondary)
-        + Text(object)
-            .font(.footnote.weight(.medium))
-            .foregroundStyle(AntigravityTheme.inkSecondary)
-    }
-
     public var body: some View {
-        EvidenceRailRowContainer {
-            rowContent
-        }
-        .padding(.bottom, isLastRowInCard ? EvidenceCardMetrics.processBottomSpacing : 0)
+        rowContent
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, isLastRowInCard ? EvidenceCardMetrics.processBottomSpacing : 0)
     }
 
     @ViewBuilder
     private var rowContent: some View {
         let isZh = (lang == .zhHans)
+        let sentence = step.stepSentence(workspacePath: workspacePath, isChinese: isZh)
+
         if let ca = step.codeAction {
-            let cleanTarget = ca.hasResolvedFilePath
-                ? StepDisplayPathFormatter.cleanDisplayPath(
-                    ca.targetFileUri.isEmpty ? ca.fileName : ca.targetFileUri,
-                    workspacePath: workspacePath
-                )
-                : ""
-            let displayName = cleanTarget.isEmpty ? ca.fileName : cleanTarget
             Button {
                 onOpenCodeAction(ca, step.stepIndex)
             } label: {
-                HStack(spacing: EvidenceCardMetrics.leadGap) {
-                    AntigravityFileIconView(
-                        path: ca.targetFileUri.isEmpty ? ca.fileName : ca.targetFileUri,
-                        size: 16
-                    )
-                    .frame(width: EvidenceCardMetrics.leadSlotWidth, alignment: .center)
-
-                    Group {
-                        if ca.hasResolvedFilePath && !displayName.isEmpty {
-                            verbObjectText(
-                                verb: lang.t("Edited", "已编辑"),
-                                object: displayName
-                            )
-                        } else {
-                            Text(lang.t("Edited file", "已编辑文件"))
-                                .font(.footnote)
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                        }
-                    }
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s6) {
+                    stepSentenceText(sentence, lang: lang)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     Spacer(minLength: PocketIonSpacing.s6)
 
@@ -2514,7 +2364,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(AntigravityTheme.inkMuted)
                 }
-                .padding(.leading, EvidenceCardMetrics.rowLeadingInset)
+                .padding(.leading, EvidenceCardMetrics.stepIndent)
                 .padding(.trailing, EvidenceCardMetrics.trailingInset)
                 .padding(.vertical, 4)
                 .frame(minHeight: EvidenceCardMetrics.rowMinHeight)
@@ -2522,52 +2372,22 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
             }
             .buttonStyle(.plain)
         } else if let vf = step.viewFile {
-            let parts = StepDisplayPathFormatter.formatReadStepParts(
-                uri: vf.fileUri,
-                fallbackFileName: vf.fileName,
-                isDirectory: step.type == .listDirectory,
-                workspacePath: workspacePath,
-                isChinese: isZh
-            )
-            let rangeLabel = vf.endLine > 0 ? "L\(vf.startLine)–\(vf.endLine)" : nil
-            let trailingMeta: String? = {
-                switch (parts.metaSuffix, rangeLabel) {
-                case let (m?, r?): return "\(m) · \(r)"
-                case let (m?, nil): return m
-                case let (nil, r?): return r
-                case (nil, nil): return nil
-                }
-            }()
             Button {
                 onOpenViewFile(vf, step.stepIndex)
             } label: {
-                HStack(spacing: EvidenceCardMetrics.leadGap) {
-                    AntigravityFileIconView(
-                        path: vf.fileUri.isEmpty ? vf.fileName : vf.fileUri,
-                        isDirectory: step.type == .listDirectory,
-                        size: 16
-                    )
-                    .frame(width: EvidenceCardMetrics.leadSlotWidth, alignment: .center)
-
-                    verbObjectText(verb: parts.verb, object: parts.object)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s6) {
+                    stepSentenceText(sentence, lang: lang)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     Spacer(minLength: PocketIonSpacing.s6)
-
-                    if let trailingMeta {
-                        Text(trailingMeta)
-                            .font(.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(AntigravityTheme.inkMuted)
-                            .lineLimit(1)
-                    }
 
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(AntigravityTheme.inkMuted)
                 }
-                .padding(.leading, EvidenceCardMetrics.rowLeadingInset)
+                .padding(.leading, EvidenceCardMetrics.stepIndent)
                 .padding(.trailing, EvidenceCardMetrics.trailingInset)
                 .padding(.vertical, 4)
                 .frame(minHeight: EvidenceCardMetrics.rowMinHeight)
@@ -2575,7 +2395,6 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
             }
             .buttonStyle(.plain)
         } else if let sc = step.search {
-            let isStepRunning = step.status == .inProgress || step.status == .pending
             let sanitizedQuery = StepDisplayPathFormatter.sanitizeDisplayText(
                 sc.query,
                 workspacePath: workspacePath,
@@ -2588,33 +2407,13 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                         isInlineDetailExpanded.toggle()
                     }
                 } label: {
-                    HStack(spacing: EvidenceCardMetrics.leadGap) {
-                        Group {
-                            if isStepRunning {
-                                PocketIonRingSpinner(size: 12, tint: AntigravityTheme.inkSecondary, respectsShowDelay: false)
-                            } else {
-                                Image(systemName: "magnifyingglass")
-                                    .font(.system(size: 12.5, weight: .regular))
-                                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                            }
-                        }
-                        .frame(width: EvidenceCardMetrics.leadSlotWidth, alignment: .center)
-
-                        verbObjectText(
-                            verb: lang.t("Searched", "搜索"),
-                            object: sanitizedQuery
-                        )
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s6) {
+                        stepSentenceText(sentence, lang: lang)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
 
                         Spacer(minLength: PocketIonSpacing.s6)
-
-                        if sc.matchCount > 0 {
-                            Text(lang.t("\(sc.matchCount) matches", "\(sc.matchCount) 处匹配"))
-                                .font(.caption)
-                                .foregroundStyle(AntigravityTheme.inkMuted)
-                                .lineLimit(1)
-                        }
 
                         Image(systemName: "chevron.down")
                             .font(.system(size: 11, weight: .medium))
@@ -2622,7 +2421,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                             .rotationEffect(.degrees(isInlineDetailExpanded ? 180 : 0))
                             .animation(inlineExpandAnimation, value: isInlineDetailExpanded)
                     }
-                    .padding(.leading, EvidenceCardMetrics.rowLeadingInset)
+                    .padding(.leading, EvidenceCardMetrics.stepIndent)
                     .padding(.trailing, EvidenceCardMetrics.trailingInset)
                     .padding(.vertical, 4)
                     .frame(minHeight: EvidenceCardMetrics.rowMinHeight)
@@ -2630,12 +2429,12 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                 }
                 .buttonStyle(.plain)
 
-                if isInlineDetailExpanded {
+                if isInlineDetailExpanded, !sanitizedQuery.isEmpty {
                     Text(sanitizedQuery)
                         .font(.caption.monospaced())
                         .foregroundStyle(AntigravityTheme.inkMuted)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, EvidenceCardMetrics.textLeadingInset)
+                        .padding(.leading, EvidenceCardMetrics.stepIndent)
                         .padding(.trailing, EvidenceCardMetrics.trailingInset)
                         .padding(.bottom, 6)
                         .transition(.opacity.animation(.easeOut(duration: 0.15)))
@@ -2645,6 +2444,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
             let isCmdRunning = step.status == .inProgress || step.status == .pending
             ExecutedCommandExpandableView(
                 command: cmd,
+                sentence: sentence,
                 isRunning: isCmdRunning,
                 shouldAnimateLive: true,
                 isExpanded: isTerminalExpanded,
@@ -2658,37 +2458,16 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
             )
         } else if step.type == .readUrlContent || step.type == .browserSubagent {
             let rawUrl = step.plannerResponse?.response.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let sanitizedUrl = StepDisplayPathFormatter.sanitizeDisplayText(
-                rawUrl,
-                workspacePath: workspacePath,
-                isChinese: isZh
-            )
             Button {
                 if let url = URL(string: rawUrl), url.scheme == "http" || url.scheme == "https" {
                     openURL(url)
                 }
             } label: {
-                HStack(spacing: EvidenceCardMetrics.leadGap) {
-                    Image(systemName: step.type == .browserSubagent ? "safari" : "globe")
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .frame(width: EvidenceCardMetrics.leadSlotWidth, alignment: .center)
-
-                    Group {
-                        if step.type == .browserSubagent {
-                            Text(lang.t("Browser subagent", "浏览器子代理"))
-                                .font(.footnote)
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                        } else if !sanitizedUrl.isEmpty {
-                            verbObjectText(verb: lang.t("Read", "读取"), object: sanitizedUrl)
-                        } else {
-                            Text(lang.t("Read web page", "读取网页"))
-                                .font(.footnote)
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                        }
-                    }
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s6) {
+                    stepSentenceText(sentence, lang: lang)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     Spacer(minLength: PocketIonSpacing.s6)
 
@@ -2696,7 +2475,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(AntigravityTheme.inkMuted)
                 }
-                .padding(.leading, EvidenceCardMetrics.rowLeadingInset)
+                .padding(.leading, EvidenceCardMetrics.stepIndent)
                 .padding(.trailing, EvidenceCardMetrics.trailingInset)
                 .padding(.vertical, 4)
                 .frame(minHeight: EvidenceCardMetrics.rowMinHeight)
@@ -2705,10 +2484,6 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
             .buttonStyle(.plain)
         } else if let thinking = step.plannerResponse?.thinking?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !thinking.isEmpty {
-            let seconds = Int(step.plannerResponse?.thinkingDurationSeconds ?? 0)
-            let thoughtTitle = seconds > 0
-                ? lang.t("Thought for \(seconds)s", "已思考 \(seconds) 秒")
-                : lang.t("Thought", "思考过程")
             VStack(alignment: .leading, spacing: 0) {
                 Button {
                     AntigravityHaptics.selection()
@@ -2716,16 +2491,11 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                         isInlineDetailExpanded.toggle()
                     }
                 } label: {
-                    HStack(spacing: EvidenceCardMetrics.leadGap) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 12.5, weight: .regular))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .frame(width: EvidenceCardMetrics.leadSlotWidth, alignment: .center)
-
-                        Text(thoughtTitle)
-                            .font(.footnote)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
+                    HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s6) {
+                        stepSentenceText(sentence, lang: lang)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
 
                         Spacer(minLength: PocketIonSpacing.s6)
 
@@ -2735,7 +2505,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                             .rotationEffect(.degrees(isInlineDetailExpanded ? 180 : 0))
                             .animation(inlineExpandAnimation, value: isInlineDetailExpanded)
                     }
-                    .padding(.leading, EvidenceCardMetrics.rowLeadingInset)
+                    .padding(.leading, EvidenceCardMetrics.stepIndent)
                     .padding(.trailing, EvidenceCardMetrics.trailingInset)
                     .padding(.vertical, 4)
                     .frame(minHeight: EvidenceCardMetrics.rowMinHeight)
@@ -2748,207 +2518,25 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                         .font(.caption)
                         .foregroundStyle(AntigravityTheme.inkMuted)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, EvidenceCardMetrics.textLeadingInset)
+                        .padding(.leading, EvidenceCardMetrics.stepIndent)
                         .padding(.trailing, EvidenceCardMetrics.trailingInset)
                         .padding(.bottom, 6)
                         .transition(.opacity.animation(.easeOut(duration: 0.15)))
                 }
             }
-        } else if let rawSummary = step.displayToolSummary, !rawSummary.isEmpty {
-            let isStepRunning = step.status == .inProgress || step.status == .pending
-            let summary = StepDisplayPathFormatter.sanitizeDisplayText(
-                rawSummary,
-                workspacePath: workspacePath,
-                isChinese: isZh
-            )
-            HStack(spacing: EvidenceCardMetrics.leadGap) {
-                Group {
-                    if isStepRunning {
-                        PocketIonRingSpinner(size: 12, tint: AntigravityTheme.inkSecondary, respectsShowDelay: false)
-                    } else {
-                        Image(systemName: "wrench.and.screwdriver")
-                            .font(.system(size: 12.5, weight: .regular))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                    }
-                }
-                .frame(width: EvidenceCardMetrics.leadSlotWidth, alignment: .center)
-
-                Text(summary)
-                    .font(.footnote)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                Spacer(minLength: PocketIonSpacing.s6)
-            }
-            .padding(.leading, EvidenceCardMetrics.rowLeadingInset)
-            .padding(.trailing, EvidenceCardMetrics.trailingInset)
-            .padding(.vertical, 4)
-            .frame(minHeight: EvidenceCardMetrics.rowMinHeight)
-        } else if (step.isGenericToolStep || step.isUnrecognizedForwardStep)
-                    && (step.status == .inProgress || step.status == .pending) {
-            HStack(spacing: EvidenceCardMetrics.leadGap) {
-                PocketIonRingSpinner(size: 12, tint: AntigravityTheme.inkSecondary, respectsShowDelay: false)
-                    .frame(width: EvidenceCardMetrics.leadSlotWidth, alignment: .center)
-
-                Text(lang.t("Tool call", "工具调用"))
-                    .font(.footnote)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s6) {
+                stepSentenceText(sentence, lang: lang)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 Spacer(minLength: 0)
             }
-            .padding(.leading, EvidenceCardMetrics.rowLeadingInset)
+            .padding(.leading, EvidenceCardMetrics.stepIndent)
             .padding(.trailing, EvidenceCardMetrics.trailingInset)
             .padding(.vertical, 4)
             .frame(minHeight: EvidenceCardMetrics.rowMinHeight)
-        }
-    }
-}
-
-public struct CascadeEvidenceGroupCardView: View {
-    @Bindable public var store: AntigravitySessionStore
-    public let groupId: String
-    public let steps: [CascadeStep]
-    public let metadata: CascadeEvidenceGroupMetadata
-    public let isTrailingItem: Bool
-
-    public init(
-        store: AntigravitySessionStore,
-        groupId: String,
-        steps: [CascadeStep],
-        metadata: CascadeEvidenceGroupMetadata = .empty,
-        isTrailingItem: Bool = true
-    ) {
-        self.store = store
-        self.groupId = groupId
-        self.steps = steps
-        self.metadata = metadata
-        self.isTrailingItem = isTrailingItem
-    }
-
-    private var lang: AppLanguage { store.appearancePreferences.language }
-
-    private var shouldAnimateLive: Bool {
-        !store.isVerificationMode || store.isLiveBackendConnected
-    }
-
-    private var resolvedHostLabel: String? {
-        let host = store.activeSummary?.originHostName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let host, !host.isEmpty { return host }
-        let active = store.activeHost.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
-        return active.isEmpty ? nil : active
-    }
-
-    public var body: some View {
-        let visibleSteps = steps.filter(\.hasVisibleEvidenceRowContent)
-        let isExpanded = store.expandedEvidenceGroupIds.contains(groupId) && !visibleSteps.isEmpty
-        let resolvedMeta: CascadeEvidenceGroupMetadata = {
-            var m = metadata
-            if m.cachedWorkedDurationSeconds == nil {
-                m.cachedWorkedDurationSeconds = steps.resolveWorkedDurationSeconds(metadata: metadata)
-            }
-            if m.filesChangedCount == 0 && !steps.isEmpty {
-                m.filesChangedCount = CascadeEvidenceGroupMetadata.countDistinctChangedFiles(in: steps)
-            }
-            if m.failedCommandCount == 0 && !steps.isEmpty {
-                m.failedCommandCount = CascadeEvidenceGroupMetadata.countFailedCommands(in: steps)
-            }
-            return m
-        }()
-        let hasActiveStep = metadata.hasActiveWork
-            || steps.contains(where: { $0.status == .inProgress || $0.status == .pending })
-        let stepLimit = CascadeTimelineRow.defaultInitialExpandedStepLimit
-        let isTruncated = isExpanded
-            && visibleSteps.count > stepLimit
-            && !store.revealedFullEvidenceGroupIds.contains(groupId)
-        let displayedSteps = isTruncated ? Array(visibleSteps.prefix(stepLimit)) : visibleSteps
-
-        let currentStep = visibleSteps.last(where: { $0.status == .inProgress || $0.status == .pending })
-            ?? visibleSteps.last
-
-        let workspacePath = store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri
-
-        VStack(alignment: .leading, spacing: 0) {
-            CascadeEvidenceGroupHeaderView(
-                groupId: groupId,
-                stepCount: visibleSteps.count,
-                hasActiveStep: hasActiveStep,
-                metadata: resolvedMeta,
-                currentStep: currentStep,
-                resolvedOutcome: resolvedMeta.outcome,
-                isExpanded: isExpanded,
-                isPlanExpanded: store.expandedStepPlanGroupIds.contains(groupId),
-                isTrailingItem: isTrailingItem,
-                isCascadeStreaming: store.isCascadeStreaming,
-                shouldAnimateLive: shouldAnimateLive,
-                workspacePath: workspacePath,
-                turnStartedAt: isTrailingItem ? store.activeTurnStartedAt : nil,
-                lang: lang,
-                onToggleExpanded: { store.toggleEvidenceGroupExpanded(groupId: groupId) },
-                onTogglePlanExpanded: { store.toggleStepPlanExpanded(groupId: groupId) },
-                onOpenPlanReview: { store.currentRoute = .planReview }
-            )
-
-            if isExpanded {
-                ForEach(Array(displayedSteps.enumerated()), id: \.element.id) { idx, step in
-                    let pos: EvidenceRowPosition = {
-                        if isTruncated {
-                            return idx == 0 ? .first : .middle
-                        }
-                        if displayedSteps.count == 1 { return .only }
-                        if idx == 0 { return .first }
-                        if idx == displayedSteps.count - 1 { return .last }
-                        return .middle
-                    }()
-                    CascadeEvidenceStepRowView(
-                        step: step,
-                        position: pos,
-                        isTerminalExpanded: store.isTerminalOutputExpanded(for: step),
-                        workspacePath: workspacePath,
-                        lang: lang,
-                        onOpenCodeAction: { ca, stepIdx in
-                            if ca.isArtifactFile {
-                                let lower = ca.targetFileUri.lowercased()
-                                if lower.contains("plan") && lower.hasSuffix(".md") {
-                                    store.currentRoute = .planReview
-                                } else if store.activeArtifacts.contains(where: { $0.artifactPath == ca.targetFileUri }) {
-                                    store.presentedSheet = .richArtifactViewer(artifactPath: ca.targetFileUri)
-                                } else {
-                                    store.presentedSheet = .fileDiffPreview(filePath: ca.targetFileUri, stepIndex: stepIdx)
-                                }
-                            } else {
-                                store.presentedSheet = .fileDiffPreview(filePath: ca.targetFileUri, stepIndex: stepIdx)
-                            }
-                        },
-                        onOpenViewFile: { vf, stepIdx in
-                            store.presentedSheet = .fileDiffPreview(filePath: vf.fileUri, stepIndex: stepIdx)
-                        },
-                        onToggleTerminalOutput: { _ in
-                            store.toggleTerminalOutputExpanded(for: step)
-                        },
-                        onOpenFullScreenCommand: { cmd, isRunning in
-                            store.presentedSheet = .commandOutput(
-                                commandLine: cmd.commandLine,
-                                output: cmd.outputPreview ?? "",
-                                exitCode: cmd.exitCode,
-                                durationMs: cmd.durationMs,
-                                hostLabel: resolvedHostLabel,
-                                isRunning: isRunning
-                            )
-                        }
-                    )
-                }
-
-                if isTruncated {
-                    CascadeEvidenceShowMoreRowView(
-                        groupId: groupId,
-                        remainingCount: visibleSteps.count - stepLimit,
-                        lang: lang,
-                        onShowMore: { store.revealAllEvidenceSteps(groupId: groupId) }
-                    )
-                }
-            }
         }
     }
 }
@@ -3200,8 +2788,10 @@ public struct CascadeStepCellView: View {
                         return active.isEmpty ? nil : active
                     }()
                     let workspacePath = store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri
+                    let cmdSentence = step.stepSentence(workspacePath: workspacePath, isChinese: lang == .zhHans)
                     ExecutedCommandExpandableView(
                         command: cmd,
+                        sentence: cmdSentence,
                         isRunning: isCmdRunning,
                         shouldAnimateLive: shouldAnimateLive,
                         isExpanded: isExpanded,

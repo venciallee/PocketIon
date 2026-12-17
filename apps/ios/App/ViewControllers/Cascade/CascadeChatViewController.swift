@@ -2516,7 +2516,7 @@ public struct CascadeChatViewController: View {
                                         .environment(\.antigravityDuoLayoutProfile, duoLayout)
                                     }
                                 )
-                                .antigravitySoftTopScrollEdge()
+                                .antigravitySoftTopScrollEdge(fadeHeight: 24)
                             } else {
                                 ScrollView {
                                     VStack(alignment: .leading, spacing: 9) {
@@ -2527,11 +2527,11 @@ public struct CascadeChatViewController: View {
                                     }
                                     .padding(.horizontal, 14)
                                     .padding(.top, effectiveTopInset + 4)
-                                    .padding(.bottom, 56)
+                                    .padding(.bottom, 64)
                                     .antigravityReadableContentWidth()
                                 }
                                 .id("chat-scroll-esdd")
-                                .antigravitySoftTopScrollEdge()
+                                .antigravitySoftTopScrollEdge(fadeHeight: 24)
                                 .scrollBounceBehavior(.always, axes: .vertical)
                                 .scrollDismissesKeyboard(.interactively)
                                 .antigravityTrackBottomOcclusion(
@@ -5984,6 +5984,11 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         collectionView.keyboardDismissMode = .interactive
         collectionView.selfSizingInvalidation = .enabledIncludingConstraints
         collectionView.contentInsetAdjustmentBehavior = .automatic
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            collectionView.topEdgeEffect.style = .soft
+        }
+        #endif
         collectionView.delegate = self
         collectionView.accessibilityIdentifier = "chat-steps-list"
         collectionView.onLayoutMetricsChanged = { [weak self] contentSizeChanged, boundsSizeChanged in
@@ -6056,7 +6061,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             )
             let group = NSCollectionLayoutGroup.vertical(layoutSize: groupSize, subitems: [item])
             let section = NSCollectionLayoutSection(group: group)
-            section.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 56, trailing: 14)
+            section.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 64, trailing: 14)
             return section
         }
     }

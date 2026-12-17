@@ -297,6 +297,7 @@ public data class RunCommandPayload(
     public val exitCode: Int? = null,
     public val outputPreview: String? = null,
     public val durationMs: Int? = null,
+    public val summary: String? = null,
 ) {
     public val isFailedExit: Boolean
         get() = exitCode != null && exitCode != 0

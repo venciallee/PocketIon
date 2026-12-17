@@ -92,4 +92,154 @@ class StepDisplayPathFormatterTest {
             ),
         )
     }
+
+    @Test
+    fun stepSentenceCoversDesktopVerbsAndMonoFallback() {
+        val workspace = "/Users/dev/code/sample-svc"
+
+        val cmdWithSummary = CascadeStep(
+            cascadeId = "cas-1",
+            stepIndex = 1,
+            type = CortexStepType.RUN_COMMAND,
+            status = CortexStepStatus.DONE,
+            runCommand = RunCommandPayload(
+                commandId = "cmd-1",
+                commandLine = "go test -race ./...",
+                cwd = workspace,
+                summary = "the race tests for middleware",
+            ),
+        )
+        val cmdSentence = cmdWithSummary.stepSentence(workspacePath = workspace, isChinese = false)
+        assertEquals("Ran the race tests for middleware", cmdSentence.text)
+        assertEquals(null, cmdSentence.monoCommandFallback)
+        assertEquals(
+            "运行 the race tests for middleware",
+            cmdWithSummary.stepSentence(workspacePath = workspace, isChinese = true).text,
+        )
+
+        val cmdNoSummary = CascadeStep(
+            cascadeId = "cas-1",
+            stepIndex = 2,
+            type = CortexStepType.RUN_COMMAND,
+            status = CortexStepStatus.DONE,
+            runCommand = RunCommandPayload(
+                commandId = "cmd-2",
+                commandLine = "ls -la /Users/dev/.traces/out.log",
+                cwd = workspace,
+            ),
+        )
+        val fallbackSentence = cmdNoSummary.stepSentence(workspacePath = workspace, isChinese = false)
+        assertEquals("Ran ls -la ~/.traces/out.log", fallbackSentence.text)
+        assertEquals("ls -la ~/.traces/out.log", fallbackSentence.monoCommandFallback)
+
+        val editStep = CascadeStep(
+            cascadeId = "cas-1",
+            stepIndex = 3,
+            type = CortexStepType.CODE_ACTION,
+            status = CortexStepStatus.DONE,
+            codeAction = CodeActionPayload(
+                targetFileUri = "file:///Users/dev/code/sample-svc/internal/router.go",
+                description = "Update router",
+                additions = 12,
+                deletions = 2,
+            ),
+        )
+        assertEquals("Edited internal/router.go", editStep.stepSentence(workspacePath = workspace).text)
+        assertEquals("编辑 internal/router.go", editStep.stepSentence(workspacePath = workspace, isChinese = true).text)
+
+        val brainReadStep = CascadeStep(
+            cascadeId = "cas-1",
+            stepIndex = 4,
+            type = CortexStepType.VIEW_FILE,
+            status = CortexStepStatus.DONE,
+            viewFile = ViewFilePayload(
+                fileUri = "file:///Users/dev/.gemini/antigravity/brain/abc-123/.system_generated/steps/52/output.txt",
+            ),
+        )
+        assertEquals("Read output.txt · step 52", brainReadStep.stepSentence(workspacePath = workspace).text)
+        assertEquals("读取 output.txt · 第 52 步", brainReadStep.stepSentence(workspacePath = workspace, isChinese = true).text)
+
+        val listDirStep = CascadeStep(
+            cascadeId = "cas-1",
+            stepIndex = 5,
+            type = CortexStepType.LIST_DIRECTORY,
+            status = CortexStepStatus.DONE,
+            viewFile = ViewFilePayload(fileUri = "file:///Users/dev/code/sample-svc/internal"),
+        )
+        assertEquals("Explored internal", listDirStep.stepSentence(workspacePath = workspace).text)
+        assertEquals("浏览 internal", listDirStep.stepSentence(workspacePath = workspace, isChinese = true).text)
+
+        val searchStep = CascadeStep(
+            cascadeId = "cas-1",
+            stepIndex = 6,
+            type = CortexStepType.SEARCH,
+            status = CortexStepStatus.DONE,
+            search = SearchPayload(query = "TestRetry", scopeDirectory = workspace, matchCount = 3),
+        )
+        assertEquals("Searched TestRetry", searchStep.stepSentence(workspacePath = workspace).text)
+        assertEquals("搜索 TestRetry", searchStep.stepSentence(workspacePath = workspace, isChinese = true).text)
+
+        val thoughtStep = CascadeStep(
+            cascadeId = "cas-1",
+            stepIndex = 7,
+            type = CortexStepType.PLANNER_RESPONSE,
+            status = CortexStepStatus.DONE,
+            plannerResponse = PlannerResponsePayload(
+                response = "",
+                thinking = "Checking retry loop",
+                thinkingDurationSeconds = 12.0,
+            ),
+        )
+        assertEquals("Thought for 12s", thoughtStep.stepSentence(workspacePath = workspace).text)
+        assertEquals("思考 12s", thoughtStep.stepSentence(workspacePath = workspace, isChinese = true).text)
+    }
+
+    @Test
+    fun turnStepPlanCarriesAcrossInterimAssistantMessageAndResetsOnUserInput() {
+        val plan = StepPlanPayload(
+            steps = listOf(
+                StepPlanItem(title = "Inspect trace", status = StepPlanStatus.DONE),
+                StepPlanItem(title = "Apply fix", status = StepPlanStatus.IN_PROGRESS),
+            ),
+        )
+        val steps = listOf(
+            CascadeStep(cascadeId = "cas-plan", stepIndex = 0, type = CortexStepType.USER_INPUT, status = CortexStepStatus.DONE, userInput = "Fix hitch"),
+            CascadeStep(cascadeId = "cas-plan", stepIndex = 1, type = CortexStepType.EPHEMERAL_MESSAGE, status = CortexStepStatus.DONE, stepPlan = plan),
+            CascadeStep(
+                cascadeId = "cas-plan",
+                stepIndex = 2,
+                type = CortexStepType.VIEW_FILE,
+                status = CortexStepStatus.DONE,
+                viewFile = ViewFilePayload(fileUri = "file:///Users/dev/code/sample-svc/App.kt"),
+            ),
+            CascadeStep(
+                cascadeId = "cas-plan",
+                stepIndex = 3,
+                type = CortexStepType.PLANNER_RESPONSE,
+                status = CortexStepStatus.DONE,
+                plannerResponse = PlannerResponsePayload(response = "Found the cause; applying fix next."),
+            ),
+            CascadeStep(
+                cascadeId = "cas-plan",
+                stepIndex = 4,
+                type = CortexStepType.RUN_COMMAND,
+                status = CortexStepStatus.IN_PROGRESS,
+                runCommand = RunCommandPayload(commandId = "cmd-4", commandLine = "./gradlew test", cwd = "/Users/dev/code/sample-svc"),
+            ),
+            CascadeStep(cascadeId = "cas-plan", stepIndex = 5, type = CortexStepType.USER_INPUT, status = CortexStepStatus.DONE, userInput = "Now check docs"),
+            CascadeStep(
+                cascadeId = "cas-plan",
+                stepIndex = 6,
+                type = CortexStepType.VIEW_FILE,
+                status = CortexStepStatus.DONE,
+                viewFile = ViewFilePayload(fileUri = "file:///Users/dev/code/sample-svc/README.md"),
+            ),
+        )
+
+        val groups = CascadeDisplayItem.buildDisplayItems(steps).filterIsInstance<CascadeDisplayItem.EvidenceGroup>()
+        assertEquals(3, groups.size)
+        assertEquals(null, groups[0].stepPlan)
+        assertEquals(plan, groups[1].stepPlan)
+        assertEquals(null, groups[2].stepPlan)
+    }
 }

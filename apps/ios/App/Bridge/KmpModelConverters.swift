@@ -323,7 +323,8 @@ enum KmpModelConverters {
                 cwd: native(rc.cwd),
                 exitCode: rc.exitCode.map { Int($0.int32Value) },
                 outputPreview: native(rc.outputPreview),
-                durationMs: rc.durationMs.map { Int($0.int32Value) }
+                durationMs: rc.durationMs.map { Int($0.int32Value) },
+                summary: native(rc.summary)
             )
         }
 

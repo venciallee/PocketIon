@@ -382,6 +382,7 @@ public struct RunCommandPayload: Codable, Sendable, Equatable {
     public var exitCode: Int?
     public var outputPreview: String?
     public var durationMs: Int?
+    public var summary: String?
 
     public init(
         commandId: String,
@@ -390,7 +391,8 @@ public struct RunCommandPayload: Codable, Sendable, Equatable {
         cwd: String,
         exitCode: Int? = nil,
         outputPreview: String? = nil,
-        durationMs: Int? = nil
+        durationMs: Int? = nil,
+        summary: String? = nil
     ) {
         self.commandId = commandId
         self.commandLine = commandLine
@@ -399,6 +401,7 @@ public struct RunCommandPayload: Codable, Sendable, Equatable {
         self.exitCode = exitCode
         self.outputPreview = outputPreview
         self.durationMs = durationMs
+        self.summary = summary
     }
 
     public var isFailedExit: Bool {

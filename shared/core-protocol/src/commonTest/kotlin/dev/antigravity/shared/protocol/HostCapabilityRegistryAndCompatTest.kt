@@ -966,6 +966,7 @@ class HostCapabilityRegistryAndCompatTest {
         assertEquals(CortexStepType.RUN_COMMAND, decoded[2].type)
         assertNull(decoded[2].rawTypeName)
         assertEquals("./gradlew :shared:core-protocol:jvmTest", decoded[2].runCommand?.commandLine)
+        assertEquals("Run KMP unit tests", decoded[2].runCommand?.summary)
 
         assertEquals(CortexStepType.GENERIC, decoded[3].type)
         assertNull(decoded[3].rawTypeName)
@@ -1028,6 +1029,7 @@ class HostCapabilityRegistryAndCompatTest {
         val decodedJsonCmd = assertNotNull(JsonStepAndSummaryDecoder.decodeSingleStepJson(jsonGenericRunCmd, cid, 12))
         assertEquals(CortexStepType.RUN_COMMAND, decodedJsonCmd.type)
         assertEquals("git status --short", decodedJsonCmd.runCommand?.commandLine)
+        assertEquals("Check git status", decodedJsonCmd.runCommand?.summary)
 
         // 6. Legacy disk-cached STEP_TYPE_132 steps self-heal immediately without standalone fallback cards
         val legacyCachedSteps = CascadeStep(

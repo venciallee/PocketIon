@@ -4386,6 +4386,7 @@ final class AntigravityCompatibilityTests: XCTestCase {
         XCTAssertEqual(decoded[2].type, .runCommand)
         XCTAssertNil(decoded[2].rawTypeName)
         XCTAssertEqual(decoded[2].runCommand?.commandLine, "swift test")
+        XCTAssertEqual(decoded[2].runCommand?.summary, "Run Swift tests")
 
         XCTAssertEqual(decoded[3].type, .generic)
         XCTAssertNil(decoded[3].rawTypeName)
@@ -4432,6 +4433,7 @@ final class AntigravityCompatibilityTests: XCTestCase {
         let decodedJsonCmd = try XCTUnwrap(AntigravityRPCClient.decodeJSONStep(jsonCmd, cascadeId: cid, fallbackIndex: 12))
         XCTAssertEqual(decodedJsonCmd.type, .runCommand)
         XCTAssertEqual(decodedJsonCmd.runCommand?.commandLine, "git status --short")
+        XCTAssertEqual(decodedJsonCmd.runCommand?.summary, "Check git status")
 
         // 6. Legacy disk-cached STEP_TYPE_132 steps self-heal and collapse cleanly without standalone cards
         let legacyCachedSteps = CascadeStep(

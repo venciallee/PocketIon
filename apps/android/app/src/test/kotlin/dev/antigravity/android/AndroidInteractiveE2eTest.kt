@@ -3152,8 +3152,8 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
 
         // Virtualized LazyColumn should allow scrolling cleanly to the 100th row
-        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasText("Module100.kt"))
-        composeRule.onNodeWithText("Module100.kt", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasText("Module100.kt", substring = true))
+        composeRule.onNodeWithText("Module100.kt", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
         // Streaming append of step 101 must keep groupId invariant so expanded state is NOT collapsed
         coordinator.chatStore.injectDebugSteps(
@@ -3172,8 +3172,8 @@ class AndroidInteractiveE2eTest {
             )
         )
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasText("Module101.kt"))
-        composeRule.onNodeWithText("Module101.kt", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasText("Module101.kt", substring = true))
+        composeRule.onNodeWithText("Module101.kt", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }
@@ -11987,10 +11987,12 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithText("34 steps · 1 file", substring = true, useUnmergedTree = true)
                 .assertDoesNotExist()
 
-            // Expanding reveals failed command open by default with last 7 lines, no per-step clock, and no legacy buttons
+            // Expanding reveals failed command open by default with sentence + coral exit code, last 7 lines, no legacy chrome
             composeRule.onNodeWithTag("row-worked-for-$groupId", useUnmergedTree = true).performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("Ran a command", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Exited with code 1", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Ran a command", useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithText("exit 0", useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("file://", substring = true, useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("/Users/dev/", substring = true, useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("··· 13 lines above", useUnmergedTree = true).assertIsDisplayed()
