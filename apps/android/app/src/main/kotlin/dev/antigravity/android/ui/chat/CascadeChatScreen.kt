@@ -2575,6 +2575,7 @@ fun CascadeChatScreen(
         var previousConfirmedStepCount by remember(activeCascadeId) { mutableIntStateOf(0) }
         var olderMessagesLoadNonce by remember(activeCascadeId) { mutableIntStateOf(0) }
         var activeRemotePrefetchJob by remember(activeCascadeId) { mutableStateOf<Job?>(null) }
+        var activeRemotePrefetchToken by remember(activeCascadeId) { mutableLongStateOf(0L) }
         val pullRefreshState = rememberPullToRefreshState()
 
         val chatContext = LocalContext.current
@@ -2605,9 +2606,16 @@ fun CascadeChatScreen(
                     Lifecycle.Event.ON_STOP -> {
                         isAppInForeground = false
                         if (remoteRelayTracker.inFlightIsSpeculative) {
+                            val cancelledBefore = remoteRelayTracker.inFlightBeforeStepIndex
+                            val cancelledScope = remoteRelayTracker.inFlightScopeKey
+                            activeRemotePrefetchToken += 1L
                             activeRemotePrefetchJob?.cancel()
                             activeRemotePrefetchJob = null
                             isSilentIdlePreloadingEarlierHistory = false
+                            isExplicitRemoteRevealPending = false
+                            if (cancelledBefore != null && cancelledScope != null) {
+                                remoteRelayTracker.completeCancelled(cancelledScope, cancelledBefore)
+                            }
                             pagingInstrumentation.recordRemotePrefetchCancelled()
                         }
                     }
@@ -2618,6 +2626,7 @@ fun CascadeChatScreen(
             onDispose {
                 lifecycleOwner.lifecycle.removeObserver(observer)
                 if (remoteRelayTracker.inFlightIsSpeculative) {
+                    activeRemotePrefetchToken += 1L
                     activeRemotePrefetchJob?.cancel()
                     activeRemotePrefetchJob = null
                 }
@@ -2811,6 +2820,7 @@ fun CascadeChatScreen(
         LaunchedEffect(currentPagingScopeKey) {
             val didSwitch = remoteRelayTracker.syncScope(currentPagingScopeKey)
             if (didSwitch) {
+                activeRemotePrefetchToken += 1L
                 activeRemotePrefetchJob?.cancel()
                 activeRemotePrefetchJob = null
                 isLoadingEarlierServerHistory = false
@@ -2908,9 +2918,11 @@ fun CascadeChatScreen(
                 ChatRemotePagingActionKind.NONE -> return
                 ChatRemotePagingActionKind.CANCEL_SPECULATIVE -> {
                     val cancelledBefore = remoteRelayTracker.inFlightBeforeStepIndex
+                    activeRemotePrefetchToken += 1L
                     activeRemotePrefetchJob?.cancel()
                     activeRemotePrefetchJob = null
                     isSilentIdlePreloadingEarlierHistory = false
+                    isExplicitRemoteRevealPending = false
                     if (cancelledBefore != null) {
                         remoteRelayTracker.completeCancelled(scopeKey, cancelledBefore)
                     }
@@ -2935,6 +2947,8 @@ fun CascadeChatScreen(
                     val isSpeculative = decision.action == ChatRemotePagingActionKind.PREFETCH_TO_CACHE
                     val beforeIdx = decision.beforeStepIndex
                     if (beforeIdx <= 0) return
+                    val requestToken = activeRemotePrefetchToken + 1L
+                    activeRemotePrefetchToken = requestToken
                     remoteRelayTracker.beginRequest(
                         scopeKey = scopeKey,
                         beforeStepIndex = beforeIdx,
@@ -2998,19 +3012,34 @@ fun CascadeChatScreen(
                                         tier = liveBudget.tier,
                                         durationMs = elapsedMs,
                                     )
+                                    if (activeRemotePrefetchToken == requestToken) {
+                                        isExplicitRemoteRevealPending = remoteRelayTracker.pendingRevealOnExplicitCompletion
+                                    }
                                 } else {
                                     remoteLatencyTracker.recordFailure(
                                         channel = scopeKey.channel,
                                         hostId = scopeKey.hostId,
                                         tier = liveBudget.tier,
                                     )
+                                    if (activeRemotePrefetchToken == requestToken) {
+                                        isExplicitRemoteRevealPending = false
+                                        remoteRelayTracker.clearExplicitRevealLatch()
+                                    }
                                 }
-                                failedEarlierServerHistoryBeforeStepIndex = remoteRelayTracker.failedBoundaryStepIndex
-                                earlierServerHistoryErrorMessage = remoteRelayTracker.errorMessage
+                                if (activeRemotePrefetchToken == requestToken) {
+                                    failedEarlierServerHistoryBeforeStepIndex = remoteRelayTracker.failedBoundaryStepIndex
+                                    earlierServerHistoryErrorMessage = remoteRelayTracker.errorMessage
+                                }
+                            } else if (activeRemotePrefetchToken == requestToken) {
+                                isExplicitRemoteRevealPending = false
+                                remoteRelayTracker.clearExplicitRevealLatch()
                             }
                         } catch (e: CancellationException) {
                             remoteRelayTracker.completeCancelled(scopeKey, beforeIdx)
                             remoteLatencyTracker.recordCancel(scopeKey.channel, scopeKey.hostId, budgetNow.tier)
+                            if (activeRemotePrefetchToken == requestToken) {
+                                isExplicitRemoteRevealPending = false
+                            }
                             throw e
                         } catch (t: Throwable) {
                             val formatted = dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
@@ -3023,15 +3052,18 @@ fun CascadeChatScreen(
                                 beforeStepIndex = beforeIdx,
                                 formattedError = formatted,
                             )
-                            if (accepted) {
-                                failedEarlierServerHistoryBeforeStepIndex = remoteRelayTracker.failedBoundaryStepIndex
-                                earlierServerHistoryErrorMessage = remoteRelayTracker.errorMessage
+                            if (activeRemotePrefetchToken == requestToken) {
+                                isExplicitRemoteRevealPending = false
+                                if (accepted) {
+                                    failedEarlierServerHistoryBeforeStepIndex = remoteRelayTracker.failedBoundaryStepIndex
+                                    earlierServerHistoryErrorMessage = remoteRelayTracker.errorMessage
+                                }
                             }
                         } finally {
-                            isSilentIdlePreloadingEarlierHistory = false
-                            isLoadingEarlierServerHistory = false
-                            pagingInstrumentation.recordTopStallEnd(SystemClock.elapsedRealtime())
-                            if (activeRemotePrefetchJob?.isActive != true) {
+                            if (activeRemotePrefetchToken == requestToken) {
+                                isSilentIdlePreloadingEarlierHistory = false
+                                isLoadingEarlierServerHistory = false
+                                pagingInstrumentation.recordTopStallEnd(SystemClock.elapsedRealtime())
                                 activeRemotePrefetchJob = null
                             }
                         }
@@ -5168,9 +5200,11 @@ fun CascadeChatScreen(
                         activeSnapInterruptsScroll = false
                         if (remoteRelayTracker.inFlightIsSpeculative) {
                             val cancelledBefore = remoteRelayTracker.inFlightBeforeStepIndex
+                            activeRemotePrefetchToken += 1L
                             activeRemotePrefetchJob?.cancel()
                             activeRemotePrefetchJob = null
                             isSilentIdlePreloadingEarlierHistory = false
+                            isExplicitRemoteRevealPending = false
                             if (cancelledBefore != null) {
                                 remoteRelayTracker.completeCancelled(latestPagingScopeKey, cancelledBefore)
                             }
