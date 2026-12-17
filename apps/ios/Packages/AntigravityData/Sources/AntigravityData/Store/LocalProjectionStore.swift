@@ -264,6 +264,7 @@ public actor LocalProjectionStore {
     private var cachedSummaries: [CascadeSummary] = []
     private var cachedStepsByCascade: [String: [CascadeStep]] = [:]
     private var cachedStepsAccessOrder: [String] = []
+    private var lastPersistedContentRevisionByCascade: [String: UInt64] = [:]
     private var persistedStepFileBytesByName: [String: Int]? = nil
     private var cachedProjects: [ProjectWorkspace] = []
     private var cachedHostProjections: [String: HostProjectionSnapshot] = [:]
@@ -923,21 +924,47 @@ public actor LocalProjectionStore {
         return sanitized
     }
 
-    public func saveProjectedSteps(_ steps: [CascadeStep], for cascadeId: String, isPreload: Bool = false, totalLengthHint: Int? = nil) {
+    public func saveProjectedSteps(
+        _ steps: [CascadeStep],
+        for cascadeId: String,
+        isPreload: Bool = false,
+        totalLengthHint: Int? = nil,
+        contentRevision: UInt64? = nil,
+        allowAuthoritativeShrink: Bool = false
+    ) {
+        if let contentRevision,
+           let lastRev = lastPersistedContentRevisionByCascade[cascadeId],
+           contentRevision < lastRev {
+            // Stale older disk write arriving late after a newer revision already persisted: skip!
+            return
+        }
         // Tail-index-safe merge: preserve contiguous earlier prefixes when persisting a tail slice
         // AND preserve existing tails when persisting an earlier loaded history page, without
         // silently stitching across unpageable middle gaps or retaining reverted tail steps.
+        let existing = cachedStepsByCascade[cascadeId] ?? loadProjectedSteps(cascadeId: cascadeId)
         let effectiveSteps: [CascadeStep]
-        if let incomingFirstIdx = steps.first?.stepIndex, incomingFirstIdx > 0 || (cachedStepsByCascade[cascadeId]?.first?.stepIndex ?? 0) > 0 || totalLengthHint != nil {
-            let existing = cachedStepsByCascade[cascadeId] ?? loadProjectedSteps(cascadeId: cascadeId)
-            effectiveSteps = existing.isEmpty
-                ? (totalLengthHint.map { limit in steps.filter { $0.stepIndex < limit } } ?? steps)
-                : CacheValueTierPolicy.mergeTailAwareStepSlices(existing: existing, incoming: steps, totalLengthHint: totalLengthHint)
+        if existing.isEmpty {
+            effectiveSteps = totalLengthHint.map { limit in steps.filter { $0.stepIndex < limit } } ?? steps
         } else {
-            effectiveSteps = steps
+            effectiveSteps = CacheValueTierPolicy.mergeTailAwareStepSlices(
+                existing: existing,
+                incoming: steps,
+                totalLengthHint: totalLengthHint,
+                allowAuthoritativeShrink: allowAuthoritativeShrink
+            )
+        }
+        if let contentRevision {
+            lastPersistedContentRevisionByCascade[cascadeId] = max(
+                lastPersistedContentRevisionByCascade[cascadeId] ?? 0,
+                contentRevision
+            )
         }
         recordInMemoryStepCache(effectiveSteps, for: cascadeId, isPreload: isPreload)
         persistStepsToDiskOnly(effectiveSteps, for: cascadeId)
+    }
+
+    public func lastPersistedContentRevision(for cascadeId: String) -> UInt64 {
+        lastPersistedContentRevisionByCascade[cascadeId] ?? 0
     }
 
     /// Explicit user deletion: strictly removes RAM, disk steps, failed sends, outbox entries, and
@@ -992,6 +1019,7 @@ public actor LocalProjectionStore {
         guard !cascadeId.isEmpty else { return }
         cachedStepsByCascade.removeValue(forKey: cascadeId)
         cachedStepsAccessOrder.removeAll { $0 == cascadeId }
+        lastPersistedContentRevisionByCascade.removeValue(forKey: cascadeId)
         stepReadMirror.remove(cascadeId)
         let safeKey = Self.sanitizedFileKey(for: cascadeId)
         let fileName = "steps_\(safeKey).json"
@@ -1271,6 +1299,7 @@ public actor LocalProjectionStore {
         hasLoadedKnownHostsFromDisk = false
         cachedAutomations.removeAll()
         cachedStepsByCascade.removeAll()
+        lastPersistedContentRevisionByCascade.removeAll()
         cachedStepsAccessOrder.removeAll()
         stepReadMirror.removeAll()
         persistedStepFileBytesByName = nil

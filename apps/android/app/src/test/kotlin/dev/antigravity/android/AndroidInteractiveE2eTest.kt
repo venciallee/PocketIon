@@ -9608,7 +9608,12 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("composer-text-input").assertIsFocused()
 
             val hidesBeforeChatTap = hideCalls.get()
-            composeRule.onNodeWithTag("chat-steps-list").performTouchInput { click() }
+            // Tap the blank left content-padding gutter of the transcript list so vertical
+            // layout adjustments (e.g. the 44dp top status slot) cannot drift a center tap
+            // onto full-width navigational cards such as card-artifact-plan.
+            composeRule.onNodeWithTag("chat-steps-list").performTouchInput {
+                click(androidx.compose.ui.geometry.Offset(x = 4f, y = centerY))
+            }
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("composer-text-input").assertIsNotFocused()
             assertTrue(
@@ -11813,7 +11818,11 @@ class AndroidInteractiveE2eTest {
                         stepCount = stoppedSteps.size,
                     ),
                 )
-                coordinator.chatStore.applyLiveSteps(cid, stoppedSteps)
+                coordinator.chatStore.applyAuthoritativeRollback(
+                    cascadeId = cid,
+                    truncatedSteps = stoppedSteps,
+                    newTotalLength = stoppedSteps.size,
+                )
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Stopped after 2m 10s", useUnmergedTree = true).assertIsDisplayed()
@@ -11856,7 +11865,11 @@ class AndroidInteractiveE2eTest {
                         stepCount = failedSteps.size,
                     ),
                 )
-                coordinator.chatStore.applyLiveSteps(cid, failedSteps)
+                coordinator.chatStore.applyAuthoritativeRollback(
+                    cascadeId = cid,
+                    truncatedSteps = failedSteps,
+                    newTotalLength = failedSteps.size,
+                )
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Failed after 2m 10s", substring = true, useUnmergedTree = true).assertIsDisplayed()

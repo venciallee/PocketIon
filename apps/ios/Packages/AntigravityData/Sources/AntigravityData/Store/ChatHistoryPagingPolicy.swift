@@ -30,6 +30,13 @@ public enum ChatHistoryPagingConstants {
     /// conversation never permanently mounts every row in memory.
     public static let defaultMaxRenderedDisplayItems: Int = 240
     public static let pressuredMaxRenderedDisplayItems: Int = 120
+
+    /// Local-expand loading delay threshold (`~150ms`, mirrored 1:1 with KMP `LOCAL_EXPAND_LOADING_DELAY_MS`).
+    /// Local reveals finishing within `<= 150ms` never flash a loading indicator.
+    public static let localExpandLoadingDelayMs: Int64 = 150
+    public static let localExpandLoadingDelayNanoseconds: UInt64 = 150_000_000
+    /// Distance-from-top epsilon (pt) defining arrival at the top boundary (`TOP_BOUNDARY_EPSILON_PTS`).
+    public static let topBoundaryEpsilonPts: Double = 4.0
 }
 
 /// Unified trigger source across all 3 history paging paths (post-entry idle, scroll progress,
@@ -50,17 +57,33 @@ public struct StepWindowMetrics: Sendable, Equatable {
     public let knownTotalStepCount: Int
     /// True when earlier server steps exist before `oldestLoadedStepIndex` (or `oldestContiguousCachedStepIndex`).
     public let hasUnloadedServerHistoryPrefix: Bool
+    /// True ONLY when step 0 has been confirmed as the true beginning of history with no unconfirmed prefix.
+    public let hasConfirmedBeginningOfHistory: Bool
+    /// Any detected missing step intervals inside the loaded timeline (non-empty forbids `exhaustedEarliest`).
+    public let missingGaps: [StepInterval]
+    /// True when the active timeline currently holds at least one loaded step.
+    public let loadedStepsNotEmpty: Bool
 
     public init(
         oldestLoadedStepIndex: Int,
         oldestContiguousCachedStepIndex: Int,
         knownTotalStepCount: Int = 0,
-        hasUnloadedServerHistoryPrefix: Bool
+        hasUnloadedServerHistoryPrefix: Bool,
+        hasConfirmedBeginningOfHistory: Bool? = nil,
+        missingGaps: [StepInterval] = [],
+        loadedStepsNotEmpty: Bool? = nil
     ) {
-        self.oldestLoadedStepIndex = max(0, oldestLoadedStepIndex)
-        self.oldestContiguousCachedStepIndex = max(0, min(oldestLoadedStepIndex, oldestContiguousCachedStepIndex))
-        self.knownTotalStepCount = max(0, knownTotalStepCount)
+        let clampedOldest = max(0, oldestLoadedStepIndex)
+        let clampedTotal = max(0, knownTotalStepCount)
+        self.oldestLoadedStepIndex = clampedOldest
+        self.oldestContiguousCachedStepIndex = max(0, min(clampedOldest, oldestContiguousCachedStepIndex))
+        self.knownTotalStepCount = clampedTotal
         self.hasUnloadedServerHistoryPrefix = hasUnloadedServerHistoryPrefix
+        self.missingGaps = missingGaps
+        self.hasConfirmedBeginningOfHistory = hasConfirmedBeginningOfHistory
+            ?? (clampedOldest == 0 && !hasUnloadedServerHistoryPrefix && clampedTotal > 0)
+        self.loadedStepsNotEmpty = loadedStepsNotEmpty
+            ?? (clampedTotal > 0 || clampedOldest > 0)
     }
 
     /// Exclusive upper bound of the next missing remote range immediately preceding the contiguous cache.
@@ -111,6 +134,8 @@ public struct ViewportScrollSignals: Sendable, Equatable {
     public let isPinnedToBottom: Bool
     public let hasSettledInitialScroll: Bool
     public let isPullingPastTopEdge: Bool
+    /// True when the user has arrived at the top boundary (`distanceToLocalTopPts <= 4.0 && !isPinnedToBottom`).
+    public let isAtTopBoundary: Bool
 
     public init(
         viewportHeightPts: Double,
@@ -123,7 +148,8 @@ public struct ViewportScrollSignals: Sendable, Equatable {
         isOverscrollBouncing: Bool = false,
         isPinnedToBottom: Bool = false,
         hasSettledInitialScroll: Bool = true,
-        isPullingPastTopEdge: Bool = false
+        isPullingPastTopEdge: Bool = false,
+        isAtTopBoundary: Bool? = nil
     ) {
         self.viewportHeightPts = max(1.0, viewportHeightPts)
         self.distanceToLocalTopPts = distanceToLocalTopPts
@@ -136,6 +162,8 @@ public struct ViewportScrollSignals: Sendable, Equatable {
         self.isPinnedToBottom = isPinnedToBottom
         self.hasSettledInitialScroll = hasSettledInitialScroll
         self.isPullingPastTopEdge = isPullingPastTopEdge
+        self.isAtTopBoundary = isAtTopBoundary
+            ?? ((distanceToLocalTopPts <= ChatHistoryPagingConstants.topBoundaryEpsilonPts && !isPinnedToBottom) || isPullingPastTopEdge)
     }
 }
 
@@ -279,6 +307,7 @@ public enum RemotePrefetchAction: String, Sendable, Equatable {
     case none = "NONE"
     case prefetchToCache = "PREFETCH_TO_CACHE"
     case explicitLoad = "EXPLICIT_LOAD"
+    case adoptInFlightAsExplicit = "ADOPT_IN_FLIGHT_AS_EXPLICIT"
     case cancelSpeculative = "CANCEL_SPECULATIVE"
 }
 
@@ -319,8 +348,147 @@ public struct RemotePrefetchPlan: Sendable, Equatable {
     }
 }
 
+/// Unified history pagination top-slot phase mirrored 1:1 with KMP `HistoryPaginationPhase`.
+public enum HistoryPaginationPhase: String, Sendable, Equatable, Hashable {
+    case idle = "IDLE"
+    case loadingLocalDelayed = "LOADING_LOCAL_DELAYED"
+    case loadingRemote = "LOADING_REMOTE"
+    case retryableError = "RETRYABLE_ERROR"
+    case offlineCachedOnly = "OFFLINE_CACHED_ONLY"
+    case exhaustedEarliest = "EXHAUSTED_EARLIEST"
+}
+
+/// Unified history pagination top-slot state mirrored 1:1 with KMP `HistoryPaginationTopState`.
+/// Strictly isolated from initial chat loading (`isLoadingInitialChat`) and latest message sync (`isSyncingLatestSteps`).
+public struct HistoryPaginationTopState: Sendable, Equatable, Hashable {
+    public let phase: HistoryPaginationPhase
+    public let isAtTopBoundary: Bool
+    public let isSilentPrefetchInFlight: Bool
+    public let isRemoteLoadInFlight: Bool
+    public let wasPromotedFromSilentPrefetch: Bool
+    public let isLocalExpandPending: Bool
+    public let localExpandStartedAtMonotonicMs: Int64?
+    public let activeRequestRange: StepInterval?
+    public let failedBeforeStepIndex: Int?
+    public let errorMessage: String?
+
+    public init(
+        phase: HistoryPaginationPhase = .idle,
+        isAtTopBoundary: Bool = false,
+        isSilentPrefetchInFlight: Bool = false,
+        isRemoteLoadInFlight: Bool = false,
+        wasPromotedFromSilentPrefetch: Bool = false,
+        isLocalExpandPending: Bool = false,
+        localExpandStartedAtMonotonicMs: Int64? = nil,
+        activeRequestRange: StepInterval? = nil,
+        failedBeforeStepIndex: Int? = nil,
+        errorMessage: String? = nil
+    ) {
+        self.phase = phase
+        self.isAtTopBoundary = isAtTopBoundary
+        self.isSilentPrefetchInFlight = isSilentPrefetchInFlight
+        self.isRemoteLoadInFlight = isRemoteLoadInFlight
+        self.wasPromotedFromSilentPrefetch = wasPromotedFromSilentPrefetch
+        self.isLocalExpandPending = isLocalExpandPending
+        self.localExpandStartedAtMonotonicMs = localExpandStartedAtMonotonicMs
+        self.activeRequestRange = activeRequestRange
+        self.failedBeforeStepIndex = failedBeforeStepIndex
+        self.errorMessage = errorMessage
+    }
+
+    public static let idle = HistoryPaginationTopState()
+
+    public var shouldShowTopLoading: Bool {
+        phase == .loadingLocalDelayed || phase == .loadingRemote
+    }
+
+    public var shouldShowRetry: Bool {
+        phase == .retryableError
+    }
+
+    public var shouldShowOfflineNotice: Bool {
+        phase == .offlineCachedOnly
+    }
+
+    public var shouldShowExhaustedEarliest: Bool {
+        phase == .exhaustedEarliest
+    }
+
+    /// Strict guard: NEVER emit `exhaustedEarliest` when total is unknown with unconfirmed prefix,
+    /// when paging failed, when any history gap exists, or when local/buffered prefix remains.
+    public static func canEmitExhaustedEarliest(
+        steps: StepWindowMetrics,
+        localWindow: LocalDisplayWindowMetrics,
+        failedBoundary: Int?
+    ) -> Bool {
+        guard localWindow.hiddenLocalPrefixItemCount <= 0,
+              steps.bufferedCachedStepsAboveLoaded == 0,
+              steps.oldestLoadedStepIndex == 0,
+              steps.hasConfirmedBeginningOfHistory,
+              steps.missingGaps.isEmpty,
+              failedBoundary == nil,
+              !steps.hasUnloadedServerHistoryPrefix else {
+            return false
+        }
+        return steps.knownTotalStepCount > 0
+            || (steps.hasConfirmedBeginningOfHistory && steps.loadedStepsNotEmpty)
+    }
+
+    /// Strict `> 150ms` threshold for delayed local expand loading (`<= 150ms` stays `.idle`).
+    public static func shouldShowDelayedLocalLoading(
+        startedAtMonotonicMs: Int64?,
+        nowMonotonicMs: Int64,
+        isAtTopBoundary: Bool
+    ) -> Bool {
+        guard isAtTopBoundary, let started = startedAtMonotonicMs else { return false }
+        return (nowMonotonicMs - started) > ChatHistoryPagingConstants.localExpandLoadingDelayMs
+    }
+
+    public var legacyFeedbackState: ChatHistoryTopFeedbackState {
+        switch phase {
+        case .idle:
+            return .none
+        case .loadingLocalDelayed:
+            return ChatHistoryTopFeedbackState(kind: .loadingLocalDelayed)
+        case .loadingRemote:
+            return ChatHistoryTopFeedbackState(kind: .loadingRemote)
+        case .retryableError:
+            return ChatHistoryTopFeedbackState(
+                kind: .retryableError,
+                failedBeforeStepIndex: failedBeforeStepIndex,
+                errorMessage: errorMessage
+            )
+        case .offlineCachedOnly:
+            return ChatHistoryTopFeedbackState(kind: .offlineCachedOnly)
+        case .exhaustedEarliest:
+            return ChatHistoryTopFeedbackState(kind: .endOfHistory)
+        }
+    }
+}
+
+/// Result of promoting an in-flight silent prefetch to user-waiting explicit demand (zero duplicate RPC).
+public struct HistoryPrefetchPromotionResult: Sendable, Equatable {
+    public let promoted: Bool
+    public let cascadeId: String
+    public let activeRange: StepInterval?
+    public let topState: HistoryPaginationTopState
+
+    public init(
+        promoted: Bool,
+        cascadeId: String,
+        activeRange: StepInterval? = nil,
+        topState: HistoryPaginationTopState = .idle
+    ) {
+        self.promoted = promoted
+        self.cascadeId = cascadeId
+        self.activeRange = activeRange
+        self.topState = topState
+    }
+}
+
 public enum ChatHistoryTopFeedbackKind: String, Sendable, Equatable {
     case none = "NONE"
+    case loadingLocalDelayed = "LOADING_LOCAL_DELAYED"
     case loadingRemote = "LOADING_REMOTE"
     case retryableError = "RETRYABLE_ERROR"
     case offlineCachedOnly = "OFFLINE_CACHED_ONLY"
@@ -349,6 +517,7 @@ public struct ChatHistoryPagingDecision: Sendable, Equatable {
     public let localExpandPlan: LocalExpandPlan
     public let remotePrefetchPlan: RemotePrefetchPlan
     public let topFeedbackState: ChatHistoryTopFeedbackState
+    public let topState: HistoryPaginationTopState
     public let cancelSpeculativePrefetch: Bool
     public let cancelReason: String?
 
@@ -356,12 +525,14 @@ public struct ChatHistoryPagingDecision: Sendable, Equatable {
         localExpandPlan: LocalExpandPlan,
         remotePrefetchPlan: RemotePrefetchPlan,
         topFeedbackState: ChatHistoryTopFeedbackState,
+        topState: HistoryPaginationTopState = .idle,
         cancelSpeculativePrefetch: Bool,
         cancelReason: String?
     ) {
         self.localExpandPlan = localExpandPlan
         self.remotePrefetchPlan = remotePrefetchPlan
         self.topFeedbackState = topFeedbackState
+        self.topState = topState
         self.cancelSpeculativePrefetch = cancelSpeculativePrefetch
         self.cancelReason = cancelReason
     }
@@ -855,11 +1026,19 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
         var lastSpeculativeAnchorLoadedStepIndex: Int?
         var inFlightSpeculativeRange: StepInterval?
         var inFlightExplicitRange: StepInterval?
+        var inFlightSpeculativePromotedToUserWaiting: Bool = false
+        var isAtTopBoundary: Bool = false
+        var isLocalExpandPending: Bool = false
+        var localExpandStartedAtMonotonicMs: Int64?
         var failedBeforeStepIndex: Int?
         var failureMessage: String?
         /// Unconsumed speculative prefetched range (for hit/waste telemetry).
         var unconsumedPrefetchedRange: StepInterval?
         var unconsumedPrefetchedBytes: Int64 = 0
+        var currentTopState: HistoryPaginationTopState = .idle
+        var lastStepsMetrics: StepWindowMetrics?
+        var lastLocalWindowMetrics: LocalDisplayWindowMetrics?
+        var lastIsNetworkReachable: Bool = true
     }
 
     private let lock = NSLock()
@@ -1063,6 +1242,12 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
             state.remotePrefetchHysteresisArmed = true
         }
 
+        state.isAtTopBoundary = viewport.isAtTopBoundary
+        state.lastStepsMetrics = steps
+        state.lastLocalWindowMetrics = localWindow
+        state.lastIsNetworkReachable = env.isNetworkReachable
+        let nowMs = monotonicClockMs()
+
         // 4. Target remote range immediately preceding the contiguous cache floor (Unit 1: Server Step Indices).
         let remotePageSteps = max(1, env.recommendedRemotePageSteps)
         let nextRemoteRange: StepInterval? = {
@@ -1097,6 +1282,27 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
 
             // Explicit top reach / manual retry: works online even when speculative prefetch is OFF (cellular/weak/low-power).
             if triggerSource == .explicitTopOrRetry {
+                // Reuse any already in-flight silent prefetch instead of launching a duplicate RPC.
+                if let inFlightSpec = state.inFlightSpeculativeRange {
+                    state.inFlightExplicitRange = inFlightSpec
+                    state.inFlightSpeculativeRange = nil
+                    state.inFlightSpeculativePromotedToUserWaiting = true
+                    state.failedBeforeStepIndex = nil
+                    state.failureMessage = nil
+                    instrumentation.recordCoalescedInFlightHit()
+                    return RemotePrefetchPlan(
+                        action: .adoptInFlightAsExplicit,
+                        targetRange: inFlightSpec,
+                        priority: .p1ActiveChat,
+                        triggerSource: .explicitTopOrRetry,
+                        remoteThresholdPts: remoteThreshold,
+                        distanceToRemoteGapPts: distanceToRemoteGap,
+                        etaToLocalBoundaryMs: etaToLocalMs,
+                        etaToRemoteGapMs: etaToRemoteGapMs,
+                        prepTimeEstimateMs: prepTimeMs,
+                        reason: "promote-in-flight-prefetch-explicit"
+                    )
+                }
                 guard !env.isCloudSession else {
                     return Self.noRemotePlan(
                         triggerSource: triggerSource,
@@ -1148,11 +1354,46 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
             }
 
             // Speculative triggers (POST_ENTRY_IDLE or SCROLL_PROGRESS):
-            // First check pull-past-top when already at remote boundary (hiddenPrefixCount == 0 & no buffered cached steps).
+            // 1. User reached top boundary while a silent prefetch is ALREADY in flight:
+            //    promote it in-place (`ADOPT_IN_FLIGHT_AS_EXPLICIT`) with ZERO duplicate RPC!
             if triggerSource == .scrollProgress
-                && viewport.isPullingPastTopEdge
+                && viewport.isAtTopBoundary
+                && localWindow.hiddenLocalPrefixItemCount == 0
+                && steps.bufferedCachedStepsAboveLoaded == 0,
+               let inFlightSpec = state.inFlightSpeculativeRange {
+                state.inFlightExplicitRange = inFlightSpec
+                state.inFlightSpeculativeRange = nil
+                state.inFlightSpeculativePromotedToUserWaiting = true
+                instrumentation.recordCoalescedInFlightHit()
+                return RemotePrefetchPlan(
+                    action: .adoptInFlightAsExplicit,
+                    targetRange: inFlightSpec,
+                    priority: .p1ActiveChat,
+                    triggerSource: .explicitTopOrRetry,
+                    remoteThresholdPts: remoteThreshold,
+                    distanceToRemoteGapPts: distanceToRemoteGap,
+                    etaToLocalBoundaryMs: etaToLocalMs,
+                    etaToRemoteGapMs: etaToRemoteGapMs,
+                    prepTimeEstimateMs: prepTimeMs,
+                    reason: "promote-in-flight-prefetch-at-top"
+                )
+            }
+
+            // 2. Arriving at top boundary (or pulling past top) when already at remote boundary
+            //    with no local/buffered prefix and no in-flight request: dispatch explicit P1 load
+            //    so slow/cellular/non-speculative networks immediately show Loading and fetch!
+            let reachedTopExplicitly = triggerSource == .scrollProgress
+                && (viewport.isPullingPastTopEdge
+                    || (viewport.isAtTopBoundary
+                        && viewport.hasSettledInitialScroll
+                        && !viewport.isProgrammaticOrBottomSnap
+                        && !viewport.isPullToRefreshActive
+                        && !viewport.isPinnedToBottom))
+            if reachedTopExplicitly
                 && localWindow.hiddenLocalPrefixItemCount == 0
                 && steps.bufferedCachedStepsAboveLoaded == 0
+                && state.inFlightExplicitRange == nil
+                && state.inFlightSpeculativeRange == nil
                 && !isFailedAtCurrentBoundary
                 && !env.isCloudSession
                 && env.isNetworkReachable
@@ -1170,7 +1411,7 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
                     etaToLocalBoundaryMs: etaToLocalMs,
                     etaToRemoteGapMs: etaToRemoteGapMs,
                     prepTimeEstimateMs: prepTimeMs,
-                    reason: "pull-past-top-explicit"
+                    reason: viewport.isPullingPastTopEdge ? "pull-past-top-explicit" : "top-boundary-explicit"
                 )
             }
 
@@ -1345,48 +1586,356 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
             )
         }()
 
-        // 6. Compute stable P1 top feedback state (never duplicate banners or local-expand flicker).
-        let topFeedback: ChatHistoryTopFeedbackState = {
+        // 6. Compute unified `HistoryPaginationTopState` (1:1 with KMP contract):
+        //    - Silent while user is away from top during background/scroll prefetch (`phase == .idle`).
+        //    - Immediate `.loadingRemote` when user is at top waiting on active or promoted remote load.
+        //    - Delayed `.loadingLocalDelayed` ONLY when local expand exceeds 150ms while user is at top.
+        //    - Strict `canEmitExhaustedEarliest` guard prevents false exhausted on unknown total / gap / failure.
+        let topState: HistoryPaginationTopState = {
+            let silentInFlight = (state.inFlightSpeculativeRange != nil)
+                || (remotePlan.action == .prefetchToCache)
+            let remoteInFlight = (state.inFlightExplicitRange != nil)
+                || (remotePlan.action == .explicitLoad)
+                || (remotePlan.action == .adoptInFlightAsExplicit)
+            let activeRange = state.inFlightExplicitRange
+                ?? state.inFlightSpeculativeRange
+                ?? remotePlan.targetRange
+            let wasPromoted = state.inFlightSpeculativePromotedToUserWaiting
+                || (remotePlan.action == .adoptInFlightAsExplicit)
+
+            if remoteInFlight {
+                return HistoryPaginationTopState(
+                    phase: .loadingRemote,
+                    isAtTopBoundary: viewport.isAtTopBoundary || triggerSource == .explicitTopOrRetry,
+                    isSilentPrefetchInFlight: false,
+                    isRemoteLoadInFlight: true,
+                    wasPromotedFromSilentPrefetch: wasPromoted,
+                    isLocalExpandPending: state.isLocalExpandPending,
+                    localExpandStartedAtMonotonicMs: state.localExpandStartedAtMonotonicMs,
+                    activeRequestRange: activeRange
+                )
+            }
+            if state.isLocalExpandPending
+                && HistoryPaginationTopState.shouldShowDelayedLocalLoading(
+                    startedAtMonotonicMs: state.localExpandStartedAtMonotonicMs,
+                    nowMonotonicMs: nowMs,
+                    isAtTopBoundary: viewport.isAtTopBoundary
+                ) {
+                return HistoryPaginationTopState(
+                    phase: .loadingLocalDelayed,
+                    isAtTopBoundary: viewport.isAtTopBoundary,
+                    isSilentPrefetchInFlight: silentInFlight,
+                    isRemoteLoadInFlight: false,
+                    wasPromotedFromSilentPrefetch: false,
+                    isLocalExpandPending: true,
+                    localExpandStartedAtMonotonicMs: state.localExpandStartedAtMonotonicMs,
+                    activeRequestRange: activeRange
+                )
+            }
             if localWindow.hiddenLocalPrefixItemCount > 0 || steps.bufferedCachedStepsAboveLoaded > 0 {
-                // Local cached history is immediately available — never show remote spinner/offline/end chrome!
-                return .none
-            }
-            if !steps.hasUnloadedServerHistoryPrefix || steps.oldestLoadedStepIndex == 0 {
-                // Reached step 0 (natural beginning of conversation) when conversation has meaningful history.
-                if localWindow.totalLocalDisplayItemCount > 0 && steps.oldestLoadedStepIndex == 0 {
-                    return ChatHistoryTopFeedbackState(kind: .endOfHistory)
-                }
-                return .none
-            }
-            if state.inFlightExplicitRange != nil || remotePlan.action == .explicitLoad {
-                return ChatHistoryTopFeedbackState(kind: .loadingRemote)
+                // Local cached history is immediately available (<= 150ms) — stay silent!
+                return HistoryPaginationTopState(
+                    phase: .idle,
+                    isAtTopBoundary: viewport.isAtTopBoundary,
+                    isSilentPrefetchInFlight: silentInFlight,
+                    isRemoteLoadInFlight: false,
+                    wasPromotedFromSilentPrefetch: false,
+                    isLocalExpandPending: state.isLocalExpandPending,
+                    localExpandStartedAtMonotonicMs: state.localExpandStartedAtMonotonicMs,
+                    activeRequestRange: activeRange
+                )
             }
             if isFailedAtCurrentBoundary {
-                return ChatHistoryTopFeedbackState(
-                    kind: .retryableError,
+                return HistoryPaginationTopState(
+                    phase: .retryableError,
+                    isAtTopBoundary: viewport.isAtTopBoundary,
+                    isSilentPrefetchInFlight: false,
+                    isRemoteLoadInFlight: false,
+                    wasPromotedFromSilentPrefetch: false,
                     failedBeforeStepIndex: state.failedBeforeStepIndex,
                     errorMessage: state.failureMessage
                 )
             }
-            if !env.isNetworkReachable {
-                return ChatHistoryTopFeedbackState(kind: .offlineCachedOnly)
+            let canExhaust = HistoryPaginationTopState.canEmitExhaustedEarliest(
+                steps: steps,
+                localWindow: localWindow,
+                failedBoundary: state.failedBeforeStepIndex
+            )
+            if !env.isNetworkReachable && !canExhaust {
+                // Offline when more history exists or beginning is unconfirmed (skip empty chat).
+                if steps.hasUnloadedServerHistoryPrefix
+                    || !steps.missingGaps.isEmpty
+                    || (steps.loadedStepsNotEmpty && !steps.hasConfirmedBeginningOfHistory) {
+                    return HistoryPaginationTopState(
+                        phase: .offlineCachedOnly,
+                        isAtTopBoundary: viewport.isAtTopBoundary,
+                        isSilentPrefetchInFlight: false,
+                        isRemoteLoadInFlight: false,
+                        wasPromotedFromSilentPrefetch: false
+                    )
+                }
             }
-            if state.inFlightSpeculativeRange != nil && viewport.distanceToLocalTopPts <= max(80.0, viewport.viewportHeightPts * 0.25) {
-                return ChatHistoryTopFeedbackState(kind: .loadingRemote)
+            if canExhaust && localWindow.totalLocalDisplayItemCount > 0 {
+                return HistoryPaginationTopState(
+                    phase: .exhaustedEarliest,
+                    isAtTopBoundary: viewport.isAtTopBoundary,
+                    isSilentPrefetchInFlight: false,
+                    isRemoteLoadInFlight: false,
+                    wasPromotedFromSilentPrefetch: false
+                )
             }
-            return .none
+            return HistoryPaginationTopState(
+                phase: .idle,
+                isAtTopBoundary: viewport.isAtTopBoundary,
+                isSilentPrefetchInFlight: silentInFlight,
+                isRemoteLoadInFlight: false,
+                wasPromotedFromSilentPrefetch: false,
+                activeRequestRange: activeRange
+            )
         }()
 
+        state.currentTopState = topState
         statesByConversationKey[scope.conversationKey] = state
         lock.unlock()
 
         return ChatHistoryPagingDecision(
             localExpandPlan: localPlan,
             remotePrefetchPlan: remotePlan,
-            topFeedbackState: topFeedback,
+            topFeedbackState: topState.legacyFeedbackState,
+            topState: topState,
             cancelSpeculativePrefetch: shouldCancelSpeculative,
             cancelReason: shouldCancelSpeculative ? "fast-downward-reversal" : nil
         )
+    }
+
+    // MARK: - Unified Top State, Promotion & Local 150ms Delay Hooks
+
+    /// Returns the latest unified `HistoryPaginationTopState` for `cascadeId`.
+    public func topStateFor(cascadeId: String) -> HistoryPaginationTopState {
+        lock.lock()
+        defer { lock.unlock() }
+        if let state = statesByConversationKey.values.first(where: { $0.lastScopeKey.cascadeId == cascadeId }) {
+            return state.currentTopState
+        }
+        return .idle
+    }
+
+    /// Returns a snapshot map of all tracked `HistoryPaginationTopState` entries keyed by `cascadeId`.
+    public func topStateSnapshotByCascadeId() -> [String: HistoryPaginationTopState] {
+        lock.lock()
+        defer { lock.unlock() }
+        var map: [String: HistoryPaginationTopState] = Dictionary(minimumCapacity: statesByConversationKey.count)
+        for state in statesByConversationKey.values {
+            map[state.lastScopeKey.cascadeId] = state.currentTopState
+        }
+        return map
+    }
+
+    /// Promotes an already in-flight silent prefetch to user-waiting explicit demand with ZERO duplicate RPC.
+    @discardableResult
+    public func promoteInFlightPrefetchToUserWaiting(
+        cascadeId: String,
+        beforeStepIndex: Int? = nil,
+        revealOnCompletion: Bool = true
+    ) -> HistoryPrefetchPromotionResult {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let matchingKey = statesByConversationKey.first(where: { $0.value.lastScopeKey.cascadeId == cascadeId })?.key,
+              var state = statesByConversationKey[matchingKey] else {
+            return HistoryPrefetchPromotionResult(promoted: false, cascadeId: cascadeId)
+        }
+        return promoteLocked(
+            conversationKey: matchingKey,
+            state: &state,
+            cascadeId: cascadeId,
+            beforeStepIndex: beforeStepIndex,
+            revealOnCompletion: revealOnCompletion
+        )
+    }
+
+    /// Scope-exact overload for promoting an already in-flight silent prefetch to user-waiting demand.
+    @discardableResult
+    public func promoteInFlightPrefetchToUserWaiting(
+        scope: ChatPagingScopeKey,
+        beforeStepIndex: Int? = nil,
+        revealOnCompletion: Bool = true
+    ) -> HistoryPrefetchPromotionResult {
+        lock.lock()
+        defer { lock.unlock() }
+        var state = ensureStateLocked(for: scope)
+        return promoteLocked(
+            conversationKey: scope.conversationKey,
+            state: &state,
+            cascadeId: scope.cascadeId,
+            beforeStepIndex: beforeStepIndex,
+            revealOnCompletion: revealOnCompletion
+        )
+    }
+
+    private func promoteLocked(
+        conversationKey: String,
+        state: inout ConversationPagingState,
+        cascadeId: String,
+        beforeStepIndex: Int?,
+        revealOnCompletion: Bool
+    ) -> HistoryPrefetchPromotionResult {
+        if let specRange = state.inFlightSpeculativeRange {
+            let compatible: Bool = {
+                guard let beforeStepIndex else { return true }
+                return specRange.endExclusive == beforeStepIndex
+                    || (beforeStepIndex > specRange.startInclusive && beforeStepIndex <= specRange.endExclusive)
+            }()
+            if compatible {
+                state.inFlightExplicitRange = specRange
+                state.inFlightSpeculativeRange = nil
+                state.inFlightSpeculativePromotedToUserWaiting = revealOnCompletion
+                state.isAtTopBoundary = true
+                state.failedBeforeStepIndex = nil
+                state.failureMessage = nil
+                let promotedState = HistoryPaginationTopState(
+                    phase: .loadingRemote,
+                    isAtTopBoundary: true,
+                    isSilentPrefetchInFlight: false,
+                    isRemoteLoadInFlight: true,
+                    wasPromotedFromSilentPrefetch: true,
+                    isLocalExpandPending: state.isLocalExpandPending,
+                    localExpandStartedAtMonotonicMs: state.localExpandStartedAtMonotonicMs,
+                    activeRequestRange: specRange
+                )
+                state.currentTopState = promotedState
+                statesByConversationKey[conversationKey] = state
+                instrumentation.recordCoalescedInFlightHit()
+                return HistoryPrefetchPromotionResult(
+                    promoted: true,
+                    cascadeId: cascadeId,
+                    activeRange: specRange,
+                    topState: promotedState
+                )
+            }
+        }
+        if let explicitRange = state.inFlightExplicitRange {
+            state.isAtTopBoundary = true
+            let waitingState = HistoryPaginationTopState(
+                phase: .loadingRemote,
+                isAtTopBoundary: true,
+                isSilentPrefetchInFlight: false,
+                isRemoteLoadInFlight: true,
+                wasPromotedFromSilentPrefetch: state.inFlightSpeculativePromotedToUserWaiting,
+                isLocalExpandPending: state.isLocalExpandPending,
+                localExpandStartedAtMonotonicMs: state.localExpandStartedAtMonotonicMs,
+                activeRequestRange: explicitRange
+            )
+            state.currentTopState = waitingState
+            statesByConversationKey[conversationKey] = state
+            return HistoryPrefetchPromotionResult(
+                promoted: false,
+                cascadeId: cascadeId,
+                activeRange: explicitRange,
+                topState: waitingState
+            )
+        }
+        return HistoryPrefetchPromotionResult(
+            promoted: false,
+            cascadeId: cascadeId,
+            activeRange: nil,
+            topState: state.currentTopState
+        )
+    }
+
+    /// Marks the start of a local history expansion; stays `.idle` until elapsed `> 150ms` at top boundary.
+    @discardableResult
+    public func beginLocalHistoryExpand(
+        scope: ChatPagingScopeKey,
+        isAtTopBoundary: Bool = true,
+        nowMonotonicMs: Int64? = nil
+    ) -> HistoryPaginationTopState {
+        let now = nowMonotonicMs ?? monotonicClockMs()
+        lock.lock()
+        var state = ensureStateLocked(for: scope)
+        state.isLocalExpandPending = true
+        state.localExpandStartedAtMonotonicMs = now
+        state.isAtTopBoundary = isAtTopBoundary
+        if state.inFlightExplicitRange == nil {
+            state.currentTopState = HistoryPaginationTopState(
+                phase: .idle,
+                isAtTopBoundary: isAtTopBoundary,
+                isSilentPrefetchInFlight: state.inFlightSpeculativeRange != nil,
+                isRemoteLoadInFlight: false,
+                wasPromotedFromSilentPrefetch: false,
+                isLocalExpandPending: true,
+                localExpandStartedAtMonotonicMs: now,
+                activeRequestRange: state.inFlightSpeculativeRange
+            )
+        }
+        let result = state.currentTopState
+        statesByConversationKey[scope.conversationKey] = state
+        lock.unlock()
+        return result
+    }
+
+    /// Polls whether an in-flight local history expansion has exceeded `150ms` while user is at top.
+    @discardableResult
+    public func pollLocalHistoryExpandDelay(
+        scope: ChatPagingScopeKey,
+        isAtTopBoundary: Bool = true,
+        nowMonotonicMs: Int64? = nil
+    ) -> HistoryPaginationTopState {
+        let now = nowMonotonicMs ?? monotonicClockMs()
+        lock.lock()
+        var state = ensureStateLocked(for: scope)
+        state.isAtTopBoundary = isAtTopBoundary
+        if state.isLocalExpandPending,
+           state.inFlightExplicitRange == nil,
+           HistoryPaginationTopState.shouldShowDelayedLocalLoading(
+                startedAtMonotonicMs: state.localExpandStartedAtMonotonicMs,
+                nowMonotonicMs: now,
+                isAtTopBoundary: isAtTopBoundary
+           ) {
+            state.currentTopState = HistoryPaginationTopState(
+                phase: .loadingLocalDelayed,
+                isAtTopBoundary: isAtTopBoundary,
+                isSilentPrefetchInFlight: state.inFlightSpeculativeRange != nil,
+                isRemoteLoadInFlight: false,
+                wasPromotedFromSilentPrefetch: false,
+                isLocalExpandPending: true,
+                localExpandStartedAtMonotonicMs: state.localExpandStartedAtMonotonicMs,
+                activeRequestRange: state.inFlightSpeculativeRange
+            )
+        }
+        let result = state.currentTopState
+        statesByConversationKey[scope.conversationKey] = state
+        lock.unlock()
+        return result
+    }
+
+    /// Completes an in-flight local history expansion, immediately clearing any `.loadingLocalDelayed` phase.
+    @discardableResult
+    public func completeLocalHistoryExpand(
+        scope: ChatPagingScopeKey,
+        nowMonotonicMs: Int64? = nil
+    ) -> HistoryPaginationTopState {
+        _ = nowMonotonicMs
+        lock.lock()
+        var state = ensureStateLocked(for: scope)
+        state.isLocalExpandPending = false
+        state.localExpandStartedAtMonotonicMs = nil
+        if state.currentTopState.phase == .loadingLocalDelayed || state.currentTopState.isLocalExpandPending {
+            let nextPhase: HistoryPaginationPhase = (state.inFlightExplicitRange != nil) ? .loadingRemote : .idle
+            state.currentTopState = HistoryPaginationTopState(
+                phase: nextPhase,
+                isAtTopBoundary: state.isAtTopBoundary,
+                isSilentPrefetchInFlight: state.inFlightSpeculativeRange != nil,
+                isRemoteLoadInFlight: state.inFlightExplicitRange != nil,
+                wasPromotedFromSilentPrefetch: state.inFlightSpeculativePromotedToUserWaiting,
+                isLocalExpandPending: false,
+                localExpandStartedAtMonotonicMs: nil,
+                activeRequestRange: state.inFlightExplicitRange ?? state.inFlightSpeculativeRange
+            )
+        }
+        let result = state.currentTopState
+        statesByConversationKey[scope.conversationKey] = state
+        lock.unlock()
+        return result
     }
 
     // MARK: - State Lifecycle Hooks
@@ -1403,18 +1952,55 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
         case .postEntryIdle:
             state.idlePrefetchConsumed = true
             state.inFlightSpeculativeRange = range
+            state.inFlightSpeculativePromotedToUserWaiting = false
             state.lastSpeculativeAnchorLoadedStepIndex = oldestLoadedStepIndex
             state.remotePrefetchHysteresisArmed = false
+            if state.inFlightExplicitRange == nil && state.currentTopState.phase != .loadingLocalDelayed {
+                state.currentTopState = HistoryPaginationTopState(
+                    phase: .idle,
+                    isAtTopBoundary: state.isAtTopBoundary,
+                    isSilentPrefetchInFlight: true,
+                    isRemoteLoadInFlight: false,
+                    wasPromotedFromSilentPrefetch: false,
+                    isLocalExpandPending: state.isLocalExpandPending,
+                    localExpandStartedAtMonotonicMs: state.localExpandStartedAtMonotonicMs,
+                    activeRequestRange: range
+                )
+            }
             instrumentation.recordRemotePrefetchStarted()
         case .scrollProgress:
             state.inFlightSpeculativeRange = range
+            state.inFlightSpeculativePromotedToUserWaiting = false
             state.lastSpeculativeAnchorLoadedStepIndex = oldestLoadedStepIndex
             state.remotePrefetchHysteresisArmed = false
+            if state.inFlightExplicitRange == nil && state.currentTopState.phase != .loadingLocalDelayed {
+                state.currentTopState = HistoryPaginationTopState(
+                    phase: .idle,
+                    isAtTopBoundary: state.isAtTopBoundary,
+                    isSilentPrefetchInFlight: true,
+                    isRemoteLoadInFlight: false,
+                    wasPromotedFromSilentPrefetch: false,
+                    isLocalExpandPending: state.isLocalExpandPending,
+                    localExpandStartedAtMonotonicMs: state.localExpandStartedAtMonotonicMs,
+                    activeRequestRange: range
+                )
+            }
             instrumentation.recordRemotePrefetchStarted()
         case .explicitTopOrRetry:
             state.inFlightExplicitRange = range
+            state.inFlightSpeculativePromotedToUserWaiting = false
             state.failedBeforeStepIndex = nil
             state.failureMessage = nil
+            state.currentTopState = HistoryPaginationTopState(
+                phase: .loadingRemote,
+                isAtTopBoundary: true,
+                isSilentPrefetchInFlight: false,
+                isRemoteLoadInFlight: true,
+                wasPromotedFromSilentPrefetch: false,
+                isLocalExpandPending: state.isLocalExpandPending,
+                localExpandStartedAtMonotonicMs: state.localExpandStartedAtMonotonicMs,
+                activeRequestRange: range
+            )
             instrumentation.recordRemoteExplicitLoad()
         }
         statesByConversationKey[scope.conversationKey] = state
@@ -1447,6 +2033,7 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
         }
         if state.inFlightExplicitRange == range {
             state.inFlightExplicitRange = nil
+            state.inFlightSpeculativePromotedToUserWaiting = false
         }
         if state.failedBeforeStepIndex == range.endExclusive {
             state.failedBeforeStepIndex = nil
@@ -1455,6 +2042,18 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
         if triggerSource != .explicitTopOrRetry && !revealedImmediately {
             state.unconsumedPrefetchedRange = range
             state.unconsumedPrefetchedBytes = max(0, estimatedBytes)
+        }
+        if state.inFlightExplicitRange == nil {
+            state.currentTopState = HistoryPaginationTopState(
+                phase: .idle,
+                isAtTopBoundary: state.isAtTopBoundary,
+                isSilentPrefetchInFlight: state.inFlightSpeculativeRange != nil,
+                isRemoteLoadInFlight: false,
+                wasPromotedFromSilentPrefetch: false,
+                isLocalExpandPending: state.isLocalExpandPending,
+                localExpandStartedAtMonotonicMs: state.localExpandStartedAtMonotonicMs,
+                activeRequestRange: state.inFlightSpeculativeRange
+            )
         }
         statesByConversationKey[scope.conversationKey] = state
         lock.unlock()
@@ -1471,15 +2070,34 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
         latencyTracker.recordFailure(channel: scope.channel, hostId: scope.hostId, networkTier: networkTier)
         lock.lock()
         var state = ensureStateLocked(for: scope)
+        let wasPromoted = state.inFlightSpeculativePromotedToUserWaiting
         if state.inFlightSpeculativeRange == range {
             state.inFlightSpeculativeRange = nil
         }
         if state.inFlightExplicitRange == range {
             state.inFlightExplicitRange = nil
+            state.inFlightSpeculativePromotedToUserWaiting = false
         }
-        if recordFailureBoundary {
+        if recordFailureBoundary || wasPromoted {
             state.failedBeforeStepIndex = range.endExclusive
             state.failureMessage = message
+            state.currentTopState = HistoryPaginationTopState(
+                phase: .retryableError,
+                isAtTopBoundary: state.isAtTopBoundary,
+                isSilentPrefetchInFlight: false,
+                isRemoteLoadInFlight: false,
+                wasPromotedFromSilentPrefetch: false,
+                failedBeforeStepIndex: range.endExclusive,
+                errorMessage: message
+            )
+        } else if state.inFlightExplicitRange == nil {
+            state.currentTopState = HistoryPaginationTopState(
+                phase: .idle,
+                isAtTopBoundary: state.isAtTopBoundary,
+                isSilentPrefetchInFlight: state.inFlightSpeculativeRange != nil,
+                isRemoteLoadInFlight: false,
+                wasPromotedFromSilentPrefetch: false
+            )
         }
         statesByConversationKey[scope.conversationKey] = state
         lock.unlock()
@@ -1499,6 +2117,17 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
             state.inFlightSpeculativeRange = nil
         }
         state.remotePrefetchHysteresisArmed = true
+        if state.inFlightExplicitRange == nil && state.currentTopState.phase == .idle {
+            state.currentTopState = HistoryPaginationTopState(
+                phase: .idle,
+                isAtTopBoundary: state.isAtTopBoundary,
+                isSilentPrefetchInFlight: state.inFlightSpeculativeRange != nil,
+                isRemoteLoadInFlight: false,
+                wasPromotedFromSilentPrefetch: false,
+                isLocalExpandPending: state.isLocalExpandPending,
+                localExpandStartedAtMonotonicMs: state.localExpandStartedAtMonotonicMs
+            )
+        }
         statesByConversationKey[scope.conversationKey] = state
         lock.unlock()
     }
@@ -1527,6 +2156,14 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
         var state = ensureStateLocked(for: scope)
         state.failedBeforeStepIndex = nil
         state.failureMessage = nil
+        if state.currentTopState.phase == .retryableError {
+            state.currentTopState = HistoryPaginationTopState(
+                phase: .idle,
+                isAtTopBoundary: state.isAtTopBoundary,
+                isSilentPrefetchInFlight: state.inFlightSpeculativeRange != nil,
+                isRemoteLoadInFlight: state.inFlightExplicitRange != nil
+            )
+        }
         statesByConversationKey[scope.conversationKey] = state
         lock.unlock()
     }

@@ -308,8 +308,14 @@ public final class AntigravitySessionStore {
             let newKey = Self.canonicalDraftCascadeKey(activeCascadeId)
             guard oldKey != newKey else { return }
             if !oldValue.isEmpty {
+                recordChatOpenStage("leave", for: oldValue)
                 cancelSpeculativeHistoryPrefetch(cascadeId: oldValue, reason: "conversation-switch")
+                localExpandDelayTaskByCascadeId.removeValue(forKey: oldValue)?.cancel()
                 historyPagingEngine.resetConversationState(scope: currentPagingScopeKey(for: oldValue))
+                setHistoryPaginationTopState(.idle, for: oldValue)
+            }
+            if !activeCascadeId.isEmpty {
+                recordChatOpenStage("select", for: activeCascadeId)
             }
             if editingQueuedMessageId != nil {
                 editingQueuedMessageId = nil
@@ -325,39 +331,75 @@ public final class AntigravitySessionStore {
             }
         }
     }
+    private static func sameStepArrayBuffer(_ lhs: [CascadeStep]?, _ rhs: [CascadeStep]?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil): return true
+        case (nil, _), (_, nil): return false
+        case (let a?, let b?):
+            guard a.count == b.count else { return false }
+            if a.isEmpty { return true }
+            return a.withUnsafeBufferPointer { ab in
+                b.withUnsafeBufferPointer { bb in
+                    ab.baseAddress == bb.baseAddress
+                }
+            }
+        }
+    }
+
     public var stepsByCascadeId: [String: [CascadeStep]] = [:] {
         didSet {
             // Invalidate O(1) streaming digest cache on every mutation (including precomputed step applies).
             stepsStreamingDigestCacheByCascadeId.removeAll(keepingCapacity: true)
             guard !isApplyingPrecomputedSteps else { return }
-            guard !displayItemsCacheByCascadeId.isEmpty else { return }
-            let cachedKeys = Array(displayItemsCacheByCascadeId.keys)
-            for cid in cachedKeys {
+            // O(1) Copy-on-Write buffer-identity diff across stored conversations:
+            // detects ANY mid-array mutation regardless of list size (39/40/41, 63/64/65, 218, 1000+)
+            // without running O(N) main-thread deep equality comparisons on every frame.
+            var mutatedIds: [String] = []
+            for (cid, newSteps) in stepsByCascadeId {
+                if !Self.sameStepArrayBuffer(oldValue[cid], newSteps) {
+                    mutatedIds.append(cid)
+                }
+            }
+            for cid in oldValue.keys where stepsByCascadeId[cid] == nil {
+                mutatedIds.append(cid)
+            }
+            guard !mutatedIds.isEmpty else { return }
+            for cid in mutatedIds {
+                let nextRev = (stepContentRevisionByCascadeId[cid] ?? 0) &+ 1
+                stepContentRevisionByCascadeId[cid] = nextRev
+                let identityKey = currentProjectionIdentityKey(for: cid)
                 let newSteps = stepsByCascadeId[cid]
-                let oldSteps = oldValue[cid]
-                // Fast O(1) structural check before any deep comparison; avoids O(N) main-thread diffs on large histories.
-                let definitelyChanged = (newSteps?.count != oldSteps?.count)
-                    || (newSteps?.last != oldSteps?.last)
-                    || (newSteps?.first?.stepIndex != oldSteps?.first?.stepIndex)
-                if definitelyChanged || ((newSteps?.count ?? 0) <= 64 && newSteps != oldSteps) {
-                    if let newSteps, !newSteps.isEmpty, !isVerificationMode, newSteps.count > 40 {
-                        // Stale-while-revalidating: keep serving cached items so live chats with > 40
-                        // steps never flash `displayItems == []` and unmount `ChatTimelineCollectionView`
-                        // while off-main projection computes the updated snapshot.
+                if let newSteps, !newSteps.isEmpty {
+                    let cachedIdentityMatches = (lastProjectionIdentityByCascadeId[cid] == identityKey)
+                    if !isVerificationMode && newSteps.count > 40 {
+                        // Preserve last valid projection for same identity/version family while
+                        // off-main projection computes the updated snapshot (zero empty flash).
+                        if !cachedIdentityMatches {
+                            displayItemsCacheByCascadeId.removeValue(forKey: cid)
+                        }
                         scheduleOffMainChatProjection(
                             cascadeId: cid,
                             steps: newSteps,
                             includeEmbedHarvest: false,
-                            applyStepsToStore: false
+                            applyStepsToStore: false,
+                            expectedContentRevision: nextRev,
+                            expectedIdentityKey: identityKey
                         )
                     } else {
                         activeDisplayProjectionTasks[cid]?.cancel()
                         activeDisplayProjectionTasks.removeValue(forKey: cid)
                         projectionEpochByCascadeId[cid] = (projectionEpochByCascadeId[cid] ?? 0) &+ 1
                         displayItemsCacheByCascadeId.removeValue(forKey: cid)
+                        lastProjectionIdentityByCascadeId[cid] = identityKey
                     }
-                    displayItemsRevisionByCascadeId[cid] = (displayItemsRevisionByCascadeId[cid] ?? 0) &+ 1
+                } else {
+                    activeDisplayProjectionTasks[cid]?.cancel()
+                    activeDisplayProjectionTasks.removeValue(forKey: cid)
+                    projectionEpochByCascadeId[cid] = (projectionEpochByCascadeId[cid] ?? 0) &+ 1
+                    displayItemsCacheByCascadeId.removeValue(forKey: cid)
+                    lastProjectionIdentityByCascadeId.removeValue(forKey: cid)
                 }
+                displayItemsRevisionByCascadeId[cid] = (displayItemsRevisionByCascadeId[cid] ?? 0) &+ 1
             }
         }
     }
@@ -1038,6 +1080,11 @@ public final class AntigravitySessionStore {
             }
         }
     }
+    /// Semantic alias mirrored 1:1 with KMP `CascadeChatState.isLoadingInitialChat`.
+    /// Strictly isolated from `isSyncingLatestSteps` and `historyPaginationTopStateByCascadeId`.
+    public var isLoadingInitialChat: Bool {
+        isLoadingSteps
+    }
     @ObservationIgnored private var _isSyncingLatestSteps: Bool = false
     public var isSyncingLatestSteps: Bool {
         get {
@@ -1049,6 +1096,43 @@ public final class AntigravitySessionStore {
             withMutation(keyPath: \.isSyncingLatestSteps) {
                 _isSyncingLatestSteps = newValue
             }
+        }
+    }
+    /// Unified per-cascade history pagination top-slot state mirrored 1:1 with KMP
+    /// `CascadeChatState.historyPaginationTopStateByCascadeId`.
+    /// Strictly independent of `isLoadingInitialChat` (`isLoadingSteps`) and `isSyncingLatestSteps`.
+    @ObservationIgnored private var _historyPaginationTopStateByCascadeId: [String: HistoryPaginationTopState] = [:]
+    public var historyPaginationTopStateByCascadeId: [String: HistoryPaginationTopState] {
+        get {
+            access(keyPath: \.historyPaginationTopStateByCascadeId)
+            return _historyPaginationTopStateByCascadeId
+        }
+        set {
+            guard _historyPaginationTopStateByCascadeId != newValue else { return }
+            withMutation(keyPath: \.historyPaginationTopStateByCascadeId) {
+                _historyPaginationTopStateByCascadeId = newValue
+            }
+        }
+    }
+    public var activeHistoryPaginationTopState: HistoryPaginationTopState {
+        historyPaginationTopState(for: activeCascadeId)
+    }
+    public func historyPaginationTopState(for cascadeId: String) -> HistoryPaginationTopState {
+        guard !cascadeId.isEmpty else { return .idle }
+        return historyPaginationTopStateByCascadeId[cascadeId] ?? .idle
+    }
+    public func setHistoryPaginationTopState(_ state: HistoryPaginationTopState, for cascadeId: String) {
+        guard !cascadeId.isEmpty else { return }
+        if state == .idle {
+            guard _historyPaginationTopStateByCascadeId[cascadeId] != nil else { return }
+            var updated = _historyPaginationTopStateByCascadeId
+            updated.removeValue(forKey: cascadeId)
+            historyPaginationTopStateByCascadeId = updated
+        } else {
+            guard _historyPaginationTopStateByCascadeId[cascadeId] != state else { return }
+            var updated = _historyPaginationTopStateByCascadeId
+            updated[cascadeId] = state
+            historyPaginationTopStateByCascadeId = updated
         }
     }
     /// Cascade identifier currently running an active (non-sleeping) foreground step sync.
@@ -1072,6 +1156,23 @@ public final class AntigravitySessionStore {
     @ObservationIgnored public var speculativeHistoryPrefetchTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var speculativeHistoryPrefetchCascadeId: String? = nil
     @ObservationIgnored internal var speculativeHistoryPrefetchTaskToken: UInt64 = 0
+    /// Mutable handle for an in-flight silent prefetch so arriving at the top promotes it to reveal-on-arrival
+    /// without launching a duplicate RPC.
+    internal final class InFlightHistoryPrefetchBox: @unchecked Sendable {
+        let token: UInt64
+        let cascadeId: String
+        let requestedInterval: StepInterval
+        var promotedToReveal: Bool = false
+
+        init(token: UInt64, cascadeId: String, requestedInterval: StepInterval) {
+            self.token = token
+            self.cascadeId = cascadeId
+            self.requestedInterval = requestedInterval
+        }
+    }
+    @ObservationIgnored internal var activeSpeculativeHistoryPrefetchBox: InFlightHistoryPrefetchBox? = nil
+    /// Per-cascade 150ms delayed-loading timer tasks for local history expansion.
+    @ObservationIgnored internal var localExpandDelayTaskByCascadeId: [String: Task<Void, Never>] = [:]
     /// Optional testing hook to simulate circuit-breaker open state.
     @ObservationIgnored public var isHistoryCircuitBreakerOpenForTesting: Bool? = nil
     /// Foreground lifecycle state used by the unified paging policy.
@@ -1652,38 +1753,408 @@ public final class AntigravitySessionStore {
     }
 
     @ObservationIgnored internal var displayItemsCacheByCascadeId: [String: [CascadeDisplayItem]] = [:]
+    @ObservationIgnored internal var lastProjectionIdentityByCascadeId: [String: String] = [:]
+    @ObservationIgnored public internal(set) var stepContentRevisionByCascadeId: [String: UInt64] = [:]
     @ObservationIgnored internal var stepsStreamingDigestCacheByCascadeId: [String: StepsStreamingDigest] = [:]
     @ObservationIgnored internal var projectionEpochByCascadeId: [String: UInt64] = [:]
     @ObservationIgnored internal var activeDisplayProjectionTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored internal var isApplyingPrecomputedSteps: Bool = false
+    @ObservationIgnored internal var detailRepairTasksByCascadeId: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored public internal(set) var repairingStepDetailCascadeIds: Set<String> = []
+    @ObservationIgnored public internal(set) var historyConsistencyCheckpoints: [HistoryConsistencyCheckpoint] = []
+    @ObservationIgnored internal var lastWriteSemanticsByCascadeId: [String: String] = [:]
+    @ObservationIgnored internal var lastReadSourceByCascadeId: [String: ChatStepReadSource] = [:]
+    @ObservationIgnored internal var lastRepairReasonByCascadeId: [String: StepDetailRepairReason] = [:]
+    @ObservationIgnored internal var verifiedTailDedupKeysByCascadeId: [String: Set<String>] = [:]
+    @ObservationIgnored internal var inFlightTailReadMetaByCascadeId: [String: StepReadRequestMeta] = [:]
+    @ObservationIgnored public var onMergeInvariantViolationForTesting: (@MainActor (String, String) -> Void)? = nil
+    @ObservationIgnored public var projectionDelayHookForTesting: (@Sendable (String) async -> Void)? = nil
+    @ObservationIgnored public var chatOpenVisibilityTracker = ChatOpenVisibilityTracker()
+
+    /// Stable identity key scoping last-valid display projection reuse (same account/host/cascade/historyGeneration).
+    internal func currentProjectionIdentityKey(for cascadeId: String) -> String {
+        let scope = currentPagingScopeKey(for: cascadeId)
+        return "\(scope.accountKey)|\(scope.hostId)|\(scope.cascadeId)|\(scope.dataVersion)"
+    }
+
+    public func recordChatOpenStage(_ stage: String, for cascadeId: String) {
+        guard !cascadeId.isEmpty else { return }
+        chatOpenVisibilityTracker.recordStage(cascadeId: cascadeId, stage: stage)
+        kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: stage)
+    }
+
+    public func evaluateTimelineCompleteness(for cascadeId: String) -> CascadeTimelineCompleteness {
+        let steps = confirmedServerSteps(for: cascadeId)
+        let visibleSteps = stepsByCascadeId[cascadeId] ?? steps
+        let cachedDisplay = displayItemsCacheByCascadeId[cascadeId]
+        let nonAdjacent = prefetchedHistoryStepsByCascadeId[cascadeId]?.values.map { $0 } ?? []
+        let summary = summaries.first(where: {
+            $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
+        })
+        let isSettled = !hasActiveStepSync(for: cascadeId) && !isLoadingSteps && !isSyncingLatestSteps
+        return CascadeTimelineCompleteness.evaluate(
+            steps: visibleSteps,
+            displayItems: cachedDisplay,
+            nonAdjacentRangeCacheSteps: nonAdjacent,
+            knownTotalStepCount: summary?.stepCount ?? 0,
+            isRemoteSyncSettled: isSettled,
+            pendingOptimisticStepIndices: unconfirmedOptimisticStepIndices(for: cascadeId),
+            subagentWaitingSteps: pendingSubagentWaitingSteps(for: cascadeId)
+        )
+    }
+
+    public func consistencyDiagnosticSummary(for cascadeId: String) -> ChatConsistencyDiagnosticSummary {
+        let completeness = evaluateTimelineCompleteness(for: cascadeId)
+        let histGen = historyDataVersionByCascadeId[cascadeId] ?? 0
+        let rev = stepContentRevisionByCascadeId[cascadeId] ?? 0
+        return ChatConsistencyDiagnosticSummary(
+            conversationTag: StepHistoryMergePolicy.anonymizeConversationTag(cascadeId),
+            contentRevision: rev,
+            historyGeneration: histGen,
+            coveredIntervals: StepHistoryMergePolicy.formatIntervals(completeness.coveredIntervals),
+            missingGaps: StepHistoryMergePolicy.formatIntervals(completeness.missingGaps),
+            lastConfirmedStepIndex: completeness.lastConfirmedStepIndex,
+            latestReadableBodyStepIndex: completeness.latestReadableBodyStepIndex,
+            isProcessOnly: completeness.isProcessOnly,
+            lastWriteSemantics: lastWriteSemanticsByCascadeId[cascadeId],
+            lastReadSource: lastReadSourceByCascadeId[cascadeId]?.rawValue,
+            lastRepairReason: lastRepairReasonByCascadeId[cascadeId]?.rawValue,
+            isLoadingEarlierHistory: loadingEarlierHistoryCascadeId == cascadeId,
+            isSyncingLatestSteps: isSyncingLatestSteps && activeCascadeId == cascadeId,
+            hasPendingFailedSend: lastFailedSendByCascadeId[cascadeId] != nil,
+            hasPendingApproval: completeness.hasPendingInteraction
+        )
+    }
+
+    internal func recordConsistencyCheckpoint(
+        cascadeId: String,
+        layer: HistoryConsistencyCheckpoint.Layer,
+        writeSemantics: String,
+        readSource: ChatStepReadSource?,
+        coveredIntervals: [CascadeStep.StepInterval],
+        missingGaps: [CascadeStep.StepInterval],
+        reason: String
+    ) {
+        let checkpoint = HistoryConsistencyCheckpoint(
+            timestampMs: OperationDeadlineBudget.defaultMonotonicClockMs(),
+            conversationTag: StepHistoryMergePolicy.anonymizeConversationTag(cascadeId),
+            layer: layer,
+            writeSemantics: writeSemantics,
+            readSource: readSource?.rawValue ?? "UNSPECIFIED",
+            contentRevision: stepContentRevisionByCascadeId[cascadeId] ?? 0,
+            historyGeneration: historyDataVersionByCascadeId[cascadeId] ?? 0,
+            coveredIntervals: StepHistoryMergePolicy.formatIntervals(coveredIntervals),
+            missingGaps: StepHistoryMergePolicy.formatIntervals(missingGaps),
+            reason: reason
+        )
+        historyConsistencyCheckpoints.append(checkpoint)
+        if historyConsistencyCheckpoints.count > 64 {
+            historyConsistencyCheckpoints.removeFirst(historyConsistencyCheckpoints.count - 64)
+        }
+    }
+
+    /// Evaluates ordered 5-step P0-4 body completeness recovery for `cascadeId`.
+    /// Never loops network requests on legitimate process-only, approval, streaming, failed, or empty chats.
+    public func evaluateOrderedBodyRecovery(
+        for cascadeId: String,
+        hasReadableBodyInViewport: Bool,
+        hasValidSameIdentityCacheWithBody: Bool = false
+    ) -> ChatBodyRecoveryAction {
+        let confirmed = confirmedServerSteps(for: cascadeId)
+        let currentItems = displayItemsCacheByCascadeId[cascadeId]
+            ?? CascadeDisplayItem.buildDisplayItems(from: CascadeStep.canonicalizeSteps(stepsByCascadeId[cascadeId] ?? []))
+        let summary = summaries.first(where: {
+            $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
+        })
+        let completeness = evaluateTimelineCompleteness(for: cascadeId)
+        let isStreaming = CascadeStep.hasActiveTrailingStep(in: stepsByCascadeId[cascadeId] ?? [])
+            || summary?.status == .inProgress
+            || summary?.status == .pending
+        let dedupKeys = verifiedTailDedupKeysByCascadeId[cascadeId] ?? []
+        let action = ChatBodyRecoveryPlanner.evaluate(
+            cascadeId: cascadeId,
+            confirmedSteps: confirmed,
+            displayItems: currentItems,
+            hasReadableBodyInViewport: hasReadableBodyInViewport,
+            hasValidSameIdentityCacheWithBody: hasValidSameIdentityCacheWithBody,
+            summaryStatus: summary?.status,
+            knownTotalStepCount: summary?.stepCount ?? 0,
+            contentRevision: stepContentRevisionByCascadeId[cascadeId] ?? 0,
+            verifiedTailDedupKeys: dedupKeys,
+            isActivelyStreaming: isStreaming,
+            hasPendingInteraction: completeness.hasPendingInteraction,
+            hasFailedSend: lastFailedSendByCascadeId[cascadeId] != nil,
+            isRemoteSyncSettled: completeness.isRemoteCaughtUp
+        )
+        if case .boundedTailVerification(_, _, let dedupKey) = action {
+            verifiedTailDedupKeysByCascadeId[cascadeId, default: []].insert(dedupKey)
+        }
+        return action
+    }
+
+    /// Single authoritative step-commit entry point enforcing `StepWriteSemantics`, commit-time latest
+    /// confirmed merge, monotonic content revision, range-cache gap preservation, and invariant guarding.
+    @discardableResult
+    public func commitStepsWithSemantics(
+        cascadeId: String,
+        incoming: [CascadeStep],
+        semantics: StepWriteSemantics,
+        readSource: ChatStepReadSource? = nil,
+        expectedHistoryGeneration: Int64? = nil,
+        persistToDisk: Bool = true
+    ) -> StepSliceMergeResult {
+        guard !cascadeId.isEmpty else {
+            return StepSliceMergeResult(steps: [], writeSemanticsName: semantics.wireName)
+        }
+        let currentGen = historyDataVersionByCascadeId[cascadeId] ?? 0
+        if let expectedHistoryGeneration, expectedHistoryGeneration != currentGen {
+            let existing = confirmedServerSteps(for: cascadeId)
+            let rangeCache = prefetchedHistoryStepsByCascadeId[cascadeId] ?? [:]
+            let intervals = CascadeStep.coveredStepIntervals(in: existing + Array(rangeCache.values))
+            let gaps = StepHistoryMergePolicy.computeMissingGaps(coveredIntervals: intervals)
+            recordConsistencyCheckpoint(
+                cascadeId: cascadeId,
+                layer: .swiftCommit,
+                writeSemantics: semantics.wireName,
+                readSource: readSource,
+                coveredIntervals: intervals,
+                missingGaps: gaps,
+                reason: "stale_history_generation_rejected"
+            )
+            return StepSliceMergeResult(
+                steps: existing,
+                nonAdjacentCachedPages: rangeCache,
+                coveredIntervals: intervals,
+                missingGaps: gaps,
+                writeSemanticsName: semantics.wireName,
+                didRejectLossyCommit: true,
+                rejectionReason: "stale_history_generation_rejected"
+            )
+        }
+
+        if case .rollback(_, let newGen) = semantics, newGen > currentGen {
+            historyDataVersionByCascadeId[cascadeId] = newGen
+        }
+
+        let latestConfirmed = confirmedServerSteps(for: cascadeId)
+        let latestVisible = stepsByCascadeId[cascadeId] ?? []
+        let latestRangeCache = prefetchedHistoryStepsByCascadeId[cascadeId] ?? [:]
+        var capturedViolation: String? = nil
+        let result = StepHistoryMergePolicy.merge(
+            existing: latestConfirmed,
+            existingRangeCache: latestRangeCache,
+            incoming: incoming,
+            semantics: semantics,
+            onInvariantViolation: { reason in
+                capturedViolation = reason
+            }
+        )
+
+        if result.didRejectLossyCommit {
+            let reason = result.rejectionReason ?? capturedViolation ?? "lossy_commit_rejected"
+            if let hook = onMergeInvariantViolationForTesting {
+                hook(cascadeId, reason)
+            }
+            recordConsistencyCheckpoint(
+                cascadeId: cascadeId,
+                layer: .swiftCommit,
+                writeSemantics: semantics.wireName,
+                readSource: readSource,
+                coveredIntervals: result.coveredIntervals,
+                missingGaps: result.missingGaps,
+                reason: reason
+            )
+            return result
+        }
+
+        confirmedServerStepsByCascadeId[cascadeId] = result.steps
+        if result.nonAdjacentCachedPages.isEmpty {
+            prefetchedHistoryStepsByCascadeId.removeValue(forKey: cascadeId)
+        } else {
+            prefetchedHistoryStepsByCascadeId[cascadeId] = result.nonAdjacentCachedPages
+        }
+
+        let effectiveVisible: [CascadeStep]
+        switch semantics {
+        case .earlierPage, .detailRepair:
+            // Earlier paging and detail repair NEVER confirm pending optimistic sends or clear failed/queued states!
+            effectiveVisible = reattachUnconfirmedLocalTailSteps(
+                cascadeId: cascadeId,
+                confirmedSteps: result.steps,
+                previousVisibleSteps: latestVisible
+            )
+        case .rollback:
+            effectiveVisible = result.steps
+            displayItemsCacheByCascadeId.removeValue(forKey: cascadeId)
+            lastProjectionIdentityByCascadeId.removeValue(forKey: cascadeId)
+            verifiedTailDedupKeysByCascadeId.removeValue(forKey: cascadeId)
+        case .tailRefresh, .liveDelta, .authoritativeSnapshot:
+            let hadPending = hasPendingOptimisticUserTurn(for: cascadeId)
+            let existingFailed = lastFailedSendByCascadeId[cascadeId]
+            let resolvedFailed = existingFailed.map {
+                Self.isFailedSendResolvedByServerSteps(failed: $0, confirmedServerSteps: result.steps)
+            } ?? false
+            if resolvedFailed, let existingFailed {
+                prunePendingOptimisticTurn(forCascadeId: cascadeId, matching: existingFailed)
+            }
+            let withSteers = Self.mergeIncomingStepsPreservingCachedPrefix(
+                existing: latestConfirmed,
+                incoming: result.steps,
+                preserveUnmatchedRecentSteers: !hadPending,
+                isSnapshotComplete: false,
+                steerSourceSteps: latestVisible
+            )
+            effectiveVisible = mergeRemoteStepsPreservingOptimisticTurn(
+                cascadeId: cascadeId,
+                remoteSteps: withSteers
+            )
+            if resolvedFailed {
+                clearResolvedFailedSend(for: cascadeId)
+            }
+        }
+
+        lastWriteSemanticsByCascadeId[cascadeId] = semantics.wireName
+        if let readSource {
+            lastReadSourceByCascadeId[cascadeId] = readSource
+        }
+
+        if effectiveVisible != latestVisible {
+            stepsByCascadeId[cascadeId] = effectiveVisible
+        } else if !result.changedIndices.isEmpty || result.nonAdjacentCachedPages != latestRangeCache {
+            stepContentRevisionByCascadeId[cascadeId] = (stepContentRevisionByCascadeId[cascadeId] ?? 0) &+ 1
+        }
+
+        let commitRev = stepContentRevisionByCascadeId[cascadeId] ?? 0
+        recordConsistencyCheckpoint(
+            cascadeId: cascadeId,
+            layer: .swiftCommit,
+            writeSemantics: semantics.wireName,
+            readSource: readSource,
+            coveredIntervals: result.coveredIntervals,
+            missingGaps: result.missingGaps,
+            reason: "committed_rev:\(commitRev)"
+        )
+
+        if persistToDisk && !effectiveVisible.isEmpty {
+            let allowShrink: Bool
+            if case .rollback = semantics {
+                allowShrink = true
+            } else if case .authoritativeSnapshot = semantics {
+                allowShrink = true
+            } else {
+                allowShrink = false
+            }
+            markStepsPersistedToDisk(effectiveVisible, for: cascadeId)
+            enqueueSerializedStepsPersist(
+                effectiveVisible,
+                for: cascadeId,
+                contentRevision: commitRev,
+                allowAuthoritativeShrink: allowShrink
+            )
+        }
+        return result
+    }
+
+    /// Re-attaches any local unconfirmed optimistic user turns or outbox-queued steps onto
+    /// `confirmedSteps` WITHOUT ever marking them confirmed or clearing failed-send / outbox state.
+    internal func reattachUnconfirmedLocalTailSteps(
+        cascadeId: String,
+        confirmedSteps: [CascadeStep],
+        previousVisibleSteps: [CascadeStep]
+    ) -> [CascadeStep] {
+        let mediaPreserved = StepMediaAttachment.preserveLocalMediaAcrossSync(
+            previous: previousVisibleSteps,
+            incoming: confirmedSteps
+        )
+        let pending = pendingOptimisticTurnsByCascadeId[cascadeId] ?? []
+        let queuedOutboxSteps = previousVisibleSteps.filter { $0.isQueuedInOutbox }
+        guard !pending.isEmpty || !queuedOutboxSteps.isEmpty else {
+            return mediaPreserved
+        }
+        var merged = mediaPreserved
+        var nextIdx = (merged.map(\.stepIndex).max() ?? -1) + 1
+        var seenLocalIds = Set<String>()
+        for turn in pending {
+            var copy = turn.step
+            copy.cascadeId = cascadeId
+            copy.stepIndex = nextIdx
+            seenLocalIds.insert(copy.id)
+            merged.append(copy)
+            nextIdx += 1
+        }
+        for queued in queuedOutboxSteps where !seenLocalIds.contains(queued.id) {
+            // Avoid duplicating a queued step already covered by `pendingOptimisticTurnsByCascadeId`.
+            let normQueued = Self.normalizeOptimisticPrompt(queued.userInput)
+            let alreadyPending = pending.contains { $0.normalizedPrompt == normQueued && $0.step.isQueuedInOutbox }
+            guard !alreadyPending else { continue }
+            var copy = queued
+            copy.stepIndex = nextIdx
+            merged.append(copy)
+            nextIdx += 1
+        }
+        return merged
+    }
 
     /// Schedules off-main canonicalization, `buildDisplayItems`, and embed harvesting via `SessionProjectionEngine`,
-    /// publishing the immutable snapshot back on `@MainActor` only if no newer epoch has superseded it.
+    /// publishing the immutable snapshot back on `@MainActor` only if no newer epoch or content revision has superseded it.
     internal func scheduleOffMainChatProjection(
         cascadeId: String,
         steps: [CascadeStep],
         includeEmbedHarvest: Bool = true,
-        applyStepsToStore: Bool = true
+        applyStepsToStore: Bool = true,
+        expectedContentRevision: UInt64? = nil,
+        expectedIdentityKey: String? = nil
     ) {
         guard !cascadeId.isEmpty else { return }
         let nextEpoch = (projectionEpochByCascadeId[cascadeId] ?? 0) &+ 1
         projectionEpochByCascadeId[cascadeId] = nextEpoch
+        let capturedRevision = expectedContentRevision ?? (stepContentRevisionByCascadeId[cascadeId] ?? 0)
+        let capturedIdentity = expectedIdentityKey ?? currentProjectionIdentityKey(for: cascadeId)
         activeDisplayProjectionTasks[cascadeId]?.cancel()
         let engine = projectionEngine
+        let delayHook = projectionDelayHookForTesting
         activeDisplayProjectionTasks[cascadeId] = Task(priority: .userInitiated) { [weak self] in
-            guard let projection = await engine.buildChatProjection(
+            if let delayHook {
+                await delayHook(cascadeId)
+            }
+            let projection = await engine.buildChatProjection(
                 cascadeId: cascadeId,
                 steps: steps,
                 epoch: nextEpoch,
                 includeEmbedHarvest: includeEmbedHarvest
-            ) else {
-                return
-            }
-            guard !Task.isCancelled else { return }
+            )
             await MainActor.run { [weak self] in
                 guard let self else { return }
-                guard self.projectionEpochByCascadeId[cascadeId] == nextEpoch else { return }
+                defer {
+                    if self.projectionEpochByCascadeId[cascadeId] == nextEpoch {
+                        self.activeDisplayProjectionTasks.removeValue(forKey: cascadeId)
+                    }
+                }
+                guard !Task.isCancelled,
+                      let projection,
+                      self.projectionEpochByCascadeId[cascadeId] == nextEpoch,
+                      self.currentProjectionIdentityKey(for: cascadeId) == capturedIdentity else {
+                    return
+                }
+                let latestRev = self.stepContentRevisionByCascadeId[cascadeId] ?? 0
+                if latestRev != capturedRevision {
+                    // Content revision advanced while off-main projection was running:
+                    // NEVER overwrite `stepsByCascadeId` or `displayItemsCacheByCascadeId` with stale data!
+                    // Re-schedule projection from the latest committed steps instead.
+                    if let latestSteps = self.stepsByCascadeId[cascadeId], !latestSteps.isEmpty {
+                        self.scheduleOffMainChatProjection(
+                            cascadeId: cascadeId,
+                            steps: latestSteps,
+                            includeEmbedHarvest: includeEmbedHarvest,
+                            applyStepsToStore: false,
+                            expectedContentRevision: latestRev,
+                            expectedIdentityKey: capturedIdentity
+                        )
+                    }
+                    return
+                }
                 self.displayItemsCacheByCascadeId[cascadeId] = projection.displayItems
+                self.lastProjectionIdentityByCascadeId[cascadeId] = capturedIdentity
                 if applyStepsToStore {
                     self.isApplyingPrecomputedSteps = true
                     self.stepsByCascadeId[cascadeId] = projection.canonicalSteps
@@ -1695,7 +2166,15 @@ public final class AntigravitySessionStore {
                     }
                 }
                 self.displayItemsRevisionByCascadeId[cascadeId] = (self.displayItemsRevisionByCascadeId[cascadeId] ?? 0) &+ 1
-                self.activeDisplayProjectionTasks.removeValue(forKey: cascadeId)
+                self.recordConsistencyCheckpoint(
+                    cascadeId: cascadeId,
+                    layer: .displayItems,
+                    writeSemantics: self.lastWriteSemanticsByCascadeId[cascadeId] ?? "PROJECTION",
+                    readSource: self.lastReadSourceByCascadeId[cascadeId],
+                    coveredIntervals: CascadeStep.coveredStepIntervals(in: projection.canonicalSteps),
+                    missingGaps: [],
+                    reason: "projection_published_rev:\(capturedRevision)"
+                )
             }
         }
     }
@@ -1989,14 +2468,35 @@ public final class AntigravitySessionStore {
         incoming: [CascadeStep],
         source: StepMergeSource = .tailPage,
         totalLengthHint: Int? = nil,
-        isSnapshotComplete: Bool = true
+        isSnapshotComplete: Bool = true,
+        writeSemantics: StepWriteSemantics? = nil
     ) -> [CascadeStep] {
-        MessageEchoReconciler.mergeServerSteps(
-            existingConfirmed: existingConfirmed,
-            incomingSteps: incoming,
-            source: source,
-            totalLengthHint: totalLengthHint,
-            isSnapshotComplete: isSnapshotComplete
+        guard !incoming.isEmpty else { return existingConfirmed }
+        if let writeSemantics {
+            return StepHistoryMergePolicy.merge(
+                existing: existingConfirmed,
+                incoming: incoming,
+                semantics: writeSemantics
+            ).steps
+        }
+        let resolvedSemantics: StepWriteSemantics
+        if source == .historyPage {
+            let minIdx = incoming.map(\.stepIndex).min() ?? 0
+            let maxIdx = incoming.map(\.stepIndex).max() ?? minIdx
+            resolvedSemantics = .earlierPage(
+                approvedRange: StepInterval(startInclusive: minIdx, endExclusive: maxIdx + 1)
+            )
+        } else {
+            resolvedSemantics = .tailRefresh(
+                totalLengthHint: totalLengthHint,
+                isSnapshotComplete: isSnapshotComplete,
+                allowDisjointFreshTailAdoption: true
+            )
+        }
+        return StepHistoryMergePolicy.merge(
+            existing: existingConfirmed,
+            incoming: incoming,
+            semantics: resolvedSemantics
         ).steps
     }
 
@@ -2755,15 +3255,26 @@ public final class AntigravitySessionStore {
             self.locallyCreatedEmptyCascadeIds.remove(cid)
             let existing = self.stepsByCascadeId[cid] ?? []
             let confirmedBase = self.confirmedServerSteps(for: cid)
+            let rangeCacheBase = self.prefetchedHistoryStepsByCascadeId[cid] ?? [:]
             let serverOnlyIncoming = MessageEchoReconciler.extractConfirmedServerSteps(incomingSteps)
-            let confirmedMerged = MessageEchoReconciler.mergeServerSteps(
-                existingConfirmed: confirmedBase,
-                incomingSteps: serverOnlyIncoming,
-                source: update.isSnapshotComplete ? .fullSnapshot : .streamDelta,
-                totalLengthHint: update.totalLength,
-                isSnapshotComplete: update.isSnapshotComplete
-            ).steps
+            let mergeOutcome = StepHistoryMergePolicy.merge(
+                existing: confirmedBase,
+                existingRangeCache: rangeCacheBase,
+                incoming: serverOnlyIncoming,
+                semantics: .liveDelta(
+                    totalLengthHint: update.totalLength,
+                    isSnapshotComplete: update.isSnapshotComplete
+                )
+            )
+            let confirmedMerged = mergeOutcome.steps
             self.confirmedServerStepsByCascadeId[cid] = confirmedMerged
+            if mergeOutcome.nonAdjacentCachedPages.isEmpty {
+                self.prefetchedHistoryStepsByCascadeId.removeValue(forKey: cid)
+            } else {
+                self.prefetchedHistoryStepsByCascadeId[cid] = mergeOutcome.nonAdjacentCachedPages
+            }
+            self.lastWriteSemanticsByCascadeId[cid] = StepWriteSemantics.liveDelta().wireName
+            self.lastReadSourceByCascadeId[cid] = .liveStreamDelta
             let existingFailed = self.lastFailedSendByCascadeId[cid]
             let resolvedFailedByConfirmed = existingFailed.map { failed in
                 self.isClientMessageConfirmed(failed.clientMessageId, for: cid)
@@ -3004,6 +3515,9 @@ public final class AntigravitySessionStore {
                     updatedAt: self.summaries[sumIdx].updatedAt
                 )
                 self.stepCacheValidatedAtByCascadeId[cid] = Date()
+                if !reconciled.stillActive && cid == self.activeCascadeId {
+                    self.recordChatOpenStage("remoteConfirmedCaughtUp", for: cid)
+                }
             }
             let belongsToActiveHost = !self.summaries[sumIdx].isCloud && (
                 self.summaries[sumIdx].originInstanceUuid == nil
@@ -3104,15 +3618,24 @@ public final class AntigravitySessionStore {
         }
     }
 
-    /// Serializes live step disk writes per `cascadeId` with a monotonic generation counter so a slower
-    /// `.utility` frame can never overtake and overwrite a newer background flush in `LocalProjectionStore`.
-    private func enqueueSerializedStepsPersist(_ steps: [CascadeStep], for cascadeId: String) {
+    /// Serializes live step disk writes per `cascadeId` with a monotonic generation + content revision
+    /// counter so a slower `.utility` frame or older history page can never overtake and overwrite
+    /// a newer snapshot in `LocalProjectionStore`.
+    internal func enqueueSerializedStepsPersist(
+        _ steps: [CascadeStep],
+        for cascadeId: String,
+        contentRevision: UInt64? = nil,
+        allowAuthoritativeShrink: Bool = false
+    ) {
         guard !cascadeId.isEmpty, !steps.isEmpty else { return }
         let generation = (liveStepPersistGenerationByCascadeId[cascadeId] ?? 0) &+ 1
         liveStepPersistGenerationByCascadeId[cascadeId] = generation
+        let resolvedRevision = contentRevision ?? (stepContentRevisionByCascadeId[cascadeId] ?? generation)
         let previousTask = liveStepPersistInFlightTasks[cascadeId]
         previousTask?.cancel()
         let storeRef = projectionStore
+        let writeSemantics = lastWriteSemanticsByCascadeId[cascadeId] ?? "PERSIST"
+        let readSource = lastReadSourceByCascadeId[cascadeId]
         let task = Task.detached(priority: .utility) { [weak self] in
             await previousTask?.value
             guard !Task.isCancelled else { return }
@@ -3122,9 +3645,24 @@ public final class AntigravitySessionStore {
             guard isLatest, !Task.isCancelled else { return }
             let canonical = CascadeStep.canonicalizeSteps(steps)
             guard (canonical.first?.stepIndex ?? 0) == 0 || CascadeStep.isHydratedTailSlice(in: canonical) else { return }
-            await storeRef.saveProjectedSteps(canonical, for: cascadeId)
+            await storeRef.saveProjectedSteps(
+                canonical,
+                for: cascadeId,
+                contentRevision: resolvedRevision,
+                allowAuthoritativeShrink: allowAuthoritativeShrink
+            )
             await MainActor.run { [weak self] in
-                guard let self, self.liveStepPersistGenerationByCascadeId[cascadeId] == generation else { return }
+                guard let self else { return }
+                self.recordConsistencyCheckpoint(
+                    cascadeId: cascadeId,
+                    layer: .persistenceRev,
+                    writeSemantics: writeSemantics,
+                    readSource: readSource,
+                    coveredIntervals: CascadeStep.coveredStepIntervals(in: canonical),
+                    missingGaps: [],
+                    reason: "persisted_rev:\(resolvedRevision)"
+                )
+                guard self.liveStepPersistGenerationByCascadeId[cascadeId] == generation else { return }
                 self.liveStepPersistInFlightTasks.removeValue(forKey: cascadeId)
             }
         }

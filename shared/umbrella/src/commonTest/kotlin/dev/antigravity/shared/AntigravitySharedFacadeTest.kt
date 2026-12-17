@@ -79,4 +79,49 @@ class AntigravitySharedFacadeTest {
         assertEquals(null, adapter.readSecret("k1"))
         assertTrue(dispatchCount >= 4, "All SyncSecretStoreAdapter calls must dispatch onto ioDispatcher")
     }
+
+    @Test
+    fun testKmpBridgeHelpersExportsUnifiedHistoryPaginationTopStateFactories() {
+        assertEquals(150L, KmpBridgeHelpers.localExpandLoadingDelayMs())
+        val phase = KmpBridgeHelpers.historyPaginationPhaseFromName("LOADING_LOCAL_DELAYED")
+        assertEquals("LOADING_LOCAL_DELAYED", KmpBridgeHelpers.historyPaginationPhaseName(phase))
+
+        val unknownMetrics = KmpBridgeHelpers.makeStepWindowMetricsWithConfirmation(
+            oldestLoadedStepIndex = 0,
+            oldestContiguousCachedStepIndex = 0,
+            knownTotalStepCount = 0,
+            hasUnloadedServerHistoryPrefix = false,
+            hasConfirmedBeginningOfHistory = false,
+            missingGaps = emptyList(),
+            loadedStepsNotEmpty = false,
+        )
+        val noLocal = KmpBridgeHelpers.makeLocalDisplayWindowMetrics(0, 0, 0.0)
+        assertFalse(KmpBridgeHelpers.canEmitExhaustedEarliest(unknownMetrics, noLocal, null))
+
+        val confirmedMetrics = KmpBridgeHelpers.makeStepWindowMetricsWithConfirmation(
+            oldestLoadedStepIndex = 0,
+            oldestContiguousCachedStepIndex = 0,
+            knownTotalStepCount = 80,
+            hasUnloadedServerHistoryPrefix = false,
+            hasConfirmedBeginningOfHistory = true,
+            missingGaps = emptyList(),
+            loadedStepsNotEmpty = true,
+        )
+        assertTrue(KmpBridgeHelpers.canEmitExhaustedEarliest(confirmedMetrics, noLocal, null))
+
+        val topState = KmpBridgeHelpers.makeHistoryPaginationTopState(
+            phaseName = "LOADING_REMOTE",
+            isAtTopBoundary = true,
+            isSilentPrefetchInFlight = false,
+            isRemoteLoadInFlight = true,
+            wasPromotedFromSilentPrefetch = true,
+            isLocalExpandPending = false,
+            localExpandStartedAtMonotonicMs = null,
+            activeRequestRange = KmpBridgeHelpers.makeStepInterval(100, 150),
+            failedBeforeStepIndex = null,
+            errorMessage = null,
+        )
+        assertTrue(topState.shouldShowTopLoading)
+        assertTrue(topState.wasPromotedFromSilentPrefetch)
+    }
 }

@@ -12,6 +12,7 @@ import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CascadeSummaryTitleResolver
+import dev.antigravity.shared.model.CascadeTimelineCompleteness
 import dev.antigravity.shared.model.CascadeUserInteractionPayload
 import dev.antigravity.shared.model.CloudTriggerAuthState
 import dev.antigravity.shared.model.CloudTriggerRenewCredentialsResult
@@ -52,6 +53,8 @@ import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.RevertPreviewResult
 import dev.antigravity.shared.model.SkillSummary
 import dev.antigravity.shared.model.SlashCommandItem
+import dev.antigravity.shared.model.StepInterval
+import dev.antigravity.shared.model.StepWriteSemantics
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.SyncedPermissionSettingsSnapshot
 import dev.antigravity.shared.model.ThinkingEffortLevel
@@ -777,6 +780,83 @@ public class AntigravityCoreCoordinator(
         }
     }
 
+    public fun recordChatOpenCompleteness(cascadeId: String, completeness: CascadeTimelineCompleteness) {
+        chatOpenTimeline.markCompleteness(cascadeId, completeness)
+    }
+
+    public fun recordChatOpenLeave(cascadeId: String) {
+        chatOpenTimeline.markLeave(cascadeId)
+    }
+
+    public fun chatOpenTimelineSnapshots(): List<ChatOpenTimelineSnapshot> =
+        chatOpenTimeline.snapshots()
+
+    public fun chatContentRevision(cascadeId: String): Long =
+        chatStore.contentRevision(cascadeId)
+
+    public fun chatHistoryGeneration(cascadeId: String): Long =
+        chatStore.historyEpochVersion(cascadeId)
+
+    public fun evaluateChatTimelineCompleteness(cascadeId: String): CascadeTimelineCompleteness {
+        val st = chatStore.state.value
+        val steps = st.stepsByCascadeId[cascadeId].orEmpty()
+        val displayItems = st.displayItemsByCascadeId[cascadeId]
+            ?: dev.antigravity.shared.model.CascadeDisplayItem.buildDisplayItems(steps)
+        val summary = conversationSyncStore.state.value.summaries.firstOrNull {
+            it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+        }
+        val settled = cascadeId !in st.inFlightForegroundSyncCascadeIds &&
+            !(st.activeCascadeId == cascadeId && st.isSyncingLatestSteps)
+        return CascadeStep.evaluateTimelineCompleteness(
+            steps = steps,
+            displayItems = displayItems,
+            knownTotalStepCount = summary?.stepCount ?: 0,
+            isRemoteSyncSettled = settled,
+            pendingOptimisticStepIndices = st.pendingOptimisticStepIndicesByCascadeId[cascadeId].orEmpty(),
+            subagentWaitingSteps = st.pendingSubagentWaitingStepsByCascadeId[cascadeId].orEmpty(),
+        )
+    }
+
+    public fun chatConsistencyDiagnosticSummary(cascadeId: String): ChatConsistencyDiagnosticSummary {
+        val summary = conversationSyncStore.state.value.summaries.firstOrNull {
+            it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+        }
+        return chatStore.diagnosticSummary(
+            cascadeId = cascadeId,
+            knownTotalStepCount = summary?.stepCount ?: 0,
+        )
+    }
+
+    /**
+     * Dual-stack native bridge entrypoint for revision-checked, semantics-governed commits
+     * (e.g. Swift gap-only hydration, interval-scoped earlier page commits, or authoritative rollback).
+     */
+    public fun commitStepsFromNativeBridge(
+        cascadeId: String,
+        steps: List<CascadeStep>,
+        writeSemantics: StepWriteSemantics,
+        approvedInterval: StepInterval? = null,
+        totalLengthHint: Int? = null,
+        expectedHistoryGeneration: Long? = null,
+        readSource: ChatStepReadSource? = null,
+    ): StepCommitOutcome = if (writeSemantics == StepWriteSemantics.ROLLBACK) {
+        chatStore.applyAuthoritativeRollback(
+            cascadeId = cascadeId,
+            truncatedSteps = steps,
+            newTotalLength = totalLengthHint ?: CascadeStep.coveredStepExtent(steps),
+        )
+    } else {
+        chatStore.commitStepUpdate(
+            cascadeId = cascadeId,
+            incomingSteps = steps,
+            writeSemantics = writeSemantics,
+            approvedInterval = approvedInterval,
+            totalLengthHint = totalLengthHint,
+            expectedHistoryGeneration = expectedHistoryGeneration,
+            readSource = readSource,
+        )
+    }
+
     public fun recordChatOpenStageDetails(
         cascadeId: String,
         stage: String,
@@ -931,6 +1011,12 @@ public class AntigravityCoreCoordinator(
         )
         val schedulerLine = taskScheduler.formatCompactLineUnsafe()
         val backpressureLine = streamBackpressureController.diagnosticsSnapshotUnsafe().formatCompactLine()
+        val activeCid = chatStore.state.value.activeCascadeId
+        val consistencyLine = if (activeCid.isNotBlank()) {
+            "Chat state ${chatConsistencyDiagnosticSummary(activeCid).formatCompact()}"
+        } else {
+            ""
+        }
         val connSnap = connectionStore.state.value
         val selectedTargetId = (connSnap.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id
             ?.takeIf { it.isNotBlank() }
@@ -950,6 +1036,7 @@ public class AntigravityCoreCoordinator(
             }
             val opens = chatOpenTimeline.report()
             if (opens.isNotEmpty()) appendLine(opens)
+            if (consistencyLine.isNotEmpty()) appendLine(consistencyLine)
             append(schedulerLine)
             append("\n")
             append(backpressureLine)
@@ -3498,7 +3585,43 @@ public class AntigravityCoreCoordinator(
             chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
 
         override fun recordStepsInRangeCache(cascadeId: String, steps: List<CascadeStep>) {
-            chatStore.recordConfirmedStepsInRangeCache(cascadeId, steps)
+            chatStore.recordConfirmedStepsInRangeCache(
+                cascadeId = cascadeId,
+                steps = steps,
+                allowOverwriteSameOrLowerRichness = false,
+            )
+        }
+
+        override fun currentContentRevision(cascadeId: String): Long =
+            chatStore.contentRevision(cascadeId)
+
+        override fun currentHistoryGeneration(cascadeId: String): Long =
+            chatStore.historyEpochVersion(cascadeId)
+
+        override fun applyApprovedEarlierPageToVisibleTimeline(
+            cascadeId: String,
+            pageSteps: List<CascadeStep>,
+            approvedInterval: StepInterval,
+            expectedHistoryGeneration: Long?,
+            knownTotalStepCount: Int,
+            triggerSource: ChatHistoryTriggerSource,
+        ): List<CascadeStep> {
+            val readSource = when (triggerSource) {
+                ChatHistoryTriggerSource.POST_ENTRY_IDLE -> ChatStepReadSource.EARLIER_PAGE_IDLE_PREFETCH
+                ChatHistoryTriggerSource.SCROLL_PROGRESS -> ChatStepReadSource.EARLIER_PAGE_SCROLL_PREFETCH
+                ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY -> ChatStepReadSource.EARLIER_PAGE_EXPLICIT
+            }
+            val commit = chatStore.commitStepUpdate(
+                cascadeId = cascadeId,
+                incomingSteps = pageSteps,
+                writeSemantics = StepWriteSemantics.EARLIER_PAGE,
+                approvedInterval = approvedInterval,
+                totalLengthHint = null,
+                expectedHistoryGeneration = expectedHistoryGeneration,
+                readSource = readSource,
+                keepLoadingWhileBackfillingOlder = false,
+            )
+            return commit.visibleSteps
         }
 
         override fun applyMergedStepsToVisibleTimeline(
@@ -3506,29 +3629,34 @@ public class AntigravityCoreCoordinator(
             mergedSteps: List<CascadeStep>,
             knownTotalStepCount: Int,
         ): List<CascadeStep> {
-            val totalHint = maxOf(knownTotalStepCount, CascadeStep.coveredStepExtent(mergedSteps))
-            chatStore.applyLiveSteps(
+            val commit = chatStore.commitStepUpdate(
                 cascadeId = cascadeId,
-                steps = mergedSteps,
+                incomingSteps = mergedSteps,
+                writeSemantics = StepWriteSemantics.EARLIER_PAGE,
+                approvedInterval = null,
+                totalLengthHint = null,
+                expectedHistoryGeneration = chatStore.historyEpochVersion(cascadeId),
+                readSource = ChatStepReadSource.EARLIER_PAGE_EXPLICIT,
                 keepLoadingWhileBackfillingOlder = false,
-                totalLengthHint = totalHint,
-                isSnapshotComplete = false,
-                source = dev.antigravity.shared.model.StepMergeSource.HISTORY_PAGE,
             )
-            return chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { mergedSteps }
+            return commit.visibleSteps.ifEmpty { mergedSteps }
         }
 
         override fun onExplicitLoadingStateChanged(cascadeId: String, isLoading: Boolean) {
+            chatStore.setLoadingEarlierHistory(cascadeId, isLoading)
             if (isLoading) {
-                if (chatStore.state.value.activeCascadeId != cascadeId) {
-                    chatStore.setActiveCascade(cascadeId)
-                }
-                chatStore.setLoadingSteps(cascadeId, true)
                 activeForegroundSyncCount.update { it + 1 }
             } else {
-                chatStore.clearLoadingState(cascadeId)
                 activeForegroundSyncCount.update { (it - 1).coerceAtLeast(0) }
             }
+        }
+
+        override fun onPrefetchLoadingStateChanged(cascadeId: String, isPrefetching: Boolean) {
+            chatStore.setPrefetchingEarlierHistory(cascadeId, isPrefetching)
+        }
+
+        override fun onHistoryPaginationTopStateChanged(cascadeId: String, topState: HistoryPaginationTopState) {
+            chatStore.setHistoryPaginationTopState(cascadeId, topState)
         }
 
         override suspend fun fetchBoundedRange(
@@ -3765,9 +3893,9 @@ public class AntigravityCoreCoordinator(
         buildHistoryPagingTransport()
     }
 
-    /**
-     * Evaluates a low-frequency quantized viewport scroll, post-entry idle, or explicit top/retry
-     * update using the shared monotonic-clock [ChatHistoryPagingPolicy].
+    /** Evaluates a low-frequency quantized viewport scroll, post-entry idle, or explicit top/retry
+     * update using the shared monotonic-clock [ChatHistoryPagingPolicy] and synchronizes the unified
+     * [HistoryPaginationTopState] into [chatStore].
      */
     public fun evaluateHistoryScrollPaging(
         scope: ChatPagingScopeKey,
@@ -3776,14 +3904,69 @@ public class AntigravityCoreCoordinator(
         localWindow: LocalDisplayWindowMetrics,
         env: ChatPagingEnvironmentState,
         triggerSource: ChatHistoryTriggerSource = ChatHistoryTriggerSource.SCROLL_PROGRESS,
-    ): ChatHistoryPagingDecision = historyPagingEngine.evaluateScrollUpdate(
-        scope = scope,
-        viewport = viewport,
-        steps = steps,
-        localWindow = localWindow,
-        env = env,
-        triggerSource = triggerSource,
-    )
+    ): ChatHistoryPagingDecision {
+        val decision = historyPagingEngine.evaluateScrollUpdate(
+            scope = scope,
+            viewport = viewport,
+            steps = steps,
+            localWindow = localWindow,
+            env = env,
+            triggerSource = triggerSource,
+        )
+        chatStore.setHistoryPaginationTopState(scope.cascadeId, decision.topState)
+        return decision
+    }
+
+    /**
+     * Promotes an already in-flight silent background prefetch for [cascadeId] to active user-waiting
+     * top loading (`LOADING_REMOTE`) with ZERO duplicate RPCs and immediate reveal upon arrival.
+     */
+    public fun promoteInFlightHistoryPrefetch(
+        cascadeId: String,
+        beforeStepIndex: Int? = null,
+        revealOnCompletion: Boolean = true,
+    ): HistoryPrefetchPromotionResult {
+        val result = historyPagingEngine.promoteInFlightPrefetchToUserWaiting(
+            cascadeId = cascadeId,
+            beforeStepIndex = beforeStepIndex,
+            revealOnCompletion = revealOnCompletion,
+        )
+        chatStore.setHistoryPaginationTopState(cascadeId, result.topState)
+        return result
+    }
+
+    /** Begins tracking a local history expansion (`<= 150ms` stays `IDLE`, `> 150ms` at top -> `LOADING_LOCAL_DELAYED`). */
+    public fun beginLocalHistoryExpand(
+        scope: ChatPagingScopeKey,
+        isAtTopBoundary: Boolean = true,
+    ): HistoryPaginationTopState {
+        val state = historyPagingEngine.beginLocalHistoryExpand(scope, isAtTopBoundary)
+        chatStore.setHistoryPaginationTopState(scope.cascadeId, state)
+        return state
+    }
+
+    /** Polls the 150ms delayed loading threshold for an in-progress local history expansion. */
+    public fun pollLocalHistoryExpandDelay(
+        scope: ChatPagingScopeKey,
+        isAtTopBoundary: Boolean = true,
+    ): HistoryPaginationTopState {
+        val state = historyPagingEngine.pollLocalHistoryExpandDelay(scope, isAtTopBoundary)
+        chatStore.setHistoryPaginationTopState(scope.cascadeId, state)
+        return state
+    }
+
+    /** Completes a local history expansion and clears any delayed loading indicator. */
+    public fun completeLocalHistoryExpand(
+        scope: ChatPagingScopeKey,
+    ): HistoryPaginationTopState {
+        val state = historyPagingEngine.completeLocalHistoryExpand(scope)
+        chatStore.setHistoryPaginationTopState(scope.cascadeId, state)
+        return state
+    }
+
+    /** Returns the current unified [HistoryPaginationTopState] for [cascadeId]. */
+    public fun currentHistoryPaginationTopState(cascadeId: String): HistoryPaginationTopState =
+        chatStore.state.value.historyPaginationTopStateFor(cascadeId)
 
     /**
      * Unified single entry point for all 3 history paging triggers (`POST_ENTRY_IDLE`,
@@ -3793,15 +3976,22 @@ public class AntigravityCoreCoordinator(
     public suspend fun requestEarlierHistoryPage(
         request: ChatHistoryPageRequest,
     ): ChatHistoryPageOutcome {
+        val enrichedRequest = if (request.operationId != null && request.startContentRevision != null) {
+            request
+        } else {
+            request.copy(
+                operationId = request.operationId ?: OperationDiagnosticTrace.shared.nextOperationId(),
+                startContentRevision = request.startContentRevision ?: chatStore.contentRevision(request.cascadeId),
+            )
+        }
         val outcome = historyPagingEngine.requestEarlierHistoryPage(
-            request = request,
+            request = enrichedRequest,
             transport = historyPagingTransport,
         )
         if (outcome.source == ChatHistoryPageSource.RANGE_CACHE_HIT) {
             connectionStore.activeClient()?.operationTrace?.recordCacheLookup(CacheLookupTier.L1_MEMORY)
         }
         if (outcome.appliedToVisibleTimeline && outcome.steps.isNotEmpty()) {
-            chatStore.flushResolvedFailedSendDiskCleanup(request.cascadeId)
             val summary = conversationSyncStore.state.value.summaries.firstOrNull {
                 it.cascadeId == request.cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, request.cascadeId)
             }
@@ -3809,6 +3999,9 @@ public class AntigravityCoreCoordinator(
                 cascadeId = request.cascadeId,
                 steps = outcome.steps,
                 summaryUpdatedAtEpochMs = summary?.updatedAtEpochMs ?: 0L,
+                contentRevision = outcome.contentRevision,
+                writeSemantics = StepWriteSemantics.EARLIER_PAGE,
+                expectedHistoryGeneration = outcome.historyGeneration,
             )
         }
         return outcome
@@ -4130,6 +4323,8 @@ public class AntigravityCoreCoordinator(
                     instanceUuidOverride = instanceUuidOverride,
                     triggerSource = ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY,
                     applyToVisibleTimeline = true,
+                    operationId = OperationDiagnosticTrace.shared.nextOperationId(),
+                    startContentRevision = chatStore.contentRevision(cascadeId),
                 ),
                 transport = transport,
             )
@@ -4137,11 +4332,13 @@ public class AntigravityCoreCoordinator(
                 val summary = conversationSyncStore.state.value.summaries.firstOrNull {
                     it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
                 }
-                chatStore.flushResolvedFailedSendDiskCleanup(cascadeId)
                 chatStore.persistLiveStepsSnapshot(
                     cascadeId = cascadeId,
                     steps = outcome.steps,
                     summaryUpdatedAtEpochMs = summary?.updatedAtEpochMs ?: 0L,
+                    contentRevision = outcome.contentRevision,
+                    writeSemantics = StepWriteSemantics.EARLIER_PAGE,
+                    expectedHistoryGeneration = outcome.historyGeneration,
                 )
             }
             chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { outcome.steps }
@@ -4239,7 +4436,7 @@ public class AntigravityCoreCoordinator(
                 allowCrossHostFailover = false,
             )
             lastBackendActivityAtMs = currentTimeMillis()
-            steps
+            steps.filter { it.stepIndex >= startIndex }
         } finally {
             activeForegroundSyncCount.update { (it - 1).coerceAtLeast(0) }
         }
@@ -4461,6 +4658,12 @@ public class AntigravityCoreCoordinator(
                                                 steps = update.steps,
                                                 totalLengthHint = update.totalLength,
                                                 isSnapshotComplete = update.isSnapshotComplete,
+                                                writeSemantics = if (update.isSnapshotComplete) {
+                                                    StepWriteSemantics.TAIL_REFRESH
+                                                } else {
+                                                    StepWriteSemantics.LIVE_DELTA
+                                                },
+                                                readSource = ChatStepReadSource.LIVE_STREAM_DELTA,
                                             )
                                             chatStore.flushResolvedFailedSendDiskCleanup(cascadeId)
                                         }
@@ -4558,7 +4761,12 @@ public class AntigravityCoreCoordinator(
                                                 null
                                             }
                                             if (!caughtUp.isNullOrEmpty() && caughtUp != effectiveSteps) {
-                                                chatStore.applyLiveSteps(cascadeId, caughtUp)
+                                                chatStore.applyLiveSteps(
+                                                    cascadeId = cascadeId,
+                                                    steps = caughtUp,
+                                                    writeSemantics = StepWriteSemantics.TAIL_REFRESH,
+                                                    readSource = ChatStepReadSource.LIVE_WATCHDOG_CATCH_UP,
+                                                )
                                                 chatStore.flushResolvedFailedSendDiskCleanup(cascadeId)
                                                 reconcileLiveRunStatusAndOptimisticWindow(
                                                     cascadeId = cascadeId,
@@ -4578,7 +4786,14 @@ public class AntigravityCoreCoordinator(
                                                         isSnapshotComplete = true,
                                                     )
                                                 )
-                                                runCatching { chatStore.persistLiveStepsSnapshot(cascadeId, caughtUp) }
+                                                runCatching {
+                                                    chatStore.persistLiveStepsSnapshot(
+                                                        cascadeId = cascadeId,
+                                                        steps = caughtUp,
+                                                        contentRevision = chatStore.contentRevision(cascadeId),
+                                                        writeSemantics = StepWriteSemantics.TAIL_REFRESH,
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -4632,7 +4847,12 @@ public class AntigravityCoreCoordinator(
                                             if (!streamDeliveredDuringCatchUp && (tailProgressed || (activelyRunning && reachedTerminal))) {
                                                 val resolvedSteps = caughtUp!!
                                                 val derivedRun = derivedTerminalRunStatus(resolvedSteps)
-                                                chatStore.applyLiveSteps(cascadeId, resolvedSteps)
+                                                chatStore.applyLiveSteps(
+                                                    cascadeId = cascadeId,
+                                                    steps = resolvedSteps,
+                                                    writeSemantics = StepWriteSemantics.TAIL_REFRESH,
+                                                    readSource = ChatStepReadSource.LIVE_WATCHDOG_CATCH_UP,
+                                                )
                                                 chatStore.flushResolvedFailedSendDiskCleanup(cascadeId)
                                                 reconcileLiveRunStatusAndOptimisticWindow(
                                                     cascadeId = cascadeId,
@@ -4651,7 +4871,14 @@ public class AntigravityCoreCoordinator(
                                                         isSnapshotComplete = true,
                                                     )
                                                 )
-                                                runCatching { chatStore.persistLiveStepsSnapshot(cascadeId, resolvedSteps) }
+                                                runCatching {
+                                                    chatStore.persistLiveStepsSnapshot(
+                                                        cascadeId = cascadeId,
+                                                        steps = resolvedSteps,
+                                                        contentRevision = chatStore.contentRevision(cascadeId),
+                                                        writeSemantics = StepWriteSemantics.TAIL_REFRESH,
+                                                    )
+                                                }
                                                 monitor.watchdogTriggeredReconnect = true
                                                 monitor.watchdogRecoveredSteps = true
                                                 streamCollectorJob.cancel(StaleStreamReconnectCancel())
@@ -4682,7 +4909,14 @@ public class AntigravityCoreCoordinator(
                             if (latestSteps.isNotEmpty() && latestSteps != lastPersistedSteps) {
                                 lastPersistedSteps = latestSteps
                                 lastPersistedCount = latestSteps.size
-                                runCatching { chatStore.persistLiveStepsSnapshot(cascadeId, latestSteps) }
+                                runCatching {
+                                    chatStore.persistLiveStepsSnapshot(
+                                        cascadeId = cascadeId,
+                                        steps = latestSteps,
+                                        contentRevision = chatStore.contentRevision(cascadeId),
+                                        writeSemantics = StepWriteSemantics.TAIL_REFRESH,
+                                    )
+                                }
                             }
                             if (!isActive) break
                             val isStillRunning = isConversationActivelyRunning(cascadeId)
@@ -5432,6 +5666,10 @@ public class AntigravityCoreCoordinator(
                 recordChatOpenStage(cascadeId, "partialMissed")
             }
             recordChatOpenStage(cascadeId, "merged")
+            val syncCompleteness = evaluateChatTimelineCompleteness(cascadeId)
+            if (syncCompleteness.isRemoteCaughtUp) {
+                recordChatOpenStage(cascadeId, ChatOpenTimeline.STAGE_REMOTE_CONFIRMED_CAUGHT_UP)
+            }
             lastBackendActivityAtMs = currentTimeMillis()
             if (steps.isNotEmpty() || latestPageRunStatus != null) {
                 reconcileLiveRunStatusAndOptimisticWindow(
@@ -13546,18 +13784,48 @@ public class AntigravityCoreCoordinator(
     public suspend fun repairStepDetailIfNeeded(
         stepIndex: Int,
         cascadeId: String = chatStore.state.value.activeCascadeId,
+    ): CascadeStep? = repairStepDetailWithReason(
+        stepIndex = stepIndex,
+        cascadeId = cascadeId,
+        reason = StepDetailRepairReason.USER_EXPANDED_TOOL,
+    )
+
+    /**
+     * Repairs a single step's missing tool/approval detail with explicit priority & deferral:
+     * - [StepDetailRepairReason.APPROVAL_VERIFICATION] and [StepDetailRepairReason.USER_EXPANDED_TOOL]
+     *   execute immediately (approvals are always verified before user action).
+     * - [StepDetailRepairReason.DEFERRED_TOOL_DETAIL] defers when no readable body has rendered yet
+     *   while a foreground tail sync is active so readable body text paints first.
+     */
+    @Throws(Throwable::class)
+    public suspend fun repairStepDetailWithReason(
+        stepIndex: Int,
+        cascadeId: String = chatStore.state.value.activeCascadeId,
+        reason: StepDetailRepairReason = StepDetailRepairReason.DEFERRED_TOOL_DETAIL,
     ): CascadeStep? {
         if (isVerificationMode || cascadeId.isBlank() || stepIndex < 0) return null
+        if (reason == StepDetailRepairReason.DEFERRED_TOOL_DETAIL) {
+            val completeness = evaluateChatTimelineCompleteness(cascadeId)
+            val isSyncInFlight = cascadeId in chatStore.state.value.inFlightForegroundSyncCascadeIds
+            if (isSyncInFlight && !completeness.hasReadableBody) {
+                return null
+            }
+        }
         val client = connectionStore.activeClient() ?: return null
         val summary = conversationSyncStore.state.value.summaries.firstOrNull { it.cascadeId == cascadeId }
-        val repaired = client.fetchSingleStepDetailJson(
-            cascadeId = cascadeId,
-            stepIndex = stepIndex,
-            instanceUuidOverride = summary?.originInstanceUuid,
-            allowCrossHostFailover = summary?.isCloud == true,
-        ) ?: return null
-        chatStore.replaceRepairedStep(cascadeId, repaired)
-        return repaired
+        chatStore.setRepairingStepDetail(cascadeId, isRepairing = true, reason = reason)
+        return try {
+            val repaired = client.fetchSingleStepDetailJson(
+                cascadeId = cascadeId,
+                stepIndex = stepIndex,
+                instanceUuidOverride = summary?.originInstanceUuid,
+                allowCrossHostFailover = summary?.isCloud == true,
+            ) ?: return null
+            chatStore.replaceRepairedStep(cascadeId, repaired, reason = reason)
+            repaired
+        } finally {
+            chatStore.setRepairingStepDetail(cascadeId, isRepairing = false)
+        }
     }
 
     private fun parseElapsedSeconds(rawLabel: String?): Int {

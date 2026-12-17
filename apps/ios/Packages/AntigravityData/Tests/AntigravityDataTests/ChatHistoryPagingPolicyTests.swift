@@ -16,7 +16,7 @@ struct ChatHistoryPagingPolicyTests {
             isInitialStepsLoading: true
         )
 
-        // 0 hidden items -> never expands locally
+        // 0 hidden items with confirmed beginning (`knownTotalStepCount == 40`) -> never expands locally, emits exhaustedEarliest
         let decision0 = engine.evaluate(
             scope: scope,
             viewport: ViewportScrollSignals(
@@ -27,12 +27,41 @@ struct ChatHistoryPagingPolicyTests {
                 isDecelerating: true,
                 hasSettledInitialScroll: true
             ),
-            steps: StepWindowMetrics(oldestLoadedStepIndex: 0, oldestContiguousCachedStepIndex: 0, hasUnloadedServerHistoryPrefix: false),
+            steps: StepWindowMetrics(
+                oldestLoadedStepIndex: 0,
+                oldestContiguousCachedStepIndex: 0,
+                knownTotalStepCount: 40,
+                hasUnloadedServerHistoryPrefix: false
+            ),
             localWindow: LocalDisplayWindowMetrics(totalLocalDisplayItemCount: 40, hiddenLocalPrefixItemCount: 0, estimatedHiddenPrefixHeightPts: 0),
             env: offlineAndBusyEnv
         )
         #expect(!decision0.localExpandPlan.shouldExpand)
         #expect(decision0.topFeedbackState.kind == .endOfHistory)
+        #expect(decision0.topState.phase == .exhaustedEarliest)
+
+        // Unknown total (`knownTotalStepCount == 0`, unconfirmed beginning) must NEVER emit exhaustedEarliest
+        let decisionUnknownTotal = engine.evaluate(
+            scope: scope,
+            viewport: ViewportScrollSignals(
+                viewportHeightPts: 800,
+                distanceToLocalTopPts: 100,
+                upwardVelocityPtsPerSec: 1800,
+                isDragging: true,
+                isDecelerating: true,
+                hasSettledInitialScroll: true
+            ),
+            steps: StepWindowMetrics(
+                oldestLoadedStepIndex: 0,
+                oldestContiguousCachedStepIndex: 0,
+                knownTotalStepCount: 0,
+                hasUnloadedServerHistoryPrefix: false
+            ),
+            localWindow: LocalDisplayWindowMetrics(totalLocalDisplayItemCount: 40, hiddenLocalPrefixItemCount: 0, estimatedHiddenPrefixHeightPts: 0),
+            env: ChatPagingEnvironmentState(networkTier: .excellentWiFi, isNetworkReachable: true)
+        )
+        #expect(decisionUnknownTotal.topState.phase == .idle)
+        #expect(!decisionUnknownTotal.topState.shouldShowExhaustedEarliest)
 
         // 1, 59, 60, 61, 300 hidden items: expand smoothly offline during active drag & deceleration AND while isInitialStepsLoading == true
         for hiddenCount in [1, 59, 60, 61, 300] {

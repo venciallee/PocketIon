@@ -1933,7 +1933,14 @@ internal fun EvidenceGroupHeaderRow(
                 .minOrNull()
         }
     }
-    val baseDurationSeconds = remember(item.id, item.cachedWorkedDurationSeconds, item.steps.size) {
+    val baseDurationSeconds = remember(
+        item.id,
+        item.cachedWorkedDurationSeconds,
+        item.startedAtEpochMs,
+        item.endedAtEpochMs,
+        item.absorbedThinkingSeconds,
+        item.steps.size,
+    ) {
         item.resolveWorkedDurationSeconds()
     }
     val isSummaryExpanded = if (canExpandActions) expanded else planExpanded

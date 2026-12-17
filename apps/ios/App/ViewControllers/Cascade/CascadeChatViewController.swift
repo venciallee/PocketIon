@@ -55,6 +55,7 @@ public struct CascadeChatViewController: View {
         var topRevealWatcherTask: Task<Void, Never>? = nil
         var lastViewportHeightPts: Double = 800.0
         var lastDistanceFromBottomPts: Double = 0.0
+        var lastDistanceToLocalTopPts: Double = 800.0
 
         func beginTopRevealWindow() -> UInt64 {
             topRevealWatcherTask?.cancel()
@@ -405,23 +406,27 @@ public struct CascadeChatViewController: View {
             return true
         }
         if store.displayItems.isEmpty {
-            return store.isLoadingSteps
+            return store.isLoadingInitialChat
                 || store.isCascadeStreaming
         }
-        if isLoadingEarlierServerHistoryForActiveCascade {
+        if isLoadingEarlierServerHistoryForActiveCascade
+            || store.activeHistoryPaginationTopState.shouldShowTopLoading {
             return false
         }
-        return store.isLoadingSteps && (!store.isCascadeStreaming || isAwaitingHistoricalPrefix)
+        return store.isLoadingInitialChat && (!store.isCascadeStreaming || isAwaitingHistoricalPrefix)
     }
 
     private var floatingHistoryLoadingPillState: (title: String, accessibilityId: String)? {
         if isPullRefreshing {
             return nil
         }
-        // Local immediate expansion never flashes a floating loading pill (zero flicker).
-        // Remote earlier-history catch-up renders in the stable-layout top feedback row
-        // (`.loadEarlierServerHistory`) to avoid duplicate banners.
-        if isLoadingEarlierServerHistoryForActiveCascade && hasUnloadedServerHistoryPrefix {
+        // Strictly separate initial load, latest sync, and earlier history pagination:
+        // earlier-history pagination renders exclusively in the constant-height top slot
+        // (`historyTopStatusSlot`) — never in the floating pill, and never clobbering latest sync.
+        if !store.isSyncingLatestSteps
+            && !isActivelyConnectingForChat
+            && (isLoadingEarlierServerHistoryForActiveCascade
+                || store.activeHistoryPaginationTopState.shouldShowTopLoading) {
             return nil
         }
         guard isShowingHistoryLoadPill else { return nil }
@@ -461,6 +466,95 @@ public struct CascadeChatViewController: View {
         return (
             lang.t("Syncing latest messages...", "正在同步最新消息..."),
             "chat-loading-steps"
+        )
+    }
+
+    /// Resolves the unified `HistoryPaginationTopState` for the constant-height top status slot.
+    private func resolvedHistoryTopPaginationState(
+        allDisplayItemCount: Int,
+        hiddenPrefixCount: Int,
+        bufferedCachedSteps: Int
+    ) -> HistoryPaginationTopState {
+        let cid = store.activeCascadeId
+        guard !cid.isEmpty, !isStaticESDDFixtureView, activePendingDraft == nil else {
+            return .idle
+        }
+        let storedState = store.historyPaginationTopState(for: cid)
+        if storedState.phase == .loadingRemote {
+            return storedState
+        }
+        if isLoadingEarlierServerHistoryForActiveCascade {
+            return HistoryPaginationTopState(
+                phase: .loadingRemote,
+                isAtTopBoundary: true,
+                isSilentPrefetchInFlight: false,
+                isRemoteLoadInFlight: true,
+                wasPromotedFromSilentPrefetch: storedState.wasPromotedFromSilentPrefetch,
+                activeRequestRange: storedState.activeRequestRange
+            )
+        }
+        if storedState.phase == .loadingLocalDelayed {
+            return storedState
+        }
+        if hiddenPrefixCount > 0 || bufferedCachedSteps > 0 {
+            return HistoryPaginationTopState(
+                phase: .idle,
+                isAtTopBoundary: storedState.isAtTopBoundary,
+                isSilentPrefetchInFlight: storedState.isSilentPrefetchInFlight,
+                isLocalExpandPending: storedState.isLocalExpandPending,
+                localExpandStartedAtMonotonicMs: storedState.localExpandStartedAtMonotonicMs
+            )
+        }
+        if let failure = activeEarlierHistoryFailure {
+            return HistoryPaginationTopState(
+                phase: .retryableError,
+                isAtTopBoundary: storedState.isAtTopBoundary,
+                failedBeforeStepIndex: failure.beforeStepIndex,
+                errorMessage: failure.message
+            )
+        }
+        if storedState.phase == .retryableError {
+            return storedState
+        }
+        let stepMetrics = store.evaluateStepWindowMetrics(
+            for: cid,
+            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
+        )
+        let localWindow = LocalDisplayWindowMetrics(
+            totalLocalDisplayItemCount: allDisplayItemCount,
+            hiddenLocalPrefixItemCount: hiddenPrefixCount,
+            estimatedHiddenPrefixHeightPts: 0
+        )
+        let canExhaust = HistoryPaginationTopState.canEmitExhaustedEarliest(
+            steps: stepMetrics,
+            localWindow: localWindow,
+            failedBoundary: activeEarlierHistoryFailure?.beforeStepIndex
+        )
+        if (!store.isDeviceNetworkReachable || store.isNetworkingSuspended) && !canExhaust {
+            if hasUnloadedServerHistoryPrefix
+                || !stepMetrics.missingGaps.isEmpty
+                || (stepMetrics.loadedStepsNotEmpty && !stepMetrics.hasConfirmedBeginningOfHistory) {
+                return HistoryPaginationTopState(
+                    phase: .offlineCachedOnly,
+                    isAtTopBoundary: storedState.isAtTopBoundary
+                )
+            }
+        }
+        if storedState.phase == .offlineCachedOnly && (!store.isDeviceNetworkReachable || store.isNetworkingSuspended) {
+            return storedState
+        }
+        if canExhaust
+            && allDisplayItemCount > ChatTailWindowPolicy.defaultPageSize
+            && !store.isAutoScrollPinnedToBottom {
+            return HistoryPaginationTopState(
+                phase: .exhaustedEarliest,
+                isAtTopBoundary: storedState.isAtTopBoundary
+            )
+        }
+        return HistoryPaginationTopState(
+            phase: .idle,
+            isAtTopBoundary: storedState.isAtTopBoundary,
+            isSilentPrefetchInFlight: storedState.isSilentPrefetchInFlight
         )
     }
 
@@ -674,6 +768,13 @@ public struct CascadeChatViewController: View {
 
         let newlyRevealedCount = max(0, currentHiddenPrefixCount - expanded.hiddenPrefixCount)
         let shouldPrepOffMain = !store.isVerificationMode && newlyRevealedCount > 40
+        let effectiveDistanceFromTop = triggerDistanceFromTopPts ?? scrollBookkeeping.lastDistanceToLocalTopPts
+        let isAtTopBoundary = effectiveDistanceFromTop <= ChatHistoryPagingConstants.topBoundaryEpsilonPts
+        _ = store.beginLocalHistoryExpand(
+            cascadeId: targetCascadeId,
+            isAtTopBoundary: isAtTopBoundary,
+            scheduleDelayTimer: shouldPrepOffMain
+        )
         let commitExpandedWindow: @MainActor () -> Void = {
             var transaction = Transaction()
             transaction.disablesAnimations = true
@@ -683,6 +784,7 @@ public struct CascadeChatViewController: View {
                 hiddenSuffixCount = nextHiddenSuffix
                 lastTotalDisplayItemCount = allItemIds.count
             }
+            _ = store.completeLocalHistoryExpand(cascadeId: targetCascadeId)
             let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds &- prepStartNs) / 1_000_000.0
             store.historyPagingEngine.instrumentation.recordLocalPrepLatency(ms: elapsedMs)
 
@@ -734,6 +836,7 @@ public struct CascadeChatViewController: View {
                     if scrollBookkeeping.localPagePrepToken == prepToken {
                         isLoadingOlderMessages = false
                         scrollBookkeeping.isLocalPagePrepInFlight = false
+                        _ = store.completeLocalHistoryExpand(cascadeId: targetCascadeId)
                     }
                     return
                 }
@@ -787,6 +890,7 @@ public struct CascadeChatViewController: View {
 
         scrollBookkeeping.lastViewportHeightPts = signals.viewportHeightPts
         scrollBookkeeping.lastDistanceFromBottomPts = distanceFromBottomPts
+        scrollBookkeeping.lastDistanceToLocalTopPts = signals.distanceToLocalTopPts
 
         // Re-expand trimmed bottom suffix smoothly when scrolling downward toward latest messages.
         if hiddenSuffixCount > 0 && distanceFromBottomPts <= signals.viewportHeightPts * 1.5 {
@@ -800,16 +904,8 @@ public struct CascadeChatViewController: View {
             }
         }
 
-        let oldestLoadedStepIdx = store.activeSteps.first?.stepIndex ?? 0
-        let contiguousCacheFloor = store.cachedContiguousFloorBefore(
-            cascadeId: targetCid,
-            beforeStepIndex: oldestLoadedStepIdx
-        )
-        let knownTotalSteps = max(0, store.activeSummary?.stepCount ?? 0)
-        let stepMetrics = StepWindowMetrics(
-            oldestLoadedStepIndex: oldestLoadedStepIdx,
-            oldestContiguousCachedStepIndex: contiguousCacheFloor,
-            knownTotalStepCount: knownTotalSteps,
+        let stepMetrics = store.evaluateStepWindowMetrics(
+            for: targetCid,
             hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
         )
         let bufferedSteps = stepMetrics.bufferedCachedStepsAboveLoaded
@@ -836,6 +932,7 @@ public struct CascadeChatViewController: View {
             triggerSource: .scrollProgress,
             localPageSize: ChatTailWindowPolicy.defaultPageSize
         )
+        store.setHistoryPaginationTopState(decision.topState, for: targetCid)
 
         if decision.cancelSpeculativePrefetch {
             store.cancelSpeculativeHistoryPrefetch(
@@ -867,12 +964,18 @@ public struct CascadeChatViewController: View {
             let prepToken = scrollBookkeeping.localPagePrepToken
             let revealToken = scrollBookkeeping.beginTopRevealWindow()
             scrollBookkeeping.isLocalPagePrepInFlight = true
+            _ = store.beginLocalHistoryExpand(
+                cascadeId: targetCid,
+                isAtTopBoundary: signals.isAtTopBoundary,
+                scheduleDelayTimer: true
+            )
             scrollBookkeeping.localPagePrepTask?.cancel()
             scrollBookkeeping.localPagePrepTask = Task { @MainActor in
                 defer {
                     if scrollBookkeeping.localPagePrepToken == prepToken {
                         scrollBookkeeping.isLocalPagePrepInFlight = false
                     }
+                    _ = store.completeLocalHistoryExpand(cascadeId: targetCid)
                     scrollBookkeeping.endTopRevealWindow(token: revealToken)
                 }
                 _ = await store.revealCachedEarlierHistoryPage(
@@ -883,7 +986,7 @@ public struct CascadeChatViewController: View {
             }
         }
 
-        // 2. Unified remote relay dispatch (prefetch-to-cache even when hiddenPrefixCount > 0, or explicit pull-past-top).
+        // 2. Unified remote relay dispatch (silent prefetch-to-cache, zero-duplicate in-flight promotion, or explicit load).
         switch decision.remotePrefetchPlan.action {
         case .prefetchToCache:
             if let range = decision.remotePrefetchPlan.targetRange {
@@ -895,6 +998,14 @@ public struct CascadeChatViewController: View {
                     applyToVisibleTimeline: false
                 )
             }
+        case .adoptInFlightAsExplicit:
+            scrollBookkeeping.isAutoScrollPinnedSnapshot = false
+            store.isAutoScrollPinnedToBottom = false
+            _ = store.promoteInFlightHistoryPrefetch(
+                cascadeId: targetCid,
+                beforeStepIndex: decision.remotePrefetchPlan.targetRange?.endExclusive,
+                revealOnCompletion: true
+            )
         case .explicitLoad:
             scrollBookkeeping.isAutoScrollPinnedSnapshot = false
             store.isAutoScrollPinnedToBottom = false
@@ -925,13 +1036,8 @@ public struct CascadeChatViewController: View {
         guard idlePreloadedCascadeId != targetCid else { return }
 
         let evaluateIdle: @MainActor () -> RemotePrefetchPlan = {
-            let oldestLoaded = store.activeSteps.first?.stepIndex ?? 0
-            let contiguousFloor = store.cachedContiguousFloorBefore(cascadeId: targetCid, beforeStepIndex: oldestLoaded)
-            let knownTotal = max(0, store.activeSummary?.stepCount ?? 0)
-            let stepsMetrics = StepWindowMetrics(
-                oldestLoadedStepIndex: oldestLoaded,
-                oldestContiguousCachedStepIndex: contiguousFloor,
-                knownTotalStepCount: knownTotal,
+            let stepsMetrics = store.evaluateStepWindowMetrics(
+                for: targetCid,
                 hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
             )
             let localMetrics = LocalDisplayWindowMetrics(
@@ -1068,6 +1174,149 @@ public struct CascadeChatViewController: View {
     }
 
     #if canImport(UIKit)
+    /// Constant-height (`44pt`) top feedback slot so toggling between `.idle`, `.loadingLocalDelayed`,
+    /// `.loadingRemote`, `.retryableError`, `.offlineCachedOnly`, and `.exhaustedEarliest` NEVER
+    /// inserts/deletes cells, changes cell height, shifts visible messages, or interrupts fling inertia.
+    private static let topStatusSlotHeight: CGFloat = 44
+
+    @ViewBuilder
+    private func historyTopStatusSlotView(
+        topState: HistoryPaginationTopState,
+        hiddenPrefixCount: Int,
+        bufferedCachedSteps: Int,
+        scrollProxy: ScrollViewProxy,
+        allItemIds: [String],
+        firstRenderedItemId: String?
+    ) -> some View {
+        ZStack {
+            switch topState.phase {
+            case .exhaustedEarliest:
+                HStack(spacing: 8) {
+                    Rectangle()
+                        .fill(AntigravityTheme.glassHairline.opacity(0.6))
+                        .frame(height: 0.5)
+                    Text(lang.t("Reached earliest message", "已到达最早消息"))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(AntigravityTheme.inkMuted)
+                        .fixedSize()
+                    Rectangle()
+                        .fill(AntigravityTheme.glassHairline.opacity(0.6))
+                        .frame(height: 0.5)
+                }
+                .padding(.horizontal, 12)
+                .accessibilityIdentifier("chat-beginning-of-conversation")
+
+            case .loadingLocalDelayed, .loadingRemote:
+                let loadingLabel = lang.t("Loading earlier messages...", "正在加载更早消息...")
+                let accessibilityId = (topState.phase == .loadingLocalDelayed)
+                    ? "btn-load-earlier-messages"
+                    : "btn-load-earlier-server-history"
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(AntigravityTheme.textSecondary)
+                    Text(loadingLabel)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(AntigravityTheme.textSecondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .frame(minHeight: 30)
+                .background(AntigravityTheme.surfaceElevated.opacity(0.9), in: Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(AntigravityTheme.glassHairline.opacity(0.65), lineWidth: 0.75)
+                )
+                .accessibilityLabel(loadingLabel)
+                .accessibilityIdentifier(accessibilityId)
+
+            case .retryableError:
+                let retryLabel = lang.t("Retry loading earlier messages", "加载失败，点击重试")
+                Button {
+                    scrollBookkeeping.isAutoScrollPinnedSnapshot = false
+                    store.isAutoScrollPinnedToBottom = false
+                    store.clearHistoryPagingFailureBoundary(for: store.activeCascadeId)
+                    dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 12, weight: .medium))
+                        Text(retryLabel)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(AntigravityTheme.statusError)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .frame(minHeight: 30)
+                    .background(AntigravityTheme.surfaceElevated.opacity(0.9), in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(AntigravityTheme.statusError.opacity(0.45), lineWidth: 0.75)
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(retryLabel)
+                .accessibilityIdentifier("btn-load-earlier-server-history")
+
+            case .offlineCachedOnly:
+                let offlineLabel = lang.t(
+                    "Offline · Showing cached messages only",
+                    "当前离线，仅显示已缓存消息"
+                )
+                HStack(spacing: 6) {
+                    Image(systemName: "wifi.slash")
+                        .font(.system(size: 12, weight: .medium))
+                    Text(offlineLabel)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(AntigravityTheme.inkMuted)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .frame(minHeight: 30)
+                .background(AntigravityTheme.surfaceElevated.opacity(0.9), in: Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(AntigravityTheme.glassHairline.opacity(0.65), lineWidth: 0.75)
+                )
+                .accessibilityLabel(offlineLabel)
+                .accessibilityIdentifier("btn-load-earlier-server-history")
+
+            case .idle:
+                if hiddenPrefixCount > 0 || bufferedCachedSteps > 0 {
+                    Button {
+                        if hiddenPrefixCount > 0 {
+                            loadOlderMessages(
+                                scrollProxy: scrollProxy,
+                                allItemIds: allItemIds,
+                                currentHiddenPrefixCount: hiddenPrefixCount,
+                                anchorItemId: firstRenderedItemId
+                            )
+                        } else {
+                            scrollBookkeeping.isAutoScrollPinnedSnapshot = false
+                            store.isAutoScrollPinnedToBottom = false
+                            dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
+                        }
+                    } label: {
+                        Color.clear
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(lang.t("Load earlier messages", "加载更早消息"))
+                    .accessibilityIdentifier("btn-load-earlier-messages")
+                } else {
+                    Color.clear
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: Self.topStatusSlotHeight)
+    }
+
     @ViewBuilder
     private func timelineCellView(
         for entry: ChatTimelineEntry,
@@ -1077,126 +1326,15 @@ public struct CascadeChatViewController: View {
         firstRenderedItemId: String?
     ) -> some View {
         switch entry {
-        case .loadEarlier:
-            Button {
-                if hiddenPrefixCount > 0 {
-                    loadOlderMessages(
-                        scrollProxy: scrollProxy,
-                        allItemIds: allItemIds,
-                        currentHiddenPrefixCount: hiddenPrefixCount,
-                        anchorItemId: firstRenderedItemId
-                    )
-                } else {
-                    scrollBookkeeping.isAutoScrollPinnedSnapshot = false
-                    store.isAutoScrollPinnedToBottom = false
-                    dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
-                }
-            } label: {
-                Color.clear
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 12)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(lang.t("Load earlier messages", "加载更早消息"))
-            .accessibilityIdentifier("btn-load-earlier-messages")
-        case .loadEarlierServerHistory(_, let isLoading, let errorMessage, let feedbackKind):
-            if feedbackKind == .endOfHistory {
-                HStack(spacing: 8) {
-                    Rectangle()
-                        .fill(AntigravityTheme.glassHairline.opacity(0.6))
-                        .frame(height: 0.5)
-                    Text(lang.t("Beginning of conversation", "已到对话开头"))
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkMuted)
-                        .fixedSize()
-                    Rectangle()
-                        .fill(AntigravityTheme.glassHairline.opacity(0.6))
-                        .frame(height: 0.5)
-                }
-                .frame(minHeight: 34)
-                .padding(.horizontal, 12)
-                .padding(.top, 4)
-                .padding(.bottom, 8)
-                .accessibilityIdentifier("chat-beginning-of-conversation")
-            } else {
-                let hasError = (feedbackKind == .retryableError || errorMessage != nil) && !isLoading
-                let isOfflineNotice = (feedbackKind == .offlineCachedOnly) && !isLoading && !hasError
-                HStack {
-                    Spacer(minLength: 0)
-                    Button {
-                        guard !isLoading, !isOfflineNotice else { return }
-                        scrollBookkeeping.isAutoScrollPinnedSnapshot = false
-                        store.isAutoScrollPinnedToBottom = false
-                        store.clearHistoryPagingFailureBoundary(for: store.activeCascadeId)
-                        dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
-                    } label: {
-                        HStack(spacing: 6) {
-                            if isLoading {
-                                ProgressView()
-                                    .controlSize(.mini)
-                                    .tint(AntigravityTheme.textSecondary)
-                            } else if hasError {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 12, weight: .medium))
-                            } else if isOfflineNotice {
-                                Image(systemName: "wifi.slash")
-                                    .font(.system(size: 12, weight: .medium))
-                            } else {
-                                Image(systemName: "clock.arrow.circlepath")
-                                    .font(.system(size: 12, weight: .medium))
-                            }
-                            Text(
-                                isLoading
-                                    ? lang.t("Loading earlier messages...", "正在加载更早消息...")
-                                    : (
-                                        hasError
-                                            ? lang.t("Retry loading earlier messages", "加载失败，点击重试")
-                                            : (
-                                                isOfflineNotice
-                                                    ? lang.t("Offline · showing cached messages", "离线 · 仅显示已缓存消息")
-                                                    : lang.t("Load earlier messages", "加载更早消息")
-                                            )
-                                    )
-                            )
-                            .font(.system(size: 12.5, weight: .medium))
-                            .lineLimit(1)
-                        }
-                        .foregroundStyle(
-                            hasError
-                                ? AntigravityTheme.statusError
-                                : (isOfflineNotice ? AntigravityTheme.inkMuted : AntigravityTheme.textSecondary)
-                        )
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .frame(minHeight: 32)
-                        .background(AntigravityTheme.surfaceElevated.opacity(0.9), in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .stroke(
-                                    (hasError ? AntigravityTheme.statusError.opacity(0.45) : AntigravityTheme.glassHairline.opacity(0.65)),
-                                    lineWidth: 0.75
-                                )
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isLoading || isOfflineNotice)
-                    .accessibilityLabel(
-                        hasError
-                            ? lang.t("Retry loading earlier messages", "加载失败，点击重试")
-                            : (
-                                isOfflineNotice
-                                    ? lang.t("Offline · showing cached messages", "离线 · 仅显示已缓存消息")
-                                    : lang.t("Load earlier messages", "加载更早消息")
-                            )
-                    )
-                    .accessibilityIdentifier("btn-load-earlier-server-history")
-                    Spacer(minLength: 0)
-                }
-                .frame(minHeight: 44)
-                .padding(.top, 4)
-                .padding(.bottom, 8)
-            }
+        case .historyTopStatusSlot(let topState, let slotHiddenPrefix, let slotBufferedCached, _):
+            historyTopStatusSlotView(
+                topState: topState,
+                hiddenPrefixCount: slotHiddenPrefix,
+                bufferedCachedSteps: slotBufferedCached,
+                scrollProxy: scrollProxy,
+                allItemIds: allItemIds,
+                firstRenderedItemId: firstRenderedItemId
+            )
         case .singleStep(
             let step,
             let isTrailingItem,
@@ -1946,44 +2084,25 @@ public struct CascadeChatViewController: View {
                                 let inlineSubagentWaitings = subagentWaitings.filter {
                                     $0.waitingInteractionKey != dockedWaitingKey && $0.effectiveRequestedInteraction != nil
                                 }
+                                let bufferedCachedSteps = store.bufferedCachedStepsAboveLoaded(for: store.activeCascadeId)
+                                let resolvedTopPaginationState = resolvedHistoryTopPaginationState(
+                                    allDisplayItemCount: allDisplayItems.count,
+                                    hiddenPrefixCount: hiddenPrefixCount,
+                                    bufferedCachedSteps: bufferedCachedSteps
+                                )
                                 let timelineEntries: [ChatTimelineEntry] = {
                                     var entries: [ChatTimelineEntry] = []
                                     entries.reserveCapacity(renderedRows.count + inlineSubagentWaitings.count + 3)
-                                    let earlierHistoryFailure = activeEarlierHistoryFailure
-                                    let isLoadingEarlierServer = isLoadingEarlierServerHistoryForActiveCascade
-                                    let bufferedCachedSteps = store.bufferedCachedStepsAboveLoaded(for: store.activeCascadeId)
                                     let firstStepIdx = store.activeSteps.first?.stepIndex ?? 0
-                                    if hiddenPrefixCount > 0 {
-                                        entries.append(.loadEarlier(hiddenCount: hiddenPrefixCount))
-                                    } else if bufferedCachedSteps > 0 {
-                                        entries.append(.loadEarlier(hiddenCount: bufferedCachedSteps))
-                                    } else if hasUnloadedServerHistoryPrefix, firstStepIdx > 0 {
-                                        let feedbackKind: ChatHistoryTopFeedbackKind = {
-                                            if isLoadingEarlierServer { return .loadingRemote }
-                                            if earlierHistoryFailure != nil { return .retryableError }
-                                            if !store.isDeviceNetworkReachable || store.isNetworkingSuspended {
-                                                return .offlineCachedOnly
-                                            }
-                                            return .none
-                                        }()
+                                    if !renderedRows.isEmpty {
+                                        // Persistent constant-ID, constant-height (`44pt`) top status slot:
+                                        // never inserted/removed across phase transitions -> 0pt jump & 0 inertia interruption.
                                         entries.append(
-                                            .loadEarlierServerHistory(
-                                                earlierCount: firstStepIdx,
-                                                isLoading: isLoadingEarlierServer,
-                                                errorMessage: earlierHistoryFailure?.message,
-                                                feedbackKind: feedbackKind
-                                            )
-                                        )
-                                    } else if !hasUnloadedServerHistoryPrefix
-                                                && firstStepIdx == 0
-                                                && allDisplayItems.count > ChatTailWindowPolicy.defaultPageSize
-                                                && !store.isAutoScrollPinnedToBottom {
-                                        entries.append(
-                                            .loadEarlierServerHistory(
-                                                earlierCount: 0,
-                                                isLoading: false,
-                                                errorMessage: nil,
-                                                feedbackKind: .endOfHistory
+                                            .historyTopStatusSlot(
+                                                topState: resolvedTopPaginationState,
+                                                hiddenPrefixCount: hiddenPrefixCount,
+                                                bufferedCachedSteps: bufferedCachedSteps,
+                                                earlierCount: firstStepIdx
                                             )
                                         )
                                     }
@@ -2109,9 +2228,10 @@ public struct CascadeChatViewController: View {
                                     hasher.combine(latestAssistantReplyStepId)
                                     hasher.combine(allDisplayItems.count)
                                     hasher.combine(hiddenPrefixCount)
+                                    hasher.combine(bufferedCachedSteps)
                                     hasher.combine(effectiveHiddenSuffixCount)
                                     hasher.combine(hasUnloadedServerHistoryPrefix)
-                                    hasher.combine(hasUnloadedServerHistoryPrefix && isLoadingEarlierServerHistoryForActiveCascade)
+                                    hasher.combine(resolvedTopPaginationState)
                                     hasher.combine(activeEarlierHistoryFailure?.message)
                                     hasher.combine(renderedRows.count)
                                     hasher.combine(store.isCascadeStreaming)
@@ -2169,8 +2289,8 @@ public struct CascadeChatViewController: View {
                                     scrollToBottomNonce: store.userScrollToBottomNonce,
                                     hasSettledInitialScroll: hasSettledInitialScroll,
                                     onAttachController: { controller in
-                                        controller?.onFirstVisibleContent = { [weak store] id in
-                                            store?.kmpEngine?.recordChatOpenStage(cascadeId: id, stage: "visible")
+                                        controller?.onVisibilityMilestone = { [weak store] id, stage in
+                                            store?.recordChatOpenStage(stage, for: id)
                                         }
                                         controller?.onFirstReadableContent = { [weak store] id in
                                             store?.kmpEngine?.recordChatOpenStage(cascadeId: id, stage: "readable")
@@ -5391,12 +5511,13 @@ private struct ChatScrollViewPullToRefreshBridge: UIViewRepresentable {
 /// Keeping `.evidenceGroupHeader` and `.evidenceStepRow` isolated from unrelated streaming/host
 /// fields prevents expanded historical tool-call cards from reconfiguring on every streaming tick.
 private enum ChatTimelineEntry: Identifiable, Equatable {
-    case loadEarlier(hiddenCount: Int)
-    case loadEarlierServerHistory(
-        earlierCount: Int,
-        isLoading: Bool,
-        errorMessage: String?,
-        feedbackKind: ChatHistoryTopFeedbackKind
+    static let historyTopStatusSlotId = "chat-history-top-status-slot"
+
+    case historyTopStatusSlot(
+        topState: HistoryPaginationTopState,
+        hiddenPrefixCount: Int,
+        bufferedCachedSteps: Int,
+        earlierCount: Int
     )
     case singleStep(
         step: CascadeStep,
@@ -5455,12 +5576,8 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
 
     var id: String {
         switch self {
-        case .loadEarlier:
-            return "btn-load-earlier-messages"
-        case .loadEarlierServerHistory(_, _, _, let feedbackKind):
-            return feedbackKind == .endOfHistory
-                ? "chat-beginning-of-conversation"
-                : "btn-load-earlier-server-history"
+        case .historyTopStatusSlot:
+            return Self.historyTopStatusSlotId
         case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _):
             return "\(step.id)-\(step.type.rawValue)"
         case .evidenceGroupHeader(let groupId, _, _, _, _, _, _, _, _, _, _):
@@ -5486,8 +5603,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
     }
 
     var isContentRow: Bool {
-        if case .loadEarlier = self { return false }
-        if case .loadEarlierServerHistory = self { return false }
+        if case .historyTopStatusSlot = self { return false }
         return true
     }
 
@@ -5505,7 +5621,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
 
     var reuseKind: CellReuseKind {
         switch self {
-        case .loadEarlier, .loadEarlierServerHistory, .subagentBlockedHeader, .trailingLiveRunning, .backgroundSummary, .offlineReconnecting:
+        case .historyTopStatusSlot, .subagentBlockedHeader, .trailingLiveRunning, .backgroundSummary, .offlineReconnecting:
             return .chrome
         case .evidenceGroupHeader:
             return .evidenceGroupHeader
@@ -5570,8 +5686,13 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     private var currentItemIds: [String] = []
     private var lastCascadeId: String = ""
     private var lastSelectionGeneration: UInt64 = 0
+    private var reportedFirstRowVisible = false
+    private var reportedReadableBodyVisible = false
+    private var reportedLatestReplyVisible = false
+    private var reportedTerminalOutcomeVisible = false
     private var reportedVisibleContent = false
     private var reportedReadableContent = false
+    var onVisibilityMilestone: (@MainActor (String, String) -> Void)?
     var onFirstVisibleContent: (@MainActor (String) -> Void)?
     var onFirstReadableContent: (@MainActor (String) -> Void)?
     private var lastRenderFingerprint: Int = 0
@@ -5799,6 +5920,10 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         let didSwitchCascade = (cascadeId != lastCascadeId)
         let didChangeSelection = didSwitchCascade || (selectionGeneration != lastSelectionGeneration)
         if didChangeSelection {
+            reportedFirstRowVisible = false
+            reportedReadableBodyVisible = false
+            reportedLatestReplyVisible = false
+            reportedTerminalOutcomeVisible = false
             reportedVisibleContent = false
             reportedReadableContent = false
             lastSelectionGeneration = selectionGeneration
@@ -5859,6 +5984,13 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         self.entriesById = newEntriesById
         self.currentItemIds = newIds
         if didSwitchCascade {
+            if !lastCascadeId.isEmpty {
+                onVisibilityMilestone?(lastCascadeId, "leave")
+            }
+            reportedFirstRowVisible = false
+            reportedReadableBodyVisible = false
+            reportedLatestReplyVisible = false
+            reportedTerminalOutcomeVisible = false
             reportedVisibleContent = false
             reportedReadableContent = false
         }
@@ -5941,6 +6073,23 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             }
             return
         }
+        // Zero-jump / zero-inertia-interruption fast-path: when ONLY the constant-height (`44pt`)
+        // persistent top status slot changed phase/content, reconfigure that cell directly in-place
+        // without calling `dataSource.apply` or `layoutIfNeeded()`, preserving exact scroll offset
+        // and active fling deceleration velocity.
+        if newIds == previousIds
+            && changedExistingIds.count == 1
+            && changedExistingIds[0] == ChatTimelineEntry.historyTopStatusSlotId
+            && !didRequestExplicitScroll {
+            if let indexPath = dataSource.indexPath(for: ChatTimelineEntry.historyTopStatusSlotId),
+               let cell = collectionView.cellForItem(at: indexPath) {
+                UIView.performWithoutAnimation {
+                    applyContentConfiguration(to: cell, itemId: ChatTimelineEntry.historyTopStatusSlotId)
+                }
+            }
+            reportOcclusionIfNeeded(deferCallback: true)
+            return
+        }
         if !changedExistingIds.isEmpty {
             snapshot.reconfigureItems(changedExistingIds)
         }
@@ -5968,6 +6117,8 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             shouldPinToBottomOnLayout = false
         } else if shouldSnapToBottomAfterApply {
             shouldPinToBottomOnLayout = true
+        } else if !isAutoScrollPinnedToBottom {
+            shouldPinToBottomOnLayout = false
         }
 
         var configuredIdsInApply: Set<String> = []
@@ -6162,31 +6313,81 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         reportVisibleContentIfNeeded()
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if !lastCascadeId.isEmpty {
+            onVisibilityMilestone?(lastCascadeId, "leave")
+        }
+    }
+
     private func reportVisibleContentIfNeeded() {
-        guard (!reportedVisibleContent || !reportedReadableContent),
-              !lastCascadeId.isEmpty,
+        guard !lastCascadeId.isEmpty,
+              (onVisibilityMilestone != nil || onFirstVisibleContent != nil || onFirstReadableContent != nil),
               let collectionView, collectionView.window != nil, !collectionView.isHidden else { return }
+        if reportedFirstRowVisible && reportedReadableBodyVisible && reportedLatestReplyVisible && reportedTerminalOutcomeVisible && reportedVisibleContent && reportedReadableContent {
+            return
+        }
         for path in collectionView.indexPathsForVisibleItems {
             guard let id = dataSource.itemIdentifier(for: path), let entry = entriesById[id] else { continue }
             switch entry {
-            case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _):
+            case .evidenceGroupHeader(_, _, let hasActiveStep, _, _, let resolvedOutcome, _, let isTrailingItem, _, _, _):
+                if !reportedFirstRowVisible {
+                    reportedFirstRowVisible = true
+                    // Emit legacy "visible" AND "firstRowVisible" WITHOUT closing timeline on process-only headers!
+                    onVisibilityMilestone?(lastCascadeId, "visible")
+                    onVisibilityMilestone?(lastCascadeId, "firstRowVisible")
+                }
                 if !reportedVisibleContent {
                     reportedVisibleContent = true
                     onFirstVisibleContent?(lastCascadeId)
                 }
-                if !reportedReadableContent && step.hasReadableConversationText {
+                if isTrailingItem && !hasActiveStep && (resolvedOutcome == .failed || resolvedOutcome == .stopped) && !reportedTerminalOutcomeVisible {
+                    reportedTerminalOutcomeVisible = true
+                    onVisibilityMilestone?(lastCascadeId, "terminalOutcomeVisible")
+                }
+            case .evidenceStepRow:
+                if !reportedFirstRowVisible {
+                    reportedFirstRowVisible = true
+                    onVisibilityMilestone?(lastCascadeId, "visible")
+                    onVisibilityMilestone?(lastCascadeId, "firstRowVisible")
+                }
+                if !reportedVisibleContent {
+                    reportedVisibleContent = true
+                    onFirstVisibleContent?(lastCascadeId)
+                }
+            case .singleStep(let step, _, _, _, _, _, _, _, let lastUserStepIndex, _, _, let isLatestAssistantReply):
+                if !reportedFirstRowVisible {
+                    reportedFirstRowVisible = true
+                    onVisibilityMilestone?(lastCascadeId, "visible")
+                    onVisibilityMilestone?(lastCascadeId, "firstRowVisible")
+                }
+                if !reportedVisibleContent {
+                    reportedVisibleContent = true
+                    onFirstVisibleContent?(lastCascadeId)
+                }
+                if !reportedReadableBodyVisible && CascadeTimelineCompleteness.hasReadableBodyStep(step) {
+                    reportedReadableBodyVisible = true
+                    onVisibilityMilestone?(lastCascadeId, "firstReadableBodyVisible")
+                }
+                if !reportedReadableContent && (step.hasReadableConversationText || CascadeTimelineCompleteness.hasReadableBodyStep(step)) {
                     reportedReadableContent = true
                     onFirstReadableContent?(lastCascadeId)
                 }
-            case .evidenceStepRow, .evidenceGroupHeader:
-                if !reportedVisibleContent {
-                    reportedVisibleContent = true
-                    onFirstVisibleContent?(lastCascadeId)
+                if !reportedLatestReplyVisible && CascadeTimelineCompleteness.isAgentReplyBodyStep(step) {
+                    let isInCurrentTurn = isLatestAssistantReply || lastUserStepIndex == nil || step.stepIndex > lastUserStepIndex!
+                    if isInCurrentTurn {
+                        reportedLatestReplyVisible = true
+                        onVisibilityMilestone?(lastCascadeId, "latestReplyVisible")
+                    }
+                }
+                if !reportedTerminalOutcomeVisible && (step.isErrorMessageStep || step.status == .error || step.status == .cancelled) {
+                    reportedTerminalOutcomeVisible = true
+                    onVisibilityMilestone?(lastCascadeId, "terminalOutcomeVisible")
                 }
             default:
                 continue
             }
-            if reportedVisibleContent && reportedReadableContent {
+            if reportedFirstRowVisible && reportedReadableBodyVisible && reportedLatestReplyVisible && reportedTerminalOutcomeVisible && reportedVisibleContent && reportedReadableContent {
                 return
             }
         }
@@ -6491,6 +6692,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
     }
 
     static func dismantleUIViewController(_ uiViewController: ChatTimelineViewController, coordinator: ()) {
+        uiViewController.onVisibilityMilestone = nil
         uiViewController.onFirstVisibleContent = nil
         uiViewController.onFirstReadableContent = nil
         uiViewController.onPullToRefresh = nil

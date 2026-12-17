@@ -2,10 +2,11 @@ package dev.antigravity.android
 
 import dev.antigravity.android.ui.chat.AndroidChatHistoryPagingConstants
 import dev.antigravity.android.ui.chat.CHAT_TOP_SENTINEL_KEY
+import dev.antigravity.android.ui.chat.CHAT_TOP_STATUS_SLOT_KEY
 import dev.antigravity.android.ui.chat.ChatAnchorCorrectionPlan
 import dev.antigravity.android.ui.chat.ChatHistoryPagingInstrumentation
 import dev.antigravity.android.ui.chat.ChatHistoryPagingTriggerSource
-import dev.antigravity.android.ui.chat.ChatHistoryTopFeedbackKind
+import dev.antigravity.android.ui.chat.ChatLocalExpandDelayTracker
 import dev.antigravity.android.ui.chat.ChatQuantizedViewportSignal
 import dev.antigravity.android.ui.chat.ChatRemotePagingActionKind
 import dev.antigravity.android.ui.chat.ChatRemotePagingInput
@@ -26,9 +27,10 @@ import dev.antigravity.android.ui.chat.evaluatePostCommitAnchorCorrection
 import dev.antigravity.android.ui.chat.evaluateUnifiedRemoteHistoryPaging
 import dev.antigravity.android.ui.chat.expandOlderChatTailWindow
 import dev.antigravity.android.ui.chat.resolveBoundedRenderWindow
-import dev.antigravity.android.ui.chat.resolveChatHistoryTopFeedbackState
 import dev.antigravity.android.ui.chat.resolveChatTailWindow
 import dev.antigravity.android.ui.chat.resolveEffectiveAdjacentPagePrefetchDepth
+import dev.antigravity.android.ui.chat.resolveHistoryPaginationTopState
+import dev.antigravity.shared.domain.HistoryPaginationPhase
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CortexStepStatus
@@ -1127,122 +1129,568 @@ class ChatContinuousHistoryScrollEngineTest {
     }
 
     @Test
-    fun topFeedbackStateCoversLocalSentinelLoadingRetryOfflineAndEndOfHistory() {
-        assertEquals(
-            ChatHistoryTopFeedbackKind.LOCAL_SENTINEL,
-            resolveChatHistoryTopFeedbackState(
-                hiddenPrefixCount = 15,
+    fun topPaginationStateCoversIdleLocalDelayedLoadingRetryOfflineAndConfirmedExhausted() {
+        // Local folded prefix present -> stays IDLE (instant local expand, no offline/remote chrome).
+        val withLocalPrefix = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 15,
+            hasUnloadedServerHistoryPrefix = true,
+            isAtTopBoundary = true,
+            isNetworkReachable = false,
+            isHostOnline = false,
+            oldestLoadedStepIndex = 500,
+            knownTotalStepCount = 600,
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = 80,
+            hasExploredHistory = true,
+        )
+        assertEquals(HistoryPaginationPhase.IDLE, withLocalPrefix.phase)
+        assertFalse(withLocalPrefix.shouldShowTopLoading)
+
+        // Active remote load at top -> LOADING_REMOTE.
+        val loadingRemote = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = true,
+            isAtTopBoundary = true,
+            isExplicitRemoteLoadInFlight = true,
+            oldestLoadedStepIndex = 500,
+            knownTotalStepCount = 600,
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = 80,
+            hasExploredHistory = true,
+        )
+        assertEquals(HistoryPaginationPhase.LOADING_REMOTE, loadingRemote.phase)
+        assertTrue(loadingRemote.shouldShowTopLoading)
+
+        // Paging failure at top -> RETRYABLE_ERROR (never EXHAUSTED_EARLIEST).
+        val retryableError = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = true,
+            isAtTopBoundary = true,
+            failedBeforeStepIndex = 500,
+            errorMessage = "Request timed out",
+            oldestLoadedStepIndex = 500,
+            knownTotalStepCount = 600,
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = 80,
+            hasExploredHistory = true,
+        )
+        assertEquals(HistoryPaginationPhase.RETRYABLE_ERROR, retryableError.phase)
+        assertTrue(retryableError.shouldShowRetry)
+        assertFalse(retryableError.shouldShowExhaustedEarliest)
+
+        // Offline at top while unloaded server history exists -> OFFLINE_CACHED_ONLY.
+        val offlineCachedOnly = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = true,
+            isAtTopBoundary = true,
+            isNetworkReachable = false,
+            isHostOnline = false,
+            oldestLoadedStepIndex = 500,
+            knownTotalStepCount = 600,
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = 80,
+            hasExploredHistory = true,
+        )
+        assertEquals(HistoryPaginationPhase.OFFLINE_CACHED_ONLY, offlineCachedOnly.phase)
+        assertTrue(offlineCachedOnly.shouldShowOfflineNotice)
+
+        // Confirmed beginning of history (step 0, no gaps, no failure) -> EXHAUSTED_EARLIEST.
+        val exhaustedEarliest = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = false,
+            isAtTopBoundary = true,
+            oldestLoadedStepIndex = 0,
+            knownTotalStepCount = 80,
+            hasConfirmedBeginningOfHistory = true,
+            missingGaps = emptyList(),
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = 80,
+            hasExploredHistory = true,
+        )
+        assertEquals(HistoryPaginationPhase.EXHAUSTED_EARLIEST, exhaustedEarliest.phase)
+        assertTrue(exhaustedEarliest.shouldShowExhaustedEarliest)
+
+        // Brand-new short conversation (2 items, never explored history) -> IDLE (no extra noise).
+        val shortNewChat = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = false,
+            isAtTopBoundary = true,
+            oldestLoadedStepIndex = 0,
+            knownTotalStepCount = 2,
+            hasConfirmedBeginningOfHistory = true,
+            missingGaps = emptyList(),
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = 2,
+            hasExploredHistory = false,
+        )
+        assertEquals(HistoryPaginationPhase.IDLE, shortNewChat.phase)
+    }
+
+    @Test
+    fun slowNetworkSilentPrefetchStaysHiddenAwayFromTopAndPromotesWithoutDuplicateRpcAtTop() {
+        val scope = defaultScope()
+        val tracker = ChatRemoteRelaySessionTracker()
+        val steps = (198 until 218).map { makeStep(it) }
+        val items = CascadeDisplayItem.buildDisplayItems(steps)
+        val prefix = estimateContiguousHiddenLocalHeightDp(steps, items, 0, 80f)
+        val expectedRange = StepInterval(148, 198)
+        var issuedRpcCount = 0
+
+        // 1. User is scrolling upward away from top (distance 280dp): speculative prefetch starts silently.
+        val prefetchDecision = evaluateUnifiedRemoteHistoryPaging(
+            ChatRemotePagingInput(
+                scopeKey = scope,
+                triggerSource = ChatHistoryPagingTriggerSource.SCROLL_PROGRESS,
+                signal = makeSignal(
+                    distanceToLocalTopDp = 280f,
+                    signedUpwardVelocityDpPerSec = 900f,
+                    wasChromeAtIndexZero = false,
+                ),
+                contiguousLocalPrefix = prefix,
+                hasSettledInitialScroll = true,
                 hasUnloadedServerHistoryPrefix = true,
-                isLoadingEarlierServerHistory = false,
-                isLoadingSteps = false,
-                failedBeforeStepIndex = null,
-                errorMessage = null,
-                isNetworkReachable = false,
-                isHostOnline = false,
-                firstStepIndex = 500,
-                totalDisplayItemCount = 80,
-                hasExploredHistory = true,
-                isVerificationMode = false,
+                isAutoScrollPinnedToBottom = false,
+                isProgrammaticScroll = false,
+                isPullRefreshing = false,
                 isAwaitingHistoricalPrefix = false,
-                isUnsentLocalDraft = false,
-            ).kind,
+                isCascadeStreaming = false,
+                isCloudSession = false,
+                isVerificationMode = false,
+                isNetworkReachable = true,
+                isNetworkingSuspended = false,
+                isHostOnline = true,
+                networkBudget = NetworkQualityBudget.forTier(NetworkQualityTier.NORMAL_WIFI),
+                isLowPowerMode = false,
+                isThermalThrottled = false,
+                isCircuitBreakerOpen = false,
+                failedBoundaryStepIndex = null,
+                hasAlreadyIdlePreloaded = true,
+                inFlightBeforeStepIndex = tracker.inFlightBeforeStepIndex,
+                inFlightIsSpeculative = tracker.inFlightIsSpeculative,
+                inFlightScopeKey = tracker.inFlightScopeKey,
+                prefetchedAheadPagesCount = tracker.prefetchedAheadPagesCount,
+                estimatedPrepTimeMs = 1_200L,
+            ),
         )
-        assertEquals(
-            ChatHistoryTopFeedbackKind.LOADING_REMOTE,
-            resolveChatHistoryTopFeedbackState(
-                hiddenPrefixCount = 0,
+        assertEquals(ChatRemotePagingActionKind.PREFETCH_TO_CACHE, prefetchDecision.action)
+        issuedRpcCount += 1
+        tracker.beginRequest(
+            scopeKey = scope,
+            beforeStepIndex = prefetchDecision.beforeStepIndex,
+            isSpeculative = true,
+            fromIdlePreload = false,
+            targetRange = expectedRange,
+        )
+
+        // While user is NOT at top, top state MUST stay IDLE (silent, zero top spinner).
+        val awayFromTopState = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = true,
+            isAtTopBoundary = false,
+            isSilentPrefetchInFlight = tracker.isSilentPrefetchInFlight,
+            isExplicitRemoteLoadInFlight = tracker.isExplicitRemoteLoadInFlight,
+            wasPromotedFromSilentPrefetch = tracker.wasPromotedFromSilentPrefetch,
+            activeRequestRange = tracker.inFlightRange,
+            oldestLoadedStepIndex = 198,
+            knownTotalStepCount = 218,
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = items.size,
+            hasExploredHistory = true,
+        )
+        assertEquals(HistoryPaginationPhase.IDLE, awayFromTopState.phase)
+        assertTrue(awayFromTopState.isSilentPrefetchInFlight)
+        assertFalse(awayFromTopState.shouldShowTopLoading)
+
+        // 2. Slow network: user reaches top while silent prefetch is STILL in flight -> adopt & promote!
+        val arriveTopDecision = evaluateUnifiedRemoteHistoryPaging(
+            ChatRemotePagingInput(
+                scopeKey = scope,
+                triggerSource = ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY,
+                signal = makeSignal(
+                    distanceToLocalTopDp = 0f,
+                    signedUpwardVelocityDpPerSec = 0f,
+                    wasChromeAtIndexZero = true,
+                ).copy(isAtTopBoundary = true),
+                contiguousLocalPrefix = prefix,
+                hasSettledInitialScroll = true,
                 hasUnloadedServerHistoryPrefix = true,
-                isLoadingEarlierServerHistory = true,
-                isLoadingSteps = false,
-                failedBeforeStepIndex = null,
-                errorMessage = null,
-                isNetworkReachable = true,
-                isHostOnline = true,
-                firstStepIndex = 500,
-                totalDisplayItemCount = 80,
-                hasExploredHistory = true,
-                isVerificationMode = false,
+                isAutoScrollPinnedToBottom = false,
+                isProgrammaticScroll = false,
+                isPullRefreshing = false,
                 isAwaitingHistoricalPrefix = false,
-                isUnsentLocalDraft = false,
-            ).kind,
+                isCascadeStreaming = false,
+                isCloudSession = false,
+                isVerificationMode = false,
+                isNetworkReachable = true,
+                isNetworkingSuspended = false,
+                isHostOnline = true,
+                networkBudget = NetworkQualityBudget.forTier(NetworkQualityTier.NORMAL_WIFI),
+                isLowPowerMode = false,
+                isThermalThrottled = false,
+                isCircuitBreakerOpen = false,
+                failedBoundaryStepIndex = null,
+                hasAlreadyIdlePreloaded = true,
+                inFlightBeforeStepIndex = tracker.inFlightBeforeStepIndex,
+                inFlightIsSpeculative = tracker.inFlightIsSpeculative,
+                inFlightScopeKey = tracker.inFlightScopeKey,
+                prefetchedAheadPagesCount = tracker.prefetchedAheadPagesCount,
+                estimatedPrepTimeMs = 1_200L,
+            ),
         )
-        assertEquals(
-            ChatHistoryTopFeedbackKind.RETRYABLE_ERROR,
-            resolveChatHistoryTopFeedbackState(
-                hiddenPrefixCount = 0,
+        // Reuses in-flight request with ZERO duplicate RPC!
+        assertEquals(ChatRemotePagingActionKind.ADOPT_IN_FLIGHT_AS_EXPLICIT, arriveTopDecision.action)
+        assertTrue(tracker.promoteInFlightToExplicit())
+        assertEquals(1, issuedRpcCount)
+        assertTrue(tracker.pendingRevealOnExplicitCompletion)
+        assertTrue(tracker.wasPromotedFromSilentPrefetch)
+
+        // Top state immediately upgrades IDLE -> LOADING_REMOTE!
+        val atTopPromotedState = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = true,
+            isAtTopBoundary = true,
+            isSilentPrefetchInFlight = tracker.isSilentPrefetchInFlight,
+            isExplicitRemoteLoadInFlight = tracker.isExplicitRemoteLoadInFlight,
+            wasPromotedFromSilentPrefetch = tracker.wasPromotedFromSilentPrefetch,
+            activeRequestRange = tracker.inFlightRange,
+            oldestLoadedStepIndex = 198,
+            knownTotalStepCount = 218,
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = items.size,
+            hasExploredHistory = true,
+        )
+        assertEquals(HistoryPaginationPhase.LOADING_REMOTE, atTopPromotedState.phase)
+        assertTrue(atTopPromotedState.shouldShowTopLoading)
+        assertTrue(atTopPromotedState.wasPromotedFromSilentPrefetch)
+        assertEquals(expectedRange, atTopPromotedState.activeRequestRange)
+
+        // Even another top event while promoted request is still running issues ZERO duplicate RPC!
+        val repeatedTopDecision = evaluateUnifiedRemoteHistoryPaging(
+            ChatRemotePagingInput(
+                scopeKey = scope,
+                triggerSource = ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY,
+                signal = makeSignal(
+                    distanceToLocalTopDp = 0f,
+                    signedUpwardVelocityDpPerSec = 0f,
+                    wasChromeAtIndexZero = true,
+                ).copy(isAtTopBoundary = true),
+                contiguousLocalPrefix = prefix,
+                hasSettledInitialScroll = true,
                 hasUnloadedServerHistoryPrefix = true,
-                isLoadingEarlierServerHistory = false,
-                isLoadingSteps = false,
-                failedBeforeStepIndex = 500,
-                errorMessage = "Request timed out",
+                isAutoScrollPinnedToBottom = false,
+                isProgrammaticScroll = false,
+                isPullRefreshing = false,
+                isAwaitingHistoricalPrefix = false,
+                isCascadeStreaming = false,
+                isCloudSession = false,
+                isVerificationMode = false,
                 isNetworkReachable = true,
+                isNetworkingSuspended = false,
                 isHostOnline = true,
-                firstStepIndex = 500,
-                totalDisplayItemCount = 80,
-                hasExploredHistory = true,
-                isVerificationMode = false,
-                isAwaitingHistoricalPrefix = false,
-                isUnsentLocalDraft = false,
-            ).kind,
+                networkBudget = NetworkQualityBudget.forTier(NetworkQualityTier.NORMAL_WIFI),
+                isLowPowerMode = false,
+                isThermalThrottled = false,
+                isCircuitBreakerOpen = false,
+                failedBoundaryStepIndex = null,
+                hasAlreadyIdlePreloaded = true,
+                inFlightBeforeStepIndex = tracker.inFlightBeforeStepIndex,
+                inFlightIsSpeculative = tracker.inFlightIsSpeculative,
+                inFlightScopeKey = tracker.inFlightScopeKey,
+                prefetchedAheadPagesCount = tracker.prefetchedAheadPagesCount,
+                estimatedPrepTimeMs = 1_200L,
+            ),
         )
-        assertEquals(
-            ChatHistoryTopFeedbackKind.OFFLINE_CACHED_ONLY,
-            resolveChatHistoryTopFeedbackState(
-                hiddenPrefixCount = 0,
-                hasUnloadedServerHistoryPrefix = true,
-                isLoadingEarlierServerHistory = false,
-                isLoadingSteps = false,
-                failedBeforeStepIndex = null,
-                errorMessage = null,
-                isNetworkReachable = false,
-                isHostOnline = false,
-                firstStepIndex = 500,
-                totalDisplayItemCount = 80,
-                hasExploredHistory = true,
-                isVerificationMode = false,
-                isAwaitingHistoricalPrefix = false,
-                isUnsentLocalDraft = false,
-            ).kind,
+        assertEquals(ChatRemotePagingActionKind.NONE, repeatedTopDecision.action)
+        assertEquals("already_explicit_in_flight", repeatedTopDecision.reason)
+        assertEquals(1, issuedRpcCount)
+
+        // 3. Promoted page finishes -> loading clears cleanly!
+        assertTrue(tracker.completeSuccess(scope, beforeStepIndex = 198, newOldestContiguousStepIndex = 148))
+        val afterCompleteState = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = true,
+            isAtTopBoundary = true,
+            isSilentPrefetchInFlight = tracker.isSilentPrefetchInFlight,
+            isExplicitRemoteLoadInFlight = tracker.isExplicitRemoteLoadInFlight,
+            wasPromotedFromSilentPrefetch = tracker.wasPromotedFromSilentPrefetch,
+            activeRequestRange = tracker.inFlightRange,
+            oldestLoadedStepIndex = 148,
+            knownTotalStepCount = 218,
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = items.size + 50,
+            hasExploredHistory = true,
         )
-        assertEquals(
-            ChatHistoryTopFeedbackKind.END_OF_HISTORY,
-            resolveChatHistoryTopFeedbackState(
-                hiddenPrefixCount = 0,
-                hasUnloadedServerHistoryPrefix = false,
-                isLoadingEarlierServerHistory = false,
-                isLoadingSteps = false,
-                failedBeforeStepIndex = null,
-                errorMessage = null,
-                isNetworkReachable = true,
-                isHostOnline = true,
-                firstStepIndex = 0,
-                totalDisplayItemCount = 80,
-                hasExploredHistory = true,
-                isVerificationMode = false,
-                isAwaitingHistoricalPrefix = false,
-                isUnsentLocalDraft = false,
-            ).kind,
+        assertEquals(HistoryPaginationPhase.IDLE, afterCompleteState.phase)
+        assertFalse(afterCompleteState.shouldShowTopLoading)
+    }
+
+    @Test
+    fun localExpandThresholdIsSilentUpTo150MsAndEmitsLoadingLocalDelayedAbove150MsAtTop() {
+        val delayTracker = ChatLocalExpandDelayTracker()
+        delayTracker.begin(nowMonotonicMs = 1_000L)
+
+        // Fast local expand <= 150ms (100ms and exact 150ms boundary): zero loading flicker!
+        assertFalse(delayTracker.poll(nowMonotonicMs = 1_100L, isAtTopBoundary = true))
+        val at100ms = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 40,
+            hasUnloadedServerHistoryPrefix = false,
+            isAtTopBoundary = true,
+            isPreparingLocalBatch = delayTracker.isPending,
+            localExpandStartedAtMonotonicMs = delayTracker.startedAtMonotonicMs,
+            nowMonotonicMs = 1_100L,
+            totalDisplayItemCount = 120,
+            hasExploredHistory = true,
         )
-        // Brand-new short conversation (2 items, never explored history) -> NONE (no extra chrome!)
-        assertEquals(
-            ChatHistoryTopFeedbackKind.NONE,
-            resolveChatHistoryTopFeedbackState(
-                hiddenPrefixCount = 0,
-                hasUnloadedServerHistoryPrefix = false,
-                isLoadingEarlierServerHistory = false,
-                isLoadingSteps = false,
-                failedBeforeStepIndex = null,
-                errorMessage = null,
-                isNetworkReachable = true,
-                isHostOnline = true,
-                firstStepIndex = 0,
-                totalDisplayItemCount = 2,
-                hasExploredHistory = false,
-                isVerificationMode = false,
-                isAwaitingHistoricalPrefix = false,
-                isUnsentLocalDraft = false,
-            ).kind,
+        assertEquals(HistoryPaginationPhase.IDLE, at100ms.phase)
+        assertFalse(at100ms.shouldShowTopLoading)
+
+        assertFalse(delayTracker.poll(nowMonotonicMs = 1_150L, isAtTopBoundary = true))
+        val atExact150ms = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 40,
+            hasUnloadedServerHistoryPrefix = false,
+            isAtTopBoundary = true,
+            isPreparingLocalBatch = delayTracker.isPending,
+            localExpandStartedAtMonotonicMs = delayTracker.startedAtMonotonicMs,
+            nowMonotonicMs = 1_150L,
+            totalDisplayItemCount = 120,
+            hasExploredHistory = true,
         )
+        assertEquals(HistoryPaginationPhase.IDLE, atExact150ms.phase)
+
+        // > 150ms while NOT at top boundary: still silent IDLE!
+        assertFalse(delayTracker.poll(nowMonotonicMs = 1_220L, isAtTopBoundary = false))
+        val delayedOffTop = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 40,
+            hasUnloadedServerHistoryPrefix = false,
+            isAtTopBoundary = false,
+            isPreparingLocalBatch = delayTracker.isPending,
+            localExpandStartedAtMonotonicMs = delayTracker.startedAtMonotonicMs,
+            nowMonotonicMs = 1_220L,
+            totalDisplayItemCount = 120,
+            hasExploredHistory = true,
+        )
+        assertEquals(HistoryPaginationPhase.IDLE, delayedOffTop.phase)
+
+        // > 150ms while AT top boundary: emits LOADING_LOCAL_DELAYED!
+        assertTrue(delayTracker.poll(nowMonotonicMs = 1_151L, isAtTopBoundary = true))
+        val delayedAtTop = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 40,
+            hasUnloadedServerHistoryPrefix = false,
+            isAtTopBoundary = true,
+            isPreparingLocalBatch = delayTracker.isPending,
+            localExpandStartedAtMonotonicMs = delayTracker.startedAtMonotonicMs,
+            nowMonotonicMs = 1_151L,
+            totalDisplayItemCount = 120,
+            hasExploredHistory = true,
+        )
+        assertEquals(HistoryPaginationPhase.LOADING_LOCAL_DELAYED, delayedAtTop.phase)
+        assertTrue(delayedAtTop.shouldShowTopLoading)
+
+        // Local commit completes -> clears cleanly back to IDLE!
+        delayTracker.complete()
+        val afterCommit = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = true,
+            isAtTopBoundary = true,
+            isPreparingLocalBatch = delayTracker.isPending,
+            localExpandStartedAtMonotonicMs = delayTracker.startedAtMonotonicMs,
+            nowMonotonicMs = 1_260L,
+            oldestLoadedStepIndex = 60,
+            knownTotalStepCount = 180,
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = 120,
+            hasExploredHistory = true,
+        )
+        assertEquals(HistoryPaginationPhase.IDLE, afterCommit.phase)
+        assertFalse(afterCommit.shouldShowTopLoading)
+    }
+
+    @Test
+    fun strictNeverExhaustedGuardsBlockUnknownTotalGapsAndFailuresAndAllowConfirmedBeginning() {
+        // 1. Unknown total (knownTotalStepCount == 0) with unconfirmed start -> NEVER EXHAUSTED_EARLIEST!
+        val unknownTotalOnline = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = false,
+            isAtTopBoundary = true,
+            isNetworkReachable = true,
+            isHostOnline = true,
+            oldestLoadedStepIndex = 0,
+            knownTotalStepCount = 0,
+            hasConfirmedBeginningOfHistory = false,
+            missingGaps = emptyList(),
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = 40,
+            hasExploredHistory = true,
+        )
+        assertEquals(HistoryPaginationPhase.IDLE, unknownTotalOnline.phase)
+        assertFalse(unknownTotalOnline.shouldShowExhaustedEarliest)
+
+        // Unknown total with unconfirmed start while offline -> OFFLINE_CACHED_ONLY (NEVER exhausted!).
+        val unknownTotalOffline = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = false,
+            isAtTopBoundary = true,
+            isNetworkReachable = false,
+            isHostOnline = false,
+            oldestLoadedStepIndex = 0,
+            knownTotalStepCount = 0,
+            hasConfirmedBeginningOfHistory = false,
+            missingGaps = emptyList(),
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = 40,
+            hasExploredHistory = true,
+        )
+        assertEquals(HistoryPaginationPhase.OFFLINE_CACHED_ONLY, unknownTotalOffline.phase)
+        assertFalse(unknownTotalOffline.shouldShowExhaustedEarliest)
+
+        // 2. Non-empty missingGaps even when oldestLoadedStepIndex == 0 -> NEVER EXHAUSTED_EARLIEST!
+        val withGap = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = false,
+            isAtTopBoundary = true,
+            oldestLoadedStepIndex = 0,
+            knownTotalStepCount = 218,
+            hasConfirmedBeginningOfHistory = true,
+            missingGaps = listOf(StepInterval(50, 100)),
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = 120,
+            hasExploredHistory = true,
+        )
+        assertEquals(HistoryPaginationPhase.IDLE, withGap.phase)
+        assertFalse(withGap.shouldShowExhaustedEarliest)
+
+        // 3. Paging failure -> RETRYABLE_ERROR, retry -> LOADING_REMOTE -> recovery to EXHAUSTED_EARLIEST!
+        val failedState = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = false,
+            isAtTopBoundary = true,
+            failedBeforeStepIndex = 50,
+            errorMessage = "Gateway timeout",
+            oldestLoadedStepIndex = 0,
+            knownTotalStepCount = 218,
+            hasConfirmedBeginningOfHistory = true,
+            missingGaps = emptyList(),
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = 120,
+            hasExploredHistory = true,
+        )
+        assertEquals(HistoryPaginationPhase.RETRYABLE_ERROR, failedState.phase)
+        assertFalse(failedState.shouldShowExhaustedEarliest)
+
+        val retryingState = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = true,
+            isAtTopBoundary = true,
+            isExplicitRemoteLoadInFlight = true,
+            oldestLoadedStepIndex = 50,
+            knownTotalStepCount = 218,
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = 120,
+            hasExploredHistory = true,
+        )
+        assertEquals(HistoryPaginationPhase.LOADING_REMOTE, retryingState.phase)
+
+        val recoveredExhausted = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = false,
+            isAtTopBoundary = true,
+            oldestLoadedStepIndex = 0,
+            knownTotalStepCount = 218,
+            hasConfirmedBeginningOfHistory = true,
+            missingGaps = emptyList(),
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = 218,
+            hasExploredHistory = true,
+        )
+        assertEquals(HistoryPaginationPhase.EXHAUSTED_EARLIEST, recoveredExhausted.phase)
+        assertTrue(recoveredExhausted.shouldShowExhaustedEarliest)
+    }
+
+    @Test
+    fun constantHeightTopSlotProducesZeroAnchorDriftAndEmitsTopBoundaryTransitionCleanly() {
+        val tracker = ChatViewportScrollTracker()
+        val renderedIds = (150 until 218).map { "row-$it" }
+        val renderedSet = renderedIds.toHashSet()
+        val slotPx = AndroidChatHistoryPagingConstants.TOP_STATUS_SLOT_HEIGHT_DP * 2 // density = 2f
+
+        // 1. User scrolling upward 60dp away from top (same coarse band as top, but NOT at top boundary).
+        val (sigAway, changedAway) = tracker.sample(
+            snapshot = ChatViewportSnapshot(
+                viewportHeightPx = 1600,
+                density = 2f,
+                totalItemsCount = 1 + renderedIds.size,
+                firstVisibleItemIndex = 1,
+                firstVisibleItemScrollOffsetPx = 120, // 60dp hidden above
+                visibleItems = listOf(
+                    ChatVisibleItemSnapshot(index = 1, key = "row-150", offsetPx = -120, sizePx = 160),
+                    ChatVisibleItemSnapshot(index = 2, key = "row-151", offsetPx = 40, sizePx = 160),
+                ),
+                isScrollInProgress = true,
+                isUserDragging = true,
+                isProgrammaticScroll = false,
+                isPullRefreshing = false,
+                isPinnedToBottom = false,
+                hasSettledInitialScroll = true,
+                monotonicNowMs = 1_000L,
+            ),
+            renderedRowIdSet = renderedSet,
+            topChromeCount = 1,
+        )
+        assertTrue(changedAway)
+        assertFalse(sigAway.isAtTopBoundary)
+
+        // 2. User reaches top boundary (constant-height top slot enters viewport): MUST emit quantized change!
+        val (sigAtTop, changedAtTop) = tracker.sample(
+            snapshot = ChatViewportSnapshot(
+                viewportHeightPx = 1600,
+                density = 2f,
+                totalItemsCount = 1 + renderedIds.size,
+                firstVisibleItemIndex = 0,
+                firstVisibleItemScrollOffsetPx = 0,
+                visibleItems = listOf(
+                    ChatVisibleItemSnapshot(index = 0, key = CHAT_TOP_STATUS_SLOT_KEY, offsetPx = 0, sizePx = slotPx),
+                    ChatVisibleItemSnapshot(index = 1, key = "row-150", offsetPx = slotPx, sizePx = 160),
+                    ChatVisibleItemSnapshot(index = 2, key = "row-151", offsetPx = slotPx + 160, sizePx = 160),
+                ),
+                isScrollInProgress = true,
+                isUserDragging = false,
+                isProgrammaticScroll = false,
+                isPullRefreshing = false,
+                isPinnedToBottom = false,
+                hasSettledInitialScroll = true,
+                monotonicNowMs = 1_060L,
+            ),
+            renderedRowIdSet = renderedSet,
+            topChromeCount = 1,
+        )
+        assertTrue("Reaching top boundary must always emit quantized signal", changedAtTop)
+        assertTrue(sigAtTop.isAtTopBoundary)
+
+        // 3. Top slot transitions IDLE -> LOADING_REMOTE with identical key & constant height:
+        //    0px drift, NoCorrectionNeeded, zero scrollToItem, active fling inertia untouched!
+        val anchorBeforeTransition = captureCommitTimeAnchor(
+            visibleItems = listOf(
+                ChatVisibleItemSnapshot(index = 0, key = CHAT_TOP_STATUS_SLOT_KEY, offsetPx = 0, sizePx = slotPx),
+                ChatVisibleItemSnapshot(index = 1, key = "row-150", offsetPx = slotPx, sizePx = 160),
+                ChatVisibleItemSnapshot(index = 2, key = "row-151", offsetPx = slotPx + 160, sizePx = 160),
+            ),
+            renderedRowIdSet = renderedSet,
+            monotonicNowMs = 1_060L,
+        )
+        assertNotNull(anchorBeforeTransition)
+        assertEquals("row-150", anchorBeforeTransition!!.rowKey)
+        val correctionPlan = evaluatePostCommitAnchorCorrection(
+            anchor = anchorBeforeTransition,
+            postCommitVisibleItems = listOf(
+                ChatVisibleItemSnapshot(index = 0, key = CHAT_TOP_STATUS_SLOT_KEY, offsetPx = 0, sizePx = slotPx),
+                ChatVisibleItemSnapshot(index = 1, key = "row-150", offsetPx = slotPx, sizePx = 160),
+                ChatVisibleItemSnapshot(index = 2, key = "row-151", offsetPx = slotPx + 160, sizePx = 160),
+            ),
+            newRenderedRowIds = renderedIds,
+            topChromeCount = 1,
+        )
+        assertTrue(correctionPlan is ChatAnchorCorrectionPlan.NoCorrectionNeeded)
+        assertEquals(0, (correctionPlan as ChatAnchorCorrectionPlan.NoCorrectionNeeded).measuredDriftPx)
     }
 
     @Test
@@ -1298,5 +1746,47 @@ class ChatContinuousHistoryScrollEngineTest {
         assertEquals(40, resolvedSpeculative.hiddenPrefixCount)
         assertEquals("item-60", resolvedSpeculative.nextAnchoredTopItemId)
         assertFalse(resolvedSpeculative.didBackfillHistoryPrepend)
+    }
+
+    @Test
+    fun explicitDemandSupersedesIncompatibleSpeculativePrefetch() {
+        val scope = defaultScope()
+        val steps = (198 until 218).map { makeStep(it) }
+        val items = CascadeDisplayItem.buildDisplayItems(steps)
+        val prefix = estimateContiguousHiddenLocalHeightDp(steps, items, 0, 80f)
+        val decision = evaluateUnifiedRemoteHistoryPaging(
+            ChatRemotePagingInput(
+                scopeKey = scope,
+                triggerSource = ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY,
+                signal = makeSignal(distanceToLocalTopDp = 0f, signedUpwardVelocityDpPerSec = 0f, wasChromeAtIndexZero = true),
+                contiguousLocalPrefix = prefix,
+                hasSettledInitialScroll = true,
+                hasUnloadedServerHistoryPrefix = true,
+                isAutoScrollPinnedToBottom = false,
+                isProgrammaticScroll = false,
+                isPullRefreshing = false,
+                isAwaitingHistoricalPrefix = false,
+                isCascadeStreaming = false,
+                isCloudSession = false,
+                isVerificationMode = false,
+                isNetworkReachable = true,
+                isNetworkingSuspended = false,
+                isHostOnline = true,
+                networkBudget = NetworkQualityBudget.forTier(NetworkQualityTier.NORMAL_WIFI),
+                isLowPowerMode = false,
+                isThermalThrottled = false,
+                isCircuitBreakerOpen = false,
+                failedBoundaryStepIndex = null,
+                hasAlreadyIdlePreloaded = true,
+                inFlightBeforeStepIndex = 120,
+                inFlightIsSpeculative = true,
+                inFlightScopeKey = scope,
+                prefetchedAheadPagesCount = 0,
+                estimatedPrepTimeMs = 400L,
+            ),
+        )
+        assertEquals(ChatRemotePagingActionKind.EXPLICIT_LOAD, decision.action)
+        assertEquals(198, decision.beforeStepIndex)
+        assertEquals("supersede_incompatible_speculative", decision.reason)
     }
 }

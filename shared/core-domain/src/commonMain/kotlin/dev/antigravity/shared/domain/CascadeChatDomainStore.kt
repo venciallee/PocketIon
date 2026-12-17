@@ -23,8 +23,10 @@ import dev.antigravity.shared.model.MessageFeedbackKind
 import dev.antigravity.shared.model.MessageIdentity
 import dev.antigravity.shared.model.PendingDraftConversation
 import dev.antigravity.shared.model.RevertPreviewResult
+import dev.antigravity.shared.model.StepInterval
 import dev.antigravity.shared.model.StepMediaAttachment
 import dev.antigravity.shared.model.StepMergeSource
+import dev.antigravity.shared.model.StepWriteSemantics
 import dev.antigravity.shared.model.StructuredQuestionStepItem
 import dev.antigravity.shared.model.ThinkingEffortLevel
 import dev.antigravity.shared.model.deriveLocalRevertFilePreviews
@@ -157,6 +159,87 @@ public data class OutboxRetryStatus(
     public val awaitingDeliveryConfirmation: Boolean = false,
 )
 
+/** Explicit read/trigger source tagging for tail, paging, and repair telemetry & scheduling. */
+public enum class ChatStepReadSource {
+    INITIAL_OPEN_TAIL,
+    FOREGROUND_RECOVERY_TAIL,
+    PULL_TO_REFRESH,
+    LIVE_STREAM_DELTA,
+    LIVE_WATCHDOG_CATCH_UP,
+    EARLIER_PAGE_EXPLICIT,
+    EARLIER_PAGE_IDLE_PREFETCH,
+    EARLIER_PAGE_SCROLL_PREFETCH,
+    DETAIL_REPAIR,
+    OUTBOX_RECONCILIATION,
+    ROLLBACK_SYNC,
+}
+
+/** Explicit reason for single-step detail repair so critical approval verification outranks deferred tool details. */
+public enum class StepDetailRepairReason {
+    /** Critical pre-action verification for a pending approval/question interaction. */
+    APPROVAL_VERIFICATION,
+    /** Explicit user tap expanding a tool/code card. */
+    USER_EXPANDED_TOOL,
+    /** Non-critical background tool detail hydration (deferred until readable body text renders). */
+    DEFERRED_TOOL_DETAIL,
+}
+
+/** Structured outcome of a revision-checked, semantics-governed step commit. */
+public data class StepCommitOutcome(
+    public val cascadeId: String,
+    public val committed: Boolean,
+    public val rejectionReason: String? = null,
+    public val writeSemantics: StepWriteSemantics,
+    public val contentRevision: Long,
+    public val historyGeneration: Long,
+    public val changedIndices: Set<Int> = emptySet(),
+    public val changedInterval: StepInterval? = null,
+    public val visibleSteps: List<CascadeStep> = emptyList(),
+    public val coveredIntervals: List<StepInterval> = emptyList(),
+    public val missingGaps: List<StepInterval> = emptyList(),
+)
+
+/**
+ * Anonymized per-conversation consistency diagnostic summary (strictly ZERO message text,
+ * prompts, file paths, or real user/host identities).
+ */
+public data class ChatConsistencyDiagnosticSummary(
+    public val conversationTag: String,
+    public val contentRevision: Long,
+    public val historyGeneration: Long,
+    public val coveredIntervals: List<StepInterval>,
+    public val missingGaps: List<StepInterval>,
+    public val lastConfirmedStepIndex: Int?,
+    public val latestReadableBodyStepIndex: Int?,
+    public val isProcessOnly: Boolean,
+    public val lastWriteSemantics: StepWriteSemantics? = null,
+    public val lastReadSource: ChatStepReadSource? = null,
+    public val lastRepairReason: StepDetailRepairReason? = null,
+    public val isLoadingEarlierHistory: Boolean = false,
+    public val isSyncingLatestSteps: Boolean = false,
+    public val hasPendingFailedSend: Boolean = false,
+    public val hasPendingApproval: Boolean = false,
+) {
+    public fun formatCompact(): String {
+        val coveredStr = coveredIntervals.joinToString(",") { "[${it.startIndex},${it.endIndexExclusive})" }.ifEmpty { "none" }
+        val gapsStr = missingGaps.joinToString(",") { "[${it.startIndex},${it.endIndexExclusive})" }.ifEmpty { "none" }
+        return buildString {
+            append("$conversationTag rev=$contentRevision gen=$historyGeneration")
+            append(" covered=$coveredStr gaps=$gapsStr")
+            append(" lastConfirmed=${lastConfirmedStepIndex ?: -1}")
+            append(" latestBody=${latestReadableBodyStepIndex ?: -1}")
+            append(" processOnly=$isProcessOnly")
+            lastWriteSemantics?.let { append(" write=${it.name.lowercase()}") }
+            lastReadSource?.let { append(" src=${it.name.lowercase()}") }
+            lastRepairReason?.let { append(" repair=${it.name.lowercase()}") }
+            if (isLoadingEarlierHistory) append(" loadingEarlier=true")
+            if (isSyncingLatestSteps) append(" syncingLatest=true")
+            if (hasPendingFailedSend) append(" failedSend=true")
+            if (hasPendingApproval) append(" pendingApproval=true")
+        }
+    }
+}
+
 public data class CascadeChatState(
     public val activeCascadeId: String = "",
     public val stepsByCascadeId: Map<String, List<CascadeStep>> = emptyMap(),
@@ -192,9 +275,30 @@ public data class CascadeChatState(
     public val submittingApprovalKeys: Set<String> = emptySet(),
     public val approvalFailureByKey: Map<String, String> = emptyMap(),
     public val timelineRevisionByCascadeId: Map<String, Long> = emptyMap(),
+    public val contentRevisionByCascadeId: Map<String, Long> = emptyMap(),
+    public val lastChangedIntervalByCascadeId: Map<String, StepInterval> = emptyMap(),
+    public val isLoadingEarlierHistoryByCascadeId: Map<String, Boolean> = emptyMap(),
+    public val isPrefetchingEarlierHistoryByCascadeId: Map<String, Boolean> = emptyMap(),
+    public val isRepairingStepDetailByCascadeId: Map<String, Boolean> = emptyMap(),
+    public val historyPaginationTopStateByCascadeId: Map<String, HistoryPaginationTopState> = emptyMap(),
 ) {
+    /** First-open initial chat loading (strictly isolated from earlier-history paging & latest sync). */
+    public val isLoadingInitialChat: Boolean
+        get() = isLoadingSteps
     public val activeTimelineRevision: Long
         get() = timelineRevisionByCascadeId[activeCascadeId] ?: 0L
+    public val activeContentRevision: Long
+        get() = contentRevisionByCascadeId[activeCascadeId] ?: 0L
+    public val isLoadingEarlierHistory: Boolean
+        get() = isLoadingEarlierHistoryByCascadeId[activeCascadeId] == true
+    public val isPrefetchingEarlierHistory: Boolean
+        get() = isPrefetchingEarlierHistoryByCascadeId[activeCascadeId] == true
+    public val isRepairingStepDetail: Boolean
+        get() = isRepairingStepDetailByCascadeId[activeCascadeId] == true
+    public val activeHistoryPaginationTopState: HistoryPaginationTopState
+        get() = historyPaginationTopStateByCascadeId[activeCascadeId] ?: HistoryPaginationTopState.IDLE
+    public fun historyPaginationTopStateFor(cascadeId: String): HistoryPaginationTopState =
+        historyPaginationTopStateByCascadeId[cascadeId] ?: HistoryPaginationTopState.IDLE
     public fun isPendingOptimisticStep(cascadeId: String, stepIndex: Int): Boolean =
         pendingOptimisticStepIndicesByCascadeId[cascadeId]?.contains(stepIndex) == true
 
@@ -546,6 +650,38 @@ public class CascadeChatDomainStore(
         MutableStateFlow<Map<String, Map<Int, CascadeStep>>>(emptyMap())
     private val historyEpochVersionByCascadeId =
         MutableStateFlow<Map<String, Long>>(emptyMap())
+    private val contentRevisionByCascadeId =
+        MutableStateFlow<Map<String, Long>>(emptyMap())
+    private val persistedContentRevisionByCascadeId =
+        MutableStateFlow<Map<String, Long>>(emptyMap())
+    private val persistedHistoryEpochByCascadeId =
+        MutableStateFlow<Map<String, Long>>(emptyMap())
+    private val lastWriteSemanticsByCascadeId =
+        MutableStateFlow<Map<String, StepWriteSemantics>>(emptyMap())
+    private val lastReadSourceByCascadeId =
+        MutableStateFlow<Map<String, ChatStepReadSource>>(emptyMap())
+    private val lastRepairReasonByCascadeId =
+        MutableStateFlow<Map<String, StepDetailRepairReason>>(emptyMap())
+    private val persistMutexMapLock = Mutex()
+    private val persistMutexByCascadeId = mutableMapOf<String, Mutex>()
+
+    private suspend fun persistMutexFor(cascadeId: String): Mutex = persistMutexMapLock.withLock {
+        persistMutexByCascadeId.getOrPut(cascadeId) { Mutex() }
+    }
+
+    /** Monotonic per-conversation content revision incremented on every visible content change. */
+    public fun contentRevision(cascadeId: String): Long =
+        contentRevisionByCascadeId.value[cascadeId] ?: 0L
+
+    private fun bumpContentRevision(cascadeId: String): Long {
+        if (cascadeId.isBlank()) return 0L
+        var updated = 0L
+        contentRevisionByCascadeId.update { prev ->
+            updated = (prev[cascadeId] ?: 0L) + 1L
+            prev + (cascadeId to updated)
+        }
+        return updated
+    }
 
     /**
      * Monotonic per-conversation history epoch version that advances ONLY on destructive history
@@ -568,7 +704,11 @@ public class CascadeChatDomainStore(
     internal fun cachedContiguousFloorBefore(cascadeId: String, beforeStepIndex: Int): Int =
         CascadeStep.contiguousFloorBefore(cachedRangeSteps(cascadeId), beforeStepIndex)
 
-    internal fun recordConfirmedStepsInRangeCache(cascadeId: String, steps: List<CascadeStep>) {
+    internal fun recordConfirmedStepsInRangeCache(
+        cascadeId: String,
+        steps: List<CascadeStep>,
+        allowOverwriteSameOrLowerRichness: Boolean = false,
+    ) {
         if (cascadeId.isBlank() || steps.isEmpty()) return
         val canonical = MessageEchoReconciler.extractConfirmedServerSteps(steps)
         if (canonical.isEmpty()) return
@@ -579,7 +719,16 @@ public class CascadeChatDomainStore(
                 merged.putAll(current)
             }
             for (step in canonical) {
-                merged[step.stepIndex] = step
+                val existingStep = merged[step.stepIndex]
+                merged[step.stepIndex] = if (existingStep == null) {
+                    step
+                } else {
+                    CascadeStep.selectRicherStep(
+                        existing = existingStep,
+                        incoming = step,
+                        allowOverwriteSameOrLowerRichness = allowOverwriteSameOrLowerRichness,
+                    )
+                }
             }
             // Keep per-conversation range cache bounded to avoid unbounded memory growth on huge sessions.
             val bounded: Map<Int, CascadeStep> = if (merged.size > MAX_RANGE_CACHE_STEPS_PER_CASCADE) {
@@ -603,6 +752,130 @@ public class CascadeChatDomainStore(
             }
             next
         }
+    }
+
+    /** Isolated loading flag for explicit earlier-history paging (NEVER clobbers `isSyncingLatestSteps`). */
+    public fun setLoadingEarlierHistory(cascadeId: String, isLoading: Boolean) {
+        if (cascadeId.isBlank()) return
+        _state.update { prev ->
+            val current = prev.isLoadingEarlierHistoryByCascadeId[cascadeId] == true
+            if (current == isLoading) {
+                prev
+            } else {
+                val nextMap = if (isLoading) {
+                    prev.isLoadingEarlierHistoryByCascadeId + (cascadeId to true)
+                } else {
+                    prev.isLoadingEarlierHistoryByCascadeId - cascadeId
+                }
+                prev.copy(isLoadingEarlierHistoryByCascadeId = nextMap)
+            }
+        }
+    }
+
+    /** Isolated loading flag for speculative background earlier-history prefetch. */
+    public fun setPrefetchingEarlierHistory(cascadeId: String, isPrefetching: Boolean) {
+        if (cascadeId.isBlank()) return
+        _state.update { prev ->
+            val current = prev.isPrefetchingEarlierHistoryByCascadeId[cascadeId] == true
+            if (current == isPrefetching) {
+                prev
+            } else {
+                val nextMap = if (isPrefetching) {
+                    prev.isPrefetchingEarlierHistoryByCascadeId + (cascadeId to true)
+                } else {
+                    prev.isPrefetchingEarlierHistoryByCascadeId - cascadeId
+                }
+                prev.copy(isPrefetchingEarlierHistoryByCascadeId = nextMap)
+            }
+        }
+    }
+
+    /**
+     * Updates the unified top-of-history pagination UI state for [cascadeId].
+     * Strictly isolated: NEVER mutates `isLoadingSteps` (`isLoadingInitialChat`) or `isSyncingLatestSteps`.
+     */
+    public fun setHistoryPaginationTopState(cascadeId: String, topState: HistoryPaginationTopState) {
+        if (cascadeId.isBlank()) return
+        _state.update { prev ->
+            val current = prev.historyPaginationTopStateByCascadeId[cascadeId] ?: HistoryPaginationTopState.IDLE
+            if (current == topState) {
+                prev
+            } else {
+                val nextMap = if (topState == HistoryPaginationTopState.IDLE) {
+                    prev.historyPaginationTopStateByCascadeId - cascadeId
+                } else {
+                    prev.historyPaginationTopStateByCascadeId + (cascadeId to topState)
+                }
+                prev.copy(historyPaginationTopStateByCascadeId = nextMap)
+            }
+        }
+    }
+
+    /** Isolated loading flag for single-step detail repair. */
+    public fun setRepairingStepDetail(cascadeId: String, isRepairing: Boolean, reason: StepDetailRepairReason? = null) {
+        if (cascadeId.isBlank()) return
+        if (reason != null) {
+            lastRepairReasonByCascadeId.update { it + (cascadeId to reason) }
+        }
+        _state.update { prev ->
+            val current = prev.isRepairingStepDetailByCascadeId[cascadeId] == true
+            if (current == isRepairing) {
+                prev
+            } else {
+                val nextMap = if (isRepairing) {
+                    prev.isRepairingStepDetailByCascadeId + (cascadeId to true)
+                } else {
+                    prev.isRepairingStepDetailByCascadeId - cascadeId
+                }
+                prev.copy(isRepairingStepDetailByCascadeId = nextMap)
+            }
+        }
+    }
+
+    /** Returns an anonymized per-layer consistency diagnostic summary for [cascadeId]. */
+    public fun diagnosticSummary(
+        cascadeId: String,
+        knownTotalStepCount: Int = 0,
+    ): ChatConsistencyDiagnosticSummary {
+        val st = _state.value
+        val visibleSteps = st.stepsByCascadeId[cascadeId].orEmpty()
+        val displayItems = st.displayItemsByCascadeId[cascadeId] ?: CascadeDisplayItem.buildDisplayItems(visibleSteps)
+        val rangeSteps = cachedRangeSteps(cascadeId)
+        val pendingIndices = st.pendingOptimisticStepIndicesByCascadeId[cascadeId].orEmpty()
+        val subagentWaiting = st.pendingSubagentWaitingStepsByCascadeId[cascadeId].orEmpty()
+        val completeness = CascadeStep.evaluateTimelineCompleteness(
+            steps = visibleSteps,
+            displayItems = displayItems,
+            knownTotalStepCount = knownTotalStepCount,
+            isRemoteSyncSettled = cascadeId !in st.inFlightForegroundSyncCascadeIds &&
+                !(st.activeCascadeId == cascadeId && st.isSyncingLatestSteps),
+            pendingOptimisticStepIndices = pendingIndices,
+            subagentWaitingSteps = subagentWaiting,
+        )
+        val rangeCovered = CascadeStep.coveredStepIntervals(rangeSteps)
+        val effectiveTotal = maxOf(knownTotalStepCount, CascadeStep.coveredStepExtent(rangeSteps))
+        val rangeGaps = if (effectiveTotal > 0) {
+            CascadeStep.missingStepIntervals(rangeSteps, effectiveTotal)
+        } else {
+            emptyList()
+        }
+        return ChatConsistencyDiagnosticSummary(
+            conversationTag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId) ?: "c#none",
+            contentRevision = contentRevision(cascadeId),
+            historyGeneration = historyEpochVersion(cascadeId),
+            coveredIntervals = rangeCovered,
+            missingGaps = rangeGaps,
+            lastConfirmedStepIndex = completeness.lastConfirmedStepIndex,
+            latestReadableBodyStepIndex = completeness.latestReadableBodyStepIndex,
+            isProcessOnly = completeness.isProcessOnly,
+            lastWriteSemantics = lastWriteSemanticsByCascadeId.value[cascadeId],
+            lastReadSource = lastReadSourceByCascadeId.value[cascadeId],
+            lastRepairReason = lastRepairReasonByCascadeId.value[cascadeId],
+            isLoadingEarlierHistory = st.isLoadingEarlierHistoryByCascadeId[cascadeId] == true,
+            isSyncingLatestSteps = st.activeCascadeId == cascadeId && st.isSyncingLatestSteps,
+            hasPendingFailedSend = st.lastFailedSendByCascadeId.containsKey(cascadeId),
+            hasPendingApproval = completeness.hasPendingInteraction,
+        )
     }
 
     internal fun cachedRangeSteps(cascadeId: String): List<CascadeStep> {
@@ -727,6 +1000,12 @@ public class CascadeChatDomainStore(
         confirmedMappingsByCascadeId.update { it - cascadeId }
         stepMergeRevisionByCascadeId.update { it - cascadeId }
         stepRangeCacheByCascadeId.update { it - cascadeId }
+        contentRevisionByCascadeId.update { it - cascadeId }
+        persistedContentRevisionByCascadeId.update { it - cascadeId }
+        persistedHistoryEpochByCascadeId.update { it - cascadeId }
+        lastWriteSemanticsByCascadeId.update { it - cascadeId }
+        lastReadSourceByCascadeId.update { it - cascadeId }
+        lastRepairReasonByCascadeId.update { it - cascadeId }
         syncedMarkersByCascadeId.update { it - cascadeId }
         pendingOptimisticTurnsByCascadeId.update { it - cascadeId }
         activeSyncGenerationByCascadeId.update { it - cascadeId }
@@ -743,6 +1022,12 @@ public class CascadeChatDomainStore(
                 stepsByCascadeId = prev.stepsByCascadeId - cascadeId,
                 displayItemsByCascadeId = prev.displayItemsByCascadeId - cascadeId,
                 timelineRevisionByCascadeId = prev.timelineRevisionByCascadeId - cascadeId,
+                contentRevisionByCascadeId = prev.contentRevisionByCascadeId - cascadeId,
+                lastChangedIntervalByCascadeId = prev.lastChangedIntervalByCascadeId - cascadeId,
+                isLoadingEarlierHistoryByCascadeId = prev.isLoadingEarlierHistoryByCascadeId - cascadeId,
+                isPrefetchingEarlierHistoryByCascadeId = prev.isPrefetchingEarlierHistoryByCascadeId - cascadeId,
+                isRepairingStepDetailByCascadeId = prev.isRepairingStepDetailByCascadeId - cascadeId,
+                historyPaginationTopStateByCascadeId = prev.historyPaginationTopStateByCascadeId - cascadeId,
                 lastFailedSendByCascadeId = prev.lastFailedSendByCascadeId - cascadeId,
                 retryingOutboxByCascadeId = prev.retryingOutboxByCascadeId - cascadeId,
                 pendingOptimisticStepIndicesByCascadeId = prev.pendingOptimisticStepIndicesByCascadeId - cascadeId,
@@ -2735,15 +3020,82 @@ public class CascadeChatDomainStore(
         existingConfirmed: List<CascadeStep>,
         incoming: List<CascadeStep>,
         totalLengthHint: Int? = null,
+        writeSemantics: StepWriteSemantics? = null,
+        approvedInterval: StepInterval? = null,
         source: StepMergeSource = StepMergeSource.TAIL_PAGE,
         isSnapshotComplete: Boolean = true,
-    ): List<CascadeStep> = MessageEchoReconciler.mergeServerSteps(
-        existingConfirmed = existingConfirmed,
-        incomingSteps = incoming,
-        source = source,
-        totalLengthHint = totalLengthHint,
-        isSnapshotComplete = isSnapshotComplete,
-    ).first
+    ): List<CascadeStep> {
+        val effectiveSemantics = writeSemantics ?: if (source == StepMergeSource.HISTORY_PAGE) {
+            StepWriteSemantics.EARLIER_PAGE
+        } else {
+            null
+        }
+        if (effectiveSemantics != null) {
+            val res = CascadeStep.mergeStepSlicesWithSemantics(
+                existing = existingConfirmed,
+                incoming = incoming,
+                writeSemantics = effectiveSemantics,
+                approvedInterval = approvedInterval,
+                totalLengthHint = if (effectiveSemantics == StepWriteSemantics.ROLLBACK) totalLengthHint else null,
+            )
+            return if (effectiveSemantics == StepWriteSemantics.EARLIER_PAGE) {
+                CascadeStep.contiguousTailSegment(res.steps)
+            } else {
+                res.steps
+            }
+        }
+        val canonicalExisting = CascadeStep.canonicalizeSteps(existingConfirmed)
+        val canonicalIncoming = CascadeStep.canonicalizeSteps(incoming)
+        if (canonicalIncoming.isEmpty()) return canonicalExisting
+        if (canonicalExisting.isEmpty()) return canonicalIncoming
+        val firstIncomingIdx = canonicalIncoming.first().stepIndex
+        val lastIncomingIdx = canonicalIncoming.last().stepIndex
+        val firstExistingIdx = canonicalExisting.first().stepIndex
+        val lastExistingIdx = canonicalExisting.last().stepIndex
+        // Large stale-cache gap: disjoint newer tail slice adopts clean tail without middle hole.
+        if (isSnapshotComplete && firstIncomingIdx > lastExistingIdx + 1) {
+            return canonicalIncoming
+        }
+        // Disjoint older slice: NEVER wipe the newer existing tail!
+        if (lastIncomingIdx + 1 < firstExistingIdx) {
+            return canonicalExisting
+        }
+        // Server-authoritative tail rollback: incoming starts within/after existing tail AND
+        // authoritative totalLengthHint matches the exact shrunken end of the regenerated tail.
+        val isAuthoritativeTailRollback = firstIncomingIdx >= firstExistingIdx &&
+            totalLengthHint != null &&
+            totalLengthHint >= 0 &&
+            totalLengthHint == lastIncomingIdx + 1 &&
+            totalLengthHint < lastExistingIdx + 1
+        if (isAuthoritativeTailRollback) {
+            return CascadeStep.mergeStepSlicesWithSemantics(
+                existing = canonicalExisting,
+                incoming = canonicalIncoming,
+                writeSemantics = StepWriteSemantics.ROLLBACK,
+                totalLengthHint = totalLengthHint,
+            ).steps
+        }
+        // Touching or overlapping slice (tail refresh, mid-slice delta, or adjacent earlier page):
+        // Never silently truncate trailing confirmed steps based on totalLengthHint.
+        val allowOverwrite = lastIncomingIdx >= lastExistingIdx
+        val byIndex = LinkedHashMap<Int, CascadeStep>(canonicalExisting.size + canonicalIncoming.size)
+        for (step in canonicalExisting) {
+            byIndex[step.stepIndex] = step
+        }
+        for (step in canonicalIncoming) {
+            val prev = byIndex[step.stepIndex]
+            byIndex[step.stepIndex] = if (prev == null) {
+                step
+            } else {
+                CascadeStep.selectRicherStep(
+                    existing = prev,
+                    incoming = step,
+                    allowOverwriteSameOrLowerRichness = allowOverwrite,
+                )
+            }
+        }
+        return CascadeStep.canonicalizeSteps(byIndex.values.sortedBy { it.stepIndex })
+    }
 
     private fun hasConfirmedMatchingUserInput(
         cascadeId: String,
@@ -2859,75 +3211,300 @@ public class CascadeChatDomainStore(
         keepLoadingWhileBackfillingOlder: Boolean = false,
         totalLengthHint: Int? = null,
         isSnapshotComplete: Boolean = false,
+        writeSemantics: StepWriteSemantics? = null,
+        approvedInterval: StepInterval? = null,
+        expectedHistoryGeneration: Long? = null,
+        readSource: ChatStepReadSource? = null,
         source: StepMergeSource = if (isSnapshotComplete) StepMergeSource.FULL_SNAPSHOT else StepMergeSource.STREAM_DELTA,
     ) {
-        if (cascadeId.isEmpty() || steps.isEmpty()) return
+        if (cascadeId.isEmpty()) return
+        if (steps.isEmpty() && writeSemantics != StepWriteSemantics.ROLLBACK) return
+        val canonicalIncoming = CascadeStep.canonicalizeSteps(steps)
+        val confirmedBase = confirmedServerSteps(cascadeId)
+        val confirmedExtentBefore = CascadeStep.coveredStepExtent(confirmedBase)
+        val isAuthoritativeTailShrink = source != StepMergeSource.HISTORY_PAGE &&
+            source != StepMergeSource.DISK_CACHE &&
+            confirmedBase.isNotEmpty() && canonicalIncoming.isNotEmpty() &&
+            canonicalIncoming.first().stepIndex >= confirmedBase.first().stepIndex &&
+            totalLengthHint != null &&
+            totalLengthHint >= 0 &&
+            totalLengthHint == canonicalIncoming.last().stepIndex + 1 &&
+            totalLengthHint < confirmedExtentBefore
+        val inferredSemantics = writeSemantics ?: when {
+            source == StepMergeSource.HISTORY_PAGE -> StepWriteSemantics.EARLIER_PAGE
+            confirmedBase.isNotEmpty() && canonicalIncoming.isNotEmpty() &&
+                canonicalIncoming.last().stepIndex < confirmedBase.last().stepIndex &&
+                canonicalIncoming.first().stepIndex < confirmedBase.first().stepIndex ->
+                StepWriteSemantics.EARLIER_PAGE
+            isAuthoritativeTailShrink -> StepWriteSemantics.ROLLBACK
+            isSnapshotComplete && confirmedBase.isNotEmpty() && canonicalIncoming.isNotEmpty() &&
+                canonicalIncoming.first().stepIndex > confirmedBase.last().stepIndex + 1 ->
+                StepWriteSemantics.AUTHORITATIVE_SNAPSHOT
+            isSnapshotComplete -> StepWriteSemantics.TAIL_REFRESH
+            else -> StepWriteSemantics.LIVE_DELTA
+        }
+        if (inferredSemantics == StepWriteSemantics.ROLLBACK && writeSemantics == null) {
+            bumpHistoryEpochVersion(cascadeId)
+        }
+        val effectiveApprovedInterval = approvedInterval ?: if (
+            inferredSemantics == StepWriteSemantics.EARLIER_PAGE && canonicalIncoming.isNotEmpty()
+        ) {
+            StepInterval(canonicalIncoming.first().stepIndex, canonicalIncoming.last().stepIndex + 1)
+        } else {
+            null
+        }
+        commitStepUpdate(
+            cascadeId = cascadeId,
+            incomingSteps = steps,
+            writeSemantics = inferredSemantics,
+            approvedInterval = effectiveApprovedInterval,
+            totalLengthHint = totalLengthHint,
+            expectedHistoryGeneration = expectedHistoryGeneration,
+            readSource = readSource,
+            keepLoadingWhileBackfillingOlder = keepLoadingWhileBackfillingOlder,
+            mergeSource = source,
+        )
+    }
+
+    /**
+     * Authoritative rollback/truncation commit (e.g. revert/regeneration from a newer generation).
+     * Truncates confirmed steps, range cache, and visible timeline at [newTotalLength] and bumps
+     * [historyEpochVersion] so any late in-flight earlier pages cannot resurrect deleted steps.
+     */
+    public fun applyAuthoritativeRollback(
+        cascadeId: String,
+        truncatedSteps: List<CascadeStep>,
+        newTotalLength: Int,
+    ): StepCommitOutcome {
+        if (cascadeId.isBlank()) {
+            return StepCommitOutcome(
+                cascadeId = cascadeId,
+                committed = false,
+                rejectionReason = "blank_cascade_id",
+                writeSemantics = StepWriteSemantics.ROLLBACK,
+                contentRevision = 0L,
+                historyGeneration = 0L,
+            )
+        }
+        val safeTotal = newTotalLength.coerceAtLeast(0)
+        val newGen = bumpHistoryEpochVersion(cascadeId)
+        syncedMarkersByCascadeId.update { it - cascadeId }
+        stepRangeCacheByCascadeId.update { prev ->
+            val cur = prev[cascadeId] ?: return@update prev
+            prev + (cascadeId to cur.filterKeys { idx -> idx < safeTotal })
+        }
+        return commitStepUpdate(
+            cascadeId = cascadeId,
+            incomingSteps = truncatedSteps,
+            writeSemantics = StepWriteSemantics.ROLLBACK,
+            approvedInterval = null,
+            totalLengthHint = safeTotal,
+            expectedHistoryGeneration = newGen,
+            readSource = ChatStepReadSource.ROLLBACK_SYNC,
+            keepLoadingWhileBackfillingOlder = false,
+        )
+    }
+
+    /**
+     * Revision-checked, write-semantics-governed commit against the latest commit-time confirmed
+     * steps. Enforces:
+     * - Stale `expectedHistoryGeneration` is rejected so post-rollback late pages never resurrect.
+     * - `EARLIER_PAGE` supplements ONLY `approvedInterval`, preserves non-adjacent pages in range
+     *   cache with explicit gap tracking, never truncates or downgrades confirmed steps, never
+     *   clobbers `isSyncingLatestSteps`, and never clears pending/failed sends.
+     * - `TAIL_REFRESH` / `LIVE_DELTA` / `AUTHORITATIVE_SNAPSHOT` never silently truncate tail steps
+     *   and require real delivery evidence (not `merged.size` growth) before clearing failed sends.
+     */
+    public fun commitStepUpdate(
+        cascadeId: String,
+        incomingSteps: List<CascadeStep>,
+        writeSemantics: StepWriteSemantics,
+        approvedInterval: StepInterval? = null,
+        totalLengthHint: Int? = null,
+        expectedHistoryGeneration: Long? = null,
+        readSource: ChatStepReadSource? = null,
+        keepLoadingWhileBackfillingOlder: Boolean = false,
+        mergeSource: StepMergeSource? = null,
+    ): StepCommitOutcome {
+        if (cascadeId.isBlank()) {
+            return StepCommitOutcome(
+                cascadeId = cascadeId,
+                committed = false,
+                rejectionReason = "blank_cascade_id",
+                writeSemantics = writeSemantics,
+                contentRevision = 0L,
+                historyGeneration = 0L,
+            )
+        }
+        val liveGen = historyEpochVersion(cascadeId)
+        if (expectedHistoryGeneration != null && expectedHistoryGeneration != liveGen) {
+            return StepCommitOutcome(
+                cascadeId = cascadeId,
+                committed = false,
+                rejectionReason = "stale_history_generation",
+                writeSemantics = writeSemantics,
+                contentRevision = contentRevision(cascadeId),
+                historyGeneration = liveGen,
+                visibleSteps = _state.value.stepsByCascadeId[cascadeId].orEmpty(),
+                coveredIntervals = cachedCoveredIntervals(cascadeId),
+            )
+        }
+        if (incomingSteps.isEmpty() && writeSemantics != StepWriteSemantics.ROLLBACK) {
+            val currentVisible = _state.value.stepsByCascadeId[cascadeId].orEmpty()
+            val rangeSteps = cachedRangeSteps(cascadeId)
+            val totalForGaps = maxOf(totalLengthHint ?: 0, CascadeStep.coveredStepExtent(rangeSteps))
+            return StepCommitOutcome(
+                cascadeId = cascadeId,
+                committed = false,
+                rejectionReason = "empty_incoming",
+                writeSemantics = writeSemantics,
+                contentRevision = contentRevision(cascadeId),
+                historyGeneration = liveGen,
+                visibleSteps = currentVisible,
+                coveredIntervals = CascadeStep.coveredStepIntervals(rangeSteps),
+                missingGaps = if (totalForGaps > 0) CascadeStep.missingStepIntervals(rangeSteps, totalForGaps) else emptyList(),
+            )
+        }
+
         val existing = _state.value.stepsByCascadeId[cascadeId].orEmpty()
         val hadPendingOptimistic = hasPendingOptimisticUserTurn(cascadeId)
         val confirmedBase = confirmedServerSteps(cascadeId)
-        val serverOnlyIncoming = MessageEchoReconciler.extractConfirmedServerSteps(steps)
-        if (confirmedBase.isNotEmpty()) {
-            recordConfirmedStepsInRangeCache(cascadeId, confirmedBase)
-        }
-        recordConfirmedStepsInRangeCache(cascadeId, serverOnlyIncoming)
-        if (source != StepMergeSource.HISTORY_PAGE &&
-            source != StepMergeSource.DISK_CACHE &&
-            totalLengthHint != null &&
-            totalLengthHint >= 0
+        val serverOnlyIncoming = MessageEchoReconciler.extractConfirmedServerSteps(incomingSteps)
+        val canonicalIncoming = CascadeStep.canonicalizeSteps(serverOnlyIncoming)
+        val scopedForRangeCache = if (
+            (writeSemantics == StepWriteSemantics.EARLIER_PAGE || writeSemantics == StepWriteSemantics.DETAIL_REPAIR) &&
+            approvedInterval != null
         ) {
-            val upperBound = maxOf(totalLengthHint, CascadeStep.coveredStepExtent(serverOnlyIncoming))
-            var truncatedRangeCache = false
+            canonicalIncoming.filter { approvedInterval.contains(it.stepIndex) }
+        } else {
+            canonicalIncoming
+        }
+        val allowRangeOverwrite = writeSemantics == StepWriteSemantics.TAIL_REFRESH ||
+            writeSemantics == StepWriteSemantics.LIVE_DELTA ||
+            writeSemantics == StepWriteSemantics.AUTHORITATIVE_SNAPSHOT ||
+            writeSemantics == StepWriteSemantics.ROLLBACK
+
+        if (confirmedBase.isNotEmpty()) {
+            recordConfirmedStepsInRangeCache(cascadeId, confirmedBase, allowOverwriteSameOrLowerRichness = false)
+        }
+        if (scopedForRangeCache.isNotEmpty()) {
+            recordConfirmedStepsInRangeCache(
+                cascadeId = cascadeId,
+                steps = scopedForRangeCache,
+                allowOverwriteSameOrLowerRichness = allowRangeOverwrite,
+            )
+        }
+        if (writeSemantics == StepWriteSemantics.ROLLBACK) {
+            val rollbackLimit = totalLengthHint?.takeIf { it >= 0 } ?: CascadeStep.coveredStepExtent(canonicalIncoming)
             stepRangeCacheByCascadeId.update { prev ->
                 val cur = prev[cascadeId] ?: return@update prev
-                val trimmed = cur.filterKeys { idx -> idx < upperBound }
-                if (trimmed.size == cur.size) {
-                    prev
-                } else {
-                    truncatedRangeCache = true
-                    prev + (cascadeId to trimmed)
-                }
-            }
-            if (truncatedRangeCache) {
-                bumpHistoryEpochVersion(cascadeId)
+                val trimmed = cur.filterKeys { idx -> idx < rollbackLimit }
+                if (trimmed.size == cur.size) prev else prev + (cascadeId to trimmed)
             }
         }
-        val (confirmedMerged, tailPreserved) = MessageEchoReconciler.mergeServerSteps(
-            existingConfirmed = confirmedBase,
-            incomingSteps = serverOnlyIncoming,
-            source = source,
-            totalLengthHint = totalLengthHint,
-            isSnapshotComplete = isSnapshotComplete,
+
+        val mergeResult = CascadeStep.mergeStepSlicesWithSemantics(
+            existing = confirmedBase,
+            incoming = canonicalIncoming,
+            writeSemantics = writeSemantics,
+            approvedInterval = approvedInterval,
+            totalLengthHint = if (writeSemantics == StepWriteSemantics.ROLLBACK) totalLengthHint else null,
         )
-        if (source == StepMergeSource.HISTORY_PAGE && !tailPreserved) {
-            messageDeliveryDiagnostics.recordAnomaly(
-                kind = MessageDeliveryAnomalyKind.HISTORY_PAGE_DROPPED_TAIL,
-                cascadeId = cascadeId,
-                detail = "apply_live_steps",
-            )
+        // For EARLIER_PAGE: keep visible timeline strictly contiguous at the tail (stitching any
+        // adjacent/bridging steps from range cache) while preserving non-adjacent older segments
+        // inside stepRangeCacheByCascadeId with explicit gap tracking!
+        val confirmedVisibleMerged = if (writeSemantics == StepWriteSemantics.EARLIER_PAGE) {
+            val rangeNow = cachedRangeSteps(cascadeId)
+            val tailContiguous = CascadeStep.contiguousTailSegment(mergeResult.steps)
+            if (tailContiguous.isNotEmpty() && rangeNow.isNotEmpty()) {
+                val tailFirst = tailContiguous.first().stepIndex
+                val rangeFloor = CascadeStep.contiguousFloorBefore(rangeNow, tailFirst)
+                // Only auto-bridge into visible timeline if the approved interval itself touched the tail;
+                // non-adjacent pages stay in range cache without faking contiguity.
+                val approvedTouchedTail = approvedInterval == null ||
+                    approvedInterval.endIndexExclusive >= tailFirst
+                if (approvedTouchedTail && rangeFloor < tailFirst) {
+                    val bridgeStart = if (approvedInterval != null) {
+                        maxOf(rangeFloor, approvedInterval.startIndex)
+                    } else {
+                        rangeFloor
+                    }
+                    val bridge = rangeNow.filter { it.stepIndex in bridgeStart until tailFirst }
+                    if (bridge.isNotEmpty()) {
+                        CascadeStep.canonicalizeSteps(bridge + tailContiguous)
+                    } else {
+                        tailContiguous
+                    }
+                } else {
+                    tailContiguous
+                }
+            } else {
+                tailContiguous
+            }
+        } else {
+            mergeResult.steps
         }
-        confirmedServerStepsByCascadeId.update { it + (cascadeId to confirmedMerged) }
+
+        confirmedServerStepsByCascadeId.update { it + (cascadeId to confirmedVisibleMerged) }
+        lastWriteSemanticsByCascadeId.update { it + (cascadeId to writeSemantics) }
+        if (readSource != null) {
+            lastReadSourceByCascadeId.update { it + (cascadeId to readSource) }
+        }
+
         val existingFailed = _state.value.lastFailedSendByCascadeId[cascadeId]
-        val resolvedByConfirmed = existingFailed != null && (
-            isClientMessageConfirmed(existingFailed.clientMessageId, cascadeId) ||
-                isFailedSendResolvedByServerSteps(existingFailed, confirmedMerged)
-            )
+        val canResolveFailedSend = writeSemantics != StepWriteSemantics.EARLIER_PAGE &&
+            writeSemantics != StepWriteSemantics.DETAIL_REPAIR
+        val resolvedByConfirmed = canResolveFailedSend &&
+            existingFailed != null && (
+                isClientMessageConfirmed(existingFailed.clientMessageId, cascadeId) ||
+                    isFailedSendResolvedByServerSteps(existingFailed, confirmedVisibleMerged)
+                )
         if (resolvedByConfirmed && existingFailed != null) {
             prunePendingOptimisticTurnForFailed(cascadeId, existingFailed)
         }
-        val reconciled = mergeRemoteStepsPreservingOptimisticTurn(
-            cascadeId = cascadeId,
-            remoteSteps = confirmedMerged,
-            source = source,
+
+        val effectiveMergeSource = mergeSource ?: when (writeSemantics) {
+            StepWriteSemantics.EARLIER_PAGE -> StepMergeSource.HISTORY_PAGE
+            StepWriteSemantics.LIVE_DELTA -> StepMergeSource.STREAM_DELTA
+            StepWriteSemantics.AUTHORITATIVE_SNAPSHOT, StepWriteSemantics.ROLLBACK -> StepMergeSource.FULL_SNAPSHOT
+            StepWriteSemantics.TAIL_REFRESH, StepWriteSemantics.DETAIL_REPAIR -> StepMergeSource.TAIL_PAGE
+        }
+        val prefixMerged = mergeIncomingWithCachedPrefix(
+            existing = confirmedBase,
+            incoming = confirmedVisibleMerged,
+            preserveUnmatchedRecentSteers = !hasPendingOptimisticUserTurn(cascadeId) &&
+                writeSemantics != StepWriteSemantics.ROLLBACK,
+            totalLengthHint = if (writeSemantics == StepWriteSemantics.ROLLBACK) totalLengthHint else null,
+            isSnapshotComplete = writeSemantics == StepWriteSemantics.AUTHORITATIVE_SNAPSHOT ||
+                writeSemantics == StepWriteSemantics.ROLLBACK,
+            steerSourceSteps = existing,
+            writeSemantics = writeSemantics,
+            approvedInterval = approvedInterval,
         )
-        val merged = appendUnrepresentedQueuedOutbox(reconciled, steps.filter { it.isQueuedInOutbox })
-        val liveAdvanced = resolvedByConfirmed ||
-            CascadeStep.coveredStepExtent(merged) > CascadeStep.coveredStepExtent(existing) ||
-            merged.size > existing.size ||
-            (hadPendingOptimistic && !hasPendingOptimisticUserTurn(cascadeId))
-        val shouldClearFailed = existingFailed != null && liveAdvanced
+        val merged = if (writeSemantics == StepWriteSemantics.ROLLBACK) {
+            prefixMerged
+        } else {
+            val reconciled = mergeRemoteStepsPreservingOptimisticTurn(
+                cascadeId = cascadeId,
+                remoteSteps = prefixMerged,
+                source = effectiveMergeSource,
+            )
+            appendUnrepresentedQueuedOutbox(reconciled, incomingSteps.filter { it.isQueuedInOutbox })
+        }
+
+        val confirmedExtentBefore = CascadeStep.coveredStepExtent(confirmedBase)
+        val confirmedExtentAfter = CascadeStep.coveredStepExtent(confirmedVisibleMerged)
+        val tailExtentAdvanced = confirmedExtentAfter > confirmedExtentBefore
+        val failedEvidenceMet = existingFailed != null && (
+            resolvedByConfirmed ||
+                (tailExtentAdvanced && existingFailed.stepIndex > 0 && confirmedExtentAfter > existingFailed.stepIndex + 1) ||
+                (hadPendingOptimistic && !hasPendingOptimisticUserTurn(cascadeId) && tailExtentAdvanced)
+            )
+        val shouldClearFailed = canResolveFailedSend && failedEvidenceMet
         if (shouldClearFailed) {
             failedSendsPendingDiskCleanup.update { it + cascadeId }
         }
+
         val existingTimestampByIdx = if (existing.isNotEmpty()) {
             existing.associate { it.stepIndex to it.createdAtEpochMs }
         } else {
@@ -2945,20 +3522,40 @@ public class CascadeChatDomainStore(
         } else {
             merged
         }
-        if (existing != normalized) {
-            putSteps(cascadeId, normalized)
+
+        val visibleChanged = existing != normalized
+        if (visibleChanged) {
+            putSteps(cascadeId, normalized, changedIntervalHint = mergeResult.changedInterval)
+        } else if (mergeResult.changedIndices.isNotEmpty()) {
+            // Range cache grew (e.g. non-adjacent earlier page cached) without altering visible window;
+            // still record monotonic content revision for diagnostics/persistence awareness.
+            val nextRev = bumpContentRevision(cascadeId)
+            val changedInterval = mergeResult.changedInterval
+            _state.update { prev ->
+                prev.copy(
+                    contentRevisionByCascadeId = prev.contentRevisionByCascadeId + (cascadeId to nextRev),
+                    lastChangedIntervalByCascadeId = if (changedInterval != null) {
+                        prev.lastChangedIntervalByCascadeId + (cascadeId to changedInterval)
+                    } else {
+                        prev.lastChangedIntervalByCascadeId
+                    },
+                )
+            }
         }
+
+        val affectsTailLoadingFlags = writeSemantics != StepWriteSemantics.EARLIER_PAGE &&
+            writeSemantics != StepWriteSemantics.DETAIL_REPAIR
         _state.update {
             val nextFailedMap = if (shouldClearFailed) {
                 it.lastFailedSendByCascadeId - cascadeId
             } else {
                 it.lastFailedSendByCascadeId
             }
-            if (it.activeCascadeId == cascadeId) {
+            if (it.activeCascadeId == cascadeId && affectsTailLoadingFlags) {
                 val nextLoading = if (keepLoadingWhileBackfillingOlder) it.isLoadingSteps else false
                 val nextSyncingLatest = if (keepLoadingWhileBackfillingOlder) it.isSyncingLatestSteps else false
                 val keepFailedBanner = !shouldClearFailed && nextFailedMap.containsKey(cascadeId)
-                val keepFailedApprovalBanner = !liveAdvanced &&
+                val keepFailedApprovalBanner = !tailExtentAdvanced &&
                     it.stepLoadErrorText?.startsWith("Approval failed:") == true &&
                     normalized.any { s -> s.isWaitingForUser }
                 val nextErrorText = if (keepFailedBanner || keepFailedApprovalBanner) it.stepLoadErrorText else null
@@ -2988,30 +3585,59 @@ public class CascadeChatDomainStore(
                 flushResolvedFailedSendDiskCleanup(cascadeId)
             }
         }
+        val finalVisible = _state.value.stepsByCascadeId[cascadeId].orEmpty()
+        val rangeStepsAfter = cachedRangeSteps(cascadeId)
+        val totalForGaps = maxOf(totalLengthHint ?: 0, CascadeStep.coveredStepExtent(rangeStepsAfter))
+        return StepCommitOutcome(
+            cascadeId = cascadeId,
+            committed = visibleChanged || mergeResult.changedIndices.isNotEmpty() || writeSemantics == StepWriteSemantics.ROLLBACK,
+            writeSemantics = writeSemantics,
+            contentRevision = contentRevision(cascadeId),
+            historyGeneration = historyEpochVersion(cascadeId),
+            changedIndices = mergeResult.changedIndices,
+            changedInterval = mergeResult.changedInterval,
+            visibleSteps = finalVisible,
+            coveredIntervals = CascadeStep.coveredStepIntervals(rangeStepsAfter),
+            missingGaps = if (totalForGaps > 0) CascadeStep.missingStepIntervals(rangeStepsAfter, totalForGaps) else emptyList(),
+        )
     }
+
+    private data class CoalescedDiskPayload(
+        val steps: List<CascadeStep>,
+        val summaryUpdatedAtEpochMs: Long,
+        val contentRevision: Long?,
+        val writeSemantics: StepWriteSemantics,
+        val expectedHistoryGeneration: Long?,
+    )
 
     private val coalescedDiskPersistMutex = Mutex()
     private val coalescedDiskPersistJobsByCascadeId = mutableMapOf<String, Job>()
-    private val pendingCoalescedDiskPayloadByCascadeId = mutableMapOf<String, Pair<List<CascadeStep>, Long>>()
+    private val pendingCoalescedDiskPayloadByCascadeId = mutableMapOf<String, CoalescedDiskPayload>()
 
     public suspend fun flushPendingCoalescedStepDiskWrites(cascadeId: String? = null) {
-        val toFlush: List<Triple<String, List<CascadeStep>, Long>> = coalescedDiskPersistMutex.withLock {
+        val toFlush: List<Pair<String, CoalescedDiskPayload>> = coalescedDiskPersistMutex.withLock {
             if (cascadeId != null) {
                 coalescedDiskPersistJobsByCascadeId.remove(cascadeId)?.cancel()
                 val payload = pendingCoalescedDiskPayloadByCascadeId.remove(cascadeId)
-                if (payload != null) listOf(Triple(cascadeId, payload.first, payload.second)) else emptyList()
+                if (payload != null) listOf(cascadeId to payload) else emptyList()
             } else {
                 for (job in coalescedDiskPersistJobsByCascadeId.values) job.cancel()
                 coalescedDiskPersistJobsByCascadeId.clear()
-                val snapshot = pendingCoalescedDiskPayloadByCascadeId.entries.map { (cid, p) ->
-                    Triple(cid, p.first, p.second)
-                }
+                val snapshot = pendingCoalescedDiskPayloadByCascadeId.entries.map { (cid, p) -> cid to p }
                 pendingCoalescedDiskPayloadByCascadeId.clear()
                 snapshot
             }
         }
-        for ((cid, steps, updatedAt) in toFlush) {
-            persistLiveStepsSnapshot(cascadeId = cid, steps = steps, summaryUpdatedAtEpochMs = updatedAt, coalesceWindowMs = 0L)
+        for ((cid, payload) in toFlush) {
+            persistLiveStepsSnapshot(
+                cascadeId = cid,
+                steps = payload.steps,
+                summaryUpdatedAtEpochMs = payload.summaryUpdatedAtEpochMs,
+                coalesceWindowMs = 0L,
+                contentRevision = payload.contentRevision,
+                writeSemantics = payload.writeSemantics,
+                expectedHistoryGeneration = payload.expectedHistoryGeneration,
+            )
         }
     }
 
@@ -3021,14 +3647,24 @@ public class CascadeChatDomainStore(
         steps: List<CascadeStep>,
         summaryUpdatedAtEpochMs: Long = 0L,
         coalesceWindowMs: Long = 0L,
+        contentRevision: Long? = null,
+        writeSemantics: StepWriteSemantics = StepWriteSemantics.TAIL_REFRESH,
+        expectedHistoryGeneration: Long? = null,
     ) {
-        if (cascadeId.isEmpty() || steps.isEmpty()) return
-        val hasUrgentImmediateState = steps.any {
-            it.isQueuedInOutbox || it.status == CortexStepStatus.WAITING || it.status == CortexStepStatus.BLOCKED
-        } || CascadeStep.hasTerminalTurnOutcome(steps)
+        if (cascadeId.isEmpty() || (steps.isEmpty() && writeSemantics != StepWriteSemantics.ROLLBACK)) return
+        val hasUrgentImmediateState = writeSemantics == StepWriteSemantics.ROLLBACK ||
+            steps.any {
+                it.isQueuedInOutbox || it.status == CortexStepStatus.WAITING || it.status == CortexStepStatus.BLOCKED
+            } || CascadeStep.hasTerminalTurnOutcome(steps)
         if (coalesceWindowMs > 0L && !hasUrgentImmediateState) {
             coalescedDiskPersistMutex.withLock {
-                pendingCoalescedDiskPayloadByCascadeId[cascadeId] = steps to summaryUpdatedAtEpochMs
+                pendingCoalescedDiskPayloadByCascadeId[cascadeId] = CoalescedDiskPayload(
+                    steps = steps,
+                    summaryUpdatedAtEpochMs = summaryUpdatedAtEpochMs,
+                    contentRevision = contentRevision,
+                    writeSemantics = writeSemantics,
+                    expectedHistoryGeneration = expectedHistoryGeneration,
+                )
                 if (coalescedDiskPersistJobsByCascadeId[cascadeId]?.isActive != true) {
                     coalescedDiskPersistJobsByCascadeId[cascadeId] = draftPersistenceScope.launch {
                         try {
@@ -3040,9 +3676,12 @@ public class CascadeChatDomainStore(
                             if (payload != null) {
                                 persistLiveStepsSnapshot(
                                     cascadeId = cascadeId,
-                                    steps = payload.first,
-                                    summaryUpdatedAtEpochMs = payload.second,
+                                    steps = payload.steps,
+                                    summaryUpdatedAtEpochMs = payload.summaryUpdatedAtEpochMs,
                                     coalesceWindowMs = 0L,
+                                    contentRevision = payload.contentRevision,
+                                    writeSemantics = payload.writeSemantics,
+                                    expectedHistoryGeneration = payload.expectedHistoryGeneration,
                                 )
                             }
                         } catch (ce: CancellationException) {
@@ -3059,33 +3698,76 @@ public class CascadeChatDomainStore(
             coalescedDiskPersistJobsByCascadeId.remove(cascadeId)?.cancel()
             pendingCoalescedDiskPayloadByCascadeId.remove(cascadeId)
         }
-        flushResolvedFailedSendDiskCleanup(cascadeId)
-        val canonical = CascadeStep.canonicalizeSteps(steps)
-        if (canonical.isEmpty() || CascadeStep.hasSuspiciousStepOrdering(canonical)) return
-        val existingDisk = runCatching { projectionStorage.loadSteps(cascadeId) }.getOrNull().orEmpty()
-        val combined = if (existingDisk.isNotEmpty() && canonical.first().stepIndex > 0) {
-            // Preserve any contiguous earlier persisted prefix on disk when saving a tail or paged slice,
-            // while letting newer canonical steps win and avoiding unpageable middle gaps.
-            mergeServerPrefix(
-                existingConfirmed = existingDisk.filterNot { it.isQueuedInOutbox },
-                incoming = canonical,
-            )
-        } else {
-            canonical
-        }
-        val inMemory = _state.value.stepsByCascadeId[cascadeId].orEmpty()
-        val persisted = if (inMemory.isNotEmpty()) {
-            StepMediaAttachment.preserveLocalMediaAcrossSync(inMemory, combined)
-        } else {
-            combined
-        }
-        saveStepsToDisk(cascadeId, persisted)
-        if (!hasPendingOptimisticUserTurn(cascadeId)) {
-            val nextMarker = SyncedTrajectoryMarker(
-                stepCount = CascadeStep.coveredStepExtent(persisted),
-                summaryUpdatedAtEpochMs = summaryUpdatedAtEpochMs,
-            )
-            syncedMarkersByCascadeId.update { it + (cascadeId to nextMarker) }
+        // Serialize all persistence writes per cascadeId with monotonic content revision gating
+        // so an older earlier-page or stale write arriving late NEVER overwrites a newer snapshot.
+        persistMutexFor(cascadeId).withLock {
+            val currentEpoch = historyEpochVersion(cascadeId)
+            if (expectedHistoryGeneration != null && expectedHistoryGeneration != currentEpoch) {
+                return@withLock
+            }
+            val lastPersistedRev = persistedContentRevisionByCascadeId.value[cascadeId] ?: 0L
+            val lastPersistedEpoch = persistedHistoryEpochByCascadeId.value[cascadeId] ?: -1L
+            if (contentRevision != null &&
+                writeSemantics != StepWriteSemantics.ROLLBACK &&
+                currentEpoch == lastPersistedEpoch &&
+                contentRevision < lastPersistedRev
+            ) {
+                return@withLock
+            }
+            flushResolvedFailedSendDiskCleanup(cascadeId)
+            val canonical = CascadeStep.canonicalizeSteps(steps)
+            if (writeSemantics != StepWriteSemantics.ROLLBACK &&
+                (canonical.isEmpty() || CascadeStep.hasSuspiciousStepOrdering(canonical))
+            ) {
+                return@withLock
+            }
+            val existingDisk = runCatching { projectionStorage.loadSteps(cascadeId) }.getOrNull().orEmpty()
+            val combined = if (writeSemantics == StepWriteSemantics.ROLLBACK) {
+                canonical
+            } else {
+                val diskConfirmed = existingDisk.filterNot { it.isQueuedInOutbox }
+                val mergedWithDisk = if (diskConfirmed.isEmpty()) {
+                    canonical
+                } else {
+                    CascadeStep.mergeStepSlicesWithSemantics(
+                        existing = diskConfirmed,
+                        incoming = canonical,
+                        writeSemantics = if (writeSemantics == StepWriteSemantics.EARLIER_PAGE) {
+                            StepWriteSemantics.EARLIER_PAGE
+                        } else {
+                            StepWriteSemantics.TAIL_REFRESH
+                        },
+                    ).steps
+                }
+                val liveConfirmed = confirmedServerSteps(cascadeId)
+                if (liveConfirmed.isNotEmpty()) {
+                    // Ensure commit-time newer confirmed RAM steps (e.g. step 218) are never dropped by an older write.
+                    CascadeStep.mergeStepSlicesWithSemantics(
+                        existing = liveConfirmed,
+                        incoming = mergedWithDisk,
+                        writeSemantics = StepWriteSemantics.EARLIER_PAGE,
+                    ).steps
+                } else {
+                    mergedWithDisk
+                }
+            }
+            val inMemory = _state.value.stepsByCascadeId[cascadeId].orEmpty()
+            val persisted = if (inMemory.isNotEmpty()) {
+                StepMediaAttachment.preserveLocalMediaAcrossSync(inMemory, combined)
+            } else {
+                combined
+            }
+            projectionStorage.saveSteps(cascadeId, compactStepsForDisk(persisted))
+            val recordedRev = maxOf(lastPersistedRev, contentRevision ?: contentRevision(cascadeId))
+            persistedContentRevisionByCascadeId.update { it + (cascadeId to recordedRev) }
+            persistedHistoryEpochByCascadeId.update { it + (cascadeId to currentEpoch) }
+            if (!hasPendingOptimisticUserTurn(cascadeId)) {
+                val nextMarker = SyncedTrajectoryMarker(
+                    stepCount = CascadeStep.coveredStepExtent(persisted),
+                    summaryUpdatedAtEpochMs = summaryUpdatedAtEpochMs,
+                )
+                syncedMarkersByCascadeId.update { it + (cascadeId to nextMarker) }
+            }
         }
     }
     /**
@@ -3442,19 +4124,35 @@ public class CascadeChatDomainStore(
                 val latestStored = _state.value.stepsByCascadeId[cascadeId].orEmpty()
                 val existingFailedBeforeMerge = _state.value.lastFailedSendByCascadeId[cascadeId]
                 var resolvedFailedByConfirmed = false
+                val confirmedBeforeSync = confirmedServerSteps(cascadeId)
                 val mergedSteps = if (remoteSteps.isNotEmpty()) {
-                    val confirmedBase = confirmedServerSteps(cascadeId)
+                    val confirmedBase = confirmedBeforeSync
                     val serverOnlyRemote = MessageEchoReconciler.extractConfirmedServerSteps(remoteSteps)
                     if (confirmedBase.isNotEmpty()) {
-                        recordConfirmedStepsInRangeCache(cascadeId, confirmedBase)
+                        recordConfirmedStepsInRangeCache(cascadeId, confirmedBase, allowOverwriteSameOrLowerRichness = false)
                     }
-                    recordConfirmedStepsInRangeCache(cascadeId, serverOnlyRemote)
+                    recordConfirmedStepsInRangeCache(cascadeId, serverOnlyRemote, allowOverwriteSameOrLowerRichness = true)
+                    val confirmedBaseExtent = CascadeStep.coveredStepExtent(confirmedBase)
                     val syncTotalLengthHint = knownStepCount.takeIf { it > 0 }
-                    if (syncTotalLengthHint != null) {
-                        val upperBound = maxOf(syncTotalLengthHint, CascadeStep.coveredStepExtent(serverOnlyRemote))
+                    val isAuthoritativeSyncRollback = confirmedBase.isNotEmpty() &&
+                        serverOnlyRemote.isNotEmpty() &&
+                        serverOnlyRemote.first().stepIndex >= confirmedBase.first().stepIndex &&
+                        syncTotalLengthHint != null &&
+                        syncTotalLengthHint == serverOnlyRemote.last().stepIndex + 1 &&
+                        syncTotalLengthHint < confirmedBaseExtent
+                    val syncSemantics = when {
+                        isAuthoritativeSyncRollback -> StepWriteSemantics.ROLLBACK
+                        confirmedBase.isNotEmpty() &&
+                            serverOnlyRemote.isNotEmpty() &&
+                            serverOnlyRemote.first().stepIndex > confirmedBase.last().stepIndex + 1 ->
+                            StepWriteSemantics.AUTHORITATIVE_SNAPSHOT
+                        else -> StepWriteSemantics.TAIL_REFRESH
+                    }
+                    if (isAuthoritativeSyncRollback && syncTotalLengthHint != null) {
+                        bumpHistoryEpochVersion(cascadeId)
                         stepRangeCacheByCascadeId.update { prev ->
                             val cur = prev[cascadeId] ?: return@update prev
-                            val trimmed = cur.filterKeys { idx -> idx < upperBound }
+                            val trimmed = cur.filterKeys { idx -> idx < syncTotalLengthHint }
                             if (trimmed.size == cur.size) prev else prev + (cascadeId to trimmed)
                         }
                     }
@@ -3466,11 +4164,20 @@ public class CascadeChatDomainStore(
                     val confirmedMerged = mergeServerPrefix(
                         existingConfirmed = confirmedBase,
                         incoming = serverOnlyRemote,
-                        totalLengthHint = syncTotalLengthHint,
+                        totalLengthHint = if (isAuthoritativeSyncRollback) syncTotalLengthHint else null,
+                        writeSemantics = syncSemantics,
                         source = syncSource,
                         isSnapshotComplete = syncSource == StepMergeSource.FULL_SNAPSHOT,
                     )
                     confirmedServerStepsByCascadeId.update { it + (cascadeId to confirmedMerged) }
+                    lastWriteSemanticsByCascadeId.update { it + (cascadeId to syncSemantics) }
+                    lastReadSourceByCascadeId.update {
+                        it + (cascadeId to when {
+                            isAuthoritativeSyncRollback -> ChatStepReadSource.ROLLBACK_SYNC
+                            forceRefresh -> ChatStepReadSource.PULL_TO_REFRESH
+                            else -> ChatStepReadSource.INITIAL_OPEN_TAIL
+                        })
+                    }
                     if (existingFailedBeforeMerge != null && (
                         isClientMessageConfirmed(existingFailedBeforeMerge.clientMessageId, cascadeId) ||
                             isFailedSendResolvedByServerSteps(existingFailedBeforeMerge, confirmedMerged)
@@ -3479,18 +4186,31 @@ public class CascadeChatDomainStore(
                         resolvedFailedByConfirmed = true
                         prunePendingOptimisticTurnForFailed(cascadeId, existingFailedBeforeMerge)
                     }
-                    mergeRemoteStepsPreservingOptimisticTurn(
-                        cascadeId = cascadeId,
-                        remoteSteps = confirmedMerged,
-                        source = syncSource,
+                    val prefixMerged = mergeIncomingWithCachedPrefix(
+                        existing = confirmedBase,
+                        incoming = confirmedMerged,
+                        preserveUnmatchedRecentSteers = !hasPendingOptimisticUserTurn(cascadeId) && !isAuthoritativeSyncRollback,
+                        totalLengthHint = if (isAuthoritativeSyncRollback) syncTotalLengthHint else null,
+                        steerSourceSteps = latestStored,
+                        writeSemantics = syncSemantics,
                     )
+                    if (isAuthoritativeSyncRollback) {
+                        prefixMerged
+                    } else {
+                        mergeRemoteStepsPreservingOptimisticTurn(
+                            cascadeId = cascadeId,
+                            remoteSteps = prefixMerged,
+                            source = syncSource,
+                        )
+                    }
                 } else {
                     emptyList()
                 }
+                val confirmedExtentAdvanced = CascadeStep.coveredStepExtent(confirmedServerSteps(cascadeId)) >
+                    CascadeStep.coveredStepExtent(confirmedBeforeSync)
                 val remoteAdvanced = resolvedFailedByConfirmed ||
-                    CascadeStep.coveredStepExtent(mergedSteps) > CascadeStep.coveredStepExtent(existingSteps) ||
-                    mergedSteps.size > existingSteps.size ||
-                    (hasPendingOptimistic && !hasPendingOptimisticUserTurn(cascadeId))
+                    (confirmedExtentAdvanced && (existingFailedBeforeMerge == null || existingFailedBeforeMerge.stepIndex <= 0 || CascadeStep.coveredStepExtent(confirmedServerSteps(cascadeId)) > existingFailedBeforeMerge.stepIndex + 1)) ||
+                    (hasPendingOptimistic && !hasPendingOptimisticUserTurn(cascadeId) && confirmedExtentAdvanced)
                 val shouldClearFailed = remoteAdvanced &&
                     (existingFailedBeforeMerge != null || _state.value.lastFailedSendByCascadeId.containsKey(cascadeId))
                 if (shouldClearFailed) {
@@ -5640,6 +6360,12 @@ public class CascadeChatDomainStore(
         confirmedMappingsByCascadeId.value = emptyMap()
         stepMergeRevisionByCascadeId.value = emptyMap()
         stepRangeCacheByCascadeId.value = emptyMap()
+        contentRevisionByCascadeId.value = emptyMap()
+        persistedContentRevisionByCascadeId.value = emptyMap()
+        persistedHistoryEpochByCascadeId.value = emptyMap()
+        lastWriteSemanticsByCascadeId.value = emptyMap()
+        lastReadSourceByCascadeId.value = emptyMap()
+        lastRepairReasonByCascadeId.value = emptyMap()
         historyEpochVersionByCascadeId.update { prev ->
             prev.mapValues { (_, v) -> v + 1L }
         }
@@ -5680,30 +6406,122 @@ public class CascadeChatDomainStore(
         totalLengthHint: Int? = null,
         isSnapshotComplete: Boolean = true,
         steerSourceSteps: List<CascadeStep>? = null,
+        writeSemantics: StepWriteSemantics? = null,
+        approvedInterval: StepInterval? = null,
     ): List<CascadeStep> {
-        val source = if (isSnapshotComplete && (incoming.firstOrNull()?.stepIndex ?: 0) == 0) {
-            StepMergeSource.FULL_SNAPSHOT
-        } else {
-            StepMergeSource.TAIL_PAGE
+        if (incoming.isEmpty() && writeSemantics != StepWriteSemantics.ROLLBACK) return existing
+        val canonicalIncoming = CascadeStep.canonicalizeSteps(incoming)
+        if (existing.isEmpty()) return canonicalIncoming
+        val canonicalExisting = CascadeStep.canonicalizeSteps(existing)
+        val effectiveSemantics = writeSemantics ?: run {
+            val firstIncomingIdx = canonicalIncoming.first().stepIndex
+            val lastIncomingIdx = canonicalIncoming.last().stepIndex
+            val firstExistingIdx = canonicalExisting.first().stepIndex
+            val lastExistingIdx = canonicalExisting.last().stepIndex
+            when {
+                lastIncomingIdx + 1 < firstExistingIdx -> StepWriteSemantics.EARLIER_PAGE
+                firstIncomingIdx > lastExistingIdx + 1 && isSnapshotComplete -> StepWriteSemantics.AUTHORITATIVE_SNAPSHOT
+                firstIncomingIdx < firstExistingIdx && lastIncomingIdx < lastExistingIdx -> StepWriteSemantics.EARLIER_PAGE
+                isSnapshotComplete -> StepWriteSemantics.TAIL_REFRESH
+                else -> StepWriteSemantics.LIVE_DELTA
+            }
         }
-        return MessageEchoReconciler.mergeServerSteps(
-            existingConfirmed = existing,
-            incomingSteps = incoming,
-            source = source,
-            totalLengthHint = totalLengthHint,
-            isSnapshotComplete = isSnapshotComplete,
-        ).first
+        val mergedResult = CascadeStep.mergeStepSlicesWithSemantics(
+            existing = canonicalExisting,
+            incoming = canonicalIncoming,
+            writeSemantics = effectiveSemantics,
+            approvedInterval = approvedInterval,
+            totalLengthHint = if (effectiveSemantics == StepWriteSemantics.ROLLBACK) totalLengthHint else null,
+        )
+        val baseMerged: List<CascadeStep> = if (effectiveSemantics == StepWriteSemantics.EARLIER_PAGE) {
+            CascadeStep.contiguousTailSegment(mergedResult.steps)
+        } else {
+            mergedResult.steps
+        }
+        val steerSource = steerSourceSteps ?: existing
+        val steeredExisting = steerSource.filter {
+            it.type == CortexStepType.USER_INPUT &&
+                it.deliveryStrategy == MessageDeliveryStrategy.NEXT_INVOCATION &&
+                !it.userInput.isNullOrBlank()
+        }
+        if (steeredExisting.isEmpty()) return baseMerged
+
+        // Match each steered user message by occurrence count (priorCount of identical normalized
+        // user messages strictly before it) rather than a global text Set so repeated short phrases
+        // like "ok" / "continue" never collide with earlier turns and disappear.
+        val mergedUserIndicesByNormText = mutableMapOf<String, MutableList<Int>>()
+        baseMerged.forEachIndexed { pos, step ->
+            if (step.type == CortexStepType.USER_INPUT) {
+                val norm = normalizeOptimisticPrompt(step.userInput)
+                if (norm.isNotEmpty()) {
+                    mergedUserIndicesByNormText.getOrPut(norm) { mutableListOf() }.add(pos)
+                }
+            }
+        }
+        val positionsToTag = mutableSetOf<Int>()
+        val unmatchedSteers = mutableListOf<CascadeStep>()
+        for (localSteer in steeredExisting) {
+            val norm = normalizeOptimisticPrompt(localSteer.userInput)
+            if (norm.isEmpty()) continue
+            val priorCount = steerSource.count {
+                it.type == CortexStepType.USER_INPUT &&
+                    it.stepIndex < localSteer.stepIndex &&
+                    normalizeOptimisticPrompt(it.userInput) == norm
+            }
+            val matchesInMerged = mergedUserIndicesByNormText[norm].orEmpty()
+            if (matchesInMerged.size > priorCount) {
+                positionsToTag.add(matchesInMerged[priorCount])
+            } else {
+                unmatchedSteers.add(localSteer)
+            }
+        }
+
+        val tagged = if (positionsToTag.isEmpty()) {
+            baseMerged
+        } else {
+            baseMerged.mapIndexed { pos, step ->
+                if (pos in positionsToTag && step.deliveryStrategy == MessageDeliveryStrategy.UNSPECIFIED) {
+                    step.copy(deliveryStrategy = MessageDeliveryStrategy.NEXT_INVOCATION)
+                } else {
+                    step
+                }
+            }
+        }
+
+        if (!preserveUnmatchedRecentSteers || unmatchedSteers.isEmpty()) return tagged
+
+        // Keep recent optimistic mid-turn Steer steps visible while the active tool finishes before
+        // the server injects them at the next model invocation.
+        val nowMs = currentTimeMillis()
+        val isActivelyStreaming = hasActiveOrPendingSteps(tagged)
+        val maxKeepAgeMs = if (isActivelyStreaming) 600_000L else 300_000L
+        val missingRecentSteers = unmatchedSteers.filter { localSteer ->
+            val ageMs = nowMs - localSteer.createdAtEpochMs
+            localSteer.createdAtEpochMs > 0L && ageMs in 0L..maxKeepAgeMs
+        }
+        if (missingRecentSteers.isEmpty()) return tagged
+        var tailIdx = (tagged.maxOfOrNull { it.stepIndex } ?: -1) + 1
+        val preservedTail = missingRecentSteers.map { steerStep ->
+            val adjusted = steerStep.copy(stepIndex = tailIdx)
+            tailIdx += 1
+            adjusted
+        }
+        return tagged + preservedTail
     }
 
-    internal fun replaceRepairedStep(cascadeId: String, step: CascadeStep) {
-        val current = _state.value.stepsByCascadeId[cascadeId].orEmpty()
-        if (current.isEmpty()) return
-        val idx = current.indexOfFirst { it.stepIndex == step.stepIndex }
-        if (idx < 0) return
-        val updated = current.toMutableList()
-        updated[idx] = step
-        syncConfirmedServerStepsFromLocalMutation(cascadeId, updated)
-        putSteps(cascadeId, updated)
+    internal fun replaceRepairedStep(
+        cascadeId: String,
+        step: CascadeStep,
+        reason: StepDetailRepairReason = StepDetailRepairReason.DEFERRED_TOOL_DETAIL,
+    ) {
+        lastRepairReasonByCascadeId.update { it + (cascadeId to reason) }
+        commitStepUpdate(
+            cascadeId = cascadeId,
+            incomingSteps = listOf(step),
+            writeSemantics = StepWriteSemantics.DETAIL_REPAIR,
+            approvedInterval = StepInterval(step.stepIndex, step.stepIndex + 1),
+            readSource = ChatStepReadSource.DETAIL_REPAIR,
+        )
     }
 
     private fun syncConfirmedServerStepsFromLocalMutation(cascadeId: String, updatedSteps: List<CascadeStep>) {
@@ -5729,10 +6547,41 @@ public class CascadeChatDomainStore(
         }
 
     private suspend fun saveStepsToDisk(cascadeId: String, steps: List<CascadeStep>) {
-        projectionStorage.saveSteps(cascadeId, compactStepsForDisk(steps))
+        persistMutexFor(cascadeId).withLock {
+            projectionStorage.saveSteps(cascadeId, compactStepsForDisk(steps))
+            val curRev = contentRevision(cascadeId)
+            val prevRev = persistedContentRevisionByCascadeId.value[cascadeId] ?: 0L
+            persistedContentRevisionByCascadeId.update { it + (cascadeId to maxOf(prevRev, curRev)) }
+            persistedHistoryEpochByCascadeId.update { it + (cascadeId to historyEpochVersion(cascadeId)) }
+        }
     }
 
-    private fun putSteps(cascadeId: String, steps: List<CascadeStep>) {
+    private fun computeChangedInterval(previous: List<CascadeStep>, next: List<CascadeStep>): StepInterval? {
+        if (previous == next) return null
+        val prevByIdx = previous.associateBy { it.stepIndex }
+        val nextByIdx = next.associateBy { it.stepIndex }
+        var minIdx = Int.MAX_VALUE
+        var maxIdx = Int.MIN_VALUE
+        for ((idx, step) in nextByIdx) {
+            if (prevByIdx[idx] != step) {
+                if (idx < minIdx) minIdx = idx
+                if (idx > maxIdx) maxIdx = idx
+            }
+        }
+        for (idx in prevByIdx.keys) {
+            if (idx !in nextByIdx) {
+                if (idx < minIdx) minIdx = idx
+                if (idx > maxIdx) maxIdx = idx
+            }
+        }
+        return if (minIdx <= maxIdx) StepInterval(minIdx, maxIdx + 1) else null
+    }
+
+    private fun putSteps(
+        cascadeId: String,
+        steps: List<CascadeStep>,
+        changedIntervalHint: StepInterval? = null,
+    ) {
         val sanitized = CascadeStep.canonicalizeSteps(steps.map { it.sanitizingLegacyCorruptedMcpStep() })
         var attempts = 0
         while (attempts < 3) {
@@ -5755,6 +6604,9 @@ public class CascadeChatDomainStore(
             val merged = StepMediaAttachment.preserveLocalMediaAcrossSync(previousStepsSnapshot, candidate)
             val displayItems = CascadeDisplayItem.buildDisplayItems(merged)
             val nextRev = ++nextTimelineRevision
+            val contentChanged = previousStepsSnapshot != merged
+            val nextContentRev = if (contentChanged) bumpContentRevision(cascadeId) else contentRevision(cascadeId)
+            val computedChangedInterval = changedIntervalHint ?: computeChangedInterval(previousStepsSnapshot, merged)
             var racedWithNewOptimisticTurn = false
             _state.update { prev ->
                 val livePending = pendingOptimisticTurnsByCascadeId.value[cascadeId].orEmpty()
@@ -5769,10 +6621,17 @@ public class CascadeChatDomainStore(
                 } else {
                     prev.pendingOptimisticStepIndicesByCascadeId + (cascadeId to pendingIndices)
                 }
+                val nextChangedMap = if (computedChangedInterval != null) {
+                    prev.lastChangedIntervalByCascadeId + (cascadeId to computedChangedInterval)
+                } else {
+                    prev.lastChangedIntervalByCascadeId
+                }
                 prev.copy(
                     stepsByCascadeId = prev.stepsByCascadeId + (cascadeId to merged),
                     displayItemsByCascadeId = prev.displayItemsByCascadeId + (cascadeId to displayItems),
                     timelineRevisionByCascadeId = prev.timelineRevisionByCascadeId + (cascadeId to nextRev),
+                    contentRevisionByCascadeId = prev.contentRevisionByCascadeId + (cascadeId to nextContentRev),
+                    lastChangedIntervalByCascadeId = nextChangedMap,
                     pendingOptimisticStepIndicesByCascadeId = nextPendingMap,
                 )
             }

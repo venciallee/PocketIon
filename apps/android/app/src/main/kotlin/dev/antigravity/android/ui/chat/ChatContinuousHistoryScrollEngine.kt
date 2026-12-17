@@ -1,6 +1,12 @@
 package dev.antigravity.android.ui.chat
 
 import dev.antigravity.android.core.platform.AntigravityPerfTrace
+import dev.antigravity.shared.domain.ChatHistoryPagingConstants
+import dev.antigravity.shared.domain.ChatPagingFailureBoundary
+import dev.antigravity.shared.domain.HistoryPaginationPhase
+import dev.antigravity.shared.domain.HistoryPaginationTopState
+import dev.antigravity.shared.domain.LocalDisplayWindowMetrics
+import dev.antigravity.shared.domain.StepWindowMetrics
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.StepInterval
@@ -26,6 +32,9 @@ import kotlin.math.roundToInt
 
 internal object AndroidChatHistoryPagingConstants {
     const val IDLE_PREFETCH_DELAY_MS: Long = 1_200L
+    const val LOCAL_EXPAND_LOADING_DELAY_MS: Long = ChatHistoryPagingConstants.LOCAL_EXPAND_LOADING_DELAY_MS
+    val TOP_BOUNDARY_EPSILON_DP: Float = ChatHistoryPagingConstants.TOP_BOUNDARY_EPSILON_PTS.toFloat()
+    const val TOP_STATUS_SLOT_HEIGHT_DP: Int = 44
     const val DEFAULT_LOCAL_PAGE_ITEMS: Int = CHAT_TAIL_WINDOW_DEFAULT_PAGE_SIZE
 
     // Velocity-aware local expansion thresholds (aligned with ChatHistoryPagingConstants, units = dp/s & dp)
@@ -59,12 +68,15 @@ internal object AndroidChatHistoryPagingConstants {
     const val BOUNDED_WINDOW_REEXPAND_MARGIN_ITEMS: Int = 24
 }
 
+internal const val CHAT_TOP_STATUS_SLOT_KEY: String = "chat-history-top-status-slot"
+internal const val CHAT_TOP_LOADING_TAG: String = "chat-history-top-loading"
 internal const val CHAT_TOP_SENTINEL_KEY: String = "chat-load-earlier-sentinel"
 internal const val CHAT_TOP_SERVER_HISTORY_KEY: String = "chat-load-earlier-server-history"
 internal const val CHAT_TOP_END_OF_HISTORY_KEY: String = "chat-history-end-of-transcript"
 internal const val CHAT_OFFLINE_LIVE_LINE_KEY: String = "chat-offline-live-line"
 
 internal val CHAT_NON_CONTENT_CHROME_KEYS: Set<String> = setOf(
+    CHAT_TOP_STATUS_SLOT_KEY,
     CHAT_TOP_SENTINEL_KEY,
     CHAT_TOP_SERVER_HISTORY_KEY,
     CHAT_TOP_END_OF_HISTORY_KEY,
@@ -133,6 +145,7 @@ internal data class ChatQuantizedViewportSignal(
     val firstVisibleContentRowOffsetPx: Int,
     val wasChromeAtIndexZero: Boolean,
     val nearTopEdge: Boolean,
+    val isAtTopBoundary: Boolean = false,
 ) {
     val upwardVelocityDpPerSec: Float
         get() = signedUpwardVelocityDpPerSec.coerceAtLeast(0f)
@@ -149,6 +162,7 @@ private data class ChatQuantizedEmissionKey(
     val isUserDragging: Boolean,
     val nearTopEdge: Boolean,
     val wasChromeAtIndexZero: Boolean,
+    val isAtTopBoundary: Boolean,
 )
 
 /**
@@ -303,6 +317,10 @@ internal class ChatViewportScrollTracker {
         val nearTopEdge = distanceToLocalTopDp <=
             viewportHeightDp * AndroidChatHistoryPagingConstants.LOCAL_SLOW_THRESHOLD_MULTIPLIER ||
             firstContentRowIndex <= 2
+        val isAtTopBoundary = !snapshot.isPinnedToBottom &&
+            !snapshot.isPullRefreshing &&
+            (distanceToLocalTopDp <= AndroidChatHistoryPagingConstants.TOP_BOUNDARY_EPSILON_DP ||
+                (wasChromeAtIndexZero && firstContentRowIndex == 0))
 
         val signal = ChatQuantizedViewportSignal(
             viewportHeightDp = viewportHeightDp,
@@ -321,6 +339,7 @@ internal class ChatViewportScrollTracker {
             firstVisibleContentRowOffsetPx = firstRealOffsetPx,
             wasChromeAtIndexZero = wasChromeAtIndexZero,
             nearTopEdge = nearTopEdge,
+            isAtTopBoundary = isAtTopBoundary,
         )
 
         val emissionKey = ChatQuantizedEmissionKey(
@@ -331,6 +350,7 @@ internal class ChatViewportScrollTracker {
             isUserDragging = snapshot.isUserDragging,
             nearTopEdge = nearTopEdge,
             wasChromeAtIndexZero = wasChromeAtIndexZero,
+            isAtTopBoundary = isAtTopBoundary,
         )
         val changed = emissionKey != lastEmissionKey
         if (changed) {
@@ -807,73 +827,236 @@ internal fun resolveBoundedRenderWindow(
     )
 }
 
-internal enum class ChatHistoryTopFeedbackKind {
-    NONE,
-    LOCAL_SENTINEL,
-    REMOTE_READY,
-    LOADING_REMOTE,
-    RETRYABLE_ERROR,
-    OFFLINE_CACHED_ONLY,
-    END_OF_HISTORY,
-}
+/**
+ * Deterministic monotonic-clock tracker for the 150ms local-expand loading delay threshold
+ * (`ChatHistoryPagingConstants.LOCAL_EXPAND_LOADING_DELAY_MS`).
+ *
+ * Local folded history that completes within `<= 150ms` reveals immediately with zero loading
+ * flicker; only when local preparation exceeds `150ms` while the user is at the top boundary
+ * does it arm `HistoryPaginationPhase.LOADING_LOCAL_DELAYED`.
+ */
+internal class ChatLocalExpandDelayTracker {
+    var isPending: Boolean = false
+        private set
+    var startedAtMonotonicMs: Long? = null
+        private set
+    var hasExceededDelayThreshold: Boolean = false
+        private set
 
-internal data class ChatHistoryTopFeedbackState(
-    val kind: ChatHistoryTopFeedbackKind,
-    val failedBeforeStepIndex: Int? = null,
-    val errorMessage: String? = null,
-) {
-    val hasTopListItem: Boolean
-        get() = kind != ChatHistoryTopFeedbackKind.NONE
+    fun begin(nowMonotonicMs: Long) {
+        isPending = true
+        startedAtMonotonicMs = nowMonotonicMs
+        hasExceededDelayThreshold = false
+    }
+
+    fun poll(nowMonotonicMs: Long, isAtTopBoundary: Boolean): Boolean {
+        if (!isPending) return false
+        val started = startedAtMonotonicMs ?: return false
+        val exceeded = HistoryPaginationTopState.shouldShowDelayedLocalLoading(
+            startedAtMonotonicMs = started,
+            nowMonotonicMs = nowMonotonicMs,
+            isAtTopBoundary = isAtTopBoundary,
+        )
+        if (exceeded) {
+            hasExceededDelayThreshold = true
+        }
+        return exceeded
+    }
+
+    fun complete() {
+        isPending = false
+        startedAtMonotonicMs = null
+        hasExceededDelayThreshold = false
+    }
 }
 
 /**
- * Resolves the single top-of-transcript feedback state with stable layout and zero duplicate banners.
+ * Resolves the unified [HistoryPaginationTopState] rendered inside Android's constant-height
+ * top status slot (`CHAT_TOP_STATUS_SLOT_KEY`).
+ *
+ * Strictly enforces:
+ * 1. Silent prefetch while away from top (`!isAtTopBoundary` -> `IDLE`, zero top spinner).
+ * 2. Immediate `LOADING_REMOTE` upon arriving at top while an explicit or silent prefetch is in flight.
+ * 3. Instant local expand (`<= 150ms` -> `IDLE`) vs delayed local expand (`> 150ms` at top -> `LOADING_LOCAL_DELAYED`).
+ * 4. Strict isolation from initial load (`isLoadingInitialChat`) and latest sync (`isSyncingLatestSteps`).
+ * 5. Hard `EXHAUSTED_EARLIEST` guards via `HistoryPaginationTopState.canEmitExhaustedEarliest` —
+ *    NEVER emits `EXHAUSTED_EARLIEST` when total is unknown with unconfirmed start, paging failed,
+ *    or history gaps (`missingGaps`) exist.
  */
-internal fun resolveChatHistoryTopFeedbackState(
+internal fun resolveHistoryPaginationTopState(
     hiddenPrefixCount: Int,
     hasUnloadedServerHistoryPrefix: Boolean,
-    isLoadingEarlierServerHistory: Boolean,
-    isLoadingSteps: Boolean,
-    failedBeforeStepIndex: Int?,
-    errorMessage: String?,
-    isNetworkReachable: Boolean,
-    isHostOnline: Boolean,
-    firstStepIndex: Int,
-    totalDisplayItemCount: Int,
-    hasExploredHistory: Boolean,
-    isVerificationMode: Boolean,
-    isAwaitingHistoricalPrefix: Boolean,
-    isUnsentLocalDraft: Boolean,
-): ChatHistoryTopFeedbackState {
-    if (hiddenPrefixCount > 0) {
-        return ChatHistoryTopFeedbackState(ChatHistoryTopFeedbackKind.LOCAL_SENTINEL)
+    isAtTopBoundary: Boolean,
+    isPreparingLocalBatch: Boolean = false,
+    localExpandStartedAtMonotonicMs: Long? = null,
+    nowMonotonicMs: Long = 0L,
+    isLocalExpandDelayElapsed: Boolean = false,
+    isSilentPrefetchInFlight: Boolean = false,
+    isExplicitRemoteLoadInFlight: Boolean = false,
+    wasPromotedFromSilentPrefetch: Boolean = false,
+    activeRequestRange: StepInterval? = null,
+    failedBeforeStepIndex: Int? = null,
+    errorMessage: String? = null,
+    isNetworkReachable: Boolean = true,
+    isHostOnline: Boolean = true,
+    oldestLoadedStepIndex: Int = 0,
+    knownTotalStepCount: Int = 0,
+    hasConfirmedBeginningOfHistory: Boolean = false,
+    missingGaps: List<StepInterval> = emptyList(),
+    loadedStepsNotEmpty: Boolean = false,
+    totalDisplayItemCount: Int = 0,
+    hasExploredHistory: Boolean = false,
+    isVerificationMode: Boolean = false,
+    isAwaitingHistoricalPrefix: Boolean = false,
+    isUnsentLocalDraft: Boolean = false,
+): HistoryPaginationTopState {
+    if (isUnsentLocalDraft || isAwaitingHistoricalPrefix) {
+        return HistoryPaginationTopState(
+            phase = HistoryPaginationPhase.IDLE,
+            isAtTopBoundary = isAtTopBoundary,
+        )
     }
-    if (hasUnloadedServerHistoryPrefix) {
-        val isFetching = isLoadingEarlierServerHistory || isLoadingSteps
-        return when {
-            isFetching -> ChatHistoryTopFeedbackState(ChatHistoryTopFeedbackKind.LOADING_REMOTE)
-            !isNetworkReachable || !isHostOnline ->
-                ChatHistoryTopFeedbackState(ChatHistoryTopFeedbackKind.OFFLINE_CACHED_ONLY)
-            !errorMessage.isNullOrBlank() ->
-                ChatHistoryTopFeedbackState(
-                    kind = ChatHistoryTopFeedbackKind.RETRYABLE_ERROR,
-                    failedBeforeStepIndex = failedBeforeStepIndex,
-                    errorMessage = errorMessage,
+
+    if (!isAtTopBoundary) {
+        // User has not reached the top boundary: background/scroll prefetch & local prep remain silent.
+        return HistoryPaginationTopState(
+            phase = HistoryPaginationPhase.IDLE,
+            isAtTopBoundary = false,
+            isSilentPrefetchInFlight = isSilentPrefetchInFlight,
+            isRemoteLoadInFlight = isExplicitRemoteLoadInFlight,
+            wasPromotedFromSilentPrefetch = wasPromotedFromSilentPrefetch,
+            isLocalExpandPending = isPreparingLocalBatch,
+            localExpandStartedAtMonotonicMs = localExpandStartedAtMonotonicMs,
+            activeRequestRange = activeRequestRange,
+            failedBeforeStepIndex = failedBeforeStepIndex,
+            errorMessage = errorMessage,
+        )
+    }
+
+    // At top boundary: local folded history expand (150ms threshold).
+    if (isPreparingLocalBatch) {
+        val showDelayedLocal = isLocalExpandDelayElapsed ||
+            (localExpandStartedAtMonotonicMs?.let { startedAt ->
+                HistoryPaginationTopState.shouldShowDelayedLocalLoading(
+                    startedAtMonotonicMs = startedAt,
+                    nowMonotonicMs = nowMonotonicMs,
+                    isAtTopBoundary = true,
                 )
-            else -> ChatHistoryTopFeedbackState(ChatHistoryTopFeedbackKind.REMOTE_READY)
-        }
+            } == true)
+        return HistoryPaginationTopState(
+            phase = if (showDelayedLocal) {
+                HistoryPaginationPhase.LOADING_LOCAL_DELAYED
+            } else {
+                HistoryPaginationPhase.IDLE
+            },
+            isAtTopBoundary = true,
+            isSilentPrefetchInFlight = isSilentPrefetchInFlight,
+            isRemoteLoadInFlight = isExplicitRemoteLoadInFlight,
+            wasPromotedFromSilentPrefetch = wasPromotedFromSilentPrefetch,
+            isLocalExpandPending = true,
+            localExpandStartedAtMonotonicMs = localExpandStartedAtMonotonicMs,
+            activeRequestRange = activeRequestRange,
+        )
     }
-    val showEndOfHistory = !isVerificationMode &&
-        !isAwaitingHistoricalPrefix &&
-        !isUnsentLocalDraft &&
-        firstStepIndex == 0 &&
+
+    if (hiddenPrefixCount > 0) {
+        return HistoryPaginationTopState(
+            phase = HistoryPaginationPhase.IDLE,
+            isAtTopBoundary = true,
+            isSilentPrefetchInFlight = isSilentPrefetchInFlight,
+            isRemoteLoadInFlight = isExplicitRemoteLoadInFlight,
+            wasPromotedFromSilentPrefetch = wasPromotedFromSilentPrefetch,
+            activeRequestRange = activeRequestRange,
+        )
+    }
+
+    // At top boundary with local prefix exhausted: active or promoted in-flight remote request.
+    if (isExplicitRemoteLoadInFlight || isSilentPrefetchInFlight) {
+        return HistoryPaginationTopState(
+            phase = HistoryPaginationPhase.LOADING_REMOTE,
+            isAtTopBoundary = true,
+            isSilentPrefetchInFlight = isSilentPrefetchInFlight && !isExplicitRemoteLoadInFlight,
+            isRemoteLoadInFlight = true,
+            wasPromotedFromSilentPrefetch = wasPromotedFromSilentPrefetch ||
+                (isSilentPrefetchInFlight && !isExplicitRemoteLoadInFlight),
+            activeRequestRange = activeRequestRange,
+        )
+    }
+
+    // Paging error at top boundary: local retry capsule (NEVER falsely falls through to exhausted).
+    if (!errorMessage.isNullOrBlank()) {
+        return HistoryPaginationTopState(
+            phase = HistoryPaginationPhase.RETRYABLE_ERROR,
+            isAtTopBoundary = true,
+            failedBeforeStepIndex = failedBeforeStepIndex,
+            errorMessage = errorMessage,
+        )
+    }
+
+    val failedBoundary = if (failedBeforeStepIndex != null) {
+        ChatPagingFailureBoundary(
+            beforeStepIndex = failedBeforeStepIndex,
+            errorMessage = errorMessage.orEmpty(),
+            connectionGeneration = 0L,
+            dataVersion = 0L,
+            failedAtMonotonicMs = nowMonotonicMs,
+        )
+    } else {
+        null
+    }
+    val stepMetrics = StepWindowMetrics(
+        oldestLoadedStepIndex = oldestLoadedStepIndex,
+        oldestContiguousCachedStepIndex = oldestLoadedStepIndex,
+        knownTotalStepCount = knownTotalStepCount,
+        hasUnloadedServerHistoryPrefix = hasUnloadedServerHistoryPrefix,
+        hasConfirmedBeginningOfHistory = hasConfirmedBeginningOfHistory,
+        missingGaps = missingGaps,
+        loadedStepsNotEmpty = loadedStepsNotEmpty,
+    )
+    val localMetrics = LocalDisplayWindowMetrics(
+        totalLocalDisplayItemCount = totalDisplayItemCount,
+        hiddenLocalPrefixItemCount = hiddenPrefixCount,
+        estimatedHiddenPrefixHeightPts = 0.0,
+    )
+    val confirmedExhausted = HistoryPaginationTopState.canEmitExhaustedEarliest(
+        steps = stepMetrics,
+        localWindow = localMetrics,
+        failedBoundary = failedBoundary,
+    )
+
+    if (!confirmedExhausted) {
+        if (!isNetworkReachable || !isHostOnline) {
+            return HistoryPaginationTopState(
+                phase = HistoryPaginationPhase.OFFLINE_CACHED_ONLY,
+                isAtTopBoundary = true,
+                failedBeforeStepIndex = failedBeforeStepIndex,
+            )
+        }
+        if (failedBeforeStepIndex != null) {
+            return HistoryPaginationTopState(
+                phase = HistoryPaginationPhase.RETRYABLE_ERROR,
+                isAtTopBoundary = true,
+                failedBeforeStepIndex = failedBeforeStepIndex,
+                errorMessage = "Failed to load earlier messages",
+            )
+        }
+        return HistoryPaginationTopState(
+            phase = HistoryPaginationPhase.IDLE,
+            isAtTopBoundary = true,
+        )
+    }
+
+    val showExhausted = !isVerificationMode &&
         totalDisplayItemCount > 1 &&
         (hasExploredHistory || totalDisplayItemCount > AndroidChatHistoryPagingConstants.DEFAULT_LOCAL_PAGE_ITEMS)
-    return if (showEndOfHistory) {
-        ChatHistoryTopFeedbackState(ChatHistoryTopFeedbackKind.END_OF_HISTORY)
-    } else {
-        ChatHistoryTopFeedbackState(ChatHistoryTopFeedbackKind.NONE)
-    }
+    return HistoryPaginationTopState(
+        phase = if (showExhausted) {
+            HistoryPaginationPhase.EXHAUSTED_EARLIEST
+        } else {
+            HistoryPaginationPhase.IDLE
+        },
+        isAtTopBoundary = true,
+    )
 }
 
 /**
@@ -1192,6 +1375,20 @@ internal fun evaluateUnifiedRemoteHistoryPaging(
             }
         }
         if (input.inFlightBeforeStepIndex != null) {
+            if (input.inFlightIsSpeculative) {
+                // Explicit top reach / retry must never be blocked behind an incompatible speculative prefetch.
+                return ChatRemotePagingDecision(
+                    action = ChatRemotePagingActionKind.EXPLICIT_LOAD,
+                    targetRange = targetRange,
+                    beforeStepIndex = remoteGapStep,
+                    requestedPageSize = requestedPageSize,
+                    remotePrefetchThresholdDp = remotePrefetchThresholdDp,
+                    distanceToRemoteGapDp = distanceToRemoteGapDp,
+                    etaToRemoteGapMs = etaToRemoteGapMs,
+                    prepTimeEstimateMs = input.estimatedPrepTimeMs,
+                    reason = "supersede_incompatible_speculative",
+                )
+            }
             return ChatRemotePagingDecision(
                 action = ChatRemotePagingActionKind.NONE,
                 beforeStepIndex = remoteGapStep,
@@ -1385,6 +1582,10 @@ internal class ChatRemoteRelaySessionTracker {
         private set
     var inFlightScopeKey: ChatRemotePagingScopeKey? = null
         private set
+    var inFlightRange: StepInterval? = null
+        private set
+    var wasPromotedFromSilentPrefetch: Boolean = false
+        private set
     var prefetchedAheadPagesCount: Int = 0
         private set
     var failedBoundaryStepIndex: Int? = null
@@ -1395,6 +1596,12 @@ internal class ChatRemoteRelaySessionTracker {
         private set
     var pendingRevealOnExplicitCompletion: Boolean = false
         private set
+
+    val isSilentPrefetchInFlight: Boolean
+        get() = inFlightBeforeStepIndex != null && inFlightIsSpeculative
+
+    val isExplicitRemoteLoadInFlight: Boolean
+        get() = inFlightBeforeStepIndex != null && !inFlightIsSpeculative
 
     fun syncScope(scopeKey: ChatRemotePagingScopeKey): Boolean {
         val prev = activeScopeKey
@@ -1421,6 +1628,8 @@ internal class ChatRemoteRelaySessionTracker {
         inFlightBeforeStepIndex = null
         inFlightIsSpeculative = false
         inFlightScopeKey = null
+        inFlightRange = null
+        wasPromotedFromSilentPrefetch = false
         prefetchedAheadPagesCount = 0
         failedBoundaryStepIndex = null
         errorMessage = null
@@ -1433,11 +1642,14 @@ internal class ChatRemoteRelaySessionTracker {
         beforeStepIndex: Int,
         isSpeculative: Boolean,
         fromIdlePreload: Boolean,
+        targetRange: StepInterval? = null,
     ) {
         activeScopeKey = scopeKey
         inFlightScopeKey = scopeKey
         inFlightBeforeStepIndex = beforeStepIndex
         inFlightIsSpeculative = isSpeculative
+        inFlightRange = targetRange
+        wasPromotedFromSilentPrefetch = false
         if (fromIdlePreload) {
             hasAlreadyIdlePreloaded = true
         }
@@ -1448,13 +1660,17 @@ internal class ChatRemoteRelaySessionTracker {
         }
     }
 
-    fun promoteInFlightToExplicit() {
-        if (inFlightBeforeStepIndex != null) {
-            inFlightIsSpeculative = false
-            failedBoundaryStepIndex = null
-            errorMessage = null
-            pendingRevealOnExplicitCompletion = true
+    fun promoteInFlightToExplicit(): Boolean {
+        if (inFlightBeforeStepIndex == null) return false
+        val didPromoteFromSilent = inFlightIsSpeculative
+        inFlightIsSpeculative = false
+        if (didPromoteFromSilent) {
+            wasPromotedFromSilentPrefetch = true
         }
+        failedBoundaryStepIndex = null
+        errorMessage = null
+        pendingRevealOnExplicitCompletion = true
+        return didPromoteFromSilent
     }
 
     /**
@@ -1482,6 +1698,8 @@ internal class ChatRemoteRelaySessionTracker {
             inFlightBeforeStepIndex = null
             inFlightScopeKey = null
             inFlightIsSpeculative = false
+            inFlightRange = null
+            wasPromotedFromSilentPrefetch = false
         }
         if (isStale) {
             pendingRevealOnExplicitCompletion = false
@@ -1518,6 +1736,8 @@ internal class ChatRemoteRelaySessionTracker {
             inFlightBeforeStepIndex = null
             inFlightScopeKey = null
             inFlightIsSpeculative = false
+            inFlightRange = null
+            wasPromotedFromSilentPrefetch = false
         }
         pendingRevealOnExplicitCompletion = false
         if (isStale) return false
@@ -1533,6 +1753,8 @@ internal class ChatRemoteRelaySessionTracker {
             inFlightBeforeStepIndex = null
             inFlightScopeKey = null
             inFlightIsSpeculative = false
+            inFlightRange = null
+            wasPromotedFromSilentPrefetch = false
         }
         pendingRevealOnExplicitCompletion = false
     }

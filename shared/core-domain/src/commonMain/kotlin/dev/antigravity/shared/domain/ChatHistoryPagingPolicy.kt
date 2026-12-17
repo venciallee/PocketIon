@@ -27,6 +27,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlin.Throws
@@ -48,6 +50,12 @@ internal object DomainMonotonicClock {
 public object ChatHistoryPagingConstants {
     /** One-shot post-entry idle settle delay before buffering one earlier page into cache. */
     public const val IDLE_PREFETCH_DELAY_MS: Long = 1_200L
+
+    /** Delay threshold before showing delayed top loading for a pending local history expand. */
+    public const val LOCAL_EXPAND_LOADING_DELAY_MS: Long = 150L
+
+    /** Layout distance epsilon (pt/dp) treating the user as resting at the top history boundary. */
+    public const val TOP_BOUNDARY_EPSILON_PTS: Double = 4.0
 
     /** Local display-item reveal chunk (strictly display items, NEVER server step count). */
     public const val DEFAULT_LOCAL_PAGE_ITEMS: Int = 60
@@ -129,6 +137,16 @@ public data class StepWindowMetrics(
     public val knownTotalStepCount: Int = 0,
     /** Whether earlier server steps exist before [oldestContiguousCachedStepIndex]. */
     public val hasUnloadedServerHistoryPrefix: Boolean = oldestContiguousCachedStepIndex > 0,
+    /**
+     * True ONLY when the earliest history boundary (`stepIndex == 0`) has been authoritatively
+     * confirmed (never assumed when total is unknown or prefix is unconfirmed).
+     */
+    public val hasConfirmedBeginningOfHistory: Boolean =
+        oldestLoadedStepIndex == 0 && !hasUnloadedServerHistoryPrefix && knownTotalStepCount > 0,
+    /** Disjoint missing step intervals in the conversation timeline; any non-empty gap forbids EXHAUSTED_EARLIEST. */
+    public val missingGaps: List<ModelStepInterval> = emptyList(),
+    /** Whether at least one confirmed step is currently loaded in the timeline. */
+    public val loadedStepsNotEmpty: Boolean = knownTotalStepCount > 0 || oldestLoadedStepIndex > 0,
 ) {
     /** Exact exclusive upper bound of the first uncached remote gap before the visible timeline. */
     public val nextRemoteGapEndExclusive: Int
@@ -173,6 +191,9 @@ public data class ViewportScrollSignals(
     public val isOverscrollBouncing: Boolean = false,
     public val isPinnedToBottom: Boolean = false,
     public val hasSettledInitialScroll: Boolean = true,
+    /** Explicit top-boundary arrival signal (true when user has reached the top edge). */
+    public val isAtTopBoundary: Boolean =
+        distanceToLocalTopPts <= ChatHistoryPagingConstants.TOP_BOUNDARY_EPSILON_PTS && !isPinnedToBottom,
 )
 
 /**
@@ -274,6 +295,99 @@ public data class ChatHistoryTopFeedbackState(
     public val errorMessage: String? = null,
 )
 
+/**
+ * Unified top-of-history pagination UI phase shared across KMP, iOS, and Android.
+ *
+ * Strictly isolated from initial chat open (`isLoadingInitialChat` / `isLoadingSteps`)
+ * and latest-message sync (`isSyncingLatestSteps`).
+ */
+public enum class HistoryPaginationPhase {
+    /** Silent/hidden (normal scrolled-away state, silent background prefetch, or fast <=150ms local expand). */
+    IDLE,
+    /** User is at top and local expand exceeded [ChatHistoryPagingConstants.LOCAL_EXPAND_LOADING_DELAY_MS]. */
+    LOADING_LOCAL_DELAYED,
+    /** User is at top waiting on an active or promoted remote history page request. */
+    LOADING_REMOTE,
+    /** Earlier history page failed; local in-place retry preserving existing messages. */
+    RETRYABLE_ERROR,
+    /** Device is offline while more history exists or earliest boundary is unconfirmed. */
+    OFFLINE_CACHED_ONLY,
+    /** Authoritatively confirmed earliest message (`stepIndex == 0`, no gaps, no failure). */
+    EXHAUSTED_EARLIEST,
+}
+
+public data class HistoryPaginationTopState(
+    public val phase: HistoryPaginationPhase = HistoryPaginationPhase.IDLE,
+    public val isAtTopBoundary: Boolean = false,
+    public val isSilentPrefetchInFlight: Boolean = false,
+    public val isRemoteLoadInFlight: Boolean = false,
+    public val wasPromotedFromSilentPrefetch: Boolean = false,
+    public val isLocalExpandPending: Boolean = false,
+    public val localExpandStartedAtMonotonicMs: Long? = null,
+    public val activeRequestRange: ModelStepInterval? = null,
+    public val failedBeforeStepIndex: Int? = null,
+    public val errorMessage: String? = null,
+) {
+    public val shouldShowTopLoading: Boolean
+        get() = phase == HistoryPaginationPhase.LOADING_LOCAL_DELAYED ||
+            phase == HistoryPaginationPhase.LOADING_REMOTE
+
+    public val shouldShowRetry: Boolean
+        get() = phase == HistoryPaginationPhase.RETRYABLE_ERROR
+
+    public val shouldShowOfflineNotice: Boolean
+        get() = phase == HistoryPaginationPhase.OFFLINE_CACHED_ONLY
+
+    public val shouldShowExhaustedEarliest: Boolean
+        get() = phase == HistoryPaginationPhase.EXHAUSTED_EARLIEST
+
+    public companion object {
+        public val IDLE: HistoryPaginationTopState = HistoryPaginationTopState()
+
+        /**
+         * Strict invariant check for emitting [HistoryPaginationPhase.EXHAUSTED_EARLIEST].
+         *
+         * Returns `true` ONLY when ALL hold:
+         * - `hiddenLocalPrefixItemCount <= 0`
+         * - `oldestLoadedStepIndex == 0` AND `hasConfirmedBeginningOfHistory == true`
+         * - `missingGaps.isEmpty()`
+         * - `failedBoundary == null`
+         * - `!hasUnloadedServerHistoryPrefix`
+         * - `knownTotalStepCount > 0 || (hasConfirmedBeginningOfHistory && loadedStepsNotEmpty)`
+         */
+        public fun canEmitExhaustedEarliest(
+            steps: StepWindowMetrics,
+            localWindow: LocalDisplayWindowMetrics,
+            failedBoundary: ChatPagingFailureBoundary?,
+        ): Boolean =
+            localWindow.hiddenLocalPrefixItemCount <= 0 &&
+                steps.oldestLoadedStepIndex == 0 &&
+                steps.hasConfirmedBeginningOfHistory &&
+                steps.missingGaps.isEmpty() &&
+                failedBoundary == null &&
+                !steps.hasUnloadedServerHistoryPrefix &&
+                (steps.knownTotalStepCount > 0 || (steps.hasConfirmedBeginningOfHistory && steps.loadedStepsNotEmpty))
+
+        /**
+         * Returns `true` ONLY when user is at the top boundary and local expansion has been pending
+         * strictly longer than [ChatHistoryPagingConstants.LOCAL_EXPAND_LOADING_DELAY_MS] (`> 150ms`).
+         */
+        public fun shouldShowDelayedLocalLoading(
+            startedAtMonotonicMs: Long,
+            nowMonotonicMs: Long,
+            isAtTopBoundary: Boolean,
+        ): Boolean = isAtTopBoundary &&
+            (nowMonotonicMs - startedAtMonotonicMs) > ChatHistoryPagingConstants.LOCAL_EXPAND_LOADING_DELAY_MS
+    }
+}
+
+public data class HistoryPrefetchPromotionResult(
+    public val promoted: Boolean,
+    public val cascadeId: String,
+    public val activeRange: ModelStepInterval? = null,
+    public val topState: HistoryPaginationTopState = HistoryPaginationTopState.IDLE,
+)
+
 public data class LocalExpandPlan(
     public val shouldExpand: Boolean,
     public val targetRevealItems: Int,
@@ -300,6 +414,7 @@ public data class ChatHistoryPagingDecision(
     public val topFeedback: ChatHistoryTopFeedbackState,
     public val cancelSpeculativePrefetch: Boolean = false,
     public val cancelReason: String? = null,
+    public val topState: HistoryPaginationTopState = HistoryPaginationTopState.IDLE,
 )
 
 // MARK: - Per-(Channel, Host, Tier) P90 Latency Tracker
@@ -536,6 +651,12 @@ public class ChatHistoryPagingPolicy(
         val lastObservedDistanceToRemoteGapPts: Double? = null,
         val lastKnownOldestLoadedStepIndex: Int? = null,
         val inFlightRemoteRanges: Set<ModelStepInterval> = emptySet(),
+        val inFlightSpeculativeRanges: Set<ModelStepInterval> = emptySet(),
+        val inFlightExplicitRanges: Set<ModelStepInterval> = emptySet(),
+        val promotedInFlightRanges: Set<ModelStepInterval> = emptySet(),
+        val localExpandStartedAtMonotonicMs: Long? = null,
+        val localExpandAtTopBoundary: Boolean = false,
+        val lastTopState: HistoryPaginationTopState = HistoryPaginationTopState.IDLE,
         val failedBoundary: ChatPagingFailureBoundary? = null,
     )
 
@@ -566,6 +687,12 @@ public class ChatHistoryPagingPolicy(
                 awaitUserProgressBeforeNextPrefetch = false,
                 lastArmedGapEndExclusive = null,
                 inFlightRemoteRanges = emptySet(),
+                inFlightSpeculativeRanges = emptySet(),
+                inFlightExplicitRanges = emptySet(),
+                promotedInFlightRanges = emptySet(),
+                localExpandStartedAtMonotonicMs = null,
+                localExpandAtTopBoundary = false,
+                lastTopState = HistoryPaginationTopState.IDLE,
                 hasConsumedIdlePrefetch = if (versionChanged) false else existing.hasConsumedIdlePrefetch,
             )
         } else {
@@ -618,25 +745,180 @@ public class ChatHistoryPagingPolicy(
         )
     }
 
+    public fun topStateSnapshot(scope: ChatPagingScopeKey): HistoryPaginationTopState =
+        storeState.value.sessionsByConversation[scope.conversationKey]?.lastTopState ?: HistoryPaginationTopState.IDLE
+
+    private fun deriveIdleOrInFlightTopState(
+        session: SessionState,
+        nowMonotonicMs: Long = monotonicClockMs(),
+    ): HistoryPaginationTopState {
+        val localStart = session.localExpandStartedAtMonotonicMs
+        if (localStart != null) {
+            val showDelayed = HistoryPaginationTopState.shouldShowDelayedLocalLoading(
+                startedAtMonotonicMs = localStart,
+                nowMonotonicMs = nowMonotonicMs,
+                isAtTopBoundary = session.localExpandAtTopBoundary,
+            )
+            return HistoryPaginationTopState(
+                phase = if (showDelayed) HistoryPaginationPhase.LOADING_LOCAL_DELAYED else HistoryPaginationPhase.IDLE,
+                isAtTopBoundary = session.localExpandAtTopBoundary,
+                isSilentPrefetchInFlight = session.inFlightSpeculativeRanges.isNotEmpty(),
+                isRemoteLoadInFlight = session.inFlightExplicitRanges.isNotEmpty(),
+                wasPromotedFromSilentPrefetch = session.promotedInFlightRanges.isNotEmpty(),
+                isLocalExpandPending = true,
+                localExpandStartedAtMonotonicMs = localStart,
+                activeRequestRange = session.inFlightExplicitRanges.firstOrNull()
+                    ?: session.inFlightSpeculativeRanges.firstOrNull(),
+            )
+        }
+        if (session.inFlightExplicitRanges.isNotEmpty()) {
+            return HistoryPaginationTopState(
+                phase = HistoryPaginationPhase.LOADING_REMOTE,
+                isAtTopBoundary = true,
+                isSilentPrefetchInFlight = false,
+                isRemoteLoadInFlight = true,
+                wasPromotedFromSilentPrefetch = session.promotedInFlightRanges.isNotEmpty(),
+                activeRequestRange = session.inFlightExplicitRanges.firstOrNull(),
+            )
+        }
+        if (session.inFlightSpeculativeRanges.isNotEmpty()) {
+            return HistoryPaginationTopState(
+                phase = HistoryPaginationPhase.IDLE,
+                isAtTopBoundary = false,
+                isSilentPrefetchInFlight = true,
+                isRemoteLoadInFlight = false,
+                wasPromotedFromSilentPrefetch = false,
+                activeRequestRange = session.inFlightSpeculativeRanges.firstOrNull(),
+            )
+        }
+        return HistoryPaginationTopState.IDLE
+    }
+
+    public fun onLocalExpandStarted(
+        scope: ChatPagingScopeKey,
+        isAtTopBoundary: Boolean = true,
+        nowMonotonicMs: Long = monotonicClockMs(),
+    ): HistoryPaginationTopState {
+        lateinit var nextTop: HistoryPaginationTopState
+        mutateSession(scope) { session ->
+            val updated = session.copy(
+                localExpandStartedAtMonotonicMs = nowMonotonicMs,
+                localExpandAtTopBoundary = isAtTopBoundary,
+            )
+            nextTop = deriveIdleOrInFlightTopState(updated, nowMonotonicMs)
+            updated.copy(lastTopState = nextTop)
+        }
+        return nextTop
+    }
+
+    public fun evaluateLocalExpandDelay(
+        scope: ChatPagingScopeKey,
+        isAtTopBoundary: Boolean = true,
+        nowMonotonicMs: Long = monotonicClockMs(),
+    ): HistoryPaginationTopState {
+        lateinit var nextTop: HistoryPaginationTopState
+        mutateSession(scope) { session ->
+            if (session.localExpandStartedAtMonotonicMs == null) {
+                nextTop = session.lastTopState
+                session
+            } else {
+                val updated = session.copy(localExpandAtTopBoundary = isAtTopBoundary)
+                nextTop = deriveIdleOrInFlightTopState(updated, nowMonotonicMs)
+                updated.copy(lastTopState = nextTop)
+            }
+        }
+        return nextTop
+    }
+
+    public fun onLocalExpandCompleted(
+        scope: ChatPagingScopeKey,
+        nowMonotonicMs: Long = monotonicClockMs(),
+    ): HistoryPaginationTopState {
+        lateinit var nextTop: HistoryPaginationTopState
+        mutateSession(scope) { session ->
+            val updated = session.copy(
+                localExpandStartedAtMonotonicMs = null,
+                localExpandAtTopBoundary = false,
+            )
+            nextTop = deriveIdleOrInFlightTopState(updated, nowMonotonicMs)
+            updated.copy(lastTopState = nextTop)
+        }
+        return nextTop
+    }
+
+    public fun onInFlightPrefetchPromoted(
+        scope: ChatPagingScopeKey,
+        range: ModelStepInterval,
+    ): HistoryPaginationTopState {
+        lateinit var nextTop: HistoryPaginationTopState
+        mutateSession(scope) { session ->
+            val updated = session.copy(
+                inFlightRemoteRanges = session.inFlightRemoteRanges + range,
+                inFlightSpeculativeRanges = session.inFlightSpeculativeRanges - range,
+                inFlightExplicitRanges = session.inFlightExplicitRanges + range,
+                promotedInFlightRanges = session.promotedInFlightRanges + range,
+                failedBoundary = if (session.failedBoundary?.beforeStepIndex == range.endIndexExclusive) {
+                    null
+                } else {
+                    session.failedBoundary
+                },
+            )
+            nextTop = HistoryPaginationTopState(
+                phase = HistoryPaginationPhase.LOADING_REMOTE,
+                isAtTopBoundary = true,
+                isSilentPrefetchInFlight = false,
+                isRemoteLoadInFlight = true,
+                wasPromotedFromSilentPrefetch = true,
+                activeRequestRange = range,
+            )
+            updated.copy(lastTopState = nextTop)
+        }
+        return nextTop
+    }
+
     public fun onRemoteRequestStarted(scope: ChatPagingScopeKey, range: ModelStepInterval, triggerSource: ChatHistoryTriggerSource) {
         mutateSession(scope) { session ->
-            val withInFlight = session.copy(
+            val isExplicit = triggerSource == ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY
+            val promotedMatchingSpec = if (isExplicit) {
+                session.inFlightSpeculativeRanges.filter {
+                    it.endIndexExclusive >= range.endIndexExclusive && it.startIndex <= range.startIndex
+                }.toSet()
+            } else {
+                emptySet()
+            }
+            val base = session.copy(
                 inFlightRemoteRanges = session.inFlightRemoteRanges + range,
+                inFlightSpeculativeRanges = if (isExplicit) {
+                    session.inFlightSpeculativeRanges - promotedMatchingSpec
+                } else {
+                    session.inFlightSpeculativeRanges + range
+                },
+                inFlightExplicitRanges = if (isExplicit) {
+                    session.inFlightExplicitRanges + range
+                } else {
+                    session.inFlightExplicitRanges
+                },
+                promotedInFlightRanges = if (promotedMatchingSpec.isNotEmpty()) {
+                    session.promotedInFlightRanges + range
+                } else {
+                    session.promotedInFlightRanges
+                },
                 hasConsumedIdlePrefetch = session.hasConsumedIdlePrefetch ||
                     triggerSource == ChatHistoryTriggerSource.POST_ENTRY_IDLE,
             )
-            if (triggerSource != ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY) {
-                withInFlight.copy(
+            val adjusted = if (!isExplicit) {
+                base.copy(
                     lastArmedGapEndExclusive = range.endIndexExclusive,
                     awaitUserProgressBeforeNextPrefetch = true,
                     remoteHysteresisEngaged = true,
                 )
-            } else if (withInFlight.failedBoundary?.beforeStepIndex == range.endIndexExclusive) {
+            } else if (base.failedBoundary?.beforeStepIndex == range.endIndexExclusive) {
                 // Explicit demand clears any failure lock at this boundary immediately.
-                withInFlight.copy(failedBoundary = null)
+                base.copy(failedBoundary = null)
             } else {
-                withInFlight
+                base
             }
+            adjusted.copy(lastTopState = deriveIdleOrInFlightTopState(adjusted))
         }
     }
 
@@ -650,8 +932,11 @@ public class ChatHistoryPagingPolicy(
     ) {
         mutateSession(scope) { session ->
             // CRITICAL: Arriving page MUST NOT auto-replenish another prefetch without fresh user progress!
-            session.copy(
+            val updated = session.copy(
                 inFlightRemoteRanges = session.inFlightRemoteRanges - range,
+                inFlightSpeculativeRanges = session.inFlightSpeculativeRanges - range,
+                inFlightExplicitRanges = session.inFlightExplicitRanges - range,
+                promotedInFlightRanges = session.promotedInFlightRanges - range,
                 failedBoundary = if (session.failedBoundary?.beforeStepIndex == range.endIndexExclusive) {
                     null
                 } else {
@@ -660,6 +945,7 @@ public class ChatHistoryPagingPolicy(
                 awaitUserProgressBeforeNextPrefetch = true,
                 remoteHysteresisEngaged = true,
             )
+            updated.copy(lastTopState = deriveIdleOrInFlightTopState(updated))
         }
         latencyTracker.recordSuccess(
             channel = scope.channel,
@@ -679,17 +965,33 @@ public class ChatHistoryPagingPolicy(
         nowMonotonicMs: Long = monotonicClockMs(),
     ) {
         mutateSession(scope) { session ->
-            session.copy(
+            val wasUserWaiting = range in session.inFlightExplicitRanges || range in session.promotedInFlightRanges
+            val boundary = ChatPagingFailureBoundary(
+                beforeStepIndex = range.endIndexExclusive,
+                errorMessage = errorMessage,
+                connectionGeneration = scope.connectionGeneration,
+                dataVersion = scope.dataVersion,
+                failedAtMonotonicMs = nowMonotonicMs,
+            )
+            val updated = session.copy(
                 inFlightRemoteRanges = session.inFlightRemoteRanges - range,
-                failedBoundary = ChatPagingFailureBoundary(
-                    beforeStepIndex = range.endIndexExclusive,
-                    errorMessage = errorMessage,
-                    connectionGeneration = scope.connectionGeneration,
-                    dataVersion = scope.dataVersion,
-                    failedAtMonotonicMs = nowMonotonicMs,
-                ),
+                inFlightSpeculativeRanges = session.inFlightSpeculativeRanges - range,
+                inFlightExplicitRanges = session.inFlightExplicitRanges - range,
+                promotedInFlightRanges = session.promotedInFlightRanges - range,
+                failedBoundary = boundary,
                 awaitUserProgressBeforeNextPrefetch = true,
             )
+            val nextTop = if (wasUserWaiting && updated.inFlightExplicitRanges.isEmpty()) {
+                HistoryPaginationTopState(
+                    phase = HistoryPaginationPhase.RETRYABLE_ERROR,
+                    isAtTopBoundary = true,
+                    failedBeforeStepIndex = boundary.beforeStepIndex,
+                    errorMessage = boundary.errorMessage,
+                )
+            } else {
+                deriveIdleOrInFlightTopState(updated, nowMonotonicMs)
+            }
+            updated.copy(lastTopState = nextTop)
         }
         latencyTracker.recordFailure(
             channel = scope.channel,
@@ -705,10 +1007,14 @@ public class ChatHistoryPagingPolicy(
         tier: NetworkQualityTier,
     ) {
         mutateSession(scope) { session ->
-            session.copy(
+            val updated = session.copy(
                 inFlightRemoteRanges = session.inFlightRemoteRanges - range,
+                inFlightSpeculativeRanges = session.inFlightSpeculativeRanges - range,
+                inFlightExplicitRanges = session.inFlightExplicitRanges - range,
+                promotedInFlightRanges = session.promotedInFlightRanges - range,
                 remoteHysteresisEngaged = false,
             )
+            updated.copy(lastTopState = deriveIdleOrInFlightTopState(updated))
         }
         latencyTracker.recordCancel(
             channel = scope.channel,
@@ -765,8 +1071,8 @@ public class ChatHistoryPagingPolicy(
         triggerSource: ChatHistoryTriggerSource = ChatHistoryTriggerSource.SCROLL_PROGRESS,
         nowMonotonicMs: Long = monotonicClockMs(),
     ): ChatHistoryPagingDecision {
-        @Suppress("UNUSED_VARIABLE")
-        val unusedNow = nowMonotonicMs
+        val isUserAtTop = viewport.isAtTopBoundary ||
+            triggerSource == ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY
 
         val safeH = viewport.viewportHeightPts.coerceAtLeast(1.0)
         val hasValidViewport = viewport.viewportHeightPts > 0.0
@@ -882,12 +1188,25 @@ public class ChatHistoryPagingPolicy(
                 distanceToLocalTop = distanceToLocalTop,
                 triggerSource = triggerSource,
             )
-            val finalSession = updatedBase.copy(localHysteresisEngaged = nextLocalHysteresis)
+            val prePromoteSession = updatedBase.copy(localHysteresisEngaged = nextLocalHysteresis)
+            val promotedSession = if (
+                isUserAtTop &&
+                localWindow.hiddenLocalPrefixItemCount <= 0 &&
+                prePromoteSession.inFlightSpeculativeRanges.isNotEmpty()
+            ) {
+                prePromoteSession.copy(
+                    inFlightExplicitRanges = prePromoteSession.inFlightExplicitRanges + prePromoteSession.inFlightSpeculativeRanges,
+                    promotedInFlightRanges = prePromoteSession.promotedInFlightRanges + prePromoteSession.inFlightSpeculativeRanges,
+                    inFlightSpeculativeRanges = emptySet(),
+                )
+            } else {
+                prePromoteSession
+            }
 
             // 2. Evaluate REMOTE prefetch / explicit load plan.
             val remotePlan = evaluateRemotePlan(
                 scope = scope,
-                session = finalSession,
+                session = promotedSession,
                 viewport = viewport,
                 steps = steps,
                 localWindow = localWindow,
@@ -904,15 +1223,19 @@ public class ChatHistoryPagingPolicy(
                 cancelReason = cancelReason,
             )
 
-            // 3. Compute top feedback state for stable native UI rendering.
-            val topFeedback = evaluateTopFeedback(
-                session = finalSession,
+            // 3. Compute unified top pagination state & legacy top feedback projection.
+            val topState = evaluateTopState(
+                session = promotedSession,
                 scope = scope,
                 steps = steps,
                 localWindow = localWindow,
                 env = env,
                 remotePlan = remotePlan,
+                isUserAtTop = isUserAtTop,
+                nowMonotonicMs = nowMonotonicMs,
             )
+            val topFeedback = evaluateTopFeedback(topState)
+            val finalSession = promotedSession.copy(lastTopState = topState)
 
             decision = ChatHistoryPagingDecision(
                 localPlan = localPlan,
@@ -925,6 +1248,7 @@ public class ChatHistoryPagingPolicy(
                 } else {
                     null
                 },
+                topState = topState,
             )
 
             PolicyStoreState(
@@ -1192,46 +1516,137 @@ public class ChatHistoryPagingPolicy(
         )
     }
 
-    private fun evaluateTopFeedback(
+    private fun evaluateTopState(
         session: SessionState,
         scope: ChatPagingScopeKey,
         steps: StepWindowMetrics,
         localWindow: LocalDisplayWindowMetrics,
         env: ChatPagingEnvironmentState,
         remotePlan: RemotePrefetchPlan,
-    ): ChatHistoryTopFeedbackState {
-        // Never show remote feedback while local hidden prefix still has items to expand immediately.
-        if (localWindow.hiddenLocalPrefixItemCount > 0) {
-            return ChatHistoryTopFeedbackState(ChatHistoryTopFeedbackKind.NONE)
-        }
-        val gapEnd = steps.nextRemoteGapEndExclusive
-        if (!steps.hasUnloadedServerHistoryPrefix || gapEnd <= 0) {
-            return ChatHistoryTopFeedbackState(ChatHistoryTopFeedbackKind.END_OF_HISTORY)
-        }
-        if (!env.isNetworkReachable) {
-            return ChatHistoryTopFeedbackState(ChatHistoryTopFeedbackKind.OFFLINE_CACHED_ONLY)
-        }
-        val failed = session.failedBoundary
-        if (failed != null &&
-            failed.beforeStepIndex == gapEnd &&
-            failed.connectionGeneration == scope.connectionGeneration &&
-            failed.dataVersion == scope.dataVersion &&
-            remotePlan.action != RemotePagingAction.EXPLICIT_LOAD
-        ) {
-            return ChatHistoryTopFeedbackState(
-                kind = ChatHistoryTopFeedbackKind.RETRYABLE_ERROR,
-                failedBeforeStepIndex = failed.beforeStepIndex,
-                errorMessage = failed.errorMessage,
+        isUserAtTop: Boolean,
+        nowMonotonicMs: Long,
+    ): HistoryPaginationTopState {
+        val silentInFlight = session.inFlightSpeculativeRanges.isNotEmpty() ||
+            remotePlan.action == RemotePagingAction.PREFETCH_TO_CACHE
+        val silentRange = session.inFlightSpeculativeRanges.firstOrNull() ?: remotePlan.targetRange
+
+        // 1. Pending local history expansion: <= 150ms stays IDLE (zero flicker), > 150ms at top -> LOADING_LOCAL_DELAYED.
+        val localExpandStart = session.localExpandStartedAtMonotonicMs
+        if (localExpandStart != null) {
+            val atTopForLocal = isUserAtTop || session.localExpandAtTopBoundary
+            val showDelayed = HistoryPaginationTopState.shouldShowDelayedLocalLoading(
+                startedAtMonotonicMs = localExpandStart,
+                nowMonotonicMs = nowMonotonicMs,
+                isAtTopBoundary = atTopForLocal,
+            )
+            return HistoryPaginationTopState(
+                phase = if (showDelayed) HistoryPaginationPhase.LOADING_LOCAL_DELAYED else HistoryPaginationPhase.IDLE,
+                isAtTopBoundary = atTopForLocal,
+                isSilentPrefetchInFlight = silentInFlight,
+                isRemoteLoadInFlight = session.inFlightExplicitRanges.isNotEmpty(),
+                wasPromotedFromSilentPrefetch = session.promotedInFlightRanges.isNotEmpty(),
+                isLocalExpandPending = true,
+                localExpandStartedAtMonotonicMs = localExpandStart,
+                activeRequestRange = session.inFlightExplicitRanges.firstOrNull() ?: silentRange,
             )
         }
-        if (session.inFlightRemoteRanges.isNotEmpty() ||
-            remotePlan.action == RemotePagingAction.EXPLICIT_LOAD ||
-            remotePlan.action == RemotePagingAction.PREFETCH_TO_CACHE
-        ) {
-            return ChatHistoryTopFeedbackState(ChatHistoryTopFeedbackKind.LOADING_REMOTE)
+
+        // 2. Never show remote feedback while local hidden prefix still has items to expand immediately.
+        if (localWindow.hiddenLocalPrefixItemCount > 0) {
+            return HistoryPaginationTopState(
+                phase = HistoryPaginationPhase.IDLE,
+                isAtTopBoundary = isUserAtTop,
+                isSilentPrefetchInFlight = silentInFlight,
+                isRemoteLoadInFlight = false,
+                activeRequestRange = if (silentInFlight) silentRange else null,
+            )
         }
-        return ChatHistoryTopFeedbackState(ChatHistoryTopFeedbackKind.NONE)
+
+        // 3. Explicit or promoted remote load in flight (or explicit load plan armed at top).
+        val hasExplicitOrPromotedInFlight = session.inFlightExplicitRanges.isNotEmpty() ||
+            remotePlan.action == RemotePagingAction.EXPLICIT_LOAD
+        if (hasExplicitOrPromotedInFlight) {
+            return HistoryPaginationTopState(
+                phase = HistoryPaginationPhase.LOADING_REMOTE,
+                isAtTopBoundary = isUserAtTop || session.inFlightExplicitRanges.isNotEmpty(),
+                isSilentPrefetchInFlight = false,
+                isRemoteLoadInFlight = true,
+                wasPromotedFromSilentPrefetch = session.promotedInFlightRanges.isNotEmpty(),
+                activeRequestRange = session.inFlightExplicitRanges.firstOrNull() ?: remotePlan.targetRange,
+            )
+        }
+
+        val activeFailed = session.failedBoundary?.takeIf {
+            it.connectionGeneration == scope.connectionGeneration &&
+                it.dataVersion == scope.dataVersion
+        }
+        val isConfirmedExhausted = HistoryPaginationTopState.canEmitExhaustedEarliest(
+            steps = steps,
+            localWindow = localWindow,
+            failedBoundary = activeFailed,
+        )
+
+        // 4. Strictly confirmed earliest message (step 0, confirmed beginning, no gaps, no failure).
+        if (isConfirmedExhausted) {
+            return HistoryPaginationTopState(
+                phase = HistoryPaginationPhase.EXHAUSTED_EARLIEST,
+                isAtTopBoundary = isUserAtTop,
+            )
+        }
+
+        // 5. Device offline while more history exists or beginning is unconfirmed.
+        if (!env.isNetworkReachable) {
+            return HistoryPaginationTopState(
+                phase = HistoryPaginationPhase.OFFLINE_CACHED_ONLY,
+                isAtTopBoundary = isUserAtTop,
+            )
+        }
+
+        // 6. Paging failure at current boundary (never falsely shows EXHAUSTED_EARLIEST).
+        val gapEnd = steps.nextRemoteGapEndExclusive
+        if (activeFailed != null && (activeFailed.beforeStepIndex == gapEnd || gapEnd <= 0)) {
+            return HistoryPaginationTopState(
+                phase = HistoryPaginationPhase.RETRYABLE_ERROR,
+                isAtTopBoundary = isUserAtTop,
+                failedBeforeStepIndex = activeFailed.beforeStepIndex,
+                errorMessage = activeFailed.errorMessage,
+            )
+        }
+
+        // 7. Background silent prefetch while user is NOT at top: strictly silent (`phase = IDLE`).
+        if (silentInFlight) {
+            return HistoryPaginationTopState(
+                phase = HistoryPaginationPhase.IDLE,
+                isAtTopBoundary = false,
+                isSilentPrefetchInFlight = true,
+                isRemoteLoadInFlight = false,
+                activeRequestRange = silentRange,
+            )
+        }
+
+        return HistoryPaginationTopState(
+            phase = HistoryPaginationPhase.IDLE,
+            isAtTopBoundary = isUserAtTop,
+        )
     }
+
+    private fun evaluateTopFeedback(topState: HistoryPaginationTopState): ChatHistoryTopFeedbackState =
+        when (topState.phase) {
+            HistoryPaginationPhase.LOADING_REMOTE ->
+                ChatHistoryTopFeedbackState(ChatHistoryTopFeedbackKind.LOADING_REMOTE)
+            HistoryPaginationPhase.RETRYABLE_ERROR -> ChatHistoryTopFeedbackState(
+                kind = ChatHistoryTopFeedbackKind.RETRYABLE_ERROR,
+                failedBeforeStepIndex = topState.failedBeforeStepIndex,
+                errorMessage = topState.errorMessage,
+            )
+            HistoryPaginationPhase.OFFLINE_CACHED_ONLY ->
+                ChatHistoryTopFeedbackState(ChatHistoryTopFeedbackKind.OFFLINE_CACHED_ONLY)
+            HistoryPaginationPhase.EXHAUSTED_EARLIEST ->
+                ChatHistoryTopFeedbackState(ChatHistoryTopFeedbackKind.END_OF_HISTORY)
+            HistoryPaginationPhase.IDLE,
+            HistoryPaginationPhase.LOADING_LOCAL_DELAYED ->
+                ChatHistoryTopFeedbackState(ChatHistoryTopFeedbackKind.NONE)
+        }
 
     public fun reset() {
         storeState.value = PolicyStoreState()
@@ -1256,6 +1671,9 @@ public data class ChatHistoryPageRequest(
     public val applyToVisibleTimeline: Boolean = triggerSource == ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY,
     public val expectedConnectionGeneration: Long? = null,
     public val expectedDataVersion: Long? = null,
+    public val operationId: String? = null,
+    public val startContentRevision: Long? = null,
+    public val isAuthoritativeSnapshot: Boolean = false,
 )
 
 public enum class ChatHistoryPageSource {
@@ -1275,6 +1693,13 @@ public data class ChatHistoryPageOutcome(
     public val source: ChatHistoryPageSource,
     public val appliedToVisibleTimeline: Boolean,
     public val elapsedMs: Long,
+    /** Strictly the steps inside the approved requested interval (never an unverified full snapshot). */
+    public val pageSteps: List<CascadeStep> = emptyList(),
+    public val contentRevision: Long = 0L,
+    public val historyGeneration: Long = 0L,
+    public val coveredIntervals: List<ModelStepInterval> = emptyList(),
+    public val missingGaps: List<ModelStepInterval> = emptyList(),
+    public val wasPromotedFromSilentPrefetch: Boolean = false,
 )
 
 /**
@@ -1301,7 +1726,40 @@ public interface ChatHistoryPagingTransport {
         mergedSteps: List<CascadeStep>,
         knownTotalStepCount: Int,
     ): List<CascadeStep>
+    public fun currentContentRevision(cascadeId: String): Long = 0L
+    public fun currentHistoryGeneration(cascadeId: String): Long = 0L
     public fun onExplicitLoadingStateChanged(cascadeId: String, isLoading: Boolean) {}
+    public fun onPrefetchLoadingStateChanged(cascadeId: String, isPrefetching: Boolean) {}
+    public fun onHistoryPaginationTopStateChanged(cascadeId: String, topState: HistoryPaginationTopState) {}
+
+    /**
+     * Commits strictly an approved earlier-history interval against the latest commit-time confirmed
+     * steps using `StepWriteSemantics.EARLIER_PAGE` (zero authority outside [approvedInterval]).
+     */
+    public fun applyApprovedEarlierPageToVisibleTimeline(
+        cascadeId: String,
+        pageSteps: List<CascadeStep>,
+        approvedInterval: ModelStepInterval,
+        expectedHistoryGeneration: Long?,
+        knownTotalStepCount: Int,
+        triggerSource: ChatHistoryTriggerSource,
+    ): List<CascadeStep> {
+        val scoped = pageSteps.filter { approvedInterval.contains(it.stepIndex) }
+        if (scoped.isEmpty()) return visibleSteps(cascadeId)
+        val merged = CascadeStep.mergeStepSlicesWithSemantics(
+            existing = visibleSteps(cascadeId),
+            incoming = scoped,
+            writeSemantics = dev.antigravity.shared.model.StepWriteSemantics.EARLIER_PAGE,
+            approvedInterval = approvedInterval,
+        ).steps
+        val contiguous = CascadeStep.contiguousTailSegment(merged)
+        val effectiveTotal = maxOf(knownTotalStepCount, CascadeStep.coveredStepExtent(contiguous))
+        return applyMergedStepsToVisibleTimeline(
+            cascadeId = cascadeId,
+            mergedSteps = contiguous,
+            knownTotalStepCount = effectiveTotal,
+        )
+    }
 
     @Throws(Throwable::class)
     public suspend fun fetchBoundedRange(
@@ -1343,10 +1801,230 @@ public class ChatHistoryScrollPagingEngine(
         clockMs = monotonicClockMs,
     ),
 ) {
+    private data class InFlightHistoryOperation(
+        val operationId: Long,
+        val cascadeId: String,
+        val scope: ChatPagingScopeKey,
+        val requestedRange: ModelStepInterval,
+        val missingRange: ModelStepInterval,
+        val isSpeculative: Boolean,
+        val callerJob: Job?,
+        val promotedToUserWaiting: Boolean = false,
+        val revealOnCompletion: Boolean = false,
+        val onExplicitLoadingChanged: (Boolean) -> Unit,
+        val onPrefetchLoadingChanged: (Boolean) -> Unit,
+        val onTopStateChanged: (HistoryPaginationTopState) -> Unit,
+    ) {
+        val isUserWaiting: Boolean
+            get() = !isSpeculative || promotedToUserWaiting
+
+        val isSilentSpeculative: Boolean
+            get() = isSpeculative && !promotedToUserWaiting
+    }
+
     private val speculativeJobsByCascadeId = MutableStateFlow<Map<String, Set<Job>>>(emptyMap())
+    private val inFlightOperationsByCascadeId = MutableStateFlow<Map<String, List<InFlightHistoryOperation>>>(emptyMap())
+    private val _topStateByCascadeId = MutableStateFlow<Map<String, HistoryPaginationTopState>>(emptyMap())
+    public val topStateByCascadeId: StateFlow<Map<String, HistoryPaginationTopState>> = _topStateByCascadeId.asStateFlow()
+    private val nextOperationSeq = MutableStateFlow(0L)
     private val internalScope = CoroutineScope(
         SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, _ -> },
     )
+
+    public fun topStateFor(cascadeId: String): HistoryPaginationTopState =
+        _topStateByCascadeId.value[cascadeId] ?: HistoryPaginationTopState.IDLE
+
+    private fun publishTopState(
+        cascadeId: String,
+        topState: HistoryPaginationTopState,
+        transportCallback: ((HistoryPaginationTopState) -> Unit)? = null,
+    ) {
+        if (cascadeId.isBlank()) return
+        _topStateByCascadeId.update { prev ->
+            val current = prev[cascadeId] ?: HistoryPaginationTopState.IDLE
+            if (current == topState) {
+                prev
+            } else if (topState == HistoryPaginationTopState.IDLE) {
+                prev - cascadeId
+            } else {
+                prev + (cascadeId to topState)
+            }
+        }
+        transportCallback?.invoke(topState)
+    }
+
+    private fun nextOperationId(): Long {
+        while (true) {
+            val cur = nextOperationSeq.value
+            val next = cur + 1L
+            if (nextOperationSeq.compareAndSet(cur, next)) return next
+        }
+    }
+
+    private fun findInFlightOperation(cascadeId: String, operationId: Long): InFlightHistoryOperation? =
+        inFlightOperationsByCascadeId.value[cascadeId]?.firstOrNull { it.operationId == operationId }
+
+    private fun deriveTopStateFromOperations(ops: List<InFlightHistoryOperation>): HistoryPaginationTopState {
+        val userWaiting = ops.firstOrNull { it.isUserWaiting }
+        if (userWaiting != null) {
+            return HistoryPaginationTopState(
+                phase = HistoryPaginationPhase.LOADING_REMOTE,
+                isAtTopBoundary = true,
+                isSilentPrefetchInFlight = false,
+                isRemoteLoadInFlight = true,
+                wasPromotedFromSilentPrefetch = ops.any { it.promotedToUserWaiting },
+                activeRequestRange = userWaiting.missingRange,
+            )
+        }
+        val silent = ops.firstOrNull { it.isSilentSpeculative }
+        if (silent != null) {
+            return HistoryPaginationTopState(
+                phase = HistoryPaginationPhase.IDLE,
+                isAtTopBoundary = false,
+                isSilentPrefetchInFlight = true,
+                isRemoteLoadInFlight = false,
+                wasPromotedFromSilentPrefetch = false,
+                activeRequestRange = silent.missingRange,
+            )
+        }
+        return HistoryPaginationTopState.IDLE
+    }
+
+    /**
+     * Promotes an already in-flight silent background prefetch for [cascadeId] to active
+     * user-waiting visibility (`phase = LOADING_REMOTE`, `wasPromotedFromSilentPrefetch = true`)
+     * WITHOUT issuing any duplicate RPC. When [revealOnCompletion] is `true`, the existing
+     * in-flight request will immediately reveal into the visible timeline upon arrival.
+     */
+    public fun promoteInFlightPrefetchToUserWaiting(
+        cascadeId: String,
+        beforeStepIndex: Int? = null,
+        revealOnCompletion: Boolean = true,
+    ): HistoryPrefetchPromotionResult {
+        if (cascadeId.isBlank()) {
+            return HistoryPrefetchPromotionResult(promoted = false, cascadeId = cascadeId)
+        }
+        var promotedOps: List<InFlightHistoryOperation> = emptyList()
+        var existingUserWaiting: InFlightHistoryOperation? = null
+        var hadUserWaitingBefore = false
+        var hadSilentBefore = false
+        var hasSilentAfter = false
+        inFlightOperationsByCascadeId.update { prev ->
+            val currentList = prev[cascadeId].orEmpty()
+            if (currentList.isEmpty()) return@update prev
+            hadUserWaitingBefore = currentList.any { it.isUserWaiting }
+            hadSilentBefore = currentList.any { it.isSilentSpeculative }
+            val matched = mutableListOf<InFlightHistoryOperation>()
+            val nextList = currentList.map { op ->
+                val matchesBoundary = beforeStepIndex == null ||
+                    op.missingRange.endIndexExclusive == beforeStepIndex ||
+                    op.requestedRange.endIndexExclusive == beforeStepIndex ||
+                    (beforeStepIndex in op.missingRange.startIndex..op.missingRange.endIndexExclusive)
+                if (op.isSilentSpeculative && matchesBoundary) {
+                    val upgraded = op.copy(
+                        promotedToUserWaiting = true,
+                        revealOnCompletion = op.revealOnCompletion || revealOnCompletion,
+                    )
+                    matched.add(upgraded)
+                    upgraded
+                } else {
+                    op
+                }
+            }
+            promotedOps = matched
+            existingUserWaiting = nextList.firstOrNull { it.isUserWaiting }
+            hasSilentAfter = nextList.any { it.isSilentSpeculative }
+            if (matched.isEmpty()) prev else prev + (cascadeId to nextList)
+        }
+
+        if (promotedOps.isNotEmpty()) {
+            val promotedJobs = promotedOps.mapNotNull { it.callerJob }.toSet()
+            if (promotedJobs.isNotEmpty()) {
+                speculativeJobsByCascadeId.update { prev ->
+                    val cur = prev[cascadeId] ?: return@update prev
+                    val next = cur - promotedJobs
+                    if (next.isEmpty()) prev - cascadeId else prev + (cascadeId to next)
+                }
+            }
+            var latestPolicyTop: HistoryPaginationTopState = HistoryPaginationTopState.IDLE
+            for (op in promotedOps) {
+                latestPolicyTop = policy.onInFlightPrefetchPromoted(op.scope, op.missingRange)
+            }
+            val primary = promotedOps.first()
+            if (hadSilentBefore && !hasSilentAfter) {
+                primary.onPrefetchLoadingChanged(false)
+            }
+            if (!hadUserWaitingBefore) {
+                primary.onExplicitLoadingChanged(true)
+            }
+            publishTopState(cascadeId, latestPolicyTop, primary.onTopStateChanged)
+            return HistoryPrefetchPromotionResult(
+                promoted = true,
+                cascadeId = cascadeId,
+                activeRange = primary.missingRange,
+                topState = latestPolicyTop,
+            )
+        }
+
+        val activeExplicit = existingUserWaiting
+        if (activeExplicit != null) {
+            val activeTop = HistoryPaginationTopState(
+                phase = HistoryPaginationPhase.LOADING_REMOTE,
+                isAtTopBoundary = true,
+                isSilentPrefetchInFlight = false,
+                isRemoteLoadInFlight = true,
+                wasPromotedFromSilentPrefetch = activeExplicit.promotedToUserWaiting,
+                activeRequestRange = activeExplicit.missingRange,
+            )
+            publishTopState(cascadeId, activeTop, activeExplicit.onTopStateChanged)
+            return HistoryPrefetchPromotionResult(
+                promoted = false,
+                cascadeId = cascadeId,
+                activeRange = activeExplicit.missingRange,
+                topState = activeTop,
+            )
+        }
+
+        val current = topStateFor(cascadeId)
+        return HistoryPrefetchPromotionResult(
+            promoted = false,
+            cascadeId = cascadeId,
+            activeRange = current.activeRequestRange,
+            topState = current,
+        )
+    }
+
+    /** Records the start of a local history expansion (`<= 150ms` stays `IDLE`, `> 150ms` at top shows `LOADING_LOCAL_DELAYED`). */
+    public fun beginLocalHistoryExpand(
+        scope: ChatPagingScopeKey,
+        isAtTopBoundary: Boolean = true,
+        nowMonotonicMs: Long = monotonicClockMs(),
+    ): HistoryPaginationTopState {
+        val next = policy.onLocalExpandStarted(scope, isAtTopBoundary, nowMonotonicMs)
+        publishTopState(scope.cascadeId, next)
+        return next
+    }
+
+    /** Polls/evaluates the 150ms delayed loading threshold for an in-progress local history expansion. */
+    public fun pollLocalHistoryExpandDelay(
+        scope: ChatPagingScopeKey,
+        isAtTopBoundary: Boolean = true,
+        nowMonotonicMs: Long = monotonicClockMs(),
+    ): HistoryPaginationTopState {
+        val next = policy.evaluateLocalExpandDelay(scope, isAtTopBoundary, nowMonotonicMs)
+        publishTopState(scope.cascadeId, next)
+        return next
+    }
+
+    /** Marks a local history expansion complete, clearing any `LOADING_LOCAL_DELAYED` feedback immediately. */
+    public fun completeLocalHistoryExpand(
+        scope: ChatPagingScopeKey,
+        nowMonotonicMs: Long = monotonicClockMs(),
+    ): HistoryPaginationTopState {
+        val next = policy.onLocalExpandCompleted(scope, nowMonotonicMs)
+        publishTopState(scope.cascadeId, next)
+        return next
+    }
 
     public fun evaluateScrollUpdate(
         scope: ChatPagingScopeKey,
@@ -1356,15 +2034,27 @@ public class ChatHistoryScrollPagingEngine(
         env: ChatPagingEnvironmentState,
         triggerSource: ChatHistoryTriggerSource = ChatHistoryTriggerSource.SCROLL_PROGRESS,
         nowMonotonicMs: Long = monotonicClockMs(),
-    ): ChatHistoryPagingDecision = policy.evaluate(
-        scope = scope,
-        viewport = viewport,
-        steps = steps,
-        localWindow = localWindow,
-        env = env,
-        triggerSource = triggerSource,
-        nowMonotonicMs = nowMonotonicMs,
-    )
+    ): ChatHistoryPagingDecision {
+        val isUserAtTop = viewport.isAtTopBoundary || triggerSource == ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY
+        if (isUserAtTop && localWindow.hiddenLocalPrefixItemCount <= 0) {
+            promoteInFlightPrefetchToUserWaiting(
+                cascadeId = scope.cascadeId,
+                beforeStepIndex = steps.nextRemoteGapEndExclusive.takeIf { it > 0 },
+                revealOnCompletion = true,
+            )
+        }
+        val decision = policy.evaluate(
+            scope = scope,
+            viewport = viewport,
+            steps = steps,
+            localWindow = localWindow,
+            env = env,
+            triggerSource = triggerSource,
+            nowMonotonicMs = nowMonotonicMs,
+        )
+        publishTopState(scope.cascadeId, decision.topState)
+        return decision
+    }
 
     internal fun activeSpeculativeJobCount(cascadeId: String): Int =
         speculativeJobsByCascadeId.value[cascadeId]?.size ?: 0
@@ -1450,17 +2140,18 @@ public class ChatHistoryScrollPagingEngine(
             return transport.visibleSteps(cascadeId)
         }
         val revealStart = max(contiguousFloor, (beforeStepIndex - safePageSize).coerceAtLeast(0))
-        val sliceToReveal = rangeCache.filter { it.stepIndex in revealStart until beforeStepIndex }
+        val approvedInterval = ModelStepInterval(revealStart, beforeStepIndex)
+        val sliceToReveal = rangeCache.filter { approvedInterval.contains(it.stepIndex) }
         if (sliceToReveal.isEmpty()) {
             return transport.visibleSteps(cascadeId)
         }
-        val existingVisible = transport.visibleSteps(cascadeId)
-        val merged = CascadeStep.mergeStepSlices(existing = existingVisible, incoming = sliceToReveal)
-        val effectiveTotal = maxOf(knownStepCount, CascadeStep.coveredStepExtent(merged))
-        return transport.applyMergedStepsToVisibleTimeline(
+        return transport.applyApprovedEarlierPageToVisibleTimeline(
             cascadeId = cascadeId,
-            mergedSteps = merged,
-            knownTotalStepCount = effectiveTotal,
+            pageSteps = sliceToReveal,
+            approvedInterval = approvedInterval,
+            expectedHistoryGeneration = transport.currentHistoryGeneration(cascadeId),
+            knownTotalStepCount = knownStepCount,
+            triggerSource = ChatHistoryTriggerSource.SCROLL_PROGRESS,
         )
     }
 
@@ -1564,6 +2255,11 @@ public class ChatHistoryScrollPagingEngine(
                 pageSize = effectivePageSizeOffline,
             )
             if (missingOffline != null) {
+                val offlineState = HistoryPaginationTopState(
+                    phase = HistoryPaginationPhase.OFFLINE_CACHED_ONLY,
+                    isAtTopBoundary = true,
+                )
+                publishTopState(cascadeId, offlineState) { transport.onHistoryPaginationTopStateChanged(cascadeId, it) }
                 throw AntigravityRpcError.HttpError(503, "Offline: earlier server history is unavailable")
             }
         }
@@ -1584,20 +2280,21 @@ public class ChatHistoryScrollPagingEngine(
             pageSize = effectivePageSize,
         )
         if (missingRange == null) {
-            val cachedSlice = rangeCacheBefore.filter { it.stepIndex in windowStart until request.beforeStepIndex }
+            val cachedSlice = rangeCacheBefore.filter { requestedRange.contains(it.stepIndex) }
             val resultSteps = if (request.applyToVisibleTimeline && cachedSlice.isNotEmpty()) {
-                val merged = CascadeStep.mergeStepSlices(
-                    existing = transport.visibleSteps(cascadeId),
-                    incoming = cachedSlice,
-                )
-                transport.applyMergedStepsToVisibleTimeline(
+                transport.applyApprovedEarlierPageToVisibleTimeline(
                     cascadeId = cascadeId,
-                    mergedSteps = merged,
-                    knownTotalStepCount = maxOf(request.knownStepCount, CascadeStep.coveredStepExtent(merged)),
+                    pageSteps = cachedSlice,
+                    approvedInterval = requestedRange,
+                    expectedHistoryGeneration = initialScope.dataVersion,
+                    knownTotalStepCount = request.knownStepCount,
+                    triggerSource = request.triggerSource,
                 )
             } else {
                 cachedSlice
             }
+            val rangeNow = transport.cachedRangeSteps(cascadeId)
+            val totalForGaps = maxOf(request.knownStepCount, CascadeStep.coveredStepExtent(rangeNow))
             return ChatHistoryPageOutcome(
                 cascadeId = cascadeId,
                 requestedRange = requestedRange,
@@ -1606,11 +2303,30 @@ public class ChatHistoryScrollPagingEngine(
                 source = ChatHistoryPageSource.RANGE_CACHE_HIT,
                 appliedToVisibleTimeline = request.applyToVisibleTimeline && cachedSlice.isNotEmpty(),
                 elapsedMs = (monotonicClockMs() - startedAtMs).coerceAtLeast(0L),
+                pageSteps = cachedSlice,
+                contentRevision = transport.currentContentRevision(cascadeId),
+                historyGeneration = transport.currentHistoryGeneration(cascadeId),
+                coveredIntervals = CascadeStep.coveredStepIntervals(rangeNow),
+                missingGaps = if (totalForGaps > 0) CascadeStep.missingStepIntervals(rangeNow, totalForGaps) else emptyList(),
             )
         }
 
-        // Step 2: Register speculative job for targeted cancellation (without touching explicit waiters).
+        // Step 2: Register operation. If this is an explicit request arriving while a silent prefetch
+        // is already in flight for the same boundary, ReadRequestCoordinator coalesces onto the
+        // existing RPC and promotes its priority to P1 without removing independent speculative
+        // waiters from cancellation tracking.
         val callerJob = currentCoroutineContext()[Job]
+        val promotedByExplicitStart = if (!isSpeculative) {
+            inFlightOperationsByCascadeId.value[cascadeId].orEmpty().any { op ->
+                op.isSilentSpeculative && (
+                    op.missingRange.endIndexExclusive == request.beforeStepIndex ||
+                        op.requestedRange.endIndexExclusive == request.beforeStepIndex ||
+                        (request.beforeStepIndex in op.missingRange.startIndex..op.missingRange.endIndexExclusive)
+                    )
+            }
+        } else {
+            false
+        }
         if (isSpeculative && callerJob != null) {
             speculativeJobsByCascadeId.update { prev ->
                 val cur = prev[cascadeId].orEmpty()
@@ -1630,11 +2346,53 @@ public class ChatHistoryScrollPagingEngine(
         }
         val tier = transport.currentNetworkTier()
 
-        policy.onRemoteRequestStarted(initialScope, missingRange, request.triggerSource)
-        if (!isSpeculative) {
-            transport.onExplicitLoadingStateChanged(cascadeId, true)
+        val operationId = nextOperationId()
+        val operation = InFlightHistoryOperation(
+            operationId = operationId,
+            cascadeId = cascadeId,
+            scope = initialScope,
+            requestedRange = requestedRange,
+            missingRange = missingRange,
+            isSpeculative = isSpeculative,
+            callerJob = callerJob,
+            promotedToUserWaiting = false,
+            revealOnCompletion = request.applyToVisibleTimeline,
+            onExplicitLoadingChanged = { loading -> transport.onExplicitLoadingStateChanged(cascadeId, loading) },
+            onPrefetchLoadingChanged = { prefetching -> transport.onPrefetchLoadingStateChanged(cascadeId, prefetching) },
+            onTopStateChanged = { state -> transport.onHistoryPaginationTopStateChanged(cascadeId, state) },
+        )
+
+        var becameExplicitLoading = false
+        var becameSilentPrefetching = false
+        var initialOpsSnapshot: List<InFlightHistoryOperation> = emptyList()
+        inFlightOperationsByCascadeId.update { prev ->
+            val cur = prev[cascadeId].orEmpty()
+            val hadExplicit = cur.any { it.isUserWaiting }
+            val hadSilent = cur.any { it.isSilentSpeculative }
+            val next = cur + operation
+            becameExplicitLoading = !hadExplicit && next.any { it.isUserWaiting }
+            becameSilentPrefetching = !hadSilent && next.any { it.isSilentSpeculative }
+            initialOpsSnapshot = next
+            prev + (cascadeId to next)
         }
 
+        policy.onRemoteRequestStarted(initialScope, missingRange, request.triggerSource)
+        if (becameSilentPrefetching) {
+            transport.onPrefetchLoadingStateChanged(cascadeId, true)
+        }
+        if (becameExplicitLoading) {
+            transport.onExplicitLoadingStateChanged(cascadeId, true)
+        }
+        val startTopState = deriveTopStateFromOperations(initialOpsSnapshot).let { base ->
+            if (promotedByExplicitStart && base.phase == HistoryPaginationPhase.LOADING_REMOTE) {
+                base.copy(wasPromotedFromSilentPrefetch = true)
+            } else {
+                base
+            }
+        }
+        publishTopState(cascadeId, startTopState) { transport.onHistoryPaginationTopStateChanged(cascadeId, it) }
+
+        var terminalErrorTopState: HistoryPaginationTopState? = null
         return try {
             val scopeKey = StepRangeScopeKey(
                 accountContextHash = initialScope.accountKey,
@@ -1691,6 +2449,10 @@ public class ChatHistoryScrollPagingEngine(
                 },
             )
 
+            val opNow = findInFlightOperation(cascadeId, operationId)
+            val wasPromoted = opNow?.promotedToUserWaiting == true || promotedByExplicitStart
+            val shouldReveal = request.applyToVisibleTimeline || (opNow?.revealOnCompletion == true)
+
             // Step 3: Post-fetch stale scope / generation / version rejection!
             val currentScopeAfter = transport.currentScope(
                 cascadeId = cascadeId,
@@ -1707,10 +2469,12 @@ public class ChatHistoryScrollPagingEngine(
                     source = ChatHistoryPageSource.SKIPPED_STALE_SCOPE,
                     appliedToVisibleTimeline = false,
                     elapsedMs = (monotonicClockMs() - startedAtMs).coerceAtLeast(0L),
+                    wasPromotedFromSilentPrefetch = wasPromoted,
                 )
             }
 
-            val fetchedSteps = readOutcome.steps
+            // Extract strictly the approved missing-range intersection even if transport returned extra steps.
+            val fetchedSteps = readOutcome.steps.filter { missingRange.contains(it.stepIndex) }
             val elapsedMs = (monotonicClockMs() - startedAtMs).coerceAtLeast(1L)
             if (fetchedSteps.isNotEmpty()) {
                 transport.recordStepsInRangeCache(cascadeId, fetchedSteps)
@@ -1723,12 +2487,21 @@ public class ChatHistoryScrollPagingEngine(
             } else {
                 // Pause auto-retry at an empty boundary until explicit manual retry, version change,
                 // or network recovery — preventing tight scroll-tick retry loops or offset=0 fallback.
+                val emptyErr = "No earlier messages returned"
                 policy.onRemotePageFailed(
                     scope = initialScope,
                     range = missingRange,
                     tier = tier,
-                    errorMessage = "No earlier messages returned",
+                    errorMessage = emptyErr,
                 )
+                if (!isSpeculative || wasPromoted) {
+                    terminalErrorTopState = HistoryPaginationTopState(
+                        phase = HistoryPaginationPhase.RETRYABLE_ERROR,
+                        isAtTopBoundary = true,
+                        failedBeforeStepIndex = missingRange.endIndexExclusive,
+                        errorMessage = emptyErr,
+                    )
+                }
             }
 
             val wasCoalesced = readOutcome.dispatchedDeltas.isEmpty() && readOutcome.inFlightIntervalsJoined.isNotEmpty()
@@ -1740,7 +2513,10 @@ public class ChatHistoryScrollPagingEngine(
             }
 
             // Step 4: Separate cache-only write (speculative prefetch) from visible timeline reveal!
-            val finalSteps = if (request.applyToVisibleTimeline && fetchedSteps.isNotEmpty()) {
+            // Promoted silent prefetches reveal immediately upon arrival using StepWriteSemantics.EARLIER_PAGE.
+            val approvedPageSteps: List<CascadeStep>
+            val effectiveTrigger = if (wasPromoted) ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY else request.triggerSource
+            val finalSteps = if (shouldReveal && fetchedSteps.isNotEmpty()) {
                 val rangeCacheNow = transport.cachedRangeSteps(cascadeId)
                 val cachedBridgePrefix = if (windowStart < missingRange.startIndex) {
                     rangeCacheNow.filter { it.stepIndex in windowStart until missingRange.startIndex }
@@ -1757,27 +2533,42 @@ public class ChatHistoryScrollPagingEngine(
                 } else {
                     emptyList()
                 }
-                val merged = CascadeStep.mergeStepSlices(
-                    existing = existingVisible,
-                    incoming = cachedBridgePrefix + fetchedSteps + cachedBridgeSuffix,
+                val combinedSlice = CascadeStep.canonicalizeSteps(cachedBridgePrefix + fetchedSteps + cachedBridgeSuffix)
+                approvedPageSteps = combinedSlice
+                val commitEndExclusive = maxOf(
+                    missingRange.endIndexExclusive,
+                    if (cachedBridgeSuffix.isNotEmpty()) existingFirstIdx else missingRange.endIndexExclusive,
                 )
-                transport.applyMergedStepsToVisibleTimeline(
+                val commitStart = minOf(windowStart, combinedSlice.first().stepIndex)
+                transport.applyApprovedEarlierPageToVisibleTimeline(
                     cascadeId = cascadeId,
-                    mergedSteps = merged,
-                    knownTotalStepCount = maxOf(request.knownStepCount, CascadeStep.coveredStepExtent(merged)),
+                    pageSteps = combinedSlice,
+                    approvedInterval = ModelStepInterval(commitStart, commitEndExclusive),
+                    expectedHistoryGeneration = currentScopeAfter.dataVersion,
+                    knownTotalStepCount = request.knownStepCount,
+                    triggerSource = effectiveTrigger,
                 )
             } else {
+                approvedPageSteps = fetchedSteps
                 fetchedSteps
             }
 
+            val rangeAfter = transport.cachedRangeSteps(cascadeId)
+            val totalForGaps = maxOf(request.knownStepCount, CascadeStep.coveredStepExtent(rangeAfter))
             ChatHistoryPageOutcome(
                 cascadeId = cascadeId,
                 requestedRange = requestedRange,
                 fetchedRange = missingRange,
                 steps = finalSteps,
                 source = source,
-                appliedToVisibleTimeline = request.applyToVisibleTimeline && fetchedSteps.isNotEmpty(),
+                appliedToVisibleTimeline = shouldReveal && fetchedSteps.isNotEmpty(),
                 elapsedMs = elapsedMs,
+                pageSteps = approvedPageSteps,
+                contentRevision = transport.currentContentRevision(cascadeId),
+                historyGeneration = transport.currentHistoryGeneration(cascadeId),
+                coveredIntervals = CascadeStep.coveredStepIntervals(rangeAfter),
+                missingGaps = if (totalForGaps > 0) CascadeStep.missingStepIntervals(rangeAfter, totalForGaps) else emptyList(),
+                wasPromotedFromSilentPrefetch = wasPromoted,
             )
         } catch (ce: CancellationException) {
             policy.onRemotePageCancelled(initialScope, missingRange, tier)
@@ -1793,22 +2584,65 @@ public class ChatHistoryScrollPagingEngine(
                     source = ChatHistoryPageSource.SKIPPED_POLICY_BLOCKED,
                     appliedToVisibleTimeline = false,
                     elapsedMs = (monotonicClockMs() - startedAtMs).coerceAtLeast(0L),
+                    contentRevision = transport.currentContentRevision(cascadeId),
+                    historyGeneration = transport.currentHistoryGeneration(cascadeId),
                 )
             }
             throw rej
         } catch (err: Throwable) {
+            val opNow = findInFlightOperation(cascadeId, operationId)
+            val wasPromoted = opNow?.promotedToUserWaiting == true || promotedByExplicitStart
+            val errMsg = err.message ?: "Failed to load earlier history"
             policy.onRemotePageFailed(
                 scope = initialScope,
                 range = missingRange,
                 tier = tier,
-                errorMessage = err.message ?: "Failed to load earlier history",
+                errorMessage = errMsg,
             )
+            if (!isSpeculative || wasPromoted) {
+                val envAfter = runCatching { transport.currentEnvironmentState(cascadeId, request.isCloud) }.getOrNull()
+                terminalErrorTopState = if (envAfter != null && !envAfter.isNetworkReachable) {
+                    HistoryPaginationTopState(
+                        phase = HistoryPaginationPhase.OFFLINE_CACHED_ONLY,
+                        isAtTopBoundary = true,
+                    )
+                } else {
+                    HistoryPaginationTopState(
+                        phase = HistoryPaginationPhase.RETRYABLE_ERROR,
+                        isAtTopBoundary = true,
+                        failedBeforeStepIndex = missingRange.endIndexExclusive,
+                        errorMessage = errMsg,
+                    )
+                }
+            }
             throw err
         } finally {
             withContext(NonCancellable) {
-                if (!isSpeculative) {
+                var stoppedExplicitLoading = false
+                var stoppedSilentPrefetching = false
+                var remainingOps: List<InFlightHistoryOperation> = emptyList()
+                inFlightOperationsByCascadeId.update { prev ->
+                    val cur = prev[cascadeId].orEmpty()
+                    val hadExplicit = cur.any { it.isUserWaiting }
+                    val hadSilent = cur.any { it.isSilentSpeculative }
+                    val next = cur.filterNot { it.operationId == operationId }
+                    stoppedExplicitLoading = hadExplicit && next.none { it.isUserWaiting }
+                    stoppedSilentPrefetching = hadSilent && next.none { it.isSilentSpeculative }
+                    remainingOps = next
+                    if (next.isEmpty()) prev - cascadeId else prev + (cascadeId to next)
+                }
+                if (stoppedSilentPrefetching) {
+                    transport.onPrefetchLoadingStateChanged(cascadeId, false)
+                }
+                if (stoppedExplicitLoading) {
                     transport.onExplicitLoadingStateChanged(cascadeId, false)
                 }
+                val postTopState = if (remainingOps.isNotEmpty()) {
+                    deriveTopStateFromOperations(remainingOps)
+                } else {
+                    terminalErrorTopState ?: HistoryPaginationTopState.IDLE
+                }
+                publishTopState(cascadeId, postTopState) { transport.onHistoryPaginationTopStateChanged(cascadeId, it) }
                 if (isSpeculative && callerJob != null) {
                     speculativeJobsByCascadeId.update { prev ->
                         val cur = prev[cascadeId] ?: return@update prev

@@ -1,12 +1,20 @@
 package dev.antigravity.shared
 
 import dev.antigravity.shared.domain.ChatHistoryPageRequest
+import dev.antigravity.shared.domain.ChatHistoryPagingConstants
 import dev.antigravity.shared.domain.ChatHistoryTriggerSource
 import dev.antigravity.shared.domain.ChatPagingEnvironmentState
+import dev.antigravity.shared.domain.ChatPagingFailureBoundary
 import dev.antigravity.shared.domain.ChatPagingScopeKey
+import dev.antigravity.shared.domain.ChatStepReadSource
+import dev.antigravity.shared.domain.HistoryPaginationPhase
+import dev.antigravity.shared.domain.HistoryPaginationTopState
 import dev.antigravity.shared.domain.LocalDisplayWindowMetrics
+import dev.antigravity.shared.domain.StepDetailRepairReason
 import dev.antigravity.shared.domain.StepWindowMetrics
 import dev.antigravity.shared.domain.ViewportScrollSignals
+import dev.antigravity.shared.model.StepInterval
+import dev.antigravity.shared.model.StepWriteSemantics
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AskQuestionInteractionSpec
@@ -654,4 +662,113 @@ public object KmpBridgeHelpers {
             expectedDataVersion = expectedDataVersion,
         )
     }
+
+    // MARK: - P0 Data Consistency & Semantics Factories
+
+    public fun makeStepInterval(startIndex: Int, endIndexExclusive: Int): StepInterval =
+        StepInterval(startIndex = startIndex, endIndexExclusive = endIndexExclusive)
+
+    public fun stepWriteSemanticsFromName(rawName: String): StepWriteSemantics =
+        StepWriteSemantics.entries.firstOrNull {
+            it.name.equals(rawName.trim(), ignoreCase = true)
+        } ?: StepWriteSemantics.EARLIER_PAGE
+
+    public fun chatStepReadSourceFromName(rawName: String): ChatStepReadSource =
+        ChatStepReadSource.entries.firstOrNull {
+            it.name.equals(rawName.trim(), ignoreCase = true)
+        } ?: ChatStepReadSource.EARLIER_PAGE_EXPLICIT
+
+    public fun stepDetailRepairReasonFromName(rawName: String): StepDetailRepairReason =
+        StepDetailRepairReason.entries.firstOrNull {
+            it.name.equals(rawName.trim(), ignoreCase = true)
+        } ?: StepDetailRepairReason.DEFERRED_TOOL_DETAIL
+
+    // MARK: - P0 Unified History Top Loading Feedback Factories
+
+    public fun localExpandLoadingDelayMs(): Long = ChatHistoryPagingConstants.LOCAL_EXPAND_LOADING_DELAY_MS
+
+    public fun historyPaginationPhaseName(phase: HistoryPaginationPhase): String = phase.name
+
+    public fun historyPaginationPhaseFromName(rawName: String): HistoryPaginationPhase =
+        HistoryPaginationPhase.entries.firstOrNull {
+            it.name.equals(rawName.trim(), ignoreCase = true)
+        } ?: HistoryPaginationPhase.IDLE
+
+    public fun makeStepWindowMetricsWithConfirmation(
+        oldestLoadedStepIndex: Int,
+        oldestContiguousCachedStepIndex: Int,
+        knownTotalStepCount: Int,
+        hasUnloadedServerHistoryPrefix: Boolean,
+        hasConfirmedBeginningOfHistory: Boolean,
+        missingGaps: List<StepInterval>,
+        loadedStepsNotEmpty: Boolean,
+    ): StepWindowMetrics = StepWindowMetrics(
+        oldestLoadedStepIndex = oldestLoadedStepIndex,
+        oldestContiguousCachedStepIndex = oldestContiguousCachedStepIndex,
+        knownTotalStepCount = knownTotalStepCount,
+        hasUnloadedServerHistoryPrefix = hasUnloadedServerHistoryPrefix,
+        hasConfirmedBeginningOfHistory = hasConfirmedBeginningOfHistory,
+        missingGaps = missingGaps,
+        loadedStepsNotEmpty = loadedStepsNotEmpty,
+    )
+
+    public fun makeViewportScrollSignalsWithTopBoundary(
+        viewportHeightPts: Double,
+        distanceToLocalTopPts: Double,
+        upwardVelocityPtsPerSec: Double,
+        isDragging: Boolean,
+        isDecelerating: Boolean,
+        isProgrammaticOrBottomSnap: Boolean,
+        isPullToRefreshActive: Boolean,
+        isOverscrollBouncing: Boolean,
+        isPinnedToBottom: Boolean,
+        hasSettledInitialScroll: Boolean,
+        isAtTopBoundary: Boolean,
+    ): ViewportScrollSignals = ViewportScrollSignals(
+        viewportHeightPts = viewportHeightPts,
+        distanceToLocalTopPts = distanceToLocalTopPts,
+        upwardVelocityPtsPerSec = upwardVelocityPtsPerSec,
+        isDragging = isDragging,
+        isDecelerating = isDecelerating,
+        isProgrammaticOrBottomSnap = isProgrammaticOrBottomSnap,
+        isPullToRefreshActive = isPullToRefreshActive,
+        isOverscrollBouncing = isOverscrollBouncing,
+        isPinnedToBottom = isPinnedToBottom,
+        hasSettledInitialScroll = hasSettledInitialScroll,
+        isAtTopBoundary = isAtTopBoundary,
+    )
+
+    public fun makeHistoryPaginationTopState(
+        phaseName: String,
+        isAtTopBoundary: Boolean,
+        isSilentPrefetchInFlight: Boolean,
+        isRemoteLoadInFlight: Boolean,
+        wasPromotedFromSilentPrefetch: Boolean,
+        isLocalExpandPending: Boolean,
+        localExpandStartedAtMonotonicMs: Long?,
+        activeRequestRange: StepInterval?,
+        failedBeforeStepIndex: Int?,
+        errorMessage: String?,
+    ): HistoryPaginationTopState = HistoryPaginationTopState(
+        phase = historyPaginationPhaseFromName(phaseName),
+        isAtTopBoundary = isAtTopBoundary,
+        isSilentPrefetchInFlight = isSilentPrefetchInFlight,
+        isRemoteLoadInFlight = isRemoteLoadInFlight,
+        wasPromotedFromSilentPrefetch = wasPromotedFromSilentPrefetch,
+        isLocalExpandPending = isLocalExpandPending,
+        localExpandStartedAtMonotonicMs = localExpandStartedAtMonotonicMs,
+        activeRequestRange = activeRequestRange,
+        failedBeforeStepIndex = failedBeforeStepIndex,
+        errorMessage = errorMessage,
+    )
+
+    public fun canEmitExhaustedEarliest(
+        steps: StepWindowMetrics,
+        localWindow: LocalDisplayWindowMetrics,
+        failedBoundary: ChatPagingFailureBoundary? = null,
+    ): Boolean = HistoryPaginationTopState.canEmitExhaustedEarliest(
+        steps = steps,
+        localWindow = localWindow,
+        failedBoundary = failedBoundary,
+    )
 }

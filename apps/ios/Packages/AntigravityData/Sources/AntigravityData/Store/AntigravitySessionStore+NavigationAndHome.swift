@@ -1072,7 +1072,9 @@ extension AntigravitySessionStore {
     public var displayItems: [CascadeDisplayItem] {
         let cid = activeCascadeId
         _ = displayItemsRevisionByCascadeId[cid]
-        if let cached = displayItemsCacheByCascadeId[cid] {
+        let identityKey = currentProjectionIdentityKey(for: cid)
+        if let cached = displayItemsCacheByCascadeId[cid],
+           lastProjectionIdentityByCascadeId[cid] == nil || lastProjectionIdentityByCascadeId[cid] == identityKey {
             return cached
         }
         let steps = stepsByCascadeId[cid] ?? []
@@ -1083,13 +1085,23 @@ extension AntigravitySessionStore {
                     cascadeId: cid,
                     steps: steps,
                     includeEmbedHarvest: true,
-                    applyStepsToStore: false
+                    applyStepsToStore: false,
+                    expectedContentRevision: stepContentRevisionByCascadeId[cid] ?? 0,
+                    expectedIdentityKey: identityKey
                 )
             }
-            return []
+            // Never flash `[]` on a >40-step cache miss: build a fast bounded tail window
+            // synchronously (<1ms) while off-main projection computes the full timeline.
+            let tailFallback = CascadeDisplayItem.buildDisplayItems(
+                from: CascadeStep.canonicalizeSteps(Array(steps.suffix(40)))
+            )
+            displayItemsCacheByCascadeId[cid] = tailFallback
+            lastProjectionIdentityByCascadeId[cid] = identityKey
+            return tailFallback
         }
         let built = CascadeDisplayItem.buildDisplayItems(from: CascadeStep.canonicalizeSteps(steps))
         displayItemsCacheByCascadeId[cid] = built
+        lastProjectionIdentityByCascadeId[cid] = identityKey
         return built
     }
 

@@ -255,7 +255,7 @@ struct ChatScrollAndPagedHistoryTests {
         store.confirmedServerStepsByCascadeId[cid] = tailSteps
 
         store.loadFullHistoryForCascade(cid)
-        await store.stepPollingTask?.value
+        await store.earlierHistoryPageTask?.value
 
         let earlierCalls = await engine.recorder.loadEarlierCalls
         let forceCalls = await engine.recorder.forceSyncCalls
@@ -402,8 +402,12 @@ struct ChatScrollAndPagedHistoryTests {
 
         store.startKmpSummarySubscriptionIfNeeded()
         // Prime initial reconciled state once, then verify a second identical emission triggers 0 sidebar writes and 0 step syncs.
+        let revisionBeforePrime = store.sidebarSnapshotRevision
         streamContinuation?.yield([summary])
-        try? await Task.sleep(for: .milliseconds(80))
+        let primeDeadline = ContinuousClock.now + .seconds(3)
+        while store.sidebarSnapshotRevision == revisionBeforePrime && ContinuousClock.now < primeDeadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
         let revisionAfterPrime = store.sidebarSnapshotRevision
 
         streamContinuation?.yield([summary])
@@ -744,7 +748,7 @@ struct ChatScrollAndPagedHistoryTests {
 
         // First attempt fails -> records retryable failure scoped to step 252 without spamming stepLoadErrorText.
         store.loadFullHistoryForCascade(cid)
-        await store.stepPollingTask?.value
+        await store.earlierHistoryPageTask?.value
         #expect(store.earlierHistoryLoadFailureByCascadeId[cid]?.beforeStepIndex == 252)
         #expect(store.loadingEarlierHistoryCascadeId == nil)
         #expect(!store.isLoadingSteps)
@@ -753,7 +757,7 @@ struct ChatScrollAndPagedHistoryTests {
         // An empty successful response must not suppress the next tap during the cache TTL.
         engine.earlierPageHandler = { _, _, _ in [] }
         store.loadFullHistoryForCascade(cid)
-        await store.stepPollingTask?.value
+        await store.earlierHistoryPageTask?.value
         #expect(store.earlierHistoryLoadFailureByCascadeId[cid]?.beforeStepIndex == 252)
         #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 252)
 
@@ -772,7 +776,7 @@ struct ChatScrollAndPagedHistoryTests {
             }
         }
         store.loadFullHistoryForCascade(cid)
-        await store.stepPollingTask?.value
+        await store.earlierHistoryPageTask?.value
         #expect(store.earlierHistoryLoadFailureByCascadeId[cid] == nil)
         #expect(store.loadingEarlierHistoryCascadeId == nil)
         #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 202)
@@ -921,7 +925,7 @@ struct ChatScrollAndPagedHistoryTests {
         // Transient failure during silent preload must not flash `isLoadingSteps` or record a red retry pill.
         store.loadFullHistoryForCascade(cid, silentBackgroundPreload: true)
         #expect(!store.isLoadingSteps)
-        await store.stepPollingTask?.value
+        await store.speculativeHistoryPrefetchTask?.value
         #expect(store.earlierHistoryLoadFailureByCascadeId[cid] == nil)
         #expect(!store.isLoadingSteps)
 
@@ -941,7 +945,7 @@ struct ChatScrollAndPagedHistoryTests {
         }
         store.loadFullHistoryForCascade(cid, silentBackgroundPreload: true)
         #expect(!store.isLoadingSteps)
-        await store.stepPollingTask?.value
+        await store.speculativeHistoryPrefetchTask?.value
         #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 202)
     }
 
