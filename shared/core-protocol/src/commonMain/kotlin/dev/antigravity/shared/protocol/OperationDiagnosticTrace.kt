@@ -6,6 +6,59 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 
+/**
+ * Explicit knowledge state for a conversation's remote total step count.
+ * Distinguishes unknown/missing summary (`UNKNOWN`) from an authoritatively empty
+ * conversation (`EXPLICITLY_EMPTY`) and a known positive total (`KNOWN`).
+ */
+public enum class StepTotalKnowledge(public val label: String) {
+    UNKNOWN("unknown"),
+    EXPLICITLY_EMPTY("explicitly-empty"),
+    KNOWN("known"),
+}
+
+/**
+ * Explicit caller read intent attached to trajectory/stream reads so diagnostics never
+ * misclassify open, refresh, preload, or live-stream requests by inspecting step offset sign.
+ */
+public enum class DiagnosticReadIntent(public val label: String) {
+    OPEN("open"),
+    PAGE_EARLIER("page-earlier"),
+    REFRESH("refresh"),
+    LIVE_STREAM("live-stream"),
+    PRELOAD("preload"),
+    FULL_HISTORY("full-history"),
+    ;
+
+    public fun toOperationKind(): DiagnosticOperationKind = when (this) {
+        OPEN, REFRESH, FULL_HISTORY -> DiagnosticOperationKind.OPEN_CHAT
+        PAGE_EARLIER -> DiagnosticOperationKind.PAGE_EARLIER
+        LIVE_STREAM -> DiagnosticOperationKind.LIVE_STREAM
+        PRELOAD -> DiagnosticOperationKind.PRELOAD
+    }
+}
+
+/**
+ * Anonymized target-selection decision record proving strict session/host ownership and
+ * preventing silent cross-host target drift.
+ */
+public data class TargetSelectionTraceRecord(
+    public val timestampEpochMs: Long,
+    public val originalTarget: String,
+    public val pinnedTarget: String,
+    public val finalTarget: String,
+    public val selectionReason: String,
+    public val isWrite: Boolean = false,
+    public val conversationTag: String? = null,
+) {
+    public fun formatLine(nowMs: Long): String {
+        val ageSec = ((nowMs - timestampEpochMs).coerceAtLeast(0L)) / 1_000L
+        val mode = if (isWrite) "write" else "read"
+        val cidPart = conversationTag?.let { " $it" } ?: ""
+        return "[-${ageSec}s] $mode$cidPart orig=$originalTarget pinned=$pinnedTarget final=$finalTarget reason=$selectionReason"
+    }
+}
+
 /** High-level user or background operation class that owns one or more RPC attempts. */
 public enum class DiagnosticOperationKind(public val label: String) {
     OPEN_CHAT("open-chat"),
@@ -150,6 +203,7 @@ public data class DiagnosticEventRecord(
     public val failureCategory: DiagnosticFailureCategory = DiagnosticFailureCategory.NONE,
     public val httpStatus: Int? = null,
     public val stateTransition: String? = null,
+    public val readIntent: DiagnosticReadIntent? = null,
 ) {
     public fun formatLine(nowMs: Long): String {
         val ageSec = ((nowMs - timestampEpochMs).coerceAtLeast(0L)) / 1_000L
@@ -160,6 +214,7 @@ public data class DiagnosticEventRecord(
             selectionGeneration?.let { append(" sel#$it") }
             source?.let { append(" src=$it") }
             originTaskId?.let { append(" shared=#$it") }
+            readIntent?.let { append(" intent=${it.label}") }
             conversationTag?.let { append(" $it") }
             hostTag?.let { append(" $it") }
             subscriptionGeneration?.let { append(" sub#$it") }
@@ -218,10 +273,13 @@ public data class OperationDiagnosticCounters(
     public val boundedPageFetchCount: Long = 0L,
     public val fullHistoryFetchCount: Long = 0L,
     public val unboundedAttemptCount: Long = 0L,
+    public val fullResponseCount: Long = 0L,
+    public val boundedReadCount: Long = 0L,
+    public val rejectedCount: Long = 0L,
+    public val cancelledCount: Long = 0L,
     public val fullHistoryReturnedCount: Long = 0L,
     public val unboundedBlockedCount: Long = 0L,
     public val cancelledHistoryFetchCount: Long = 0L,
-    public val fullResponseCount: Long = 0L,
     public val legitimateShortZeroReadCount: Long = 0L,
     public val staleResponseDroppedCount: Long = 0L,
     public val preloadTakeoverCount: Long = 0L,
@@ -263,6 +321,7 @@ public class OperationDiagnosticTrace(
         val stepTimings: Map<String, String> = emptyMap(),
         val activeOperations: Map<String, ActiveDiagnosticOperation> = emptyMap(),
         val records: List<DiagnosticEventRecord> = emptyList(),
+        val targetSelectionRecords: List<TargetSelectionTraceRecord> = emptyList(),
         val counters: OperationDiagnosticCounters = OperationDiagnosticCounters(),
     )
 
@@ -275,6 +334,9 @@ public class OperationDiagnosticTrace(
     }
 
     public fun recordsSnapshot(): List<DiagnosticEventRecord> = state.value.records
+
+    public fun targetSelectionRecordsSnapshot(): List<TargetSelectionTraceRecord> =
+        state.value.targetSelectionRecords
 
     public fun countersSnapshot(): OperationDiagnosticCounters = state.value.counters
 
@@ -373,9 +435,27 @@ public class OperationDiagnosticTrace(
         }
     }
 
-    public fun recordFullResponse() {
+    /** Records an unbounded `[0, *)` or open-ended `offset=0` read attempt at dispatch time. */
+    public fun recordUnboundedAttempt(count: Long = 1L) {
+        if (count <= 0L) return
         state.update { prev ->
-            prev.copy(counters = prev.counters.copy(fullResponseCount = prev.counters.fullResponseCount + 1L))
+            prev.copy(
+                counters = prev.counters.copy(
+                    unboundedAttemptCount = prev.counters.unboundedAttemptCount + count,
+                ),
+            )
+        }
+    }
+
+    /** Records a full/oversized trajectory response returned from the server. */
+    public fun recordFullResponse(count: Long = 1L) {
+        if (count <= 0L) return
+        state.update { prev ->
+            prev.copy(
+                counters = prev.counters.copy(
+                    fullResponseCount = prev.counters.fullResponseCount + count,
+                ),
+            )
         }
     }
 
@@ -415,6 +495,68 @@ public class OperationDiagnosticTrace(
                 counters = prev.counters.copy(
                     budgetExpiredCount = prev.counters.budgetExpiredCount + 1L,
                 ),
+            )
+        }
+    }
+
+    /** Records a bounded trajectory/page read dispatch or completion. */
+    public fun recordBoundedRead(count: Long = 1L) {
+        if (count <= 0L) return
+        state.update { prev ->
+            prev.copy(
+                counters = prev.counters.copy(
+                    boundedReadCount = prev.counters.boundedReadCount + count,
+                ),
+            )
+        }
+    }
+
+    /** Records a read attempt rejected locally by boundedness invariants or remotely by error. */
+    public fun recordReadRejected(count: Long = 1L) {
+        if (count <= 0L) return
+        state.update { prev ->
+            prev.copy(
+                counters = prev.counters.copy(
+                    rejectedCount = prev.counters.rejectedCount + count,
+                ),
+            )
+        }
+    }
+
+    /** Records a read attempt cancelled before completion. */
+    public fun recordReadCancelled(count: Long = 1L) {
+        if (count <= 0L) return
+        state.update { prev ->
+            prev.copy(
+                counters = prev.counters.copy(
+                    cancelledCount = prev.counters.cancelledCount + count,
+                ),
+            )
+        }
+    }
+
+    /** Records an anonymized target-selection decision (`originalTarget`, `pinnedTarget`, `finalTarget`, `selectionReason`). */
+    public fun recordTargetSelection(
+        originalTargetRaw: String?,
+        pinnedTargetRaw: String?,
+        finalTargetRaw: String?,
+        selectionReason: String,
+        isWrite: Boolean = false,
+        cascadeId: String? = null,
+        timestampEpochMs: Long = currentTimeMillis(),
+    ) {
+        val rec = TargetSelectionTraceRecord(
+            timestampEpochMs = timestampEpochMs,
+            originalTarget = anonymizeTag("h", originalTargetRaw) ?: "none",
+            pinnedTarget = anonymizeTag("h", pinnedTargetRaw) ?: "none",
+            finalTarget = anonymizeTag("h", finalTargetRaw) ?: "none",
+            selectionReason = sanitizeToken(selectionReason, fallback = "unknown"),
+            isWrite = isWrite,
+            conversationTag = anonymizeTag("c", cascadeId),
+        )
+        state.update { prev ->
+            prev.copy(
+                targetSelectionRecords = (prev.targetSelectionRecords + rec).takeLast(MAX_TARGET_SELECTION_RECORDS),
             )
         }
     }
@@ -538,10 +680,13 @@ public class OperationDiagnosticTrace(
         val hasAnyCounter = c.boundedPageFetchCount > 0L ||
             c.fullHistoryFetchCount > 0L ||
             c.unboundedAttemptCount > 0L ||
+            c.fullResponseCount > 0L ||
+            c.boundedReadCount > 0L ||
+            c.rejectedCount > 0L ||
+            c.cancelledCount > 0L ||
             c.fullHistoryReturnedCount > 0L ||
             c.unboundedBlockedCount > 0L ||
             c.cancelledHistoryFetchCount > 0L ||
-            c.fullResponseCount > 0L ||
             c.legitimateShortZeroReadCount > 0L ||
             c.staleResponseDroppedCount > 0L ||
             c.preloadTakeoverCount > 0L ||
@@ -558,14 +703,15 @@ public class OperationDiagnosticTrace(
             c.duplicateDecodeCount > 0L ||
             c.poolResetsByReason.isNotEmpty() ||
             c.failuresByCategory.isNotEmpty()
-        if (snap.records.isEmpty() && snap.activeOperations.isEmpty() && !hasAnyCounter) return emptyList()
+        if (snap.records.isEmpty() && snap.activeOperations.isEmpty() && snap.targetSelectionRecords.isEmpty() && !hasAnyCounter) return emptyList()
 
         return buildList {
             add(
                 "Operation Counters: boundedPages=${c.boundedPageFetchCount} fullHistory=${c.fullHistoryFetchCount} " +
-                    "(unboundedAttempt=${c.unboundedAttemptCount},fullReturned=${c.fullHistoryReturnedCount}," +
-                    "blocked=${c.unboundedBlockedCount},cancelled=${c.cancelledHistoryFetchCount}," +
-                    "fullResp=${c.fullResponseCount},short0=${c.legitimateShortZeroReadCount}) " +
+                    "unboundedAttempts=${c.unboundedAttemptCount} fullResp=${c.fullResponseCount} " +
+                    "boundedReads=${c.boundedReadCount} rejected=${c.rejectedCount} " +
+                    "blocked=${c.unboundedBlockedCount} cancelled=${c.cancelledCount} " +
+                    "(fullReturned=${c.fullHistoryReturnedCount},short0=${c.legitimateShortZeroReadCount}) " +
                     "streamFrames=${c.streamFrameCount} | cache(L1=${c.cacheL1Hits},L2=${c.cacheL2Hits},miss=${c.cacheMisses})",
             )
             if (c.staleResponseDroppedCount > 0L || c.preloadTakeoverCount > 0L || c.budgetExpiredCount > 0L) {
@@ -614,6 +760,13 @@ public class OperationDiagnosticTrace(
                     .joinToString(" ") { "${it.key}=${it.value}" }
                 add("Cache Evictions: $summary")
             }
+            if (snap.targetSelectionRecords.isNotEmpty()) {
+                val recentTargets = snap.targetSelectionRecords.takeLast(8).asReversed()
+                add("Target Selection Trace (${recentTargets.size}/${snap.targetSelectionRecords.size}):")
+                for (rec in recentTargets) {
+                    add("  ${rec.formatLine(nowMs)}")
+                }
+            }
             if (snap.records.isNotEmpty()) {
                 val recent = snap.records.takeLast(maxRecentLines).asReversed()
                 add("Correlated Operations (${recent.size}/${snap.records.size}):")
@@ -630,6 +783,7 @@ public class OperationDiagnosticTrace(
         public val shared: OperationDiagnosticTrace = OperationDiagnosticTrace()
 
         public const val DEFAULT_MAX_RECORDS: Int = 160
+        public const val MAX_TARGET_SELECTION_RECORDS: Int = 64
         public const val DEFAULT_REPORT_RECENT_LINES: Int = 20
 
         /**

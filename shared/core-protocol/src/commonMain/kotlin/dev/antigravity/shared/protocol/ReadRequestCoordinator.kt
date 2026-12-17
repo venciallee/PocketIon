@@ -113,6 +113,8 @@ public object ReadTtlPolicy {
     public const val PROJECTS_DETAIL_MS: Long = 45_000L
     public const val MODELS_MS: Long = 120_000L
     public const val USER_CONFIG_MS: Long = ConnectionPowerPolicy.LOW_VOLATILITY_METADATA_MICRO_CACHE_TTL_MS
+    public const val SWARM_ACTIVE_MS: Long = 8_000L
+    public const val SWARM_SETTLED_MS: Long = 60_000L
     public const val STRONG_PROBE_MS: Long = 0L
 
     /** Default TTL for a whitelisted read-only RPC method when completed-result reuse is enabled. */
@@ -122,7 +124,11 @@ public object ReadTtlPolicy {
     ): Long = when (method) {
         "ListInstances" -> RELAY_LIST_MS
         "GetAllCascadeTrajectories" -> SUMMARIES_MS
-        "GetWorkspaceInfos", "GetWorkingDirectories", "GetRepoInfos" -> WORKSPACES_MS
+        "GetWorkspaceInfos", "GetWorkingDirectories", "GetRepoInfos", "GetStandaloneDir" -> WORKSPACES_MS
+        "GetSwarmOverview",
+        "ListSwarmMembers",
+        "ListSwarmMessages",
+        -> if (isRunningConversation) SWARM_ACTIVE_MS else SWARM_SETTLED_MS
         "ListProjects" -> PROJECTS_LIST_MS
         "ReadProject" -> PROJECTS_DETAIL_MS
         "GetCascadeModelConfigs",
@@ -164,6 +170,10 @@ public object ReadRequestPolicy {
         "GetWorkspaceInfos",
         "GetWorkingDirectories",
         "GetRepoInfos",
+        "GetStandaloneDir",
+        "GetSwarmOverview",
+        "ListSwarmMembers",
+        "ListSwarmMessages",
         "ListProjects",
         "ReadProject",
         "GetCascadeModelConfigs",

@@ -358,7 +358,13 @@ public data class ConversationActivitySnapshot(
                 collectedTasks.filterTo(this) { it.isFinished }
             }
 
-            val finalBoard = resolvedSwarmBoard ?: fallbackSwarmBoard
+            val finalBoard = when {
+                fallbackSwarmBoard != null &&
+                    (fallbackSwarmBoard.members.isNotEmpty() || fallbackSwarmBoard.posts.isNotEmpty()) ->
+                    fallbackSwarmBoard
+                resolvedSwarmBoard != null -> resolvedSwarmBoard
+                else -> fallbackSwarmBoard
+            }
             return ConversationActivitySnapshot(
                 tasks = ordered,
                 swarmBoard = finalBoard,

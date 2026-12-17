@@ -117,6 +117,12 @@ val LocalEmbedResourceResolver = compositionLocalOf<(suspend (String) -> Resolve
 /** Loads the next 2 MB byte chunk for a truncated remote text/code resource by byte offset. */
 val LocalEmbedResourceMoreLoader = compositionLocalOf<(suspend (ResolvedEmbedResource) -> ResolvedEmbedResource?)?> { null }
 
+/**
+ * Optional handler provided inside live chat screens so clicking `[Open the Swarm UI](sidecar://swarm/...)`
+ * routes directly to the native Swarm sheet instead of showing the Desktop-only fallback alert.
+ */
+val LocalOpenSwarmBoardHandler = compositionLocalOf<(() -> Unit)?> { null }
+
 /** Active conversation's workspace URI, so embed headers can show workspace-relative paths. */
 val LocalEmbedWorkspaceUri = compositionLocalOf<String?> { null }
 

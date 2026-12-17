@@ -234,6 +234,7 @@ public struct ConversationActivitySnapshot: Sendable, Equatable {
         steps: [CascadeStep],
         overview: ConversationOverviewSnapshot = ConversationOverviewSnapshot(),
         preferredSwarmStepIndex: Int? = nil,
+        fallbackSwarmBoard: SwarmBoardPayload? = nil,
         supportsStopSubagent: Bool = false,
         supportsCancelBackgroundTask: Bool = false
     ) -> ConversationActivitySnapshot {
@@ -400,9 +401,16 @@ public struct ConversationActivitySnapshot: Sendable, Equatable {
             + collectedTasks.filter(\.isRunning)
             + collectedTasks.filter(\.isFinished)
 
+        let finalBoard: SwarmBoardPayload? = {
+            if let live = fallbackSwarmBoard, (!live.members.isEmpty || !live.posts.isEmpty) {
+                return live
+            }
+            return resolvedSwarmBoard ?? fallbackSwarmBoard
+        }()
+
         return ConversationActivitySnapshot(
             tasks: ordered,
-            swarmBoard: resolvedSwarmBoard
+            swarmBoard: finalBoard
         )
     }
 

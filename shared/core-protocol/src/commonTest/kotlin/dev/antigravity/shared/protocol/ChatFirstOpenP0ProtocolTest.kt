@@ -483,7 +483,8 @@ class ChatFirstOpenP0ProtocolTest {
                 clientUnb.fetchTrajectoryStepsProtobuf("cas-unb", startIndex = 0, endIndex = 0)
             }
             assertEquals(1L, traceUnb.countersSnapshot().unboundedAttemptCount)
-            assertEquals(1L, traceUnb.countersSnapshot().fullHistoryFetchCount)
+            assertTrue(traceUnb.countersSnapshot().rejectedCount >= 1L)
+            assertEquals(0L, traceUnb.countersSnapshot().fullResponseCount)
             assertEquals(0L, traceUnb.countersSnapshot().boundedPageFetchCount)
 
             // 3. Tool-only tail on long session stays bounded and hasReadableConversationText == false.

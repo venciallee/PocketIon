@@ -840,11 +840,16 @@ class AdaptiveTrajectorySyncTest {
         assertEquals(3, firstOpen.size)
         assertEquals(0, loadCalls)
 
-        // 2. Simulate Desktop evicting trajectory from RAM and summary reporting knownStepCount = 0.
+        // 2. Simulate Desktop evicting trajectory from RAM and explicit full-history caller reopening with knownStepCount = 0.
         //    Client must evict stale wokenInstanceCascadeKeys, call LoadTrajectory, and recover via
         //    the post-wake settle retry without requiring a manual Reload tap.
         evicted = true
-        val reopened = client.fetchAllTrajectorySteps(cascadeId = "cas-evicted-local", knownStepCount = 0)
+        val reopened = client.fetchAllTrajectorySteps(
+            cascadeId = "cas-evicted-local",
+            knownStepCount = 0,
+            preferTailOnly = false,
+            allowFullHistory = true,
+        )
         assertEquals(3, reopened.size, "Reopen must recover steps via LoadTrajectory + settle retry")
         assertEquals(1, loadCalls, "Stale woken cache must not skip LoadTrajectory when 0 steps are returned")
         assertEquals(3, protoCallsAfterEviction)
@@ -3618,7 +3623,7 @@ class AdaptiveTrajectorySyncTest {
                 val bodyText = (request.body as? ByteArrayContent)?.bytes()?.decodeToString().orEmpty()
                 when {
                     path.endsWith("/ListInstances") -> respond(
-                        content = """[[["$instWrong",["MacMini-local","2.34.0",true],1,[1740000000,0]],["$instRight",["MacMini-local","2.34.0",true],1,[1740000000,0]]],5]""",
+                        content = """[[["$instWrong",["macmini01a2-dark-ray","2.34.0",true],1,[1740000000,0]],["$instRight",["macmini01a2-dark-ray","2.34.0",true],1,[1740000000,0]]],5]""",
                         status = HttpStatusCode.OK,
                         headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
                     )
@@ -3682,7 +3687,7 @@ class AdaptiveTrajectorySyncTest {
             val client = AntigravityKmpRpcClient(
                 host = RemoteHostInstance(
                     instanceId = instWrong,
-                    hostname = "MacMini-local",
+                    hostname = "macmini01a2-dark-ray",
                     channel = RemoteConnectionChannel.CLOUD_RELAY,
                     endpointUrl = "https://antigravity.google.com/r/$instWrong",
                     isOnline = true,
@@ -6792,23 +6797,23 @@ class AdaptiveTrajectorySyncTest {
                 httpClientOverride = HttpClient(engine),
             )
 
-            // 1. Explicitly empty local chat (`knownStepCount == 0`, EXPLICITLY_EMPTY) with empty 200 `{}` from GetCascadeTrajectorySteps tries GetCascadeTrajectory
+            // 1. Explicit full-history caller (`preferTailOnly = false, allowFullHistory = true`) with knownStepCount == 0 falls back to GetCascadeTrajectory
             val viaTraj = client.fetchAllTrajectorySteps(
                 cascadeId = cid,
                 knownStepCount = 0,
                 isCloud = false,
-                stepCountKnowledge = StepCountKnowledge.EXPLICITLY_EMPTY,
+                preferTailOnly = false,
+                allowFullHistory = true,
             )
             assertEquals(1, viaTraj.size)
             assertEquals("Recovered via GetCascadeTrajectory", viaTraj.first().userInput)
 
-            // 2. When GetCascadeTrajectory ALSO returns empty `{}`, falls back to StreamAgentStateUpdates and survives Frame-1 empty stub
+            // 2. Normal bounded chat with unknown total (`knownStepCount == 0`) recovers via bounded StreamAgentStateUpdates and survives Frame-1 empty stub
             returnFromGetTrajectory = false
             val viaStream = client.fetchAllTrajectorySteps(
                 cascadeId = "$cid-stream",
                 knownStepCount = 0,
                 isCloud = false,
-                stepCountKnowledge = StepCountKnowledge.EXPLICITLY_EMPTY,
             )
             assertEquals(1, viaStream.size)
             assertEquals("Recovered via StreamAgentStateUpdates", viaStream.first().userInput)

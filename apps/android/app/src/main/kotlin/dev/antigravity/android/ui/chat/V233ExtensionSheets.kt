@@ -55,12 +55,14 @@ fun SideQuestionSheet(
 fun SwarmBoardSheet(
     coordinator: AntigravityCoreCoordinator,
     onDismiss: () -> Unit,
+    onOpenConversation: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     ConversationActivitySheet(
         coordinator = coordinator,
         onDismiss = onDismiss,
         initialTab = ConversationActivityTab.SWARM,
+        onOpenConversation = onOpenConversation,
         rootTestTag = "sheet-swarm-board",
         modifier = modifier,
     )
