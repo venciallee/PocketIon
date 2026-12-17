@@ -205,6 +205,8 @@ import dev.antigravity.shared.model.StepDisplayPathFormatter
 import dev.antigravity.shared.model.StepPlanStatus
 import dev.antigravity.shared.model.availableForkTargets
 import dev.antigravity.shared.model.canForkAssistantStep
+import dev.antigravity.shared.protocol.MessageDeliveryAnomalyKind
+import dev.antigravity.shared.protocol.MessageDeliveryDiagnostics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -931,8 +933,11 @@ fun CascadeChatScreen(
             }
         }
     }
-    val activeQueuedMessages = remember(orchState.queuedMessages, activeCascadeId) {
-        orchState.queuedMessagesFor(activeCascadeId)
+    val activeQueuedMessages = remember(orchState.queuedMessages, activeCascadeId, chatState.activeSteps) {
+        val activeClientIds = chatState.activeSteps.mapNotNull { it.clientMessageId }.toSet()
+        orchState.queuedMessagesFor(activeCascadeId).filterNot { queued ->
+            "msg-queued-${queued.id}" in activeClientIds
+        }
     }
     val activeEditingQueuedId = orchState.editingQueuedMessageId?.takeIf {
         orchState.isEditingQueuedMessageFor(activeCascadeId)
@@ -3461,9 +3466,12 @@ fun CascadeChatScreen(
                     }
                 }
                 val rawRenderedRows = syncFlattenedRows ?: asyncFlattenedRows
-                val renderedRows = remember(rawRenderedRows, isCascadeStreaming, coordinator.isVerificationMode) {
-                    rawRenderedRows.filter { row ->
-                        if (row is CascadeTimelineRow.EvidenceGroupHeader && row.isTrailingItem) {
+                val renderedRows = remember(rawRenderedRows, isCascadeStreaming, coordinator.isVerificationMode, activeCascadeId) {
+                    val seenIds = HashSet<String>(rawRenderedRows.size)
+                    var dupCount = 0
+                    val filtered = ArrayList<CascadeTimelineRow>(rawRenderedRows.size)
+                    for (row in rawRenderedRows) {
+                        val keep = if (row is CascadeTimelineRow.EvidenceGroupHeader && row.isTrailingItem) {
                             val group = row.group
                             val isRunningGroup = isCascadeStreaming || (coordinator.isVerificationMode && group.isRunningWork)
                             val hasPlan = group.stepPlan?.steps?.isNotEmpty() == true
@@ -3471,7 +3479,21 @@ fun CascadeChatScreen(
                         } else {
                             true
                         }
+                        if (!keep) continue
+                        if (!seenIds.add(row.id)) {
+                            dupCount += 1
+                            continue
+                        }
+                        filtered.add(row)
                     }
+                    if (dupCount > 0) {
+                        MessageDeliveryDiagnostics.shared.recordAnomaly(
+                            kind = MessageDeliveryAnomalyKind.DUPLICATE_UI_NODE,
+                            cascadeId = activeCascadeId,
+                            detail = "android_lazy_column_$dupCount",
+                        )
+                    }
+                    filtered
                 }
                 val firstRenderedRowId = renderedRows.firstOrNull()?.id
                 val trailingTurnTerminalOutcome = remember(chatState.activeSteps, activeSummary?.status) {

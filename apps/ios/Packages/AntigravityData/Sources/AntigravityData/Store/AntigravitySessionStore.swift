@@ -1583,14 +1583,7 @@ public final class AntigravitySessionStore {
         foregroundResumeTask != nil
     }
     @ObservationIgnored internal var inFlightPreloadTasksByCascadeId: [String: Task<[CascadeStep], Never>] = [:]
-    internal struct PendingOptimisticUserTurn: Sendable {
-        var id: String
-        var baselineMaxStepIndex: Int
-        var normalizedPrompt: String
-        var isBrandNewSession: Bool
-        var step: CascadeStep
-        var expiresAt: Date
-    }
+    internal typealias PendingOptimisticUserTurn = PendingMessageRecord
 
     @ObservationIgnored internal var syncedStepsMarkerByCascadeId: [String: (stepCount: Int, updatedAt: Date)] = [:]
     @ObservationIgnored internal var stepCacheValidatedAtByCascadeId: [String: Date] = [:]
@@ -1603,6 +1596,11 @@ public final class AntigravitySessionStore {
     internal var stepCacheSoftTtlSeconds: TimeInterval = 120.0
     @ObservationIgnored internal var pendingOptimisticTurnsByCascadeId: [String: [PendingOptimisticUserTurn]] = [:]
     @ObservationIgnored internal var confirmedServerStepsByCascadeId: [String: [CascadeStep]] = [:]
+    @ObservationIgnored internal var confirmedMessageMappingsByCascadeId: [String: [String: ConfirmedMessageMapping]] = [:]
+    @ObservationIgnored internal var inFlightClientMessageIds: Set<String> = []
+    @ObservationIgnored internal var nextSendSequence: Int64 = 0
+    @ObservationIgnored internal var stepMergeRevisionByCascadeId: [String: Int64] = [:]
+    @ObservationIgnored internal var messageDeliveryDiagnostics: MessageDeliveryDiagnostics = .shared
     @ObservationIgnored internal var inFlightSwiftOutboxIds: Set<UUID> = []
     @ObservationIgnored internal var inFlightSendTailByChainKey: [String: (token: UUID, task: Task<Void, Never>)] = [:]
     @ObservationIgnored internal var sendChainAliasByCascadeId: [String: String] = [:]
@@ -1767,32 +1765,57 @@ public final class AntigravitySessionStore {
 
     internal var summaryStreamGeneration: UInt64 = 0
 
+    internal func allocateSendSequence() -> Int64 {
+        nextSendSequence &+= 1
+        return nextSendSequence
+    }
+
+    internal func activeMessageHostScope(for cascadeId: String) -> String {
+        if let summary = summaries.first(where: {
+            $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
+        }) {
+            if summary.isCloud { return "cloud" }
+            if let uuid = summary.originInstanceUuid, !uuid.isEmpty { return uuid }
+        }
+        return activeHost.instanceId
+    }
+
+    internal func isClientMessageConfirmed(_ clientMessageId: String?, for cascadeId: String) -> Bool {
+        guard let cid = clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines), !cid.isEmpty else {
+            return false
+        }
+        if confirmedMessageMappingsByCascadeId[cascadeId]?[cid] != nil {
+            return true
+        }
+        return confirmedServerSteps(for: cascadeId).contains { $0.clientMessageId == cid }
+    }
+
     internal func hasPendingOptimisticUserTurn(for cascadeId: String) -> Bool {
         !(pendingOptimisticTurnsByCascadeId[cascadeId]?.isEmpty ?? true)
     }
 
     /// Returns only server-confirmed steps for `cascadeId`, strictly excluding locally synthesized
-    /// unconfirmed optimistic `USER_INPUT` turns and outbox-queued placeholders so streaming
-    /// `StreamAgentStateUpdates` and incremental delta catch-up never poison `stepsByIndex`
-    /// with phantom optimistic bubbles across sparse `PROD_UI` indices.
+    /// unconfirmed optimistic `USER_INPUT` turns (`isOptimisticLocal`) and outbox-queued placeholders
+    /// so streaming, incremental delta catch-up, and pagination bounds never get poisoned.
     internal func confirmedServerSteps(for cascadeId: String) -> [CascadeStep] {
         guard !cascadeId.isEmpty else { return [] }
         if let confirmed = confirmedServerStepsByCascadeId[cascadeId] {
-            return confirmed
+            return MessageEchoReconciler.extractConfirmedServerSteps(confirmed)
         }
         let current = stepsByCascadeId[cascadeId] ?? []
         guard !current.isEmpty else { return [] }
+        let serverOnly = MessageEchoReconciler.extractConfirmedServerSteps(current)
         let pending = pendingOptimisticTurnsByCascadeId[cascadeId] ?? []
         guard !pending.isEmpty else {
-            return current.filter { !$0.isQueuedInOutbox }
+            return serverOnly
         }
-        let minBaseline = pending.map(\.baselineMaxStepIndex).min() ?? -1
-        let pendingPrompts = Set(pending.map(\.normalizedPrompt))
-        return current.filter { step in
-            if step.isQueuedInOutbox { return false }
-            if step.type == .userInput,
-               step.stepIndex > minBaseline,
-               pendingPrompts.contains(Self.normalizeOptimisticPrompt(step.userInput)) {
+        let pendingClientIds = Set(pending.map(\.clientMessageId))
+        let pendingStepIndices = Set(pending.map { $0.step.stepIndex })
+        return serverOnly.filter { step in
+            if let cid = step.clientMessageId, pendingClientIds.contains(cid) {
+                return false
+            }
+            if step.type == .userInput && pendingStepIndices.contains(step.stepIndex) && step.isOptimisticLocal {
                 return false
             }
             return true
@@ -1801,35 +1824,34 @@ public final class AntigravitySessionStore {
 
     nonisolated internal static func mergeConfirmedServerPrefix(
         existingConfirmed: [CascadeStep],
-        incoming: [CascadeStep]
+        incoming: [CascadeStep],
+        source: StepMergeSource = .tailPage,
+        totalLengthHint: Int? = nil,
+        isSnapshotComplete: Bool = true
     ) -> [CascadeStep] {
-        guard !incoming.isEmpty else { return existingConfirmed }
-        guard !existingConfirmed.isEmpty,
-              let firstIncomingIdx = incoming.first?.stepIndex,
-              let firstExistingIdx = existingConfirmed.first?.stepIndex,
-              let lastExistingIdx = existingConfirmed.last?.stepIndex,
-              firstIncomingIdx > 0,
-              firstExistingIdx < firstIncomingIdx,
-              firstIncomingIdx <= lastExistingIdx + 1 else {
-            return incoming
-        }
-        var byIdx: [Int: CascadeStep] = [:]
-        byIdx.reserveCapacity(existingConfirmed.count + incoming.count)
-        for step in existingConfirmed where step.stepIndex < firstIncomingIdx {
-            byIdx[step.stepIndex] = step
-        }
-        for step in incoming {
-            byIdx[step.stepIndex] = step
-        }
-        return byIdx.values.sorted { $0.stepIndex < $1.stepIndex }
+        MessageEchoReconciler.mergeServerSteps(
+            existingConfirmed: existingConfirmed,
+            incomingSteps: incoming,
+            source: source,
+            totalLengthHint: totalLengthHint,
+            isSnapshotComplete: isSnapshotComplete
+        ).steps
     }
 
     internal func hasConfirmedMatchingUserInput(
         cascadeId: String,
         baselineMaxStepIndex: Int,
-        normalizedPrompt: String
+        normalizedPrompt: String,
+        clientMessageId: String? = nil
     ) -> Bool {
+        if isClientMessageConfirmed(clientMessageId, for: cascadeId) {
+            return true
+        }
         let confirmed = confirmedServerSteps(for: cascadeId)
+        if let cmid = clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines), !cmid.isEmpty,
+           confirmed.contains(where: { $0.clientMessageId == cmid }) {
+            return true
+        }
         return confirmed.contains { step in
             step.stepIndex > baselineMaxStepIndex
                 && step.type == .userInput
@@ -1838,45 +1860,25 @@ public final class AntigravitySessionStore {
     }
 
     nonisolated internal static func normalizeOptimisticPrompt(_ text: String?) -> String {
-        guard let text else { return "" }
-        return text
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .joined(separator: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
+        MessageEchoReconciler.normalizePrompt(text)
     }
 
     nonisolated internal static func optimisticPromptMatchesRemote(_ remoteInput: String?, normalizedOptimistic: String) -> Bool {
-        if normalizedOptimistic.isEmpty {
-            return !(remoteInput?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        }
-        let remoteNorm = normalizeOptimisticPrompt(remoteInput)
-        guard !remoteNorm.isEmpty else { return false }
-        return remoteNorm == normalizedOptimistic || remoteNorm.contains(normalizedOptimistic)
+        MessageEchoReconciler.promptCompatible(normalizedOptimistic: normalizedOptimistic, remoteInput: remoteInput)
     }
 
     /// Returns the step indices of unconfirmed local optimistic user turns currently present in
     /// `stepsByCascadeId[cascadeId]` so they never supersede an active server `WAITING` approval gate.
     public func unconfirmedOptimisticStepIndices(for cascadeId: String) -> Set<Int> {
         let cid = cascadeId.isEmpty ? activeCascadeId : cascadeId
-        guard !cid.isEmpty,
-              let pending = pendingOptimisticTurnsByCascadeId[cid],
-              !pending.isEmpty else {
-            return []
-        }
+        guard !cid.isEmpty else { return [] }
         var indices = Set<Int>()
-        for turn in pending {
-            indices.insert(turn.step.stepIndex)
+        for step in stepsByCascadeId[cid] ?? [] where step.isOptimisticLocal || step.isQueuedInOutbox {
+            indices.insert(step.stepIndex)
         }
-        for step in stepsByCascadeId[cid] ?? [] where step.type == .userInput {
-            if pending.contains(where: { turn in
-                turn.step.stepIndex == step.stepIndex
-                    || (step.stepIndex > turn.baselineMaxStepIndex
-                        && Self.optimisticPromptMatchesRemote(step.userInput, normalizedOptimistic: turn.normalizedPrompt))
-            }) {
-                indices.insert(step.stepIndex)
+        if let pending = pendingOptimisticTurnsByCascadeId[cid] {
+            for turn in pending {
+                indices.insert(turn.step.stepIndex)
             }
         }
         return indices
@@ -1886,17 +1888,17 @@ public final class AntigravitySessionStore {
     /// been confirmed on the server (so its local `stepIndex` may exceed the server trajectory length).
     public func isPendingOptimisticStep(_ step: CascadeStep) -> Bool {
         guard step.type == .userInput else { return false }
+        if step.isOptimisticLocal { return true }
         let cid = step.cascadeId.isEmpty ? activeCascadeId : step.cascadeId
         guard !cid.isEmpty,
               let pending = pendingOptimisticTurnsByCascadeId[cid],
               !pending.isEmpty else {
             return false
         }
-        return pending.contains { turn in
-            turn.step.stepIndex == step.stepIndex
-                || (step.stepIndex > turn.baselineMaxStepIndex
-                    && Self.optimisticPromptMatchesRemote(step.userInput, normalizedOptimistic: turn.normalizedPrompt))
+        if let cmid = step.clientMessageId, !cmid.isEmpty {
+            return pending.contains { $0.clientMessageId == cmid }
         }
+        return pending.contains { $0.step.stepIndex == step.stepIndex }
     }
 
     /// Returns `true` when a user step is eligible for the Revert ("Confirm Undo") action.
@@ -1923,144 +1925,63 @@ public final class AntigravitySessionStore {
             }
     }
 
-    /// Preserves locally sent optimistic `USER_INPUT` turns whenever a remote step fetch or initial
-    /// `StreamAgentStateUpdates` snapshot returns pre-turn historical steps (`stepIndex <= baselineMaxStepIndex`)
-    /// before the server commits the newly dispatched user message. Once the server snapshot includes
-    /// the new user turn, retires the optimistic entry so zero duplicate bubbles ever appear.
+    /// Reconciles server-confirmed steps with pending local optimistic turns via the unified
+    /// `MessageEchoReconciler` so confirmed messages replace pending turns atomically in place
+    /// with a stable `displayId` and zero duplicate tail appends.
     internal func mergeRemoteStepsPreservingOptimisticTurn(
         cascadeId: String,
-        remoteSteps: [CascadeStep]
+        remoteSteps: [CascadeStep],
+        source: StepMergeSource = .streamDelta,
+        totalLengthHint: Int? = nil,
+        isSnapshotComplete: Bool = true
     ) -> [CascadeStep] {
         guard !remoteSteps.isEmpty, !cascadeId.isEmpty else { return remoteSteps }
+        let revBefore = stepMergeRevisionByCascadeId[cascadeId] ?? 0
+        let confirmedBeforeCount = confirmedServerSteps(for: cascadeId).count
+        let pendingBeforeList = pendingOptimisticTurnsByCascadeId[cascadeId] ?? []
+        let cleanRemote = MessageEchoReconciler.extractConfirmedServerSteps(remoteSteps)
         let mediaPreservedRemoteSteps = StepMediaAttachment.preserveLocalMediaAcrossSync(
             previous: stepsByCascadeId[cascadeId] ?? [],
-            incoming: remoteSteps
+            incoming: cleanRemote
         )
-        guard let pendingList = pendingOptimisticTurnsByCascadeId[cascadeId], !pendingList.isEmpty else {
-            return mediaPreservedRemoteSteps
-        }
-
-        let now = Date()
-        let hasFailedSend = lastFailedSendByCascadeId[cascadeId] != nil
-        let isActivelyStreaming = Self.hasActiveOrPendingSteps(remoteSteps)
-        let validPending = pendingList.filter { turn in
-            let age = now.timeIntervalSince(turn.step.createdAt)
-            let keepWhileStreamingSteer = turn.step.deliveryStrategy.isSteer
-                && isActivelyStreaming
-                && age >= 0 && age <= 600.0
-            return now <= turn.expiresAt || turn.step.isQueuedInOutbox || hasFailedSend || keepWhileStreamingSteer
-        }
-        guard !validPending.isEmpty else {
+        let mappings = confirmedMessageMappingsByCascadeId[cascadeId] ?? [:]
+        let result = MessageEchoReconciler.reconcile(
+            cascadeId: cascadeId,
+            confirmedServerSteps: mediaPreservedRemoteSteps,
+            pendingMessages: pendingBeforeList,
+            confirmedMappings: mappings,
+            source: source,
+            hostId: activeMessageHostScope(for: cascadeId),
+            hasFailedSend: lastFailedSendByCascadeId[cascadeId] != nil,
+            diagnostics: messageDeliveryDiagnostics
+        )
+        confirmedServerStepsByCascadeId[cascadeId] = result.confirmedServerSteps
+        if result.remainingPending.isEmpty {
             pendingOptimisticTurnsByCascadeId.removeValue(forKey: cascadeId)
-            return mediaPreservedRemoteSteps
+        } else {
+            pendingOptimisticTurnsByCascadeId[cascadeId] = result.remainingPending
         }
-
-        var consumedRemoteStepIndices = Set<Int>()
-        var steeredRemoteStepIndices = Set<Int>()
-        var carriedLocalStepByRemoteStepIndex: [Int: CascadeStep] = [:]
-        var remainingPending: [PendingOptimisticUserTurn] = []
-        for turn in validPending {
-            let isSteerTurn = turn.step.deliveryStrategy.isSteer
-            let isConfirmedOnServer: Bool
-            if turn.baselineMaxStepIndex >= 0 {
-                if let matchingUser = mediaPreservedRemoteSteps.first(where: { remote in
-                    remote.stepIndex > turn.baselineMaxStepIndex
-                        && remote.type == .userInput
-                        && !consumedRemoteStepIndices.contains(remote.stepIndex)
-                        && (!isSteerTurn || Self.optimisticPromptMatchesRemote(remote.userInput, normalizedOptimistic: turn.normalizedPrompt))
-                }) {
-                    consumedRemoteStepIndices.insert(matchingUser.stepIndex)
-                    if isSteerTurn { steeredRemoteStepIndices.insert(matchingUser.stepIndex) }
-                    if !turn.step.attachedMedia.isEmpty || !turn.step.attachedMentions.isEmpty {
-                        carriedLocalStepByRemoteStepIndex[matchingUser.stepIndex] = turn.step
-                    }
-                    isConfirmedOnServer = true
-                } else if isSteerTurn {
-                    // Never retire a mid-turn Steer just because the active tool emitted new
-                    // renderable steps past `baselineMaxStepIndex` before the next invocation.
-                    isConfirmedOnServer = false
-                } else {
-                    let remoteStartsAfterBaseline = (mediaPreservedRemoteSteps.first?.stepIndex ?? 0) > turn.baselineMaxStepIndex + 1
-                    let postSteps = mediaPreservedRemoteSteps.filter { $0.stepIndex > turn.baselineMaxStepIndex }
-                    isConfirmedOnServer = remoteStartsAfterBaseline
-                        && postSteps.contains(where: { $0.hasRenderableChatContent || $0.isErrorMessageStep })
-                }
-            } else if turn.isBrandNewSession {
-                if let matchingUser = mediaPreservedRemoteSteps.first(where: { remote in
-                    remote.type == .userInput && !consumedRemoteStepIndices.contains(remote.stepIndex)
-                }) {
-                    consumedRemoteStepIndices.insert(matchingUser.stepIndex)
-                    if isSteerTurn { steeredRemoteStepIndices.insert(matchingUser.stepIndex) }
-                    if !turn.step.attachedMedia.isEmpty || !turn.step.attachedMentions.isEmpty {
-                        carriedLocalStepByRemoteStepIndex[matchingUser.stepIndex] = turn.step
-                    }
-                    isConfirmedOnServer = true
-                } else {
-                    isConfirmedOnServer = !isSteerTurn
-                        && mediaPreservedRemoteSteps.contains(where: { $0.hasRenderableChatContent || $0.isErrorMessageStep })
-                }
-            } else {
-                if let matchingUser = mediaPreservedRemoteSteps.last(where: { remote in
-                    remote.type == .userInput
-                        && !consumedRemoteStepIndices.contains(remote.stepIndex)
-                        && Self.optimisticPromptMatchesRemote(remote.userInput, normalizedOptimistic: turn.normalizedPrompt)
-                }) {
-                    consumedRemoteStepIndices.insert(matchingUser.stepIndex)
-                    if isSteerTurn { steeredRemoteStepIndices.insert(matchingUser.stepIndex) }
-                    if !turn.step.attachedMedia.isEmpty || !turn.step.attachedMentions.isEmpty {
-                        carriedLocalStepByRemoteStepIndex[matchingUser.stepIndex] = turn.step
-                    }
-                    isConfirmedOnServer = true
-                } else {
-                    isConfirmedOnServer = false
-                }
-            }
-
-            if !isConfirmedOnServer {
-                remainingPending.append(turn)
-            }
+        if result.confirmedMappings.isEmpty {
+            confirmedMessageMappingsByCascadeId.removeValue(forKey: cascadeId)
+        } else {
+            confirmedMessageMappingsByCascadeId[cascadeId] = result.confirmedMappings
         }
-
-        let enrichedRemoteSteps: [CascadeStep] = carriedLocalStepByRemoteStepIndex.isEmpty
-            ? mediaPreservedRemoteSteps
-            : mediaPreservedRemoteSteps.map { remote in
-                guard let localStep = carriedLocalStepByRemoteStepIndex[remote.stepIndex] else { return remote }
-                return StepMediaAttachment.mergeUserStepAttachments(remote: remote, local: localStep)
-            }
-
-        let taggedRemoteSteps: [CascadeStep] = steeredRemoteStepIndices.isEmpty
-            ? enrichedRemoteSteps
-            : enrichedRemoteSteps.map { step in
-                guard steeredRemoteStepIndices.contains(step.stepIndex),
-                      step.deliveryStrategy == .unspecified else {
-                    return step
-                }
-                var copy = step
-                copy.deliveryStrategy = .nextInvocation
-                return copy
-            }
-
-        guard !remainingPending.isEmpty else {
-            pendingOptimisticTurnsByCascadeId.removeValue(forKey: cascadeId)
-            return taggedRemoteSteps
-        }
-
-        var nextIdx = (taggedRemoteSteps.map(\.stepIndex).max() ?? -1) + 1
-        var merged = taggedRemoteSteps
-        merged.reserveCapacity(taggedRemoteSteps.count + remainingPending.count)
-        var reindexedRemaining: [PendingOptimisticUserTurn] = []
-        reindexedRemaining.reserveCapacity(remainingPending.count)
-        for var turn in remainingPending {
-            var copy = turn.step
-            copy.cascadeId = cascadeId
-            copy.stepIndex = nextIdx
-            merged.append(copy)
-            turn.step = copy
-            reindexedRemaining.append(turn)
-            nextIdx += 1
-        }
-        pendingOptimisticTurnsByCascadeId[cascadeId] = reindexedRemaining
-        return merged
+        let revAfter = revBefore &+ 1
+        stepMergeRevisionByCascadeId[cascadeId] = revAfter
+        messageDeliveryDiagnostics.recordMerge(
+            cascadeId: cascadeId,
+            source: source.rawValue,
+            revisionBefore: revBefore,
+            revisionAfter: revAfter,
+            confirmedBefore: confirmedBeforeCount,
+            confirmedAfter: result.confirmedServerSteps.count,
+            pendingBefore: pendingBeforeList.count,
+            pendingAfter: result.remainingPending.count,
+            tailPreserved: result.tailPreserved,
+            staleRejected: false,
+            duplicateCandidates: result.duplicateCandidateCount
+        )
+        return result.presentationSteps
     }
 
     public var isSummaryStreamHealthy: Bool {
@@ -2231,14 +2152,40 @@ public final class AntigravitySessionStore {
                 Task { await storeRef.saveProjectedSteps([synthesized], for: cid) }
             }
             // Keep the failed bubble protected across server refreshes until genuinely confirmed or dismissed.
-            if !(pendingOptimisticTurnsByCascadeId[cid]?.contains(where: { $0.step.stepIndex == preservedStep.stepIndex }) ?? false) {
+            let failedClientId: String = {
+                if let explicit = failed.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !explicit.isEmpty {
+                    return explicit
+                }
+                return "kmp-fail-\(cid)-\(preservedStep.stepIndex)"
+            }()
+            if !isClientMessageConfirmed(failedClientId, for: cid),
+               !(pendingOptimisticTurnsByCascadeId[cid]?.contains(where: {
+                   $0.clientMessageId == failedClientId || $0.step.stepIndex == preservedStep.stepIndex
+               }) ?? false) {
+                var protectedStep = preservedStep
+                protectedStep.clientMessageId = failedClientId
+                protectedStep.localDisplayId = protectedStep.localDisplayId ?? failedClientId
+                protectedStep.isOptimisticLocal = true
+                let preExisting = Set(confirmed.filter { $0.type == .userInput }.map(\.stepIndex))
+                let identity = MessageIdentity(
+                    clientMessageId: failedClientId,
+                    hostId: activeMessageHostScope(for: cid),
+                    cascadeId: cid,
+                    createdAtMs: Int64(failed.failedAt.timeIntervalSince1970 * 1000.0),
+                    sendSequence: allocateSendSequence(),
+                    localDisplayId: protectedStep.localDisplayId
+                )
                 pendingOptimisticTurnsByCascadeId[cid, default: []].append(
-                    PendingOptimisticUserTurn(
-                        id: "kmp-fail-\(cid)-\(preservedStep.stepIndex)",
-                        baselineMaxStepIndex: max(-1, preservedStep.stepIndex - 1),
+                    PendingMessageRecord(
+                        identity: identity,
+                        baselineMaxStepIndex: confirmed.map(\.stepIndex).max() ?? max(-1, preservedStep.stepIndex - 1),
+                        preExistingUserStepIndices: preExisting,
                         normalizedPrompt: Self.normalizeOptimisticPrompt(failed.message),
+                        attachmentSignature: AttachmentMatchSignature.fromStep(protectedStep),
                         isBrandNewSession: Self.isOptimisticLocalDraftId(cid),
-                        step: preservedStep,
+                        deliveryState: failed.deliveryState,
+                        step: protectedStep,
                         expiresAt: now.addingTimeInterval(60)
                     )
                 )
@@ -2571,10 +2518,14 @@ public final class AntigravitySessionStore {
 
     internal func prunePendingOptimisticTurn(forCascadeId cid: String, matching failed: FailedSendSnapshot) {
         let normalizedFailed = Self.normalizeOptimisticPrompt(failed.message)
+        let failedClientId = failed.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard var list = pendingOptimisticTurnsByCascadeId[cid], !list.isEmpty else { return }
-        list.removeAll {
-            $0.step.stepIndex == failed.stepIndex
-                || (!normalizedFailed.isEmpty && $0.normalizedPrompt == normalizedFailed)
+        list.removeAll { turn in
+            if let fcid = failedClientId, !fcid.isEmpty, turn.clientMessageId == fcid {
+                return true
+            }
+            return turn.step.stepIndex == failed.stepIndex
+                || (!normalizedFailed.isEmpty && turn.normalizedPrompt == normalizedFailed)
         }
         if list.isEmpty {
             pendingOptimisticTurnsByCascadeId.removeValue(forKey: cid)
@@ -2637,33 +2588,29 @@ public final class AntigravitySessionStore {
             self.locallyCreatedEmptyCascadeIds.remove(cid)
             let existing = self.stepsByCascadeId[cid] ?? []
             let confirmedBase = self.confirmedServerSteps(for: cid)
-            let confirmedMerged = Self.mergeIncomingStepsPreservingCachedPrefix(
-                existing: confirmedBase,
-                incoming: incomingSteps,
-                preserveUnmatchedRecentSteers: false,
+            let serverOnlyIncoming = MessageEchoReconciler.extractConfirmedServerSteps(incomingSteps)
+            let confirmedMerged = MessageEchoReconciler.mergeServerSteps(
+                existingConfirmed: confirmedBase,
+                incomingSteps: serverOnlyIncoming,
+                source: update.isSnapshotComplete ? .fullSnapshot : .streamDelta,
                 totalLengthHint: update.totalLength,
-                isSnapshotComplete: update.isSnapshotComplete,
-                steerSourceSteps: []
-            )
+                isSnapshotComplete: update.isSnapshotComplete
+            ).steps
             self.confirmedServerStepsByCascadeId[cid] = confirmedMerged
             let existingFailed = self.lastFailedSendByCascadeId[cid]
-            let resolvedFailedByConfirmed = existingFailed.map {
-                Self.isFailedSendResolvedByServerSteps(failed: $0, confirmedServerSteps: confirmedMerged)
+            let resolvedFailedByConfirmed = existingFailed.map { failed in
+                self.isClientMessageConfirmed(failed.clientMessageId, for: cid)
+                    || Self.isFailedSendResolvedByServerSteps(failed: failed, confirmedServerSteps: confirmedMerged)
             } ?? false
             if resolvedFailedByConfirmed, let existingFailed {
                 self.prunePendingOptimisticTurn(forCascadeId: cid, matching: existingFailed)
             }
-            let prefixMerged = Self.mergeIncomingStepsPreservingCachedPrefix(
-                existing: confirmedBase,
-                incoming: confirmedMerged,
-                preserveUnmatchedRecentSteers: !hasPendingOptimisticUserTurn(for: cid),
-                totalLengthHint: update.totalLength,
-                isSnapshotComplete: update.isSnapshotComplete,
-                steerSourceSteps: existing
-            )
             let mergedSteps = mergeRemoteStepsPreservingOptimisticTurn(
                 cascadeId: cid,
-                remoteSteps: prefixMerged
+                remoteSteps: confirmedMerged,
+                source: update.isSnapshotComplete ? .fullSnapshot : .streamDelta,
+                totalLengthHint: update.totalLength,
+                isSnapshotComplete: update.isSnapshotComplete
             )
 
             let existingTimestampsByIdx: [Int: Date] = existing.isEmpty

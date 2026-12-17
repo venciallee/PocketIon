@@ -767,7 +767,7 @@ public struct StepMediaAttachment: Codable, Equatable, Hashable, Sendable, Ident
                 preferredLabel = item.label.isEmpty ? localItem.label : item.label
             }
             return StepMediaAttachment(
-                id: item.id,
+                id: (localItem.hasInlineVisualData && item.inlineBase64Data == nil) ? localItem.id : item.id,
                 label: preferredLabel,
                 mimeType: item.mimeType.isEmpty ? localItem.mimeType : item.mimeType,
                 inlineBase64Data: item.inlineBase64Data ?? localItem.inlineBase64Data,
@@ -950,9 +950,122 @@ public struct StepMediaAttachment: Codable, Equatable, Hashable, Sendable, Ident
     }
 }
 
+/// Unified logical identity of a user-initiated message spanning Composer -> Optimistic -> Outbox ->
+/// Network -> Server Echo -> UI Display, scoped by account, host, and cascade.
+public struct MessageIdentity: Codable, Sendable, Equatable, Hashable {
+    public var clientMessageId: String
+    public var accountScope: String
+    public var hostId: String
+    public var cascadeId: String
+    public var serverStepIndex: Int?
+    public var serverMessageId: String?
+    public var createdAtMs: Int64
+    public var sendSequence: Int64
+    public var localDisplayId: String
+
+    public init(
+        clientMessageId: String,
+        accountScope: String = "",
+        hostId: String = "",
+        cascadeId: String,
+        serverStepIndex: Int? = nil,
+        serverMessageId: String? = nil,
+        createdAtMs: Int64,
+        sendSequence: Int64,
+        localDisplayId: String? = nil
+    ) {
+        self.clientMessageId = clientMessageId
+        self.accountScope = accountScope
+        self.hostId = hostId
+        self.cascadeId = cascadeId
+        self.serverStepIndex = serverStepIndex
+        self.serverMessageId = serverMessageId
+        self.createdAtMs = createdAtMs
+        self.sendSequence = sendSequence
+        self.localDisplayId = localDisplayId ?? clientMessageId
+    }
+}
+
+/// Format-resilient attachment matching signature captured on send so image compression/re-encoding
+/// or omitted server inline bytes never break 1-to-1 echo reconciliation.
+public struct AttachmentMatchSignature: Codable, Sendable, Equatable {
+    public var count: Int
+    public var mimeTypes: [String]
+    public var normalizedLabels: [String]
+    public var normalizedUris: [String]
+    public var localAttachmentIds: [String]
+
+    public var isEmpty: Bool {
+        count <= 0 && normalizedLabels.isEmpty && normalizedUris.isEmpty
+    }
+
+    public init(
+        count: Int = 0,
+        mimeTypes: [String] = [],
+        normalizedLabels: [String] = [],
+        normalizedUris: [String] = [],
+        localAttachmentIds: [String] = []
+    ) {
+        self.count = count
+        self.mimeTypes = mimeTypes
+        self.normalizedLabels = normalizedLabels
+        self.normalizedUris = normalizedUris
+        self.localAttachmentIds = localAttachmentIds
+    }
+
+    public static func fromStep(_ step: CascadeStep) -> AttachmentMatchSignature {
+        let media = step.attachedMedia
+        let imageMentions = step.attachedMentions
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty && StepMediaAttachment.hasImageExtension($0) }
+        var labels: [String] = []
+        for m in media {
+            let clean = m.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !clean.isEmpty { labels.append(clean) }
+        }
+        for mention in imageMentions where !labels.contains(mention) {
+            labels.append(mention)
+        }
+        let mimes = media
+            .map { $0.mimeType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+        let uris = media.compactMap { m -> String? in
+            let clean = m.uri?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+            return clean.isEmpty ? nil : clean
+        }
+        let ids = media.compactMap { m -> String? in
+            let clean = m.id.trimmingCharacters(in: .whitespacesAndNewlines)
+            return clean.isEmpty ? nil : clean
+        }
+        return AttachmentMatchSignature(
+            count: max(media.count, imageMentions.count),
+            mimeTypes: mimes,
+            normalizedLabels: labels,
+            normalizedUris: uris,
+            localAttachmentIds: ids
+        )
+    }
+}
+
+/// Source classification governing merge semantics in `MessageEchoReconciler`.
+public enum StepMergeSource: String, Sendable {
+    case historyPage = "history-page"
+    case tailPage = "tail-page"
+    case streamDelta = "stream-delta"
+    case reconnectCatchup = "reconnect-catchup"
+    case diskCache = "disk-cache"
+    case sendEcho = "send-echo"
+    case fullSnapshot = "full-snapshot"
+}
+
 /// Represents a single step in a Cascade trajectory (`gemini_coder.Step`).
 public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
     public var id: String { "\(cascadeId)-\(stepIndex)" }
+    /// Stable UI identity preserved across optimistic send -> server confirmation -> draft migration.
+    public var displayId: String {
+        if let local = localDisplayId, !local.isEmpty { return local }
+        return id
+    }
     public var cascadeId: String
     public var stepIndex: Int
     public var type: CortexStepType
@@ -996,6 +1109,14 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
     public var focusUpdate: String?
     /// Live TODO checklist snapshot parsed from Antigravity `update_steps`.
     public var stepPlan: StepPlanPayload?
+    /// Stable client-generated message ID for locally initiated user turns (and echoed server steps).
+    public var clientMessageId: String?
+    /// Server-assigned message ID when provided by upstream RPCs.
+    public var serverMessageId: String?
+    /// Stable UI display ID carried across optimistic -> confirmed transitions.
+    public var localDisplayId: String?
+    /// True strictly for unconfirmed local optimistic placeholders (never treated as confirmed server steps).
+    public var isOptimisticLocal: Bool
 
     public init(
         cascadeId: String,
@@ -1031,7 +1152,11 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         subagentRole: String? = nil,
         subagentTypeName: String? = nil,
         focusUpdate: String? = nil,
-        stepPlan: StepPlanPayload? = nil
+        stepPlan: StepPlanPayload? = nil,
+        clientMessageId: String? = nil,
+        serverMessageId: String? = nil,
+        localDisplayId: String? = nil,
+        isOptimisticLocal: Bool = false
     ) {
         self.cascadeId = cascadeId
         self.stepIndex = stepIndex
@@ -1067,6 +1192,10 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         self.subagentTypeName = subagentTypeName
         self.focusUpdate = focusUpdate
         self.stepPlan = stepPlan
+        self.clientMessageId = clientMessageId
+        self.serverMessageId = serverMessageId
+        self.localDisplayId = localDisplayId
+        self.isOptimisticLocal = isOptimisticLocal
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -1076,6 +1205,7 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         case voiceSummary, rawTypeName, fallbackSummary, sourceTrajectoryId, sourceStepIndex
         case sourceCascadeId, subagentRole, subagentTypeName
         case focusUpdate, stepPlan
+        case clientMessageId, serverMessageId, localDisplayId, isOptimisticLocal
     }
 
     public init(from decoder: Decoder) throws {
@@ -1114,6 +1244,10 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         self.subagentTypeName = try c.decodeIfPresent(String.self, forKey: .subagentTypeName)
         self.focusUpdate = try c.decodeIfPresent(String.self, forKey: .focusUpdate)
         self.stepPlan = try c.decodeIfPresent(StepPlanPayload.self, forKey: .stepPlan)
+        self.clientMessageId = try c.decodeIfPresent(String.self, forKey: .clientMessageId)
+        self.serverMessageId = try c.decodeIfPresent(String.self, forKey: .serverMessageId)
+        self.localDisplayId = try c.decodeIfPresent(String.self, forKey: .localDisplayId)
+        self.isOptimisticLocal = try c.decodeIfPresent(Bool.self, forKey: .isOptimisticLocal) ?? false
     }
 
     /// True when this step is paused waiting for explicit user approval, review, or structured input.
@@ -2520,7 +2654,7 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
     public var id: String {
         switch self {
         case .single(let step):
-            return "\(step.id)-\(step.type.rawValue)"
+            return "\(step.displayId)-\(step.type.rawValue)"
         case .evidenceGroup(let groupId, _, _):
             return groupId
         }

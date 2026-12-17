@@ -2865,21 +2865,15 @@ public class AntigravityCoreCoordinator(
             if (cachedPage.isEmpty()) {
                 return existingBeforeFetch
             }
-            val mergedFromCache = CascadeStep.mergeStepSlices(
-                existing = existingBeforeFetch,
-                incoming = cachedPage,
-            )
             chatStore.applyLiveSteps(
                 cascadeId = cascadeId,
-                steps = mergedFromCache,
+                steps = cachedPage,
                 keepLoadingWhileBackfillingOlder = false,
-                totalLengthHint = maxOf(knownStepCount, CascadeStep.coveredStepExtent(mergedFromCache)),
-                isSnapshotComplete = CascadeStep.missingStepIntervals(
-                    mergedFromCache,
-                    maxOf(knownStepCount, CascadeStep.coveredStepExtent(mergedFromCache)),
-                ).isEmpty(),
+                totalLengthHint = maxOf(knownStepCount, CascadeStep.coveredStepExtent(cachedPage)),
+                isSnapshotComplete = false,
+                source = dev.antigravity.shared.model.StepMergeSource.HISTORY_PAGE,
             )
-            return chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { mergedFromCache }
+            return chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { cachedPage }
         }
 
         val summary = conversationSyncStore.state.value.summaries.firstOrNull {
@@ -3077,10 +3071,10 @@ public class AntigravityCoreCoordinator(
                         }
                     }
                     lastBackendActivityAtMs = currentTimeMillis()
-                    val existingNow = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
+                    val existingNow = chatStore.confirmedServerSteps(cascadeId)
                     if (slice.isEmpty()) {
                         chatStore.clearLoadingState(cascadeId)
-                        return@withContext existingNow
+                        return@withContext chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
                     }
                     val anchorAtBoundary = existingNow.firstOrNull { it.stepIndex == effectiveEndExclusive }
                     val expectedOffsetInSlice = effectiveEndExclusive - effectiveStartIndex
@@ -3146,8 +3140,8 @@ public class AntigravityCoreCoordinator(
                         steps = combined,
                         keepLoadingWhileBackfillingOlder = false,
                         totalLengthHint = maxOf(effectiveKnownCount, CascadeStep.coveredStepExtent(combined)),
-                        isSnapshotComplete = serverIgnoredOffset ||
-                            CascadeStep.missingStepIntervals(combined, maxOf(effectiveKnownCount, CascadeStep.coveredStepExtent(combined))).isEmpty(),
+                        isSnapshotComplete = false,
+                        source = dev.antigravity.shared.model.StepMergeSource.HISTORY_PAGE,
                     )
                     chatStore.flushResolvedFailedSendDiskCleanup(cascadeId)
                     val updated = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { combined }
@@ -5984,6 +5978,7 @@ public class AntigravityCoreCoordinator(
             isOptimisticDraft = false,
             deliveryStrategy = MessageDeliveryStrategy.UNSPECIFIED,
             preserveDraftInput = true,
+            clientMessageId = "msg-queued-${next.id}",
         )
     }
 
