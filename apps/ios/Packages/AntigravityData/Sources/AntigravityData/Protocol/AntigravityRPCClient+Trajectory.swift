@@ -3104,12 +3104,21 @@ extension AntigravityRPCClient {
     private func recoverCascadeStepCountFromSummaries(
         cascadeId: String,
         targetUuid: String?
-    ) async -> Int? {
-        guard let summaries = try? await getAllCascadeTrajectoriesInternal(
-            instanceUuidOverride: targetUuid,
-            timeoutInterval: 3.5,
-            allowTimeoutPoolResetRetry: false
-        ) else {
+    ) async throws -> Int? {
+        let summaries: [CascadeSummary]
+        do {
+            summaries = try await getAllCascadeTrajectoriesInternal(
+                instanceUuidOverride: targetUuid,
+                timeoutInterval: 3.5,
+                allowTimeoutPoolResetRetry: false
+            )
+        } catch let AntigravityRPCError.unauthorized(msg) {
+            throw AntigravityRPCError.unauthorized(msg)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let urlErr as URLError where urlErr.code == .cancelled {
+            throw CancellationError()
+        } catch {
             return nil
         }
         return summaries.first(where: { $0.cascadeId == cascadeId })?.stepCount
@@ -3791,30 +3800,51 @@ extension AntigravityRPCClient {
                !isBackgroundPreload,
                !isBinaryProtobufStepsUnsupported(for: targetUuid),
                !offsetIgnored,
-               let recoveredTotal = await recoverCascadeStepCountFromSummaries(cascadeId: cascadeId, targetUuid: targetUuid) {
+               let recoveredTotal = try await recoverCascadeStepCountFromSummaries(cascadeId: cascadeId, targetUuid: targetUuid) {
                 if recoveredTotal == 0 {
                     return SingleInstanceFetchOutcome(steps: [], authoritativeEmpty: true)
                 }
                 let recoveredStart = recoveredTotal > boundedOpenWindow ? max(1, recoveredTotal - boundedOpenWindow) : 0
-                var recoveredSteps = (try? await fetchTrajectoryStepsProtobuf(
-                    cascadeId: cascadeId,
-                    startIndex: recoveredStart,
-                    endIndex: recoveredTotal,
-                    instanceUuidOverride: targetUuid,
-                    allowCrossHostFailover: false,
-                    allowNonCriticalRepair: false,
-                    repairUnknownSteps: false,
-                    timeoutInterval: (channel == .cloudRelay) ? 5.0 : nil,
-                    readIntent: readIntent,
-                    confirmedTotalSteps: recoveredTotal
-                )) ?? []
-                if recoveredSteps.isEmpty && recoveredTotal <= boundedOpenWindow {
-                    recoveredSteps = (try? await fetchTrajectoryStepsJSON(
+                var recoveredSteps: [CascadeStep] = []
+                do {
+                    recoveredSteps = try await fetchTrajectoryStepsProtobuf(
                         cascadeId: cascadeId,
-                        startIndex: 0,
+                        startIndex: recoveredStart,
                         endIndex: recoveredTotal,
-                        instanceUuidOverride: targetUuid
-                    )) ?? []
+                        instanceUuidOverride: targetUuid,
+                        allowCrossHostFailover: false,
+                        allowNonCriticalRepair: false,
+                        repairUnknownSteps: false,
+                        timeoutInterval: (channel == .cloudRelay) ? 5.0 : nil,
+                        readIntent: readIntent,
+                        confirmedTotalSteps: recoveredTotal
+                    )
+                } catch let AntigravityRPCError.unauthorized(msg) {
+                    throw AntigravityRPCError.unauthorized(msg)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch let urlErr as URLError where urlErr.code == .cancelled {
+                    throw CancellationError()
+                } catch {
+                    recoveredSteps = []
+                }
+                if recoveredSteps.isEmpty && recoveredTotal <= boundedOpenWindow {
+                    do {
+                        recoveredSteps = try await fetchTrajectoryStepsJSON(
+                            cascadeId: cascadeId,
+                            startIndex: 0,
+                            endIndex: recoveredTotal,
+                            instanceUuidOverride: targetUuid
+                        )
+                    } catch let AntigravityRPCError.unauthorized(msg) {
+                        throw AntigravityRPCError.unauthorized(msg)
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch let urlErr as URLError where urlErr.code == .cancelled {
+                        throw CancellationError()
+                    } catch {
+                        recoveredSteps = []
+                    }
                 }
                 if !recoveredSteps.isEmpty {
                     wokenInstanceCascadeKeys.insert(wakeKey)
@@ -4171,11 +4201,21 @@ extension AntigravityRPCClient {
                         let wakeRem = remainingPageBudgetSeconds()
                         if wakeRem >= 0.5 {
                             didWakeTrajectory = true
-                            _ = try? await loadTrajectory(
-                                cascadeId: cascadeId,
-                                instanceUuidOverride: targetUuid,
-                                timeoutInterval: min(wakeRem, 3.5)
-                            )
+                            do {
+                                try await loadTrajectory(
+                                    cascadeId: cascadeId,
+                                    instanceUuidOverride: targetUuid,
+                                    timeoutInterval: min(wakeRem, 3.5)
+                                )
+                            } catch let AntigravityRPCError.unauthorized(msg) {
+                                throw AntigravityRPCError.unauthorized(msg)
+                            } catch is CancellationError {
+                                throw CancellationError()
+                            } catch let urlErr as URLError where urlErr.code == .cancelled {
+                                throw CancellationError()
+                            } catch {
+                                // Best-effort wake before retrying bounded page inside remaining budget.
+                            }
                             continue
                         }
                     }

@@ -10451,7 +10451,7 @@ public class AntigravityKmpRpcClient(
         cascadeId: String,
         targetUuid: String?,
     ): Int? {
-        val summaries = runCatching {
+        val summaries = try {
             withSafeTimeoutOrNull(3_500L) {
                 getAllCascadeTrajectoriesInternal(
                     instanceUuidOverride = targetUuid,
@@ -10459,7 +10459,13 @@ public class AntigravityKmpRpcClient(
                     allowTimeoutPoolResetRetry = false,
                 )
             }
-        }.getOrNull() ?: return null
+        } catch (e: AntigravityRpcError.Unauthorized) {
+            throw e
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        } ?: return null
         return summaries.firstOrNull { it.cascadeId == cascadeId }?.stepCount
     }
 
@@ -11213,7 +11219,7 @@ public class AntigravityKmpRpcClient(
                     } else {
                         0
                     }
-                    var recoveredSteps = runCatching {
+                    var recoveredSteps = try {
                         fetchTrajectoryStepsProtobuf(
                             cascadeId = cascadeId,
                             startIndex = recoveredStart,
@@ -11226,16 +11232,28 @@ public class AntigravityKmpRpcClient(
                             readIntent = readIntent,
                             confirmedTotalSteps = recoveredTotal,
                         )
-                    }.getOrNull().orEmpty()
+                    } catch (e: AntigravityRpcError.Unauthorized) {
+                        throw e
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
                     if (recoveredSteps.isEmpty() && recoveredTotal <= boundedOpenWindow) {
-                        recoveredSteps = runCatching {
+                        recoveredSteps = try {
                             fetchTrajectoryStepsJson(
                                 cascadeId = cascadeId,
                                 startIndex = 0,
                                 endIndex = recoveredTotal,
                                 instanceUuidOverride = targetUuid,
                             )
-                        }.getOrNull().orEmpty()
+                        } catch (e: AntigravityRpcError.Unauthorized) {
+                            throw e
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            emptyList()
+                        }
                     }
                     if (recoveredSteps.isNotEmpty()) {
                         stateMutex.withLock { wokenInstanceCascadeKeys.add(wakeKey) }
