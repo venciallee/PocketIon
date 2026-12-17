@@ -4470,28 +4470,49 @@ public class CascadeChatDomainStore(
 
     private fun putSteps(cascadeId: String, steps: List<CascadeStep>) {
         val sanitized = CascadeStep.canonicalizeSteps(steps.map { it.sanitizingLegacyCorruptedMcpStep() })
-        val pendingIndices = pendingOptimisticTurnsByCascadeId.value[cascadeId]
-            ?.map { it.step.stepIndex }
-            ?.toSet()
-            .orEmpty()
-        // Precompute merged steps and display items outside `_state.update` so CAS retries
-        // never re-run O(N) `buildDisplayItems` work.
-        val previousStepsSnapshot = _state.value.stepsByCascadeId[cascadeId].orEmpty()
-        val merged = StepMediaAttachment.preserveLocalMediaAcrossSync(previousStepsSnapshot, sanitized)
-        val displayItems = CascadeDisplayItem.buildDisplayItems(merged)
-        val nextRev = ++nextTimelineRevision
-        _state.update { prev ->
-            val nextPendingMap = if (pendingIndices.isEmpty()) {
-                prev.pendingOptimisticStepIndicesByCascadeId - cascadeId
+        var attempts = 0
+        while (attempts < 3) {
+            attempts += 1
+            val pendingBefore = pendingOptimisticTurnsByCascadeId.value[cascadeId].orEmpty()
+            val candidate = if (pendingBefore.isNotEmpty() &&
+                pendingBefore.any { turn -> sanitized.none { it.stepIndex == turn.step.stepIndex } }
+            ) {
+                CascadeStep.canonicalizeSteps(mergeRemoteStepsPreservingOptimisticTurn(cascadeId, sanitized))
             } else {
-                prev.pendingOptimisticStepIndicesByCascadeId + (cascadeId to pendingIndices)
+                sanitized
             }
-            prev.copy(
-                stepsByCascadeId = prev.stepsByCascadeId + (cascadeId to merged),
-                displayItemsByCascadeId = prev.displayItemsByCascadeId + (cascadeId to displayItems),
-                timelineRevisionByCascadeId = prev.timelineRevisionByCascadeId + (cascadeId to nextRev),
-                pendingOptimisticStepIndicesByCascadeId = nextPendingMap,
-            )
+            val pendingIndices = pendingOptimisticTurnsByCascadeId.value[cascadeId]
+                ?.map { it.step.stepIndex }
+                ?.toSet()
+                .orEmpty()
+            // Precompute merged steps and display items outside `_state.update` so CAS retries
+            // never re-run O(N) `buildDisplayItems` work.
+            val previousStepsSnapshot = _state.value.stepsByCascadeId[cascadeId].orEmpty()
+            val merged = StepMediaAttachment.preserveLocalMediaAcrossSync(previousStepsSnapshot, candidate)
+            val displayItems = CascadeDisplayItem.buildDisplayItems(merged)
+            val nextRev = ++nextTimelineRevision
+            var racedWithNewOptimisticTurn = false
+            _state.update { prev ->
+                val livePending = pendingOptimisticTurnsByCascadeId.value[cascadeId].orEmpty()
+                if (livePending != pendingBefore &&
+                    livePending.any { turn -> merged.none { it.stepIndex == turn.step.stepIndex } }
+                ) {
+                    racedWithNewOptimisticTurn = true
+                    return@update prev
+                }
+                val nextPendingMap = if (pendingIndices.isEmpty()) {
+                    prev.pendingOptimisticStepIndicesByCascadeId - cascadeId
+                } else {
+                    prev.pendingOptimisticStepIndicesByCascadeId + (cascadeId to pendingIndices)
+                }
+                prev.copy(
+                    stepsByCascadeId = prev.stepsByCascadeId + (cascadeId to merged),
+                    displayItemsByCascadeId = prev.displayItemsByCascadeId + (cascadeId to displayItems),
+                    timelineRevisionByCascadeId = prev.timelineRevisionByCascadeId + (cascadeId to nextRev),
+                    pendingOptimisticStepIndicesByCascadeId = nextPendingMap,
+                )
+            }
+            if (!racedWithNewOptimisticTurn) break
         }
         if (_state.value.stepsByCascadeId.size > CacheBudgetConfig.NORMAL.maxConversations) {
             enforceMemoryBudget(MemoryPressureLevel.NORMAL)
