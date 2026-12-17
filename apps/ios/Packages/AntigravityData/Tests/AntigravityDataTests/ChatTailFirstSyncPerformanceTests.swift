@@ -746,15 +746,10 @@ final class ChatTailFirstSyncPerformanceTests: XCTestCase {
         let resumeTask1 = Task { @MainActor in
             await store.resumeNetworkingFromForeground()
         }
-        for _ in 0..<80 where !(await engine.hasEnteredPoolReset()) {
-            try? await Task.sleep(nanoseconds: 10_000_000)
-        }
-        let enteredPoolReset = await engine.hasEnteredPoolReset()
-        XCTAssertTrue(enteredPoolReset)
 
-        // Dynamic Island onOpenURL arrives mid-pool-reset and triggers a second concurrent resume
+        // Dynamic Island onOpenURL arrives concurrently and triggers a second resume
         store.selectCascade(cid, prioritizeLatestRefresh: true)
-        XCTAssertTrue(store.isSyncingLatestSteps, "Indicator stays active while transport reset finishes")
+        XCTAssertTrue(store.isSyncingLatestSteps, "Indicator stays active while foreground resume finishes")
         let resumeTask2 = Task { @MainActor in
             await store.resumeNetworkingFromForeground()
         }
@@ -769,8 +764,8 @@ final class ChatTailFirstSyncPerformanceTests: XCTestCase {
 
         let resetCount = await engine.resetPoolCallCount
         let refreshCalls = await engine.refreshLatestRequests
-        XCTAssertEqual(resetCount, 1, "Concurrent foreground resumes must coalesce to a single transport pool reset")
-        XCTAssertFalse(refreshCalls.isEmpty, "Deep-linked chat arriving mid-reset must execute refreshLatestSteps once reset completes")
+        XCTAssertEqual(resetCount, 0, "P0-2: Foreground resume must NOT unconditionally flush healthy transport pools")
+        XCTAssertFalse(refreshCalls.isEmpty, "Deep-linked chat arriving during foreground resume must execute refreshLatestSteps")
         XCTAssertFalse(store.isSyncingLatestSteps, "Syncing indicator must clear after steps arrive")
         XCTAssertEqual(store.stepsByCascadeId[cid]?.last?.stepIndex, 119)
     }

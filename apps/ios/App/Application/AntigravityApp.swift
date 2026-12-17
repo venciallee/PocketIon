@@ -220,6 +220,18 @@ public struct AntigravityApp: App {
             )
             await store.consumePendingLiveActivityActions()
         } else if let saved = await store.hydrateSavedSessionFromDisk(deferStepWarmup: true) {
+            let launchCacheState = (!store.summaries.isEmpty || !store.hosts.isEmpty) ? "hit" : "miss"
+            _ = store.launchResumeTimeline.beginSession(
+                trigger: .coldLaunch,
+                connectGeneration: Int(store.hostSwitchGeneration),
+                targetHostId: saved.resolvedInstanceUuid ?? store.activeHost.instanceId,
+                cacheState: launchCacheState
+            )
+            _ = store.launchResumeTimeline.markMilestone(LaunchResumeTimeline.stageCredentialsReady)
+            if launchCacheState == "hit" {
+                _ = store.launchResumeTimeline.markMilestone(LaunchResumeTimeline.stageFirstContent)
+                _ = store.launchResumeTimeline.markMilestone(LaunchResumeTimeline.stageInteractive)
+            }
             if saved.channel == .cloudRelay,
                let savedCookie = saved.sessionCookie,
                SAPISIDHashGenerator.hasRequiredGoogleAuthCookies(savedCookie) {
@@ -228,6 +240,11 @@ public struct AntigravityApp: App {
             if store.kmpEngine == nil, let kmpInitTask {
                 store.kmpEngine = await kmpInitTask.value
             }
+            store.kmpEngine?.beginLaunchOrResumeSession(
+                triggerLabel: LaunchResumeTrigger.coldLaunch.rawValue,
+                targetHostId: saved.resolvedInstanceUuid ?? store.activeHost.instanceId,
+                cacheState: launchCacheState
+            )
             let connected = await store.connectSavedCredentials(saved)
             // Safety fallback: if Keychain cookie hit 401 before WebKit was woken, check WKWebsiteDataStore once.
             if !connected,
@@ -474,7 +491,7 @@ public struct AntigravityApp: App {
         }
         let activeStore = store
         Task {
-            await activeStore.resumeNetworkingFromForeground()
+            await activeStore.resumeNetworkingFromForeground(requireStrongVerify: false, trigger: .deepLink)
             await activeStore.consumePendingLiveActivityActions()
             LiveActivityCoordinator.shared.setAppForeground(true, store: activeStore)
             WatchConnectivityBridge.shared.sync(with: activeStore, immediate: true)
@@ -587,8 +604,20 @@ private struct WatchHostConnectivitySyncModifier: ViewModifier {
                 LiveActivityCoordinator.shared.sync(with: store)
                 WatchConnectivityBridge.shared.sync(with: store)
             }
-            .onChange(of: store.isLiveBackendConnected) { _, _ in
+            .onChange(of: store.isLiveBackendConnected) { _, isOnline in
                 guard !isVerifyMode else { return }
+                if isOnline {
+                    if let offset = store.launchResumeTimeline.markMilestone(
+                        LaunchResumeTimeline.stageOnlineVisible,
+                        targetHostId: store.activeHost.instanceId
+                    ) {
+                        store.kmpEngine?.markLaunchResumeMilestone(
+                            stage: LaunchResumeTimeline.stageOnlineVisible,
+                            targetHostId: store.activeHost.instanceId,
+                            platformRelativeOffsetMs: Int64(offset)
+                        )
+                    }
+                }
                 LiveActivityCoordinator.shared.sync(with: store)
                 WatchConnectivityBridge.shared.sync(with: store)
             }

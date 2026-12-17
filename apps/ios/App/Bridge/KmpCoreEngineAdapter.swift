@@ -866,6 +866,30 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         coordinator.recordChatOpenStage(cascadeId: cascadeId, stage: stage)
     }
 
+    public func beginLaunchOrResumeSession(triggerLabel: String, targetHostId: String?, cacheState: String) {
+        _ = coordinator.beginLaunchOrResumeSession(
+            triggerLabel: triggerLabel,
+            targetHostId: targetHostId,
+            cacheState: cacheState
+        )
+    }
+
+    public func markLaunchResumeMilestone(stage: String, targetHostId: String?, platformRelativeOffsetMs: Int64?) {
+        coordinator.markLaunchResumeMilestone(
+            stage: stage,
+            targetHostId: targetHostId,
+            platformRelativeOffsetMs: platformRelativeOffsetMs.map { KotlinLong(value: $0) }
+        )
+    }
+
+    public func recordLaunchResumeHydration(domain: String, succeeded: Bool, errorTag: String?) {
+        coordinator.recordLaunchResumeHydration(
+            domain: domain,
+            succeeded: succeeded,
+            errorTag: errorTag
+        )
+    }
+
     public var connectionDiagnosticsReport: String {
         coordinator.connectionDiagnosticsReport()
     }
@@ -1594,6 +1618,9 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public var isSummaryStreamHealthy: Bool { false }
     public var isUsingShortPollingFallback: Bool { false }
     public var connectionDiagnosticsReport: String { "" }
+    public func beginLaunchOrResumeSession(triggerLabel: String, targetHostId: String?, cacheState: String) {}
+    public func markLaunchResumeMilestone(stage: String, targetHostId: String?, platformRelativeOffsetMs: Int64?) {}
+    public func recordLaunchResumeHydration(domain: String, succeeded: Bool, errorTag: String?) {}
     public func evaluateSmartHeartbeatDecision(isReadingActiveChat: Bool) -> AntigravityData.SmartHeartbeatDecisionSnapshot? { nil }
     public func recordSmartHeartbeatIdleProbeOutcome(isSuccess: Bool, elapsedSinceLastRealEvidenceMs: Int64, requiredIdleWindowMs: Int64, isExcludedSample: Bool) {}
     public func setHostPickerVisible(_ visible: Bool) {}

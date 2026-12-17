@@ -513,7 +513,9 @@ class CloudRelayAuthAndSyncRegressionTest {
             assertEquals("MacBook Pro", handshake.resolvedHostname)
             assertEquals(rawUuid, handshake.resolvedInstanceUuid)
             assertEquals(validKey, handshake.resolvedRelayApiKey)
-            assertTrue(handshake.isSelectedHostOnline)
+            assertFalse(handshake.isSelectedHostOnline, "P0-1: ListInstances CONNECTED alone must NEVER mark unresponsive Desktop online")
+            assertFalse(handshake.targetVerified, "P0-1: Target must remain unverified when all target RPCs stall")
+            assertEquals("unverified", handshake.targetVerificationSource)
             assertTrue(handshake.summaries.isEmpty(), "Stalled initial sync must be deferred rather than blocking handshake")
             assertTrue(elapsedMs < 12_000L, "Handshake must complete well before 22s hard cap even when initial sync stalls; took ${elapsedMs}ms")
             assertEquals(SapisidHashGenerator.MOBILE_REMOTE_USER_AGENT, observedUserAgent)
@@ -521,7 +523,7 @@ class CloudRelayAuthAndSyncRegressionTest {
             val diag = client.currentHandshakeDiagnostic()
             assertTrue(diag.contains("engine=${platformTransportEngineName()}"), "Expected engine in diagnostic: $diag")
             assertTrue(diag.contains("origin=antigravity.google.com"), "Expected canonical origin in diagnostic: $diag")
-            assertTrue(diag.contains("sync:deferred"), "Expected sync:deferred breadcrumb in diagnostic: $diag")
+            assertTrue(diag.contains("sync:unverified"), "Expected sync:unverified breadcrumb in diagnostic: $diag")
             assertTrue(!diag.contains(secretCookie), "Diagnostic must never leak raw cookie values: $diag")
             assertTrue(!diag.contains(validKey), "Diagnostic must never leak full API key: $diag")
         }
@@ -660,7 +662,8 @@ class CloudRelayAuthAndSyncRegressionTest {
             val handshake = client.verifyConnection(allowCrossHostFallback = true)
             assertEquals("MacBook Pro", handshake.resolvedHostname)
             assertEquals(rawUuid, handshake.resolvedInstanceUuid)
-            assertTrue(handshake.isSelectedHostOnline)
+            assertFalse(handshake.isSelectedHostOnline, "P0-1: Initial 504 with zero target proof must NOT report online")
+            assertFalse(handshake.targetVerified)
             assertFalse(handshake.initialSyncCompleted)
             assertTrue(handshake.succeededInstanceUuids.isEmpty())
             assertTrue(handshake.summaries.isEmpty())
@@ -1142,19 +1145,24 @@ class CloudRelayAuthAndSyncRegressionTest {
                 httpClientOverride = HttpClient(engine),
             )
 
-            // verifyConnection: slow peer timing out stays CONNECTED and triggers deferred hydration (initialSyncCompleted = false),
-            // while definitively unregistered peer becomes DISCONNECTED.
+            // P0-1: verifyConnection confirms the primary target immediately without blocking on slow/dead peer hosts,
+            // leaving initialSyncCompleted=false so post-connect federated sync hydrates & reconciles peer statuses.
             val handshake = client.verifyConnection(allowCrossHostFallback = true)
             assertTrue(handshake.isSelectedHostOnline)
+            assertTrue(handshake.targetVerified)
             assertTrue(miniUuid in handshake.succeededInstanceUuids)
-            assertFalse(handshake.initialSyncCompleted, "Partial peer timeout must leave initialSyncCompleted=false so deferred sync hydrates slow peer")
+            assertFalse(handshake.initialSyncCompleted, "Peer hosts not yet hydrated must leave initialSyncCompleted=false")
+
+            // Post-connect federated sync preserves slow peer as CONNECTED on transient 504 while downgrading
+            // definitively unregistered peer to DISCONNECTED.
+            val federated = client.fetchFederatedWorkspacesAndSummaries(skipRelayListRefresh = true)
             assertEquals(
                 RelayInstanceStatus.CONNECTED,
-                handshake.availableRelayInstances.first { it.uuid == slowPeerUuid }.status,
+                federated.availableRelayInstances.first { it.uuid == slowPeerUuid }.status,
             )
             assertEquals(
                 RelayInstanceStatus.DISCONNECTED,
-                handshake.availableRelayInstances.first { it.uuid == unregPeerUuid }.status,
+                federated.availableRelayInstances.first { it.uuid == unregPeerUuid }.status,
             )
         }
     }
