@@ -16,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -113,6 +114,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -862,15 +864,16 @@ private fun UserInputStepView(
                             modifier = Modifier
                                 .alpha(bubbleAlpha)
                                 .clip(bubbleShape)
-                                .combinedClickable(
-                                    onClick = {},
-                                    onLongClick = {
-                                        if (!isQueued && (!copyableText.isNullOrBlank() || canRevert)) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            userMenuExpanded = true
-                                        }
-                                    },
-                                ),
+                                .pointerInput(isQueued, copyableText, canRevert) {
+                                    detectTapGestures(
+                                        onLongPress = {
+                                            if (!isQueued && (!copyableText.isNullOrBlank() || canRevert)) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                userMenuExpanded = true
+                                            }
+                                        },
+                                    )
+                                },
                         ) {
                         Column(
                             modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
@@ -3444,13 +3447,14 @@ private fun PlannerResponseStepView(
                     .fillMaxWidth()
                     .then(
                         if (!isLatestAssistantReply && !isStepActivelyStreaming) {
-                            Modifier.combinedClickable(
-                                onClick = {},
-                                onLongClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    olderReplyMenuExpanded = true
-                                },
-                            )
+                            Modifier.pointerInput(step.id) {
+                                detectTapGestures(
+                                    onLongPress = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        olderReplyMenuExpanded = true
+                                    },
+                                )
+                            }
                         } else {
                             Modifier
                         },

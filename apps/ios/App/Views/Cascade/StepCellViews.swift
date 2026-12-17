@@ -2991,7 +2991,7 @@ public struct CascadeStepCellView: View {
                 let target = requested.permission?.target ?? ""
                 return ApprovalDisplayFormatter.formattedPermissionTarget(action: action, target: target)
             case .filePermission:
-                return requested.filePermission?.path ?? ""
+                return MarkdownLinkFormatting.cleanDisplayPath(requested.filePermission?.absolutePathUri ?? "")
             case .mcp:
                 return requested.mcpToolName ?? requested.mcpServerName ?? step.mcpToolCall?.toolName ?? ""
             case .executeUrl, .openBrowserUrl, .browserAction, .confirmBrowserSetup:

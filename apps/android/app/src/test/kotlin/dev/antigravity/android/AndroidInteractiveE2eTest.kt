@@ -12124,9 +12124,13 @@ class AndroidInteractiveE2eTest {
                 ),
             )
             composeRule.runOnIdle {
-                coordinator.chatStore.applyLiveSteps(cid, listOf(waitingNineStep))
+                coordinator.chatStore.applyLiveSteps(
+                    cid,
+                    listOf(waitingLongStep.copy(status = CortexStepStatus.DONE), waitingNineStep),
+                )
             }
             composeRule.waitForIdle()
+            composeRule.onNodeWithText("echo nine-1", substring = true, useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithTag("btn-approval-expand-21", useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithTag("composer-text-input").performClick()
             composeRule.onNodeWithTag("composer-text-input").performTextInput("Run with --dry-run instead")
