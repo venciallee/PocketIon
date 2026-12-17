@@ -3,6 +3,88 @@ import Foundation
 import os
 #endif
 
+/// Explicit knowledge state for a conversation's remote total step count.
+/// Distinguishes unknown/missing summary (`.unknown`) from an authoritatively empty
+/// conversation (`.explicitlyEmpty`) and a known positive total (`.known`).
+public enum StepTotalKnowledge: String, Sendable, Equatable {
+    case unknown = "unknown"
+    case explicitlyEmpty = "explicitly-empty"
+    case known = "known"
+}
+
+/// Explicit caller read intent attached to trajectory/stream reads so diagnostics never
+/// misclassify open, refresh, preload, or live-stream requests from step offset sign.
+public enum DiagnosticReadIntent: String, Sendable, Equatable {
+    case open = "open"
+    case pageEarlier = "page-earlier"
+    case refresh = "refresh"
+    case liveStream = "live-stream"
+    case preload = "preload"
+    case fullHistory = "full-history"
+}
+
+/// Anonymized target-selection decision record proving strict session/host ownership.
+public struct TargetSelectionTraceRecord: Sendable, Equatable {
+    public let timestampEpochMs: Int64
+    public let originalTarget: String
+    public let pinnedTarget: String
+    public let finalTarget: String
+    public let selectionReason: String
+    public let isWrite: Bool
+    public let conversationTag: String?
+
+    public init(
+        timestampEpochMs: Int64,
+        originalTarget: String,
+        pinnedTarget: String,
+        finalTarget: String,
+        selectionReason: String,
+        isWrite: Bool = false,
+        conversationTag: String? = nil
+    ) {
+        self.timestampEpochMs = timestampEpochMs
+        self.originalTarget = originalTarget
+        self.pinnedTarget = pinnedTarget
+        self.finalTarget = finalTarget
+        self.selectionReason = selectionReason
+        self.isWrite = isWrite
+        self.conversationTag = conversationTag
+    }
+}
+
+/// Immutable read-path accounting snapshot matching KMP `OperationDiagnosticCounters`.
+public struct RPCOperationReadCounters: Sendable, Equatable {
+    public var unboundedAttemptCount: Int = 0
+    public var fullResponseCount: Int = 0
+    public var boundedReadCount: Int = 0
+    public var rejectedCount: Int = 0
+    public var cancelledCount: Int = 0
+
+    public init(
+        unboundedAttemptCount: Int = 0,
+        fullResponseCount: Int = 0,
+        boundedReadCount: Int = 0,
+        rejectedCount: Int = 0,
+        cancelledCount: Int = 0
+    ) {
+        self.unboundedAttemptCount = unboundedAttemptCount
+        self.fullResponseCount = fullResponseCount
+        self.boundedReadCount = boundedReadCount
+        self.rejectedCount = rejectedCount
+        self.cancelledCount = cancelledCount
+    }
+}
+
+/// Strict cascade-to-host ownership pin preserving `(account, channel, stableHostIdentity, cascadeOwnership)`.
+internal struct CascadeHostPin: Sendable, Equatable {
+    let cascadeId: String
+    let accountContext: String
+    let channel: RemoteConnectionChannel
+    let instanceUuid: String
+    let stableHostIdentity: String?
+    let ownershipVerifiedAt: Date
+}
+
 /// Pure Swift 6 Connect-RPC & Google Cloud Relay client for `exa.language_server_pb.LanguageServerService`.
 ///
 /// Connects either to:
@@ -141,7 +223,20 @@ public actor AntigravityRPCClient {
     internal var lastLocalProjectBudgetAttemptAtByHost: [String: Date] = [:]
     internal var lastLocalProjectFetchAt: Date? = nil
     internal var wokenInstanceCascadeKeys: Set<String> = []
-    internal var pinnedInstanceByCascadeId: [String: String] = [:]
+    internal var pinnedInstanceByCascadeId: [String: CascadeHostPin] = [:]
+    internal var operationReadCounters: RPCOperationReadCounters = RPCOperationReadCounters()
+    internal var targetSelectionTraceRecords: [TargetSelectionTraceRecord] = []
+    internal var monotonicClockMs: @Sendable () -> Int64 = {
+        Int64(ProcessInfo.processInfo.systemUptime * 1000.0)
+    }
+    internal var lightweightProbeBudgetSeconds: TimeInterval = 5.0
+    internal var explicitProbeBudgetSeconds: TimeInterval = 8.0
+    internal var probePeerFastJoinCapSeconds: TimeInterval = 0.25
+    internal var boundedPageTotalBudgetSeconds: TimeInterval = 10.0
+    internal var boundedPageSingleAttemptCapSeconds: TimeInterval = 6.0
+    internal var minBoundedPageShrinkBudgetSeconds: TimeInterval = 1.5
+    internal var minShrunkBoundedPageSteps: Int = 8
+    internal var onProbeActiveHostResolved: (@Sendable (HostReachabilityProbeResult) async -> Void)? = nil
     internal var cachedValidUpstreamModels: Set<String>?
     internal var cachedDefaultUpstreamModel: String?
     internal var cachedDesktopModelsById: [String: CascadeModelConfig] = [:]
@@ -710,11 +805,128 @@ public actor AntigravityRPCClient {
         "LoadTrajectory",
     ]
 
+    internal static func anonymizeDiagnosticTag(_ prefix: String, raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        var hash: UInt32 = 0x811c9dc5
+        for scalar in trimmed.unicodeScalars {
+            hash ^= scalar.value
+            hash = hash &* 0x01000193
+        }
+        return "\(prefix)#\(String(format: "%08x", hash))"
+    }
+
+    internal static func extractStableHostIdentity(from rawName: String?) -> String? {
+        guard let trimmed = rawName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              RelayInstanceInfo.hasRelayMachineSlug(trimmed) else {
+            return nil
+        }
+        let parts = trimmed.lowercased().split(separator: "-").map(String.init).filter { !$0.isEmpty }
+        guard parts.count >= 3 else { return nil }
+        return parts.dropLast(2).joined(separator: "-")
+    }
+
+    internal static func hasVerifiedSameHostIdentity(
+        candidate: RelayInstanceInfo,
+        reference: RelayInstanceInfo
+    ) -> Bool {
+        if candidate.uuid == reference.uuid { return true }
+        guard let refId = extractStableHostIdentity(from: reference.name),
+              let candId = extractStableHostIdentity(from: candidate.name) else {
+            return false
+        }
+        return refId == candId && candidate.matchesRotatedFamily(as: reference.name)
+    }
+
+    public func operationReadCountersSnapshot() -> RPCOperationReadCounters {
+        operationReadCounters
+    }
+
+    public func targetSelectionTraceSnapshot() -> [TargetSelectionTraceRecord] {
+        targetSelectionTraceRecords
+    }
+
+    internal func resetOperationReadDiagnosticsForTesting() {
+        operationReadCounters = RPCOperationReadCounters()
+        targetSelectionTraceRecords = []
+    }
+
+    internal func configureTestMonotonicClock(_ clock: @escaping @Sendable () -> Int64) {
+        monotonicClockMs = clock
+    }
+
+    internal func configureTestProbeBudgets(
+        lightweightSeconds: TimeInterval? = nil,
+        explicitSeconds: TimeInterval? = nil,
+        peerFastJoinCapSeconds: TimeInterval? = nil
+    ) {
+        if let lightweightSeconds { lightweightProbeBudgetSeconds = lightweightSeconds }
+        if let explicitSeconds { explicitProbeBudgetSeconds = explicitSeconds }
+        if let peerFastJoinCapSeconds { probePeerFastJoinCapSeconds = peerFastJoinCapSeconds }
+    }
+
+    internal func configureTestBoundedPageBudgets(
+        totalSeconds: TimeInterval? = nil,
+        singleAttemptCapSeconds: TimeInterval? = nil,
+        minShrinkBudgetSeconds: TimeInterval? = nil
+    ) {
+        if let totalSeconds { boundedPageTotalBudgetSeconds = totalSeconds }
+        if let singleAttemptCapSeconds { boundedPageSingleAttemptCapSeconds = singleAttemptCapSeconds }
+        if let minShrinkBudgetSeconds { minBoundedPageShrinkBudgetSeconds = minShrinkBudgetSeconds }
+    }
+
+    internal func recordTargetSelectionTrace(
+        originalTargetRaw: String?,
+        pinnedTargetRaw: String?,
+        finalTargetRaw: String?,
+        selectionReason: String,
+        isWrite: Bool = false,
+        cascadeId: String? = nil
+    ) {
+        let rec = TargetSelectionTraceRecord(
+            timestampEpochMs: Int64(Date().timeIntervalSince1970 * 1000.0),
+            originalTarget: Self.anonymizeDiagnosticTag("h", raw: originalTargetRaw) ?? "none",
+            pinnedTarget: Self.anonymizeDiagnosticTag("h", raw: pinnedTargetRaw) ?? "none",
+            finalTarget: Self.anonymizeDiagnosticTag("h", raw: finalTargetRaw) ?? "none",
+            selectionReason: selectionReason,
+            isWrite: isWrite,
+            conversationTag: Self.anonymizeDiagnosticTag("c", raw: cascadeId)
+        )
+        targetSelectionTraceRecords.append(rec)
+        if targetSelectionTraceRecords.count > 64 {
+            targetSelectionTraceRecords.removeFirst(targetSelectionTraceRecords.count - 64)
+        }
+    }
+
+    internal func isTargetDegradedForShrinkRetry(targetUuid: String?) -> Bool {
+        if isMetadataSheddingActive() { return true }
+        let effectiveUuid = (targetUuid?.isEmpty == false ? targetUuid : nil) ?? resolvedInstanceUuid
+        if let uuid = effectiveUuid, !uuid.isEmpty {
+            if isRelayInstanceInDeadCooldown(uuid) { return true }
+            if isRelayInstanceInTimeoutCooldown(uuid) { return true }
+            if (consecutiveTransientProbeFailuresByUuid[uuid] ?? 0) >= Self.transientProbeOfflineThreshold {
+                return true
+            }
+        }
+        return false
+    }
+
     internal func recordPinnedInstance(for cascadeId: String, instanceUuid: String?) {
         let cid = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
         let uuid = instanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !cid.isEmpty, !uuid.isEmpty else { return }
-        pinnedInstanceByCascadeId[cid] = uuid
+        let matchedInst = cachedRelayInstances.first(where: { $0.uuid == uuid })
+        let stableId = Self.extractStableHostIdentity(from: matchedInst?.name)
+        pinnedInstanceByCascadeId[cid] = CascadeHostPin(
+            cascadeId: cid,
+            accountContext: authUser,
+            channel: channel,
+            instanceUuid: uuid,
+            stableHostIdentity: stableId,
+            ownershipVerifiedAt: Date()
+        )
         if pinnedInstanceByCascadeId.count > 256, let oldestKey = pinnedInstanceByCascadeId.keys.first {
             pinnedInstanceByCascadeId.removeValue(forKey: oldestKey)
         }
@@ -723,17 +935,16 @@ public actor AntigravityRPCClient {
     internal func pinnedInstance(for cascadeId: String) -> String? {
         let cid = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cid.isEmpty,
-              let pinned = pinnedInstanceByCascadeId[cid],
-              !pinned.isEmpty else {
+              let pin = pinnedInstanceByCascadeId[cid],
+              !pin.instanceUuid.isEmpty else {
             return nil
         }
-        if isRelayInstanceInDeadCooldown(pinned) {
+        // Preserve strict (account, channel, stableHostIdentity, cascadeOwnership).
+        // Never drop ownership solely because the host is currently in cooldown or offline.
+        guard pin.accountContext == authUser && pin.channel == channel else {
             return nil
         }
-        if cachedRelayInstances.isEmpty || cachedRelayInstances.contains(where: { $0.uuid == pinned && $0.status.isReachable }) {
-            return pinned
-        }
-        return nil
+        return pin.instanceUuid
     }
 
     internal static func extractServerCascadeId(from response: [String: JSONValue]) -> String? {
@@ -1154,6 +1365,7 @@ public actor AntigravityRPCClient {
         "GetPermissionSettings",
         "ListProjects",
         "ReadProject",
+        "GetRepoInfos",
         "GetSlashCommands",
         "GetAllWorkflows",
         "ListMcpPrompts",
@@ -2314,45 +2526,97 @@ public actor AntigravityRPCClient {
 
     internal func selectReachableRelayUuid(
         preferred: String?,
-        allowCrossHostFailover: Bool = false
+        allowCrossHostFailover: Bool = false,
+        isWrite: Bool = false,
+        cascadeId: String? = nil,
+        pinnedTarget: String? = nil
     ) -> String? {
         let explicitOverride = (preferred?.isEmpty == false) ? preferred : nil
-        let candidate = explicitOverride ?? resolvedInstanceUuid
-        guard !cachedRelayInstances.isEmpty else { return candidate }
-        if let candidate,
-           cachedRelayInstances.contains(where: { $0.uuid == candidate && $0.status.isReachable }) {
-            return candidate
+        let effectivePinned = (pinnedTarget?.isEmpty == false) ? pinnedTarget : nil
+        let candidate = effectivePinned ?? explicitOverride ?? resolvedInstanceUuid
+
+        func finish(_ chosen: String?, reason: String) -> String? {
+            recordTargetSelectionTrace(
+                originalTargetRaw: preferred,
+                pinnedTargetRaw: pinnedTarget,
+                finalTargetRaw: chosen,
+                selectionReason: reason,
+                isWrite: isWrite,
+                cascadeId: cascadeId
+            )
+            return chosen
         }
 
-        // Only fail over within the SAME machine (`sameHostFamily`) for local RPCs.
-        let familySeed = cachedRelayInstances.first(where: { $0.uuid == candidate })?.name
-            ?? (explicitOverride == nil && !Self.isWildcardRelayIdentifier(targetInstanceIdentifier) ? targetInstanceIdentifier : "")
-        if !familySeed.isEmpty,
-           let familyOnline = cachedRelayInstances.first(where: {
-               $0.status.isReachable && $0.sameHostFamily(as: familySeed)
-           }) {
-            if explicitOverride == nil {
-                self.resolvedInstanceUuid = familyOnline.uuid
+        guard !cachedRelayInstances.isEmpty else {
+            return finish(candidate, reason: effectivePinned != nil ? "pinned_no_cache" : "unverified_no_cache")
+        }
+        if let candidate {
+            if let exact = cachedRelayInstances.first(where: { $0.uuid == candidate }),
+               exact.status.isReachable,
+               !isRelayInstanceInDeadCooldown(candidate) {
+                let reason: String
+                if effectivePinned != nil && candidate == effectivePinned {
+                    reason = "pinned_exact_online"
+                } else if explicitOverride != nil && candidate == explicitOverride {
+                    reason = "explicit_exact_online"
+                } else {
+                    reason = "resolved_exact_online"
+                }
+                return finish(candidate, reason: reason)
             }
-            return familyOnline.uuid
+            if isRelayInstanceInDeadCooldown(candidate) {
+                return finish(nil, reason: isWrite ? "blocked_write_cooldown_no_drift" : "blocked_cooldown_no_drift")
+            }
+        }
+
+        // Writes MUST NEVER speculatively switch hosts.
+        if isWrite {
+            if allowCrossHostFailover && effectivePinned == nil && explicitOverride == nil,
+               let anyOnline = cachedRelayInstances.first(where: { $0.status.isReachable && !isRelayInstanceInDeadCooldown($0.uuid) }) {
+                return finish(anyOnline.uuid, reason: "cloud_write_unpinned_online")
+            }
+            return finish(nil, reason: "blocked_write_no_host_switch")
+        }
+
+        // When a cascade is pinned or explicit target is provided for a local session,
+        // NEVER migrate solely because target is offline, in cooldown, plain display name collides,
+        // or another host is online.
+        if (effectivePinned != nil || explicitOverride != nil) && !allowCrossHostFailover {
+            return finish(nil, reason: effectivePinned != nil ? "blocked_pinned_offline_no_drift" : "blocked_explicit_offline_no_drift")
+        }
+
+        if explicitOverride == nil && effectivePinned == nil,
+           let candidate,
+           let seedInst = cachedRelayInstances.first(where: { $0.uuid == candidate }),
+           let familyOnline = cachedRelayInstances.first(where: {
+               $0.status.isReachable
+                   && !isRelayInstanceInDeadCooldown($0.uuid)
+                   && Self.hasVerifiedSameHostIdentity(candidate: $0, reference: seedInst)
+           }) {
+            self.resolvedInstanceUuid = familyOnline.uuid
+            return finish(familyOnline.uuid, reason: "rotated_verified_same_host")
         }
 
         // Cross-host failover is ONLY allowed for Cloud / host-agnostic RPCs (`allowCrossHostFailover == true`).
         if allowCrossHostFailover {
             let preferredResolved = resolvedInstanceUuid.flatMap { resUuid in
-                cachedRelayInstances.contains(where: { $0.uuid == resUuid && $0.status.isReachable }) ? resUuid : nil
+                cachedRelayInstances.contains(where: {
+                    $0.uuid == resUuid && $0.status.isReachable && !isRelayInstanceInDeadCooldown(resUuid)
+                }) ? resUuid : nil
             }
-            let anyOnline = cachedRelayInstances.first(where: \.status.isReachable)
+            let anyOnline = cachedRelayInstances.first(where: {
+                $0.status.isReachable && !isRelayInstanceInDeadCooldown($0.uuid)
+            })
             if let liveBest = preferredResolved ?? anyOnline?.uuid {
-                return liveBest
+                return finish(liveBest, reason: "cloud_cross_host_failover")
             }
         }
 
         if let candidate,
            cachedRelayInstances.contains(where: { $0.uuid == candidate && !$0.status.isReachable }) {
-            return nil
+            return finish(nil, reason: "blocked_target_offline")
         }
-        return candidate
+        return finish(candidate, reason: "fallback_candidate")
     }
 
     internal func callCloudRelayProxyCommand(
@@ -2406,23 +2670,41 @@ public actor AntigravityRPCClient {
             }
         }
 
+        let isMutatingWrite = !Self.nonCriticalMetadataRpcMethods.contains(method)
+            && ![
+                "GetWorkspaceInfos", "GetAllCascadeTrajectories", "GetWorkingDirectories",
+                "GetCascadeTrajectorySteps", "GetCascadeTrajectory", "GetUserStatus",
+                "RetrieveUserQuotaSummary", "GetPermissionSettings", "GetCascadeModelConfigs",
+                "GetAvailableModels", "GetAllCustomAgentConfigs",
+                "ListProjects", "ReadProject", "GetRepoInfos",
+                "SearchFiles", "SearchWorkspaceFiles", "ReadDir",
+            ].contains(method)
+
         let resolvedTargetUuid: String? = {
             if ignoreCachedOfflineStatus, let explicit = instanceUuidOverride, !explicit.isEmpty {
                 return explicit
             }
             if let reachable = selectReachableRelayUuid(
                 preferred: instanceUuidOverride,
-                allowCrossHostFailover: allowCrossHostFailover
+                allowCrossHostFailover: isMutatingWrite ? false : allowCrossHostFailover,
+                isWrite: isMutatingWrite
             ), !reachable.isEmpty {
                 return reachable
             }
             if Self.explicitUserInteractiveWriteMethods.contains(method) {
                 // Never locally block explicit user actions (Submit approval / Send / Start / Cancel)
                 // with a fake client-side 503 when cachedRelayInstances holds a stale DISCONNECTED stamp:
-                // attempt the exact target UUID live against Google Cloud Relay and auto-heal on success.
+                // attempt the EXACT target UUID live against Google Cloud Relay (NEVER switching hosts!).
                 let directTarget = (instanceUuidOverride?.isEmpty == false ? instanceUuidOverride : nil)
                     ?? (resolvedInstanceUuid?.isEmpty == false ? resolvedInstanceUuid : nil)
                 if let directTarget {
+                    recordTargetSelectionTrace(
+                        originalTargetRaw: instanceUuidOverride,
+                        pinnedTargetRaw: instanceUuidOverride,
+                        finalTargetRaw: directTarget,
+                        selectionReason: "interactive_write_exact_target_bypass",
+                        isWrite: true
+                    )
                     Self.logStepSyncDiagnostic("ProxyCommand interactive-write bypass local-offline method=\(method) target=\(String(directTarget.prefix(8)))")
                     return directTarget
                 }
@@ -2436,15 +2718,6 @@ public actor AntigravityRPCClient {
             )
         }
 
-        let isMutatingWrite = !Self.nonCriticalMetadataRpcMethods.contains(method)
-            && ![
-                "GetWorkspaceInfos", "GetAllCascadeTrajectories", "GetWorkingDirectories",
-                "GetCascadeTrajectorySteps", "GetCascadeTrajectory", "GetUserStatus",
-                "RetrieveUserQuotaSummary", "GetPermissionSettings", "GetCascadeModelConfigs",
-                "GetAvailableModels", "GetAllCustomAgentConfigs",
-                "ListProjects", "ReadProject",
-                "SearchFiles", "SearchWorkspaceFiles", "ReadDir",
-            ].contains(method)
         if isMutatingWrite {
             invalidateReadMicroCache(targetUuid: initialTargetUuid)
         }
