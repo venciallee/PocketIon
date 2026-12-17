@@ -986,4 +986,88 @@ class ReadRequestCoordinatorTest {
         }
         coordinator.close()
     }
+
+    @Test
+    fun overlappingInFlightStepRangesJoinStrongestOnlyWithoutRedundantWeakerJoin() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val coordinator = ReadRequestCoordinator(
+            monotonicClockMs = { testScheduler.currentTime },
+            operationTrace = OperationDiagnosticTrace(),
+            dispatcher = dispatcher,
+            delayProvider = { ms -> delay(ms) },
+        )
+        val scope = StepRangeScopeKey(
+            accountContextHash = ReadRequestKey.hashAccountContext("demo-acct-1"),
+            channel = "relay",
+            targetHostId = "demo-mac-1",
+            resourceId = "cas-demo-overlap",
+            method = "GetCascadeTrajectorySteps",
+            responseFormat = "application/proto",
+            connectionGeneration = 1L,
+        )
+
+        data class FakeStep(val stepIndex: Int, val source: String)
+
+        val weakGate = CompletableDeferred<Unit>()
+        val standardGate = CompletableDeferred<Unit>()
+        var dispatches = 0
+
+        // 1. Start WEAK_BACKGROUND task for [3601, 3651)
+        val weakReader = async(dispatcher) {
+            coordinator.executeStepRange(
+                scopeKey = scope,
+                requestedInterval = StepInterval(3601, 3651),
+                options = ReadExecutionOptions(ttlMs = 0L, strength = ReadRequestStrength.WEAK_BACKGROUND),
+                stepIndexOf = { it.stepIndex },
+            ) { delta, _ ->
+                dispatches += 1
+                weakGate.await()
+                (delta.startInclusive until delta.endExclusive).map { FakeStep(it, "weak") }
+            }
+        }
+        runCurrent()
+
+        // 2. Start STANDARD task for the SAME [3601, 3651) -> cannot downgrade to weak, dispatches fresh
+        val standardReader = async(dispatcher) {
+            coordinator.executeStepRange(
+                scopeKey = scope,
+                requestedInterval = StepInterval(3601, 3651),
+                options = ReadExecutionOptions(ttlMs = 0L, strength = ReadRequestStrength.STANDARD),
+                stepIndexOf = { it.stepIndex },
+            ) { delta, _ ->
+                dispatches += 1
+                standardGate.await()
+                (delta.startInclusive until delta.endExclusive).map { FakeStep(it, "standard") }
+            }
+        }
+        runCurrent()
+        assertEquals(2, dispatches)
+
+        // 3. New WEAK_BACKGROUND caller arrives -> MUST join ONLY the strongest (STANDARD) task!
+        //    When standardGate completes while weakGate is STILL pending, weakFollower MUST return immediately.
+        val weakFollower = async(dispatcher) {
+            coordinator.executeStepRange(
+                scopeKey = scope,
+                requestedInterval = StepInterval(3601, 3651),
+                options = ReadExecutionOptions(ttlMs = 0L, strength = ReadRequestStrength.WEAK_BACKGROUND),
+                stepIndexOf = { it.stepIndex },
+            ) { delta, _ ->
+                dispatches += 1
+                (delta.startInclusive until delta.endExclusive).map { FakeStep(it, "unexpected") }
+            }
+        }
+        runCurrent()
+        assertEquals(2, dispatches, "Follower must reuse existing in-flight range without dispatching")
+        assertEquals(1L, coordinator.statsSnapshot().inFlightCoalescedHits, "Follower must join only 1 strongest task, not both")
+
+        standardGate.complete(Unit)
+        val followerOut = weakFollower.await()
+        assertEquals(50, followerOut.steps.size)
+        assertTrue(followerOut.steps.all { it.source == "standard" })
+        assertEquals(50, standardReader.await().steps.size)
+
+        weakGate.complete(Unit)
+        assertEquals(50, weakReader.await().steps.size)
+        coordinator.close()
+    }
 }

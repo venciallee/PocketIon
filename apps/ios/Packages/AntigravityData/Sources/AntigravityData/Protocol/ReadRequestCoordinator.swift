@@ -1089,6 +1089,7 @@ public actor ReadRequestCoordinator {
         initialPriority: ReadRequestPriority,
         executor: @escaping @Sendable (ReadRequestPriority) async throws -> T
     ) {
+        if task.cancelledByGraceOrPolicy || task.finished { return }
         let taskId = task.taskId
         let runner = Task.detached { [weak self] in
             do {
@@ -1413,7 +1414,8 @@ public actor ReadRequestCoordinator {
 
         let missingAfterCache = requestedInterval.subtract(cachedIntervalsUsed)
 
-        // Step 2: Subtract eligible in-flight intervals.
+        // Step 2: Subtract eligible in-flight intervals strongest-first, narrowing remainingMissing
+        // as each task is joined so overlapping weaker tasks are never redundantly joined.
         var joinedWaiters: [(task: InFlightStepRangeTask, waiterId: UInt64)] = []
         var inFlightIntervalsJoined: [StepInterval] = []
         var promotedCallbacks: [((@Sendable (ReadRequestPriority) -> Void)?, ReadRequestPriority)] = []
@@ -1422,12 +1424,31 @@ public actor ReadRequestCoordinator {
             for exp in activeList where exp.isGraceExpired(nowMs: nowMs) {
                 retireStepRangeTask(scopeKey: scopeKey, task: exp, recordWastedBytes: true)
             }
+            var remainingMissing = missingAfterCache
+            let candidates = (inFlightStepRangesByScope[scopeKey] ?? [])
+                .filter { task in
+                    !task.invalidated
+                        && !task.finished
+                        && !task.cancelledByGraceOrPolicy
+                        && task.strength >= options.strength
+                        && !task.isGraceExpired(nowMs: nowMs)
+                }
+                .sorted { lhs, rhs in
+                    if lhs.strength != rhs.strength {
+                        return lhs.strength > rhs.strength
+                    }
+                    let lhsOverlap = requestedInterval.intersection(lhs.interval)?.length ?? 0
+                    let rhsOverlap = requestedInterval.intersection(rhs.interval)?.length ?? 0
+                    if lhsOverlap != rhsOverlap {
+                        return lhsOverlap > rhsOverlap
+                    }
+                    return lhs.taskId < rhs.taskId
+                }
+
             var inFlightCoverage: [StepInterval] = []
-            for task in (inFlightStepRangesByScope[scopeKey] ?? []) {
-                if task.invalidated || task.finished || task.cancelledByGraceOrPolicy { continue }
-                if task.strength < options.strength { continue }
-                if task.isGraceExpired(nowMs: nowMs) { continue }
-                guard missingAfterCache.contains(where: { $0.intersects(task.interval) }) else { continue }
+            for task in candidates {
+                if remainingMissing.isEmpty { break }
+                guard remainingMissing.contains(where: { $0.intersects(task.interval) }) else { continue }
 
                 let rejoinedDuringGrace = task.activeWaiterCount == 0 && task.graceStartedAtMs != nil
                 if rejoinedDuringGrace {
@@ -1452,6 +1473,7 @@ public actor ReadRequestCoordinator {
                 if let overlap = requestedInterval.intersection(task.interval) {
                     inFlightCoverage.append(overlap)
                 }
+                remainingMissing = remainingMissing.flatMap { $0.subtract([task.interval]) }
             }
             if !inFlightCoverage.isEmpty {
                 inFlightIntervalsJoined = StepInterval.mergeDisjointOrAdjacent(inFlightCoverage)
@@ -1508,6 +1530,7 @@ public actor ReadRequestCoordinator {
         stepIndexOf: @escaping @Sendable (T) -> Int,
         fetchDelta: @escaping @Sendable (StepInterval, ReadRequestPriority) async throws -> [T]
     ) {
+        if task.cancelledByGraceOrPolicy || task.finished { return }
         let taskId = task.taskId
         let runner = Task.detached { [weak self] in
             do {

@@ -949,4 +949,81 @@ final class ReadRequestCoordinatorTests: XCTestCase {
         XCTAssertEqual(after.hitKind, .dispatchedFresh)
         await coordinator.close()
     }
+
+    func testOverlappingInFlightStepRangesJoinStrongestOnlyWithoutRedundantWeakerJoin() async throws {
+        let clock = VirtualMonotonicClock()
+        let coordinator = ReadRequestCoordinator(
+            monotonicClockMs: { clock.nowMs() },
+            sleepMs: { ms in try await clock.sleep(ms: ms) }
+        )
+        let scope = StepRangeScopeKey(
+            accountContextHash: ReadRequestKey.hashAccountContext(accountId: "demo-acct-1"),
+            channel: "relay",
+            targetHostId: "demo-mac-1",
+            resourceId: "cas-demo-overlap",
+            method: "GetCascadeTrajectorySteps",
+            responseFormat: "application/proto",
+            connectionGeneration: 1
+        )
+        let weakGate = AsyncGate<Void>()
+        let standardGate = AsyncGate<Void>()
+        let dispatches = AtomicCounter()
+        let interval = StepInterval(startInclusive: 3601, endExclusive: 3651)
+
+        let weakTask = Task {
+            try await coordinator.executeStepRange(
+                scopeKey: scope,
+                requestedInterval: interval,
+                options: ReadExecutionOptions(ttlMs: 0, strength: .weakBackground),
+                stepIndexOf: { (s: FakeStep) in s.stepIndex }
+            ) { delta, _ in
+                dispatches.increment()
+                try await weakGate.wait()
+                return (delta.startInclusive..<delta.endExclusive).map { FakeStep(stepIndex: $0, body: "weak") }
+            }
+        }
+        await waitUntil { dispatches.value == 1 }
+
+        let standardTask = Task {
+            try await coordinator.executeStepRange(
+                scopeKey: scope,
+                requestedInterval: interval,
+                options: ReadExecutionOptions(ttlMs: 0, strength: .standard),
+                stepIndexOf: { (s: FakeStep) in s.stepIndex }
+            ) { delta, _ in
+                dispatches.increment()
+                try await standardGate.wait()
+                return (delta.startInclusive..<delta.endExclusive).map { FakeStep(stepIndex: $0, body: "standard") }
+            }
+        }
+        await waitUntil { dispatches.value == 2 }
+
+        // New WEAK_BACKGROUND follower must join ONLY the strongest (STANDARD) task so it completes
+        // immediately when standardGate resolves while weakGate is still pending!
+        let followerTask = Task {
+            try await coordinator.executeStepRange(
+                scopeKey: scope,
+                requestedInterval: interval,
+                options: ReadExecutionOptions(ttlMs: 0, strength: .weakBackground),
+                stepIndexOf: { (s: FakeStep) in s.stepIndex }
+            ) { delta, _ in
+                dispatches.increment()
+                return (delta.startInclusive..<delta.endExclusive).map { FakeStep(stepIndex: $0, body: "unexpected") }
+            }
+        }
+        await waitUntil { await coordinator.statsSnapshot().inFlightCoalescedHits == 1 }
+        XCTAssertEqual(dispatches.value, 2)
+
+        await standardGate.resolve(())
+        let followerOut = try await followerTask.value
+        XCTAssertEqual(followerOut.steps.count, 50)
+        XCTAssertTrue(followerOut.steps.allSatisfy { $0.body == "standard" })
+        let statsAfterJoin = await coordinator.statsSnapshot()
+        XCTAssertEqual(statsAfterJoin.inFlightCoalescedHits, 1, "Must join only the single strongest in-flight task")
+
+        _ = try await standardTask.value
+        await weakGate.resolve(())
+        _ = try await weakTask.value
+        await coordinator.close()
+    }
 }

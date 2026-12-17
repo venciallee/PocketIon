@@ -4361,7 +4361,7 @@ public class AntigravityKmpRpcClient(
                 method = method,
                 params = CanonicalRequestParams.fromBytes(payload, contentType),
                 responseFormat = contentType,
-                fieldsSignature = "ignoreOffline=$ignoreCachedOfflineStatus",
+                fieldsSignature = "ignoreOffline=$ignoreCachedOfflineStatus|failover=$allowCrossHostFailover",
                 protocolCapabilitySignature = currentProtocolCapabilitySignature(initialTargetUuid),
                 connectionGeneration = currentReadConnectionGeneration(),
             )

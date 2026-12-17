@@ -5,6 +5,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -1046,11 +1047,11 @@ public class ReadRequestCoordinator(
         )
     }
 
-    private fun <T> launchInFlightTask(
+    private suspend fun <T> launchInFlightTask(
         task: InFlightTask,
         executor: suspend (ReadRequestPriority) -> T,
     ) {
-        val job = coordinatorScope.launch {
+        val job = coordinatorScope.launch(start = CoroutineStart.LAZY) {
             try {
                 val result = executor(task.effectivePriority)
                 completeTaskSuccess(task, result)
@@ -1061,7 +1062,21 @@ public class ReadRequestCoordinator(
                 completeTaskFailure(task, err)
             }
         }
-        task.underlyingJob = job
+        val shouldStart = mutex.withLock {
+            if (task.cancelledByGraceOrPolicy || task.finished) {
+                false
+            } else {
+                task.underlyingJob = job
+                true
+            }
+        }
+        if (!shouldStart) {
+            job.cancel(CancellationException("Read task retired before launch"))
+            if (!task.resultDeferred.isCompleted) {
+                task.resultDeferred.cancel(CancellationException("Read task retired before launch"))
+            }
+            return
+        }
         job.invokeOnCompletion { cause ->
             if (cause != null && !task.resultDeferred.isCompleted) {
                 task.resultDeferred.cancel(
@@ -1069,15 +1084,23 @@ public class ReadRequestCoordinator(
                 )
             }
         }
+        job.start()
     }
 
     private suspend fun completeTaskSuccess(task: InFlightTask, value: Any?) {
         withContext(NonCancellable) {
+            var shouldComplete = false
+            var shouldCancel = false
             mutex.withLock {
-                if (task.finished || task.cancelledByGraceOrPolicy) {
+                if (task.cancelledByGraceOrPolicy) {
+                    shouldCancel = true
+                    return@withLock
+                }
+                if (task.finished) {
                     return@withLock
                 }
                 task.finished = true
+                shouldComplete = true
                 task.graceTimerJob?.cancel()
                 task.graceTimerJob = null
                 task.graceStartedAtMs = null
@@ -1120,7 +1143,12 @@ public class ReadRequestCoordinator(
                     }
                 }
             }
-            task.resultDeferred.complete(value)
+            when {
+                shouldCancel -> if (!task.resultDeferred.isCompleted) {
+                    task.resultDeferred.cancel(CancellationException("Read task cancelled by policy"))
+                }
+                shouldComplete -> task.resultDeferred.complete(value)
+            }
         }
     }
 
@@ -1258,6 +1286,9 @@ public class ReadRequestCoordinator(
             inFlightByKey.remove(key)
         }
         task.underlyingJob?.cancel(CancellationException("Read coalescer cancelled after consumer departure"))
+        if (!task.resultDeferred.isCompleted) {
+            task.resultDeferred.cancel(CancellationException("Read coalescer cancelled after consumer departure"))
+        }
         if (recordWastedBytes && task.estimatedResponseBytes > 0L) {
             stats = stats.copy(wastedCancelBytes = stats.wastedCancelBytes + task.estimatedResponseBytes)
             operationTrace.recordWastedCancelBytes(task.estimatedResponseBytes)
@@ -1355,7 +1386,8 @@ public class ReadRequestCoordinator(
 
             val missingAfterCache = requestedInterval.subtract(cachedIntervalsUsed)
 
-            // Step 2: Subtract eligible in-flight intervals for the same connection generation & strength.
+            // Step 2: Subtract eligible in-flight intervals strongest-first, narrowing remainingMissing
+            // as each task is joined so duplicate/overlapping weaker tasks are never joined redundantly.
             val activeList = inFlightStepRanges[scopeKey]
             val inFlightCoverage = mutableListOf<StepInterval>()
             if (missingAfterCache.isNotEmpty() && activeList != null) {
@@ -1365,12 +1397,24 @@ public class ReadRequestCoordinator(
                     retireStepRangeTaskLocked(scopeKey, exp, recordWastedBytes = true)
                 }
 
-                for (task in activeList.toList()) {
-                    if (task.invalidated || task.finished || task.cancelledByGraceOrPolicy) continue
-                    if (task.strength.rank < options.strength.rank) continue
-                    if (task.isGraceExpired(nowMs)) continue
-                    val overlapsMissing = missingAfterCache.any { it.intersects(task.interval) }
-                    if (!overlapsMissing) continue
+                var remainingMissing = missingAfterCache
+                val candidates = activeList
+                    .filter { task ->
+                        !task.invalidated &&
+                            !task.finished &&
+                            !task.cancelledByGraceOrPolicy &&
+                            task.strength.rank >= options.strength.rank &&
+                            !task.isGraceExpired(nowMs)
+                    }
+                    .sortedWith(
+                        compareByDescending<InFlightStepRangeTask> { it.strength.rank }
+                            .thenByDescending { requestedInterval.intersection(it.interval)?.length ?: 0 }
+                            .thenBy { it.taskId },
+                    )
+
+                for (task in candidates) {
+                    if (remainingMissing.isEmpty()) break
+                    if (remainingMissing.none { it.intersects(task.interval) }) continue
 
                     val rejoinedDuringGrace = task.activeWaiterCount == 0 && task.graceStartedAtMs != null
                     if (rejoinedDuringGrace) {
@@ -1399,6 +1443,7 @@ public class ReadRequestCoordinator(
                     }
                     joinedInFlightTasks.add(task)
                     requestedInterval.intersection(task.interval)?.let { inFlightCoverage.add(it) }
+                    remainingMissing = remainingMissing.flatMap { it.subtract(listOf(task.interval)) }
                 }
                 if (inFlightCoverage.isNotEmpty()) {
                     inFlightIntervalsJoined.addAll(StepInterval.mergeDisjointOrAdjacent(inFlightCoverage))
@@ -1477,12 +1522,12 @@ public class ReadRequestCoordinator(
         )
     }
 
-    private fun <T> launchStepRangeTask(
+    private suspend fun <T> launchStepRangeTask(
         task: InFlightStepRangeTask,
         stepIndexOf: (T) -> Int,
         fetchDelta: suspend (StepInterval, ReadRequestPriority) -> List<T>,
     ) {
-        val job = coordinatorScope.launch {
+        val job = coordinatorScope.launch(start = CoroutineStart.LAZY) {
             try {
                 val fetched = fetchDelta(task.interval, task.effectivePriority)
                 completeStepRangeTaskSuccess(task, fetched, stepIndexOf)
@@ -1493,7 +1538,21 @@ public class ReadRequestCoordinator(
                 completeStepRangeTaskFailure(task, err)
             }
         }
-        task.underlyingJob = job
+        val shouldStart = mutex.withLock {
+            if (task.cancelledByGraceOrPolicy || task.finished) {
+                false
+            } else {
+                task.underlyingJob = job
+                true
+            }
+        }
+        if (!shouldStart) {
+            job.cancel(CancellationException("Step range task retired before launch"))
+            if (!task.resultDeferred.isCompleted) {
+                task.resultDeferred.cancel(CancellationException("Step range task retired before launch"))
+            }
+            return
+        }
         job.invokeOnCompletion { cause ->
             if (cause != null && !task.resultDeferred.isCompleted) {
                 task.resultDeferred.cancel(
@@ -1501,6 +1560,7 @@ public class ReadRequestCoordinator(
                 )
             }
         }
+        job.start()
     }
 
     private suspend fun <T> completeStepRangeTaskSuccess(
@@ -1509,9 +1569,16 @@ public class ReadRequestCoordinator(
         stepIndexOf: (T) -> Int,
     ) {
         withContext(NonCancellable) {
+            var shouldComplete = false
+            var shouldCancel = false
             mutex.withLock {
-                if (task.finished || task.cancelledByGraceOrPolicy) return@withLock
+                if (task.cancelledByGraceOrPolicy) {
+                    shouldCancel = true
+                    return@withLock
+                }
+                if (task.finished) return@withLock
                 task.finished = true
+                shouldComplete = true
                 task.graceTimerJob?.cancel()
                 task.graceTimerJob = null
                 task.graceStartedAtMs = null
@@ -1550,8 +1617,15 @@ public class ReadRequestCoordinator(
                     }
                 }
             }
-            @Suppress("UNCHECKED_CAST")
-            task.resultDeferred.complete(steps as List<Any?>)
+            when {
+                shouldCancel -> if (!task.resultDeferred.isCompleted) {
+                    task.resultDeferred.cancel(CancellationException("Step range task cancelled by policy"))
+                }
+                shouldComplete -> {
+                    @Suppress("UNCHECKED_CAST")
+                    task.resultDeferred.complete(steps as List<Any?>)
+                }
+            }
         }
     }
 
@@ -1681,6 +1755,9 @@ public class ReadRequestCoordinator(
         task.graceExpiresAtMs = null
         removeStepRangeTaskByIdentityLocked(scopeKey, task.taskId)
         task.underlyingJob?.cancel(CancellationException("Step range read cancelled after consumer departure"))
+        if (!task.resultDeferred.isCompleted) {
+            task.resultDeferred.cancel(CancellationException("Step range read cancelled after consumer departure"))
+        }
         if (recordWastedBytes && task.estimatedResponseBytes > 0L) {
             stats = stats.copy(wastedCancelBytes = stats.wastedCancelBytes + task.estimatedResponseBytes)
             operationTrace.recordWastedCancelBytes(task.estimatedResponseBytes)
