@@ -1212,9 +1212,7 @@ public class AntigravityKmpRpcClient(
     @kotlin.concurrent.Volatile
     public var streamingPoolResetCount: Int = 0
         private set
-    private val inFlightListRelayInstances = mutableMapOf<String, CompletableDeferred<List<RelayInstanceInfo>>>()
-    private val inFlightCoalescedProxyCalls =
-        mutableMapOf<String, CompletableDeferred<Pair<DecodedProxyCommandResponse, String>>>()
+    private var readConnectionGeneration: Long = 0L
     private data class DesktopTransportHealth(
         var consecutiveFailures: Int = 0,
         var consecutiveSuccessesSinceDegraded: Int = 0,
@@ -1264,38 +1262,72 @@ public class AntigravityKmpRpcClient(
     )
     internal var relaySegmentProbeScopeOverride: CoroutineScope? = null
 
-    private data class ReadMicroCacheEntry(
-        val response: Pair<DecodedProxyCommandResponse, String>,
-        val storedAtMs: Long,
-        val targetUuid: String,
-    )
-
     internal var enableReadMicroCache: Boolean = !hasCustomHttpClientOverride
-    private val readMicroCache = linkedMapOf<String, ReadMicroCacheEntry>()
+    public val readRequestCoordinator: ReadRequestCoordinator = ReadRequestCoordinator(
+        operationTraceProvider = { operationTrace },
+    )
     @kotlin.concurrent.Volatile
     internal var readMicroCacheHitCount: Int = 0
         private set
 
-    private fun microCacheTtlMsForMethod(method: String): Long? = when (method) {
-        "GetWorkspaceInfos" -> ConnectionPowerPolicy.WORKSPACE_INFOS_MICRO_CACHE_TTL_MS
-        "GetPermissionSettings", "GetUserStatus" -> ConnectionPowerPolicy.LOW_VOLATILITY_METADATA_MICRO_CACHE_TTL_MS
-        else -> null
+    private fun microCacheTtlMsForMethod(method: String): Long? =
+        ReadTtlPolicy.defaultTtlMsForMethod(method).takeIf { it > 0L }
+
+    private suspend fun currentReadAccountContextHash(authUserOverride: String? = null): String {
+        val activeAuth = authUserOverride ?: stateMutex.withLock { currentAuthUser }
+        return ReadRequestKey.hashAccountContext(
+            accountId = host.instanceId,
+            authUser = activeAuth,
+            credentialFingerprintSeed = sessionCookie,
+        )
+    }
+
+    private suspend fun currentReadConnectionGeneration(): Long = stateMutex.withLock {
+        readConnectionGeneration
+    }
+
+    private suspend fun currentProtocolCapabilitySignature(targetUuid: String?): String = stateMutex.withLock {
+        val profile = getOrCreateProfileLocked(hostCapabilityKey(targetUuid))
+        buildString {
+            append(profile.reportedVersion.orEmpty())
+            append("|protoUnsupported=")
+            append(profile.binaryProtobufStepsUnsupported)
+            append("|stripped=")
+            append(profile.strippedFieldsByMethod.size)
+        }
+    }
+
+    private fun extractCascadeIdHintForReadKey(payload: ByteArray, contentType: String): String {
+        if (!contentType.contains("json", ignoreCase = true) || payload.isEmpty()) return ""
+        val text = runCatching { payload.decodeToString(throwOnInvalidSequence = true) }.getOrNull() ?: return ""
+        val parsed = runCatching { json.parseToJsonElement(text) }.getOrNull() as? JsonObject ?: return ""
+        val raw = (parsed["cascadeId"] ?: parsed["cascade_id"] ?: parsed["trajectoryId"] ?: parsed["trajectory_id"])
+            as? JsonPrimitive
+        return raw?.contentOrNull?.trim().orEmpty()
     }
 
     @Throws(Throwable::class)
     public suspend fun invalidateReadMicroCache(targetUuid: String? = null) {
-        stateMutex.withLock {
-            if (targetUuid == null) {
-                readMicroCache.clear()
-            } else {
-                val iter = readMicroCache.entries.iterator()
-                while (iter.hasNext()) {
-                    if (iter.next().value.targetUuid == targetUuid) {
-                        iter.remove()
-                    }
-                }
-            }
+        if (targetUuid == null) {
+            readRequestCoordinator.invalidateAll(ReadInvalidationReason.WRITE_ACK)
+        } else {
+            readRequestCoordinator.invalidateHost(targetUuid, ReadInvalidationReason.WRITE_ACK)
         }
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun invalidateConversationReadCache(
+        cascadeId: String,
+        targetUuid: String? = null,
+        reason: ReadInvalidationReason = ReadInvalidationReason.NEW_MESSAGE,
+    ) {
+        val resolvedHost = targetUuid?.takeIf { it.isNotBlank() }
+            ?: stateMutex.withLock { resolvedInstanceUuidState?.takeIf { it.isNotBlank() } ?: hostCapabilityKey(null) }
+        readRequestCoordinator.invalidateResource(
+            targetHostId = resolvedHost,
+            resourceId = cascadeId,
+            reason = reason,
+        )
     }
 
     private fun desktopHealthKey(targetUuid: String?): String =
@@ -1625,7 +1657,7 @@ public class AntigravityKmpRpcClient(
                     health.sheddingUntilMs = 0L
                 }
                 // Preserve `serverRateLimitUntilMs`: resetting local sockets does not lift server Retry-After.
-                readMicroCache.clear()
+                readConnectionGeneration += 1L
                 if (enablePostResetPreWarm) {
                     needsPostResetPreWarm = true
                 }
@@ -1694,6 +1726,9 @@ public class AntigravityKmpRpcClient(
                 includeStreaming = includeStreaming,
                 hostId = resolvedInstanceUuidState ?: host.instanceId,
             )
+            if (includeUnary && includeStreaming) {
+                readRequestCoordinator.invalidateAll(ReadInvalidationReason.HOST_RESET)
+            }
             operationTrace.recordPoolReset(
                 reason = reason,
                 includeStreaming = includeStreaming,
@@ -2450,51 +2485,44 @@ public class AntigravityKmpRpcClient(
         timeoutMs: Long = 8_500L,
     ): List<RelayInstanceInfo> {
         val activeAuthUser = authUserOverride ?: stateMutex.withLock { currentAuthUser }
-        val coalescingKey = "list|$activeAuthUser"
-        var waiter: CompletableDeferred<List<RelayInstanceInfo>>? = null
-        var owned: CompletableDeferred<List<RelayInstanceInfo>>? = null
-        stateMutex.withLock {
-            val existing = inFlightListRelayInstances[coalescingKey]
-            if (existing != null) {
-                coalescedReadHitCount += 1
-                waiter = existing
-            } else {
-                val created = CompletableDeferred<List<RelayInstanceInfo>>()
-                inFlightListRelayInstances[coalescingKey] = created
-                owned = created
-            }
-        }
-        waiter?.let { return it.await() }
-        val deferred = owned!!
-        return try {
-            val result = performListRelayInstancesUncoalesced(
+        val key = ReadRequestKey(
+            accountContextHash = currentReadAccountContextHash(activeAuthUser),
+            channel = DiagnosticChannel.CLOUD_RELAY.label,
+            targetHostId = "relay-control",
+            resourceId = "",
+            method = ReadRequestPolicy.RELAY_LIST_INSTANCES_METHOD,
+            params = CanonicalRequestParams.fromKeyValues(mapOf("authUser" to activeAuthUser)),
+            responseFormat = "application/json+protobuf",
+            fieldsSignature = "",
+            protocolCapabilitySignature = "",
+            connectionGeneration = currentReadConnectionGeneration(),
+        )
+        val isStrongBoundedProbe = timeoutMs != 8_500L
+        val ttlMs = if (enableReadMicroCache && !isStrongBoundedProbe) ReadTtlPolicy.RELAY_LIST_MS else 0L
+        val outcome = readRequestCoordinator.executeWithOutcome(
+            key = key,
+            options = ReadExecutionOptions(
+                ttlMs = ttlMs,
+                priority = ReadRequestPriority.P2_ESSENTIAL_SYNC,
+                strength = if (isStrongBoundedProbe) ReadRequestStrength.STRONG_PROBE else ReadRequestStrength.STANDARD,
+                graceMs = LastConsumerGracePolicy.SHORT_300MS.graceMs,
+            ),
+        ) {
+            performListRelayInstancesUncoalesced(
                 activeAuthUser = activeAuthUser,
                 timeoutMs = timeoutMs,
             )
-            stateMutex.withLock {
-                if (inFlightListRelayInstances[coalescingKey] === deferred) {
-                    inFlightListRelayInstances.remove(coalescingKey)
-                }
-            }
-            deferred.complete(result)
-            result
-        } catch (ce: CancellationException) {
-            stateMutex.withLock {
-                if (inFlightListRelayInstances[coalescingKey] === deferred) {
-                    inFlightListRelayInstances.remove(coalescingKey)
-                }
-            }
-            deferred.cancel(ce)
-            throw ce
-        } catch (err: Throwable) {
-            stateMutex.withLock {
-                if (inFlightListRelayInstances[coalescingKey] === deferred) {
-                    inFlightListRelayInstances.remove(coalescingKey)
-                }
-            }
-            deferred.completeExceptionally(err)
-            throw err
         }
+        when (outcome.hitKind) {
+            ReadHitKind.IN_FLIGHT_COALESCED,
+            ReadHitKind.GRACE_REJOIN,
+            -> stateMutex.withLock { coalescedReadHitCount += 1 }
+            ReadHitKind.COMPLETED_CACHE -> stateMutex.withLock { readMicroCacheHitCount += 1 }
+            ReadHitKind.DISPATCHED_FRESH,
+            ReadHitKind.BYPASSED_UNLISTED_OR_DISABLED,
+            -> Unit
+        }
+        return outcome.value
     }
 
     private suspend fun performListRelayInstancesUncoalesced(
@@ -4299,58 +4327,63 @@ public class AntigravityKmpRpcClient(
             }
         }
 
-        val isMutatingWrite = method !in IDEMPOTENT_READ_ONLY_PROXY_METHODS &&
-            method !in NON_CRITICAL_METADATA_RPC_METHODS
+        val isMutatingWrite = ReadRequestPolicy.isMutatingWriteMethod(method)
         if (isMutatingWrite) {
             invalidateReadMicroCache(targetUuid = initialTargetUuid)
+            return executeCloudRelayProxyCommandWithTargetUncoalesced(
+                method = method,
+                payload = payload,
+                contentType = contentType,
+                initialTargetUuid = initialTargetUuid,
+                instanceUuidOverride = instanceUuidOverride,
+                allowCrossHostFailover = allowCrossHostFailover,
+                perCallTimeoutMs = perCallTimeoutMs,
+                ignoreCachedOfflineStatus = ignoreCachedOfflineStatus,
+                allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
+            )
         }
 
-        val microCacheTtlMs = if (enableReadMicroCache && !ignoreCachedOfflineStatus && perCallTimeoutMs == null) {
-            microCacheTtlMsForMethod(method)
-        } else {
-            null
-        }
-        val microCacheKey = if (microCacheTtlMs != null) {
-            "mc|$method|$initialTargetUuid|$contentType|${payload.decodeToString()}"
-        } else {
-            null
-        }
-        if (microCacheKey != null && microCacheTtlMs != null) {
-            val nowMs = currentTimeMillis()
-            val cached = stateMutex.withLock {
-                val entry = readMicroCache[microCacheKey]
-                if (entry != null && (nowMs - entry.storedAtMs) in 0L..microCacheTtlMs) {
-                    entry.response
-                } else {
-                    if (entry != null) readMicroCache.remove(microCacheKey)
-                    null
-                }
+        if (ConnectionPowerPolicy.enableReadRequestCoalescing &&
+            ReadRequestPolicy.isWhitelistedReadOnlyMethod(method)
+        ) {
+            val isStrongProbe = ignoreCachedOfflineStatus || perCallTimeoutMs != null
+            val ttlMs = if (enableReadMicroCache && !isStrongProbe) {
+                microCacheTtlMsForMethod(method) ?: 0L
+            } else {
+                0L
             }
-            if (cached != null) {
-                readMicroCacheHitCount += 1
-                return cached
-            }
-        }
-
-        if (method in SINGLE_FLIGHT_COALESCED_PROXY_METHODS) {
-            val coalescingKey = "proxy|$method|$initialTargetUuid|$contentType|$ignoreCachedOfflineStatus|${payload.decodeToString()}"
-            var waiter: CompletableDeferred<Pair<DecodedProxyCommandResponse, String>>? = null
-            var owned: CompletableDeferred<Pair<DecodedProxyCommandResponse, String>>? = null
-            stateMutex.withLock {
-                val existing = inFlightCoalescedProxyCalls[coalescingKey]
-                if (existing != null) {
-                    coalescedReadHitCount += 1
-                    waiter = existing
-                } else {
-                    val created = CompletableDeferred<Pair<DecodedProxyCommandResponse, String>>()
-                    inFlightCoalescedProxyCalls[coalescingKey] = created
-                    owned = created
-                }
-            }
-            waiter?.let { return it.await() }
-            val deferred = owned!!
-            return try {
-                val result = executeCloudRelayProxyCommandWithTargetUncoalesced(
+            val isBulkRead = method in BULK_PAYLOAD_RPC_METHODS
+            val readKey = ReadRequestKey(
+                accountContextHash = currentReadAccountContextHash(),
+                channel = DiagnosticChannel.from(channel).label,
+                targetHostId = initialTargetUuid,
+                resourceId = extractCascadeIdHintForReadKey(payload, contentType),
+                method = method,
+                params = CanonicalRequestParams.fromBytes(payload, contentType),
+                responseFormat = contentType,
+                fieldsSignature = "ignoreOffline=$ignoreCachedOfflineStatus",
+                protocolCapabilitySignature = currentProtocolCapabilitySignature(initialTargetUuid),
+                connectionGeneration = currentReadConnectionGeneration(),
+            )
+            val outcome = readRequestCoordinator.executeWithOutcome(
+                key = readKey,
+                options = ReadExecutionOptions(
+                    ttlMs = ttlMs,
+                    priority = if (method in NON_CRITICAL_METADATA_RPC_METHODS) {
+                        ReadRequestPriority.P4_BACKGROUND
+                    } else {
+                        ReadRequestPriority.P1_ACTIVE_CHAT
+                    },
+                    strength = if (isStrongProbe) ReadRequestStrength.STRONG_PROBE else ReadRequestStrength.STANDARD,
+                    graceMs = if (isBulkRead) {
+                        LastConsumerGracePolicy.IMMEDIATE_CANCEL.graceMs
+                    } else {
+                        LastConsumerGracePolicy.SHORT_300MS.graceMs
+                    },
+                    isHeavyResponse = isBulkRead,
+                ),
+            ) {
+                executeCloudRelayProxyCommandWithTargetUncoalesced(
                     method = method,
                     payload = payload,
                     contentType = contentType,
@@ -4361,30 +4394,17 @@ public class AntigravityKmpRpcClient(
                     ignoreCachedOfflineStatus = ignoreCachedOfflineStatus,
                     allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
                 )
-                stateMutex.withLock {
-                    if (inFlightCoalescedProxyCalls[coalescingKey] === deferred) {
-                        inFlightCoalescedProxyCalls.remove(coalescingKey)
-                    }
-                }
-                deferred.complete(result)
-                result
-            } catch (ce: CancellationException) {
-                stateMutex.withLock {
-                    if (inFlightCoalescedProxyCalls[coalescingKey] === deferred) {
-                        inFlightCoalescedProxyCalls.remove(coalescingKey)
-                    }
-                }
-                deferred.cancel(ce)
-                throw ce
-            } catch (err: Throwable) {
-                stateMutex.withLock {
-                    if (inFlightCoalescedProxyCalls[coalescingKey] === deferred) {
-                        inFlightCoalescedProxyCalls.remove(coalescingKey)
-                    }
-                }
-                deferred.completeExceptionally(err)
-                throw err
             }
+            when (outcome.hitKind) {
+                ReadHitKind.IN_FLIGHT_COALESCED,
+                ReadHitKind.GRACE_REJOIN,
+                -> stateMutex.withLock { coalescedReadHitCount += 1 }
+                ReadHitKind.COMPLETED_CACHE -> stateMutex.withLock { readMicroCacheHitCount += 1 }
+                ReadHitKind.DISPATCHED_FRESH,
+                ReadHitKind.BYPASSED_UNLISTED_OR_DISABLED,
+                -> Unit
+            }
+            return outcome.value
         }
 
         return executeCloudRelayProxyCommandWithTargetUncoalesced(
@@ -4696,19 +4716,6 @@ public class AntigravityKmpRpcClient(
                 )
             }
             val resultPair = decoded to targetUuid
-            if (enableReadMicroCache && !ignoreCachedOfflineStatus && perCallTimeoutMs == null && microCacheTtlMsForMethod(method) != null) {
-                val cacheKey = "mc|$method|$targetUuid|$contentType|${payload.decodeToString()}"
-                stateMutex.withLock {
-                    if (readMicroCache.size >= 32 && cacheKey !in readMicroCache) {
-                        readMicroCache.keys.firstOrNull()?.let { readMicroCache.remove(it) }
-                    }
-                    readMicroCache[cacheKey] = ReadMicroCacheEntry(
-                        response = resultPair,
-                        storedAtMs = currentTimeMillis(),
-                        targetUuid = targetUuid,
-                    )
-                }
-            }
             return resultPair
         }
 
@@ -11149,15 +11156,19 @@ public class AntigravityKmpRpcClient(
         val targetTag = targetUuid?.take(8) ?: "direct"
         val expectedSpan = safeEnd - safeStart
 
-        suspend fun fetchSliceViaBoundedStream(): Pair<List<CascadeStep>, Boolean> {
+        suspend fun fetchSliceViaBoundedStream(
+            sliceStart: Int,
+            sliceEnd: Int,
+        ): Pair<List<CascadeStep>, Boolean> {
+            val sliceExpectedSpan = sliceEnd - sliceStart
             val reqStartMs = currentTimeMillis()
             val opId = operationTrace.nextOperationId()
             val body = buildAgentStateUpdatesRequestBody(
                 cascadeId = cascadeId,
                 subscriberId = "pocket-page-${randomUuidV4()}",
                 strippedFields = stripped,
-                tailStartIndex = safeStart,
-                tailEndIndexExclusive = safeEnd,
+                tailStartIndex = sliceStart,
+                tailEndIndexExclusive = sliceEnd,
                 legacyBackendField = null,
             )
             val stepsByIndex = linkedMapOf<Int, CascadeStep>()
@@ -11181,18 +11192,18 @@ public class AntigravityKmpRpcClient(
                                 val decoded = JsonStepAndSummaryDecoder.decodeAgentStateStepsUpdate(
                                     obj = frameObj,
                                     cascadeId = cascadeId,
-                                    requestedStartIndex = safeStart,
+                                    requestedStartIndex = sliceStart,
                                 )
                                 if (firstFrameDeclaredTotalLength == null && decoded.totalLength != null) {
                                     firstFrameDeclaredTotalLength = decoded.totalLength
                                 }
                                 if (decoded.hasMainTrajectoryUpdate) sawMainTrajectory = true
                                 for (step in decoded.steps) {
-                                    if (step.stepIndex in safeStart until safeEnd) {
+                                    if (step.stepIndex in sliceStart until sliceEnd) {
                                         stepsByIndex[step.stepIndex] = step
                                     }
                                 }
-                                if (stepsByIndex.size >= expectedSpan) {
+                                if (stepsByIndex.size >= sliceExpectedSpan) {
                                     settleJob?.cancel()
                                     throw SnapshotCompleteSignal()
                                 }
@@ -11246,8 +11257,8 @@ public class AntigravityKmpRpcClient(
                         hostTag = OperationDiagnosticTrace.anonymizeTag("h", targetUuid ?: hostKey),
                         timings = DiagnosticPhaseTimings(totalMs = (nowMs - reqStartMs).coerceAtLeast(0L)),
                         stepRange = DiagnosticStepRange(
-                            requestedStart = safeStart,
-                            requestedEndExclusive = safeEnd,
+                            requestedStart = sliceStart,
+                            requestedEndExclusive = sliceEnd,
                             returnedStart = rFirst,
                             returnedEndExclusive = rLast?.plus(1),
                             returnedCount = sorted.size,
@@ -11255,11 +11266,11 @@ public class AntigravityKmpRpcClient(
                         ),
                         wireBytes = frameJsonBytes,
                         decodedBytes = estimatedBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
-                        stateTransition = "initialStepsPageBounds=[$safeStart,$safeEnd) declLen=${firstFrameDeclaredTotalLength ?: -1}",
+                        stateTransition = "initialStepsPageBounds=[$sliceStart,$sliceEnd) declLen=${firstFrameDeclaredTotalLength ?: -1}",
                     ),
                 )
                 logStepSyncDiag(
-                    "StepSync BoundedPage(stream) OK cid=$cidTag target=$targetTag initialStepsPageBounds=[$safeStart,$safeEnd) ret=[${rFirst ?: -1},${(rLast ?: -1) + 1}) steps=${sorted.size} declLen=${firstFrameDeclaredTotalLength ?: -1} wireB=$frameJsonBytes bytes~$estimatedBytes t=${nowMs - reqStartMs}ms"
+                    "StepSync BoundedPage(stream) OK cid=$cidTag target=$targetTag initialStepsPageBounds=[$sliceStart,$sliceEnd) ret=[${rFirst ?: -1},${(rLast ?: -1) + 1}) steps=${sorted.size} declLen=${firstFrameDeclaredTotalLength ?: -1} wireB=$frameJsonBytes bytes~$estimatedBytes t=${nowMs - reqStartMs}ms"
                 )
                 return sorted to true
             }
@@ -11276,63 +11287,106 @@ public class AntigravityKmpRpcClient(
                         hostTag = OperationDiagnosticTrace.anonymizeTag("h", targetUuid ?: hostKey),
                         timings = DiagnosticPhaseTimings(totalMs = (nowMs - reqStartMs).coerceAtLeast(0L)),
                         stepRange = DiagnosticStepRange(
-                            requestedStart = safeStart,
-                            requestedEndExclusive = safeEnd,
+                            requestedStart = sliceStart,
+                            requestedEndExclusive = sliceEnd,
                             totalLength = firstFrameDeclaredTotalLength,
                         ),
                         failureCategory = DiagnosticFailureCategory.CLIENT_TIMEOUT,
                         httpStatus = 504,
-                        stateTransition = "initialStepsPageBounds=[$safeStart,$safeEnd)",
+                        stateTransition = "initialStepsPageBounds=[$sliceStart,$sliceEnd)",
                     ),
                 )
-                throw AntigravityRpcError.HttpError(504, "StreamAgentStateUpdates bounded page [$safeStart..$safeEnd) timed out")
+                throw AntigravityRpcError.HttpError(504, "StreamAgentStateUpdates bounded page [$sliceStart..$sliceEnd) timed out")
             }
             return emptyList<CascadeStep>() to sawMainTrajectory
         }
 
         if (canUseBoundedStream) {
-            var didWakeForPage = false
-            while (true) {
-                try {
-                    val (streamSteps, sawMain) = fetchSliceViaBoundedStream()
-                    if (streamSteps.isNotEmpty()) {
-                        return streamSteps
-                    }
-                    if (sawMain) {
-                        // Host answered StreamAgentStateUpdates authoritatively with 0 steps in [safeStart, safeEnd).
-                        return emptyList()
-                    }
-                    // Stream closed with 0 frames and no mainTrajectoryUpdate (e.g. non-streaming server/mock).
-                    break
-                } catch (e: AntigravityRpcError.Unauthorized) {
-                    throw e
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    if (ProtocolCompatibilityEngine.isMethodUnimplementedError(e)) {
-                        mutateCapabilityProfile(targetUuid) { it.recordMethodUnsupported("StreamAgentStateUpdates") }
-                        break
-                    }
-                    if (e is AntigravityRpcError.HttpError) {
-                        val unknownField = ProtocolCompatibilityEngine.extractUnknownProtoFieldName(e.body)
-                        if (unknownField != null && isOptionalAgentStateRequestField(unknownField)) {
-                            mutateCapabilityProfile(targetUuid) {
-                                it.recordStrippedField(unknownField, forMethod = "StreamAgentStateUpdates")
-                            }
-                            if (unknownField.equals("initialStepsPageBounds", ignoreCase = true) ||
-                                unknownField.equals("initial_steps_page_bounds", ignoreCase = true)
-                            ) {
-                                break
+            class BoundedStreamSliceUnavailable : Exception()
+
+            suspend fun fetchCoordinatedBoundedDelta(delta: StepInterval): List<CascadeStep> {
+                var didWakeForPage = false
+                while (true) {
+                    try {
+                        val (streamSteps, sawMain) = fetchSliceViaBoundedStream(delta.startInclusive, delta.endExclusive)
+                        if (streamSteps.isNotEmpty()) {
+                            return streamSteps
+                        }
+                        if (sawMain) {
+                            // Host answered StreamAgentStateUpdates authoritatively with 0 steps in this slice.
+                            return emptyList()
+                        }
+                        // Stream closed with 0 frames and no mainTrajectoryUpdate (e.g. non-streaming server/mock).
+                        throw BoundedStreamSliceUnavailable()
+                    } catch (e: BoundedStreamSliceUnavailable) {
+                        throw e
+                    } catch (e: AntigravityRpcError.Unauthorized) {
+                        throw e
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        if (ProtocolCompatibilityEngine.isMethodUnimplementedError(e)) {
+                            mutateCapabilityProfile(targetUuid) { it.recordMethodUnsupported("StreamAgentStateUpdates") }
+                            throw BoundedStreamSliceUnavailable()
+                        }
+                        if (e is AntigravityRpcError.HttpError) {
+                            val unknownField = ProtocolCompatibilityEngine.extractUnknownProtoFieldName(e.body)
+                            if (unknownField != null && isOptionalAgentStateRequestField(unknownField)) {
+                                mutateCapabilityProfile(targetUuid) {
+                                    it.recordStrippedField(unknownField, forMethod = "StreamAgentStateUpdates")
+                                }
+                                if (unknownField.equals("initialStepsPageBounds", ignoreCase = true) ||
+                                    unknownField.equals("initial_steps_page_bounds", ignoreCase = true)
+                                ) {
+                                    throw BoundedStreamSliceUnavailable()
+                                }
                             }
                         }
+                        if (!didWakeForPage && !isRemoteCloud && ProtocolCompatibilityEngine.isTrajectoryNotFoundError(e)) {
+                            didWakeForPage = true
+                            loadTrajectory(cascadeId = cascadeId, isCloud = false, instanceUuidOverride = targetUuid)
+                            continue
+                        }
+                        throw e
                     }
-                    if (!didWakeForPage && !isRemoteCloud && ProtocolCompatibilityEngine.isTrajectoryNotFoundError(e)) {
-                        didWakeForPage = true
-                        loadTrajectory(cascadeId = cascadeId, isCloud = false, instanceUuidOverride = targetUuid)
-                        continue
-                    }
-                    throw e
                 }
+            }
+
+            try {
+                val rangeScope = StepRangeScopeKey(
+                    accountContextHash = currentReadAccountContextHash(),
+                    channel = DiagnosticChannel.from(channel, isDirectCloud = isRemoteCloud).label,
+                    targetHostId = targetUuid ?: hostKey,
+                    resourceId = cascadeId,
+                    method = "StreamAgentStateUpdates(boundedPage)",
+                    responseFormat = "stream-bounded-page",
+                    fieldsSignature = stripped.sorted().joinToString(","),
+                    protocolCapabilitySignature = currentProtocolCapabilitySignature(targetUuid),
+                    connectionGeneration = currentReadConnectionGeneration(),
+                )
+                val outcome = readRequestCoordinator.executeStepRange(
+                    scopeKey = rangeScope,
+                    requestedInterval = StepInterval(safeStart, safeEnd),
+                    options = ReadExecutionOptions(
+                        ttlMs = if (enableReadMicroCache && perCallTimeoutMs == null) {
+                            ReadTtlPolicy.COMPLETED_LATEST_MS
+                        } else {
+                            0L
+                        },
+                        priority = ReadRequestPriority.P1_ACTIVE_CHAT,
+                        strength = if (perCallTimeoutMs != null) {
+                            ReadRequestStrength.STRONG_PROBE
+                        } else {
+                            ReadRequestStrength.STANDARD
+                        },
+                        graceMs = LastConsumerGracePolicy.SHORT_300MS.graceMs,
+                    ),
+                    stepIndexOf = { it.stepIndex },
+                    fetchDelta = { delta, _ -> fetchCoordinatedBoundedDelta(delta) },
+                )
+                return outcome.steps
+            } catch (_: BoundedStreamSliceUnavailable) {
+                // Fall through cleanly to bounded legacy fallback below.
             }
         }
 
@@ -20132,6 +20186,7 @@ public class AntigravityKmpRpcClient(
     )
 
     public fun close() {
+        readRequestCoordinator.shutdownNow()
         relaySegmentProbeScope.cancel()
         if (ownsHttpClients) {
             runCatching { httpClient.close() }

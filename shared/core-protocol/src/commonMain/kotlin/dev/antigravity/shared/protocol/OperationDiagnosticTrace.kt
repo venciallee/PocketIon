@@ -188,6 +188,11 @@ public data class OperationDiagnosticCounters(
     public val preloadNegativeCached: Long = 0L,
     public val preloadPreempted: Long = 0L,
     public val preloadWastedBytes: Long = 0L,
+    public val sharedReadHits: Long = 0L,
+    public val wrongReuseCount: Long = 0L,
+    public val graceRejoinHits: Long = 0L,
+    public val wastedCancelBytes: Long = 0L,
+    public val duplicateDecodeCount: Long = 0L,
     public val poolResetsByReason: Map<String, Long> = emptyMap(),
     public val evictionsByReason: Map<String, Long> = emptyMap(),
     public val failuresByCategory: Map<DiagnosticFailureCategory, Long> = emptyMap(),
@@ -330,6 +335,41 @@ public class OperationDiagnosticTrace(
         }
     }
 
+    public fun recordSharedReadHit(count: Long = 1L) {
+        if (count <= 0L) return
+        state.update { prev ->
+            prev.copy(counters = prev.counters.copy(sharedReadHits = prev.counters.sharedReadHits + count))
+        }
+    }
+
+    public fun recordWrongReuse(count: Long = 1L) {
+        if (count <= 0L) return
+        state.update { prev ->
+            prev.copy(counters = prev.counters.copy(wrongReuseCount = prev.counters.wrongReuseCount + count))
+        }
+    }
+
+    public fun recordGraceRejoinHit(count: Long = 1L) {
+        if (count <= 0L) return
+        state.update { prev ->
+            prev.copy(counters = prev.counters.copy(graceRejoinHits = prev.counters.graceRejoinHits + count))
+        }
+    }
+
+    public fun recordWastedCancelBytes(bytes: Long) {
+        if (bytes <= 0L) return
+        state.update { prev ->
+            prev.copy(counters = prev.counters.copy(wastedCancelBytes = prev.counters.wastedCancelBytes + bytes))
+        }
+    }
+
+    public fun recordDuplicateDecode(count: Long = 1L) {
+        if (count <= 0L) return
+        state.update { prev ->
+            prev.copy(counters = prev.counters.copy(duplicateDecodeCount = prev.counters.duplicateDecodeCount + count))
+        }
+    }
+
     /** Formats concise, anonymized diagnostic lines for `connectionDiagnosticsReport()`. */
     public fun formatReportLines(nowMs: Long, maxRecentLines: Int = DEFAULT_REPORT_RECENT_LINES): List<String> {
         val snap = state.value
@@ -341,6 +381,11 @@ public class OperationDiagnosticTrace(
             c.cacheL2Hits > 0L ||
             c.cacheMisses > 0L ||
             c.preloadFetched > 0L ||
+            c.sharedReadHits > 0L ||
+            c.wrongReuseCount > 0L ||
+            c.graceRejoinHits > 0L ||
+            c.wastedCancelBytes > 0L ||
+            c.duplicateDecodeCount > 0L ||
             c.poolResetsByReason.isNotEmpty() ||
             c.failuresByCategory.isNotEmpty()
         if (snap.records.isEmpty() && !hasAnyCounter) return emptyList()
@@ -355,6 +400,13 @@ public class OperationDiagnosticTrace(
                     "Preload Stats: queued=${c.preloadQueued} fetched=${c.preloadFetched} useful=${c.preloadUsefulHits} " +
                         "skippedBudget=${c.preloadSkippedBudget} negCached=${c.preloadNegativeCached} " +
                         "preempted=${c.preloadPreempted} wastedKB=${c.preloadWastedBytes / 1_024L}",
+                )
+            }
+            if (c.sharedReadHits > 0L || c.wrongReuseCount > 0L || c.graceRejoinHits > 0L || c.wastedCancelBytes > 0L || c.duplicateDecodeCount > 0L) {
+                add(
+                    "Read Coalescing: sharedHits=${c.sharedReadHits} graceRejoin=${c.graceRejoinHits} " +
+                        "wrongReuse=${c.wrongReuseCount} dupDecode=${c.duplicateDecodeCount} " +
+                        "wastedCancelKB=${c.wastedCancelBytes / 1_024L}",
                 )
             }
             if (c.failuresByCategory.isNotEmpty()) {

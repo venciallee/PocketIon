@@ -123,6 +123,37 @@ public enum ConnectionPowerPolicy: Sendable {
     public static let adaptiveUnaryTimeoutMinSeconds: TimeInterval = 8.0
     public static let adaptiveUnaryTimeoutMaxSeconds: TimeInterval = 20.0
 
+    private final class AtomicBoolFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var storage: Bool
+
+        init(_ initialValue: Bool) {
+            self.storage = initialValue
+        }
+
+        var value: Bool {
+            get {
+                lock.lock()
+                defer { lock.unlock() }
+                return storage
+            }
+            set {
+                lock.lock()
+                storage = newValue
+                lock.unlock()
+            }
+        }
+    }
+
+    private static let readRequestCoalescingFlag = AtomicBoolFlag(true)
+
+    /// Internal rollback flag for unified read request coalescing, monotonic completed-result reuse,
+    /// and bounded step-range subtraction. Intentionally not exposed as a user-facing UI toggle.
+    public static var enableReadRequestCoalescing: Bool {
+        get { readRequestCoalescingFlag.value }
+        set { readRequestCoalescingFlag.value = newValue }
+    }
+
     /// Clamping bounds (seconds) for server-returned `Retry-After` headers on HTTP 429 / 503.
     public static let retryAfterMinSeconds: TimeInterval = 1.0
     public static let retryAfterMaxSeconds: TimeInterval = 30.0

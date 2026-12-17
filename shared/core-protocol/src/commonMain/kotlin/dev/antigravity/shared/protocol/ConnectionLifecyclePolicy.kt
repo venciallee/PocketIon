@@ -325,4 +325,11 @@ public object ConnectionPowerPolicy {
         val doe = yoe * 365L + yoe / 4L - yoe / 100L + doy
         return era * 146_097L + doe - 719_468L
     }
+
+    /**
+     * Internal rollback flag for unified read request coalescing, short-TTL monotonic reuse,
+     * and bounded step-range subtraction. Intentionally not exposed as a user-facing UI toggle.
+     */
+    @kotlin.concurrent.Volatile
+    public var enableReadRequestCoalescing: Boolean = true
 }
