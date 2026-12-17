@@ -545,6 +545,7 @@ extension AntigravitySessionStore {
         let sendTaskToken = UUID()
         if !sendChainKey.isEmpty {
             inFlightSendCountByChainKey[sendChainKey, default: 0] += 1
+            syncObservedInFlightSendCascadeIds()
         }
         let sendTask = Task { [weak self] in
             defer {
@@ -558,6 +559,7 @@ extension AntigravitySessionStore {
                     if self.inFlightSendTailByChainKey[sendChainKey]?.token == sendTaskToken {
                         self.inFlightSendTailByChainKey.removeValue(forKey: sendChainKey)
                     }
+                    self.syncObservedInFlightSendCascadeIds()
                 }
             }
 

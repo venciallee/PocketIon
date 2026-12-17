@@ -29,15 +29,19 @@ extension ConnectionPowerPolicy {
     }
 }
 
-/// Five-tier adaptive network quality classification mirrored identically from KMP
+/// Six-tier adaptive network quality classification mirrored identically from KMP
 /// `AdaptiveNetworkPolicy.kt` to size initial windows, history pages, ordinary read concurrency,
 /// and smart-preload byte budgets.
+///
+/// `.temporarilyUnreachable` enforces cache-only reads (`ordinaryReadConcurrency == 0`) for a
+/// specific circuit-open/unreachable target until a half-open verification probe succeeds.
 public enum NetworkQualityTier: String, Sendable, Equatable {
     case excellentWiFi = "EXCELLENT_WIFI"
     case normalWiFi = "NORMAL_WIFI"
     case cellular5G = "CELLULAR_5G"
     case weak = "WEAK"
     case veryWeak = "VERY_WEAK"
+    case temporarilyUnreachable = "TEMPORARILY_UNREACHABLE"
 
     public var rank: Int {
         switch self {
@@ -46,6 +50,7 @@ public enum NetworkQualityTier: String, Sendable, Equatable {
         case .cellular5G: return 2
         case .weak: return 3
         case .veryWeak: return 4
+        case .temporarilyUnreachable: return 5
         }
     }
 
@@ -57,6 +62,7 @@ public enum NetworkQualityTier: String, Sendable, Equatable {
         case .cellular5G: return .normalWiFi
         case .weak: return .cellular5G
         case .veryWeak: return .weak
+        case .temporarilyUnreachable: return .veryWeak
         }
     }
 
@@ -68,6 +74,7 @@ public enum NetworkQualityTier: String, Sendable, Equatable {
         case .cellular5G: return .weak
         case .weak: return .veryWeak
         case .veryWeak: return .veryWeak
+        case .temporarilyUnreachable: return .temporarilyUnreachable
         }
     }
 
@@ -128,6 +135,11 @@ public struct NetworkQualityBudget: Sendable, Equatable {
             perMinutePreloadMaxBytes > 0
     }
 
+    /// `true` when the target host is temporarily unreachable / circuit-open and restricted to cache-only reads.
+    public var isCacheOnly: Bool {
+        tier == .temporarilyUnreachable || ordinaryReadConcurrency <= 0
+    }
+
     /// Returns a copy of this budget with all speculative background preload quotas disabled
     /// while preserving interactive read windows and concurrency.
     public func withoutSpeculativePreload(ordinaryReadConcurrencyCap: Int? = nil) -> NetworkQualityBudget {
@@ -155,6 +167,7 @@ public struct NetworkQualityBudget: Sendable, Equatable {
         case .cellular5G: return 2
         case .weak: return 1
         case .veryWeak: return 1
+        case .temporarilyUnreachable: return 0
         }
     }
 
@@ -240,6 +253,22 @@ public struct NetworkQualityBudget: Sendable, Equatable {
                 ordinaryReadConcurrency: 1,
                 perDesktopBulkConcurrency: 1
             )
+        case .temporarilyUnreachable:
+            return NetworkQualityBudget(
+                tier: tier,
+                initialWindowSteps: 0,
+                historyPageSteps: 0,
+                completedUnreadPreloadSteps: 0,
+                runningPreloadSteps: 0,
+                maxPreloadCandidates: 0,
+                relayPreloadConcurrency: 0,
+                runningMinRefreshIntervalSeconds: .infinity,
+                adjacentPagePrefetchDepth: 0,
+                perPreloadMaxBytes: 0,
+                perMinutePreloadMaxBytes: 0,
+                ordinaryReadConcurrency: 0,
+                perDesktopBulkConcurrency: 0
+            )
         }
     }
 }
@@ -321,15 +350,27 @@ public final class AdaptiveNetworkQualityTracker: @unchecked Sendable {
     private static let tunnelDegradedWindowSeconds: TimeInterval = 25.0
     private static let minStepFloor: Int = 5
     private static let maxTrackedSessions: Int = 64
+    private static let maxTrackedTargets: Int = 32
+
+    private final class TargetQualityState {
+        var controlEwmaRttMs: Double = 0.0
+        var controlRttSampleCount: Int = 0
+        var recentOutcomeTimedOut: [Bool] = []
+        var lastTunnelDegradedAt: TimeInterval = 0.0
+        var isTemporarilyUnreachable: Bool = false
+    }
 
     private let lock = NSLock()
     private let clock: @Sendable () -> TimeInterval
     private var controlEwmaRttMs: Double = 0.0
+    private var controlRttSampleCount: Int = 0
     private var ewmaTtfbMs: Double = 0.0
     private var ewmaThroughputBytesPerSec: Double = 0.0
     private var ewmaBytesPerStep: Double = Double(defaultBytesPerStep)
     private var ewmaBytesPerStepBySession: [String: Double] = [:]
     private var sessionAccessOrder: [String] = []
+    private var targetStates: [String: TargetQualityState] = [:]
+    private var targetAccessOrder: [String] = []
     private var recentOutcomeTimedOut: [Bool] = []
     private var preloadByteHistory: [(timestamp: TimeInterval, bytes: Int64)] = []
     private var lastTunnelDegradedAt: TimeInterval = 0.0
@@ -338,7 +379,28 @@ public final class AdaptiveNetworkQualityTracker: @unchecked Sendable {
         self.clock = clock
     }
 
-    public func recordControlRttSample(rttMs: Double) {
+    private func normalizeTargetId(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
+    private func getOrCreateTargetStateLocked(_ cleanTargetId: String) -> TargetQualityState {
+        if let existing = targetStates[cleanTargetId] {
+            return existing
+        }
+        if targetAccessOrder.count >= Self.maxTrackedTargets {
+            let evicted = targetAccessOrder.removeFirst()
+            targetStates.removeValue(forKey: evicted)
+        }
+        let created = TargetQualityState()
+        targetStates[cleanTargetId] = created
+        targetAccessOrder.append(cleanTargetId)
+        return created
+    }
+
+    public func recordControlRttSample(rttMs: Double, targetId: String? = nil) {
         guard rttMs > 0 else { return }
         let clamped = min(max(rttMs, 1.0), 30_000.0)
         lock.lock()
@@ -348,7 +410,19 @@ public final class AdaptiveNetworkQualityTracker: @unchecked Sendable {
         } else {
             controlEwmaRttMs = Self.controlRttAlpha * clamped + (1.0 - Self.controlRttAlpha) * controlEwmaRttMs
         }
-        appendOutcomeLocked(timedOut: false)
+        controlRttSampleCount += 1
+        appendOutcomeLocked(into: &recentOutcomeTimedOut, timedOut: false)
+        if let cleanTarget = normalizeTargetId(targetId) {
+            let target = getOrCreateTargetStateLocked(cleanTarget)
+            if target.controlEwmaRttMs <= 0 {
+                target.controlEwmaRttMs = clamped
+            } else {
+                target.controlEwmaRttMs = Self.controlRttAlpha * clamped + (1.0 - Self.controlRttAlpha) * target.controlEwmaRttMs
+            }
+            target.controlRttSampleCount += 1
+            target.isTemporarilyUnreachable = false
+            appendOutcomeLocked(into: &target.recentOutcomeTimedOut, timedOut: false)
+        }
     }
 
     public func recordTtfbSample(ttfbMs: Double) {
@@ -375,20 +449,88 @@ public final class AdaptiveNetworkQualityTracker: @unchecked Sendable {
         } else {
             ewmaThroughputBytesPerSec = Self.bytesPerStepAlpha * bytesPerSec + (1.0 - Self.bytesPerStepAlpha) * ewmaThroughputBytesPerSec
         }
-        appendOutcomeLocked(timedOut: false)
+        appendOutcomeLocked(into: &recentOutcomeTimedOut, timedOut: false)
     }
 
-    public func recordRequestOutcome(timedOut: Bool) {
+    public func recordRequestOutcome(timedOut: Bool, targetId: String? = nil) {
         lock.lock()
         defer { lock.unlock() }
-        appendOutcomeLocked(timedOut: timedOut)
+        if let cleanTarget = normalizeTargetId(targetId) {
+            let target = getOrCreateTargetStateLocked(cleanTarget)
+            appendOutcomeLocked(into: &target.recentOutcomeTimedOut, timedOut: timedOut)
+        } else {
+            appendOutcomeLocked(into: &recentOutcomeTimedOut, timedOut: timedOut)
+        }
     }
 
-    public func recordTunnelDegraded(now: TimeInterval? = nil) {
+    public func recordTunnelDegraded(now: TimeInterval? = nil, targetId: String? = nil) {
         let ts = now ?? clock()
         lock.lock()
         defer { lock.unlock() }
-        lastTunnelDegradedAt = ts
+        if let cleanTarget = normalizeTargetId(targetId) {
+            getOrCreateTargetStateLocked(cleanTarget).lastTunnelDegradedAt = ts
+        } else {
+            lastTunnelDegradedAt = ts
+        }
+    }
+
+    /// Marks or clears a per-target `TEMPORARILY_UNREACHABLE` (cache-only) state until half-open probe succeeds.
+    public func setTargetTemporarilyUnreachable(targetId: String, unreachable: Bool) {
+        guard let cleanTarget = normalizeTargetId(targetId) else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        getOrCreateTargetStateLocked(cleanTarget).isTemporarilyUnreachable = unreachable
+    }
+
+    public func isTargetTemporarilyUnreachable(targetId: String?) -> Bool {
+        guard let cleanTarget = normalizeTargetId(targetId) else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        return targetStates[cleanTarget]?.isTemporarilyUnreachable == true
+    }
+
+    /// Applies real live telemetry bridged from KMP's `AdaptiveNetworkQualityTracker` so iOS
+    /// produces identical tier/window/concurrency decisions to Android.
+    public func applyLiveKmpTelemetry(
+        targetId: String?,
+        controlEwmaRttMs: Int64,
+        controlRttSampleCount: Int,
+        ttfbEwmaMs: Int64,
+        throughputBytesPerSec: Int64,
+        timeoutRate: Double,
+        isTunnelDegraded: Bool,
+        isCircuitOpen: Bool,
+        now: TimeInterval? = nil
+    ) {
+        let ts = now ?? clock()
+        lock.lock()
+        defer { lock.unlock() }
+        if ttfbEwmaMs > 0 {
+            self.ewmaTtfbMs = Double(min(max(ttfbEwmaMs, 1), 30_000))
+        }
+        if throughputBytesPerSec > 0 {
+            self.ewmaThroughputBytesPerSec = Double(throughputBytesPerSec)
+        }
+        let total = Self.outcomeWindowSize
+        let bad = min(total, max(0, Int((max(0.0, timeoutRate) * Double(total)).rounded())))
+        let syncedOutcomes = Array(repeating: true, count: bad) + Array(repeating: false, count: total - bad)
+        if let cleanTarget = normalizeTargetId(targetId) {
+            let target = getOrCreateTargetStateLocked(cleanTarget)
+            if controlRttSampleCount > 0 && controlEwmaRttMs > 0 {
+                target.controlEwmaRttMs = Double(min(max(controlEwmaRttMs, 1), 30_000))
+                target.controlRttSampleCount = max(target.controlRttSampleCount, controlRttSampleCount)
+            }
+            target.lastTunnelDegradedAt = isTunnelDegraded ? ts : 0.0
+            target.isTemporarilyUnreachable = isCircuitOpen
+            target.recentOutcomeTimedOut = syncedOutcomes
+        } else {
+            if controlRttSampleCount > 0 && controlEwmaRttMs > 0 {
+                self.controlEwmaRttMs = Double(min(max(controlEwmaRttMs, 1), 30_000))
+                self.controlRttSampleCount = max(self.controlRttSampleCount, controlRttSampleCount)
+            }
+            self.lastTunnelDegradedAt = isTunnelDegraded ? ts : 0.0
+            self.recentOutcomeTimedOut = syncedOutcomes
+        }
     }
 
     public func recordPayloadBytesPerStep(payloadBytes: Int64, stepCount: Int, cascadeId: String? = nil) {
@@ -431,10 +573,26 @@ public final class AdaptiveNetworkQualityTracker: @unchecked Sendable {
         return preloadByteHistory.reduce(0) { $0 + $1.bytes }
     }
 
-    public func currentControlEwmaRttMs() -> Int64 {
+    public func currentControlEwmaRttMs(targetId: String? = nil) -> Int64 {
         lock.lock()
         defer { lock.unlock() }
+        if let cleanTarget = normalizeTargetId(targetId),
+           let target = targetStates[cleanTarget],
+           target.controlRttSampleCount > 0 {
+            return Int64(target.controlEwmaRttMs.rounded())
+        }
         return Int64(controlEwmaRttMs.rounded())
+    }
+
+    public func controlRttSampleCount(targetId: String? = nil) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        if let cleanTarget = normalizeTargetId(targetId),
+           let target = targetStates[cleanTarget],
+           target.controlRttSampleCount > 0 {
+            return target.controlRttSampleCount
+        }
+        return controlRttSampleCount
     }
 
     public func currentTtfbEwmaMs() -> Int64 {
@@ -462,12 +620,20 @@ public final class AdaptiveNetworkQualityTracker: @unchecked Sendable {
         return max(256, Int64(raw.rounded()))
     }
 
-    public func currentTimeoutRate() -> Double {
+    public func currentTimeoutRate(targetId: String? = nil) -> Double {
         lock.lock()
         defer { lock.unlock() }
-        guard !recentOutcomeTimedOut.isEmpty else { return 0.0 }
-        let count = recentOutcomeTimedOut.filter { $0 }.count
-        return Double(count) / Double(recentOutcomeTimedOut.count)
+        let queue: [Bool]
+        if let cleanTarget = normalizeTargetId(targetId),
+           let target = targetStates[cleanTarget],
+           !target.recentOutcomeTimedOut.isEmpty {
+            queue = target.recentOutcomeTimedOut
+        } else {
+            queue = recentOutcomeTimedOut
+        }
+        guard !queue.isEmpty else { return 0.0 }
+        let count = queue.filter { $0 }.count
+        return Double(count) / Double(queue.count)
     }
 
     public func classify(
@@ -479,26 +645,75 @@ public final class AdaptiveNetworkQualityTracker: @unchecked Sendable {
         isLowPowerMode: Bool = false,
         enableSpeculativePreload: Bool = ConnectionPowerPolicy.enableSpeculativePreload
     ) -> NetworkQualityBudget {
+        classifyForTarget(
+            targetId: nil,
+            isReachable: isReachable,
+            isExpensiveOrCellular: isExpensiveOrCellular,
+            isConstrainedLowData: isConstrainedLowData,
+            isTunnelDegraded: isTunnelDegraded,
+            isCircuitOpen: false,
+            now: now,
+            isLowPowerMode: isLowPowerMode,
+            enableSpeculativePreload: enableSpeculativePreload
+        )
+    }
+
+    /// Per-target network quality classification mirrored 1:1 from KMP `AdaptiveNetworkPolicy.kt`.
+    /// - 0 RTT samples (`rttMs == 0`) starts conservatively at `.normalWiFi` (NEVER `.excellentWiFi`).
+    /// - `isCircuitOpen` or per-target `TEMPORARILY_UNREACHABLE` returns cache-only `.temporarilyUnreachable`.
+    public func classifyForTarget(
+        targetId: String?,
+        isReachable: Bool,
+        isExpensiveOrCellular: Bool,
+        isConstrainedLowData: Bool,
+        isTunnelDegraded: Bool = false,
+        isCircuitOpen: Bool = false,
+        now: TimeInterval? = nil,
+        isLowPowerMode: Bool = false,
+        enableSpeculativePreload: Bool = ConnectionPowerPolicy.enableSpeculativePreload
+    ) -> NetworkQualityBudget {
+        let ts = now ?? clock()
+        let cleanTarget = normalizeTargetId(targetId)
+        lock.lock()
+        let targetState = cleanTarget.flatMap { targetStates[$0] }
+        let targetUnreachable = isCircuitOpen || (targetState?.isTemporarilyUnreachable == true)
+        if targetUnreachable {
+            lock.unlock()
+            return NetworkQualityBudget.forTier(.temporarilyUnreachable)
+        }
         guard isReachable else {
+            lock.unlock()
             return NetworkQualityBudget.forTier(.veryWeak)
         }
-        let ts = now ?? clock()
-        lock.lock()
-        let timeoutRate: Double = recentOutcomeTimedOut.isEmpty
+        let outcomeQueue = (targetState?.recentOutcomeTimedOut.isEmpty == false)
+            ? targetState!.recentOutcomeTimedOut
+            : recentOutcomeTimedOut
+        let timeoutRate: Double = outcomeQueue.isEmpty
             ? 0.0
-            : Double(recentOutcomeTimedOut.filter { $0 }.count) / Double(recentOutcomeTimedOut.count)
-        let rttMs = Int64(controlEwmaRttMs.rounded())
-        let recentTunnelBad = lastTunnelDegradedAt > 0 && (ts - lastTunnelDegradedAt) >= 0 && (ts - lastTunnelDegradedAt) <= Self.tunnelDegradedWindowSeconds
+            : Double(outcomeQueue.filter { $0 }.count) / Double(outcomeQueue.count)
+        let sampleCount = (targetState?.controlRttSampleCount ?? 0) > 0
+            ? targetState!.controlRttSampleCount
+            : controlRttSampleCount
+        let rttDouble = (targetState?.controlRttSampleCount ?? 0) > 0
+            ? targetState!.controlEwmaRttMs
+            : controlEwmaRttMs
+        let rttMs = Int64(rttDouble.rounded())
+        let targetTunnelBad = (targetState?.lastTunnelDegradedAt ?? 0.0) > 0
+            && (ts - targetState!.lastTunnelDegradedAt) >= 0
+            && (ts - targetState!.lastTunnelDegradedAt) <= Self.tunnelDegradedWindowSeconds
+        let globalTunnelBad = lastTunnelDegradedAt > 0
+            && (ts - lastTunnelDegradedAt) >= 0
+            && (ts - lastTunnelDegradedAt) <= Self.tunnelDegradedWindowSeconds
         lock.unlock()
 
         let tier: NetworkQualityTier
-        if timeoutRate >= 0.40 || rttMs >= 2_500 || isTunnelDegraded || recentTunnelBad {
+        if timeoutRate >= 0.40 || rttMs >= 2_500 || isTunnelDegraded || targetTunnelBad || globalTunnelBad {
             tier = .veryWeak
         } else if isConstrainedLowData || timeoutRate >= 0.20 || rttMs >= 1_200 {
             tier = .weak
         } else if isExpensiveOrCellular {
             tier = .cellular5G
-        } else if rttMs <= 350 && timeoutRate < 0.05 {
+        } else if sampleCount > 0 && rttMs >= 1 && rttMs <= 350 && timeoutRate < 0.05 {
             tier = .excellentWiFi
         } else {
             tier = .normalWiFi
@@ -529,6 +744,7 @@ public final class AdaptiveNetworkQualityTracker: @unchecked Sendable {
             case .cellular5G: maxBytes = 524_288
             case .weak: maxBytes = 262_144
             case .veryWeak: maxBytes = 131_072
+            case .temporarilyUnreachable: maxBytes = 0
             }
         }
         guard maxBytes > 0 else { return 0 }
@@ -552,21 +768,24 @@ public final class AdaptiveNetworkQualityTracker: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         controlEwmaRttMs = 0.0
+        controlRttSampleCount = 0
         ewmaTtfbMs = 0.0
         ewmaThroughputBytesPerSec = 0.0
         ewmaBytesPerStep = Double(Self.defaultBytesPerStep)
         ewmaBytesPerStepBySession.removeAll()
         sessionAccessOrder.removeAll()
+        targetStates.removeAll()
+        targetAccessOrder.removeAll()
         recentOutcomeTimedOut.removeAll()
         preloadByteHistory.removeAll()
         lastTunnelDegradedAt = 0.0
     }
 
-    private func appendOutcomeLocked(timedOut: Bool) {
-        if recentOutcomeTimedOut.count >= Self.outcomeWindowSize {
-            recentOutcomeTimedOut.removeFirst()
+    private func appendOutcomeLocked(into queue: inout [Bool], timedOut: Bool) {
+        if queue.count >= Self.outcomeWindowSize {
+            queue.removeFirst()
         }
-        recentOutcomeTimedOut.append(timedOut)
+        queue.append(timedOut)
     }
 
     private func pruneExpiredPreloadBytesLocked(now: TimeInterval) {
@@ -611,6 +830,7 @@ public final class AdaptiveCongestionController: @unchecked Sendable {
     private var lastCongestionLevel: CongestionLevel = .none
     private var stableSinceMs: Int64?
     private var consecutiveHealthySamples: Int = 0
+    private var hasObservedRttSample: Bool = false
 
     public init(
         clockMs: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1_000.0) },
@@ -635,6 +855,9 @@ public final class AdaptiveCongestionController: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
 
+        if signals.controlRttMs > 0 {
+            hasObservedRttSample = true
+        }
         let rawTier = classifyRawTier(signals)
         let congestionLevel = classifyCongestionLevel(signals)
         let congestionFloorTier: NetworkQualityTier
@@ -647,7 +870,13 @@ public final class AdaptiveCongestionController: @unchecked Sendable {
             congestionFloorTier = .veryWeak
         }
 
-        if congestionFloorTier.rank > currentTier.rank {
+        let unmeasuredExplicitInitial = !hasObservedRttSample
+            && signals.controlRttMs <= 0
+            && congestionLevel == .none
+            && rawTier == .normalWiFi
+            && currentTier == .excellentWiFi
+
+        if congestionFloorTier.rank > currentTier.rank && !unmeasuredExplicitInitial {
             currentTier = congestionFloorTier
             stableSinceMs = nil
             consecutiveHealthySamples = 0
@@ -712,6 +941,7 @@ public final class AdaptiveCongestionController: @unchecked Sendable {
         lastCongestionLevel = .none
         stableSinceMs = nil
         consecutiveHealthySamples = 0
+        hasObservedRttSample = false
     }
 
     private func classifyRawTier(_ s: CongestionSignals) -> NetworkQualityTier {
@@ -724,7 +954,7 @@ public final class AdaptiveCongestionController: @unchecked Sendable {
         if s.isExpensiveOrCellular {
             return .cellular5G
         }
-        if s.controlRttMs >= 0 && s.controlRttMs <= 350 && s.timeoutRate < 0.05 {
+        if s.controlRttMs >= 1 && s.controlRttMs <= 350 && s.timeoutRate < 0.05 {
             return .excellentWiFi
         }
         return .normalWiFi
