@@ -104,13 +104,6 @@ final class DrawerRefreshJournal: Sendable {
     }
 }
 
-struct HostRefreshFlight {
-    let id: String
-    let started: TimeInterval
-    let forced: Bool
-    let task: Task<Bool, Never>
-}
-
 extension AntigravitySessionStore {
     internal func refreshEvidence(_ scope: AgentsHostFilterScope) -> String {
         let host: String

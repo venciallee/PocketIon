@@ -21,7 +21,7 @@ final class DrawerRefreshJournalTests: XCTestCase {
             calls += 1
             throw AntigravityRPCError.httpError(statusCode: 504, body: "private-body")
         }
-        let auto = store.ensureInFlightHostRefreshTask(store.selectedHostScope)
+        let auto = store.ensureInFlightHostRefreshTask(store.selectedHostScope, forceFullSync: true)
         await store.refreshFromDrawerPull()
         _ = await auto.value
         XCTAssertEqual(calls, 1)
@@ -29,7 +29,7 @@ final class DrawerRefreshJournalTests: XCTestCase {
         let restored = DrawerRefreshJournal(file: file)
         await restored.drain()
         let report = restored.report()
-        for expected in ["pull scope=h#", "join task=", "forced=false requested=true", "error=rpc-504", "pull-end reachable=false"] {
+        for expected in ["pull scope=h#", "join task=", "forced=true requested=true", "error=rpc-504", "pull-end reachable=false"] {
             XCTAssertTrue(report.contains(expected), report)
         }
         XCTAssertFalse(report.contains("private"))
@@ -53,9 +53,9 @@ final class DrawerRefreshJournalTests: XCTestCase {
             return ScopedWorkspaceSyncResult(workspaces: [], summaries: [])
         }
         let old = store.ensureInFlightHostRefreshTask(scope)
-        old.cancel()
-        store.inFlightHostRefreshTasks.removeAll()
-        let replacement = store.ensureInFlightHostRefreshTask(scope)
+        let replacement = store.ensureInFlightHostRefreshTask(scope, forceFullSync: true)
+        XCTAssertTrue(old.isCancelled)
+        XCTAssertTrue(store.refreshJournal.report().contains("replace task="))
         _ = await old.value
         XCTAssertNotNil(store.inFlightHostRefreshTasks[scope.id])
         for _ in 0..<100 where continuation == nil { await Task.yield() }

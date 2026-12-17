@@ -738,6 +738,9 @@ public final class AntigravitySessionStore {
         PermissionRuleEntry(list: .deny, action: .readFile, target: "~/.ssh/**")
     ]
     public var conversationOverview: ConversationOverviewSnapshot = ConversationOverviewSnapshot()
+    public var liveSwarmBoardByCascadeId: [String: SwarmBoardPayload] = [:]
+    public var isRefreshingSwarmBoard: Bool = false
+    public var lastSwarmBoardError: String? = nil
     public var resolvedPullRequestsByKey: [String: GitHubPullRequestInfo] = [:]
     internal var externallyOpenedPullRequestKeys: Set<String> = []
     public var latestAppUpdateResult: AppUpdateCheckResult? = nil
@@ -1127,8 +1130,14 @@ public final class AntigravitySessionStore {
     public var nextReconnectAt: Date? = nil
     public var pendingOutboxCount: Int = 0
     public var selectedHostScope: AgentsHostFilterScope = .allHosts
+    public var selectionGeneration: Int64 = 0
     public var isSwitchingHost: Bool = false
+    public var isVerifyingSelectedHost: Bool = false
+    public var verifyingTargetHostId: String? = nil
+    public var isHydratingSelectedHostMetadata: Bool = false
+    public var targetVerificationState: HostTargetVerificationState? = nil
     public var refreshingHostScopeKeys: Set<String> = []
+    @ObservationIgnored public let deviceSwitchTelemetry = DeviceSwitchTelemetryRecorder()
     public var hostCapabilitiesByKey: [String: HostCapabilityProfile] = [:]
     public var compatibilityNoticeText: String? = nil {
         didSet {
@@ -1426,9 +1435,20 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var preloadPersistDebounceTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var pendingPersistHostKeys: Set<String> = []
     @ObservationIgnored internal var hostSwitchTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var deferredMenuHostSwitchTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var hostSwitchGeneration: UInt64 = 0
     @ObservationIgnored internal var refreshJournal = DrawerRefreshJournal.shared
-    @ObservationIgnored internal var inFlightHostRefreshTasks: [String: HostRefreshFlight] = [:]
+    @ObservationIgnored internal var hostRefreshStartedByKey: [String: TimeInterval] = [:]
+    @ObservationIgnored internal var inFlightHostRefreshTasks: [String: Task<Bool, Never>] = [:]
+    @ObservationIgnored internal var inFlightHostRefreshForceFullByKey: [String: Bool] = [:]
+    @ObservationIgnored internal var inFlightHostRefreshTokenByKey: [String: UInt64] = [:]
+    @ObservationIgnored internal var nextHostRefreshToken: UInt64 = 0
+    @ObservationIgnored internal var activeSummaryStreamTargetKey: String? = nil
+    @ObservationIgnored internal var credentialPersistGeneration: UInt64 = 0
+    @ObservationIgnored internal var credentialPersistTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var summaryRevisionByHostKey: [String: Int64] = [:]
+    @ObservationIgnored internal var confirmedSyncedAtByHostKey: [String: Date] = [:]
+    @ObservationIgnored internal var cachedSlashCommandsByHostId: [String: [SlashCommandItem]] = [:]
     @ObservationIgnored internal var activeRefreshCount: Int = 0
     @ObservationIgnored internal var locallyViewedAtByCascadeId: [String: Date] = [:]
     internal var optimisticActiveUntilByCascadeId: [String: Date] = [:]
@@ -2101,6 +2121,7 @@ public final class AntigravitySessionStore {
 
     internal func cancelAllSummaryStreams() {
         summaryStreamGeneration &+= 1
+        activeSummaryStreamTargetKey = nil
         kmpSummaryStreamTask?.cancel()
         kmpSummaryStreamTask = nil
         kmpLiveChatStreamTask?.cancel()
@@ -2311,8 +2332,7 @@ public final class AntigravitySessionStore {
 
     internal func applyKmpConnectionStateSnapshot(_ snapshot: KmpConnectionStateSnapshot) {
         guard !isVerificationMode,
-              !isNetworkingSuspended,
-              !isSwitchingHost else {
+              !isNetworkingSuspended else {
             return
         }
         if snapshot.connectGeneration > 0 && snapshot.connectGeneration < minAcceptedKmpConnectGeneration {

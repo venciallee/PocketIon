@@ -277,6 +277,7 @@ public enum HostCapability: String, Codable, Sendable, CaseIterable, Hashable {
         "GetCascadeTrajectory",
         "GetCascadeTrajectorySteps",
         "GetRevisionArtifact",
+        "GetStandaloneDir",
         "GetUserStatus",
         "GetWorkspaceInfos",
         "HandleCascadeUserInteraction",

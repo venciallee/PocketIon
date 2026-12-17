@@ -550,7 +550,7 @@ public protocol AntigravityKmpEnginePort: Sendable {
 
     func renewCloudTriggerCredentials(triggerIds: [String]) async throws -> CloudTriggerRenewCredentialsResult?
 
-    func switchToRelayInstance(_ instance: RelayInstanceInfo) async
+    func switchToRelayInstance(_ instance: RelayInstanceInfo) async throws
 
     func syncSelectedHostScope(_ scope: AgentsHostFilterScope)
 
@@ -667,6 +667,15 @@ public protocol AntigravityKmpEnginePort: Sendable {
         offset: Int64,
         cascadeId: String?
     ) async -> ResolvedEmbedResource?
+
+    /// Strictly lazy-loaded `/swarm` board refresh backed by KMP's bounded LRU + monotonic-TTL cache.
+    func refreshSwarmBoard(
+        cascadeId: String,
+        forceRefresh: Bool
+    ) async -> SwarmBoardPayload?
+
+    /// Zero-network L1 projection when activating a conversation's cached Swarm board.
+    func activateSwarmForConversation(cascadeId: String) async
 
     /// Marks a Pull Request as opened externally so foreground return forces a fresh status check.
     func markPullRequestOpenedExternally(_ pullRequest: GitHubPullRequestInfo)
@@ -1370,6 +1379,12 @@ public extension AntigravityKmpEnginePort {
     func fetchEmbedResourceChunk(uri: String, offset: Int64, cascadeId: String?) async -> ResolvedEmbedResource? {
         nil
     }
+
+    func refreshSwarmBoard(cascadeId: String, forceRefresh: Bool) async -> SwarmBoardPayload? {
+        nil
+    }
+
+    func activateSwarmForConversation(cascadeId: String) async {}
 
     func listCloudTriggerOptions() async throws -> CloudTriggerAuthState? {
         nil

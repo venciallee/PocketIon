@@ -10849,6 +10849,34 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun tappingSwarmUiMarkdownLinkInsideChatRoutesDirectlyToNativeSwarmBoard() {
+        var openedSwarmCount = 0
+        composeRule.setContent {
+            dev.antigravity.android.core.ui.theme.AntigravityTheme {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    dev.antigravity.android.core.ui.components.LocalOpenSwarmBoardHandler provides {
+                        openedSwarmCount += 1
+                    },
+                ) {
+                    dev.antigravity.android.core.ui.components.MarkdownContentView(
+                        markdown = "Started parallel Swarm audit.\n\n[Open the Swarm UI](sidecar://swarm/swarm_board/?auto_open=false)",
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Open the Swarm UI").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, openedSwarmCount)
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithTag("dialog-desktop-only-link").fetchSemanticsNodes().size,
+        )
+    }
+
+    @Test
     fun supersededWaitingRunCommandNeverRendersStandalonePillAndSteeredUserKeepsApprovalDock() {
         val cid = "cas-android-waiting-cmd-guard"
         val coordinator = AntigravityCoreCoordinator(

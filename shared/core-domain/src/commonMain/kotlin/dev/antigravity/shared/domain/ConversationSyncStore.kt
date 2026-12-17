@@ -58,6 +58,11 @@ public data class ConversationSyncState(
     public val settledEmptyTitleCascadeIds: Set<String> = emptySet(),
     public val cachedStepCascadeIds: Set<String> = emptySet(),
     public val hasIncompleteSummarySync: Boolean = false,
+    public val refreshingScopeKeys: Set<String> = emptySet(),
+    public val hydratingMetadataHostKeys: Set<String> = emptySet(),
+    public val confirmedSyncedAtByHostKey: Map<String, Long> = emptyMap(),
+    public val summaryRevisionByHostKey: Map<String, Long> = emptyMap(),
+    public val workspaceRevisionByHostKey: Map<String, Long> = emptyMap(),
 )
 
 /**
@@ -91,8 +96,14 @@ public class ConversationSyncStore(
     )
 
     private var summaryStreamJob: Job? = null
+    @kotlin.concurrent.Volatile
+    private var activeSummaryStreamTargetKey: String? = null
+    @kotlin.concurrent.Volatile
+    private var activeSummaryStreamTargetUuids: Set<String> = emptySet()
     private val summaryStreamGeneration = MutableStateFlow(0L)
     private val clearEpoch = MutableStateFlow(0L)
+    private val persistShardsMutex = Mutex()
+    private val persistRevisionByHostKey = MutableStateFlow<Map<String, Long>>(emptyMap())
     internal var summaryStreamRetryDelaysMs: LongArray = longArrayOf(1_500L, 5_000L)
     internal var summaryStreamDegradedRetryDelayMs: Long = ConnectionPowerPolicy.STREAM_SHORT_POLL_DEGRADED_RETRY_MS
     internal var activeStreamSilenceWatchdogMs: Long = ConnectionPowerPolicy.STREAM_ACTIVE_SILENCE_WATCHDOG_MS
@@ -235,12 +246,23 @@ public class ConversationSyncStore(
             defaultInstanceUuid = defaultInstanceUuid,
         )
         recordObservedCloudIds(normalizedSummaries)
+        val syncedAtByKey = buildMap<String, Long> {
+            for (shard in shards) {
+                if (shard.hostKey.isNotBlank() && shard.updatedAtEpochMs > 0L) {
+                    val prevTs = this[shard.hostKey] ?: 0L
+                    if (shard.updatedAtEpochMs >= prevTs) {
+                        put(shard.hostKey, shard.updatedAtEpochMs)
+                    }
+                }
+            }
+        }
         _state.update { prev ->
             if (prev.summaries.isNotEmpty()) prev
             else prev.copy(
                 workspaces = cachedWorkspaces,
                 summaries = normalizedSummaries,
                 projects = reconciledProjects,
+                confirmedSyncedAtByHostKey = prev.confirmedSyncedAtByHostKey + syncedAtByKey,
             )
         }
     }
@@ -306,19 +328,145 @@ public class ConversationSyncStore(
         _state.update { it.copy(hasIncompleteSummarySync = missingReachableSummaryHosts || missingCloudSummaries) }
     }
 
+    public fun cacheStateForScope(
+        hostScope: AgentsHostFilterScope,
+        nowEpochMs: Long = currentTimeMillis(),
+    ): Pair<DeviceSwitchCacheLayer, Long?> {
+        val snap = _state.value
+        return when (hostScope) {
+            is AgentsHostFilterScope.LocalHost -> {
+                val hostKey = "host:${hostScope.id}"
+                val syncedAt = snap.confirmedSyncedAtByHostKey[hostKey]
+                val hasItems = snap.summaries.any { !it.isCloud && (it.originInstanceUuid == hostScope.id || it.originHostName == hostScope.name) } ||
+                    snap.projects.any { it.runtime != ProjectRuntimeTarget.CLOUD && !it.isNoProject && (it.originInstanceUuid == hostScope.id || it.hostName == hostScope.name) }
+                if (hasItems || syncedAt != null) {
+                    val age = syncedAt?.let { (nowEpochMs - it).coerceAtLeast(0L) }
+                    DeviceSwitchCacheLayer.MEMORY to age
+                } else {
+                    DeviceSwitchCacheLayer.NONE to null
+                }
+            }
+            AgentsHostFilterScope.AntigravityCloud -> {
+                val syncedAt = snap.confirmedSyncedAtByHostKey["cloud"]
+                val hasItems = snap.summaries.any { it.isCloud } ||
+                    snap.projects.any { it.runtime == ProjectRuntimeTarget.CLOUD && !it.isNoProject }
+                if (hasItems || syncedAt != null) {
+                    val age = syncedAt?.let { (nowEpochMs - it).coerceAtLeast(0L) }
+                    DeviceSwitchCacheLayer.MEMORY to age
+                } else {
+                    DeviceSwitchCacheLayer.NONE to null
+                }
+            }
+            AgentsHostFilterScope.AllHosts -> {
+                val newestTs = snap.confirmedSyncedAtByHostKey.values.maxOrNull() ?: snap.lastSyncedAtEpochMs.takeIf { it > 0L }
+                if (snap.summaries.isNotEmpty() || snap.projects.isNotEmpty() || newestTs != null) {
+                    val age = newestTs?.let { (nowEpochMs - it).coerceAtLeast(0L) }
+                    DeviceSwitchCacheLayer.MEMORY to age
+                } else {
+                    DeviceSwitchCacheLayer.NONE to null
+                }
+            }
+        }
+    }
+
+    public fun setHydratingMetadataForHost(hostKey: String, hydrating: Boolean) {
+        if (hostKey.isBlank()) return
+        _state.update { prev ->
+            val next = if (hydrating) {
+                prev.hydratingMetadataHostKeys + hostKey
+            } else {
+                prev.hydratingMetadataHostKeys - hostKey
+            }
+            if (next == prev.hydratingMetadataHostKeys) prev else prev.copy(hydratingMetadataHostKeys = next)
+        }
+    }
+
+    /**
+     * Non-destructively merges enriched local project metadata (from background `ListProjects`/`ReadProject`)
+     * into existing workspaces and projects for [hostKey] without touching summaries or clearing refresh state.
+     */
+    public fun applyBackgroundEnrichedWorkspaces(
+        hostKey: String,
+        host: RemoteHostInstance,
+        enrichedWorkspaces: List<WorkspaceInfo>,
+    ) {
+        if (enrichedWorkspaces.isEmpty()) return
+        val byUri = enrichedWorkspaces.associateBy { it.workspaceUri.trimEnd('/') }
+        _state.update { prev ->
+            var changed = false
+            val nextWorkspaces = prev.workspaces.map { ws ->
+                val enriched = byUri[ws.workspaceUri.trimEnd('/')]
+                if (enriched != null &&
+                    (ws.originInstanceUuid == enriched.originInstanceUuid || ws.originInstanceUuid == null) &&
+                    (ws.displayName != enriched.displayName ||
+                        ws.activeBranch != enriched.activeBranch ||
+                        ws.localProjectId != enriched.localProjectId)
+                ) {
+                    changed = true
+                    ws.copy(
+                        displayName = enriched.displayName.ifBlank { ws.displayName },
+                        activeBranch = enriched.activeBranch.ifBlank { ws.activeBranch },
+                        localProjectId = enriched.localProjectId ?: ws.localProjectId,
+                    )
+                } else {
+                    ws
+                }
+            }
+            val nextProjects = prev.projects.map { proj ->
+                val enriched = byUri[proj.workspaceUri.trimEnd('/')]
+                if (enriched != null &&
+                    proj.runtime != ProjectRuntimeTarget.CLOUD &&
+                    (proj.originInstanceUuid == enriched.originInstanceUuid || proj.originInstanceUuid == null) &&
+                    (proj.name != enriched.displayName ||
+                        proj.activeBranch != enriched.activeBranch ||
+                        proj.localProjectId != enriched.localProjectId)
+                ) {
+                    changed = true
+                    proj.copy(
+                        name = enriched.displayName.ifBlank { proj.name },
+                        activeBranch = enriched.activeBranch.ifBlank { proj.activeBranch },
+                        localProjectId = enriched.localProjectId ?: proj.localProjectId,
+                    )
+                } else {
+                    proj
+                }
+            }
+            if (!changed) {
+                prev
+            } else {
+                val nextWorkspaceRev = (prev.workspaceRevisionByHostKey[hostKey] ?: 0L) + 1L
+                prev.copy(
+                    workspaces = nextWorkspaces,
+                    projects = nextProjects,
+                    workspaceRevisionByHostKey = prev.workspaceRevisionByHostKey + (hostKey to nextWorkspaceRev),
+                )
+            }
+        }
+    }
+
     @Throws(Throwable::class)
     public suspend fun refreshWorkspacesAndSummaries(
         client: AntigravityKmpRpcClient,
         host: RemoteHostInstance,
         hostScope: AgentsHostFilterScope = AgentsHostFilterScope.AllHosts,
         skipRelayListRefresh: Boolean = false,
+        includeJetboxSnapshot: Boolean = true,
+        awaitLocalProjectIndex: Boolean = true,
+        persistShardsAsync: Boolean = false,
     ): FederatedWorkspaceSyncResult {
+        val scopeKey = DeviceSwitchTelemetryRecorder.scopeHostKey(hostScope)
         val started = refreshTracker.updateAndGet { cur ->
             cur.copy(activeCount = cur.activeCount + 1, latestGeneration = cur.latestGeneration + 1L)
         }
         val myGeneration = started.latestGeneration
         val capturedClearEpoch = clearEpoch.value
-        _state.update { it.copy(isRefreshing = true, errorText = null) }
+        _state.update {
+            it.copy(
+                isRefreshing = true,
+                refreshingScopeKeys = it.refreshingScopeKeys + scopeKey,
+                errorText = null,
+            )
+        }
         return try {
             val isRelay = host.channel == RemoteConnectionChannel.CLOUD_RELAY
             val targetUuid = if (isRelay && hostScope is AgentsHostFilterScope.LocalHost) hostScope.id else null
@@ -330,6 +478,8 @@ public class ConversationSyncStore(
                 targetInstanceUuid = targetUuid,
                 includeLocal = includeLocal,
                 includeCloud = includeCloud,
+                includeJetboxSnapshot = includeJetboxSnapshot,
+                awaitLocalProjectIndex = awaitLocalProjectIndex,
             )
 
             val authoritativeUuids = result.effectiveAuthoritativeSummaryInstanceUuids()
@@ -385,6 +535,7 @@ public class ConversationSyncStore(
                 refreshedSummaryHostKeys = refreshedSummaryKeys,
                 refreshedWorkspaceHostKeys = refreshedWorkspaceKeys,
                 preserveOlderCloudTailBeforeMs = preserveOlderCloudTailBeforeMs,
+                persistShardsAsync = persistShardsAsync,
             )
             val missingTargetedSummaryHost = isRelay && includeLocal && when {
                 targetUuid != null -> {
@@ -422,12 +573,32 @@ public class ConversationSyncStore(
                 cur.copy(activeCount = (cur.activeCount - 1).coerceAtLeast(0))
             }
             val isLatest = finished.latestGeneration == myGeneration
+            val syncedNow = currentTimeMillis()
             _state.update { cur ->
+                val nextConfirmedByKey = if (refreshedSummaryKeys.isNotEmpty() || refreshedWorkspaceKeys.isNotEmpty()) {
+                    cur.confirmedSyncedAtByHostKey + (refreshedSummaryKeys + refreshedWorkspaceKeys).associateWith { syncedNow }
+                } else {
+                    cur.confirmedSyncedAtByHostKey
+                }
+                val nextSummaryRevs = if (refreshedSummaryKeys.isNotEmpty()) {
+                    cur.summaryRevisionByHostKey + refreshedSummaryKeys.associateWith { (cur.summaryRevisionByHostKey[it] ?: 0L) + 1L }
+                } else {
+                    cur.summaryRevisionByHostKey
+                }
+                val nextWorkspaceRevs = if (refreshedWorkspaceKeys.isNotEmpty()) {
+                    cur.workspaceRevisionByHostKey + refreshedWorkspaceKeys.associateWith { (cur.workspaceRevisionByHostKey[it] ?: 0L) + 1L }
+                } else {
+                    cur.workspaceRevisionByHostKey
+                }
                 cur.copy(
                     isRefreshing = finished.activeCount > 0,
+                    refreshingScopeKeys = cur.refreshingScopeKeys - scopeKey,
                     errorText = if (isLatest) cloudSyncError else cur.errorText,
-                    lastSyncedAtEpochMs = if (!incompleteSync) currentTimeMillis() else cur.lastSyncedAtEpochMs,
+                    lastSyncedAtEpochMs = if (!incompleteSync) syncedNow else cur.lastSyncedAtEpochMs,
                     hasIncompleteSummarySync = if (isLatest) incompleteSync else cur.hasIncompleteSummarySync,
+                    confirmedSyncedAtByHostKey = nextConfirmedByKey,
+                    summaryRevisionByHostKey = nextSummaryRevs,
+                    workspaceRevisionByHostKey = nextWorkspaceRevs,
                 )
             }
             result
@@ -435,7 +606,12 @@ public class ConversationSyncStore(
             val cancelled = refreshTracker.updateAndGet { cur ->
                 cur.copy(activeCount = (cur.activeCount - 1).coerceAtLeast(0))
             }
-            _state.update { it.copy(isRefreshing = cancelled.activeCount > 0) }
+            _state.update {
+                it.copy(
+                    isRefreshing = cancelled.activeCount > 0,
+                    refreshingScopeKeys = it.refreshingScopeKeys - scopeKey,
+                )
+            }
             throw e
         } catch (e: Throwable) {
             val failed = refreshTracker.updateAndGet { cur ->
@@ -445,6 +621,7 @@ public class ConversationSyncStore(
             _state.update { cur ->
                 cur.copy(
                     isRefreshing = failed.activeCount > 0,
+                    refreshingScopeKeys = cur.refreshingScopeKeys - scopeKey,
                     errorText = if (isLatest) (e.message ?: "Sync failed") else cur.errorText,
                 )
             }
@@ -487,6 +664,12 @@ public class ConversationSyncStore(
         }
     }
 
+    /**
+     * Starts or reuses the managed summary subscription stream for [relayTargets].
+     *
+     * Returns `true` if an existing active stream with the exact same channel and target set was reused
+     * without teardown; `false` if a new stream subscription was created.
+     */
     public fun startSummarySubscriptionStream(
         client: AntigravityKmpRpcClient,
         host: RemoteHostInstance,
@@ -496,11 +679,9 @@ public class ConversationSyncStore(
         onStreamError: ((Throwable) -> Unit)? = null,
         onShortPollingFallbackChanged: ((Boolean) -> Unit)? = null,
         onStreamReconnected: ((targetUuid: String?) -> Unit)? = null,
-    ) {
-        stopSummarySubscriptionStream()
-        val capturedStreamGeneration = summaryStreamGeneration.value
+        forceRestart: Boolean = false,
+    ): Boolean {
         val isRelay = host.channel == RemoteConnectionChannel.CLOUD_RELAY
-        val cleanEofDelayMs = if (isRelay) 5_000L else 2_000L
         val effectiveTargets: List<Pair<String?, String>> = if (isRelay && relayTargets.isNotEmpty()) {
             relayTargets.distinctBy { it.first }.take(2).map { (uuid, name) ->
                 uuid.takeIf { it.isNotBlank() } to name.ifBlank { host.hostname }
@@ -508,6 +689,23 @@ public class ConversationSyncStore(
         } else {
             listOf((if (isRelay) host.instanceId.takeIf { it.isNotBlank() && it != "unpaired" } else null) to host.hostname)
         }
+        val requestedTargetKey = buildString {
+            append(host.channel.name)
+            append('|')
+            append(effectiveTargets.mapNotNull { it.first }.sorted().joinToString(","))
+            if (!isRelay) {
+                append('|')
+                append(host.instanceId)
+            }
+        }
+        if (!forceRestart && summaryStreamJob?.isActive == true && activeSummaryStreamTargetKey == requestedTargetKey) {
+            return true
+        }
+        stopSummarySubscriptionStream()
+        activeSummaryStreamTargetKey = requestedTargetKey
+        activeSummaryStreamTargetUuids = effectiveTargets.mapNotNull { it.first }.toSet()
+        val capturedStreamGeneration = summaryStreamGeneration.value
+        val cleanEofDelayMs = if (isRelay) 5_000L else 2_000L
         val healthMutex = Mutex()
         val healthyTargetKeys = mutableSetOf<String>()
         val degradedTargetKeys = mutableSetOf<String>()
@@ -879,14 +1077,23 @@ public class ConversationSyncStore(
                 }
             }
         }
+        return false
     }
 
     public fun hasActiveSummaryStream(): Boolean = summaryStreamJob?.isActive == true
+
+    public fun hasHealthySummaryStreamForTarget(targetUuid: String?): Boolean {
+        if (summaryStreamJob?.isActive != true || !_state.value.isStreamHealthy) return false
+        if (targetUuid.isNullOrBlank()) return true
+        return targetUuid in activeSummaryStreamTargetUuids
+    }
 
     public fun stopSummarySubscriptionStream() {
         summaryStreamGeneration.update { it + 1L }
         summaryStreamJob?.cancel()
         summaryStreamJob = null
+        activeSummaryStreamTargetKey = null
+        activeSummaryStreamTargetUuids = emptySet()
         _state.update { it.copy(isStreamHealthy = false, isUsingShortPollingFallback = false) }
     }
 
@@ -2303,6 +2510,7 @@ public class ConversationSyncStore(
         refreshedWorkspaceHostKeys: Set<String> = refreshedSummaryHostKeys,
         preserveOlderCloudTailBeforeMs: Long? = null,
         isInitialSync: Boolean = false,
+        persistShardsAsync: Boolean = false,
     ) {
         fun workspaceCompositeKey(ws: WorkspaceInfo): String {
             val hostKey = HostProjectionKey.compute(
@@ -2473,7 +2681,45 @@ public class ConversationSyncStore(
         // Never rewrite shards when a failed/deferred handshake returned empty data.
         val keysToPersist = refreshedSummaryHostKeys + refreshedWorkspaceHostKeys
         if (keysToPersist.isNotEmpty() || incomingWorkspaces.isNotEmpty() || incomingSummaries.isNotEmpty() || incomingCloudProjects.isNotEmpty()) {
-            persistShards(host, committedNormalizedSummaries, committedMergedProjects, keysToPersist)
+            if (persistShardsAsync) {
+                val targetKeys = keysToPersist.ifEmpty { setOf("all") }
+                val stampedRevisions = mutableMapOf<String, Long>()
+                persistRevisionByHostKey.update { prev ->
+                    val next = prev.toMutableMap()
+                    for (k in targetKeys) {
+                        val rev = (next[k] ?: 0L) + 1L
+                        next[k] = rev
+                        stampedRevisions[k] = rev
+                    }
+                    next
+                }
+                val capturedEpoch = clearEpoch.value
+                scope.launch {
+                    try {
+                        persistShardsMutex.withLock {
+                            if (clearEpoch.value != capturedEpoch) return@withLock
+                            val currentRevs = persistRevisionByHostKey.value
+                            val validKeys = targetKeys.filter { k ->
+                                (currentRevs[k] ?: 0L) == stampedRevisions[k]
+                            }.toSet()
+                            if (validKeys.isEmpty()) return@withLock
+                            val latestSnap = _state.value
+                            persistShards(
+                                host = host,
+                                summaries = latestSnap.summaries,
+                                projects = latestSnap.projects,
+                                refreshedHostKeys = if (keysToPersist.isEmpty()) emptySet() else validKeys,
+                            )
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        // Best-effort async projection persistence; in-memory state remains authoritative.
+                    }
+                }
+            } else {
+                persistShards(host, committedNormalizedSummaries, committedMergedProjects, keysToPersist)
+            }
         }
     }
 

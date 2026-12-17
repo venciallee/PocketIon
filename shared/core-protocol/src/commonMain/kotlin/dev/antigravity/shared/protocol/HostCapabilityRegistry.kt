@@ -276,6 +276,7 @@ public enum class HostCapability(
             "GetCascadeTrajectory",
             "GetCascadeTrajectorySteps",
             "GetRevisionArtifact",
+            "GetStandaloneDir",
             "GetUserStatus",
             "GetWorkspaceInfos",
             "HandleCascadeUserInteraction",

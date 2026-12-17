@@ -3991,13 +3991,48 @@ extension AntigravitySessionStore {
         preferredSwarmStepIndex: Int? = nil
     ) -> ConversationActivitySnapshot {
         let canControl = supportsActiveBackgroundTaskControl
+        let liveBoard = activeCascadeId.isEmpty ? nil : liveSwarmBoardByCascadeId[activeCascadeId]
         return ConversationActivitySnapshot.build(
             steps: activeSteps,
             overview: conversationOverview,
             preferredSwarmStepIndex: preferredSwarmStepIndex,
+            fallbackSwarmBoard: liveBoard,
             supportsStopSubagent: canControl,
             supportsCancelBackgroundTask: canControl
         )
+    }
+
+    /// Strictly lazy-loaded `/swarm` board refresh. Only invoked when the user opens
+    /// the Swarm UI / Activity sheet Swarm tab or taps Refresh; never called on chat open.
+    public func refreshSwarmBoard(forceRefresh: Bool = false) async {
+        guard !isVerificationMode else { return }
+        let cid = activeCascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cid.isEmpty else { return }
+        let hadCached = liveSwarmBoardByCascadeId[cid] != nil
+        if (!hadCached || forceRefresh) && !isRefreshingSwarmBoard {
+            isRefreshingSwarmBoard = true
+        }
+        if lastSwarmBoardError != nil {
+            lastSwarmBoardError = nil
+        }
+        defer {
+            if isRefreshingSwarmBoard {
+                isRefreshingSwarmBoard = false
+            }
+        }
+        let fetched = await kmpEngine?.refreshSwarmBoard(cascadeId: cid, forceRefresh: forceRefresh)
+        guard activeCascadeId.trimmingCharacters(in: .whitespacesAndNewlines) == cid else { return }
+        if let fetched {
+            if liveSwarmBoardByCascadeId[cid] != fetched {
+                liveSwarmBoardByCascadeId[cid] = fetched
+                if liveSwarmBoardByCascadeId.count > 12 {
+                    let dropKey = liveSwarmBoardByCascadeId.keys.first { $0 != cid }
+                    if let dropKey {
+                        liveSwarmBoardByCascadeId.removeValue(forKey: dropKey)
+                    }
+                }
+            }
+        }
     }
 
     public func prefillSwarmMentionInComposer(_ memberName: String) {

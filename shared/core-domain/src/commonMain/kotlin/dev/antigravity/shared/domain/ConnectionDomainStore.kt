@@ -20,6 +20,7 @@ import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.BackendHandshakeResult
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
+import dev.antigravity.shared.protocol.DeviceHealthState
 import dev.antigravity.shared.protocol.HostCircuitState
 import dev.antigravity.shared.protocol.HostReachabilityProbeResult
 import dev.antigravity.shared.protocol.NetworkQualityBudget
@@ -109,6 +110,10 @@ public data class ConnectionState(
     public val isDemoMode: Boolean = false,
     public val recentDiagnosticEvents: List<ConnectionDiagnosticEvent> = emptyList(),
     public val connectGeneration: Long = 0L,
+    public val selectionGeneration: Long = 0L,
+    public val isSwitchingHost: Boolean = false,
+    public val verifyingTargetHostId: String? = null,
+    public val targetVerificationState: HostTargetVerificationState? = null,
 ) {
     /**
      * `true` when at least one paired local Desktop host (Mac/PC) is currently reachable.
@@ -1847,8 +1852,10 @@ public class ConnectionDomainStore(
                 prev.activeHost?.endpointUrl.orEmpty()
             )?.relayOrigin ?: SapisidHashGenerator.DEFAULT_ORIGIN
 
-            val activeHostSwitched = probeStartedHostId != null &&
-                prev.activeHost?.instanceId != probeStartedHostId
+            val activeHostSwitched = (probeStartedHostId != null &&
+                prev.activeHost?.instanceId != probeStartedHostId) ||
+                probeGen != heartbeatArbiter.currentGeneration ||
+                prev.selectionGeneration != stateAtStart.selectionGeneration
             val allowActiveReplacement = !activeHostSwitched &&
                 (allowCrossHostFallback && prev.selectedHostScope !is AgentsHostFilterScope.LocalHost)
 
@@ -2595,19 +2602,159 @@ public class ConnectionDomainStore(
         }
     }
 
-    public fun selectHostScope(scope: AgentsHostFilterScope) {
-        _state.update { it.copy(selectedHostScope = scope) }
+    public fun selectHostScope(
+        scope: AgentsHostFilterScope,
+        persistSynchronously: Boolean = true,
+    ): Long {
+        var nextSelectionGen = _state.value.selectionGeneration
+        _state.update { prev ->
+            nextSelectionGen = if (prev.selectedHostScope != scope) {
+                prev.selectionGeneration + 1L
+            } else {
+                prev.selectionGeneration
+            }
+            prev.copy(
+                selectedHostScope = scope,
+                selectionGeneration = nextSelectionGen,
+            )
+        }
+        if (persistSynchronously) {
+            persistSelectedHostScopePreference(scope, expectedSelectionGeneration = nextSelectionGen)
+        }
+        return nextSelectionGen
+    }
+
+    public fun persistSelectedHostScopePreference(
+        scope: AgentsHostFilterScope,
+        expectedSelectionGeneration: Long? = null,
+    ): Boolean {
+        if (expectedSelectionGeneration != null && _state.value.selectionGeneration != expectedSelectionGeneration) {
+            return false
+        }
         val encoded = when (scope) {
             AgentsHostFilterScope.AllHosts -> "all"
             AgentsHostFilterScope.AntigravityCloud -> "cloud"
             is AgentsHostFilterScope.LocalHost -> "local:${scope.id}|${scope.name}"
         }
         preferencesStore.putString(KEY_SELECTED_HOST_SCOPE, encoded)
+        return true
+    }
+
+    public fun updateTargetSwitchStatus(
+        isSwitchingHost: Boolean? = null,
+        verifyingTargetHostId: String? = null,
+        clearVerifying: Boolean = false,
+        targetVerificationState: HostTargetVerificationState? = null,
+        expectedSelectionGeneration: Long? = null,
+    ) {
+        _state.update { prev ->
+            if (expectedSelectionGeneration != null && prev.selectionGeneration != expectedSelectionGeneration) {
+                return@update prev
+            }
+            prev.copy(
+                isSwitchingHost = isSwitchingHost ?: prev.isSwitchingHost,
+                verifyingTargetHostId = when {
+                    clearVerifying -> null
+                    verifyingTargetHostId != null -> verifyingTargetHostId
+                    else -> prev.verifyingTargetHostId
+                },
+                targetVerificationState = targetVerificationState ?: prev.targetVerificationState,
+            )
+        }
+    }
+
+    public fun currentSelectionGeneration(): Long = _state.value.selectionGeneration
+
+    public fun currentArbiterGeneration(): Long = heartbeatArbiter.currentGeneration
+
+    public fun lastConfirmedOnlineAtEpochMs(hostId: String): Long? {
+        val ts = lastConfirmedOnlineAtMs(hostId)
+        return if (ts > 0L) ts else null
+    }
+
+    /**
+     * Returns the age (in ms) of fresh end-to-end target business evidence for [hostId] if valid,
+     * or `null` if the host needs live verification. Distinct from weak relay `ListInstances` presence.
+     */
+    public fun freshTargetEvidenceAgeMs(
+        hostId: String,
+        maxAgeMs: Long = 30_000L,
+        nowEpochMs: Long = currentTimeMillis(),
+    ): Long? {
+        val trimmed = hostId.trim()
+        if (trimmed.isEmpty()) return null
+        if (heartbeatArbiter.shouldBypassFreshEvidenceReuse(trimmed)) return null
+        val snap = heartbeatArbiter.hostSnapshot(trimmed)
+        if (snap.healthState != DeviceHealthState.ONLINE) return null
+        val lastRealSuccessMs = snap.lastRealTargetSuccessMs
+        if (lastRealSuccessMs <= 0L) return null
+        val ageMs = nowEpochMs - lastRealSuccessMs
+        return if (ageMs in 0L..maxAgeMs) ageMs else null
+    }
+
+    /**
+     * Immediately updates local in-memory `activeHost` for a local-scope switch without awaiting network I/O,
+     * keeping `selectedHostScope` and `activeHost` aligned on frame 0 and advancing arbiter generation.
+     */
+    public fun bindLocalActiveHostImmediately(
+        instance: RelayInstanceInfo,
+        expectedSelectionGeneration: Long? = null,
+    ): Boolean {
+        val previousHostId = _state.value.activeHost?.instanceId
+        val targetChanged = previousHostId != instance.uuid
+        if (targetChanged) {
+            heartbeatArbiter.advanceGeneration("host-switch")
+        }
+        var applied = false
+        _state.update { prev ->
+            if (expectedSelectionGeneration != null && prev.selectionGeneration != expectedSelectionGeneration) {
+                return@update prev
+            }
+            val currentHost = prev.activeHost
+            val originPrefix = RemoteHostInstance.parseRemoteControlTarget(
+                currentHost?.endpointUrl.orEmpty()
+            )?.relayOrigin ?: SapisidHashGenerator.DEFAULT_ORIGIN
+            val matchedKnown = prev.knownHosts.firstOrNull { it.instanceId == instance.uuid }
+            val nextHost = (matchedKnown ?: currentHost)?.copy(
+                instanceId = instance.uuid,
+                hostname = instance.name.ifBlank { matchedKnown?.hostname ?: currentHost?.hostname.orEmpty() },
+                version = instance.version.ifBlank { matchedKnown?.version ?: currentHost?.version.orEmpty() },
+                endpointUrl = if ((matchedKnown ?: currentHost)?.channel == RemoteConnectionChannel.CLOUD_RELAY) {
+                    "${originPrefix.trimEnd('/')}/r/${instance.uuid}"
+                } else {
+                    (matchedKnown ?: currentHost)?.endpointUrl.orEmpty()
+                },
+                isOnline = instance.status.isReachable,
+            )
+            val isOnline = prev.isDeviceNetworkReachable && instance.status.isReachable
+            val nextKnownHosts = if (nextHost != null) {
+                val updated = prev.knownHosts.map { host ->
+                    if (host.instanceId == nextHost.instanceId) nextHost else host
+                }
+                if (updated.any { it.instanceId == nextHost.instanceId }) updated else listOf(nextHost) + updated
+            } else {
+                prev.knownHosts
+            }
+            applied = true
+            prev.copy(
+                activeHost = nextHost,
+                knownHosts = nextKnownHosts,
+                isConnected = isOnline,
+                errorText = if (isOnline) null else prev.errorText,
+                statusText = if (isOnline) "Connected · ${instance.name}" else "Offline · ${instance.name}",
+            )
+        }
+        return applied
     }
 
     @Throws(Throwable::class)
     public suspend fun switchToRelayInstance(instance: RelayInstanceInfo) {
-        val client = activeClient() ?: return
+        val client = activeClient()
+            ?: throw AntigravityRpcError.HttpError(503, "No active backend connection for ${instance.name}")
+        val previousHostId = _state.value.activeHost?.instanceId
+        if (previousHostId != instance.uuid) {
+            heartbeatArbiter.advanceGeneration("host-switch")
+        }
         client.setTargetRelayInstance(instance.uuid, instance.name)
         heartbeatArbiter.advanceGeneration("switch-relay-instance")
         if (instance.status.isReachable) {
@@ -2647,6 +2794,12 @@ public class ConnectionDomainStore(
                     ConnectionLifecyclePhase.OfflineBackoff(reconnectAttempt, delay)
                 }
             }
+            val targetScope = AgentsHostFilterScope.LocalHost(instance.uuid, instance.name)
+            val nextSelectionGen = if (prev.selectedHostScope != targetScope) {
+                prev.selectionGeneration + 1L
+            } else {
+                prev.selectionGeneration
+            }
             prev.copy(
                 activeHost = nextHost,
                 knownHosts = nextKnownHosts,
@@ -2654,7 +2807,8 @@ public class ConnectionDomainStore(
                 errorText = if (isOnline) null else prev.errorText,
                 statusText = if (isOnline) "Connected · ${instance.name}" else "Offline · ${instance.name}",
                 lifecyclePhase = nextPhase,
-                selectedHostScope = AgentsHostFilterScope.LocalHost(instance.uuid, instance.name),
+                selectedHostScope = targetScope,
+                selectionGeneration = nextSelectionGen,
             )
         }
     }

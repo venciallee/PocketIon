@@ -166,6 +166,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceMoreLoader
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
 import dev.antigravity.android.core.ui.components.LocalEmbedWorkspaceUri
+import dev.antigravity.android.core.ui.components.LocalOpenSwarmBoardHandler
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
@@ -4616,6 +4617,7 @@ fun CascadeChatScreen(
                     LocalEmbedResourceResolver provides embedResourceResolver,
                     LocalEmbedResourceMoreLoader provides embedResourceMoreLoader,
                     LocalEmbedWorkspaceUri provides activeSummary?.workspaceUri,
+                    LocalOpenSwarmBoardHandler provides onOpenSwarmBoard,
                 ) {
                 LazyColumn(
                     state = listState,

@@ -112,6 +112,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationRunStatus
@@ -184,6 +185,20 @@ fun AutomationsScreen(
         }
     }
 
+    val automations = remember(workspaceState.automations, connectionState.selectedHostScope, coordinator.isVerificationMode) {
+        val raw = workspaceState.automations
+        if (coordinator.isVerificationMode) {
+            raw
+        } else {
+            when (val scope = connectionState.selectedHostScope) {
+                is AgentsHostFilterScope.LocalHost -> raw.filter { item ->
+                    item.originInstanceUuid.isNullOrBlank() ||
+                        item.originInstanceUuid == scope.id
+                }
+                else -> raw
+            }
+        }
+    }
     LaunchedEffect(
         connectionState.isConnected,
         connectionState.hasPairedBackend,
@@ -195,7 +210,7 @@ fun AutomationsScreen(
             (connectionState.hasPairedBackend && connectionState.isDeviceNetworkReachable)
         if (!coordinator.isVerificationMode && canFetch) {
             coordinator.refreshAutomations(
-                silent = workspaceState.automations.isNotEmpty(),
+                silent = automations.isNotEmpty(),
             )
         }
     }
@@ -209,7 +224,6 @@ fun AutomationsScreen(
     var isPullRefreshing by remember { mutableStateOf(false) }
     val pullRefreshState = rememberPullToRefreshState()
 
-    val automations = workspaceState.automations
     val scheduledItems = remember(automations) {
         automations.filter { it.section == AutomationSectionKind.SCHEDULED }
     }
@@ -502,8 +516,13 @@ fun AutomationsScreen(
                                             null
                                         },
                                         onClick = {
+                                            val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
                                             isHostScopeMenuExpanded = false
-                                            coordinator.selectHostScope(AgentsHostFilterScope.AllHosts)
+                                            coordinator.selectHostScope(
+                                                targetScope = AgentsHostFilterScope.AllHosts,
+                                                entryPoint = DeviceSwitchEntryPoint.AUTOMATIONS_PICKER,
+                                                clickedAtMonotonicMs = clickedAt,
+                                            )
                                         },
                                     )
                                     HorizontalDivider(color = colors.subtleDivider)
@@ -533,9 +552,12 @@ fun AutomationsScreen(
                                                 null
                                             },
                                             onClick = {
+                                                val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
                                                 isHostScopeMenuExpanded = false
                                                 coordinator.selectHostScope(
-                                                    AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname)
+                                                    targetScope = AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname),
+                                                    entryPoint = DeviceSwitchEntryPoint.AUTOMATIONS_PICKER,
+                                                    clickedAtMonotonicMs = clickedAt,
                                                 )
                                             },
                                         )
@@ -729,8 +751,8 @@ fun AutomationsScreen(
                         }
                     }
 
-                    // 7. Live Empty State
-                    if (!coordinator.isVerificationMode && automations.isEmpty()) {
+                    // 7. Live Empty State (never overlap with active syncing indicator)
+                    if (!coordinator.isVerificationMode && automations.isEmpty() && !workspaceState.isLoadingAutomations) {
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()

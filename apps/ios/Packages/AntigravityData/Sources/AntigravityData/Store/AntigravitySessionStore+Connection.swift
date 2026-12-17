@@ -1876,12 +1876,27 @@ extension AntigravitySessionStore {
         availableRelayInstances = []
         connectionErrorText = nil
         connectionStatusText = "Not Connected"
-        for flight in inFlightHostRefreshTasks.values {
-            refreshJournal.record("\(flight.id) cancel-request suspended=\(isNetworkingSuspended)")
-            flight.task.cancel()
+        deferredMenuHostSwitchTask?.cancel()
+        deferredMenuHostSwitchTask = nil
+        credentialPersistTask?.cancel()
+        credentialPersistTask = nil
+        for (key, task) in inFlightHostRefreshTasks {
+            refreshJournal.record("\(inFlightHostRefreshTokenByKey[key] ?? 0) cancel-request suspended=\(isNetworkingSuspended)")
+            task.cancel()
         }
+        hostRefreshStartedByKey.removeAll()
         inFlightHostRefreshTasks.removeAll()
+        inFlightHostRefreshForceFullByKey.removeAll()
         refreshingHostScopeKeys.removeAll()
+        isVerifyingSelectedHost = false
+        verifyingTargetHostId = nil
+        isHydratingSelectedHostMetadata = false
+        targetVerificationState = nil
+        cachedSlashCommandsByHostId.removeAll()
+        lastConfirmedOnlineAtByHostId.removeAll()
+        summaryRevisionByHostKey.removeAll()
+        confirmedSyncedAtByHostKey.removeAll()
+        deviceSwitchTelemetry.clear()
         isRefreshingRelayHosts = false
         if !isVerificationMode {
             hasLiveCustomizationsCatalog = false
@@ -2095,12 +2110,18 @@ extension AntigravitySessionStore {
         recordConnectionDiagnostic(code: "bg-suspend", detail: "Suspended streams and timers for background")
         hostSwitchTask?.cancel()
         hostSwitchTask = nil
-        for flight in inFlightHostRefreshTasks.values {
-            refreshJournal.record("\(flight.id) cancel-request suspended=\(isNetworkingSuspended)")
-            flight.task.cancel()
+        deferredMenuHostSwitchTask?.cancel()
+        deferredMenuHostSwitchTask = nil
+        for (key, task) in inFlightHostRefreshTasks {
+            refreshJournal.record("\(inFlightHostRefreshTokenByKey[key] ?? 0) cancel-request suspended=\(isNetworkingSuspended)")
+            task.cancel()
         }
+        hostRefreshStartedByKey.removeAll()
         inFlightHostRefreshTasks.removeAll()
+        inFlightHostRefreshForceFullByKey.removeAll()
         refreshingHostScopeKeys.removeAll()
+        isVerifyingSelectedHost = false
+        verifyingTargetHostId = nil
         kmpConnectionStateTask?.cancel()
         kmpConnectionStateTask = nil
         kmpChatDeliveryStateTask?.cancel()
@@ -4421,6 +4442,9 @@ extension AntigravitySessionStore {
         selectedArtifactPath = ""
         planComments = []
         conversationOverview = ConversationOverviewSnapshot()
+        liveSwarmBoardByCascadeId = [:]
+        isRefreshingSwarmBoard = false
+        lastSwarmBoardError = nil
         activeTurnDiffs = []
         turnDiffLoadFailure = nil
         if !isEditingPendingDraft {
