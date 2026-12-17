@@ -4993,7 +4993,8 @@ final class AntigravityProtocolTests: XCTestCase {
         let handshake = try await onlineClient.verifyConnection(allowCrossHostFallback: true)
         XCTAssertEqual(handshake.resolvedHostname, "MacBook Pro")
         XCTAssertEqual(handshake.resolvedInstanceUuid, rawUuid)
-        XCTAssertTrue(handshake.isSelectedHostOnline)
+        XCTAssertFalse(handshake.isSelectedHostOnline, "P0-1: ListInstances CONNECTED alone must never mark unresponsive Desktop online")
+        XCTAssertFalse(handshake.targetVerified)
         XCTAssertTrue(handshake.summaries.isEmpty)
     }
 

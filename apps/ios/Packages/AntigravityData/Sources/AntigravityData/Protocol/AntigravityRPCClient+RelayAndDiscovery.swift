@@ -891,6 +891,11 @@ extension AntigravityRPCClient {
         var serverVersion = ""
         var allRelayInstances: [RelayInstanceInfo] = []
         var verifiedDirectCloudDuringResolve = false
+        var controlPlaneRttMs: Int? = nil
+        var targetLatencyMs: Int? = nil
+        var targetVerified = false
+        var targetVerificationSource: String? = nil
+        var targetEvidenceAgeMs: Int? = nil
 
         var prewarmedCloudTask: Task<(
             projects: (projects: [ProjectWorkspace], warmingUp: Bool),
@@ -923,6 +928,7 @@ extension AntigravityRPCClient {
                 }
             }
             let preferred = (resolvedInstanceUuid?.isEmpty == false) ? resolvedInstanceUuid : targetInstanceIdentifier
+            let resolveStart = Date()
             let resolution: (selected: RelayInstanceInfo, allInstances: [RelayInstanceInfo], matchedAuthUser: String)
             do {
                 resolution = try await resolveCloudRelayInstance(
@@ -969,6 +975,7 @@ extension AntigravityRPCClient {
                 prewarmedCloudTask?.cancel()
                 throw error
             }
+            controlPlaneRttMs = max(1, Int(Date().timeIntervalSince(resolveStart) * 1000.0))
             let normalizedInitialAuth = Self.nonEmptyString(initialAuthUser) ?? "0"
             let normalizedResolvedAuth = Self.nonEmptyString(self.authUser) ?? "0"
             if normalizedResolvedAuth != normalizedInitialAuth || self.relayApiKey != initialRelayApiKey {
@@ -989,6 +996,7 @@ extension AntigravityRPCClient {
         }
 
         var initialSyncCompleted = false
+        var authoritativeWorkspaceUuids: Set<String> = []
         let federated: (
             workspaces: [WorkspaceInfo],
             summaries: [CascadeSummary],
@@ -1000,122 +1008,289 @@ extension AntigravityRPCClient {
             cloudSucceeded: Bool
         )
         if channel == .cloudRelay {
-            let resolveElapsed = max(0.0, Date().timeIntervalSince(start))
-            let remainingForSync = activeHandshakeDeadline?.timeIntervalSinceNow ?? 11.0
-            let rawSyncBudget = min(6.0, max(4.0, 11.0 - resolveElapsed))
+            let remainingForSync = activeHandshakeDeadline?.timeIntervalSinceNow ?? 4.0
             let skipInitialSyncForBudget = activeHandshakeDeadline != nil && remainingForSync < 1.5
-            let initialSyncBudget: TimeInterval = activeHandshakeDeadline != nil
-                ? min(rawSyncBudget, max(1.0, remainingForSync - 0.5))
-                : rawSyncBudget
-            let capturedInstances = allRelayInstances
+            let primaryVerifyBudget: TimeInterval = activeHandshakeDeadline != nil
+                ? min(4.0, max(1.0, remainingForSync - 0.25))
+                : 4.0
             let capturedPrewarmTask = prewarmedCloudTask
-            let targetUuidForSync = (!allowCrossHostFallback && isSelectedHostOnline) ? selectedUuid : nil
-            let includeLocalForSync = isSelectedHostOnline || allowCrossHostFallback
-            enum SoftSyncOutcome: Sendable {
-                case completed((
-                    workspaces: [WorkspaceInfo],
-                    summaries: [CascadeSummary],
-                    cloudProjects: [ProjectWorkspace],
-                    cloudWarmingUp: Bool,
-                    availableRelayInstances: [RelayInstanceInfo],
-                    succeededInstanceUuids: Set<String>,
-                    authoritativeSummaryInstanceUuids: Set<String>,
-                    cloudSucceeded: Bool
-                ))
-                case unregistered
-                case deferred
-            }
-            let softOutcome: SoftSyncOutcome
+            let targetUuid = (selectedUuid?.isEmpty == false && selectedUuid != "antigravity-cloud") ? selectedUuid : nil
+
+            let freshEvidenceAgeMs: Int? = {
+                guard let targetUuid, isSelectedHostOnline,
+                      let verifiedAt = lastEndToEndVerifiedAtByUuid[targetUuid] else {
+                    return nil
+                }
+                let age = Date().timeIntervalSince(verifiedAt)
+                guard age >= 0, age < endToEndFreshnessWindowOverrideSeconds else { return nil }
+                return Int(age * 1000.0)
+            }()
+
             if skipInitialSyncForBudget {
                 handshakeDiagBox.record("sync:skipBudget")
-                softOutcome = .deferred
-            } else {
-                handshakeDiagBox.record("sync:start(\(Int(initialSyncBudget * 1000))ms)")
-                softOutcome = try await withThrowingTaskGroup(of: SoftSyncOutcome.self) { group in
-                    group.addTask {
+                capturedPrewarmTask?.cancel()
+                if let freshEvidenceAgeMs, let targetUuid {
+                    targetVerified = true
+                    targetVerificationSource = "fresh_evidence"
+                    targetEvidenceAgeMs = freshEvidenceAgeMs
+                    federated = ([], [], [], false, allRelayInstances, [targetUuid], [], false)
+                } else {
+                    targetVerified = false
+                    isSelectedHostOnline = false
+                    targetVerificationSource = "unverified"
+                    federated = ([], [], [], false, allRelayInstances, [], [], false)
+                }
+            } else if isSelectedHostOnline, let targetUuid {
+                if let freshEvidenceAgeMs {
+                    targetVerified = true
+                    targetVerificationSource = "fresh_evidence"
+                    targetEvidenceAgeMs = freshEvidenceAgeMs
+                    targetLatencyMs = nil
+                    handshakeDiagBox.record("target:freshEvidence(\(freshEvidenceAgeMs)ms)")
+                    capturedPrewarmTask?.cancel()
+                    federated = ([], [], [], false, allRelayInstances, [targetUuid], [], false)
+                } else {
+                    // Decoupled P0-1 Target Verification:
+                    // Race ONLY primary-target credible E2E RPCs (GetWorkspaceInfos vs GetAllCascadeTrajectories).
+                    // First credible response confirms target reachability immediately without waiting for slow
+                    // siblings, local project index, peer hosts, or Direct Cloud prewarms.
+                    handshakeDiagBox.record("target:verifyStart(\(Int(primaryVerifyBudget * 1000))ms)")
+                    let displayHostName = resolvedName ?? initialHostName
+                    enum TargetRaceEvent: Sendable {
+                        case workspacesOk([WorkspaceInfo], Int)
+                        case trajectoriesOk([CascadeSummary], Int)
+                        case workspacesFail(Error)
+                        case trajectoriesFail(Error)
+                        case timeout
+                    }
+
+                    let wsTask = Task<TargetRaceEvent, Never> {
+                        let t0 = Date()
                         do {
-                            let res = try await self.fetchFederatedWorkspacesAndSummaries(
-                                timeoutInterval: initialSyncBudget,
-                                skipRelayListRefresh: !capturedInstances.isEmpty,
-                                targetInstanceUuid: targetUuidForSync,
-                                includeLocal: includeLocalForSync,
-                                includeCloud: true,
-                                includeJetboxSnapshot: false,
-                                prewarmedCloudTask: capturedPrewarmTask,
-                                isInitialHandshake: true
+                            let list = try await self.getWorkspaceInfosInternal(
+                                instanceUuidOverride: targetUuid,
+                                originHostName: displayHostName,
+                                timeoutInterval: primaryVerifyBudget,
+                                allowTimeoutPoolResetRetry: false
                             )
-                            return .completed(res)
+                            return .workspacesOk(list, max(1, Int(Date().timeIntervalSince(t0) * 1000.0)))
                         } catch let err as AntigravityRPCError {
-                            if case .unauthorized = err { throw err }
-                            if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(err) {
-                                return .unregistered
+                            if case .httpError(let status, _) = err,
+                               [404, 405, 415, 501].contains(status),
+                               !ProtocolCompatibilityEngine.isInstanceNotRegisteredError(err) {
+                                return .workspacesOk([], max(1, Int(Date().timeIntervalSince(t0) * 1000.0)))
                             }
-                            return .deferred
-                        } catch is CancellationError {
-                            throw CancellationError()
+                            return .workspacesFail(err)
                         } catch {
-                            return .deferred
+                            return .workspacesFail(error)
                         }
                     }
-                    group.addTask {
-                        try await Task.sleep(nanoseconds: UInt64((initialSyncBudget + 0.75) * 1_000_000_000))
-                        capturedPrewarmTask?.cancel()
-                        return .deferred
+
+                    let trajTask = Task<TargetRaceEvent, Never> {
+                        let t0 = Date()
+                        do {
+                            let list = try await self.getAllCascadeTrajectoriesInternal(
+                                instanceUuidOverride: targetUuid,
+                                originHostName: displayHostName,
+                                timeoutInterval: primaryVerifyBudget,
+                                allowTimeoutPoolResetRetry: false
+                            )
+                            return .trajectoriesOk(list, max(1, Int(Date().timeIntervalSince(t0) * 1000.0)))
+                        } catch {
+                            return .trajectoriesFail(error)
+                        }
                     }
-                    let first = try await group.next() ?? .deferred
-                    group.cancelAll()
-                    return first
-                }
-            }
-            switch softOutcome {
-            case .completed(let softResult):
-                let expectedReachableUuids: Set<String> = {
-                    guard includeLocalForSync else { return [] }
-                    if let targetUuidForSync {
-                        return Set(
-                            softResult.availableRelayInstances
-                                .filter { $0.uuid == targetUuidForSync && $0.status.isReachable }
-                                .map(\.uuid)
+
+                    var resultWorkspaces: [WorkspaceInfo] = []
+                    var resultSummaries: [CascadeSummary] = []
+                    var wsOk = false
+                    var trajOk = false
+                    var unauthorizedErr: AntigravityRPCError? = nil
+                    var unregisteredSeen = false
+
+                    let winnerSource: (source: String, latencyMs: Int)? = await withTaskGroup(of: TargetRaceEvent.self) { group in
+                        group.addTask { await wsTask.value }
+                        group.addTask { await trajTask.value }
+                        group.addTask {
+                            try? await Task.sleep(nanoseconds: UInt64((primaryVerifyBudget + 0.15) * 1_000_000_000))
+                            return .timeout
+                        }
+                        var failures = 0
+                        while let event = await group.next() {
+                            switch event {
+                            case .workspacesOk(let list, let ms):
+                                wsOk = true
+                                resultWorkspaces = list
+                                group.cancelAll()
+                                return ("target_rpc:GetWorkspaceInfos", ms)
+                            case .trajectoriesOk(let list, let ms):
+                                trajOk = true
+                                resultSummaries = list
+                                group.cancelAll()
+                                return ("target_rpc:GetAllCascadeTrajectories", ms)
+                            case .workspacesFail(let err):
+                                if let rpcErr = err as? AntigravityRPCError {
+                                    if case .unauthorized = rpcErr { unauthorizedErr = rpcErr }
+                                    if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(rpcErr) { unregisteredSeen = true }
+                                }
+                                failures += 1
+                                if failures >= 2 {
+                                    group.cancelAll()
+                                    return nil
+                                }
+                            case .trajectoriesFail(let err):
+                                if let rpcErr = err as? AntigravityRPCError {
+                                    if case .unauthorized = rpcErr { unauthorizedErr = rpcErr }
+                                    if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(rpcErr) { unregisteredSeen = true }
+                                }
+                                failures += 1
+                                if failures >= 2 {
+                                    group.cancelAll()
+                                    return nil
+                                }
+                            case .timeout:
+                                group.cancelAll()
+                                return nil
+                            }
+                        }
+                        return nil
+                    }
+
+                    if let unauthorizedErr {
+                        wsTask.cancel()
+                        trajTask.cancel()
+                        capturedPrewarmTask?.cancel()
+                        throw unauthorizedErr
+                    }
+
+                    if let winnerSource {
+                        // Opportunistically harvest the sibling ONLY if it completes within 25ms.
+                        if !wsOk {
+                            let sibling: TargetRaceEvent? = await withTaskGroup(of: TargetRaceEvent?.self) { g in
+                                g.addTask { await wsTask.value }
+                                g.addTask {
+                                    try? await Task.sleep(nanoseconds: 25_000_000)
+                                    return nil
+                                }
+                                let first = await g.next() ?? nil
+                                g.cancelAll()
+                                return first
+                            }
+                            if case .workspacesOk(let list, _) = sibling {
+                                wsOk = true
+                                resultWorkspaces = list
+                            }
+                        }
+                        if !trajOk {
+                            let sibling: TargetRaceEvent? = await withTaskGroup(of: TargetRaceEvent?.self) { g in
+                                g.addTask { await trajTask.value }
+                                g.addTask {
+                                    try? await Task.sleep(nanoseconds: 25_000_000)
+                                    return nil
+                                }
+                                let first = await g.next() ?? nil
+                                g.cancelAll()
+                                return first
+                            }
+                            if case .trajectoriesOk(let list, _) = sibling {
+                                trajOk = true
+                                resultSummaries = list
+                            }
+                        }
+
+                        lastEndToEndVerifiedAtByUuid[targetUuid] = Date()
+                        targetVerified = true
+                        isSelectedHostOnline = true
+                        targetVerificationSource = winnerSource.source
+                        targetLatencyMs = winnerSource.latencyMs
+                        targetEvidenceAgeMs = 0
+                        if wsOk { authoritativeWorkspaceUuids.insert(targetUuid) }
+                        let authSummaries: Set<String> = trajOk ? [targetUuid] : []
+                        let peerReachableCount = allRelayInstances.filter { $0.uuid != targetUuid && $0.status.isReachable }.count
+                        initialSyncCompleted = wsOk && trajOk && peerReachableCount == 0 && verifiedDirectCloudDuringResolve
+                        handshakeDiagBox.record("target:ok(\(winnerSource.source),\(winnerSource.latencyMs)ms)")
+                        capturedPrewarmTask?.cancel()
+                        federated = (
+                            resultWorkspaces,
+                            resultSummaries,
+                            [],
+                            false,
+                            allRelayInstances,
+                            [targetUuid],
+                            authSummaries,
+                            false
+                        )
+                    } else {
+                        wsTask.cancel()
+                        trajTask.cancel()
+                        targetVerified = false
+                        isSelectedHostOnline = false
+                        initialSyncCompleted = false
+                        if unregisteredSeen {
+                            targetVerificationSource = "unregistered"
+                            self.cachedRelayInstances = self.cachedRelayInstances.map { inst in
+                                inst.uuid == targetUuid ? inst.withStatus(.disconnected) : inst
+                            }
+                            allRelayInstances = allRelayInstances.map { inst in
+                                inst.uuid == targetUuid ? inst.withStatus(.disconnected) : inst
+                            }
+                            handshakeDiagBox.record("sync:unregistered")
+                        } else {
+                            targetVerificationSource = "unverified"
+                            handshakeDiagBox.record("sync:unverified(timeout=\(Int(primaryVerifyBudget * 1000))ms)")
+                        }
+                        var prewarmProjects: [ProjectWorkspace] = []
+                        var prewarmSummaries: [CascadeSummary] = []
+                        var prewarmWarmingUp = false
+                        var prewarmSucceeded = false
+                        if let capturedPrewarmTask {
+                            let harvested: (
+                                projects: (projects: [ProjectWorkspace], warmingUp: Bool),
+                                summaries: (summaries: [CascadeSummary], succeeded: Bool)
+                            )? = await withTaskGroup(of: Optional<(
+                                projects: (projects: [ProjectWorkspace], warmingUp: Bool),
+                                summaries: (summaries: [CascadeSummary], succeeded: Bool)
+                            )>.self) { group in
+                                group.addTask { await capturedPrewarmTask.value }
+                                group.addTask {
+                                    try? await Task.sleep(nanoseconds: 150_000_000)
+                                    return nil
+                                }
+                                let first = await group.next() ?? nil
+                                group.cancelAll()
+                                return first
+                            }
+                            if let harvested {
+                                prewarmProjects = harvested.projects.projects
+                                prewarmWarmingUp = harvested.projects.warmingUp
+                                prewarmSummaries = harvested.summaries.summaries
+                                prewarmSucceeded = harvested.summaries.succeeded
+                            }
+                            capturedPrewarmTask.cancel()
+                        }
+                        federated = (
+                            [],
+                            prewarmSummaries,
+                            prewarmProjects,
+                            prewarmWarmingUp,
+                            cachedRelayInstances.isEmpty ? allRelayInstances : cachedRelayInstances,
+                            [],
+                            [],
+                            prewarmSucceeded
                         )
                     }
-                    return Set(
-                        softResult.availableRelayInstances
-                            .filter(\.status.isReachable)
-                            .map(\.uuid)
-                    )
-                }()
-                let hydratedUuids = self.lastTrajectorySucceededInstanceUuids.isEmpty
-                    ? softResult.authoritativeSummaryInstanceUuids
-                    : self.lastTrajectorySucceededInstanceUuids
-                let allTargetedReachableHydrated = expectedReachableUuids.isEmpty
-                    || expectedReachableUuids.isSubset(of: hydratedUuids)
-                initialSyncCompleted = (!hydratedUuids.isEmpty || softResult.cloudSucceeded)
-                    && allTargetedReachableHydrated
-                handshakeDiagBox.record("sync:ok(sum=\(softResult.summaries.count),ws=\(softResult.workspaces.count))")
-                if let currentSelected = selectedUuid,
-                   !softResult.succeededInstanceUuids.contains(currentSelected),
-                   softResult.availableRelayInstances.contains(where: { $0.uuid == currentSelected && !$0.status.isReachable }) {
-                    isSelectedHostOnline = false
                 }
-                federated = softResult
-            case .unregistered:
-                if let currentSelected = selectedUuid {
-                    self.cachedRelayInstances = self.cachedRelayInstances.map { inst in
-                        inst.uuid == currentSelected ? inst.withStatus(.disconnected) : inst
-                    }
-                    allRelayInstances = allRelayInstances.map { inst in
-                        inst.uuid == currentSelected ? inst.withStatus(.disconnected) : inst
-                    }
-                    isSelectedHostOnline = false
-                }
-                handshakeDiagBox.record("sync:unregistered")
-                federated = ([], [], [], false, cachedRelayInstances.isEmpty ? allRelayInstances : cachedRelayInstances, [], [], false)
-            case .deferred:
+            } else {
+                // Selected host is offline or Cloud-only mode: verify Direct Cloud independently.
+                targetVerified = false
+                isSelectedHostOnline = false
+                targetVerificationSource = (selectedUuid == "antigravity-cloud") ? "cloud_only" : "host_offline"
                 var prewarmProjects: [ProjectWorkspace] = []
                 var prewarmSummaries: [CascadeSummary] = []
                 var prewarmWarmingUp = false
                 var prewarmSucceeded = false
                 if let capturedPrewarmTask {
+                    let cloudWaitNs = UInt64(min(primaryVerifyBudget, 3.5) * 1_000_000_000)
                     let harvested: (
                         projects: (projects: [ProjectWorkspace], warmingUp: Bool),
                         summaries: (summaries: [CascadeSummary], succeeded: Bool)
@@ -1125,7 +1300,7 @@ extension AntigravityRPCClient {
                     )>.self) { group in
                         group.addTask { await capturedPrewarmTask.value }
                         group.addTask {
-                            try? await Task.sleep(nanoseconds: 150_000_000)
+                            try? await Task.sleep(nanoseconds: cloudWaitNs)
                             return nil
                         }
                         let first = await group.next() ?? nil
@@ -1140,7 +1315,8 @@ extension AntigravityRPCClient {
                     }
                     capturedPrewarmTask.cancel()
                 }
-                handshakeDiagBox.record("sync:deferred(cloudSum=\(prewarmSummaries.count),cloudProj=\(prewarmProjects.count))")
+                initialSyncCompleted = prewarmSucceeded
+                handshakeDiagBox.record("sync:cloudOnly(sum=\(prewarmSummaries.count),proj=\(prewarmProjects.count))")
                 federated = (
                     [],
                     prewarmSummaries,
@@ -1162,6 +1338,10 @@ extension AntigravityRPCClient {
                 includeCloud: true,
                 includeJetboxSnapshot: true
             )
+            targetVerified = true
+            targetVerificationSource = "direct_host"
+            targetLatencyMs = max(1, Int(Date().timeIntervalSince(start) * 1000.0))
+            targetEvidenceAgeMs = 0
         }
         if let selectedUuid, channel == .cloudRelay {
             self.resolvedInstanceUuid = selectedUuid
@@ -1179,6 +1359,7 @@ extension AntigravityRPCClient {
            let matchedInLatest = latestInstances.first(where: { $0.uuid == effectiveUuid }),
            !matchedInLatest.status.isReachable {
             isSelectedHostOnline = false
+            targetVerified = false
         }
         let isCloudReachable: Bool
         if channel == .cloudRelay {
@@ -1187,12 +1368,11 @@ extension AntigravityRPCClient {
                 || !federated.cloudProjects.isEmpty
                 || federated.summaries.contains(where: \.isCloud)
                 || isDirectCloudRecentlyVerified()
-                || isSelectedHostOnline
-                || latestInstances.contains(where: \.status.isReachable)
+                || (isSelectedHostOnline && targetVerified)
             if !cloudOk && hasHandshakeBudgetAtLeast(1.2) {
                 do {
                     cloudOk = try await probeDirectOnePlatformCloudLiveness(
-                        timeoutInterval: remainingHandshakeBudget(min: 1.0, max: 6.0)
+                        timeoutInterval: remainingHandshakeBudget(min: 1.0, max: 3.5)
                     )
                 } catch is CancellationError {
                     throw CancellationError()
@@ -1213,10 +1393,16 @@ extension AntigravityRPCClient {
             if !serverVersion.isEmpty { return serverVersion }
             return activeProfile.reportedVersion ?? ""
         }()
-        let elapsedMs = max(1, Int(Date().timeIntervalSince(start) * 1000.0))
-        handshakeDiagBox.record("verify:done")
+        let totalHandshakeElapsedMs = max(1, Int(Date().timeIntervalSince(start) * 1000.0))
+        let reportedLatencyMs: Int = {
+            if let targetLatencyMs, targetLatencyMs > 0 { return targetLatencyMs }
+            if channel != .cloudRelay { return totalHandshakeElapsedMs }
+            if let controlPlaneRttMs, controlPlaneRttMs > 0 { return controlPlaneRttMs }
+            return 0
+        }()
+        handshakeDiagBox.record("verify:done(local=\(isSelectedHostOnline),verified=\(targetVerified),cloud=\(isCloudReachable))")
         return BackendHandshakeResult(
-            latencyMs: elapsedMs,
+            latencyMs: reportedLatencyMs,
             workspaces: federated.workspaces,
             summaries: federated.summaries,
             cloudProjects: federated.cloudProjects,
@@ -1226,14 +1412,22 @@ extension AntigravityRPCClient {
             resolvedAuthUser: channel == .cloudRelay ? authUser : nil,
             resolvedRelayApiKey: channel == .cloudRelay ? relayApiKey : nil,
             availableRelayInstances: latestInstances,
-            isSelectedHostOnline: isSelectedHostOnline,
+            isSelectedHostOnline: isSelectedHostOnline && targetVerified,
             isCloudReachable: isCloudReachable,
             hostCapabilities: activeProfile,
             succeededInstanceUuids: Array(federated.succeededInstanceUuids).sorted(),
             initialSyncCompleted: initialSyncCompleted,
             hasMoreCloudPages: federated.cloudSucceeded && hasMoreCloudPagesInLatestSync(),
             authoritativeSummaryInstanceUuids: Array(federated.authoritativeSummaryInstanceUuids).sorted(),
-            cloudSummariesSucceeded: federated.cloudSucceeded
+            cloudSummariesSucceeded: federated.cloudSucceeded,
+            authoritativeWorkspaceInstanceUuids: Array(authoritativeWorkspaceUuids).sorted(),
+            controlPlaneRttMs: controlPlaneRttMs,
+            targetLatencyMs: targetLatencyMs,
+            handshakeTotalMs: totalHandshakeElapsedMs,
+            targetVerified: targetVerified,
+            targetVerificationSource: targetVerificationSource,
+            targetEvidenceAgeMs: targetEvidenceAgeMs,
+            handshakeTraceSummary: currentHandshakeDiagnostic()
         )
     }
 
