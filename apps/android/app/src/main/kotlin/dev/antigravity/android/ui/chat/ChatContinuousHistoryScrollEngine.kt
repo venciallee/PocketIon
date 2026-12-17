@@ -1192,6 +1192,20 @@ internal fun evaluateUnifiedRemoteHistoryPaging(
             }
         }
         if (input.inFlightBeforeStepIndex != null) {
+            if (input.inFlightIsSpeculative) {
+                // Explicit top reach / retry must never be blocked behind an incompatible speculative prefetch.
+                return ChatRemotePagingDecision(
+                    action = ChatRemotePagingActionKind.EXPLICIT_LOAD,
+                    targetRange = targetRange,
+                    beforeStepIndex = remoteGapStep,
+                    requestedPageSize = requestedPageSize,
+                    remotePrefetchThresholdDp = remotePrefetchThresholdDp,
+                    distanceToRemoteGapDp = distanceToRemoteGapDp,
+                    etaToRemoteGapMs = etaToRemoteGapMs,
+                    prepTimeEstimateMs = input.estimatedPrepTimeMs,
+                    reason = "supersede_incompatible_speculative",
+                )
+            }
             return ChatRemotePagingDecision(
                 action = ChatRemotePagingActionKind.NONE,
                 beforeStepIndex = remoteGapStep,

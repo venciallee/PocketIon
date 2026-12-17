@@ -445,4 +445,23 @@ class ChatTailWindowPolicyTest {
         assertEquals("item-60", resolved.nextAnchoredTopItemId)
         assertFalse(resolved.didBackfillHistoryPrepend)
     }
+
+    @Test
+    fun unpinnedSmallTailPrependDoesNotReanchorOrSnapToBottom() {
+        val smallTail = (198 until 204).map { "item-$it" }
+        val earlier = (193 until 198).map { "item-$it" }
+        val resolved = resolveChatTailWindow(
+            itemIds = earlier + smallTail,
+            anchoredTopItemId = "item-198",
+            anchoredHiddenPrefixCount = 0,
+            previousTotalCount = smallTail.size,
+            pageSize = 60,
+            disableWindowing = false,
+            revealPrependedPrefix = false,
+            isAutoScrollPinnedToBottom = false,
+        )
+        assertEquals(5, resolved.hiddenPrefixCount)
+        assertEquals("item-198", resolved.nextAnchoredTopItemId)
+        assertFalse(resolved.didBackfillHistoryPrepend)
+    }
 }

@@ -223,7 +223,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -322,6 +321,7 @@ internal fun resolveChatTailWindow(
     pageSize: Int = CHAT_TAIL_WINDOW_DEFAULT_PAGE_SIZE,
     disableWindowing: Boolean = false,
     revealPrependedPrefix: Boolean = false,
+    isAutoScrollPinnedToBottom: Boolean = true,
 ): ChatTailWindowResolution {
     val safePageSize = pageSize.coerceAtLeast(1)
     if (itemIds.isEmpty()) {
@@ -354,7 +354,10 @@ internal fun resolveChatTailWindow(
                     didBackfillHistoryPrepend = false,
                 )
             }
-            if (prependedAboveAnchor >= 3 && previousVisibleCount < minOf(safePageSize, 10)) {
+            if (isAutoScrollPinnedToBottom &&
+                prependedAboveAnchor >= 3 &&
+                previousVisibleCount < minOf(safePageSize, 10)
+            ) {
                 val startIdx = (itemIds.size - safePageSize).coerceAtLeast(0)
                 return ChatTailWindowResolution(
                     hiddenPrefixCount = startIdx,
@@ -737,7 +740,20 @@ fun CascadeChatScreen(
     val totalAdditions = activeSummary?.totalAdditions ?: if (isLiveOrPaired) 0 else 128
     val totalDeletions = activeSummary?.totalDeletions ?: if (isLiveOrPaired) 0 else 14
 
-    val displayItems = chatState.activeDisplayItems
+    val storeDisplayItems = chatState.activeDisplayItems
+    val displayItems = remember(
+        activeCascadeId,
+        chatState.activeTimelineRevision,
+        System.identityHashCode(chatState.activeSteps),
+        chatState.activeSteps.size,
+        System.identityHashCode(storeDisplayItems),
+        storeDisplayItems.size,
+    ) {
+        resolveEffectiveDisplayItems(
+            steps = chatState.activeSteps,
+            storeDisplayItems = storeDisplayItems,
+        )
+    }
     val lang = LocalAppLanguage.current
     val scopedModelCascadeId = activeCascadeId.ifBlank { null }
     val effectiveModelId = settingsState.effectiveModelIdFor(scopedModelCascadeId)
@@ -2574,11 +2590,15 @@ fun CascadeChatScreen(
         var hasSettledInitialScroll by remember(activeCascadeId) { mutableStateOf(false) }
         var hasExploredHistoryInSession by remember(activeCascadeId) { mutableStateOf(false) }
         var boundedWindowFirstVisibleDisplayIndex by remember(activeCascadeId) { mutableIntStateOf(0) }
-        var conversationDataVersion by remember(activeCascadeId) { mutableLongStateOf(0L) }
-        var previousConfirmedStepCount by remember(activeCascadeId) { mutableIntStateOf(0) }
+        var confirmedStepTrackState by remember(activeCascadeId) { mutableStateOf(ConfirmedStepTrackState()) }
+        var manualDataVersionOffset by remember(activeCascadeId) { mutableLongStateOf(0L) }
+        val conversationDataVersion = confirmedStepTrackState.dataVersion + manualDataVersionOffset
         var olderMessagesLoadNonce by remember(activeCascadeId) { mutableIntStateOf(0) }
-        var activeRemotePrefetchJob by remember(activeCascadeId) { mutableStateOf<Job?>(null) }
-        var activeRemotePrefetchToken by remember(activeCascadeId) { mutableLongStateOf(0L) }
+        var activeSpeculativePrefetchJob by remember(activeCascadeId) { mutableStateOf<Job?>(null) }
+        var activeSpeculativePrefetchToken by remember(activeCascadeId) { mutableLongStateOf(0L) }
+        var activeExplicitEarlierPageJob by remember(activeCascadeId) { mutableStateOf<Job?>(null) }
+        var activeExplicitEarlierPageToken by remember(activeCascadeId) { mutableLongStateOf(0L) }
+        val lastValidProjectionCache = remember { ChatLastValidProjectionCache() }
         val pullRefreshState = rememberPullToRefreshState()
 
         val chatContext = LocalContext.current
@@ -2611,12 +2631,11 @@ fun CascadeChatScreen(
                         if (remoteRelayTracker.inFlightIsSpeculative) {
                             val cancelledBefore = remoteRelayTracker.inFlightBeforeStepIndex
                             val cancelledScope = remoteRelayTracker.inFlightScopeKey
-                            activeRemotePrefetchToken += 1L
-                            activeRemotePrefetchJob?.cancel()
-                            activeRemotePrefetchJob = null
+                            activeSpeculativePrefetchToken += 1L
+                            activeSpeculativePrefetchJob?.cancel()
+                            activeSpeculativePrefetchJob = null
                             coordinator.cancelSpeculativeHistoryPrefetch(activeCascadeId, reason = "app_backgrounded")
                             isSilentIdlePreloadingEarlierHistory = false
-                            isExplicitRemoteRevealPending = false
                             if (cancelledBefore != null && cancelledScope != null) {
                                 remoteRelayTracker.completeCancelled(cancelledScope, cancelledBefore)
                             }
@@ -2630,22 +2649,28 @@ fun CascadeChatScreen(
             onDispose {
                 lifecycleOwner.lifecycle.removeObserver(observer)
                 if (remoteRelayTracker.inFlightIsSpeculative) {
-                    activeRemotePrefetchToken += 1L
-                    activeRemotePrefetchJob?.cancel()
-                    activeRemotePrefetchJob = null
+                    activeSpeculativePrefetchToken += 1L
+                    activeSpeculativePrefetchJob?.cancel()
+                    activeSpeculativePrefetchJob = null
                     coordinator.cancelSpeculativeHistoryPrefetch(activeCascadeId, reason = "screen_disposed")
                 }
             }
         }
 
         val activeStepsSnapshot = chatState.activeSteps
-        LaunchedEffect(activeCascadeId, activeStepsSnapshot.size) {
-            val currentSize = activeStepsSnapshot.size
-            if (previousConfirmedStepCount > 0 && currentSize < previousConfirmedStepCount) {
-                // Rollback / regeneration detected: bump dataVersion to invalidate stale completions.
-                conversationDataVersion += 1L
-            }
-            previousConfirmedStepCount = currentSize
+        val projectionVersionKey = ChatProjectionVersionKey.of(
+            cascadeId = activeCascadeId,
+            dataVersion = conversationDataVersion,
+            timelineRevision = chatState.activeTimelineRevision,
+            steps = activeStepsSnapshot,
+            displayItems = displayItems,
+        )
+        LaunchedEffect(activeCascadeId, projectionVersionKey, pendingOptimisticStepIndices) {
+            confirmedStepTrackState = advanceConfirmedStepTrackState(
+                previous = confirmedStepTrackState,
+                steps = activeStepsSnapshot,
+                pendingOptimisticStepIndices = pendingOptimisticStepIndices,
+            )
         }
 
         LaunchedEffect(
@@ -2664,7 +2689,7 @@ fun CascadeChatScreen(
             }.getOrDefault(false)
         }
 
-        val allItemIds = remember(displayItems) { displayItems.map { it.id } }
+        val allItemIds = remember(projectionVersionKey) { displayItems.map { it.id } }
         val tailWindow = remember(
             allItemIds,
             anchoredTopItemId,
@@ -2684,6 +2709,7 @@ fun CascadeChatScreen(
                 // Newly prefetched speculative remote pages land silently in hiddenPrefixCount
                 // instead of dumping unrequested items; explicit top/retry demand reveals cleanly.
                 revealPrependedPrefix = !isAutoScrollPinnedToBottom && isExplicitRemoteRevealPending,
+                isAutoScrollPinnedToBottom = isAutoScrollPinnedToBottom,
             )
         }
         val isUnderResourcePressure = remember(
@@ -2715,7 +2741,7 @@ fun CascadeChatScreen(
         }
         val hiddenPrefixCount = boundedWindow.hiddenPrefixCount
         val renderedItems = remember(
-            displayItems,
+            projectionVersionKey,
             boundedWindow.visibleStartIndex,
             boundedWindow.visibleEndIndexExclusive,
         ) {
@@ -2746,8 +2772,7 @@ fun CascadeChatScreen(
                 (activeStepsSnapshot.firstOrNull()?.stepIndex ?: 0) > 0 ||
                 activeStepsSnapshot.all { it.type == CortexStepType.USER_INPUT })
         val contiguousLocalPrefix = remember(
-            activeStepsSnapshot,
-            displayItems,
+            projectionVersionKey,
             hiddenPrefixCount,
             chatState.expandedEvidenceGroupIds,
             viewportScrollTracker.currentEstimatedRowHeightDp,
@@ -2825,9 +2850,12 @@ fun CascadeChatScreen(
         LaunchedEffect(currentPagingScopeKey) {
             val didSwitch = remoteRelayTracker.syncScope(currentPagingScopeKey)
             if (didSwitch) {
-                activeRemotePrefetchToken += 1L
-                activeRemotePrefetchJob?.cancel()
-                activeRemotePrefetchJob = null
+                activeSpeculativePrefetchToken += 1L
+                activeSpeculativePrefetchJob?.cancel()
+                activeSpeculativePrefetchJob = null
+                activeExplicitEarlierPageToken += 1L
+                activeExplicitEarlierPageJob?.cancel()
+                activeExplicitEarlierPageJob = null
                 isLoadingEarlierServerHistory = false
                 isSilentIdlePreloadingEarlierHistory = false
                 isExplicitRemoteRevealPending = false
@@ -2923,12 +2951,11 @@ fun CascadeChatScreen(
                 ChatRemotePagingActionKind.NONE -> return
                 ChatRemotePagingActionKind.CANCEL_SPECULATIVE -> {
                     val cancelledBefore = remoteRelayTracker.inFlightBeforeStepIndex
-                    activeRemotePrefetchToken += 1L
-                    activeRemotePrefetchJob?.cancel()
-                    activeRemotePrefetchJob = null
+                    activeSpeculativePrefetchToken += 1L
+                    activeSpeculativePrefetchJob?.cancel()
+                    activeSpeculativePrefetchJob = null
                     coordinator.cancelSpeculativeHistoryPrefetch(targetCid, reason = "fast_reversal_cancel")
                     isSilentIdlePreloadingEarlierHistory = false
-                    isExplicitRemoteRevealPending = false
                     if (cancelledBefore != null) {
                         remoteRelayTracker.completeCancelled(scopeKey, cancelledBefore)
                     }
@@ -2938,6 +2965,13 @@ fun CascadeChatScreen(
                 }
                 ChatRemotePagingActionKind.ADOPT_IN_FLIGHT_AS_EXPLICIT -> {
                     remoteRelayTracker.promoteInFlightToExplicit()
+                    // Transfer ownership from speculative slot to explicit slot so later speculative
+                    // cancellations (fast reversal / backgrounding) never abort active user demand.
+                    if (activeSpeculativePrefetchJob != null) {
+                        activeExplicitEarlierPageJob = activeSpeculativePrefetchJob
+                        activeExplicitEarlierPageToken = activeSpeculativePrefetchToken
+                        activeSpeculativePrefetchJob = null
+                    }
                     isAutoScrollPinnedToBottom = false
                     isExplicitRemoteRevealPending = true
                     isLoadingEarlierServerHistory = true
@@ -2953,8 +2987,24 @@ fun CascadeChatScreen(
                     val isSpeculative = decision.action == ChatRemotePagingActionKind.PREFETCH_TO_CACHE
                     val beforeIdx = decision.beforeStepIndex
                     if (beforeIdx <= 0) return
-                    val requestToken = activeRemotePrefetchToken + 1L
-                    activeRemotePrefetchToken = requestToken
+                    if (!isSpeculative && decision.reason == "supersede_incompatible_speculative") {
+                        val supersededBefore = remoteRelayTracker.inFlightBeforeStepIndex
+                        val supersededScope = remoteRelayTracker.inFlightScopeKey
+                        activeSpeculativePrefetchToken += 1L
+                        activeSpeculativePrefetchJob?.cancel()
+                        activeSpeculativePrefetchJob = null
+                        coordinator.cancelSpeculativeHistoryPrefetch(targetCid, reason = "superseded_by_explicit")
+                        isSilentIdlePreloadingEarlierHistory = false
+                        if (supersededBefore != null && supersededScope != null) {
+                            remoteRelayTracker.completeCancelled(supersededScope, supersededBefore)
+                        }
+                    }
+                    val requestToken = maxOf(activeSpeculativePrefetchToken, activeExplicitEarlierPageToken) + 1L
+                    if (isSpeculative) {
+                        activeSpeculativePrefetchToken = requestToken
+                    } else {
+                        activeExplicitEarlierPageToken = requestToken
+                    }
                     remoteRelayTracker.beginRequest(
                         scopeKey = scopeKey,
                         beforeStepIndex = beforeIdx,
@@ -2974,6 +3024,8 @@ fun CascadeChatScreen(
                         pagingInstrumentation.recordTopStallStart(SystemClock.elapsedRealtime())
                     }
                     val startedAtMs = SystemClock.elapsedRealtime()
+                    fun isActiveToken(): Boolean =
+                        activeSpeculativePrefetchToken == requestToken || activeExplicitEarlierPageToken == requestToken
                     val job = scope.launch {
                         try {
                             val liveBudget = runCatching { coordinator.currentNetworkBudget() }
@@ -3023,15 +3075,14 @@ fun CascadeChatScreen(
                                     isCloud = isCloudNow,
                                     instanceUuidOverride = summaryNow?.originInstanceUuid,
                                 )
-                                val effectiveSteps = loadedSteps.ifEmpty {
-                                    coordinator.chatState.value.stepsByCascadeId[targetCid].orEmpty()
-                                }
-                                val coveredAfter = CascadeStep.coveredStepIntervals(effectiveSteps)
-                                coveredAfter
-                                    .lastOrNull { beforeIdx in it.startIndex..it.endIndexExclusive }
-                                    ?.startIndex
-                                    ?: effectiveSteps.firstOrNull()?.stepIndex
-                                    ?: beforeIdx
+                                // Inspect commit-time store timeline first; never jump across a non-adjacent gap.
+                                val effectiveSteps = coordinator.chatState.value.stepsByCascadeId[targetCid]
+                                    ?.takeIf { it.isNotEmpty() }
+                                    ?: loadedSteps
+                                resolveContiguousFloorAfterEarlierPage(
+                                    stepsAfterLoad = effectiveSteps,
+                                    beforeStepIndex = beforeIdx,
+                                )
                             }
                             val elapsedMs = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(1L)
                             val accepted = remoteRelayTracker.completeSuccess(
@@ -3047,7 +3098,7 @@ fun CascadeChatScreen(
                                         tier = liveBudget.tier,
                                         durationMs = elapsedMs,
                                     )
-                                    if (activeRemotePrefetchToken == requestToken) {
+                                    if (isActiveToken()) {
                                         isExplicitRemoteRevealPending = remoteRelayTracker.pendingRevealOnExplicitCompletion
                                     }
                                 } else {
@@ -3056,23 +3107,23 @@ fun CascadeChatScreen(
                                         hostId = scopeKey.hostId,
                                         tier = liveBudget.tier,
                                     )
-                                    if (activeRemotePrefetchToken == requestToken) {
+                                    if (isActiveToken()) {
                                         isExplicitRemoteRevealPending = false
                                         remoteRelayTracker.clearExplicitRevealLatch()
                                     }
                                 }
-                                if (activeRemotePrefetchToken == requestToken) {
+                                if (isActiveToken()) {
                                     failedEarlierServerHistoryBeforeStepIndex = remoteRelayTracker.failedBoundaryStepIndex
                                     earlierServerHistoryErrorMessage = remoteRelayTracker.errorMessage
                                 }
-                            } else if (activeRemotePrefetchToken == requestToken) {
+                            } else if (isActiveToken()) {
                                 isExplicitRemoteRevealPending = false
                                 remoteRelayTracker.clearExplicitRevealLatch()
                             }
                         } catch (e: CancellationException) {
                             remoteRelayTracker.completeCancelled(scopeKey, beforeIdx)
                             remoteLatencyTracker.recordCancel(scopeKey.channel, scopeKey.hostId, budgetNow.tier)
-                            if (activeRemotePrefetchToken == requestToken) {
+                            if (activeExplicitEarlierPageToken == requestToken) {
                                 isExplicitRemoteRevealPending = false
                             }
                             throw e
@@ -3087,23 +3138,32 @@ fun CascadeChatScreen(
                                 beforeStepIndex = beforeIdx,
                                 formattedError = formatted,
                             )
-                            if (activeRemotePrefetchToken == requestToken) {
-                                isExplicitRemoteRevealPending = false
+                            if (isActiveToken()) {
+                                if (activeExplicitEarlierPageToken == requestToken) {
+                                    isExplicitRemoteRevealPending = false
+                                }
                                 if (accepted) {
                                     failedEarlierServerHistoryBeforeStepIndex = remoteRelayTracker.failedBoundaryStepIndex
                                     earlierServerHistoryErrorMessage = remoteRelayTracker.errorMessage
                                 }
                             }
                         } finally {
-                            if (activeRemotePrefetchToken == requestToken) {
+                            if (activeSpeculativePrefetchToken == requestToken) {
                                 isSilentIdlePreloadingEarlierHistory = false
+                                activeSpeculativePrefetchJob = null
+                            }
+                            if (activeExplicitEarlierPageToken == requestToken) {
                                 isLoadingEarlierServerHistory = false
                                 pagingInstrumentation.recordTopStallEnd(SystemClock.elapsedRealtime())
-                                activeRemotePrefetchJob = null
+                                activeExplicitEarlierPageJob = null
                             }
                         }
                     }
-                    activeRemotePrefetchJob = job
+                    if (isSpeculative) {
+                        activeSpeculativePrefetchJob = job
+                    } else {
+                        activeExplicitEarlierPageJob = job
+                    }
                 }
             }
         }
@@ -3113,7 +3173,7 @@ fun CascadeChatScreen(
             remoteRelayTracker.clearFailureBoundary()
             failedEarlierServerHistoryBeforeStepIndex = null
             earlierServerHistoryErrorMessage = null
-            conversationDataVersion += 1L
+            manualDataVersionOffset += 1L
             val targetCascadeId = activeCascadeId
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 isPullRefreshing = true
@@ -3822,40 +3882,58 @@ fun CascadeChatScreen(
                 val lastActiveStep = chatState.activeSteps.lastOrNull()
                 val trailingDisplayItemId = displayItems.lastOrNull()?.id
                 val shouldOffloadRowFlatten = !coordinator.isVerificationMode && renderedItems.size > 120
+                val flattenWindowKey = remember(
+                    projectionVersionKey,
+                    boundedWindow.visibleStartIndex,
+                    boundedWindow.visibleEndIndexExclusive,
+                    trailingDisplayItemId,
+                ) {
+                    Triple(
+                        projectionVersionKey,
+                        boundedWindow.visibleStartIndex to boundedWindow.visibleEndIndexExclusive,
+                        trailingDisplayItemId,
+                    )
+                }
                 val syncFlattenedRows = remember(
                     shouldOffloadRowFlatten,
-                    renderedItems,
+                    flattenWindowKey,
                     chatState.expandedEvidenceGroupIds,
                     chatState.revealedFullEvidenceGroupIds,
-                    trailingDisplayItemId,
                 ) {
                     if (shouldOffloadRowFlatten) {
                         null
                     } else {
-                        CascadeTimelineRow.flatten(
+                        val flattened = CascadeTimelineRow.flatten(
                             items = renderedItems,
                             expandedEvidenceGroupIds = chatState.expandedEvidenceGroupIds,
                             trailingDisplayItemId = trailingDisplayItemId,
                             revealedFullEvidenceGroupIds = chatState.revealedFullEvidenceGroupIds,
                             initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
                         )
+                        lastValidProjectionCache.publish(
+                            cascadeId = activeCascadeId,
+                            dataVersion = conversationDataVersion,
+                            rows = flattened,
+                        )
                     }
                 }
-                val asyncFlattenedRows by produceState<List<CascadeTimelineRow>>(
-                    initialValue = syncFlattenedRows.orEmpty(),
+                val asyncFlattenedState by produceState<Pair<Pair<String, Long>, List<CascadeTimelineRow>>?>(
+                    initialValue = null,
                     key1 = shouldOffloadRowFlatten,
-                    key2 = renderedItems,
+                    key2 = flattenWindowKey,
                     key3 = chatState.expandedEvidenceGroupIds to chatState.revealedFullEvidenceGroupIds,
                 ) {
                     if (!shouldOffloadRowFlatten) {
-                        value = syncFlattenedRows.orEmpty()
+                        value = null
                         return@produceState
                     }
+                    val targetCid = activeCascadeId
+                    val targetVersion = conversationDataVersion
                     val expandedIds = chatState.expandedEvidenceGroupIds
                     val revealedIds = chatState.revealedFullEvidenceGroupIds
                     val trailingId = trailingDisplayItemId
                     val itemsSnapshot = renderedItems
-                    value = withContext(Dispatchers.Default) {
+                    val computed = withContext(Dispatchers.Default) {
                         CascadeTimelineRow.flatten(
                             items = itemsSnapshot,
                             expandedEvidenceGroupIds = expandedIds,
@@ -3864,8 +3942,21 @@ fun CascadeChatScreen(
                             initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
                         )
                     }
+                    value = (targetCid to targetVersion) to computed
                 }
-                val rawRenderedRows = syncFlattenedRows ?: asyncFlattenedRows
+                val rawRenderedRows = syncFlattenedRows ?: run {
+                    val matchingAsyncRows = asyncFlattenedState
+                        ?.takeIf { (identity, _) ->
+                            identity.first == activeCascadeId && identity.second == conversationDataVersion
+                        }
+                        ?.second
+                    lastValidProjectionCache.resolveForPendingAsyncFlatten(
+                        cascadeId = activeCascadeId,
+                        dataVersion = conversationDataVersion,
+                        asyncRowsForCurrentKey = matchingAsyncRows,
+                        hasExpectedItems = renderedItems.isNotEmpty(),
+                    )
+                }
                 val renderedRows = remember(rawRenderedRows, isCascadeStreaming, coordinator.isVerificationMode) {
                     rawRenderedRows.filter { row ->
                         if (row is CascadeTimelineRow.EvidenceGroupHeader && row.isTrailingItem) {
@@ -3879,7 +3970,7 @@ fun CascadeChatScreen(
                     }
                 }
                 val firstRenderedRowId = renderedRows.firstOrNull()?.id
-                val trailingTurnTerminalOutcome = remember(chatState.activeSteps, activeSummary?.status) {
+                val trailingTurnTerminalOutcome = remember(projectionVersionKey, activeSummary?.status) {
                     val terminal = CascadeStep.latestTurnTerminalStatus(chatState.activeSteps)
                     when {
                         terminal == CortexStepStatus.ERROR || activeSummary?.status == CortexStepStatus.ERROR ->
@@ -3999,6 +4090,8 @@ fun CascadeChatScreen(
                     ),
                 )
                 val latestTrimmedSuffixCount by rememberUpdatedState(boundedWindow.trimmedSuffixCount)
+                val latestHiddenPrefixCount by rememberUpdatedState(hiddenPrefixCount)
+                val latestDisplayItems by rememberUpdatedState(displayItems)
 
                 suspend fun snapListToBottom(
                     maxPasses: Int = 2,
@@ -4078,11 +4171,23 @@ fun CascadeChatScreen(
                     }
                         .distinctUntilChanged()
                         .collect { (occluded, scrolling, dragging) ->
-                            if (!occluded && latestTrimmedSuffixCount == 0) {
-                                isAutoScrollPinnedToBottom = true
-                            } else if (dragging || (scrolling && programmaticScrollDepth == 0)) {
-                                isAutoScrollPinnedToBottom = false
+                            val decision = resolveNextAutoScrollPinnedState(
+                                currentlyPinnedToBottom = isAutoScrollPinnedToBottom,
+                                isContentOccludedBelowComposer = occluded,
+                                trimmedSuffixCount = latestTrimmedSuffixCount,
+                                isScrolling = scrolling,
+                                isUserDragging = dragging,
+                                isProgrammaticScroll = programmaticScrollDepth > 0,
+                                isLoadingEarlierServerHistory = isLoadingEarlierServerHistory,
+                                isExplicitRemoteRevealPending = isExplicitRemoteRevealPending,
+                                isPreparingLocalBatch = isPreparingLocalBatch,
+                                scrollDirection = latestQuantizedSignal?.direction ?: ChatScrollDirection.IDLE,
+                            )
+                            if (decision.shouldExpandTrimmedSuffix) {
+                                boundedWindowFirstVisibleDisplayIndex =
+                                    (latestDisplayItems.lastIndex - latestHiddenPrefixCount).coerceAtLeast(0)
                             }
+                            isAutoScrollPinnedToBottom = decision.isPinnedToBottom
                         }
                 }
 
@@ -4118,28 +4223,69 @@ fun CascadeChatScreen(
 
                 val renderedRowIds = remember(renderedRows) { renderedRows.map { it.id } }
                 val latestRows = rememberUpdatedState(renderedRows)
-                LaunchedEffect(activeCascadeId, listState) {
-                    snapshotFlow {
-                        val rows = latestRows.value
-                        listState.layoutInfo.visibleItemsInfo.any { visible ->
-                            rows.any {
-                                it.id == visible.key && (
-                                    it is CascadeTimelineRow.SingleStep ||
-                                        it is CascadeTimelineRow.EvidenceGroupHeader ||
-                                        it is CascadeTimelineRow.EvidenceStepRow
-                                    )
-                            }
+                val bodyCompleteness = remember(
+                    projectionVersionKey,
+                    activeSummary?.status,
+                    knownHistoryStepCount,
+                    allPendingWaitingSteps,
+                    chatState.isLoadingSteps,
+                    chatState.isSyncingLatestSteps,
+                    activeCascadeId in chatState.inFlightForegroundSyncCascadeIds,
+                    isAwaitingHistoricalPrefix,
+                    isCascadeStreaming,
+                    pendingOptimisticStepIndices,
+                ) {
+                    evaluateAndroidChatBodyCompleteness(
+                        steps = activeStepsSnapshot,
+                        displayItems = displayItems,
+                        summaryStatus = activeSummary?.status,
+                        knownStepCount = knownHistoryStepCount,
+                        pendingWaitingSteps = allPendingWaitingSteps,
+                        isLoadingSteps = chatState.isLoadingSteps,
+                        isSyncingLatestSteps = chatState.isSyncingLatestSteps,
+                        isForegroundSyncInFlight = activeCascadeId in chatState.inFlightForegroundSyncCascadeIds,
+                        isAwaitingHistoricalPrefix = isAwaitingHistoricalPrefix,
+                        isCascadeStreaming = isCascadeStreaming,
+                        pendingOptimisticStepIndices = pendingOptimisticStepIndices,
+                    )
+                }
+                val latestBodyCompleteness = rememberUpdatedState(bodyCompleteness)
+                val openVisibilityTracker = remember(activeCascadeId) {
+                    ChatOpenVisibilityTracker(
+                        cascadeId = activeCascadeId,
+                        openedAtMonotonicMs = SystemClock.elapsedRealtime(),
+                    )
+                }
+                DisposableEffect(activeCascadeId, openVisibilityTracker) {
+                    onDispose {
+                        val leaveStages = openVisibilityTracker.recordLeave()
+                        for (stage in leaveStages) {
+                            coordinator.recordChatOpenStage(activeCascadeId, stage)
                         }
-                    }.first { it }
-                    coordinator.recordChatOpenStage(activeCascadeId, "visible")
+                    }
+                }
+                LaunchedEffect(activeCascadeId, listState, openVisibilityTracker) {
+                    snapshotFlow {
+                        val visibleKeys = listState.layoutInfo.visibleItemsInfo
+                            .mapNotNullTo(HashSet()) { it.key as? String }
+                        Triple(visibleKeys, latestRows.value, latestBodyCompleteness.value)
+                    }.collect { (visibleKeys, rows, completeness) ->
+                        val stages = openVisibilityTracker.observeFrame(
+                            nowMonotonicMs = SystemClock.elapsedRealtime(),
+                            visibleRowKeys = visibleKeys,
+                            renderedRows = rows,
+                            completeness = completeness,
+                        )
+                        for (stage in stages) {
+                            coordinator.recordChatOpenStage(activeCascadeId, stage)
+                        }
+                    }
                 }
                 val renderedRowIdSet = remember(renderedRowIds) { renderedRowIds.toHashSet() }
                 val latestRenderedRowIds by rememberUpdatedState(renderedRowIds)
                 val latestRenderedRowIdSet by rememberUpdatedState(renderedRowIdSet)
                 val latestTopFeedbackState by rememberUpdatedState(topFeedbackState)
-                val latestHiddenPrefixCount by rememberUpdatedState(hiddenPrefixCount)
                 val latestAllItemIds by rememberUpdatedState(allItemIds)
-                val latestDisplayItems by rememberUpdatedState(displayItems)
                 val latestExpandedEvidenceIds by rememberUpdatedState(chatState.expandedEvidenceGroupIds)
                 val latestRevealedFullEvidenceIds by rememberUpdatedState(chatState.revealedFullEvidenceGroupIds)
                 val latestTrailingDisplayItemId by rememberUpdatedState(trailingDisplayItemId)
@@ -4358,9 +4504,16 @@ fun CascadeChatScreen(
 
                     if (!coordinator.isVerificationMode && renderedRows.isNotEmpty()) {
                         val isInitialAnchor = anchoredCascadeId != activeCascadeId
-                        if (isInitialAnchor ||
-                            (didBackfillHistoryPrepend && isAutoScrollPinnedToBottom) ||
-                            (isAutoScrollPinnedToBottom && !isPreparingLocalBatch)
+                        if (shouldSnapListToBottomOnTailFollow(
+                                isVerificationMode = coordinator.isVerificationMode,
+                                hasRenderedRows = renderedRows.isNotEmpty(),
+                                isInitialAnchor = isInitialAnchor,
+                                didBackfillHistoryPrepend = didBackfillHistoryPrepend,
+                                isAutoScrollPinnedToBottom = isAutoScrollPinnedToBottom,
+                                isPreparingLocalBatch = isPreparingLocalBatch,
+                                isLoadingEarlierServerHistory = isLoadingEarlierServerHistory,
+                                isExplicitRemoteRevealPending = isExplicitRemoteRevealPending,
+                            )
                         ) {
                             snapListToBottom(
                                 maxPasses = if (didBackfillHistoryPrepend) 4 else 3,
@@ -4369,6 +4522,10 @@ fun CascadeChatScreen(
                             if (!isAwaitingHistoricalPrefix) {
                                 anchoredCascadeId = activeCascadeId
                             }
+                        } else if (isInitialAnchor && !isAutoScrollPinnedToBottom) {
+                            // User already unpinned to read history before initial sync finished:
+                            // mark anchored so subsequent replies/approvals never snap them to bottom.
+                            anchoredCascadeId = activeCascadeId
                         }
                         if (!hasSettledInitialScroll && !chatState.isLoadingSteps && (!isAwaitingHistoricalPrefix || renderedItems.isNotEmpty())) {
                             hasSettledInitialScroll = true
@@ -4586,29 +4743,29 @@ fun CascadeChatScreen(
                     fn
                 }
 
-                val lastUserStepIndex = remember(chatState.activeSteps) {
+                val lastUserStepIndex = remember(projectionVersionKey) {
                     chatState.activeSteps.lastOrNull { it.type == CortexStepType.USER_INPUT }?.stepIndex
                 }
-                val latestConversationalStepIndex = remember(chatState.activeSteps) {
+                val latestConversationalStepIndex = remember(projectionVersionKey) {
                     chatState.activeSteps.lastOrNull {
                         it.type == CortexStepType.USER_INPUT ||
                             it.type == CortexStepType.PLANNER_RESPONSE ||
                             it.type == CortexStepType.NOTIFY_USER
                     }?.stepIndex ?: -1
                 }
-                val assistantFooterEligibleStepIds = remember(displayItems, isCascadeStreaming) {
+                val assistantFooterEligibleStepIds = remember(projectionVersionKey, isCascadeStreaming) {
                     CascadeDisplayItem.assistantFooterEligibleStepIds(
                         items = displayItems,
                         isSessionStreaming = isCascadeStreaming,
                     )
                 }
-                val latestAssistantReplyStepId = remember(chatState.activeSteps) {
+                val latestAssistantReplyStepId = remember(projectionVersionKey) {
                     chatState.activeSteps.lastOrNull {
                         (it.type == CortexStepType.PLANNER_RESPONSE || it.type == CortexStepType.NOTIFY_USER) &&
                             !it.plannerResponse?.response.isNullOrBlank()
                     }?.id
                 }
-                val activeTurnStartedAtEpochMs = remember(displayItems) {
+                val activeTurnStartedAtEpochMs = remember(projectionVersionKey) {
                     CascadeDisplayItem.activeTurnStartedAtEpochMs(displayItems)
                 }
 
@@ -5322,12 +5479,11 @@ fun CascadeChatScreen(
                         activeSnapInterruptsScroll = false
                         if (remoteRelayTracker.inFlightIsSpeculative) {
                             val cancelledBefore = remoteRelayTracker.inFlightBeforeStepIndex
-                            activeRemotePrefetchToken += 1L
-                            activeRemotePrefetchJob?.cancel()
-                            activeRemotePrefetchJob = null
+                            activeSpeculativePrefetchToken += 1L
+                            activeSpeculativePrefetchJob?.cancel()
+                            activeSpeculativePrefetchJob = null
                             coordinator.cancelSpeculativeHistoryPrefetch(activeCascadeId, reason = "scroll_to_bottom")
                             isSilentIdlePreloadingEarlierHistory = false
-                            isExplicitRemoteRevealPending = false
                             if (cancelledBefore != null) {
                                 remoteRelayTracker.completeCancelled(latestPagingScopeKey, cancelledBefore)
                             }

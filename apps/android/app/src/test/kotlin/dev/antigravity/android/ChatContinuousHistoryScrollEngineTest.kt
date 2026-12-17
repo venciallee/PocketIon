@@ -1299,4 +1299,46 @@ class ChatContinuousHistoryScrollEngineTest {
         assertEquals("item-60", resolvedSpeculative.nextAnchoredTopItemId)
         assertFalse(resolvedSpeculative.didBackfillHistoryPrepend)
     }
+
+    @Test
+    fun explicitDemandSupersedesIncompatibleSpeculativePrefetch() {
+        val scope = defaultScope()
+        val steps = (198 until 218).map { makeStep(it) }
+        val items = CascadeDisplayItem.buildDisplayItems(steps)
+        val prefix = estimateContiguousHiddenLocalHeightDp(steps, items, 0, 80f)
+        val decision = evaluateUnifiedRemoteHistoryPaging(
+            ChatRemotePagingInput(
+                scopeKey = scope,
+                triggerSource = ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY,
+                signal = makeSignal(distanceToLocalTopDp = 0f, signedUpwardVelocityDpPerSec = 0f, wasChromeAtIndexZero = true),
+                contiguousLocalPrefix = prefix,
+                hasSettledInitialScroll = true,
+                hasUnloadedServerHistoryPrefix = true,
+                isAutoScrollPinnedToBottom = false,
+                isProgrammaticScroll = false,
+                isPullRefreshing = false,
+                isAwaitingHistoricalPrefix = false,
+                isCascadeStreaming = false,
+                isCloudSession = false,
+                isVerificationMode = false,
+                isNetworkReachable = true,
+                isNetworkingSuspended = false,
+                isHostOnline = true,
+                networkBudget = NetworkQualityBudget.forTier(NetworkQualityTier.NORMAL_WIFI),
+                isLowPowerMode = false,
+                isThermalThrottled = false,
+                isCircuitBreakerOpen = false,
+                failedBoundaryStepIndex = null,
+                hasAlreadyIdlePreloaded = true,
+                inFlightBeforeStepIndex = 120,
+                inFlightIsSpeculative = true,
+                inFlightScopeKey = scope,
+                prefetchedAheadPagesCount = 0,
+                estimatedPrepTimeMs = 400L,
+            ),
+        )
+        assertEquals(ChatRemotePagingActionKind.EXPLICIT_LOAD, decision.action)
+        assertEquals(198, decision.beforeStepIndex)
+        assertEquals("supersede_incompatible_speculative", decision.reason)
+    }
 }
