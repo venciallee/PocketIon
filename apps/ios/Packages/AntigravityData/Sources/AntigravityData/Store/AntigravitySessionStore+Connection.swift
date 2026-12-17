@@ -1876,8 +1876,9 @@ extension AntigravitySessionStore {
         availableRelayInstances = []
         connectionErrorText = nil
         connectionStatusText = "Not Connected"
-        for task in inFlightHostRefreshTasks.values {
-            task.cancel()
+        for flight in inFlightHostRefreshTasks.values {
+            refreshJournal.record("\(flight.id) cancel-request suspended=\(isNetworkingSuspended)")
+            flight.task.cancel()
         }
         inFlightHostRefreshTasks.removeAll()
         refreshingHostScopeKeys.removeAll()
@@ -1952,7 +1953,7 @@ extension AntigravitySessionStore {
     }
 
     public func connectionDiagnosticsReport() -> String {
-        var lines: [String] = []
+        var lines = [refreshJournal.report()]
         if let kmpReport = kmpEngine?.connectionDiagnosticsReport,
            !kmpReport.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             lines.append(kmpReport)
@@ -2094,8 +2095,9 @@ extension AntigravitySessionStore {
         recordConnectionDiagnostic(code: "bg-suspend", detail: "Suspended streams and timers for background")
         hostSwitchTask?.cancel()
         hostSwitchTask = nil
-        for task in inFlightHostRefreshTasks.values {
-            task.cancel()
+        for flight in inFlightHostRefreshTasks.values {
+            refreshJournal.record("\(flight.id) cancel-request suspended=\(isNetworkingSuspended)")
+            flight.task.cancel()
         }
         inFlightHostRefreshTasks.removeAll()
         refreshingHostScopeKeys.removeAll()
@@ -2177,6 +2179,7 @@ extension AntigravitySessionStore {
         if backgroundElapsed >= 15.0 {
             markAllStepCachesStaleForRevalidation()
         }
+        refreshJournal.record("foreground suspended=\(wasSuspended) \(refreshEvidence(selectedHostScope))")
         recordConnectionDiagnostic(code: "fg-resume", detail: "Resuming foreground networking (wasSuspended=\(wasSuspended))")
         startNetworkPathMonitoringIfNeeded()
 
@@ -4070,6 +4073,7 @@ extension AntigravitySessionStore {
         client: AntigravityRPCClient,
         handshake: BackendHandshakeResult
     ) {
+        refreshJournal.record("handshake host=\(DrawerRefreshJournal.tag(host.instanceId)) online=\(handshake.isSelectedHostOnline) summaries=\(handshake.summaries.count)")
         let wasAlreadyPaired = hasPairedBackend
         let hostOnline = handshake.isSelectedHostOnline
         let cloudOnline = (host.channel == .cloudRelay)

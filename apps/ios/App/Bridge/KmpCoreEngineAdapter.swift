@@ -142,6 +142,12 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     ) async throws -> AntigravityData.KmpFederatedSyncResult {
         do {
             let kmpScope = KmpModelConverters.toKmpHostScope(hostScope)
+            if !skipRelayListRefresh, let stage = DrawerRefreshContext.stage {
+                let result = try await coordinator.traceScopedRefresh(hostScope: kmpScope, onStage: { event in
+                    stage(event)
+                })
+                return KmpModelConverters.toSwiftFederatedSync(result)
+            }
             let result = try await coordinator.refreshWorkspacesAndSummaries(
                 hostScope: kmpScope,
                 skipRelayListRefresh: skipRelayListRefresh

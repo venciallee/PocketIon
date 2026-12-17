@@ -1456,22 +1456,37 @@ extension AntigravitySessionStore {
     @discardableResult
     internal func ensureInFlightHostRefreshTask(
         _ scope: AgentsHostFilterScope,
-        forceFullSync: Bool = false
+        forceFullSync: Bool = false,
+        gesture: String? = nil
     ) -> Task<Bool, Never> {
         let key = scope.id
-        if let existingTask = inFlightHostRefreshTasks[key] {
-            return existingTask
+        let now = ProcessInfo.processInfo.systemUptime
+        let caller = gesture ?? "auto"
+        if let flight = inFlightHostRefreshTasks[key] {
+            let age = Int((now - flight.started) * 1000)
+            refreshJournal.record("\(caller) join task=\(flight.id) ageMs=\(age) forced=\(flight.forced) requested=\(forceFullSync) cancelled=\(flight.task.isCancelled)")
+            return flight.task
         }
 
+        let id = UUID().uuidString
+        let journal = refreshJournal
+        journal.record("\(caller) start task=\(id) forced=\(forceFullSync) \(refreshEvidence(scope))")
         refreshingHostScopeKeys.insert(key)
         let task = Task<Bool, Never> { [weak self] in
             guard let self else { return false }
-            let ok = await self.executeScopedHostRefresh(scope, forceFullSync: forceFullSync)
-            self.inFlightHostRefreshTasks.removeValue(forKey: key)
-            self.refreshingHostScopeKeys.remove(key)
+            let observer: @Sendable (String) -> Void = { journal.record("\(id) \($0)") }
+            let ok = await DrawerRefreshContext.$stage.withValue(observer) {
+                await self.executeScopedHostRefresh(scope, forceFullSync: forceFullSync)
+            }
+            let owner = self.inFlightHostRefreshTasks[key]?.id == id
+            journal.record("\(id) end reachable=\(ok) owner=\(owner) cancelled=\(Task.isCancelled) \(self.refreshEvidence(scope))")
+            if owner {
+                self.inFlightHostRefreshTasks.removeValue(forKey: key)
+                self.refreshingHostScopeKeys.remove(key)
+            }
             return ok
         }
-        inFlightHostRefreshTasks[key] = task
+        inFlightHostRefreshTasks[key] = HostRefreshFlight(id: id, started: now, forced: forceFullSync, task: task)
         return task
     }
 
@@ -1512,8 +1527,9 @@ extension AntigravitySessionStore {
         _ scope: AgentsHostFilterScope,
         forceFullSync: Bool
     ) async -> Bool {
-        guard !isNetworkingSuspended else { return false }
-        guard hostRefreshExecutorOverrideForTesting != nil || isDeviceNetworkReachable else { return false }
+        let stage = DrawerRefreshContext.stage
+        guard !isNetworkingSuspended else { stage?("skip=suspended"); return false }
+        guard hostRefreshExecutorOverrideForTesting != nil || isDeviceNetworkReachable else { stage?("skip=no-network"); return false }
 
         let scopeSyncStartedAt = Date()
         do {
@@ -1521,6 +1537,7 @@ extension AntigravitySessionStore {
             if let override = hostRefreshExecutorOverrideForTesting {
                 result = try await override(scope)
             } else if let kmpEngine {
+                stage?("dispatch=kmp")
                 let kmpSync = try await kmpEngine.refreshWorkspacesAndSummaries(
                     hostScope: scope,
                     skipRelayListRefresh: false
@@ -1603,7 +1620,8 @@ extension AntigravitySessionStore {
                     authoritativeWorkspaceLocalHostNames: authoritativeWorkspaceNames
                 )
             } else {
-                guard let client = rpcClient else { return false }
+                guard let client = rpcClient else { stage?("skip=no-client"); return false }
+                stage?("dispatch=swift")
                 let isRelay = (activeHost.channel == .cloudRelay)
                 let syncTimeout: TimeInterval = isRelay ? 14.0 : 4.0
                 result = try await client.fetchScopedWorkspacesAndSummaries(
@@ -1614,10 +1632,15 @@ extension AntigravitySessionStore {
                 )
             }
 
-            guard !isNetworkingSuspended else { return false }
+            let tags = result.effectiveAuthoritativeSummaryLocalHostUuids.map(DrawerRefreshJournal.tag).sorted().prefix(5).joined(separator: ",")
+            stage?("result reachable=\(result.targetReachable) authoritative=\(tags) cloud=\(result.refreshedCloud) summaries=\(result.summaries.count) workspaces=\(result.workspaces.count)")
+            guard !isNetworkingSuspended else { stage?("skip=suspended-after-return"); return false }
+            let before = sidebarSnapshotRevision
             await applyScopedHostRefreshResult(result, for: scope, operationStartedAt: scopeSyncStartedAt)
+            stage?("store revision=\(before)->\(sidebarSnapshotRevision) summaries=\(summaries.count)")
             return result.targetReachable
         } catch {
+            stage?("error=\(DrawerRefreshJournal.failure(error))")
             if Self.isBackendOfflineError(error) {
                 if case .localHost(let id, let name) = scope {
                     let isUnauthorized: Bool = {

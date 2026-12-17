@@ -88,6 +88,7 @@ import dev.antigravity.shared.protocol.HeartbeatDecisionKind
 import dev.antigravity.shared.protocol.HeartbeatNetworkProfile
 import dev.antigravity.shared.protocol.NetworkQualityBudget
 import dev.antigravity.shared.protocol.NetworkQualityTier
+import dev.antigravity.shared.protocol.ScopedRefreshTrace
 import dev.antigravity.shared.protocol.SmartHeartbeatDecision
 import dev.antigravity.shared.protocol.DirectOnePlatformCodec
 import dev.antigravity.shared.protocol.FederatedWorkspaceSyncResult
@@ -2339,6 +2340,15 @@ public class AntigravityCoreCoordinator(
             hostScope = hostScope,
             skipRelayListRefresh = skipRelayListRefresh,
         )
+    }
+
+    /** Attach one local observer to this refresh and its children, never to unrelated requests. */
+    @Throws(Throwable::class)
+    public suspend fun traceScopedRefresh(
+        hostScope: AgentsHostFilterScope,
+        onStage: (String) -> Unit,
+    ): FederatedWorkspaceSyncResult = withContext(workDispatcher + ScopedRefreshTrace(onStage)) {
+        refreshWorkspacesAndSummariesInternal(hostScope, skipRelayListRefresh = false)
     }
 
     private suspend fun refreshWorkspacesAndSummariesInternal(
