@@ -461,9 +461,11 @@ fun SettingsAndCustomizationsScreen(
                             val bannerTone = when {
                                 isGoogleAuthExpired -> PocketIonBannerTone.WARNING
                                 isUnpaired -> PocketIonBannerTone.INFO
+                                connectionState.isCloudOnlyOnline -> PocketIonBannerTone.INFO
                                 else -> PocketIonBannerTone.ERROR
                             }
                             val bannerTitle = when {
+                                connectionState.isCloudOnlyOnline -> tr("Connected to Antigravity Cloud", "已连接 Antigravity Cloud")
                                 isGoogleAuthExpired -> tr(
                                     "Google sign-in expired · Tap to sign in again",
                                     "Google 登录已过期 · 点击重新登录",
@@ -858,18 +860,18 @@ fun SettingsAndCustomizationsScreen(
                                         isConnectingHero -> tr("Connecting…", "正在连接…")
                                         isNoInternet -> tr("No Internet Connection", "无网络连接")
                                         isGoogleAuthExpired -> tr("Google Sign-In Expired", "Google 登录已过期")
-                                        isCloudOnlyOnline -> tr("Connected to Antigravity Cloud", "已连接 Antigravity Cloud")
+                                        connectionState.isCloudOnlyOnline -> tr("Connected to Antigravity Cloud", "已连接 Antigravity Cloud")
                                         else -> tr("Local Host Offline", "本地主机离线")
                                     },
                                     subtitle = statusReason,
                                     tone = when {
                                         isConnectingHero -> PocketIonBannerTone.SYNCING
                                         isGoogleAuthExpired -> PocketIonBannerTone.WARNING
-                                        isCloudOnlyOnline -> PocketIonBannerTone.INFO
+                                        connectionState.isCloudOnlyOnline -> PocketIonBannerTone.INFO
                                         else -> PocketIonBannerTone.OFFLINE
                                     },
                                     actionText = if (!isConnectingHero && !isNoInternet) {
-                                        if (isCloudOnlyOnline) tr("Reconnect Local", "重连本地") else tr("Reconnect", "重连")
+                                        if (connectionState.isCloudOnlyOnline) tr("Reconnect Local", "重连本地") else tr("Reconnect", "重连")
                                     } else null,
                                     onActionClick = if (!isConnectingHero && !isNoInternet) {
                                         {
