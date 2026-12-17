@@ -91,12 +91,17 @@ import dev.antigravity.shared.protocol.FederatedWorkspaceSyncResult
 import dev.antigravity.shared.protocol.GitHubPullRequestStatusClient
 import dev.antigravity.shared.protocol.HostCapability
 import dev.antigravity.shared.protocol.HostReachabilityProbeResult
+import dev.antigravity.shared.protocol.PreloadDiagnosticOutcome
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import dev.antigravity.shared.protocol.RelayInstanceInfo
 import dev.antigravity.shared.protocol.RelayInstanceStatus
 import dev.antigravity.shared.protocol.RelayNetworkTrace
 import dev.antigravity.shared.protocol.SapisidHashGenerator
+import dev.antigravity.shared.protocol.ScheduledTaskDescriptor
+import dev.antigravity.shared.protocol.SchedulerRejectedException
+import dev.antigravity.shared.protocol.SchedulerTaskIntent
 import dev.antigravity.shared.protocol.TlsEngineConfig
+import dev.antigravity.shared.protocol.UnifiedTaskNetworkScheduler
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -292,6 +297,31 @@ public class AntigravityCoreCoordinator(
     internal var coldStartSettlingUntilMs: Long = 0L
     internal var recoveryPreloadQuietUntilMs: Long = 0L
 
+    /** Unified P0..P5 task & network scheduler governing per-host budgets and speculative gating. */
+    public val taskScheduler: UnifiedTaskNetworkScheduler = UnifiedTaskNetworkScheduler()
+
+    /** Bounded end-side decode/I/O/UI backpressure controller wired to [taskScheduler]. */
+    public val streamBackpressureController: StreamBackpressureController = StreamBackpressureController(
+        onBackpressureChanged = { pendingBacklog, _ ->
+            scope.launch {
+                try {
+                    taskScheduler.updateDecodeBacklog(pendingDecodeCount = pendingBacklog)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Best-effort reverse backpressure update.
+                }
+            }
+        },
+    )
+
+    private fun activeSchedulerHostKey(instanceUuidOverride: String? = null): String {
+        val overrideId = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
+        val host = connectionStore.state.value.activeHost
+        val key = overrideId ?: host?.instanceId?.trim()?.takeIf { it.isNotEmpty() } ?: host?.endpointUrl ?: "default-host"
+        return key
+    }
+
     private suspend inline fun <T> withInteractivePriority(
         cascadeId: String?,
         crossinline block: suspend () -> T,
@@ -326,14 +356,15 @@ public class AntigravityCoreCoordinator(
     public suspend fun currentNetworkBudget(): NetworkQualityBudget {
         val conn = connectionStore.state.value
         val client = connectionStore.activeClient()
-        if (client != null) {
-            return client.currentNetworkBudget(
+        val lowPower = powerStateProvider.isLowPowerModeEnabled
+        val speculativeAllowed = ConnectionPowerPolicy.enableSpeculativePreload
+        val baseBudget = if (client != null) {
+            client.currentNetworkBudget(
                 isReachable = conn.isDeviceNetworkReachable && !conn.isNetworkingSuspended,
                 isExpensiveOrCellular = conn.isNetworkExpensive || (conn.isNetworkExpensiveOrConstrained && !conn.isNetworkConstrained),
                 isConstrainedLowData = conn.isNetworkConstrained,
             )
-        }
-        return if (!conn.isDeviceNetworkReachable || conn.isNetworkingSuspended) {
+        } else if (!conn.isDeviceNetworkReachable || conn.isNetworkingSuspended) {
             NetworkQualityBudget.forTier(NetworkQualityTier.VERY_WEAK)
         } else if (conn.isNetworkConstrained) {
             NetworkQualityBudget.forTier(NetworkQualityTier.WEAK)
@@ -341,6 +372,11 @@ public class AntigravityCoreCoordinator(
             NetworkQualityBudget.forTier(NetworkQualityTier.CELLULAR_5G)
         } else {
             NetworkQualityBudget.forTier(NetworkQualityTier.NORMAL_WIFI)
+        }
+        return if (lowPower || !speculativeAllowed) {
+            baseBudget.withoutSpeculativePreload()
+        } else {
+            baseBudget
         }
     }
 
@@ -365,9 +401,11 @@ public class AntigravityCoreCoordinator(
      */
     @Throws(Throwable::class)
     public suspend fun isDeviceResourceIdleForPreload(nowMs: Long = currentTimeMillis()): Boolean {
+        if (!ConnectionPowerPolicy.enableSpeculativePreload) return false
         if (powerStateProvider.isLowPowerModeEnabled) return false
         if (powerStateProvider.isThermalThrottled) return false
         if (powerStateProvider.isMemoryUnderPressure) return false
+        if (streamBackpressureController.diagnosticsSnapshotUnsafe().isBackpressureActive) return false
         if (uiBusyForPreload.value) return false
         if (activeInteractiveRequestCount.value > 0) return false
         if (activeForegroundSyncCount.value > 0) return false
@@ -605,12 +643,22 @@ public class AntigravityCoreCoordinator(
         conversationSyncStore.stopSummarySubscriptionStream()
     }
 
-    public fun connectionDiagnosticsReport(): String =
-        connectionStore.formatDiagnosticsReport(
+    public fun connectionDiagnosticsReport(): String {
+        val base = connectionStore.formatDiagnosticsReport(
             isStreamHealthy = conversationSyncStore.state.value.isStreamHealthy,
             isUsingShortPollingFallback = conversationSyncStore.state.value.isUsingShortPollingFallback,
             summaryStreamLine = conversationSyncStore.formatSummaryStreamCountersForDiagnostics(),
         )
+        val schedulerLine = taskScheduler.formatCompactLineUnsafe()
+        val backpressureLine = streamBackpressureController.diagnosticsSnapshotUnsafe().formatCompactLine()
+        return buildString {
+            append(base)
+            if (base.isNotEmpty() && !base.endsWith("\n")) append("\n")
+            append(schedulerLine)
+            append("\n")
+            append(backpressureLine)
+        }
+    }
 
     /** Notifies the shared SmartHeartbeat scheduler whether the host picker UI is currently open. */
     public fun setHostPickerVisible(visible: Boolean) {
@@ -4160,7 +4208,7 @@ public class AntigravityCoreCoordinator(
      * strictly bounded recent tail governed by per-preload and per-minute byte budgets.
      */
     public fun scheduleConversationPreload(priorityCascadeIds: List<String> = emptyList()) {
-        if (!autoPreloadConversations || isVerificationMode) return
+        if (!autoPreloadConversations || isVerificationMode || !ConnectionPowerPolicy.enableSpeculativePreload) return
         val conn = connectionStore.state.value
         if (!conn.isConnected || conn.isNetworkingSuspended || !conn.isDeviceNetworkReachable) return
         if (powerStateProvider.isLowPowerModeEnabled ||
@@ -4404,6 +4452,13 @@ public class AntigravityCoreCoordinator(
             if (cid == targetCascadeId) cancelledTarget = true
             job.cancel()
         }
+        taskScheduler.preemptQueuedSpeculative(
+            hostKey = activeSchedulerHostKey(),
+            keepCascadeId = keepCascadeId,
+        )
+        if (targetCascadeId != null && taskScheduler.recordPreloadConsumedByUser(targetCascadeId)) {
+            OperationDiagnosticTrace.shared.recordPreloadOutcome(PreloadDiagnosticOutcome.USEFUL_HIT)
+        }
         return cancelledTarget
     }
 
@@ -4561,56 +4616,77 @@ public class AntigravityCoreCoordinator(
                     conn = conn,
                 )
             }
-            val steps: List<CascadeStep> = if (!isCloud && summary.stepCount > scaledWindow) {
-                // Bounded recent-tail preload for large conversations (e.g. 3,701-step Completed+Unread
-                // or Running chat): fetches ONLY [total - scaledWindow, total), NEVER full history,
-                // and strictly preserves unread state and existing cached intervals.
-                val startIdx = (summary.stepCount - scaledWindow).coerceAtLeast(0)
-                val tailSlice = client.fetchBoundedHistoryPage(
-                    cascadeId = cascadeId,
-                    startIndex = startIdx,
-                    endIndexExclusive = summary.stepCount,
-                    knownStepCount = summary.stepCount,
-                    isCloud = false,
-                    instanceUuidOverride = resolvedTargetUuid,
-                )
-                if (tailSlice.isNotEmpty()) {
-                    chatStore.applyLiveSteps(
-                        cascadeId = cascadeId,
-                        steps = tailSlice,
-                        keepLoadingWhileBackfillingOlder = false,
-                        totalLengthHint = maxOf(summary.stepCount, CascadeStep.coveredStepExtent(tailSlice)),
-                        isSnapshotComplete = startIdx == 0,
-                    )
-                    chatStore.persistLiveStepsSnapshot(
-                        cascadeId = cascadeId,
-                        steps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { tailSlice },
-                        summaryUpdatedAtEpochMs = summary.updatedAtEpochMs,
-                    )
-                }
-                tailSlice
+            val preloadIntent = if (isRunningBackground) {
+                SchedulerTaskIntent.RUNNING_INCREMENTAL_PRELOAD
             } else {
-                var loaded = chatStore.preloadSteps(
-                    client = client,
-                    cascadeId = cascadeId,
-                    knownStepCount = summary.stepCount,
-                    isCloud = isCloud,
-                    instanceUuidOverride = resolvedTargetUuid,
-                    requireRemoteRefresh = isRunningBackground || isCompletedOrFailedUnread,
-                )
-                if (loaded.isNotEmpty() && shouldMarkHydrating &&
-                    CascadeSummaryTitleResolver.deriveTitleFromSteps(loaded) == null
-                ) {
-                    loaded = chatStore.preloadSteps(
-                        client = client,
-                        cascadeId = cascadeId,
-                        knownStepCount = summary.stepCount,
-                        isCloud = isCloud,
-                        instanceUuidOverride = resolvedTargetUuid,
-                        requireRemoteRefresh = true,
-                    )
+                SchedulerTaskIntent.WAITING_OR_COMPLETED_UNREAD_PREP
+            }
+            val preloadDescriptor = ScheduledTaskDescriptor(
+                intent = preloadIntent,
+                rpcMethod = if (!isCloud && summary.stepCount > scaledWindow) "StreamAgentStateUpdates" else "GetCascadeTrajectorySteps",
+                hostKey = activeSchedulerHostKey(resolvedTargetUuid),
+                cascadeId = cascadeId,
+                consumer = "background-preloader",
+                estimatedBytes = scaledWindow.toLong() * client.networkQualityTracker.currentEwmaBytesPerStep(cascadeId),
+                generation = currentHostGen,
+            )
+            val steps: List<CascadeStep> = try {
+                taskScheduler.execute(preloadDescriptor) {
+                    if (!isCloud && summary.stepCount > scaledWindow) {
+                        // Bounded recent-tail preload for large conversations (e.g. 3,701-step Completed+Unread
+                        // or Running chat): fetches ONLY [total - scaledWindow, total), NEVER full history,
+                        // and strictly preserves unread state and existing cached intervals.
+                        val startIdx = (summary.stepCount - scaledWindow).coerceAtLeast(0)
+                        val tailSlice = client.fetchBoundedHistoryPage(
+                            cascadeId = cascadeId,
+                            startIndex = startIdx,
+                            endIndexExclusive = summary.stepCount,
+                            knownStepCount = summary.stepCount,
+                            isCloud = false,
+                            instanceUuidOverride = resolvedTargetUuid,
+                        )
+                        if (tailSlice.isNotEmpty()) {
+                            chatStore.applyLiveSteps(
+                                cascadeId = cascadeId,
+                                steps = tailSlice,
+                                keepLoadingWhileBackfillingOlder = false,
+                                totalLengthHint = maxOf(summary.stepCount, CascadeStep.coveredStepExtent(tailSlice)),
+                                isSnapshotComplete = startIdx == 0,
+                            )
+                            chatStore.persistLiveStepsSnapshot(
+                                cascadeId = cascadeId,
+                                steps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { tailSlice },
+                                summaryUpdatedAtEpochMs = summary.updatedAtEpochMs,
+                            )
+                        }
+                        tailSlice
+                    } else {
+                        var loaded = chatStore.preloadSteps(
+                            client = client,
+                            cascadeId = cascadeId,
+                            knownStepCount = summary.stepCount,
+                            isCloud = isCloud,
+                            instanceUuidOverride = resolvedTargetUuid,
+                            requireRemoteRefresh = isRunningBackground || isCompletedOrFailedUnread,
+                        )
+                        if (loaded.isNotEmpty() && shouldMarkHydrating &&
+                            CascadeSummaryTitleResolver.deriveTitleFromSteps(loaded) == null
+                        ) {
+                            loaded = chatStore.preloadSteps(
+                                client = client,
+                                cascadeId = cascadeId,
+                                knownStepCount = summary.stepCount,
+                                isCloud = isCloud,
+                                instanceUuidOverride = resolvedTargetUuid,
+                                requireRemoteRefresh = true,
+                            )
+                        }
+                        loaded
+                    }
                 }
-                loaded
+            } catch (_: SchedulerRejectedException) {
+                OperationDiagnosticTrace.shared.recordPreloadOutcome(PreloadDiagnosticOutcome.SKIPPED_BUDGET)
+                return
             }
             if (hostSwitchGeneration != currentHostGen || !connectionStore.state.value.isConnected) {
                 return
@@ -4624,6 +4700,13 @@ public class AntigravityCoreCoordinator(
                     (resp + thought + user + cmd + 512).toLong()
                 }
                 client.networkQualityTracker.recordPreloadBytes(estimatedBytes, currentTimeMillis())
+                client.networkQualityTracker.recordPayloadBytesPerStep(
+                    payloadBytes = estimatedBytes,
+                    stepCount = steps.size,
+                    cascadeId = cascadeId,
+                )
+                taskScheduler.recordPreloadCompleted(cascadeId, estimatedBytes)
+                OperationDiagnosticTrace.shared.recordPreloadOutcome(PreloadDiagnosticOutcome.FETCHED)
                 if (isCompletedOrFailedUnread) {
                     preloadMutex.withLock {
                         completedPreloadedVersionByCascadeId[cascadeId] = completedVersionKey

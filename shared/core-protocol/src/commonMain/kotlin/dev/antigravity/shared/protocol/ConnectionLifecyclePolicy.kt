@@ -67,6 +67,14 @@ public object ConnectionPowerPolicy {
     public const val WORKSPACE_INFOS_MICRO_CACHE_TTL_MS: Long = 20_000L
     public const val LOW_VOLATILITY_METADATA_MICRO_CACHE_TTL_MS: Long = 60_000L
 
+    /**
+     * Internal rollback flag controlling speculative background preloads (P3/P4/P5).
+     * Disabling this flag stops all speculative background work while keeping all
+     * interactive P0/P1/P2 user operations intact. Not exposed as a user Settings toggle.
+     */
+    @kotlin.concurrent.Volatile
+    public var enableSpeculativePreload: Boolean = true
+
     public fun onlineHeartbeatIntervalSeconds(
         channel: RemoteConnectionChannel,
         isLowPowerMode: Boolean,

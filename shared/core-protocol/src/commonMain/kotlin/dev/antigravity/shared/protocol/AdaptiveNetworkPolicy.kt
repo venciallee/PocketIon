@@ -1,20 +1,40 @@
 package dev.antigravity.shared.protocol
 
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 /**
  * Five-tier adaptive network quality classification used to size initial chat windows,
- * on-demand history pages, and background smart-preload byte budgets.
+ * on-demand history pages, ordinary read concurrency, and background smart-preload byte budgets.
  */
-public enum class NetworkQualityTier {
-    EXCELLENT_WIFI,
-    NORMAL_WIFI,
-    CELLULAR_5G,
-    WEAK,
-    VERY_WEAK,
+public enum class NetworkQualityTier(public val rank: Int) {
+    EXCELLENT_WIFI(0),
+    NORMAL_WIFI(1),
+    CELLULAR_5G(2),
+    WEAK(3),
+    VERY_WEAK(4);
+
+    /** Returns the next healthier tier (at most 1 step better) for gradual recovery. */
+    public fun stepUpOneTier(): NetworkQualityTier = when (this) {
+        EXCELLENT_WIFI -> EXCELLENT_WIFI
+        NORMAL_WIFI -> EXCELLENT_WIFI
+        CELLULAR_5G -> NORMAL_WIFI
+        WEAK -> CELLULAR_5G
+        VERY_WEAK -> WEAK
+    }
+
+    /** Returns the next degraded tier (1 step worse). */
+    public fun stepDownOneTier(): NetworkQualityTier = when (this) {
+        EXCELLENT_WIFI -> NORMAL_WIFI
+        NORMAL_WIFI -> CELLULAR_5G
+        CELLULAR_5G -> WEAK
+        WEAK -> VERY_WEAK
+        VERY_WEAK -> VERY_WEAK
+    }
+
+    public companion object {
+        public fun worseOf(a: NetworkQualityTier, b: NetworkQualityTier): NetworkQualityTier =
+            if (a.rank >= b.rank) a else b
+    }
 }
 
 /**
@@ -33,11 +53,39 @@ public data class NetworkQualityBudget(
     public val adjacentPagePrefetchDepth: Int,
     public val perPreloadMaxBytes: Long,
     public val perMinutePreloadMaxBytes: Long,
+    public val ordinaryReadConcurrency: Int = defaultOrdinaryReadConcurrency(tier),
+    public val perDesktopBulkConcurrency: Int = 1,
 ) {
     public val allowBackgroundPreload: Boolean
-        get() = maxPreloadCandidates > 0 && perPreloadMaxBytes > 0L && perMinutePreloadMaxBytes > 0L
+        get() = maxPreloadCandidates > 0 &&
+            relayPreloadConcurrency > 0 &&
+            perPreloadMaxBytes > 0L &&
+            perMinutePreloadMaxBytes > 0L
+
+    /**
+     * Returns a copy of this budget with all speculative background preload quotas disabled
+     * while preserving interactive read windows and concurrency.
+     */
+    public fun withoutSpeculativePreload(): NetworkQualityBudget = copy(
+        completedUnreadPreloadSteps = 0,
+        runningPreloadSteps = 0,
+        maxPreloadCandidates = 0,
+        relayPreloadConcurrency = 0,
+        runningMinRefreshIntervalMs = Long.MAX_VALUE,
+        adjacentPagePrefetchDepth = 0,
+        perPreloadMaxBytes = 0L,
+        perMinutePreloadMaxBytes = 0L,
+    )
 
     public companion object {
+        public fun defaultOrdinaryReadConcurrency(tier: NetworkQualityTier): Int = when (tier) {
+            NetworkQualityTier.EXCELLENT_WIFI -> 3
+            NetworkQualityTier.NORMAL_WIFI -> 2
+            NetworkQualityTier.CELLULAR_5G -> 2
+            NetworkQualityTier.WEAK -> 1
+            NetworkQualityTier.VERY_WEAK -> 1
+        }
+
         public fun forTier(tier: NetworkQualityTier): NetworkQualityBudget = when (tier) {
             NetworkQualityTier.EXCELLENT_WIFI -> NetworkQualityBudget(
                 tier = tier,
@@ -49,8 +97,10 @@ public data class NetworkQualityBudget(
                 relayPreloadConcurrency = 1,
                 runningMinRefreshIntervalMs = 15_000L,
                 adjacentPagePrefetchDepth = 1,
-                perPreloadMaxBytes = 1_048_576L,      // 1 MB
-                perMinutePreloadMaxBytes = 8_388_608L, // 8 MB / min
+                perPreloadMaxBytes = 1_048_576L,      // 1 MiB
+                perMinutePreloadMaxBytes = 8_388_608L, // 8 MiB / min
+                ordinaryReadConcurrency = 3,
+                perDesktopBulkConcurrency = 1,
             )
             NetworkQualityTier.NORMAL_WIFI -> NetworkQualityBudget(
                 tier = tier,
@@ -62,8 +112,10 @@ public data class NetworkQualityBudget(
                 relayPreloadConcurrency = 1,
                 runningMinRefreshIntervalMs = 30_000L,
                 adjacentPagePrefetchDepth = 1,
-                perPreloadMaxBytes = 524_288L,         // 512 KB
-                perMinutePreloadMaxBytes = 3_145_728L, // 3 MB / min
+                perPreloadMaxBytes = 524_288L,         // 512 KiB
+                perMinutePreloadMaxBytes = 3_145_728L, // 3 MiB / min
+                ordinaryReadConcurrency = 2,
+                perDesktopBulkConcurrency = 1,
             )
             NetworkQualityTier.CELLULAR_5G -> NetworkQualityBudget(
                 tier = tier,
@@ -75,8 +127,10 @@ public data class NetworkQualityBudget(
                 relayPreloadConcurrency = 1,
                 runningMinRefreshIntervalMs = 60_000L,
                 adjacentPagePrefetchDepth = 0,
-                perPreloadMaxBytes = 262_144L,         // 256 KB
-                perMinutePreloadMaxBytes = 1_048_576L, // 1 MB / min
+                perPreloadMaxBytes = 262_144L,         // 256 KiB
+                perMinutePreloadMaxBytes = 1_048_576L, // 1 MiB / min
+                ordinaryReadConcurrency = 2,
+                perDesktopBulkConcurrency = 1,
             )
             NetworkQualityTier.WEAK -> NetworkQualityBudget(
                 tier = tier,
@@ -90,6 +144,8 @@ public data class NetworkQualityBudget(
                 adjacentPagePrefetchDepth = 0,
                 perPreloadMaxBytes = 0L,
                 perMinutePreloadMaxBytes = 0L,
+                ordinaryReadConcurrency = 1,
+                perDesktopBulkConcurrency = 1,
             )
             NetworkQualityTier.VERY_WEAK -> NetworkQualityBudget(
                 tier = tier,
@@ -103,14 +159,56 @@ public data class NetworkQualityBudget(
                 adjacentPagePrefetchDepth = 0,
                 perPreloadMaxBytes = 0L,
                 perMinutePreloadMaxBytes = 0L,
+                ordinaryReadConcurrency = 1,
+                perDesktopBulkConcurrency = 1,
             )
         }
     }
 }
 
+/** Severity level emitted by [AdaptiveCongestionController]. */
+public enum class CongestionLevel {
+    NONE,
+    MILD,
+    MODERATE,
+    SEVERE,
+}
+
 /**
- * Tracks isolated lightweight control-plane RTT, sliding-window client timeout rate,
- * EWMA payload bytes-per-step, and rolling 60s preload byte consumption.
+ * Multi-signal congestion inputs combining transport health, scheduler queuing,
+ * client decode backlog, and UI frame drops.
+ */
+public data class CongestionSignals(
+    public val isReachable: Boolean = true,
+    public val isExpensiveOrCellular: Boolean = false,
+    public val isConstrainedLowData: Boolean = false,
+    public val isLowPowerMode: Boolean = false,
+    public val isTunnelDegraded: Boolean = false,
+    public val queueWaitMs: Long = 0L,
+    public val inFlightBytes: Long = 0L,
+    public val controlRttMs: Long = 0L,
+    public val ttfbMs: Long = 0L,
+    public val throughputBytesPerSec: Long = 0L,
+    public val timeoutRate: Double = 0.0,
+    public val decodeBacklog: Int = 0,
+    public val frameDropCount: Int = 0,
+    public val enableSpeculativePreload: Boolean = ConnectionPowerPolicy.enableSpeculativePreload,
+)
+
+/** Actionable congestion output governing preloads, step window, and concurrency. */
+public data class CongestionDecision(
+    public val rawTargetTier: NetworkQualityTier,
+    public val effectiveTier: NetworkQualityTier,
+    public val congestionLevel: CongestionLevel,
+    public val speculativePreloadPaused: Boolean,
+    public val effectiveBudget: NetworkQualityBudget,
+    public val ordinaryReadConcurrencyCap: Int,
+    public val recoveryStepsRemaining: Int,
+)
+
+/**
+ * Tracks isolated lightweight control-plane RTT, TTFB, throughput, sliding-window client timeout
+ * rate, global + per-session EWMA payload bytes-per-step, and rolling 60s preload byte consumption.
  *
  * Control-plane RTT is kept strictly isolated from heavy trajectory reads so downloading
  * a media-rich step never falsely downgrades link quality.
@@ -121,8 +219,10 @@ public class AdaptiveNetworkQualityTracker(
     private data class PreloadByteSample(val timestampMs: Long, val bytes: Long)
 
     private var controlEwmaRttMs: Double = 0.0
+    private var ewmaTtfbMs: Double = 0.0
     private var ewmaThroughputBytesPerSec: Double = 0.0
     private var ewmaBytesPerStep: Double = DEFAULT_BYTES_PER_STEP.toDouble()
+    private val ewmaBytesPerStepBySession = LinkedHashMap<String, Double>()
     private val recentOutcomeTimedOut = ArrayDeque<Boolean>(OUTCOME_WINDOW_SIZE)
     private val preloadByteHistory = ArrayDeque<PreloadByteSample>()
     private var lastTunnelDegradedAtMs: Long = 0L
@@ -137,6 +237,17 @@ public class AdaptiveNetworkQualityTracker(
             CONTROL_RTT_ALPHA * clamped + (1.0 - CONTROL_RTT_ALPHA) * controlEwmaRttMs
         }
         recordRequestOutcome(timedOut = false)
+    }
+
+    /** Records time-to-first-byte (TTFB) for response/stream latency tracking. */
+    public fun recordTtfbSample(ttfbMs: Long) {
+        if (ttfbMs <= 0L) return
+        val clamped = ttfbMs.coerceIn(1L, 30_000L).toDouble()
+        ewmaTtfbMs = if (ewmaTtfbMs <= 0.0) {
+            clamped
+        } else {
+            TTFB_ALPHA * clamped + (1.0 - TTFB_ALPHA) * ewmaTtfbMs
+        }
     }
 
     /**
@@ -168,11 +279,33 @@ public class AdaptiveNetworkQualityTracker(
         lastTunnelDegradedAtMs = nowMs
     }
 
-    /** Updates EWMA payload size per step from actual step-page or stream responses. */
-    public fun recordPayloadBytesPerStep(payloadBytes: Long, stepCount: Int) {
+    /**
+     * Updates global EWMA payload size per step and, when [cascadeId] is supplied, the
+     * per-session EWMA so media/log-heavy chats shrink their own step window without penalizing
+     * lightweight text chats.
+     */
+    public fun recordPayloadBytesPerStep(
+        payloadBytes: Long,
+        stepCount: Int,
+        cascadeId: String? = null,
+    ) {
         if (payloadBytes <= 0L || stepCount <= 0) return
         val sample = (payloadBytes.toDouble() / stepCount.toDouble()).coerceIn(256.0, 512_000.0)
         ewmaBytesPerStep = BYTES_PER_STEP_ALPHA * sample + (1.0 - BYTES_PER_STEP_ALPHA) * ewmaBytesPerStep
+        val sessionKey = cascadeId?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val prev = ewmaBytesPerStepBySession.remove(sessionKey)
+        val updated = if (prev == null) {
+            sample
+        } else {
+            BYTES_PER_STEP_ALPHA * sample + (1.0 - BYTES_PER_STEP_ALPHA) * prev
+        }
+        ewmaBytesPerStepBySession[sessionKey] = updated
+        if (ewmaBytesPerStepBySession.size > MAX_TRACKED_SESSIONS) {
+            val eldestKey = ewmaBytesPerStepBySession.keys.firstOrNull()
+            if (eldestKey != null) {
+                ewmaBytesPerStepBySession.remove(eldestKey)
+            }
+        }
     }
 
     /** Records bytes consumed by a background preload transfer for the rolling 1-minute budget. */
@@ -193,9 +326,19 @@ public class AdaptiveNetworkQualityTracker(
 
     public fun currentControlEwmaRttMs(): Long = controlEwmaRttMs.roundToLong()
 
+    public fun currentTtfbEwmaMs(): Long = ewmaTtfbMs.roundToLong()
+
     public fun currentThroughputBytesPerSec(): Long = ewmaThroughputBytesPerSec.roundToLong()
 
-    public fun currentEwmaBytesPerStep(): Long = ewmaBytesPerStep.roundToLong().coerceAtLeast(256L)
+    public fun currentEwmaBytesPerStep(cascadeId: String? = null): Long {
+        val sessionKey = cascadeId?.trim()?.takeIf { it.isNotEmpty() }
+        val raw = if (sessionKey != null) {
+            ewmaBytesPerStepBySession[sessionKey] ?: ewmaBytesPerStep
+        } else {
+            ewmaBytesPerStep
+        }
+        return raw.roundToLong().coerceAtLeast(256L)
+    }
 
     public fun currentTimeoutRate(): Double {
         if (recentOutcomeTimedOut.isEmpty()) return 0.0
@@ -212,6 +355,8 @@ public class AdaptiveNetworkQualityTracker(
         isConstrainedLowData: Boolean,
         isTunnelDegraded: Boolean = false,
         nowMs: Long = clockMs(),
+        isLowPowerMode: Boolean = false,
+        enableSpeculativePreload: Boolean = ConnectionPowerPolicy.enableSpeculativePreload,
     ): NetworkQualityBudget {
         if (!isReachable) {
             return NetworkQualityBudget.forTier(NetworkQualityTier.VERY_WEAK)
@@ -227,32 +372,37 @@ public class AdaptiveNetworkQualityTracker(
             rttMs <= 350L && timeoutRate < 0.05 -> NetworkQualityTier.EXCELLENT_WIFI
             else -> NetworkQualityTier.NORMAL_WIFI
         }
-        return NetworkQualityBudget.forTier(tier)
+        val base = NetworkQualityBudget.forTier(tier)
+        return if (isLowPowerMode || !enableSpeculativePreload) {
+            base.withoutSpeculativePreload()
+        } else {
+            base
+        }
     }
 
     /**
      * Dynamically scales a requested step window down when media/log-heavy chats produce large
-     * [currentEwmaBytesPerStep] so single responses stay within byte budget.
+     * [currentEwmaBytesPerStep] (using per-session bytes/step when [cascadeId] is provided)
+     * so single responses stay within byte budget.
      */
     public fun effectiveStepWindow(
         requestedSteps: Int,
         budget: NetworkQualityBudget,
         isPreload: Boolean,
+        cascadeId: String? = null,
     ): Int {
         if (requestedSteps <= 0) return 0
-        val bytesPerStep = currentEwmaBytesPerStep()
+        val bytesPerStep = currentEwmaBytesPerStep(cascadeId)
         val maxBytes = if (isPreload) {
             if (!budget.allowBackgroundPreload) return 0
             budget.perPreloadMaxBytes
         } else {
-            // Interactive foreground reads allow slightly more headroom than background preload,
-            // while still bounding giant media-heavy turns on slow/cellular links.
             when (budget.tier) {
-                NetworkQualityTier.EXCELLENT_WIFI -> 2_097_152L // 2 MB
-                NetworkQualityTier.NORMAL_WIFI -> 1_048_576L    // 1 MB
-                NetworkQualityTier.CELLULAR_5G -> 524_288L      // 512 KB
-                NetworkQualityTier.WEAK -> 262_144L             // 256 KB
-                NetworkQualityTier.VERY_WEAK -> 131_072L        // 128 KB
+                NetworkQualityTier.EXCELLENT_WIFI -> 2_097_152L // 2 MiB
+                NetworkQualityTier.NORMAL_WIFI -> 1_048_576L    // 1 MiB
+                NetworkQualityTier.CELLULAR_5G -> 524_288L      // 512 KiB
+                NetworkQualityTier.WEAK -> 262_144L             // 256 KiB
+                NetworkQualityTier.VERY_WEAK -> 131_072L        // 128 KiB
             }
         }
         if (maxBytes <= 0L) return 0
@@ -266,17 +416,20 @@ public class AdaptiveNetworkQualityTracker(
         stepCount: Int,
         budget: NetworkQualityBudget,
         nowMs: Long = clockMs(),
+        cascadeId: String? = null,
     ): Boolean {
         if (!budget.allowBackgroundPreload || stepCount <= 0) return false
-        val estimatedBytes = stepCount.toLong() * currentEwmaBytesPerStep()
+        val estimatedBytes = stepCount.toLong() * currentEwmaBytesPerStep(cascadeId)
         if (estimatedBytes > budget.perPreloadMaxBytes) return false
         return preloadBytesInLastMinute(nowMs) + estimatedBytes <= budget.perMinutePreloadMaxBytes
     }
 
     public fun reset() {
         controlEwmaRttMs = 0.0
+        ewmaTtfbMs = 0.0
         ewmaThroughputBytesPerSec = 0.0
         ewmaBytesPerStep = DEFAULT_BYTES_PER_STEP.toDouble()
+        ewmaBytesPerStepBySession.clear()
         recentOutcomeTimedOut.clear()
         preloadByteHistory.clear()
         lastTunnelDegradedAtMs = 0L
@@ -292,11 +445,192 @@ public class AdaptiveNetworkQualityTracker(
     public companion object {
         public const val DEFAULT_BYTES_PER_STEP: Long = 2_048L
         private const val CONTROL_RTT_ALPHA: Double = 0.30
+        private const val TTFB_ALPHA: Double = 0.30
         private const val THROUGHPUT_ALPHA: Double = 0.25
         private const val BYTES_PER_STEP_ALPHA: Double = 0.25
         private const val OUTCOME_WINDOW_SIZE: Int = 20
         private const val TUNNEL_DEGRADED_WINDOW_MS: Long = 25_000L
         private const val MIN_INTERACTIVE_STEP_FLOOR: Int = 5
         private const val MIN_PRELOAD_STEP_FLOOR: Int = 5
+        private const val MAX_TRACKED_SESSIONS: Int = 64
+    }
+}
+
+/**
+ * Stateful congestion controller with fast-drop downgrade and gradual 1-tier-at-a-time recovery.
+ *
+ * Downgrade progression:
+ * 1. Mild congestion -> immediately stop speculative preloads.
+ * 2. Moderate congestion -> stop preloads + drop to WEAK (shrink window + concurrency = 1).
+ * 3. Severe congestion -> stop preloads + drop to VERY_WEAK (min window 8/5 + concurrency = 1).
+ *
+ * Recovery progression:
+ * Requires sustained healthy stability ([recoveryHoldDurationMs] and [minHealthySamplesForStepUp])
+ * before stepping up **at most 1 tier at a time** (`VERY_WEAK -> WEAK -> CELLULAR_5G -> NORMAL_WIFI -> EXCELLENT_WIFI`).
+ */
+public class AdaptiveCongestionController(
+    private val clockMs: () -> Long = { currentTimeMillis() },
+    private val recoveryHoldDurationMs: Long = DEFAULT_RECOVERY_HOLD_MS,
+    private val minHealthySamplesForStepUp: Int = DEFAULT_MIN_HEALTHY_SAMPLES,
+    initialTier: NetworkQualityTier = NetworkQualityTier.NORMAL_WIFI,
+) {
+    private var currentTier: NetworkQualityTier = initialTier
+    private var lastCongestionLevel: CongestionLevel = CongestionLevel.NONE
+    private var stableSinceMs: Long? = null
+    private var consecutiveHealthySamples: Int = 0
+
+    public fun currentEffectiveTier(): NetworkQualityTier = currentTier
+
+    public fun currentCongestionLevel(): CongestionLevel = lastCongestionLevel
+
+    public fun evaluate(
+        signals: CongestionSignals,
+        nowMs: Long = clockMs(),
+    ): CongestionDecision {
+        val rawTier = classifyRawTier(signals)
+        val congestionLevel = classifyCongestionLevel(signals)
+        val congestionFloorTier = when (congestionLevel) {
+            CongestionLevel.NONE -> rawTier
+            CongestionLevel.MILD -> rawTier
+            CongestionLevel.MODERATE -> NetworkQualityTier.worseOf(rawTier, NetworkQualityTier.WEAK)
+            CongestionLevel.SEVERE -> NetworkQualityTier.VERY_WEAK
+        }
+
+        if (congestionFloorTier.rank > currentTier.rank) {
+            // Fast downgrade: immediately drop to the congested/degraded tier with zero delay.
+            currentTier = congestionFloorTier
+            stableSinceMs = null
+            consecutiveHealthySamples = 0
+        } else if (congestionFloorTier.rank < currentTier.rank) {
+            // Gradual 1-tier-at-a-time recovery: only advance after sustained healthy stability.
+            if (congestionLevel == CongestionLevel.NONE) {
+                val anchor = stableSinceMs
+                if (anchor == null) {
+                    stableSinceMs = nowMs
+                    consecutiveHealthySamples = 1
+                } else {
+                    consecutiveHealthySamples += 1
+                    val elapsed = (nowMs - anchor).coerceAtLeast(0L)
+                    if (elapsed >= recoveryHoldDurationMs && consecutiveHealthySamples >= minHealthySamplesForStepUp) {
+                        currentTier = currentTier.stepUpOneTier()
+                        stableSinceMs = if (currentTier.rank > congestionFloorTier.rank) nowMs else null
+                        consecutiveHealthySamples = 0
+                    }
+                }
+            } else {
+                // Any residual congestion resets stability timer.
+                stableSinceMs = null
+                consecutiveHealthySamples = 0
+            }
+        } else {
+            // Stable at target tier.
+            if (congestionLevel != CongestionLevel.NONE) {
+                stableSinceMs = null
+                consecutiveHealthySamples = 0
+            }
+        }
+
+        lastCongestionLevel = congestionLevel
+
+        val baseBudget = NetworkQualityBudget.forTier(currentTier)
+        val speculativePaused = !signals.enableSpeculativePreload ||
+            signals.isConstrainedLowData ||
+            signals.isLowPowerMode ||
+            congestionLevel != CongestionLevel.NONE ||
+            !baseBudget.allowBackgroundPreload
+
+        val effectiveBudget = when {
+            speculativePaused && congestionLevel == CongestionLevel.MILD -> {
+                baseBudget.withoutSpeculativePreload().copy(
+                    ordinaryReadConcurrency = baseBudget.ordinaryReadConcurrency.coerceAtMost(2),
+                )
+            }
+            speculativePaused -> baseBudget.withoutSpeculativePreload()
+            else -> baseBudget
+        }
+
+        return CongestionDecision(
+            rawTargetTier = rawTier,
+            effectiveTier = currentTier,
+            congestionLevel = congestionLevel,
+            speculativePreloadPaused = speculativePaused,
+            effectiveBudget = effectiveBudget,
+            ordinaryReadConcurrencyCap = effectiveBudget.ordinaryReadConcurrency,
+            recoveryStepsRemaining = (currentTier.rank - rawTier.rank).coerceAtLeast(0),
+        )
+    }
+
+    public fun reset(tier: NetworkQualityTier = NetworkQualityTier.NORMAL_WIFI) {
+        currentTier = tier
+        lastCongestionLevel = CongestionLevel.NONE
+        stableSinceMs = null
+        consecutiveHealthySamples = 0
+    }
+
+    private fun classifyRawTier(s: CongestionSignals): NetworkQualityTier = when {
+        !s.isReachable || s.isTunnelDegraded || s.timeoutRate >= 0.40 || s.controlRttMs >= 2_500L ->
+            NetworkQualityTier.VERY_WEAK
+        s.isConstrainedLowData || s.timeoutRate >= 0.20 || s.controlRttMs >= 1_200L ->
+            NetworkQualityTier.WEAK
+        s.isExpensiveOrCellular ->
+            NetworkQualityTier.CELLULAR_5G
+        s.controlRttMs in 0L..350L && s.timeoutRate < 0.05 ->
+            NetworkQualityTier.EXCELLENT_WIFI
+        else ->
+            NetworkQualityTier.NORMAL_WIFI
+    }
+
+    private fun classifyCongestionLevel(s: CongestionSignals): CongestionLevel = when {
+        !s.isReachable ||
+            s.isTunnelDegraded ||
+            s.timeoutRate >= 0.40 ||
+            s.controlRttMs >= 2_500L ||
+            s.queueWaitMs >= SEVERE_QUEUE_WAIT_MS ||
+            s.ttfbMs >= SEVERE_TTFB_MS ||
+            s.decodeBacklog >= SEVERE_DECODE_BACKLOG ||
+            s.frameDropCount >= SEVERE_FRAME_DROPS ->
+            CongestionLevel.SEVERE
+        s.timeoutRate >= 0.20 ||
+            s.controlRttMs >= 1_200L ||
+            s.queueWaitMs >= MODERATE_QUEUE_WAIT_MS ||
+            s.ttfbMs >= MODERATE_TTFB_MS ||
+            (s.throughputBytesPerSec in 1L..MODERATE_LOW_THROUGHPUT_BPS) ||
+            s.inFlightBytes >= MODERATE_IN_FLIGHT_BYTES ||
+            s.decodeBacklog >= MODERATE_DECODE_BACKLOG ||
+            s.frameDropCount >= MODERATE_FRAME_DROPS ->
+            CongestionLevel.MODERATE
+        s.queueWaitMs >= MILD_QUEUE_WAIT_MS ||
+            s.ttfbMs >= MILD_TTFB_MS ||
+            s.inFlightBytes >= MILD_IN_FLIGHT_BYTES ||
+            s.decodeBacklog >= MILD_DECODE_BACKLOG ||
+            s.frameDropCount >= MILD_FRAME_DROPS ->
+            CongestionLevel.MILD
+        else ->
+            CongestionLevel.NONE
+    }
+
+    public companion object {
+        public const val DEFAULT_RECOVERY_HOLD_MS: Long = 15_000L
+        public const val DEFAULT_MIN_HEALTHY_SAMPLES: Int = 2
+
+        public const val MILD_QUEUE_WAIT_MS: Long = 250L
+        public const val MODERATE_QUEUE_WAIT_MS: Long = 600L
+        public const val SEVERE_QUEUE_WAIT_MS: Long = 1_500L
+
+        public const val MILD_TTFB_MS: Long = 1_000L
+        public const val MODERATE_TTFB_MS: Long = 1_800L
+        public const val SEVERE_TTFB_MS: Long = 3_500L
+
+        public const val MODERATE_LOW_THROUGHPUT_BPS: Long = 131_072L // 128 KiB/s
+        public const val MILD_IN_FLIGHT_BYTES: Long = 1_572_864L      // 1.5 MiB
+        public const val MODERATE_IN_FLIGHT_BYTES: Long = 3_145_728L // 3 MiB
+
+        public const val MILD_DECODE_BACKLOG: Int = 16
+        public const val MODERATE_DECODE_BACKLOG: Int = 32
+        public const val SEVERE_DECODE_BACKLOG: Int = 64
+
+        public const val MILD_FRAME_DROPS: Int = 3
+        public const val MODERATE_FRAME_DROPS: Int = 6
+        public const val SEVERE_FRAME_DROPS: Int = 12
     }
 }
