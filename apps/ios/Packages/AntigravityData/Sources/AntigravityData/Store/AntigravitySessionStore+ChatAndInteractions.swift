@@ -3397,6 +3397,7 @@ extension AntigravitySessionStore {
                let idx = steps.firstIndex(where: { $0.stepIndex == step.stepIndex }) {
                 steps[idx].status = allow ? .done : .cancelled
                 stepsByCascadeId[resolvedCid] = steps
+                confirmedServerStepsByCascadeId[resolvedCid] = MessageEchoReconciler.extractConfirmedServerSteps(steps)
             }
             pendingSubagentWaitingStepsByCascadeId.removeValue(forKey: resolvedCid)
             if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == resolvedCid }) {

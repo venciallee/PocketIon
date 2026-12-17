@@ -176,12 +176,13 @@ public enum MessageEchoReconciler {
         case .tailPage, .streamDelta, .reconnectCatchup, .sendEcho:
             let incomingExtent = CascadeStep.coveredStepExtent(in: cleanIncoming)
             let effectiveUpperBound: Int? = totalLengthHint.flatMap { $0 >= 0 ? max($0, incomingExtent) : nil }
-            let isAuthoritativeRewrite = isSnapshotComplete
-                && firstIncomingIdx == 0
+            let isIncompletePartialPrefix = !isSnapshotComplete
                 && effectiveUpperBound != nil
-                && effectiveUpperBound! <= lastIncomingIdx + 1
-            if isAuthoritativeRewrite {
-                return (cleanIncoming, true)
+                && incomingExtent < effectiveUpperBound!
+            let isAuthoritativeZeroBasedSnapshot = firstIncomingIdx == 0 && !isIncompletePartialPrefix
+            if isAuthoritativeZeroBasedSnapshot {
+                let tailPreserved = effectiveUpperBound != nil || lastIncomingIdx >= lastExistingIdx
+                return (cleanIncoming, tailPreserved)
             }
             // Disjoint fresh tail slice leaping past a stale cached prefix (e.g. cached 0..<16,
             // fresh tail 272..<320): adopt the clean tail slice without introducing a middle hole.

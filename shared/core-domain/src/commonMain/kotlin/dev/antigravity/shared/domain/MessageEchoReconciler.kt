@@ -186,12 +186,13 @@ public object MessageEchoReconciler {
                 } else {
                     null
                 }
-                val isAuthoritativeRewrite = isSnapshotComplete &&
-                    firstIncomingIdx == 0 &&
+                val isIncompletePartialPrefix = !isSnapshotComplete &&
                     effectiveUpperBound != null &&
-                    effectiveUpperBound <= lastIncomingIdx + 1
-                if (isAuthoritativeRewrite) {
-                    cleanIncoming to true
+                    incomingExtent < effectiveUpperBound
+                val isAuthoritativeZeroBasedSnapshot = firstIncomingIdx == 0 && !isIncompletePartialPrefix
+                if (isAuthoritativeZeroBasedSnapshot) {
+                    val tailPreserved = effectiveUpperBound != null || lastIncomingIdx >= lastExistingIdx
+                    cleanIncoming to tailPreserved
                 } else if (
                     isSnapshotComplete &&
                         (source == StepMergeSource.TAIL_PAGE ||

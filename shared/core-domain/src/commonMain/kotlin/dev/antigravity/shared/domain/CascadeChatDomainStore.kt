@@ -1384,6 +1384,9 @@ public class CascadeChatDomainStore(
         } else {
             activeQuestionStepIndex.coerceIn(0, questions.lastIndex)
         }
+        confirmedServerStepsByCascadeId.value = stepsByCascade.mapValues { (_, steps) ->
+            MessageEchoReconciler.extractConfirmedServerSteps(steps)
+        }
         _state.update { prev ->
             prev.copy(
                 stepsByCascadeId = stepsByCascade,
@@ -1807,6 +1810,7 @@ public class CascadeChatDomainStore(
         val updated = currentSteps.map { step ->
             if (step.stepIndex == stepIndex) step.copy(status = nextStatus) else step
         }
+        syncConfirmedServerStepsFromLocalMutation(targetCascadeId, updated)
         putSteps(targetCascadeId, updated)
     }
 
@@ -4419,6 +4423,7 @@ public class CascadeChatDomainStore(
                 val updated = currentSteps.map { step ->
                     if (step.stepIndex == stepIndex) step.copy(status = nextStatus) else step
                 }
+                syncConfirmedServerStepsFromLocalMutation(targetCascadeId, updated)
                 putSteps(targetCascadeId, updated)
                 projectionStorage.saveSteps(targetCascadeId, updated)
             }
@@ -4441,6 +4446,7 @@ public class CascadeChatDomainStore(
                         val settled = latestSteps.map { step ->
                             if (step.stepIndex == stepIndex) step.copy(status = CortexStepStatus.DONE) else step
                         }
+                        syncConfirmedServerStepsFromLocalMutation(targetCascadeId, settled)
                         putSteps(targetCascadeId, settled)
                         projectionStorage.saveSteps(targetCascadeId, settled)
                     }
@@ -4470,6 +4476,7 @@ public class CascadeChatDomainStore(
                     val rolledBack = latestSteps.map { step ->
                         if (step.stepIndex == stepIndex) rollbackStep else step
                     }
+                    syncConfirmedServerStepsFromLocalMutation(targetCascadeId, rolledBack)
                     putSteps(targetCascadeId, rolledBack)
                     projectionStorage.saveSteps(targetCascadeId, rolledBack)
                 }
@@ -4585,6 +4592,7 @@ public class CascadeChatDomainStore(
                     step
                 }
             }
+            syncConfirmedServerStepsFromLocalMutation(cascadeId, updated)
             putSteps(cascadeId, updated)
         }
         if (client != null) {
@@ -5252,7 +5260,20 @@ public class CascadeChatDomainStore(
         if (idx < 0) return
         val updated = current.toMutableList()
         updated[idx] = step
+        syncConfirmedServerStepsFromLocalMutation(cascadeId, updated)
         putSteps(cascadeId, updated)
+    }
+
+    private fun syncConfirmedServerStepsFromLocalMutation(cascadeId: String, updatedSteps: List<CascadeStep>) {
+        if (cascadeId.isEmpty()) return
+        val serverOnly = MessageEchoReconciler.extractConfirmedServerSteps(updatedSteps)
+        confirmedServerStepsByCascadeId.update { prev ->
+            if (prev.containsKey(cascadeId) || serverOnly.isNotEmpty()) {
+                prev + (cascadeId to serverOnly)
+            } else {
+                prev
+            }
+        }
     }
 
     private fun compactStepsForDisk(steps: List<CascadeStep>): List<CascadeStep> =
@@ -5320,7 +5341,7 @@ public class CascadeChatDomainStore(
         }
     }
 
-    private suspend fun migrateLocalSteps(oldId: String, newId: String) {
+    internal suspend fun migrateLocalSteps(oldId: String, newId: String) {
         aliasSendChain(oldId, newId)
         pendingOptimisticTurnsByCascadeId.update { prev ->
             val migratedTurns = prev[oldId]?.map { turn ->
