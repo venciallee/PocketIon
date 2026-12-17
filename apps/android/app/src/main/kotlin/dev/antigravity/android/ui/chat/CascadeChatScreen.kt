@@ -568,6 +568,7 @@ fun CascadeChatScreen(
     val focusManager = LocalFocusManager.current
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
     val chatState by coordinator.chatState.collectAsStateWithLifecycle()
+    val pendingApprovalChecks by coordinator.pendingApprovalChecks.collectAsStateWithLifecycle()
     val syncProjects by remember(coordinator) {
         coordinator.syncState.map { it.projects }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(
@@ -2475,7 +2476,11 @@ fun CascadeChatScreen(
                 }
 
                 // Board 051/054/055: Docked approval card sits cleanly ABOVE the live composer
-                if (hasDockedApprovalCard) {
+                if (hasDockedApprovalCard && activeCascadeId in pendingApprovalChecks) {
+                    TextButton(onClick = { coordinator.requestApprovalCheck(activeCascadeId) }) {
+                        Text(tr("Approval unconfirmed · Check status", "审批结果待核对 · 查询状态"))
+                    }
+                } else if (hasDockedApprovalCard) {
                     val takeoverStep = waitingForDock!!
                     val takeoverInteraction = dockInteraction!!
                     Box(
@@ -3346,6 +3351,11 @@ fun CascadeChatScreen(
             }
         }
 
+        val isFirstOpenSlowHintActive by remember(coordinator, activeCascadeId) {
+            coordinator.firstOpenSlowHintActiveByCascadeId
+                .map { activeCascadeId in it }
+                .distinctUntilChanged()
+        }.collectAsStateWithLifecycle(initialValue = false)
         // Strict state isolation (Item 1 & 9): initial load (`isLoadingInitialChat`) and latest
         // message sync (`isSyncingLatestSteps`) drive the floating pill independently from earlier
         // history pagination (`topPaginationState`), which renders exclusively in the constant-height
@@ -3375,7 +3385,11 @@ fun CascadeChatScreen(
             AndroidChatFloatingPillKind.SYNCING_LATEST ->
                 tr("Syncing latest messages...", "正在同步最新消息...")
             AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION ->
-                tr("Loading conversation...", "正在加载对话...")
+                if (isFirstOpenSlowHintActive) {
+                    tr("Taking longer than usual...", "响应较慢，仍在加载...")
+                } else {
+                    tr("Loading conversation...", "正在加载对话...")
+                }
             AndroidChatFloatingPillKind.AWAITING_HISTORICAL_PREFIX ->
                 tr("Loading older messages...", "正在加载历史消息...")
         }
@@ -4403,6 +4417,19 @@ fun CascadeChatScreen(
                         }
                         openVisibilityTracker.isFullyObserved
                     }
+                }
+                LaunchedEffect(activeCascadeId, listState) {
+                    snapshotFlow {
+                        val rows = latestRows.value
+                        listState.layoutInfo.visibleItemsInfo.any { visible ->
+                            rows.any {
+                                it.id == visible.key &&
+                                    it is CascadeTimelineRow.SingleStep &&
+                                    it.step.hasReadableConversationText
+                            }
+                        }
+                    }.first { it }
+                    coordinator.recordChatOpenStage(activeCascadeId, "readable")
                 }
                 val renderedRowIdSet = remember(renderedRowIds) { renderedRowIds.toHashSet() }
                 val latestRenderedRowIds by rememberUpdatedState(renderedRowIds)

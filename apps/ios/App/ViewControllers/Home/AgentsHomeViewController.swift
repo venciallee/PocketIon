@@ -25,8 +25,8 @@ public struct AgentsHomeViewController: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let initialShowGlobalSearch: Bool
-    @State private var waitingExpanded = false
-    @State private var runningExpanded = false
+    @State private var homeListOrder: [String] = []
+    @State private var listContentHeight: CGFloat = 0
     @State private var activeHomeSheet: HomeModalSheet?
     @State private var pendingOpenConversationId: String? = nil
     @State private var hasTriggeredInitialGlobalSearch: Bool = false
@@ -45,6 +45,7 @@ public struct AgentsHomeViewController: View {
         case contextMenu
         case googleSignIn
         case pendingApprovals
+        case runningConversations
         case branchPicker
 
         var id: String { rawValue }
@@ -135,16 +136,27 @@ public struct AgentsHomeViewController: View {
     }
 
     private func approvalActionPreviewText(for summary: CascadeSummary) -> String {
-        let isQuestionOnly = store.isWaitingConversationQuestionOnly(summary)
-        return store.waitingApprovalPreview(for: summary)
-            ?? (isQuestionOnly
-                ? lang.t("Answer a question", "回答问题")
-                : lang.t("Approve a command", "批准命令"))
+        guard let item = store.buildBatchApprovalItems(for: [summary]).first else {
+            return lang.t("Review request", "查看请求")
+        }
+        if item.isQuestionOnly { return lang.t("Answer a question", "回答问题") }
+        let action: String
+        if item.isCommandPreview {
+            action = lang.t("Run a command", "运行命令")
+        } else if approvalBadgeSymbol(for: summary) == "globe" {
+            action = lang.t("Open a page", "打开页面")
+        } else {
+            action = lang.t("Review request", "查看请求")
+        }
+        return item.riskLevel == .high ? action + lang.t(" · risky", " · 高风险") : action
     }
 
     private func approvalSubtitleText(for summary: CascadeSummary) -> String {
         if !store.isSummaryHostOnline(summary) {
             return lang.t("Host offline", "主机离线")
+        }
+        if store.approvalNeedsCheck(summary.cascadeId) {
+            return lang.t("Approval unconfirmed", "审批结果待核对")
         }
         if let failureReason = failedApprovalReasonsByCascadeId[summary.cascadeId] {
             return lang.t("Failed · \(failureReason)", "失败 · \(failureReason)")
@@ -312,7 +324,6 @@ public struct AgentsHomeViewController: View {
         let isAutocompleteOpen = draftState.isAutocompletePopupVisible
         let pendingApprovals = waitingApprovalConversations
         let runningConversations = runningHomeConversations
-        let isCompactManyPending = pendingApprovals.count >= 2 || (pendingApprovals.count == 1 && runningConversations.count >= 2)
         let hasActiveHomeCards = !pendingApprovals.isEmpty || !runningConversations.isEmpty
 
         VStack(spacing: 0) {
@@ -337,13 +348,20 @@ public struct AgentsHomeViewController: View {
                     VStack(spacing: PocketIonSpacing.s16) {
                         homeStatusBanners
 
-                        if isCompactManyPending {
-                            compactManyPendingHero(waitingCount: pendingApprovals.count)
+                        if hasActiveHomeCards {
+                            compactManyPendingHero(waitingCount: pendingApprovals.count, runningCount: runningConversations.count)
                                 .padding(.top, PocketIonSpacing.s6)
                         } else {
-                            verticalBrandHero
-                                .padding(.top, hasActiveHomeCards ? PocketIonSpacing.s20 : max(48, (draftState.canvasHeight - 200) * 0.42))
-                                .padding(.bottom, hasActiveHomeCards ? PocketIonSpacing.s8 : PocketIonSpacing.s24)
+                            VStack(spacing: 0) {
+                                // Follow the scroll viewport without feeding keyboard motion back into Home state.
+                                Color.clear
+                                    .containerRelativeFrame(.vertical) { height, _ in
+                                        hasActiveHomeCards ? PocketIonSpacing.s20 : max(48, (height - 200) * 0.42)
+                                    }
+                                    .allowsHitTesting(false)
+                                verticalBrandHero
+                            }
+                            .padding(.bottom, hasActiveHomeCards ? PocketIonSpacing.s8 : PocketIonSpacing.s24)
                         }
 
                         if !pendingApprovals.isEmpty {
@@ -358,6 +376,7 @@ public struct AgentsHomeViewController: View {
                     .padding(.bottom, PocketIonSpacing.s16)
                     .antigravityReadableContentWidth()
                 }
+                .scrollBounceBehavior(.basedOnSize, axes: .vertical)
                 .antigravitySoftVerticalScrollEdges()
                 .antigravityDismissKeyboardOnTap(isEnabled: !isAutocompleteOpen)
                 .overlay(alignment: .bottom) {
@@ -450,6 +469,9 @@ public struct AgentsHomeViewController: View {
             }
         }
         .onChange(of: store.selectedHostScope) { _, _ in
+            if activeHomeSheet == .pendingApprovals || activeHomeSheet == .runningConversations {
+                activeHomeSheet = nil
+            }
             // Clear transient approval UI state from the previous host scope so Host A's rows/errors
             // never bleed into Host B.
             failedApprovalReasonsByCascadeId.removeAll()
@@ -559,18 +581,9 @@ public struct AgentsHomeViewController: View {
                 )
 
             case .pendingApprovals:
-                HomePendingApprovalsSheet(
-                    store: store,
-                    waitingConversations: waitingApprovalConversations,
-                    onSelectConversation: { cid in
-                        pendingOpenConversationId = cid
-                        activeHomeSheet = nil
-                    },
-                    onDismiss: {
-                        activeHomeSheet = nil
-                    }
-                )
-                .pocketIonModalSheetPresentation(preset: .mediumLarge)
+                homeListSheet(waiting: true)
+            case .runningConversations:
+                homeListSheet(waiting: false)
 
             case .branchPicker:
                 if let activeProject = resolvedSelectedProject {
@@ -745,39 +758,22 @@ public struct AgentsHomeViewController: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func compactManyPendingHero(waitingCount: Int) -> some View {
-        HStack(spacing: PocketIonSpacing.s12) {
-            AntigravityBrandVectorBadge(size: 40, cornerRadius: 9)
-
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                Text(homeGreetingEyebrow)
-                    .pocketIonFont(.footnote, maxPointSize: 16)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
-                    .accessibilityIdentifier("home-hero-subtitle")
-
-                Text(
-                    waitingCount == 1
-                        ? lang.t("1 thing needs you", "1 件事需要你处理")
-                        : lang.t("\(waitingCount) things need you", "\(waitingCount) 件事需要你处理")
-                )
-                    .pocketIonFont(.title3, maxPointSize: 24)
-                    .fontWeight(.bold)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-                    .accessibilityIdentifier("home-hero-greeting")
-            }
-
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    private func compactManyPendingHero(waitingCount: Int, runningCount: Int) -> some View {
+        let waiting = waitingCount == 1 ? lang.t("1 needs you", "1 项待处理")
+            : lang.t("\(waitingCount) need you", "\(waitingCount) 项待处理")
+        return Text(waiting + lang.t(" · \(runningCount) running", " · \(runningCount) 项运行中"))
+            .font(.headline)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("home-hero-greeting")
     }
 
     private func homeNeedsYouSection(_ summaries: [CascadeSummary]) -> some View {
-        let visibleItems = waitingExpanded ? summaries : Array(summaries.prefix(3))
+        let visibleItems = Array(summaries.prefix(3))
         let overflowItems = Array(summaries.dropFirst(visibleItems.count))
         let overflowCount = overflowItems.count
-        let approvableCount = summaries.filter { !store.isWaitingConversationQuestionOnly($0) }.count
+        let approvableCount = summaries.filter { !store.isWaitingConversationQuestionOnly($0) && !store.approvalNeedsCheck($0.cascadeId) }.count
         let showApproveAll = (approvableCount >= 2 && isCurrentHostOnline) || isBatchApproving
         let isAnimated = !store.isVerificationMode || store.isLiveBackendConnected
 
@@ -833,7 +829,7 @@ public struct AgentsHomeViewController: View {
                 }
 
                 if summaries.count > 3 {
-                    homeDisclosure(summaries.count - 3, expanded: $waitingExpanded)
+                    homeDisclosure(summaries, waiting: true)
                         .accessibilityIdentifier("btn-see-all-approvals")
                 }
             }
@@ -905,6 +901,11 @@ public struct AgentsHomeViewController: View {
                 )
                 .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
                 .accessibilityIdentifier("home-needs-you-spinner-\(cid)")
+            } else if store.approvalNeedsCheck(cid) {
+                Button(lang.t("Check status", "核对状态")) {
+                    Task { await store.checkPendingApproval(cid) }
+                }
+                .accessibilityIdentifier("btn-check-approval-\(cid)")
             } else if failureReason != nil && isCurrentHostOnline {
                 Button {
                     AntigravityHaptics.selection()
@@ -941,7 +942,7 @@ public struct AgentsHomeViewController: View {
 
     private func triggerOneTapApproveAll(_ summaries: [CascadeSummary]) {
         guard !isBatchApproving, isCurrentHostOnline else { return }
-        let items = store.buildBatchApprovalItems(for: summaries).filter { !$0.isQuestionOnly }
+        let items = store.buildBatchApprovalItems(for: summaries).filter { !$0.isQuestionOnly && !store.approvalNeedsCheck($0.cascadeId) }
         let targets = items.map { $0.toTarget() }
         guard !targets.isEmpty else { return }
 
@@ -972,7 +973,7 @@ public struct AgentsHomeViewController: View {
                     case .changed:
                         failedCount += 1
                         failedApprovalReasonsByCascadeId[cid] = isZh ? "内容已变化" : "action changed"
-                    case .skippedQuestion:
+                    case .checking, .skippedQuestion:
                         break
                     }
                 }
@@ -1019,7 +1020,7 @@ public struct AgentsHomeViewController: View {
                     )
                 case .changed:
                     failedApprovalReasonsByCascadeId[cid] = isZh ? "内容已变化" : "action changed"
-                case .skippedQuestion:
+                case .checking, .skippedQuestion:
                     break
                 }
             }
@@ -1035,14 +1036,14 @@ public struct AgentsHomeViewController: View {
                 AntigravityHaptics.successNotification()
             case .failed, .changed:
                 AntigravityHaptics.errorNotification()
-            case .skippedQuestion:
+            case .checking, .skippedQuestion:
                 break
             }
         }
     }
 
     private func homeRunningSection(_ summaries: [CascadeSummary]) -> some View {
-        let visibleRunning = runningExpanded ? summaries : Array(summaries.prefix(3))
+        let visibleRunning = Array(summaries.prefix(3))
         let isAnimated = !store.isVerificationMode || store.isLiveBackendConnected
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
@@ -1054,62 +1055,143 @@ public struct AgentsHomeViewController: View {
 
             PocketIonGroupedCard {
                 ForEach(Array(visibleRunning.enumerated()), id: \.element.id) { index, summary in
-                    let isCloud = store.isSummaryCloudRuntime(summary)
-                    let envLabel = isCloud
-                        ? lang.t("Cloud", "云端")
-                        : (summary.originHostName?.isEmpty == false ? summary.originHostName! : lang.t("Local", "本地"))
-                    let subtitle: String = {
-                        if !store.isVerificationMode && store.isRunningConversationStale(summary) {
-                            let rel = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
-                            if rel.isEmpty {
-                                return lang.t("Syncing latest status", "正在恢复同步")
-                            }
-                            return lang.t("Updated \(rel) · Syncing", "上次更新 \(rel) · 正在恢复同步")
-                        }
-                        let raw = summary.statusSubtitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let action = raw.isEmpty || ["running", "运行中"].contains(raw.lowercased()) || raw.lowercased().hasPrefix("step ")
-                            ? lang.t("Working…", "正在处理…") : raw
-                        return selectedHost == .allHosts ? "\(envLabel) · \(action)" : action
-                    }()
-
-                    Button {
-                        AntigravityHaptics.selection()
-                        triggerOpenConversation(summary.cascadeId)
-                    } label: {
-                        PocketIonListRow(
-                            leading: .spinner(isAnimated: isAnimated),
-                            title: store.displayTitle(for: summary),
-                            subtitle: subtitle,
-                            showsChevron: true
-                        )
-                    }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
-                    .accessibilityIdentifier("home-running-\(summary.cascadeId)")
-
-                    if index < visibleRunning.count - 1 {
+                    homeRunningRow(summary, isAnimated: isAnimated)
+                    if index < summaries.count - 1 {
                         PocketIonInsetDivider()
                     }
                 }
                 if summaries.count > 3 {
-                    homeDisclosure(summaries.count - 3, expanded: $runningExpanded)
+                    homeDisclosure(summaries, waiting: false)
+                        .accessibilityIdentifier("home-running-overflow")
                 }
             }
         }
     }
 
-    private func homeDisclosure(_ count: Int, expanded: Binding<Bool>) -> some View {
-        Button {
-            AntigravityHaptics.selection()
-            expanded.wrappedValue.toggle()
-        } label: {
-            HStack {
-                Text(expanded.wrappedValue ? lang.t("Show less", "收起") : lang.t("\(count) more", "另有 \(count) 项"))
-                Image(systemName: expanded.wrappedValue ? "chevron.up" : "chevron.down")
+    private func homeRunningRow(_ summary: CascadeSummary, isAnimated: Bool) -> some View {
+        let isCloud = store.isSummaryCloudRuntime(summary)
+        let envLabel = isCloud
+            ? lang.t("Cloud", "云端")
+            : (summary.originHostName?.isEmpty == false ? summary.originHostName! : lang.t("Local", "本地"))
+        let subtitle: String = {
+            if !store.isVerificationMode && store.isRunningConversationStale(summary) {
+                let rel = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
+                if rel.isEmpty {
+                    return lang.t("Syncing latest status", "正在恢复同步")
+                }
+                return lang.t("Updated \(rel) · Syncing", "上次更新 \(rel) · 正在恢复同步")
             }
-            .font(.footnote.weight(.medium))
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .contentShape(Rectangle())
+            let focus = store.stepsByCascadeId[summary.cascadeId]?.reversed()
+                .prefix(while: { $0.type != .userInput }).compactMap(\.focusUpdate).first
+            let raw = (focus ?? summary.statusSubtitle).trimmingCharacters(in: .whitespacesAndNewlines)
+            let action = raw.isEmpty || ["running", "运行中"].contains(raw.lowercased()) || raw.lowercased().hasPrefix("step ") || raw.lowercased().contains(" · step ")
+                ? lang.t("Working…", "正在处理…") : raw
+            return selectedHost == .allHosts ? "\(envLabel) · \(action)" : action
+        }()
+
+        let start: Date? = {
+            guard !store.isRunningConversationStale(summary),
+                  let turn = store.stepsByCascadeId[summary.cascadeId]?.last(where: { $0.type == .userInput }),
+                  !turn.isOptimisticLocal, !turn.isQueuedInOutbox,
+                  turn.createdAt.timeIntervalSince1970 > 1_000_000_000, turn.createdAt <= Date.now else { return nil }
+            return turn.createdAt
+        }()
+
+        return Button {
+            AntigravityHaptics.selection()
+            triggerOpenConversation(summary.cascadeId)
+        } label: {
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                let elapsed = start.map { date in
+                    let minutes = Int(context.date.timeIntervalSince(date) / 60)
+                    return minutes < 1 ? lang.t("<1m", "不到 1 分钟") : lang.t("\(minutes)m", "\(minutes) 分钟")
+                }
+                PocketIonListRow(
+                    leading: .spinner(isAnimated: isAnimated),
+                    title: store.displayTitle(for: summary),
+                    subtitle: subtitle,
+                    trailingValue: elapsed,
+                    showsChevron: true
+                )
+            }
         }
+        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
+        .accessibilityIdentifier("home-running-\(summary.cascadeId)")
+
+    }
+
+    private func homeDisclosure(_ summaries: [CascadeSummary], waiting: Bool) -> some View {
+        let count = summaries.count - 3
+        return Button {
+            AntigravityHaptics.selection()
+            dismissHomeKeyboard()
+            listContentHeight = 0
+            homeListOrder = summaries.map(\.cascadeId)
+            activeHomeSheet = waiting ? .pendingApprovals : .runningConversations
+        } label: {
+            PocketIonListRow(
+                leading: waiting ? .statusDot(slot: .amber) : .spinner(isAnimated: !store.isVerificationMode),
+                title: waiting ? lang.t("\(count) more waiting", "还有 \(count) 项待处理")
+                    : lang.t("\(count) more running", "还有 \(count) 项运行中"),
+                showsChevron: true,
+                minHeight: 44
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func homeListSheet(waiting: Bool) -> some View {
+        let source = waiting ? waitingApprovalConversations : runningHomeConversations
+        let ranks = Dictionary(homeListOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+        let rows = source.sorted { (ranks[$0.cascadeId] ?? Int.max) < (ranks[$1.cascadeId] ?? Int.max) }
+        let ids = rows.map(\.cascadeId)
+        let title = waiting ? lang.t("Needs you", "待你处理") : lang.t("Running", "运行中")
+        let canApprove = waiting && isCurrentHostOnline && rows.filter { !store.isWaitingConversationQuestionOnly($0) && !store.approvalNeedsCheck($0.cascadeId) }.count >= 2
+        return VStack(spacing: 12) {
+            HStack {
+                Text("\(title) · \(rows.count)").font(.headline).lineLimit(1).minimumScaleFactor(0.75)
+                Spacer()
+                if canApprove || (waiting && isBatchApproving) {
+                    Button(lang.t("Approve all", "全部批准")) { triggerOneTapApproveAll(rows) }
+                        .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                        .disabled(isBatchApproving || !canApprove)
+                        .accessibilityIdentifier("btn-approve-all-sheet")
+                }
+                PocketIonSheetNestedIconButton(
+                    systemImage: "xmark", diameter: 40, iconSize: 15, iconWeight: .bold,
+                    accessibilityLabel: lang.t("Close", "关闭"),
+                    accessibilityIdentifier: waiting ? "btn-close-approvals-sheet" : "btn-close-running-sheet",
+                    action: { activeHomeSheet = nil }
+                )
+            }
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(rows, id: \.cascadeId) { summary in
+                        Group {
+                            if waiting {
+                                homeNeedsYouRowContainer(summary: summary, isFirst: false, isAnimated: !store.isVerificationMode)
+                            } else {
+                                homeRunningRow(summary, isAnimated: !store.isVerificationMode)
+                            }
+                        }
+                        .transition(.opacity)
+                        if summary.cascadeId != ids.last { PocketIonInsetDivider() }
+                    }
+                }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: ids)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    if height > 0 && abs(height - listContentHeight) > 1 { listContentHeight = height }
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 18)
+        .accessibilityIdentifier(waiting ? "home-pending-approvals-sheet" : "home-running-sheet")
+        .onChange(of: ids, initial: true) { _, new in
+            if new.isEmpty { activeHomeSheet = nil }
+            else if new != homeListOrder { homeListOrder = new }
+        }
+        .pocketIonModalSheetPresentation(preset: .custom([.height((listContentHeight > 0 ? listContentHeight : CGFloat(rows.count) * 68) + 88), .large]))
     }
 
     // MARK: - Isolated Home Composer & Autocomplete Subviews (kept out of root `body`)
@@ -1196,6 +1278,11 @@ public struct AgentsHomeViewController: View {
     }
 
     private func triggerOpenConversation(_ id: String) {
+        if activeHomeSheet == .pendingApprovals || activeHomeSheet == .runningConversations {
+            pendingOpenConversationId = id
+            activeHomeSheet = nil
+            return
+        }
         if let onOpenConversation {
             onOpenConversation(id)
         } else {
@@ -5018,156 +5105,6 @@ private struct DrawerFooterHostStatusView: View {
     }
 }
 
-// MARK: - Home Pending Approvals Sheet
-
-private struct HomePendingApprovalsSheet: View {
-    @Bindable var store: AntigravitySessionStore
-    let waitingConversations: [CascadeSummary]
-    var onSelectConversation: (String) -> Void
-    var onDismiss: () -> Void
-
-    private var lang: AppLanguage {
-        store.appearancePreferences.language
-    }
-
-    private func approvalBadgeSymbol(for summary: CascadeSummary) -> String {
-        if store.isWaitingConversationQuestionOnly(summary) {
-            return "bubble.left.fill"
-        }
-        let hint = (
-            (summary.pendingInteractionTitle ?? "") + " " + (store.waitingApprovalPreview(for: summary) ?? "")
-        ).lowercased()
-        if hint.contains("browser") || hint.contains("url") || hint.contains("http") || hint.contains("page") {
-            return "globe"
-        }
-        if hint.contains("command") || hint.contains("run") || hint.contains("shell") || hint.contains("test") || hint.contains("git") {
-            return "terminal.fill"
-        }
-        return "checkmark.shield.fill"
-    }
-
-    var body: some View {
-        let sortedWaiting = waitingConversations.sorted { $0.updatedAt < $1.updatedAt }
-
-        VStack(spacing: 0) {
-            PocketIonSheetHeaderBar(
-                title: lang.t("Needs you", "待你处理"),
-                subtitle: lang.t("\(sortedWaiting.count) waiting", "\(sortedWaiting.count) 项待处理"),
-                closeAccessibilityLabel: lang.t("Close approvals", "关闭待处理列表"),
-                closeAccessibilityIdentifier: "btn-close-approvals-sheet",
-                horizontalPadding: PocketIonSpacing.s16,
-                onClose: onDismiss
-            )
-            .padding(.top, PocketIonSpacing.s14)
-            .padding(.bottom, PocketIonSpacing.s10)
-
-            if sortedWaiting.isEmpty {
-                VStack(spacing: PocketIonSpacing.s10) {
-                    Spacer(minLength: PocketIonSpacing.s24)
-                    Image(systemName: "checkmark.circle")
-                        .font(.system(size: 28, weight: .light))
-                        .foregroundStyle(PocketIonAccentSlot.emerald.swatchColor)
-                    Text(lang.t("All approvals handled", "已全部处理完成"))
-                        .pocketIonFont(.subheadSemibold, maxPointSize: 18)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
-                        PocketIonSheetNestedCard {
-                            LazyVStack(spacing: 0) {
-                                ForEach(Array(sortedWaiting.enumerated()), id: \.element.id) { index, summary in
-                                    approvalItemRow(summary)
-                                    if index < sortedWaiting.count - 1 {
-                                        PocketIonInsetDivider()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.top, PocketIonSpacing.s4)
-                    .padding(.bottom, PocketIonSpacing.s28)
-                }
-                .antigravitySoftVerticalScrollEdges()
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
-        .onChange(of: waitingConversations.isEmpty) { _, isEmpty in
-            if isEmpty {
-                onDismiss()
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("home-pending-approvals-sheet")
-    }
-
-    private func approvalItemRow(_ summary: CascadeSummary) -> some View {
-        let isQuestionOnly = store.isWaitingConversationQuestionOnly(summary)
-        let projectLabel = AntigravityCloudDetector.displayProjectLabel(
-            summary.projectSlug,
-            fallback: lang.t(AntigravityCloudDetector.noProjectDisplayName, "最近")
-        )
-        let actionPreview = store.waitingApprovalPreview(for: summary)
-            ?? (isQuestionOnly
-                ? lang.t("Answer a question", "回答问题")
-                : lang.t("Approve a command", "批准命令"))
-        let rel = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
-        let subtitleLine = [actionPreview, projectLabel, rel]
-            .filter { !$0.isEmpty }
-            .joined(separator: " · ")
-
-        return Button {
-            AntigravityHaptics.selection()
-            onSelectConversation(summary.cascadeId)
-        } label: {
-            HStack(spacing: 0) {
-                AntigravityIconBadge(
-                    systemName: approvalBadgeSymbol(for: summary),
-                    slot: .amber
-                )
-                .frame(
-                    width: PocketIonSpacing.rowLeadSlotWidth,
-                    height: PocketIonSpacing.rowLeadSlotHeight,
-                    alignment: .center
-                )
-                .padding(.trailing, PocketIonSpacing.rowLeadToTextGap)
-
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                    Text(store.displayTitle(for: summary))
-                        .pocketIonFont(.calloutSemibold, maxPointSize: 20)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-
-                    Text(subtitleLine)
-                        .pocketIonFont(.footnote, maxPointSize: 16)
-                        .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                    .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
-                    .accessibilityHidden(true)
-            }
-            .padding(.leading, PocketIonSpacing.rowLeadingInset)
-            .padding(.trailing, PocketIonSpacing.rowTrailingInset)
-            .padding(.vertical, PocketIonSpacing.s10)
-            .frame(minHeight: PocketIonSpacing.listRowHeightSubtitle)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
-        .accessibilityIdentifier("approval-item-open-\(summary.cascadeId)")
-    }
-}
-
 // MARK: - Global Conversation Search Sheet (Board 021)
 
 private struct GlobalConversationSearchSheet: View {
@@ -5872,7 +5809,7 @@ private struct HomeAutocompleteOverlay: View {
         let slashMatches = activeHomeSlashCommands
         let mentionContext = activeHomeMentionContext(slashMatchesEmpty: slashMatches.isEmpty)
         let isPopupVisible = !slashMatches.isEmpty || mentionContext != nil
-        let popupMaxHeight = min(340, max(120, draftState.canvasHeight - 24))
+        let popupMaxHeight: CGFloat = isPopupVisible ? min(340, max(120, draftState.canvasHeight - 24)) : 0
 
         ZStack(alignment: .bottom) {
             if !slashMatches.isEmpty {

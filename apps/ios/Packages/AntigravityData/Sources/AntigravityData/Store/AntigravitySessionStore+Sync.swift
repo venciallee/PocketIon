@@ -3678,13 +3678,51 @@ extension AntigravitySessionStore {
                 keeping: shouldPreemptTargetPreload ? nil : cascadeId,
                 targetCascadeId: cascadeId
             )
+            if !initialInMemorySteps.isEmpty {
+                kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: "memHit")
+            }
         }
+        let firstOpenBudget: OperationDeadlineBudget? = (countsAsForeground && !forceRefresh)
+            ? OperationDeadlineBudget(
+                kind: .chatFirstOpen,
+                totalBudgetMs: firstOpenBudgetTotalMsOverrideForTesting ?? OperationDeadlineKind.chatFirstOpen.defaultTotalBudgetMs,
+                uxHintAfterMs: firstOpenUxHintAfterMsOverrideForTesting.map { Optional($0) } ?? OperationDeadlineKind.chatFirstOpen.defaultUxHintAfterMs
+            )
+            : nil
+        let slowHintTask: Task<Void, Never>? = {
+            guard let budget = firstOpenBudget, let hintAfterMs = budget.uxHintAfterMs, hintAfterMs > 0 else {
+                return nil
+            }
+            return Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(hintAfterMs) * 1_000_000)
+                guard !Task.isCancelled, let self, self.stepSyncGeneration == generation else { return }
+                let hasReadableNow = (self.stepsByCascadeId[cascadeId] ?? []).contains(where: \.hasReadableConversationText)
+                if !hasReadableNow {
+                    self.firstOpenSlowHintCascadeIds.insert(cascadeId)
+                    self.kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: "budgetHint")
+                }
+            }
+        }()
         if pollUntilIdle, let engine = kmpEngine, engine.supportsNativeLiveChatStream {
             startKmpLiveChatSubscriptionIfNeeded()
+            // P0-3: For Running sessions that already have cached steps, attach live stream immediately
+            // without waiting for initial sync / wire repair to complete.
+            if isActiveRunSummary && !initialInMemorySteps.isEmpty {
+                engine.startLiveChatStream(
+                    cascadeId: cascadeId,
+                    isCloud: initialSummaryIsCloud,
+                    instanceUuidOverride: initialSummary?.originInstanceUuid
+                )
+            }
         }
         stepPollingTask = Task { [weak self] in
             defer {
+                slowHintTask?.cancel()
                 if let self {
+                    self.firstOpenSlowHintCascadeIds.remove(cascadeId)
+                    if let firstOpenBudget {
+                        self.lastFirstOpenDeadlineTelemetry = firstOpenBudget.telemetrySnapshot()
+                    }
                     if countsAsForeground {
                         self.activeForegroundStepSyncCount = max(0, self.activeForegroundStepSyncCount - 1)
                     }
@@ -3821,13 +3859,35 @@ extension AntigravitySessionStore {
                 }
             }
 
-            // Coalesce onto an already in-flight background preload for the same conversation instead of firing a duplicate RPC.
+            // P0-1: Bounded foreground preload takeover — verify host/generation compatibility and cap
+            // waiting to `min(preloadTakeoverWaitCapMs, firstOpenBudget.remainingMs)` without blocking
+            // on uncancellable child tasks. On timeout or mismatch, take over cleanly and force a fresh
+            // foreground read so KMP never re-coalesces onto the stalled preload.
+            var didTakeOverStalledPreload = false
             if let self, (!forceRefresh || !cancelInFlight), let inFlightPreload = self.inFlightPreloadTasksByCascadeId[cascadeId] {
-                self.kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: "preloadWait")
-                let rawPreloadedSteps = await inFlightPreload.value
-                guard !Task.isCancelled, self.stepSyncGeneration == generation else { return }
-                self.kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: rawPreloadedSteps.isEmpty ? "preloadEmpty" : "preloadHit")
-                if !rawPreloadedSteps.isEmpty {
+                let preloadMeta = self.inFlightPreloadMetaByCascadeId[cascadeId]
+                let expectedHostId = initialSummary?.originInstanceUuid ?? self.activeHost.instanceId
+                let isCompatible = preloadMeta.map {
+                    !$0.isTakenOver
+                        && $0.hostSwitchGeneration == self.hostSwitchGeneration
+                        && ($0.hostId.isEmpty || expectedHostId.isEmpty || $0.hostId == expectedHostId)
+                } ?? true
+                if !isCompatible || initialSummaryIsCloud {
+                    preloadMeta?.isTakenOver = true
+                    didTakeOverStalledPreload = true
+                    self.kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: "preloadTakeover")
+                } else {
+                    self.kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: "preloadWait")
+                    let budgetRemMs = firstOpenBudget?.remainingMs() ?? self.preloadTakeoverWaitCapMs
+                    let boundedWaitMs = max(1, min(self.preloadTakeoverWaitCapMs, budgetRemMs))
+                    let boundedPreloadResult = await Self.awaitPreloadTaskWithBoundedTimeout(
+                        inFlightPreload,
+                        timeoutMs: boundedWaitMs
+                    )
+                    guard !Task.isCancelled, self.stepSyncGeneration == generation else { return }
+                    if let rawPreloadedSteps = boundedPreloadResult {
+                        self.kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: rawPreloadedSteps.isEmpty ? "preloadEmpty" : "preloadHit")
+                        if !rawPreloadedSteps.isEmpty {
                     let hadPendingOptimistic = self.hasPendingOptimisticUserTurn(for: cascadeId)
                     let confirmedBase = self.confirmedServerSteps(for: cascadeId)
                     let serverOnlyPreload = MessageEchoReconciler.extractConfirmedServerSteps(rawPreloadedSteps)
@@ -3918,6 +3978,13 @@ extension AntigravitySessionStore {
                         return
                     }
                 }
+                    } else {
+                        preloadMeta?.isTakenOver = true
+                        didTakeOverStalledPreload = true
+                        self.kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: "preloadTimeout")
+                        self.kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: "preloadTakeover")
+                    }
+                }
             }
 
             var attempts = 0
@@ -3925,6 +3992,10 @@ extension AntigravitySessionStore {
             var retryUnexpectedEmptyOnNextAttempt = false
             while !Task.isCancelled && attempts < 10_000 {
                 guard let self, !self.isNetworkingSuspended, self.isDeviceNetworkReachable else { break }
+                if let firstOpenBudget, firstOpenBudget.isExhausted() {
+                    self.kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: "budgetExpired")
+                    break
+                }
                 attempts += 1
                 let summaryMeta = self.summaries.first(where: {
                     $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
@@ -3955,10 +4026,12 @@ extension AntigravitySessionStore {
                 var didFailFetch = false
                 do {
                     let remoteSteps: [CascadeStep]
-                    let allowIncrementalDelta = !useForceOnThisAttempt || showLatestSyncIndicator || bypassIdleCache
+                    let effectiveBypassIdleCache = bypassIdleCache || didTakeOverStalledPreload
+                    let allowIncrementalDelta = !useForceOnThisAttempt || showLatestSyncIndicator || effectiveBypassIdleCache
                     if let engine = self.kmpEngine {
                         if allowIncrementalDelta,
                            !summaryIsCloud,
+                           !didTakeOverStalledPreload,
                            let deltaMerged = try await self.tryFetchKmpIncrementalBinaryDelta(
                                engine: engine,
                                cascadeId: cascadeId,
@@ -3967,17 +4040,16 @@ extension AntigravitySessionStore {
                                instanceUuidOverride: originUuid
                            ) {
                             remoteSteps = deltaMerged
-                        } else if (showLatestSyncIndicator || (bypassIdleCache && !useForceOnThisAttempt)) && attempts == 1 {
-                            // Prioritized Dynamic Island / notification / foreground-resume refreshes must bypass
-                            // 0-RTT idle caches while staying tail-first (`preferTailOnly = true`) so large uncached
-                            // chats paint in 1 RTT instead of blocking on a multi-MB `0..N` full-history download.
+                        } else if (showLatestSyncIndicator || (effectiveBypassIdleCache && !useForceOnThisAttempt)) && attempts == 1 {
+                            // Prioritized Dynamic Island / notification / foreground-resume / preload-takeover refreshes
+                            // must bypass 0-RTT idle caches and stalled preloads while staying tail-first (`preferTailOnly = true`).
                             remoteSteps = try await engine.refreshLatestSteps(
                                 cascadeId: cascadeId,
                                 knownStepCount: knownCount,
                                 isCloud: summaryIsCloud,
                                 instanceUuidOverride: originUuid
                             )
-                        } else if useForceOnThisAttempt || (bypassIdleCache && attempts == 1) {
+                        } else if useForceOnThisAttempt || (effectiveBypassIdleCache && attempts == 1) {
                             remoteSteps = try await engine.forceSyncSteps(
                                 cascadeId: cascadeId,
                                 knownStepCount: knownCount,
@@ -4121,12 +4193,32 @@ extension AntigravitySessionStore {
                         if resolvedFailedByRemote, let existingFailedRemote {
                             self.prunePendingOptimisticTurn(forCascadeId: cascadeId, matching: existingFailedRemote)
                         }
-                        effectiveRemoteSteps = self.mergeRemoteStepsPreservingOptimisticTurn(
+                        let rawEffectiveRemoteSteps = self.mergeRemoteStepsPreservingOptimisticTurn(
                             cascadeId: cascadeId,
                             remoteSteps: confirmedMerged,
                             source: syncSource,
                             isSnapshotComplete: syncSource == .fullSnapshot
                         )
+                        // P0-3: Normalize missing timestamps (`<= 1.0`) consistently with `applyKmpLiveChatUpdate`
+                        // so identical final returns have `stepsChanged == false` and avoid redundant re-projection.
+                        if !currentCached.isEmpty {
+                            let existingTsByIdx = Dictionary(
+                                currentCached.map { ($0.stepIndex, $0.createdAt) },
+                                uniquingKeysWith: { _, latest in latest }
+                            )
+                            effectiveRemoteSteps = rawEffectiveRemoteSteps.map { step in
+                                if step.createdAt.timeIntervalSince1970 <= 1.0,
+                                   let prevTs = existingTsByIdx[step.stepIndex],
+                                   prevTs.timeIntervalSince1970 > 1.0 {
+                                    var copy = step
+                                    copy.createdAt = prevTs
+                                    return copy
+                                }
+                                return step
+                            }
+                        } else {
+                            effectiveRemoteSteps = rawEffectiveRemoteSteps
+                        }
                         if shouldOffloadMerge {
                             stepsChanged = await Task.detached(priority: .userInitiated) {
                                 currentCached != effectiveRemoteSteps
@@ -4391,7 +4483,10 @@ extension AntigravitySessionStore {
                                     error: error
                                 )
                             }
-                        } else if Self.isBackendOfflineError(error) && self.activeHost.channel != .cloudRelay {
+                        } else if Self.isBackendOfflineError(error)
+                            && self.activeHost.channel != .cloudRelay
+                            && !OperationDeadlineBudget.isTimeoutLikeError(error) {
+                            // P0-2 invariant: timeout/deadline expiry must NEVER directly flip a host offline.
                             self.markBackendOffline(error: error)
                         }
                         if self.stepSyncGeneration == generation && self.activeCascadeId == cascadeId {
@@ -4614,6 +4709,42 @@ extension AntigravitySessionStore {
         return false
     }
 
+    /// Awaits an in-flight preload task up to `timeoutMs` without blocking on an uncancellable child
+    /// task and without cancelling the underlying preload task if other consumers still depend on it.
+    internal static func awaitPreloadTaskWithBoundedTimeout(
+        _ task: Task<[CascadeStep], Never>,
+        timeoutMs: Int64
+    ) async -> [CascadeStep]? {
+        let clampedNs = UInt64(max(1, timeoutMs)) * 1_000_000
+        return await withCheckedContinuation { continuation in
+            final class OnceGate: @unchecked Sendable {
+                private let lock = NSLock()
+                private var finished = false
+                func tryClaim() -> Bool {
+                    lock.lock()
+                    defer { lock.unlock() }
+                    if finished { return false }
+                    finished = true
+                    return true
+                }
+            }
+            let gate = OnceGate()
+            let valueWaiter = Task {
+                let result = await task.value
+                if gate.tryClaim() {
+                    continuation.resume(returning: result)
+                }
+            }
+            _ = Task {
+                try? await Task.sleep(nanoseconds: clampedNs)
+                if gate.tryClaim() {
+                    valueWaiter.cancel()
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+    }
+
     /// Cancels in-flight background preload tasks for other conversations so foreground chat opens
     /// immediately get full Relay/LAN bandwidth and Desktop server capacity.
     internal func preemptNonTargetPreloads(
@@ -4622,6 +4753,7 @@ extension AntigravitySessionStore {
     ) {
         let keysToCancel = inFlightPreloadTasksByCascadeId.keys.filter { $0 != cascadeId }
         for cid in keysToCancel {
+            inFlightPreloadMetaByCascadeId.removeValue(forKey: cid)?.isTakenOver = true
             inFlightPreloadTasksByCascadeId.removeValue(forKey: cid)?.cancel()
             preloadAttemptedAtByCascadeId.removeValue(forKey: cid)
             if cid != targetCascadeId {
@@ -5152,6 +5284,7 @@ extension AntigravitySessionStore {
             targetHostId: scope.hostId,
             resourceId: cascadeId,
             method: "GetCascadeTrajectorySteps",
+            fieldsSignature: "v=\(scope.dataVersion)",
             connectionGeneration: scope.connectionGeneration
         )
         let requestPriority: ReadRequestPriority = {
@@ -5350,6 +5483,12 @@ extension AntigravitySessionStore {
                 }
                 let networkMs = max(1, pagingEngine.nowMonotonicMs() - startedMs)
                 let fetchedPage = outcome.steps
+                if fetchedPage.isEmpty || isExplicit {
+                    self.recordConnectionDiagnostic(
+                        code: "history-page",
+                        detail: "explicit=\(isExplicit) before=\(targetBeforeIndex) rows=\(fetchedPage.count) dispatched=\(outcome.dispatchedDeltas.count) joined=\(outcome.inFlightIntervalsJoined.count) cached=\(outcome.cachedIntervalsUsed.count)"
+                    )
+                }
                 guard !fetchedPage.isEmpty else {
                     pagingEngine.markRemoteRequestFailed(
                         scope: scope,
@@ -5492,6 +5631,10 @@ extension AntigravitySessionStore {
                 }
 
                 let effective = self.stepsByCascadeId[cascadeId] ?? commitResult.steps
+                self.recordConnectionDiagnostic(
+                    code: "history-merge",
+                    detail: "before=\(targetBeforeIndex) first=\(effective.first?.stepIndex ?? -1)"
+                )
                 let newRangeCacheCount = self.prefetchedHistoryStepsByCascadeId[cascadeId]?.count ?? 0
                 let storedNonAdjacentPage = newRangeCacheCount > previousRangeCacheCount
                     || commitResult.nonAdjacentCachedPages.keys.contains(where: {
@@ -5572,6 +5715,12 @@ extension AntigravitySessionStore {
                 }
                 let wasPromoted = speculativeBox?.promotedToReveal == true
                 let effectiveExplicit = isExplicit || wasPromoted
+                if effectiveExplicit {
+                    self.recordConnectionDiagnostic(
+                        code: "history-error",
+                        detail: "before=\(targetBeforeIndex) type=\(String(describing: type(of: error)))"
+                    )
+                }
                 let formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
                 pagingEngine.markRemoteRequestFailed(
                     scope: scope,
@@ -5908,6 +6057,10 @@ extension AntigravitySessionStore {
         conversationPreloadTask = nil
         conversationPreloadQueue.removeAll()
         hydratingCascadeIds.removeAll()
+        for meta in inFlightPreloadMetaByCascadeId.values {
+            meta.isTakenOver = true
+        }
+        inFlightPreloadMetaByCascadeId.removeAll()
         for task in inFlightPreloadTasksByCascadeId.values {
             task.cancel()
         }
@@ -6488,11 +6641,19 @@ extension AntigravitySessionStore {
             }
             return []
         }
+        let preloadMeta = InFlightPreloadMeta(
+            hostId: originUuid ?? activeHost.instanceId,
+            hostSwitchGeneration: expectedGeneration,
+            knownStepCount: knownStepCount,
+            startedAtMonotonicMs: OperationDeadlineBudget.defaultMonotonicClockMs()
+        )
+        inFlightPreloadMetaByCascadeId[cascadeId] = preloadMeta
         inFlightPreloadTasksByCascadeId[cascadeId] = fetchTask
         let remoteSteps = await fetchTask.value
-        let wasPreempted = (inFlightPreloadTasksByCascadeId[cascadeId] != fetchTask)
-        if !wasPreempted {
+        let wasPreempted = (inFlightPreloadTasksByCascadeId[cascadeId] != fetchTask) || preloadMeta.isTakenOver
+        if inFlightPreloadTasksByCascadeId[cascadeId] == fetchTask {
             inFlightPreloadTasksByCascadeId.removeValue(forKey: cascadeId)
+            inFlightPreloadMetaByCascadeId.removeValue(forKey: cascadeId)
         }
         if Task.isCancelled || wasPreempted || hostSwitchGeneration != expectedGeneration || isNetworkingSuspended {
             preloadAttemptedAtByCascadeId.removeValue(forKey: cascadeId)

@@ -461,6 +461,7 @@ fun AntigravityAppRoot(
         val shouldMarkRefreshing = (conn.hasPairedBackend || conn.isConnected) &&
             conn.isDeviceNetworkReachable &&
             (canRefreshNow || conn.isConnecting)
+        coordinator.recordChatOpenStage(resolvedCid, "select")
         coordinator.chatStore.setActiveCascade(
             cascadeId = resolvedCid,
             markLoadingIfEmpty = shouldMarkRefreshing,
@@ -703,8 +704,16 @@ fun AntigravityAppRoot(
     )
     val isForegroundSyncInFlight = activeChatRouteId != null &&
         activeChatRouteId in inFlightForegroundSyncCascadeIds
+    val isActiveOrRunningChat = activeChatSummary?.status in setOf(
+        dev.antigravity.shared.model.CortexStepStatus.IN_PROGRESS,
+        dev.antigravity.shared.model.CortexStepStatus.PENDING,
+        dev.antigravity.shared.model.CortexStepStatus.WAITING,
+        dev.antigravity.shared.model.CortexStepStatus.BLOCKED,
+    )
+    // P0-3: Decouple Running live-stream subscription from waiting for non-critical repair / full
+    // foreground sync return once initial steps (cached or decode-first partial) are available.
     val isInitialUncachedChatLoad = activeChatRouteId != null &&
-        (isForegroundSyncInFlight ||
+        ((isForegroundSyncInFlight && !(isActiveOrRunningChat && hasLoadedStepsForActiveChat)) ||
             (!hasLoadedStepsForActiveChat &&
                 (isLoadingSteps ||
                     activeCascadeId != activeChatRouteId ||

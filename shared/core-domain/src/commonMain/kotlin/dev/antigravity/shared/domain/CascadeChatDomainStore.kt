@@ -37,10 +37,13 @@ import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.CacheLookupTier
 import dev.antigravity.shared.protocol.MessageDeliveryAnomalyKind
 import dev.antigravity.shared.protocol.MessageDeliveryDiagnostics
+import dev.antigravity.shared.protocol.OperationDeadlineBudget
 import dev.antigravity.shared.protocol.OperationDiagnosticTrace
 import dev.antigravity.shared.protocol.HostCapability
 import dev.antigravity.shared.protocol.InteractionBuilder
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
+import dev.antigravity.shared.protocol.SchedulerPriority
+import dev.antigravity.shared.protocol.StepCountKnowledge
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -556,7 +559,53 @@ public class CascadeChatDomainStore(
         val key = resolveSendChainKey(snap.aliasByCascadeId, cascadeId)
         return (snap.activeCountByKey[key] ?: 0) > 0
     }
-    private val inFlightStepFetches = linkedMapOf<String, CompletableDeferred<List<CascadeStep>>>()
+    private class InFlightStepFetchEntry(
+        val taskId: Long,
+        val cascadeId: String,
+        val hostKey: String,
+        val connectionGeneration: Long,
+        val dataVersion: Long,
+        val targetKnownStepCount: Int,
+        val preferTailOnly: Boolean,
+        val allowFullHistory: Boolean,
+        val isBackgroundPreload: Boolean,
+        val startedAtMs: Long,
+        val deferred: CompletableDeferred<List<CascadeStep>> = CompletableDeferred(),
+    ) {
+        @kotlin.concurrent.Volatile
+        var takenOverByForeground: Boolean = false
+
+        val partialListeners: MutableList<suspend (List<CascadeStep>) -> Unit> = mutableListOf()
+    }
+
+    private val inFlightStepFetches = linkedMapOf<String, InFlightStepFetchEntry>()
+    private var nextInFlightTaskSeq: Long = 1L
+    private val dataVersionByCascadeId = mutableMapOf<String, Long>()
+    private var currentConnectionGeneration: Long = 1L
+
+    /**
+     * Maximum time (in ms) a foreground chat open waits for an in-flight compatible background preload
+     * with no completion before detaching and taking over with a fresh bounded foreground fetch.
+     * Always further clamped by the active [OperationDeadlineBudget].
+     */
+    public var preloadTakeoverWaitCapMs: Long = 400L
+
+    internal fun bumpDataVersion(cascadeId: String) {
+        if (cascadeId.isBlank()) return
+        draftPersistenceScope.launch {
+            fetchMutex.withLock {
+                dataVersionByCascadeId[cascadeId] = (dataVersionByCascadeId[cascadeId] ?: 0L) + 1L
+            }
+        }
+    }
+
+    public fun bumpConnectionGeneration() {
+        draftPersistenceScope.launch {
+            fetchMutex.withLock {
+                currentConnectionGeneration += 1L
+            }
+        }
+    }
     private val draftPersistenceScope = CoroutineScope(
         SupervisorJob() + workDispatcher + CoroutineExceptionHandler { _, _ -> },
     )
@@ -2579,50 +2628,235 @@ public class CascadeChatDomainStore(
 
     private suspend fun executeCoalescedStepFetch(
         cascadeId: String,
+        hostKey: String = "default-host",
+        targetKnownStepCount: Int = 0,
+        preferTailOnly: Boolean = true,
+        allowFullHistory: Boolean = false,
+        isBackgroundPreload: Boolean = false,
         forceNewRequest: Boolean = false,
-        fetcher: suspend () -> List<CascadeStep>,
+        deadlineBudget: OperationDeadlineBudget? = null,
+        onPartialSteps: (suspend (List<CascadeStep>) -> Unit)? = null,
+        onStage: ((stage: String, source: String?, sharedTaskId: Long?) -> Unit)? = null,
+        fetcher: suspend (forceFreshRead: Boolean, baselineOverride: List<CascadeStep>?, emitPartial: suspend (List<CascadeStep>) -> Unit) -> List<CascadeStep>,
     ): List<CascadeStep> {
+        var mustForceFreshRead = forceNewRequest
+        var baselineOverride: List<CascadeStep>? = null
+
         if (!forceNewRequest) {
-            val existingDeferred = fetchMutex.withLock { inFlightStepFetches[cascadeId] }
-            if (existingDeferred != null) {
-                return try {
-                    existingDeferred.await()
-                } catch (e: CancellationException) {
-                    if (!currentCoroutineContext().isActive) throw e
-                    // Background owner was cancelled while foreground is still waiting: run our own fetch.
-                    executeCoalescedStepFetch(cascadeId = cascadeId, forceNewRequest = true, fetcher = fetcher)
+            val (existing, connGen, dataVer) = fetchMutex.withLock {
+                Triple(
+                    inFlightStepFetches[cascadeId],
+                    currentConnectionGeneration,
+                    dataVersionByCascadeId[cascadeId] ?: 0L,
+                )
+            }
+            if (existing != null) {
+                val isCompatible = !existing.takenOverByForeground &&
+                    existing.hostKey == hostKey &&
+                    existing.connectionGeneration == connGen &&
+                    existing.dataVersion == dataVer &&
+                    existing.allowFullHistory == allowFullHistory
+
+                if (!isBackgroundPreload && existing.isBackgroundPreload) {
+                    if (!isCompatible) {
+                        existing.takenOverByForeground = true
+                        OperationDiagnosticTrace.shared.recordPreloadTakeover()
+                        onStage?.invoke("preloadTakeover", null, existing.taskId)
+                        mustForceFreshRead = true
+                    } else {
+                        if (onPartialSteps != null) {
+                            fetchMutex.withLock { existing.partialListeners.add(onPartialSteps) }
+                        }
+                        onStage?.invoke("preloadWait", null, existing.taskId)
+                        val waitCapMs = minOf(
+                            preloadTakeoverWaitCapMs.coerceAtLeast(1L),
+                            deadlineBudget?.remainingMs()?.coerceAtLeast(1L) ?: preloadTakeoverWaitCapMs.coerceAtLeast(1L),
+                        )
+                        val awaitedResult: Result<List<CascadeStep>>? = try {
+                            withTimeoutOrNull(waitCapMs) {
+                                try {
+                                    Result.success(existing.deferred.await())
+                                } catch (e: CancellationException) {
+                                    if (!currentCoroutineContext().isActive) throw e
+                                    Result.failure(e)
+                                } catch (e: Throwable) {
+                                    Result.failure(e)
+                                }
+                            }
+                        } finally {
+                            if (onPartialSteps != null) {
+                                withContext(NonCancellable) {
+                                    fetchMutex.withLock { existing.partialListeners.remove(onPartialSteps) }
+                                }
+                            }
+                        }
+                        when {
+                            awaitedResult == null -> {
+                                // Preload stalled beyond bounded wait cap: detach without waiting for child,
+                                // mark taken over so background loop won't retry/overwrite, and launch fresh foreground fetch.
+                                existing.takenOverByForeground = true
+                                OperationDiagnosticTrace.shared.recordPreloadTakeover()
+                                onStage?.invoke("preloadTimeout", null, existing.taskId)
+                                onStage?.invoke("preloadTakeover", null, existing.taskId)
+                                mustForceFreshRead = true
+                            }
+                            awaitedResult.isFailure -> {
+                                existing.takenOverByForeground = true
+                                onStage?.invoke("preloadEmpty", null, existing.taskId)
+                                mustForceFreshRead = true
+                            }
+                            else -> {
+                                val preloaded = awaitedResult.getOrDefault(emptyList())
+                                if (preloaded.isNotEmpty()) {
+                                    onStage?.invoke("preloadHit", "preload", existing.taskId)
+                                    onPartialSteps?.invoke(preloaded)
+                                    val coveredExtent = CascadeStep.coveredStepExtent(preloaded)
+                                    val needsGapFill = targetKnownStepCount > 0 && coveredExtent < targetKnownStepCount
+                                    if (!needsGapFill) {
+                                        return preloaded
+                                    }
+                                    // Reuse covered steps immediately and fetch only the missing tail/delta gap.
+                                    baselineOverride = preloaded
+                                    mustForceFreshRead = true
+                                } else {
+                                    onStage?.invoke("preloadEmpty", null, existing.taskId)
+                                    mustForceFreshRead = true
+                                }
+                            }
+                        }
+                    }
+                } else if (isCompatible) {
+                    if (onPartialSteps != null) {
+                        fetchMutex.withLock { existing.partialListeners.add(onPartialSteps) }
+                    }
+                    return try {
+                        val rem = deadlineBudget?.remainingMs()
+                        if (rem != null) {
+                            withTimeoutOrNull(rem.coerceAtLeast(1L)) {
+                                existing.deferred.await()
+                            } ?: throw AntigravityRpcError.HttpError(
+                                504,
+                                "Client timeout: shared step fetch exceeded deadline budget",
+                            )
+                        } else {
+                            existing.deferred.await()
+                        }
+                    } catch (e: CancellationException) {
+                        if (!currentCoroutineContext().isActive) throw e
+                        executeCoalescedStepFetch(
+                            cascadeId = cascadeId,
+                            hostKey = hostKey,
+                            targetKnownStepCount = targetKnownStepCount,
+                            preferTailOnly = preferTailOnly,
+                            allowFullHistory = allowFullHistory,
+                            isBackgroundPreload = isBackgroundPreload,
+                            forceNewRequest = true,
+                            deadlineBudget = deadlineBudget,
+                            onPartialSteps = onPartialSteps,
+                            onStage = onStage,
+                            fetcher = fetcher,
+                        )
+                    } finally {
+                        if (onPartialSteps != null) {
+                            withContext(NonCancellable) {
+                                fetchMutex.withLock { existing.partialListeners.remove(onPartialSteps) }
+                            }
+                        }
+                    }
                 }
             }
         }
-        val ownedDeferred = CompletableDeferred<List<CascadeStep>>()
-        fetchMutex.withLock {
-            if (!forceNewRequest) {
+
+        val ownedEntry: InFlightStepFetchEntry = fetchMutex.withLock {
+            val connGen = currentConnectionGeneration
+            val dataVer = dataVersionByCascadeId[cascadeId] ?: 0L
+            if (!mustForceFreshRead) {
                 val raced = inFlightStepFetches[cascadeId]
-                if (raced != null) {
+                if (raced != null &&
+                    !raced.takenOverByForeground &&
+                    raced.isBackgroundPreload == isBackgroundPreload &&
+                    raced.hostKey == hostKey &&
+                    raced.connectionGeneration == connGen &&
+                    raced.dataVersion == dataVer &&
+                    raced.allowFullHistory == allowFullHistory
+                ) {
+                    if (onPartialSteps != null) {
+                        raced.partialListeners.add(onPartialSteps)
+                    }
                     return@withLock raced
                 }
             }
-            inFlightStepFetches[cascadeId] = ownedDeferred
-            null
-        }?.let { raced ->
+            val entry = InFlightStepFetchEntry(
+                taskId = nextInFlightTaskSeq++,
+                cascadeId = cascadeId,
+                hostKey = hostKey,
+                connectionGeneration = connGen,
+                dataVersion = dataVer,
+                targetKnownStepCount = targetKnownStepCount,
+                preferTailOnly = preferTailOnly,
+                allowFullHistory = allowFullHistory,
+                isBackgroundPreload = isBackgroundPreload,
+                startedAtMs = OperationDeadlineBudget.defaultMonotonicClockMs(),
+            )
+            if (onPartialSteps != null) {
+                entry.partialListeners.add(onPartialSteps)
+            }
+            inFlightStepFetches[cascadeId] = entry
+            entry
+        }
+
+        val isOwner = fetchMutex.withLock { inFlightStepFetches[cascadeId] === ownedEntry }
+        if (!isOwner) {
             return try {
-                raced.await()
+                ownedEntry.deferred.await()
             } catch (e: CancellationException) {
                 if (!currentCoroutineContext().isActive) throw e
-                executeCoalescedStepFetch(cascadeId = cascadeId, forceNewRequest = true, fetcher = fetcher)
+                executeCoalescedStepFetch(
+                    cascadeId = cascadeId,
+                    hostKey = hostKey,
+                    targetKnownStepCount = targetKnownStepCount,
+                    preferTailOnly = preferTailOnly,
+                    allowFullHistory = allowFullHistory,
+                    isBackgroundPreload = isBackgroundPreload,
+                    forceNewRequest = true,
+                    deadlineBudget = deadlineBudget,
+                    onPartialSteps = onPartialSteps,
+                    onStage = onStage,
+                    fetcher = fetcher,
+                )
+            } finally {
+                if (onPartialSteps != null) {
+                    withContext(NonCancellable) {
+                        fetchMutex.withLock { ownedEntry.partialListeners.remove(onPartialSteps) }
+                    }
+                }
             }
         }
+
+        val emitPartial: suspend (List<CascadeStep>) -> Unit = { partial ->
+            val listeners = fetchMutex.withLock { ownedEntry.partialListeners.toList() }
+            for (listener in listeners) {
+                listener(partial)
+            }
+        }
+
         return try {
-            val result = fetcher()
-            ownedDeferred.complete(result)
-            result
+            val result = fetcher(mustForceFreshRead, baselineOverride, emitPartial)
+            ownedEntry.deferred.complete(result)
+            if (isBackgroundPreload && ownedEntry.takenOverByForeground) {
+                // Foreground already took over this conversation; suppress stale background persistence.
+                OperationDiagnosticTrace.shared.recordStaleResponseDropped()
+                emptyList()
+            } else {
+                result
+            }
         } catch (e: Throwable) {
-            ownedDeferred.completeExceptionally(e)
+            ownedEntry.deferred.completeExceptionally(e)
             throw e
         } finally {
             withContext(NonCancellable) {
                 fetchMutex.withLock {
-                    if (inFlightStepFetches[cascadeId] === ownedDeferred) {
+                    if (inFlightStepFetches[cascadeId] === ownedEntry) {
                         inFlightStepFetches.remove(cascadeId)
                     }
                 }
@@ -2670,7 +2904,20 @@ public class CascadeChatDomainStore(
             }
         }
         val baselineSteps = inMemory.ifEmpty { diskSteps }
-        val remoteSteps = executeCoalescedStepFetch(cascadeId = cascadeId, forceNewRequest = false) {
+        val hostKey = instanceUuidOverride?.takeIf { it.isNotBlank() } ?: client.host.instanceId
+        val preloadKnowledge = when {
+            knownStepCount > 0 || baselineSteps.isNotEmpty() -> StepCountKnowledge.KNOWN_POSITIVE
+            else -> StepCountKnowledge.UNKNOWN
+        }
+        val remoteSteps = executeCoalescedStepFetch(
+            cascadeId = cascadeId,
+            hostKey = hostKey,
+            targetKnownStepCount = knownStepCount,
+            preferTailOnly = true,
+            allowFullHistory = false,
+            isBackgroundPreload = true,
+            forceNewRequest = false,
+        ) { _, _, emitPartial ->
             client.fetchAllTrajectorySteps(
                 cascadeId = cascadeId,
                 knownStepCount = knownStepCount,
@@ -2679,6 +2926,9 @@ public class CascadeChatDomainStore(
                 existingSteps = if (requireRemoteRefresh) emptyList() else baselineSteps,
                 isBackgroundPreload = true,
                 preferTailOnly = true,
+                stepCountKnowledge = preloadKnowledge,
+                requestPriority = SchedulerPriority.P3_RUNNING_PRELOAD,
+                onPartialSteps = { partial -> emitPartial(partial) },
             )
         }
         if (remoteSteps.isNotEmpty()) {
@@ -3293,7 +3543,10 @@ public class CascadeChatDomainStore(
                 val nextLoading = if (keepLoadingWhileBackfillingOlder) it.isLoadingSteps else false
                 val nextSyncingLatest = if (keepLoadingWhileBackfillingOlder) it.isSyncingLatestSteps else false
                 val keepFailedBanner = !shouldClearFailed && nextFailedMap.containsKey(cascadeId)
-                val nextErrorText = if (keepFailedBanner) it.stepLoadErrorText else null
+                val keepFailedApprovalBanner = !liveAdvanced &&
+                    it.stepLoadErrorText?.startsWith("Approval failed:") == true &&
+                    normalized.any { s -> s.isWaitingForUser }
+                val nextErrorText = if (keepFailedBanner || keepFailedApprovalBanner) it.stepLoadErrorText else null
                 if (it.isLoadingSteps == nextLoading &&
                     it.isSyncingLatestSteps == nextSyncingLatest &&
                     it.stepLoadErrorText == nextErrorText &&
@@ -3504,6 +3757,81 @@ public class CascadeChatDomainStore(
             }
         }
     }
+    /**
+     * Atomically patches ONLY the repaired step indices returned by post-first-screen bounded wire
+     * repair (`repairDeferredWireSteps`).
+     *
+     * Safety invariants:
+     * - Never clears or replaces unrelated steps or active loading/error banners.
+     * - Never overwrites a step already advanced by a newer live stream frame (e.g. a step that
+     *   already transitioned from `WAITING`/`IN_PROGRESS` to `DONE` or gained richer response text).
+     * - Returns `true` when at least one step changed in state.
+     */
+    public fun applyRepairedStepsPatch(
+        cascadeId: String,
+        repairedDeltaSteps: List<CascadeStep>,
+        expectedGeneration: Long? = null,
+    ): Boolean {
+        if (cascadeId.isBlank() || repairedDeltaSteps.isEmpty()) return false
+        val patchByIndex = repairedDeltaSteps.associateBy { it.stepIndex }
+        val existing = _state.value.stepsByCascadeId[cascadeId].orEmpty()
+        if (existing.isEmpty()) return false
+
+        fun shouldApplyPatch(current: CascadeStep, patched: CascadeStep): Boolean {
+            if (current == patched) return false
+            // Never regress a terminal step back to active/waiting/unspecified.
+            val currentTerminal = current.status == CortexStepStatus.DONE ||
+                current.status == CortexStepStatus.CANCELLED ||
+                current.status == CortexStepStatus.ERROR
+            val patchedActive = patched.status == CortexStepStatus.IN_PROGRESS ||
+                patched.status == CortexStepStatus.PENDING ||
+                patched.status == CortexStepStatus.WAITING ||
+                patched.status == CortexStepStatus.BLOCKED
+            if (currentTerminal && patchedActive) return false
+            // Never erase already-streamed richer response text.
+            val curRespLen = current.plannerResponse?.response?.length ?: 0
+            val patchRespLen = patched.plannerResponse?.response?.length ?: 0
+            if (curRespLen > 0 && patchRespLen == 0 && patched.type == current.type) return false
+            return true
+        }
+
+        // If the conversation moved to a newer generation on another host/reset, only allow non-destructive
+        // index-matched patches where the step identity still matches and never touch loading state.
+        val generationMatches = expectedGeneration == null ||
+            activeSyncGenerationByCascadeId.value[cascadeId] == expectedGeneration
+        var changed = false
+        val updated = existing.map { cur ->
+            val candidate = patchByIndex[cur.stepIndex] ?: return@map cur
+            if (!generationMatches && cur.type != CortexStepType.UNSPECIFIED &&
+                cur.requestedInteraction?.isUnrecognizedWireMember != true
+            ) {
+                return@map cur
+            }
+            if (shouldApplyPatch(cur, candidate)) {
+                changed = true
+                if (candidate.createdAtEpochMs <= 0L && cur.createdAtEpochMs > 0L) {
+                    candidate.copy(createdAtEpochMs = cur.createdAtEpochMs)
+                } else {
+                    candidate
+                }
+            } else {
+                cur
+            }
+        }
+        if (!changed) return false
+        confirmedServerStepsByCascadeId.update { prev ->
+            val base = prev[cascadeId].orEmpty()
+            if (base.isEmpty()) prev
+            else prev + (cascadeId to base.map { cur ->
+                val candidate = patchByIndex[cur.stepIndex]
+                if (candidate != null && shouldApplyPatch(cur, candidate)) candidate else cur
+            })
+        }
+        recordConfirmedStepsInRangeCache(cascadeId, repairedDeltaSteps)
+        putSteps(cascadeId, updated)
+        return true
+    }
+
     @Throws(Throwable::class)
     public suspend fun syncSteps(
         client: AntigravityKmpRpcClient?,
@@ -3520,6 +3848,13 @@ public class CascadeChatDomainStore(
         showLatestSyncIndicator: Boolean = false,
         hasIncompleteSummarySync: Boolean = false,
         suppressTransientTimeoutBanner: Boolean = false,
+        deadlineBudget: OperationDeadlineBudget? = null,
+        stepCountKnowledge: StepCountKnowledge? = null,
+        parentOpId: String? = null,
+        selectionGeneration: Long? = null,
+        deferNonCriticalWireRepair: Boolean = false,
+        onDeferredRepairCandidates: ((steps: List<CascadeStep>, generation: Long) -> Unit)? = null,
+        onOpenStage: ((stage: String, source: String?, sharedTaskId: Long?) -> Unit)? = null,
         onPartialSteps: (suspend (List<CascadeStep>) -> Unit)? = null,
         onPartialStatus: (suspend (CortexStepStatus?, Int?) -> Unit)? = null,
     ): List<CascadeStep> {
@@ -3544,12 +3879,17 @@ public class CascadeChatDomainStore(
             gen
         }
         var existingSteps = _state.value.stepsByCascadeId[cascadeId].orEmpty()
+        if (existingSteps.isNotEmpty()) {
+            onOpenStage?.invoke("memHit", "mem", null)
+        }
         val needsDiskHydration = existingSteps.isEmpty() ||
             ((existingSteps.firstOrNull()?.stepIndex ?: 0) > 0 &&
                 !CascadeStep.isHydratedTailSlice(existingSteps) &&
                 knownStepCount > CascadeStep.coveredStepExtent(existingSteps))
         if (needsDiskHydration) {
+            onOpenStage?.invoke("disk", null, null)
             val cached = projectionStorage.loadSteps(cascadeId)
+            onOpenStage?.invoke(if (cached.isEmpty()) "diskMiss" else "diskHit", if (cached.isEmpty()) null else "disk", null)
             val cachedCoversMore = cached.size > existingSteps.size ||
                 ((cached.firstOrNull()?.stepIndex ?: Int.MAX_VALUE) < (existingSteps.firstOrNull()?.stepIndex ?: Int.MAX_VALUE))
             if (cached.isNotEmpty() && (existingSteps.isEmpty() || cachedCoversMore)) {
@@ -3687,38 +4027,79 @@ public class CascadeChatDomainStore(
             // Run the network fetch, decode and merge off the caller thread, but only after the
             // in-flight marker above is set synchronously so UI de-dupe guards observe it immediately.
             withContext(workDispatcher) {
+                val syncHostKey = instanceUuidOverride?.takeIf { it.isNotBlank() } ?: activeClient.host.instanceId
+                val handlePartial: suspend (List<CascadeStep>) -> Unit = { partial ->
+                    if (partial.isNotEmpty()) {
+                        if (activeSyncGenerationByCascadeId.value[cascadeId] != generation) {
+                            activeClient.operationTrace.recordStaleResponseDropped()
+                        } else {
+                            val hasReadable = partial.any { it.hasReadableConversationText }
+                            val hasRenderable = partial.any { it.hasRenderableChatContent }
+                            val isSparseUserOnlyTail = (partial.firstOrNull()?.stepIndex ?: 0) > 0 &&
+                                partial.all { it.type == CortexStepType.USER_INPUT }
+                            val stillLoadingOlderPrefix = (!hasReadable && !hasRenderable) ||
+                                isSparseUserOnlyTail ||
+                                CascadeStep.hasUnansweredLatestUserTurn(partial)
+                            applyLiveSteps(
+                                cascadeId = cascadeId,
+                                steps = partial,
+                                keepLoadingWhileBackfillingOlder = stillLoadingOlderPrefix,
+                            )
+                            val mergedPartial = _state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { partial }
+                            onPartialSteps?.invoke(mergedPartial)
+                        }
+                    }
+                }
                 val remoteSteps = executeCoalescedStepFetch(
                     cascadeId = cascadeId,
+                    hostKey = syncHostKey,
+                    targetKnownStepCount = knownStepCount,
+                    preferTailOnly = preferTailOnly,
+                    allowFullHistory = allowFullHistory,
+                    isBackgroundPreload = false,
                     forceNewRequest = forceRefresh || bypassIdleCache,
-                ) {
+                    deadlineBudget = deadlineBudget,
+                    onPartialSteps = handlePartial,
+                    onStage = onOpenStage,
+                ) { forceFreshRead, baselineOverride, emitPartial ->
+                    val effectiveExisting = when {
+                        baselineOverride != null -> baselineOverride
+                        forceRefresh -> emptyList()
+                        else -> confirmedServerSteps(cascadeId)
+                    }
+                    val confirmedExtent = CascadeStep.coveredStepExtent(confirmedServerSteps(cascadeId))
+                    val effectiveKnownForFetch = maxOf(
+                        knownStepCount,
+                        confirmedExtent,
+                        CascadeStep.coveredStepExtent(baselineOverride.orEmpty()),
+                    )
                     activeClient.fetchAllTrajectorySteps(
                         cascadeId = cascadeId,
-                        knownStepCount = knownStepCount,
+                        knownStepCount = effectiveKnownForFetch,
                         isCloud = isCloud,
                         instanceUuidOverride = instanceUuidOverride,
-                        existingSteps = if (forceRefresh) emptyList() else confirmedServerSteps(cascadeId),
+                        existingSteps = effectiveExisting,
                         preferTailOnly = preferTailOnly,
-                        forceRefresh = forceRefresh,
+                        forceRefresh = forceRefresh && baselineOverride == null,
                         allowFullHistory = allowFullHistory,
-                        onPartialSteps = { partial ->
-                            if (partial.isNotEmpty()) {
-                                val hasRenderable = partial.any { it.hasRenderableChatContent }
-                                val isSparseUserOnlyTail = (partial.firstOrNull()?.stepIndex ?: 0) > 0 &&
-                                    partial.all { it.type == CortexStepType.USER_INPUT }
-                                val stillLoadingOlderPrefix = !hasRenderable ||
-                                    isSparseUserOnlyTail ||
-                                    CascadeStep.hasUnansweredLatestUserTurn(partial)
-                                applyLiveSteps(
-                                    cascadeId = cascadeId,
-                                    steps = partial,
-                                    keepLoadingWhileBackfillingOlder = stillLoadingOlderPrefix,
-                                )
-                                val mergedPartial = _state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { partial }
-                                onPartialSteps?.invoke(mergedPartial)
-                            }
+                        stepCountKnowledge = stepCountKnowledge,
+                        parentOpId = parentOpId,
+                        selectionGeneration = selectionGeneration,
+                        deadlineBudget = deadlineBudget,
+                        requestPriority = SchedulerPriority.P1_ACTIVE_CHAT,
+                        forceFreshRead = forceFreshRead || forceRefresh || bypassIdleCache,
+                        deferNonCriticalWireRepair = deferNonCriticalWireRepair,
+                        onDeferredRepairCandidates = { candidates ->
+                            onDeferredRepairCandidates?.invoke(candidates, generation)
                         },
+                        onPartialSteps = { partial -> emitPartial(partial) },
                         onPartialStatus = onPartialStatus,
                     )
+                }
+                // Guard against stale/superseded responses overwriting newer displayed messages (P0-1).
+                if (activeSyncGenerationByCascadeId.value[cascadeId] != generation) {
+                    activeClient.operationTrace.recordStaleResponseDropped()
+                    return@withContext _state.value.stepsByCascadeId[cascadeId].orEmpty()
                 }
                 val latestStored = _state.value.stepsByCascadeId[cascadeId].orEmpty()
                 val existingFailedBeforeMerge = _state.value.lastFailedSendByCascadeId[cascadeId]
@@ -5117,6 +5498,9 @@ public class CascadeChatDomainStore(
 
         val approvalKey = CascadeChatState.approvalStateKey(targetCascadeId, targetStep)
         _state.update {
+            if (approvalKey in it.submittingApprovalKeys) {
+                throw AntigravityRpcError.InteractionRejected("Approval already in progress")
+            }
             it.copy(
                 lastDispatchedInteraction = payload,
                 submittingApprovalKeys = it.submittingApprovalKeys + approvalKey,
@@ -5135,10 +5519,9 @@ public class CascadeChatDomainStore(
             kind = OutboxPayloadKind.INTERACTION_APPROVAL,
             stepIndex = stepIndex,
         )
-        projectionStorage.enqueueOutbox(outboxEntry)
-        refreshOutboxCount()
-
         try {
+            projectionStorage.enqueueOutbox(outboxEntry)
+            refreshOutboxCount()
             if (client != null) {
                 withContext(workDispatcher) {
                     client.handleCascadeUserInteraction(
@@ -5159,8 +5542,8 @@ public class CascadeChatDomainStore(
                     .filterNot { it.waitingInteractionKey == targetStep.waitingInteractionKey }
                 applySubagentWaitingSteps(targetCascadeId, remaining)
             } else if (currentSteps.isNotEmpty()) {
-                val updated = currentSteps.map { step ->
-                    if (step.stepIndex == stepIndex) step.copy(status = nextStatus) else step
+                val updated = _state.value.stepsByCascadeId[targetCascadeId].orEmpty().map { step ->
+                    if (step.stepIndex == stepIndex && targetStep.samePendingAction(step)) step.copy(status = nextStatus) else step
                 }
                 syncConfirmedServerStepsFromLocalMutation(targetCascadeId, updated)
                 putSteps(targetCascadeId, updated)
@@ -5202,6 +5585,8 @@ public class CascadeChatDomainStore(
                 }
                 return payload
             }
+            // A missing reply does not establish failure. Never resurrect a gate advanced by a stream.
+            if (e.isUncertainApproval()) throw e
             // Explicit rollback: restore waiting status and surface transparent error banner
             val rollbackStep = (originalStep ?: targetStep).copy(status = CortexStepStatus.WAITING)
             if (isSubagentTarget) {
@@ -5213,7 +5598,7 @@ public class CascadeChatDomainStore(
                 val latestSteps = _state.value.stepsByCascadeId[targetCascadeId].orEmpty()
                 if (latestSteps.isNotEmpty()) {
                     val rolledBack = latestSteps.map { step ->
-                        if (step.stepIndex == stepIndex) rollbackStep else step
+                        if (step.stepIndex == stepIndex && step == originalStep) rollbackStep else step
                     }
                     syncConfirmedServerStepsFromLocalMutation(targetCascadeId, rolledBack)
                     putSteps(targetCascadeId, rolledBack)

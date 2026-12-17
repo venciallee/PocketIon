@@ -32,57 +32,107 @@ public data class ChatOpenTimelineSnapshot(
  * Tracks anonymized chat-open lifecycle timings for the most recently selected conversations.
  *
  * Only the newest open accepts live milestones, so late work for other conversations cannot
- * pollute it. Unlike the legacy first-row-only cutoff, recording continues past `visible` /
- * `firstRowVisible` until `latestReplyVisible` (or `terminalOutcomeVisible`) + `remoteConfirmedCaughtUp`,
- * or until the user leaves or switches conversations (`leave` / next `select`).
+ * pollute it. Recording continues past `visible` / `firstRowVisible` until `latestReplyVisible`
+ * (or `terminalOutcomeVisible`) + `remoteConfirmedCaughtUp`, or until the user leaves or switches
+ * conversations (`leave` / next `select`), while preserving `#575` open correlation (`openId`,
+ * `selectionGeneration`, `source`, `sharedTaskId`).
  */
 public class ChatOpenTimeline(private val clock: TimeSource = TimeSource.Monotonic) {
+    internal data class OpenContext(
+        val openId: String,
+        val selectionGeneration: Long,
+        val conversationTag: String,
+    )
+
     private data class Open(
+        val openId: String,
+        val selectionGeneration: Long,
         val tag: String,
         val start: TimeMark,
+        val source: String? = null,
+        val sharedTaskId: Long? = null,
         val stages: Map<String, Long> = emptyMap(),
         val closed: Boolean = false,
         val switchedAwayAtMs: Long? = null,
     )
 
-    private val recent = MutableStateFlow(emptyList<Open>())
+    private data class TimelineState(
+        val nextSeq: Long = 1L,
+        val recent: List<Open> = emptyList(),
+    )
 
-    public fun mark(cascadeId: String, stage: String) {
+    private val state = MutableStateFlow(TimelineState())
+
+    public fun mark(
+        cascadeId: String,
+        stage: String,
+        source: String? = null,
+        sharedTaskId: Long? = null,
+    ) {
         if (stage !in allowed) return
         val tag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId) ?: return
         if (stage == "select") {
             val nowMark = clock.markNow()
-            recent.update { entries ->
+            state.update { prev ->
+                val entries = prev.recent
                 val sealed = if (entries.isNotEmpty()) {
-                    val prev = entries.last()
-                    if (!prev.closed && prev.switchedAwayAtMs == null) {
-                        val elapsed = prev.start.elapsedNow().inWholeMilliseconds
-                        entries.dropLast(1) + prev.copy(closed = true, switchedAwayAtMs = elapsed)
+                    val last = entries.last()
+                    if (!last.closed && last.switchedAwayAtMs == null) {
+                        val elapsed = last.start.elapsedNow().inWholeMilliseconds
+                        entries.dropLast(1) + last.copy(closed = true, switchedAwayAtMs = elapsed)
                     } else {
                         entries
                     }
                 } else {
                     entries
                 }
-                val open = Open(tag, nowMark)
-                (sealed + open).takeLast(4)
+                val seq = prev.nextSeq
+                val open = Open(
+                    openId = "open-$seq",
+                    selectionGeneration = seq,
+                    tag = tag,
+                    start = nowMark,
+                    source = source?.takeIf { it in allowedSources },
+                    sharedTaskId = sharedTaskId,
+                )
+                prev.copy(
+                    nextSeq = seq + 1L,
+                    recent = (sealed + open).takeLast(4),
+                )
             }
             return
         }
-        recent.update { entries ->
-            val open = entries.lastOrNull() ?: return@update entries
-            if (open.tag != tag || open.closed || stage in open.stages) return@update entries
+        state.update { prev ->
+            val open = prev.recent.lastOrNull() ?: return@update prev
+            if (open.tag != tag || open.closed || stage in open.stages || open.stages.size >= 32) {
+                return@update prev
+            }
             val elapsed = open.start.elapsedNow().inWholeMilliseconds
+            val validSource = source?.takeIf { it in allowedSources }
             val nextStages = open.stages + (stage to elapsed)
             val reachedReplyOrTerminal = STAGE_LATEST_REPLY_VISIBLE in nextStages ||
                 STAGE_TERMINAL_OUTCOME_VISIBLE in nextStages
             val shouldClose = stage == STAGE_LEAVE ||
                 (reachedReplyOrTerminal && STAGE_REMOTE_CONFIRMED_CAUGHT_UP in nextStages)
-            entries.dropLast(1) + open.copy(
+            val updated = open.copy(
+                source = validSource ?: open.source,
+                sharedTaskId = sharedTaskId ?: open.sharedTaskId,
                 stages = nextStages,
                 closed = shouldClose,
             )
+            prev.copy(recent = prev.recent.dropLast(1) + updated)
         }
+    }
+
+    internal fun currentOpenContext(cascadeId: String): OpenContext? {
+        val tag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId) ?: return null
+        val open = state.value.recent.lastOrNull() ?: return null
+        if (open.tag != tag) return null
+        return OpenContext(
+            openId = open.openId,
+            selectionGeneration = open.selectionGeneration,
+            conversationTag = open.tag,
+        )
     }
 
     /** Records separated completeness milestones derived from [CascadeTimelineCompleteness]. */
@@ -109,12 +159,12 @@ public class ChatOpenTimeline(private val clock: TimeSource = TimeSource.Monoton
         mark(cascadeId, STAGE_LEAVE)
     }
 
-    public fun snapshots(): List<ChatOpenTimelineSnapshot> = recent.value.asReversed().map { open ->
+    private fun toSnapshot(open: Open): ChatOpenTimelineSnapshot {
         val age = open.start.elapsedNow().inWholeMilliseconds
         val firstRow = open.stages[STAGE_FIRST_ROW_VISIBLE] ?: open.stages[STAGE_VISIBLE]
-        val firstBody = open.stages[STAGE_FIRST_READABLE_BODY_VISIBLE]
+        val firstBody = open.stages[STAGE_FIRST_READABLE_BODY_VISIBLE] ?: open.stages["readable"]
         val latestReply = open.stages[STAGE_LATEST_REPLY_VISIBLE]
-        val caughtUp = open.stages[STAGE_REMOTE_CONFIRMED_CAUGHT_UP]
+        val caughtUp = open.stages[STAGE_REMOTE_CONFIRMED_CAUGHT_UP] ?: open.stages["latestSynced"]
         val terminal = open.stages[STAGE_TERMINAL_OUTCOME_VISIBLE]
         val leaveAt = open.stages[STAGE_LEAVE] ?: open.switchedAwayAtMs
         val bodyOrReply = listOfNotNull(firstBody, latestReply, terminal).minOrNull()
@@ -135,7 +185,7 @@ public class ChatOpenTimeline(private val clock: TimeSource = TimeSource.Monoton
         } else {
             emptySet()
         }
-        ChatOpenTimelineSnapshot(
+        return ChatOpenTimelineSnapshot(
             conversationTag = open.tag,
             selectAgoMs = age,
             stagesMs = open.stages,
@@ -150,8 +200,16 @@ public class ChatOpenTimeline(private val clock: TimeSource = TimeSource.Monoton
         )
     }
 
-    public fun report(): String = snapshots().joinToString("\n") { snap ->
+    public fun snapshots(): List<ChatOpenTimelineSnapshot> = state.value.recent.asReversed().map(::toSnapshot)
+
+    public fun report(): String = state.value.recent.asReversed().joinToString("\n") { open ->
+        val snap = toSnapshot(open)
         val stages = snap.stagesMs.entries.joinToString(" ") { (key, value) -> "$key@$value" }
+        val meta = buildString {
+            append(" ${open.openId} sel#${open.selectionGeneration}")
+            open.source?.let { append(" src=$it") }
+            open.sharedTaskId?.let { append(" shared=#$it") }
+        }
         val hasExtendedMilestones = snap.stagesMs.keys.any { it in extendedStages } || snap.wasLeftBeforeCompletion
         val suffix = if (hasExtendedMilestones) {
             buildString {
@@ -163,7 +221,7 @@ public class ChatOpenTimeline(private val clock: TimeSource = TimeSource.Monoton
         } else {
             ""
         }
-        "Chat open ${snap.conversationTag} selectAgo=${snap.selectAgoMs}ms (+ms): $stages$suffix"
+        "Chat open ${snap.conversationTag}$meta selectAgo=${snap.selectAgoMs}ms (+ms): $stages$suffix"
     }
 
     public companion object {
@@ -185,11 +243,49 @@ public class ChatOpenTimeline(private val clock: TimeSource = TimeSource.Monoton
         )
 
         private val allowed = setOf(
-            "select", "disk", "diskHit", "diskMiss", "preloadWait", "preloadHit",
-            "preloadEmpty", "sync", "partial", "merged", "bridgeReturn", STAGE_VISIBLE,
-            STAGE_FIRST_ROW_VISIBLE, STAGE_FIRST_READABLE_BODY_VISIBLE,
-            STAGE_LATEST_REPLY_VISIBLE, STAGE_REMOTE_CONFIRMED_CAUGHT_UP,
-            STAGE_TERMINAL_OUTCOME_VISIBLE, STAGE_LEAVE,
+            "select",
+            "memHit",
+            "disk",
+            "diskHit",
+            "diskMiss",
+            "preloadWait",
+            "preloadHit",
+            "preloadEmpty",
+            "preloadTakeover",
+            "preloadTimeout",
+            "preloadCancel",
+            "sync",
+            "partial",
+            "partialMissed",
+            "merged",
+            "bridgeReturn",
+            STAGE_VISIBLE,
+            "readable",
+            "latestSynced",
+            "budgetHint",
+            "budgetExpired",
+            "streamStart",
+            "streamFirstFrame",
+            "repairStart",
+            "repairDone",
+            "cancelled",
+            "error",
+            STAGE_FIRST_ROW_VISIBLE,
+            STAGE_FIRST_READABLE_BODY_VISIBLE,
+            STAGE_LATEST_REPLY_VISIBLE,
+            STAGE_REMOTE_CONFIRMED_CAUGHT_UP,
+            STAGE_TERMINAL_OUTCOME_VISIBLE,
+            STAGE_LEAVE,
+        )
+        private val allowedSources = setOf(
+            "mem",
+            "disk",
+            "preload",
+            "snapshot",
+            "tail",
+            "compact",
+            "delta",
+            "stream",
         )
     }
 }

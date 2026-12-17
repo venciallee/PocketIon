@@ -13,7 +13,7 @@ internal class StepReadTiming(
 
     fun mark(stage: String) {
         val elapsed = origin.elapsedNow().inWholeMilliseconds
-        marks.update { if (it.size < 40) it + "$stage@$elapsed" else it }
+        marks.update { if (it.size < 64) it + "$stage@$elapsed" else it }
     }
 
     fun line(): String = marks.value.joinToString(" ")

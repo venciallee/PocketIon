@@ -1609,20 +1609,25 @@ public class ReadRequestCoordinator(
                             stepRangeCache.keys.firstOrNull()?.let { stepRangeCache.remove(it) }
                         }
                         val bucket = stepRangeCache.getOrPut(task.scopeKey.completedScopeKey) { StepRangeBucket() }
+                        // A skipped prefetch or a shortened page cannot cover the missing indices.
+                        val received = mutableListOf<StepInterval>()
                         for (step in steps) {
                             val idx = stepIndexOf(step)
                             if (idx in task.interval.startInclusive until task.interval.endExclusive) {
                                 bucket.stepsByIndex[idx] = step
+                                received.add(StepInterval(idx, idx + 1))
                             }
                         }
-                        bucket.cachedIntervals.add(
-                            CachedStepInterval(
-                                interval = task.interval,
-                                completedAtMonotonicMs = monotonicClockMs(),
-                                ttlMs = task.ttlMs,
-                                dispatchedRevision = task.dispatchedRevision,
-                            ),
-                        )
+                        for (interval in StepInterval.mergeDisjointOrAdjacent(received)) {
+                            bucket.cachedIntervals.add(
+                                CachedStepInterval(
+                                    interval = interval,
+                                    completedAtMonotonicMs = monotonicClockMs(),
+                                    ttlMs = task.ttlMs,
+                                    dispatchedRevision = task.dispatchedRevision,
+                                ),
+                            )
+                        }
                     } else {
                         stats = stats.copy(staleWritePreventedCount = stats.staleWritePreventedCount + 1L)
                     }

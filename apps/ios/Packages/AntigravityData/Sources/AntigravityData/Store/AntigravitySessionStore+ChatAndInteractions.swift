@@ -3317,6 +3317,7 @@ extension AntigravitySessionStore {
         })
         let resolvedCid = summary?.cascadeId ?? targetCid
 
+        guard !approvalNeedsCheck(resolvedCid) else { return false }
         var targetStep = waitingStep(forCascadeId: resolvedCid, preferredStepIndex: preferredStepIndex)
         let isLive = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
         if isLive && kmpEngine == nil && rpcClient == nil {
@@ -3350,6 +3351,7 @@ extension AntigravitySessionStore {
             }
         }
 
+        if let preferredStepIndex, targetStep?.stepIndex != preferredStepIndex { return false }
         if let step = targetStep {
             let kind = step.effectiveRequestedInteraction?.kind
             if kind == .askQuestion || kind == .elicitation {
@@ -3375,8 +3377,6 @@ extension AntigravitySessionStore {
         }
         lastNotifiedAlertSignatureByCascadeId.removeValue(forKey: resolvedCid)
 
-        let previousSummary = summary
-        let currentSubagentWaitings = pendingSubagentWaitingSteps(for: resolvedCid)
         let isSubagentTarget = targetStep?.isSubagentWaitingStep == true
 
         if !isLive {
@@ -3408,7 +3408,7 @@ extension AntigravitySessionStore {
         )
         guard let payload else { return false }
         let approvalKey = Self.approvalStateKey(cascadeId: resolvedCid, step: step)
-        guard !submittingApprovalKeys.contains(approvalKey) else { return false }
+        guard !approvalNeedsCheck(resolvedCid), !submittingApprovalKeys.contains(approvalKey) else { return false }
         submittingApprovalKeys.insert(approvalKey)
         approvalFailureByKey.removeValue(forKey: approvalKey)
         lastDispatchedInteraction = payload
@@ -3477,23 +3477,14 @@ extension AntigravitySessionStore {
                 syncStepsForCascade(resolvedCid, pollUntilIdle: false, forceRefresh: false, bypassIdleCache: true)
                 return true
             }
-            let isUnknownOutcome: Bool = {
-                if case let AntigravityRPCError.httpError(code, _) = error, code == 504 { return true }
-                return error.localizedDescription.lowercased().contains("timed out")
-            }()
-            if isUnknownOutcome {
-                approvalSyncCoordinator.markSubmissionResultUnknown(identity: approvalIdentity, reason: "http-504")
-                scheduleBoundedRunningApprovalCatchUp(reason: .reconcileUnknownSubmission, targetHostId: approvalHostId)
+            if Self.isUncertainApproval(error) {
+                approvalSyncCoordinator.markSubmissionResultUnknown(identity: approvalIdentity, reason: DrawerRefreshJournal.failure(error))
+                beginApprovalCheck(resolvedCid, step: step, summary: summary)
+                return false
             } else {
-                approvalSyncCoordinator.markSubmissionFailedPreExecution(identity: approvalIdentity, reason: error.localizedDescription)
+                approvalSyncCoordinator.markSubmissionFailedPreExecution(identity: approvalIdentity, reason: DrawerRefreshJournal.failure(error))
             }
-            // Keep the approval pending and record the failure on this interaction key so
-            // re-entering the conversation displays the retry hint directly on the approval card
-            // instead of flashing a global banner over the sidebar drawer.
-            if let prev = previousSummary,
-               let sumIdx = summaries.firstIndex(where: { $0.cascadeId == resolvedCid }) {
-                summaries[sumIdx] = prev
-            }
+            // The write never changed the step. A late error must not restore a stale summary.
             approvalFailureByKey[approvalKey] = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
             return false
         }
@@ -3514,32 +3505,27 @@ extension AntigravitySessionStore {
         })
         let resolvedCid = summary?.cascadeId ?? targetCid
 
+        if approvalNeedsCheck(resolvedCid) { return .checking }
         let isLive = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
-        if isLive {
-            let isCloud = resolveEffectiveCloudRuntime(for: resolvedCid, summary: summary)
-            if let engine = kmpEngine {
-                if let fetched = try? await engine.syncSteps(
-                    cascadeId: resolvedCid,
-                    knownStepCount: summary?.stepCount ?? 0,
-                    isCloud: isCloud,
-                    instanceUuidOverride: summary?.originInstanceUuid
-                ), !fetched.isEmpty {
-                    stepsByCascadeId[resolvedCid] = fetched
-                }
-            } else if let client = rpcClient {
-                if let fetched = try? await client.fetchAllTrajectorySteps(
-                    cascadeId: resolvedCid,
-                    knownStepCount: summary?.stepCount ?? 0,
-                    isCloud: isCloud,
-                    instanceUuidOverride: summary?.originInstanceUuid,
-                    preferTailOnly: true
-                ), !fetched.isEmpty {
-                    stepsByCascadeId[resolvedCid] = fetched
-                }
+        let currentStep = waitingStep(forCascadeId: resolvedCid)
+        let validatesAtDispatch = kmpEngine?.validatesRelayCommandBeforeWrite == true &&
+            activeHost.channel == .cloudRelay && summary?.isCloud == false &&
+            currentStep?.effectiveRequestedInteraction?.kind == .runCommand
+        if isLive && (currentStep == nil || target.expectedStepIndex == nil) { return .changed }
+        if isLive && !validatesAtDispatch {
+            guard let step = currentStep, target.expectedStepIndex == step.stepIndex else { return .changed }
+            do {
+                let live = try await readApprovalStep(resolvedCid, step: step, owner: summary?.originInstanceUuid,
+                    cloud: resolveEffectiveCloudRuntime(for: resolvedCid, summary: summary))
+                guard let live, live.isWaitingForUser, live.effectiveRequestedInteraction == step.effectiveRequestedInteraction,
+                      waitingStep(forCascadeId: resolvedCid)?.waitingInteractionKey == step.waitingInteractionKey,
+                      summaries.first(where: { $0.cascadeId == resolvedCid })?.originInstanceUuid == summary?.originInstanceUuid
+                else { return .changed }
+            } catch {
+                return .failed(ProtocolCompatibilityEngine.formatUserFacingRpcError(error))
             }
         }
 
-        let currentStep = waitingStep(forCascadeId: resolvedCid)
         let currentKind = currentStep?.effectiveRequestedInteraction?.kind
         if currentKind == .askQuestion || currentKind == .elicitation {
             return .skippedQuestion
@@ -3572,6 +3558,7 @@ extension AntigravitySessionStore {
         if approved {
             return .approved
         }
+        if approvalNeedsCheck(resolvedCid) { return .checking }
         if let step = currentStep,
            let failure = approvalFailureMessage(for: step, cascadeId: resolvedCid),
            !failure.isEmpty {
@@ -3775,6 +3762,7 @@ extension AntigravitySessionStore {
             ? (denialFeedback?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
             : ""
         let cid = activeCascadeId
+        guard !approvalNeedsCheck(cid) else { return }
         lastNotifiedAlertSignatureByCascadeId.removeValue(forKey: cid)
         let currentSubagentWaitings = pendingSubagentWaitingSteps(for: cid)
         let matchedSubagentStep: CascadeStep? = {
@@ -3867,7 +3855,7 @@ extension AntigravitySessionStore {
                 }
                 var interactionError: String? = nil
                 var interactionExpiredOnHost = false
-                var isUnknownTimeoutOutcome = false
+                var uncertain = false
                 do {
                     if let engineRef {
                         var bridgedStep = targetStep
@@ -3888,12 +3876,10 @@ extension AntigravitySessionStore {
                 } catch {
                     if ProtocolCompatibilityEngine.isInteractionInputNotRegisteredError(error) {
                         interactionExpiredOnHost = true
+                    } else if Self.isUncertainApproval(error), targetStep.effectiveRequestedInteraction?.kind != .askQuestion,
+                              targetStep.effectiveRequestedInteraction?.kind != .elicitation {
+                        uncertain = true
                     } else {
-                        if case let AntigravityRPCError.httpError(code, _) = error, code == 504 {
-                            isUnknownTimeoutOutcome = true
-                        } else if error.localizedDescription.lowercased().contains("timed out") {
-                            isUnknownTimeoutOutcome = true
-                        }
                         interactionError = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
                     }
                 }
@@ -3903,13 +3889,13 @@ extension AntigravitySessionStore {
                 guard let self else { return }
                 self.submittingApprovalKeys.remove(approvalKey)
 
+                if uncertain {
+                    self.approvalSyncCoordinator.markSubmissionResultUnknown(identity: approvalIdentity, reason: "unconfirmed")
+                    self.beginApprovalCheck(cid, step: targetStep, summary: previousSummary)
+                    return
+                }
                 if let interactionError {
-                    if isUnknownTimeoutOutcome {
-                        self.approvalSyncCoordinator.markSubmissionResultUnknown(identity: approvalIdentity, reason: "http-504")
-                        self.scheduleBoundedRunningApprovalCatchUp(reason: .reconcileUnknownSubmission, targetHostId: approvalHostId)
-                    } else {
-                        self.approvalSyncCoordinator.markSubmissionFailedPreExecution(identity: approvalIdentity, reason: interactionError)
-                    }
+                    self.approvalSyncCoordinator.markSubmissionFailedPreExecution(identity: approvalIdentity, reason: "rejected")
                     self.optimisticActiveUntilByCascadeId.removeValue(forKey: cid)
                     self.approvalFailureByKey[approvalKey] = interactionError
                     if self.activeCascadeId == cid {
@@ -3948,6 +3934,11 @@ extension AntigravitySessionStore {
                     }
                 }
             }
+            return
+        }
+
+        if shouldSyncLive && !isVerificationMode {
+            approvalFailureByKey[approvalKey] = "Cannot submit this approval. Reconnect or review it on Desktop."
             return
         }
 

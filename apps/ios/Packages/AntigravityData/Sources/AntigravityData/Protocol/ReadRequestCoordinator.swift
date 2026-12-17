@@ -1566,17 +1566,22 @@ public actor ReadRequestCoordinator {
                 )
                 if revStillCurrent {
                     let bucket = stepRangeCache[task.scopeKey.completedScopeKey] ?? StepRangeBucket()
+                    // A skipped prefetch or a shortened page cannot cover the missing indices.
+                    var received: [StepInterval] = []
                     for (idx, box) in indexedSteps where idx >= task.interval.startInclusive && idx < task.interval.endExclusive {
                         bucket.stepsByIndex[idx] = box
+                        received.append(StepInterval(startInclusive: idx, endExclusive: idx + 1))
                     }
-                    bucket.cachedIntervals.append(
-                        CachedStepInterval(
-                            interval: task.interval,
-                            completedAtMonotonicMs: monotonicClockMs(),
-                            ttlMs: task.ttlMs,
-                            dispatchedRevision: task.dispatchedRevision
+                    for interval in StepInterval.mergeDisjointOrAdjacent(received) {
+                        bucket.cachedIntervals.append(
+                            CachedStepInterval(
+                                interval: interval,
+                                completedAtMonotonicMs: monotonicClockMs(),
+                                ttlMs: task.ttlMs,
+                                dispatchedRevision: task.dispatchedRevision
+                            )
                         )
-                    )
+                    }
                     stepRangeCache[task.scopeKey.completedScopeKey] = bucket
                 } else {
                     stats.staleWritePreventedCount += 1

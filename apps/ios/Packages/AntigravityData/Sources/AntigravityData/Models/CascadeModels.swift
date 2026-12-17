@@ -1485,6 +1485,32 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
     /// Filters out internal Desktop housekeeping steps (`CHECKPOINT`, `EPHEMERAL_MESSAGE`, `SYSTEM_MESSAGE`,
     /// `update_focus`, `update_steps`, empty tool-call wrappers) while collapsing non-waiting forward/generic
     /// tool steps into the compact `Working` / `Worked for` evidence row.
+    /// Returns true ONLY when this step carries genuine human-readable user/agent text
+    /// (non-blank user prompt/attachments, non-blank planner/agent response or thinking, or
+    /// non-blank error message). Empty placeholders, tool-only execution rows, and housekeeping
+    /// steps return false.
+    public var hasReadableConversationText: Bool {
+        if isInternalHousekeepingStep {
+            return false
+        }
+        if isErrorMessageStep {
+            let errText = errorMessage?.message.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let fbText = (fallbackSummary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return !errText.isEmpty || !fbText.isEmpty
+        }
+        switch type {
+        case .userInput:
+            let hasText = !(userInput ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return hasText || !attachedMentions.isEmpty || !attachedMedia.isEmpty
+        case .plannerResponse, .notifyUser:
+            let hasResponse = !(plannerResponse?.response ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let hasThinking = !(plannerResponse?.thinking ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return hasResponse || hasThinking
+        default:
+            return !(plannerResponse?.response ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
     public var hasRenderableChatContent: Bool {
         if isWaitingForUser || requestedInteraction != nil || isErrorMessageStep {
             return true

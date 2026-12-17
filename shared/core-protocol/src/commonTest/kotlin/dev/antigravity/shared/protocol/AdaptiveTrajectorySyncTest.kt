@@ -6894,7 +6894,11 @@ class AdaptiveTrajectorySyncTest {
 
             // 2. Normal bounded chat with unknown total (`knownStepCount == 0`) recovers via bounded StreamAgentStateUpdates and survives Frame-1 empty stub
             returnFromGetTrajectory = false
-            val viaStream = client.fetchAllTrajectorySteps(cascadeId = "$cid-stream", knownStepCount = 0, isCloud = false)
+            val viaStream = client.fetchAllTrajectorySteps(
+                cascadeId = "$cid-stream",
+                knownStepCount = 0,
+                isCloud = false,
+            )
             assertEquals(1, viaStream.size)
             assertEquals("Recovered via StreamAgentStateUpdates", viaStream.first().userInput)
             val methodsSnapshot = mutex.withLock { calledMethods.toList() }
@@ -7899,6 +7903,9 @@ class AdaptiveTrajectorySyncTest {
 
             // 2. Growing chat (1700 -> 1760) where tailOffset 1680 lands on USER_INPUT must NOT falsely mark
             //    stepOffsetIgnoredHosts or re-index steps to 0..79.
+            //    Restore healthy Wi-Fi tier after Step 1's simulated 504 timeout (VERY_WEAK legitimately narrows window to 8).
+            repeat(6) { client.networkQualityTracker.recordRequestOutcome(timedOut = false, targetId = instanceUuid) }
+            repeat(4) { client.networkQualityTracker.recordControlRttSample(20L, targetId = instanceUuid) }
             mutex.withLock {
                 requestedOffsets.clear()
                 fail48TailWith504 = false
@@ -7984,8 +7991,14 @@ class AdaptiveTrajectorySyncTest {
                         val rpcPath = (arr[1] as JsonPrimitive).content
                         when (rpcPath.substringAfterLast('/')) {
                             "HandleCascadeUserInteraction" -> {
-                                mutex.withLock { interactionCalls += 1 }
-                                respond(
+                                val attempt = mutex.withLock { ++interactionCalls }
+                                if (attempt > 1) {
+                                    respond(
+                                        content = """[9,"tunnel not found",[["TUNNEL_UNAVAILABLE"]]]""",
+                                        status = HttpStatusCode.BadRequest,
+                                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                    )
+                                } else respond(
                                     content = encodeJspbProxyResponse("{}"),
                                     status = HttpStatusCode.OK,
                                     headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
@@ -8030,19 +8043,17 @@ class AdaptiveTrajectorySyncTest {
 
             // 1. Explicit user Submit (`HandleCascadeUserInteraction`) must NOT fail locally with fake HTTP 503;
             //    it must probe the exact target UUID live against Google Cloud Relay and succeed.
-            client.handleCascadeUserInteraction(
-                payload = dev.antigravity.shared.model.CascadeUserInteractionPayload(
-                    cascadeId = "cas-approval-heal-1",
-                    stepIndex = 5,
-                    kind = dev.antigravity.shared.model.RequestedInteraction.MemberKind.RUN_COMMAND,
-                    runCommand = dev.antigravity.shared.model.CascadeUserInteractionPayload.RunCommandAnswer(
-                        confirm = true,
-                        proposedCommandLine = "git status",
-                        submittedCommandLine = "git status",
-                    ),
+            val approval = dev.antigravity.shared.model.CascadeUserInteractionPayload(
+                cascadeId = "cas-approval-heal-1",
+                stepIndex = 5,
+                kind = dev.antigravity.shared.model.RequestedInteraction.MemberKind.RUN_COMMAND,
+                runCommand = dev.antigravity.shared.model.CascadeUserInteractionPayload.RunCommandAnswer(
+                    confirm = true,
+                    proposedCommandLine = "git status",
+                    submittedCommandLine = "git status",
                 ),
-                instanceUuidOverride = instanceUuid,
             )
+            client.handleCascadeUserInteraction(approval, instanceUuidOverride = instanceUuid)
             assertEquals(1, mutex.withLock { interactionCalls }, "Explicit approval must reach Cloud Relay instead of local fake 503")
 
             // 2. Successful live write must have restored cachedRelayInstances back to CONNECTED so
@@ -8057,6 +8068,13 @@ class AdaptiveTrajectorySyncTest {
                 trace.any { it.contains("interactive-write bypass") && it.contains("HandleCascadeUserInteraction") },
                 "Protocol diagnostic trace must record interactive-write bypass for Copy Diagnostics: $trace",
             )
+
+            // A tunnel error is not a schema rejection. No grace replay, sibling failover or wire downgrade.
+            val failure = runCatching {
+                client.handleCascadeUserInteraction(approval.copy(stepIndex = 6), instanceUuidOverride = instanceUuid)
+            }.exceptionOrNull()
+            assertTrue(failure != null && ProtocolCompatibilityEngine.isInstanceNotRegisteredError(failure))
+            assertEquals(2, mutex.withLock { interactionCalls })
         }
     }
 
