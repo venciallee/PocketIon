@@ -916,9 +916,9 @@ class ChatConsistencyAndProjectionPolicyTest {
     @Test
     fun promotedSilentPrefetchAndTopLoadingTransitionsPreserveLatestConfirmedReplyStep217() {
         // Initial hydrated tail [198, 218) with latest confirmed reply at step 217.
-        val tail = build218TailSteps(endExclusive = 218)
+        val tail = build218TailSteps(endExclusive = 218, step217Body = "Final confirmed answer at step 217")
         val earlierPage = (148 until 198).map { idx ->
-            if (idx % 2 == 0) userStep(idx, "Prompt $idx") else assistantReplyStep(idx, "Reply $idx")
+            if (idx % 2 == 0) userStep(idx, "Prompt $idx") else replyStep(idx, "Reply $idx")
         }
         val mergedAfterPromotedPrefetch = earlierPage + tail
         val mergedDisplay = CascadeDisplayItem.buildDisplayItems(mergedAfterPromotedPrefetch)
