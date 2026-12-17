@@ -25,6 +25,7 @@ import io.ktor.http.content.ByteArrayContent
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -808,7 +809,7 @@ class CacheValueTierAndReliabilityTest {
 
                 // Launch A, B, C concurrently on the same optimistic draft:
                 // A allocates server cascadeId ONCE, B & C wait in strict FIFO order and reuse allocatedId.
-                val jobA = async {
+                val jobA = async(start = CoroutineStart.UNDISPATCHED) {
                     store.sendMessage(client = client, cascadeId = draftId, message = "CMD_A", isOptimisticDraft = true)
                 }
                 firstSendStarted.await()
@@ -820,10 +821,10 @@ class CacheValueTierAndReliabilityTest {
                     store.state.value.hasInFlightSend(allocatedId),
                     "CascadeChatState.inFlightSendCascadeIds must reactively include migrated server cascadeId while send is in flight",
                 )
-                val jobB = async {
+                val jobB = async(start = CoroutineStart.UNDISPATCHED) {
                     store.sendMessage(client = client, cascadeId = draftId, message = "CMD_B", isOptimisticDraft = true)
                 }
-                val jobC = async {
+                val jobC = async(start = CoroutineStart.UNDISPATCHED) {
                     store.sendMessage(client = client, cascadeId = draftId, message = "CMD_C", isOptimisticDraft = true)
                 }
                 delay(50L)
