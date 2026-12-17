@@ -10144,10 +10144,9 @@ public class AntigravityKmpRpcClient(
             else -> minOf(policyInitialWindow, 48)
         }
         // HARD INVARIANT (P0-4): Unknown total (`knownStepCount == 0`) with existing tail coverage
-        // MUST stay bounded using `effectiveKnownStepCount` (the cached lower bound) and NEVER bypass
-        // into an unbounded `[0, *)` read!
-        val mustStayBounded = !isRemoteCloud && enforceBounded &&
-            (effectiveKnownStepCount > boundedOpenWindow || (isUnknownTotal && cacheLowerBound > 0))
+        // beyond `boundedOpenWindow` (e.g. `[2669, 2693)`) MUST stay bounded using `effectiveKnownStepCount`
+        // (the cached lower bound) and NEVER bypass into an unbounded `[0, *)` read!
+        val mustStayBounded = !isRemoteCloud && enforceBounded && effectiveKnownStepCount > boundedOpenWindow
         if (!isBackgroundPreload) {
             logStepSyncDiag(
                 "StepSync start engine=${platformTransportEngineName()} cid=$cidTag isCloud=$isRemoteCloud known=$knownStepCount " +
