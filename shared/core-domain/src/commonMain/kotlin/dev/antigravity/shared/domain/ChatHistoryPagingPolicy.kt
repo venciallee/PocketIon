@@ -524,56 +524,85 @@ public class ChatHistoryPagingPolicy(
     public val latencyTracker: ChatPagingLatencyTracker = ChatPagingLatencyTracker(),
     private val monotonicClockMs: () -> Long = DomainMonotonicClock::nowMs,
 ) {
-    private class MutableSessionState(
-        var scope: ChatPagingScopeKey,
-        var hasConsumedIdlePrefetch: Boolean = false,
-        var remoteHysteresisEngaged: Boolean = false,
-        var localHysteresisEngaged: Boolean = false,
-        var awaitUserProgressBeforeNextPrefetch: Boolean = false,
-        var lastArmedGapEndExclusive: Int? = null,
-        var lastObservedDistanceToRemoteGapPts: Double? = null,
-        var lastKnownOldestLoadedStepIndex: Int? = null,
-        val inFlightRemoteRanges: MutableSet<ModelStepInterval> = linkedSetOf(),
-        var failedBoundary: ChatPagingFailureBoundary? = null,
+    private data class SessionState(
+        val scope: ChatPagingScopeKey,
+        val hasConsumedIdlePrefetch: Boolean = false,
+        val remoteHysteresisEngaged: Boolean = false,
+        val localHysteresisEngaged: Boolean = false,
+        val awaitUserProgressBeforeNextPrefetch: Boolean = false,
+        val lastArmedGapEndExclusive: Int? = null,
+        val lastObservedDistanceToRemoteGapPts: Double? = null,
+        val lastKnownOldestLoadedStepIndex: Int? = null,
+        val inFlightRemoteRanges: Set<ModelStepInterval> = emptySet(),
+        val failedBoundary: ChatPagingFailureBoundary? = null,
     )
 
-    private val sessionsByConversation = LinkedHashMap<String, MutableSessionState>()
-    private var activeConversationKey: String? = null
+    private data class PolicyStoreState(
+        val sessionsByConversation: Map<String, SessionState> = emptyMap(),
+        val activeConversationKey: String? = null,
+    )
 
-    private fun getOrUpdateSession(scope: ChatPagingScopeKey): Pair<MutableSessionState, Boolean> {
+    private val storeState = MutableStateFlow(PolicyStoreState())
+
+    private fun resolveSession(
+        prevSessions: Map<String, SessionState>,
+        scope: ChatPagingScopeKey,
+    ): Pair<SessionState, Boolean> {
         val convKey = scope.conversationKey
-        val existing = sessionsByConversation[convKey]
-        if (existing == null) {
-            if (sessionsByConversation.size >= MAX_TRACKED_SESSIONS) {
-                sessionsByConversation.keys.firstOrNull { it != convKey }?.let { sessionsByConversation.remove(it) }
-            }
-            val created = MutableSessionState(scope = scope)
-            sessionsByConversation[convKey] = created
-            return created to false
-        }
+        val existing = prevSessions[convKey] ?: return SessionState(scope = scope) to false
         val scopeChanged = existing.scope != scope
-        if (scopeChanged) {
-            val generationChanged = existing.scope.connectionGeneration != scope.connectionGeneration
-            val versionChanged = existing.scope.dataVersion != scope.dataVersion
-            existing.scope = scope
-            if (generationChanged || versionChanged) {
-                // Recovery (generation advance) or rollback/regenerate/new-message (version change)
-                // clears failed boundary and arms fresh prefetch eligibility.
-                existing.failedBoundary = null
-                existing.remoteHysteresisEngaged = false
-                existing.awaitUserProgressBeforeNextPrefetch = false
-                existing.lastArmedGapEndExclusive = null
-                existing.inFlightRemoteRanges.clear()
-                if (versionChanged) {
-                    existing.hasConsumedIdlePrefetch = false
-                }
-            }
+        if (!scopeChanged) return existing to false
+        val generationChanged = existing.scope.connectionGeneration != scope.connectionGeneration
+        val versionChanged = existing.scope.dataVersion != scope.dataVersion
+        val updated = if (generationChanged || versionChanged) {
+            // Recovery (generation advance) or rollback/regenerate/new-message (version change)
+            // clears failed boundary and arms fresh prefetch eligibility.
+            existing.copy(
+                scope = scope,
+                failedBoundary = null,
+                remoteHysteresisEngaged = false,
+                awaitUserProgressBeforeNextPrefetch = false,
+                lastArmedGapEndExclusive = null,
+                inFlightRemoteRanges = emptySet(),
+                hasConsumedIdlePrefetch = if (versionChanged) false else existing.hasConsumedIdlePrefetch,
+            )
+        } else {
+            existing.copy(scope = scope)
         }
-        return existing to scopeChanged
+        return updated to true
+    }
+
+    private fun putSession(
+        prevSessions: Map<String, SessionState>,
+        convKey: String,
+        updated: SessionState,
+    ): Map<String, SessionState> {
+        val next = LinkedHashMap<String, SessionState>(prevSessions.size + 1)
+        for ((k, v) in prevSessions) {
+            if (k != convKey) next[k] = v
+        }
+        next[convKey] = updated
+        while (next.size > MAX_TRACKED_SESSIONS) {
+            val eldest = next.keys.firstOrNull { it != convKey } ?: break
+            next.remove(eldest)
+        }
+        return next
+    }
+
+    private fun mutateSession(
+        scope: ChatPagingScopeKey,
+        transform: (SessionState) -> SessionState,
+    ) {
+        val convKey = scope.conversationKey
+        storeState.update { prev ->
+            val (resolved, _) = resolveSession(prev.sessionsByConversation, scope)
+            val updated = transform(resolved)
+            prev.copy(sessionsByConversation = putSession(prev.sessionsByConversation, convKey, updated))
+        }
     }
 
     public fun sessionSnapshot(scope: ChatPagingScopeKey): ChatPagingSessionSnapshot? {
-        val state = sessionsByConversation[scope.conversationKey] ?: return null
+        val state = storeState.value.sessionsByConversation[scope.conversationKey] ?: return null
         return ChatPagingSessionSnapshot(
             scope = state.scope,
             hasConsumedIdlePrefetch = state.hasConsumedIdlePrefetch,
@@ -588,19 +617,23 @@ public class ChatHistoryPagingPolicy(
     }
 
     public fun onRemoteRequestStarted(scope: ChatPagingScopeKey, range: ModelStepInterval, triggerSource: ChatHistoryTriggerSource) {
-        val (session, _) = getOrUpdateSession(scope)
-        session.inFlightRemoteRanges.add(range)
-        if (triggerSource == ChatHistoryTriggerSource.POST_ENTRY_IDLE) {
-            session.hasConsumedIdlePrefetch = true
-        }
-        if (triggerSource != ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY) {
-            session.lastArmedGapEndExclusive = range.endIndexExclusive
-            session.awaitUserProgressBeforeNextPrefetch = true
-            session.remoteHysteresisEngaged = true
-        } else {
-            // Explicit demand clears any failure lock at this boundary immediately.
-            if (session.failedBoundary?.beforeStepIndex == range.endIndexExclusive) {
-                session.failedBoundary = null
+        mutateSession(scope) { session ->
+            val withInFlight = session.copy(
+                inFlightRemoteRanges = session.inFlightRemoteRanges + range,
+                hasConsumedIdlePrefetch = session.hasConsumedIdlePrefetch ||
+                    triggerSource == ChatHistoryTriggerSource.POST_ENTRY_IDLE,
+            )
+            if (triggerSource != ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY) {
+                withInFlight.copy(
+                    lastArmedGapEndExclusive = range.endIndexExclusive,
+                    awaitUserProgressBeforeNextPrefetch = true,
+                    remoteHysteresisEngaged = true,
+                )
+            } else if (withInFlight.failedBoundary?.beforeStepIndex == range.endIndexExclusive) {
+                // Explicit demand clears any failure lock at this boundary immediately.
+                withInFlight.copy(failedBoundary = null)
+            } else {
+                withInFlight
             }
         }
     }
@@ -613,14 +646,19 @@ public class ChatHistoryPagingPolicy(
         decodeMergeMs: Long = ChatHistoryPagingConstants.DEFAULT_DECODE_MERGE_PREP_MS,
         layoutPrepMs: Long = ChatHistoryPagingConstants.DEFAULT_LAYOUT_PREP_MS,
     ) {
-        val (session, _) = getOrUpdateSession(scope)
-        session.inFlightRemoteRanges.remove(range)
-        if (session.failedBoundary?.beforeStepIndex == range.endIndexExclusive) {
-            session.failedBoundary = null
+        mutateSession(scope) { session ->
+            // CRITICAL: Arriving page MUST NOT auto-replenish another prefetch without fresh user progress!
+            session.copy(
+                inFlightRemoteRanges = session.inFlightRemoteRanges - range,
+                failedBoundary = if (session.failedBoundary?.beforeStepIndex == range.endIndexExclusive) {
+                    null
+                } else {
+                    session.failedBoundary
+                },
+                awaitUserProgressBeforeNextPrefetch = true,
+                remoteHysteresisEngaged = true,
+            )
         }
-        // CRITICAL: Arriving page MUST NOT auto-replenish another prefetch without fresh user progress!
-        session.awaitUserProgressBeforeNextPrefetch = true
-        session.remoteHysteresisEngaged = true
         latencyTracker.recordSuccess(
             channel = scope.channel,
             hostId = scope.hostId,
@@ -638,16 +676,19 @@ public class ChatHistoryPagingPolicy(
         errorMessage: String,
         nowMonotonicMs: Long = monotonicClockMs(),
     ) {
-        val (session, _) = getOrUpdateSession(scope)
-        session.inFlightRemoteRanges.remove(range)
-        session.failedBoundary = ChatPagingFailureBoundary(
-            beforeStepIndex = range.endIndexExclusive,
-            errorMessage = errorMessage,
-            connectionGeneration = scope.connectionGeneration,
-            dataVersion = scope.dataVersion,
-            failedAtMonotonicMs = nowMonotonicMs,
-        )
-        session.awaitUserProgressBeforeNextPrefetch = true
+        mutateSession(scope) { session ->
+            session.copy(
+                inFlightRemoteRanges = session.inFlightRemoteRanges - range,
+                failedBoundary = ChatPagingFailureBoundary(
+                    beforeStepIndex = range.endIndexExclusive,
+                    errorMessage = errorMessage,
+                    connectionGeneration = scope.connectionGeneration,
+                    dataVersion = scope.dataVersion,
+                    failedAtMonotonicMs = nowMonotonicMs,
+                ),
+                awaitUserProgressBeforeNextPrefetch = true,
+            )
+        }
         latencyTracker.recordFailure(
             channel = scope.channel,
             hostId = scope.hostId,
@@ -661,9 +702,12 @@ public class ChatHistoryPagingPolicy(
         range: ModelStepInterval,
         tier: NetworkQualityTier,
     ) {
-        val (session, _) = getOrUpdateSession(scope)
-        session.inFlightRemoteRanges.remove(range)
-        session.remoteHysteresisEngaged = false
+        mutateSession(scope) { session ->
+            session.copy(
+                inFlightRemoteRanges = session.inFlightRemoteRanges - range,
+                remoteHysteresisEngaged = false,
+            )
+        }
         latencyTracker.recordCancel(
             channel = scope.channel,
             hostId = scope.hostId,
@@ -673,25 +717,42 @@ public class ChatHistoryPagingPolicy(
 
     /** Clears a paused failure boundary on explicit network recovery or manual reset. */
     public fun clearFailureBoundary(cascadeId: String) {
-        for (session in sessionsByConversation.values) {
-            if (session.scope.cascadeId == cascadeId) {
-                session.failedBoundary = null
-                session.remoteHysteresisEngaged = false
-                session.awaitUserProgressBeforeNextPrefetch = false
+        storeState.update { prev ->
+            if (prev.sessionsByConversation.isEmpty()) return@update prev
+            val updatedMap = LinkedHashMap<String, SessionState>(prev.sessionsByConversation.size)
+            for ((k, session) in prev.sessionsByConversation) {
+                updatedMap[k] = if (session.scope.cascadeId == cascadeId) {
+                    session.copy(
+                        failedBoundary = null,
+                        remoteHysteresisEngaged = false,
+                        awaitUserProgressBeforeNextPrefetch = false,
+                    )
+                } else {
+                    session
+                }
             }
+            prev.copy(sessionsByConversation = updatedMap)
         }
     }
 
     /** Resets failure boundaries across all sessions on link/reconnect recovery. */
     public fun onNetworkRecovered() {
-        for (session in sessionsByConversation.values) {
-            session.failedBoundary = null
-            session.remoteHysteresisEngaged = false
+        storeState.update { prev ->
+            if (prev.sessionsByConversation.isEmpty()) return@update prev
+            val updatedMap = LinkedHashMap<String, SessionState>(prev.sessionsByConversation.size)
+            for ((k, session) in prev.sessionsByConversation) {
+                updatedMap[k] = session.copy(
+                    failedBoundary = null,
+                    remoteHysteresisEngaged = false,
+                )
+            }
+            prev.copy(sessionsByConversation = updatedMap)
         }
     }
 
     /**
-     * Evaluates a quantized scroll, post-entry idle, or explicit top/retry event deterministically.
+     * Evaluates a quantized scroll, post-entry idle, or explicit top/retry event deterministically
+     * using lock-free atomic CAS session updates (safe across UI thread and background dispatchers).
      */
     public fun evaluate(
         scope: ChatPagingScopeKey,
@@ -704,9 +765,6 @@ public class ChatHistoryPagingPolicy(
     ): ChatHistoryPagingDecision {
         @Suppress("UNUSED_VARIABLE")
         val unusedNow = nowMonotonicMs
-        val switchedConversation = activeConversationKey != null && activeConversationKey != scope.conversationKey
-        activeConversationKey = scope.conversationKey
-        val (session, scopeChanged) = getOrUpdateSession(scope)
 
         val safeH = viewport.viewportHeightPts.coerceAtLeast(1.0)
         val hasValidViewport = viewport.viewportHeightPts > 0.0
@@ -763,99 +821,120 @@ public class ChatHistoryPagingPolicy(
             null
         }
 
-        // Detect forward user progress toward older messages (advancing revealed step floor OR
-        // scrolling significantly closer to the remote gap). Never unlocked by list growth alone.
-        val prevOldestLoaded = session.lastKnownOldestLoadedStepIndex
-        val revealedOlderSteps = prevOldestLoaded != null && steps.oldestLoadedStepIndex < prevOldestLoaded
-        session.lastKnownOldestLoadedStepIndex = steps.oldestLoadedStepIndex
-
-        val prevDistanceToGap = session.lastObservedDistanceToRemoteGapPts
-        val movedCloserByScroll = effectivePositiveVelocity > 0.0 &&
-            prevDistanceToGap != null &&
-            distanceToRemoteGap < prevDistanceToGap - 8.0
-        if (revealedOlderSteps || movedCloserByScroll) {
-            session.awaitUserProgressBeforeNextPrefetch = false
-        }
-        session.lastObservedDistanceToRemoteGapPts = distanceToRemoteGap
-
-        // Hysteresis exit check: once user backs far enough away, re-arm hysteresis cleanly.
         val remoteExitThreshold = remoteThresholdPts * ChatHistoryPagingConstants.HYSTERESIS_EXIT_FACTOR
-        if (session.remoteHysteresisEngaged && distanceToRemoteGap >= remoteExitThreshold) {
-            session.remoteHysteresisEngaged = false
-        }
-
-        // Fast reversal / background / switch cancellation check.
         val isFastDownwardReversal = sanitizedUpwardVelocity <= -ChatHistoryPagingConstants.FAST_REVERSAL_VELOCITY_PTS_PER_SEC
-        val shouldCancelSpeculative = !env.isAppInForeground ||
-            isFastDownwardReversal ||
-            switchedConversation ||
-            scopeChanged
-        val cancelReason = when {
-            !env.isAppInForeground -> "app_backgrounded"
-            switchedConversation -> "conversation_switched"
-            scopeChanged -> "scope_generation_or_version_changed"
-            isFastDownwardReversal -> "fast_downward_reversal"
-            else -> null
-        }
+        val convKey = scope.conversationKey
 
-        // 1. Evaluate PURE-LOCAL expansion plan (NEVER blocked by offline or remote loading!).
-        val localPlan = evaluateLocalExpansion(
-            session = session,
-            viewport = viewport,
-            localWindow = localWindow,
-            safeH = safeH,
-            hasValidViewport = hasValidViewport,
-            effectivePositiveVelocity = effectivePositiveVelocity,
-            distanceToLocalTop = distanceToLocalTop,
-            triggerSource = triggerSource,
-        )
+        lateinit var decision: ChatHistoryPagingDecision
+        storeState.update { prev ->
+            val switchedConversation = prev.activeConversationKey != null && prev.activeConversationKey != convKey
+            val (baseSession, scopeChanged) = resolveSession(prev.sessionsByConversation, scope)
 
-        // 2. Evaluate REMOTE prefetch / explicit load plan.
-        val remotePlan = evaluateRemotePlan(
-            scope = scope,
-            session = session,
-            viewport = viewport,
-            steps = steps,
-            localWindow = localWindow,
-            env = env,
-            triggerSource = triggerSource,
-            hasValidViewport = hasValidViewport,
-            effectivePositiveVelocity = effectivePositiveVelocity,
-            distanceToRemoteGap = distanceToRemoteGap,
-            remoteThresholdPts = remoteThresholdPts,
-            etaToLocalBoundaryMs = etaToLocalBoundaryMs,
-            etaToRemoteGapMs = etaToRemoteGapMs,
-            prepTimeMs = prepTimeMs,
-            shouldCancelSpeculative = shouldCancelSpeculative,
-            cancelReason = cancelReason,
-        )
+            // Detect forward user progress toward older messages (advancing revealed step floor OR
+            // scrolling significantly closer to the remote gap). Never unlocked by list growth alone.
+            val prevOldestLoaded = baseSession.lastKnownOldestLoadedStepIndex
+            val revealedOlderSteps = prevOldestLoaded != null && steps.oldestLoadedStepIndex < prevOldestLoaded
+            val prevDistanceToGap = baseSession.lastObservedDistanceToRemoteGapPts
+            val movedCloserByScroll = effectivePositiveVelocity > 0.0 &&
+                prevDistanceToGap != null &&
+                distanceToRemoteGap < prevDistanceToGap - 8.0
 
-        // 3. Compute top feedback state for stable native UI rendering.
-        val topFeedback = evaluateTopFeedback(
-            session = session,
-            scope = scope,
-            steps = steps,
-            localWindow = localWindow,
-            env = env,
-            remotePlan = remotePlan,
-        )
-
-        return ChatHistoryPagingDecision(
-            localPlan = localPlan,
-            remotePlan = remotePlan,
-            topFeedback = topFeedback,
-            cancelSpeculativePrefetch = shouldCancelSpeculative &&
-                triggerSource != ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY,
-            cancelReason = if (shouldCancelSpeculative && triggerSource != ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY) {
-                cancelReason
+            val nextAwaitProgress = if (revealedOlderSteps || movedCloserByScroll) {
+                false
             } else {
-                null
-            },
-        )
+                baseSession.awaitUserProgressBeforeNextPrefetch
+            }
+            val nextRemoteHysteresis = if (baseSession.remoteHysteresisEngaged && distanceToRemoteGap >= remoteExitThreshold) {
+                false
+            } else {
+                baseSession.remoteHysteresisEngaged
+            }
+
+            val updatedBase = baseSession.copy(
+                lastKnownOldestLoadedStepIndex = steps.oldestLoadedStepIndex,
+                awaitUserProgressBeforeNextPrefetch = nextAwaitProgress,
+                lastObservedDistanceToRemoteGapPts = distanceToRemoteGap,
+                remoteHysteresisEngaged = nextRemoteHysteresis,
+            )
+
+            val shouldCancelSpeculative = !env.isAppInForeground ||
+                isFastDownwardReversal ||
+                switchedConversation ||
+                scopeChanged
+            val cancelReason = when {
+                !env.isAppInForeground -> "app_backgrounded"
+                switchedConversation -> "conversation_switched"
+                scopeChanged -> "scope_generation_or_version_changed"
+                isFastDownwardReversal -> "fast_downward_reversal"
+                else -> null
+            }
+
+            // 1. Evaluate PURE-LOCAL expansion plan (NEVER blocked by offline or remote loading!).
+            val (localPlan, nextLocalHysteresis) = evaluateLocalExpansion(
+                localHysteresisEngaged = updatedBase.localHysteresisEngaged,
+                viewport = viewport,
+                localWindow = localWindow,
+                safeH = safeH,
+                hasValidViewport = hasValidViewport,
+                effectivePositiveVelocity = effectivePositiveVelocity,
+                distanceToLocalTop = distanceToLocalTop,
+                triggerSource = triggerSource,
+            )
+            val finalSession = updatedBase.copy(localHysteresisEngaged = nextLocalHysteresis)
+
+            // 2. Evaluate REMOTE prefetch / explicit load plan.
+            val remotePlan = evaluateRemotePlan(
+                scope = scope,
+                session = finalSession,
+                viewport = viewport,
+                steps = steps,
+                localWindow = localWindow,
+                env = env,
+                triggerSource = triggerSource,
+                hasValidViewport = hasValidViewport,
+                effectivePositiveVelocity = effectivePositiveVelocity,
+                distanceToRemoteGap = distanceToRemoteGap,
+                remoteThresholdPts = remoteThresholdPts,
+                etaToLocalBoundaryMs = etaToLocalBoundaryMs,
+                etaToRemoteGapMs = etaToRemoteGapMs,
+                prepTimeMs = prepTimeMs,
+                shouldCancelSpeculative = shouldCancelSpeculative,
+                cancelReason = cancelReason,
+            )
+
+            // 3. Compute top feedback state for stable native UI rendering.
+            val topFeedback = evaluateTopFeedback(
+                session = finalSession,
+                scope = scope,
+                steps = steps,
+                localWindow = localWindow,
+                env = env,
+                remotePlan = remotePlan,
+            )
+
+            decision = ChatHistoryPagingDecision(
+                localPlan = localPlan,
+                remotePlan = remotePlan,
+                topFeedback = topFeedback,
+                cancelSpeculativePrefetch = shouldCancelSpeculative &&
+                    triggerSource != ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY,
+                cancelReason = if (shouldCancelSpeculative && triggerSource != ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY) {
+                    cancelReason
+                } else {
+                    null
+                },
+            )
+
+            PolicyStoreState(
+                sessionsByConversation = putSession(prev.sessionsByConversation, convKey, finalSession),
+                activeConversationKey = convKey,
+            )
+        }
+        return decision
     }
 
     private fun evaluateLocalExpansion(
-        session: MutableSessionState,
+        localHysteresisEngaged: Boolean,
         viewport: ViewportScrollSignals,
         localWindow: LocalDisplayWindowMetrics,
         safeH: Double,
@@ -863,15 +942,14 @@ public class ChatHistoryPagingPolicy(
         effectivePositiveVelocity: Double,
         distanceToLocalTop: Double,
         triggerSource: ChatHistoryTriggerSource,
-    ): LocalExpandPlan {
+    ): Pair<LocalExpandPlan, Boolean> {
         if (localWindow.hiddenLocalPrefixItemCount <= 0) {
-            session.localHysteresisEngaged = false
             return LocalExpandPlan(
                 shouldExpand = false,
                 targetRevealItems = 0,
                 triggerThresholdPts = 0.0,
                 reason = "no_hidden_local_prefix",
-            )
+            ) to false
         }
         val revealCount = min(ChatHistoryPagingConstants.DEFAULT_LOCAL_PAGE_ITEMS, localWindow.hiddenLocalPrefixItemCount)
         if (triggerSource == ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY) {
@@ -880,7 +958,7 @@ public class ChatHistoryPagingPolicy(
                 targetRevealItems = revealCount,
                 triggerThresholdPts = ChatHistoryPagingConstants.LOCAL_SLOW_THRESHOLD_MULTIPLIER * safeH,
                 reason = "explicit_top_expand_local",
-            )
+            ) to localHysteresisEngaged
         }
         if (triggerSource == ChatHistoryTriggerSource.POST_ENTRY_IDLE ||
             !hasValidViewport ||
@@ -895,7 +973,7 @@ public class ChatHistoryPagingPolicy(
                 targetRevealItems = 0,
                 triggerThresholdPts = ChatHistoryPagingConstants.LOCAL_SLOW_THRESHOLD_MULTIPLIER * safeH,
                 reason = "local_scroll_guard_suppressed",
-            )
+            ) to localHysteresisEngaged
         }
         val localThreshold = when {
             effectivePositiveVelocity >= ChatHistoryPagingConstants.VELOCITY_FAST_MIN_PTS_PER_SEC ->
@@ -909,32 +987,33 @@ public class ChatHistoryPagingPolicy(
                 ChatHistoryPagingConstants.LOCAL_SLOW_THRESHOLD_MULTIPLIER * safeH
         }
         val localExitThreshold = localThreshold * ChatHistoryPagingConstants.HYSTERESIS_EXIT_FACTOR
-        if (session.localHysteresisEngaged && distanceToLocalTop >= localExitThreshold) {
-            session.localHysteresisEngaged = false
+        val nextHysteresis = if (localHysteresisEngaged && distanceToLocalTop >= localExitThreshold) {
+            false
+        } else {
+            localHysteresisEngaged
         }
 
         val allowExpand = (effectivePositiveVelocity > 0.0 || viewport.isDragging) &&
             distanceToLocalTop <= localThreshold
         if (allowExpand) {
-            session.localHysteresisEngaged = true
             return LocalExpandPlan(
                 shouldExpand = true,
                 targetRevealItems = revealCount,
                 triggerThresholdPts = localThreshold,
                 reason = "scroll_within_local_threshold",
-            )
+            ) to true
         }
         return LocalExpandPlan(
             shouldExpand = false,
             targetRevealItems = 0,
             triggerThresholdPts = localThreshold,
             reason = "above_local_threshold",
-        )
+        ) to nextHysteresis
     }
 
     private fun evaluateRemotePlan(
         scope: ChatPagingScopeKey,
-        session: MutableSessionState,
+        session: SessionState,
         viewport: ViewportScrollSignals,
         steps: StepWindowMetrics,
         localWindow: LocalDisplayWindowMetrics,
@@ -1112,7 +1191,7 @@ public class ChatHistoryPagingPolicy(
     }
 
     private fun evaluateTopFeedback(
-        session: MutableSessionState,
+        session: SessionState,
         scope: ChatPagingScopeKey,
         steps: StepWindowMetrics,
         localWindow: LocalDisplayWindowMetrics,
@@ -1153,8 +1232,7 @@ public class ChatHistoryPagingPolicy(
     }
 
     public fun reset() {
-        sessionsByConversation.clear()
-        activeConversationKey = null
+        storeState.value = PolicyStoreState()
         latencyTracker.reset()
     }
 
@@ -1640,7 +1718,14 @@ public class ChatHistoryScrollPagingEngine(
                     tier = tier,
                 )
             } else {
-                policy.onRemotePageCancelled(initialScope, missingRange, tier)
+                // Pause auto-retry at an empty boundary until explicit manual retry, version change,
+                // or network recovery — preventing tight scroll-tick retry loops or offset=0 fallback.
+                policy.onRemotePageFailed(
+                    scope = initialScope,
+                    range = missingRange,
+                    tier = tier,
+                    errorMessage = "No earlier messages returned",
+                )
             }
 
             val wasCoalesced = readOutcome.dispatchedDeltas.isEmpty() && readOutcome.inFlightIntervalsJoined.isNotEmpty()

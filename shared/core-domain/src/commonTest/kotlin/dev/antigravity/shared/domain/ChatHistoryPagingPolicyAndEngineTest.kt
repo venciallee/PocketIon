@@ -1082,4 +1082,118 @@ class ChatHistoryPagingPolicyAndEngineTest {
             }
         }
     }
+
+    @Test
+    fun testEmptyRemoteResponsePausesAutoRetryWithoutOffsetZeroFallback() = runTest {
+        withContext(Dispatchers.Default) {
+            val clock = FakeMonotonicClock(12_000L)
+            val engine = ChatHistoryScrollPagingEngine(
+                policy = ChatHistoryPagingPolicy(monotonicClockMs = { clock.nowMs }),
+                readCoordinator = ReadRequestCoordinator(monotonicClockMs = { clock.nowMs }),
+                taskScheduler = UnifiedTaskNetworkScheduler(clockMs = { clock.nowMs }),
+                monotonicClockMs = { clock.nowMs },
+            )
+            try {
+                val cid = "cas-empty-response"
+                val scope = defaultScope(cascadeId = cid)
+                val env = healthyWifiEnv(pageSteps = 50)
+                val transport = FakePagingTransport(
+                    scope = scope,
+                    env = env,
+                    totalServerSteps = 3701,
+                    initialVisible = makeSteps(cid, 3651 until 3701),
+                ) { _, _ ->
+                    // Server returns empty slice for [3601, 3651)
+                    emptyList()
+                }
+
+                val out = engine.requestEarlierHistoryPage(
+                    ChatHistoryPageRequest(
+                        cascadeId = cid,
+                        beforeStepIndex = 3651,
+                        pageSize = 50,
+                        knownStepCount = 3701,
+                        triggerSource = ChatHistoryTriggerSource.SCROLL_PROGRESS,
+                        applyToVisibleTimeline = false,
+                    ),
+                    transport,
+                )
+                assertTrue(out.steps.isEmpty())
+                assertEquals(listOf(StepInterval(3601, 3651)), transport.fetchedRanges)
+                assertTrue(transport.fetchedRanges.none { it.startIndex == 0 }, "Empty response must NEVER trigger offset=0 fallback")
+
+                // Subsequent scroll and idle ticks MUST stay paused at boundary 3651 (no tight retry loop!).
+                val steps = StepWindowMetrics(3651, 3651, 3701, true)
+                val localEmpty = LocalDisplayWindowMetrics(40, 0, 0.0)
+                val scrollTick = ViewportScrollSignals(800.0, 120.0, 1_200.0, isDragging = true)
+                val nextScroll = engine.evaluateScrollUpdate(scope, scrollTick, steps, localEmpty, env, ChatHistoryTriggerSource.SCROLL_PROGRESS)
+                assertEquals(RemotePagingAction.NONE, nextScroll.remotePlan.action)
+                assertEquals("paused_at_failed_boundary", nextScroll.remotePlan.reason)
+                assertEquals(ChatHistoryTopFeedbackKind.RETRYABLE_ERROR, nextScroll.topFeedback.kind)
+                assertEquals(3651, nextScroll.topFeedback.failedBeforeStepIndex)
+
+                val nextIdle = engine.evaluateScrollUpdate(scope, scrollTick, steps, localEmpty, env, ChatHistoryTriggerSource.POST_ENTRY_IDLE)
+                assertEquals(RemotePagingAction.NONE, nextIdle.remotePlan.action)
+
+                // Direct speculative request at the same boundary is also blocked by policy!
+                val blockedSpec = engine.requestEarlierHistoryPage(
+                    ChatHistoryPageRequest(
+                        cascadeId = cid,
+                        beforeStepIndex = 3651,
+                        pageSize = 50,
+                        knownStepCount = 3701,
+                        triggerSource = ChatHistoryTriggerSource.SCROLL_PROGRESS,
+                        applyToVisibleTimeline = false,
+                    ),
+                    transport,
+                )
+                assertEquals(ChatHistoryPageSource.SKIPPED_POLICY_BLOCKED, blockedSpec.source)
+                assertEquals(1, transport.fetchedRanges.size)
+
+                // Explicit manual retry still works!
+                val explicitDec = engine.evaluateScrollUpdate(scope, scrollTick, steps, localEmpty, env, ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY)
+                assertEquals(RemotePagingAction.EXPLICIT_LOAD, explicitDec.remotePlan.action)
+            } finally {
+                engine.close()
+            }
+        }
+    }
+
+    @Test
+    fun testConcurrentPolicyEvaluateAndLifecycleCallbacksAreLockFreeThreadSafe() = runTest {
+        withContext(Dispatchers.Default) {
+            val policy = ChatHistoryPagingPolicy()
+            val env = healthyWifiEnv(pageSteps = 50)
+            val steps = StepWindowMetrics(3651, 3651, 3701, true)
+            val localEmpty = LocalDisplayWindowMetrics(40, 0, 0.0)
+
+            val jobs = (0 until 6).map { worker ->
+                async {
+                    val scope = defaultScope(cascadeId = "cas-thread-$worker")
+                    val range = StepInterval(3601, 3651)
+                    repeat(150) { i ->
+                        policy.evaluate(
+                            scope = scope,
+                            viewport = ViewportScrollSignals(800.0, (500 - (i % 400)).toDouble(), 900.0, isDragging = true),
+                            steps = steps,
+                            localWindow = localEmpty,
+                            env = env,
+                        )
+                        when (i % 4) {
+                            0 -> policy.onRemoteRequestStarted(scope, range, ChatHistoryTriggerSource.SCROLL_PROGRESS)
+                            1 -> policy.onRemotePageArrived(scope, range, networkMs = 200L, tier = env.networkTier)
+                            2 -> policy.onRemotePageFailed(scope, range, tier = env.networkTier, errorMessage = "err")
+                            3 -> {
+                                policy.onRemotePageCancelled(scope, range, tier = env.networkTier)
+                                policy.clearFailureBoundary(scope.cascadeId)
+                            }
+                        }
+                        policy.sessionSnapshot(scope)
+                    }
+                }
+            }
+            jobs.awaitAll()
+            assertNotNull(policy.sessionSnapshot(defaultScope(cascadeId = "cas-thread-0")))
+        }
+    }
 }
