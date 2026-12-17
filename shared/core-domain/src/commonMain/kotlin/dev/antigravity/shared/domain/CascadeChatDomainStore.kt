@@ -2527,9 +2527,6 @@ public class CascadeChatDomainStore(
                 return true
             }
         }
-        if (failed.stepIndex > 0 && confirmedServerSteps.any { it.stepIndex > failed.stepIndex }) {
-            return true
-        }
         return false
     }
 

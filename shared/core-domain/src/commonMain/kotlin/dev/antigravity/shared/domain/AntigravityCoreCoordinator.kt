@@ -713,7 +713,9 @@ public class AntigravityCoreCoordinator(
     ): SmartHeartbeatDecision {
         val conn = connectionStore.state.value
         val activeHost = conn.activeHost
-        val hostId = activeHost?.instanceId ?: "default"
+        val selectedLocalId = (conn.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id
+            ?.takeIf { it.isNotBlank() }
+        val hostId = selectedLocalId ?: activeHost?.instanceId ?: "default"
         val channel = activeHost?.channel ?: RemoteConnectionChannel.CLOUD_RELAY
         val syncSnapshot = conversationSyncStore.state.value
         val activeChatId = chatStore.state.value.activeCascadeId.takeIf { it.isNotBlank() }
@@ -761,7 +763,9 @@ public class AntigravityCoreCoordinator(
         isExcludedSample: Boolean = false,
     ) {
         val conn = connectionStore.state.value
-        val hostId = conn.activeHost?.instanceId ?: return
+        val selectedLocalId = (conn.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id
+            ?.takeIf { it.isNotBlank() }
+        val hostId = selectedLocalId ?: conn.activeHost?.instanceId ?: return
         val networkProfile = HeartbeatNetworkProfile.fromLink(
             isExpensiveOrConstrained = conn.isNetworkExpensiveOrConstrained,
             ewmaRttMs = conn.lastPingLatencyMs?.toLong(),
@@ -2374,6 +2378,7 @@ public class AntigravityCoreCoordinator(
             else -> activeHost
         }
         val capturedSwitchGen = expectedSwitchGeneration ?: hostSwitchGeneration
+        val syncStartedAtMs = currentTimeMillis()
         val topologyEpochAtStart = relayTopologyEpoch.value
         if (forceInvalidateTargetCache) {
             val scopedTargetUuid = (effectiveScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
@@ -2430,6 +2435,7 @@ public class AntigravityCoreCoordinator(
                     connectionStore.markInstanceOffline(
                         instanceUuid = effectiveHost.instanceId,
                         errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(e),
+                        failureStartedAtMs = syncStartedAtMs,
                     )
                     wakeOfflineRecoveryLoopIfNeeded()
                 }
@@ -2442,11 +2448,22 @@ public class AntigravityCoreCoordinator(
                     e.statusCode == 504
                 val threshold = if (hasActiveRelayPushStream) maxOf(baseThreshold, 3) else baseThreshold
                 if (consecutiveSyncFailures >= threshold) {
-                    connectionStore.markAllChannelHostsOffline(
-                        error = e,
-                        preserveCloudOnline = effectiveHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
-                            effectiveScope is AgentsHostFilterScope.LocalHost,
-                    )
+                    if (effectiveScope is AgentsHostFilterScope.LocalHost && effectiveHost.instanceId.isNotBlank()) {
+                        // Single-target LocalHost failure MUST mark ONLY that target offline —
+                        // NEVER contaminate peer Desktop hosts or wipe Direct Cloud.
+                        connectionStore.markInstanceOffline(
+                            instanceUuid = effectiveHost.instanceId,
+                            errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(e),
+                            failureStartedAtMs = syncStartedAtMs,
+                        )
+                    } else {
+                        connectionStore.markAllChannelHostsOffline(
+                            error = e,
+                            preserveCloudOnline = effectiveHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                                effectiveScope is AgentsHostFilterScope.LocalHost,
+                            failureStartedAtMs = syncStartedAtMs,
+                        )
+                    }
                     wakeOfflineRecoveryLoopIfNeeded()
                 }
             }
@@ -2480,16 +2497,20 @@ public class AntigravityCoreCoordinator(
                 }
             }
             if (effectiveScope is AgentsHostFilterScope.LocalHost && result.succeededInstanceUuids.isEmpty()) {
-                val relayStillReachable = result.availableRelayInstances.any {
-                    (it.uuid == effectiveHost.instanceId || it.name == effectiveHost.hostname) && it.status.isReachable
+                val hasRelayListEvidence = result.availableRelayInstances.isNotEmpty()
+                val relayStillReachable = !hasRelayListEvidence || result.availableRelayInstances.any {
+                    (it.uuid == effectiveHost.instanceId ||
+                        (effectiveHost.hostname.isNotBlank() && it.matchesRotatedFamily(effectiveHost.hostname))) &&
+                        it.status.isReachable
                 }
-                if (!relayStillReachable) {
+                if (hasRelayListEvidence && !relayStillReachable) {
                     connectionStore.markInstanceOffline(
                         instanceUuid = effectiveHost.instanceId,
                         errorMessage = "${effectiveHost.hostname} is currently offline.",
+                        failureStartedAtMs = syncStartedAtMs,
                     )
                     wakeOfflineRecoveryLoopIfNeeded()
-                } else {
+                } else if (hasRelayListEvidence) {
                     consecutiveSyncFailures += 1
                     val baseThreshold = ConnectionPowerPolicy.offlineFailureThreshold(
                         effectiveHost.channel,
@@ -2502,6 +2523,7 @@ public class AntigravityCoreCoordinator(
                         connectionStore.markInstanceOffline(
                             instanceUuid = effectiveHost.instanceId,
                             errorMessage = "${effectiveHost.hostname} is currently offline.",
+                            failureStartedAtMs = syncStartedAtMs,
                         )
                         wakeOfflineRecoveryLoopIfNeeded()
                     }
@@ -2513,6 +2535,7 @@ public class AntigravityCoreCoordinator(
             ) {
                 connectionStore.markAllChannelHostsOffline(
                     errorMessage = "No reachable Antigravity Desktop instances online",
+                    failureStartedAtMs = syncStartedAtMs,
                 )
                 wakeOfflineRecoveryLoopIfNeeded()
             } else {
@@ -5770,6 +5793,17 @@ public class AntigravityCoreCoordinator(
         } else {
             null
         }
+        // Always pin an explicit target host UUID for local-host sends (never persist null into the
+        // DurableOutbox) so a message queued for offline Host A can NEVER leak onto online Host B.
+        val connAtSend = connectionStore.state.value
+        val pinnedLocalInstanceUuid: String? = if (effectiveIsCloud) {
+            instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
+                ?: preSendSummary?.originInstanceUuid?.trim()?.takeIf { it.isNotEmpty() }
+                ?: (connAtSend.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id?.trim()?.takeIf { it.isNotEmpty() }
+                ?: connAtSend.activeHost?.instanceId?.trim()?.takeIf { it.isNotEmpty() }
+        }
         val effectiveWorkspaceUriForSend = if (
             resolvedWorktreeBaseBranch != null && (isVerificationMode || immediateClient == null)
         ) {
@@ -5777,14 +5811,6 @@ public class AntigravityCoreCoordinator(
             "${workspaceUri.trimEnd('/')}-wt/$slug"
         } else {
             workspaceUri
-        }
-        val isRelayChannel = connectionStore.state.value.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
-        val pinnedInstanceUuidOverride = if (effectiveIsCloud || !isRelayChannel) {
-            instanceUuidOverride
-        } else {
-            instanceUuidOverride?.takeIf { it.isNotBlank() }
-                ?: preSendSummary?.originInstanceUuid?.takeIf { it.isNotBlank() }
-                ?: (connectionStore.state.value.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
         }
         val outcome = try {
             withInteractivePriority(cascadeId.takeIf { it.isNotBlank() }) {
@@ -5802,7 +5828,7 @@ public class AntigravityCoreCoordinator(
             cloudProjectId = cloudProjectId,
             localProjectId = if (resolvedWorktreeBaseBranch != null) null else effectiveLocalProjectId,
             permissionPreset = resolvedPermissionPreset,
-            instanceUuidOverride = pinnedInstanceUuidOverride,
+            instanceUuidOverride = pinnedLocalInstanceUuid,
             isDeviceNetworkReachable = isReachable,
             isOptimisticDraft = isOptimisticDraft,
             isVerificationMode = isVerificationMode,
@@ -6575,6 +6601,66 @@ public class AntigravityCoreCoordinator(
             }
         }
         val client = connectionStore.activeClient()
+        // Pre-execution approval freshness validation (P0-5):
+        // On live backends, verify the cached WAITING step is still WAITING on the origin host
+        // before dispatching `HandleCascadeUserInteraction` so stale approvals already resolved on
+        // Desktop are cleared cleanly and NEVER re-executed.
+        if (!isVerificationMode && client != null && targetCid.isNotBlank()) {
+            if (!resolvedCloud && !resolvedOrigin.isNullOrBlank()) {
+                val connSnapshot = connectionStore.state.value
+                if (connSnapshot.hasPairedBackend &&
+                    connSnapshot.availableRelayInstances.isNotEmpty() &&
+                    !connSnapshot.isLocalHostOnline(instanceId = resolvedOrigin, hostname = summary?.originHostName)
+                ) {
+                    throw AntigravityRpcError.HttpError(
+                        503,
+                        "${summary?.originHostName ?: "Target Desktop"} is offline; approval requires live confirmation.",
+                    )
+                }
+            }
+            val expectedStepBeforeRefresh = resolvedStepOverride
+            if (expectedStepBeforeRefresh != null && !expectedStepBeforeRefresh.isSubagentWaitingStep) {
+                val freshlySynced = try {
+                    forceSyncSteps(
+                        cascadeId = targetCid,
+                        knownStepCount = summary?.stepCount ?: 0,
+                        isCloud = resolvedCloud,
+                        instanceUuidOverride = resolvedOrigin,
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
+                }
+                if (freshlySynced != null && freshlySynced.isNotEmpty()) {
+                    val liveStep = freshlySynced.firstOrNull { it.stepIndex == resolvedStepIndex }
+                    if (liveStep != null && !liveStep.isWaitingForUser) {
+                        val staleKey = expectedStepBeforeRefresh.waitingInteractionKey
+                        conversationSyncStore.clearResolvedWaitingStep(
+                            cascadeId = targetCid,
+                            waitingInteractionKey = staleKey,
+                        )
+                        throw AntigravityRpcError.HttpError(
+                            409,
+                            "This approval was already resolved on Desktop.",
+                        )
+                    }
+                    if (liveStep != null && liveStep.isWaitingForUser) {
+                        val expectedCmd = expectedStepBeforeRefresh.requestedInteraction?.runCommand?.proposedCommandLine
+                            ?: expectedStepBeforeRefresh.runCommand?.commandLine
+                        val liveCmd = liveStep.requestedInteraction?.runCommand?.proposedCommandLine
+                            ?: liveStep.runCommand?.commandLine
+                        if (!expectedCmd.isNullOrBlank() && !liveCmd.isNullOrBlank() && expectedCmd.trim() != liveCmd.trim()) {
+                            throw AntigravityRpcError.HttpError(
+                                409,
+                                "The pending approval changed on Desktop; please review the updated request.",
+                            )
+                        }
+                        resolvedStepOverride = liveStep
+                    }
+                }
+            }
+        }
         val summaryTrajectoryId = summary?.trajectoryId
         val dispatched = withInteractivePriority(targetCid.takeIf { it.isNotBlank() }) {
             chatStore.resolveWaitingInteraction(
@@ -7452,10 +7538,17 @@ public class AntigravityCoreCoordinator(
                 } else {
                     if (!liveConn.hasPairedBackend) {
                         true
-                    } else if (!entry.instanceUuidOverride.isNullOrBlank()) {
-                        liveConn.isLocalHostOnline(instanceId = entry.instanceUuidOverride, hostname = null)
                     } else {
-                        liveConn.isConnected && liveConn.activeHost?.isOnline != false
+                        val resolvedTargetUuid = entry.instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
+                            ?: conversationSyncStore.state.value.summaries.firstOrNull {
+                                it.cascadeId == entry.cascadeId ||
+                                    AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, entry.cascadeId)
+                            }?.originInstanceUuid?.trim()?.takeIf { it.isNotEmpty() }
+                        if (resolvedTargetUuid != null) {
+                            liveConn.isLocalHostOnline(instanceId = resolvedTargetUuid, hostname = null)
+                        } else {
+                            liveConn.isConnected && liveConn.activeHost?.isOnline != false
+                        }
                     }
                 }
             },
@@ -8380,25 +8473,43 @@ public class AntigravityCoreCoordinator(
         activePeriodicBranchRepoKey = key
         activePeriodicBranchIntervalMs = intervalMs
         repoBranchPeriodicRefreshJob = scope.launch {
-            if (immediateIfStale && connectionStore.state.value.isDeviceNetworkReachable) {
-                try {
-                    refreshRepoBranches(
-                        repoUri = trimmedUri,
-                        instanceUuidOverride = instanceUuidOverride,
-                        forceRefresh = false,
-                        freshTtlMs = RepoBranchesSnapshot.DEFAULT_CACHE_FRESH_TTL_MS,
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    // Errors are captured in workspaceStore.state.repoBranchErrorByKey.
+            try {
+                if (immediateIfStale &&
+                    connectionStore.state.value.isDeviceNetworkReachable &&
+                    !connectionStore.state.value.isConnecting &&
+                    activeInteractiveRequestCount.value == 0
+                ) {
+                    val targetOnline = instanceUuidOverride.isNullOrBlank() ||
+                        connectionStore.state.value.isLocalHostOnline(instanceId = instanceUuidOverride, hostname = null)
+                    if (targetOnline) {
+                        refreshRepoBranches(
+                            repoUri = trimmedUri,
+                            instanceUuidOverride = instanceUuidOverride,
+                            forceRefresh = false,
+                            freshTtlMs = RepoBranchesSnapshot.DEFAULT_CACHE_FRESH_TTL_MS,
+                        )
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Errors are captured in workspaceStore.state.repoBranchErrorByKey.
             }
             while (isActive) {
                 delay(intervalMs)
                 if (!isActive) break
                 val conn = connectionStore.state.value
-                if (!isAppInForegroundState.value || !conn.isDeviceNetworkReachable || connectionStore.activeClient() == null) {
+                if (!isAppInForegroundState.value ||
+                    !conn.isDeviceNetworkReachable ||
+                    conn.isConnecting ||
+                    activeInteractiveRequestCount.value > 0 ||
+                    connectionStore.activeClient() == null
+                ) {
+                    continue
+                }
+                if (!instanceUuidOverride.isNullOrBlank() &&
+                    !conn.isLocalHostOnline(instanceId = instanceUuidOverride, hostname = null)
+                ) {
                     continue
                 }
                 try {
@@ -9893,6 +10004,7 @@ public class AntigravityCoreCoordinator(
             )
             if (synced.isNotEmpty()) {
                 val derivedRun = derivedTerminalRunStatus(synced)
+                val syncedWaitings = synced.filter { it.isWaitingForUser }
                 _liveChatUpdates.tryEmit(
                     AgentStateLiveUpdate(
                         cascadeId = activeCid,
@@ -9900,6 +10012,8 @@ public class AntigravityCoreCoordinator(
                         totalLength = CascadeStep.coveredStepExtent(synced),
                         runStatus = derivedRun,
                         isSnapshotComplete = true,
+                        pendingWaitingSteps = syncedWaitings,
+                        hasWaitingStepsUpdate = true,
                     )
                 )
             }
@@ -9909,7 +10023,7 @@ public class AntigravityCoreCoordinator(
             // Handled within chatStore state
         }
         val shouldRestartLiveStream = forceLiveStreamRestart &&
-            (suspended?.first == activeCid || liveChatStreamCascadeId == activeCid)
+            (suspended?.first == activeCid || liveChatStreamCascadeId == activeCid || activeCid.isNotBlank())
         if (shouldRestartLiveStream) {
             startLiveChatStreamInternal(
                 cascadeId = activeCid,
@@ -11076,6 +11190,7 @@ public class AntigravityCoreCoordinator(
                             ConnectionPowerPolicy.relayTopologyHeartbeatIntervalSeconds(
                                 isLowPowerMode = isLowPower,
                                 isExpensiveNetwork = conn.isNetworkExpensiveOrConstrained,
+                                isHostPickerOpen = connectionStore.heartbeatArbiter.isHostPickerOpen,
                             )
                         } else {
                             ConnectionPowerPolicy.onlineHeartbeatIntervalSeconds(
@@ -11089,7 +11204,18 @@ public class AntigravityCoreCoordinator(
                             channel = activeHost.channel,
                             isLowPowerMode = isLowPower,
                         )
-                        val heartbeatSec = if (needsFastActivePoll) minOf(baseHeartbeatSec, activeSyncSec) else baseHeartbeatSec
+                        val preSleepDecision = evaluateSmartHeartbeatDecision(
+                            isReadingActiveChat = chatStore.state.value.activeCascadeId.isNotBlank(),
+                        )
+                        val heartbeatSec = if (needsFastActivePoll) {
+                            minOf(baseHeartbeatSec, activeSyncSec)
+                        } else if (preSleepDecision.kind == HeartbeatDecisionKind.SKIP_PASSIVE_FRESH &&
+                            preSleepDecision.nextDelayMs in 1_000L..180_000L
+                        ) {
+                            preSleepDecision.nextDelayMs / 1000.0
+                        } else {
+                            baseHeartbeatSec
+                        }
                         val referenceActivityMs = if (needsFastLocalSync || hasIncompleteSync) {
                             lastFullSyncAtMs
                         } else if (needsFastCloudSync) {
@@ -11104,7 +11230,11 @@ public class AntigravityCoreCoordinator(
                         } else {
                             heartbeatSec
                         }
-                        val sleepSec = (heartbeatSec - elapsedSec).coerceAtLeast(2.0)
+                        val sleepSec = if (!needsFastActivePoll && preSleepDecision.kind == HeartbeatDecisionKind.SKIP_PASSIVE_FRESH) {
+                            (preSleepDecision.nextDelayMs / 1000.0).coerceAtLeast(2.0)
+                        } else {
+                            (heartbeatSec - elapsedSec).coerceAtLeast(2.0)
+                        }
                         isSleepingInOnlineHeartbeat = true
                         try {
                             delay((sleepSec * 1_000.0).toLong())
@@ -11235,10 +11365,19 @@ public class AntigravityCoreCoordinator(
                                     isSuccess = probe.isSelectedHostOnline,
                                     elapsedSinceLastRealEvidenceMs = decision.elapsedSinceLastRealEvidenceMs,
                                     requiredIdleWindowMs = decision.requiredIdleWindowMs,
+                                    isExcludedSample = decision.probeSource == dev.antigravity.shared.protocol.ProbeSource.ANOMALY,
                                 )
                             }
+                            if (isRelay && probe.availableRelayInstances.isNotEmpty()) {
+                                lastRelayTopologyProbeAtMs = currentTimeMillis()
+                            }
                             if (!probe.isSelectedHostOnline) {
-                                conversationSyncStore.stopSummarySubscriptionStream()
+                                val selectedLocal = liveConn.selectedHostScope as? AgentsHostFilterScope.LocalHost
+                                val activeMatchesSelected = selectedLocal == null ||
+                                    liveConn.activeHost?.instanceId == selectedLocal.id
+                                if (activeMatchesSelected) {
+                                    conversationSyncStore.stopSummarySubscriptionStream()
+                                }
                                 continue
                             }
                             consecutiveSyncFailures = 0
@@ -11266,12 +11405,29 @@ public class AntigravityCoreCoordinator(
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Throwable) {
+                            if (verifyTargetE2e) {
+                                recordSmartHeartbeatIdleProbeOutcome(
+                                    isSuccess = false,
+                                    elapsedSinceLastRealEvidenceMs = decision.elapsedSinceLastRealEvidenceMs,
+                                    requiredIdleWindowMs = decision.requiredIdleWindowMs,
+                                    isExcludedSample = e is AntigravityRpcError.Unauthorized ||
+                                        (e is AntigravityRpcError.HttpError && e.statusCode == 429),
+                                )
+                            }
                             if (ConnectionDomainStore.isBackendOfflineError(e)) {
                                 consecutiveSyncFailures += 1
                                 val threshold = ConnectionPowerPolicy.offlineFailureThreshold(activeHost.channel, e)
                                 if (consecutiveSyncFailures >= threshold) {
-                                    connectionStore.markAllChannelHostsOffline(error = e)
-                                    conversationSyncStore.stopSummarySubscriptionStream()
+                                    val selectedLocal = liveConn.selectedHostScope as? AgentsHostFilterScope.LocalHost
+                                    if (selectedLocal != null && selectedLocal.id != activeHost.instanceId) {
+                                        connectionStore.markInstanceOffline(
+                                            instanceUuid = selectedLocal.id,
+                                            errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(e),
+                                        )
+                                    } else {
+                                        connectionStore.markAllChannelHostsOffline(error = e)
+                                        conversationSyncStore.stopSummarySubscriptionStream()
+                                    }
                                 }
                             }
                         }

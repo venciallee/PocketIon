@@ -986,7 +986,6 @@ final class AntigravityV233Tests: XCTestCase {
         let projStore = LocalProjectionStore(storageDirectory: tempDir)
         let prefs = AppAppearancePreferences(
             interfaceLayout: .knowledgeWork,
-            fontSizePt: 16,
             collapsedProjectIds: ["ledger-svc"],
             notificationsEnabled: true,
             suppressManualStopNotification: true,

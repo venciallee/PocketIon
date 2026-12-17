@@ -318,6 +318,9 @@ fun AgentsHomeScreen(
     val effectiveSendScope = sendScope ?: scope
 
     var hostMenuExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(hostMenuExpanded) {
+        coordinator.setHostPickerVisible(hostMenuExpanded)
+    }
     var projectMenuExpanded by remember { mutableStateOf(false) }
     var isBranchSheetOpen by rememberSaveable { mutableStateOf(false) }
     var isSearchOpen by rememberSaveable(initialSearchOpen) { mutableStateOf(initialSearchOpen) }

@@ -141,11 +141,18 @@ extension AntigravitySessionStore {
             return nil
         }
         if !trimmedName.isEmpty {
-            if let byName = availableRelayInstances.first(where: { $0.name == trimmedName && $0.status.isReachable }) {
-                return byName
+            if trimmedId.isEmpty {
+                if let byName = availableRelayInstances.first(where: { $0.name == trimmedName && $0.status.isReachable }) {
+                    return byName
+                }
             }
-            if let byFamily = availableRelayInstances.first(where: { $0.status.isReachable && $0.sameHostFamily(as: trimmedName) }) {
-                return byFamily
+            // When an explicit UUID was requested and is absent from `availableRelayInstances`,
+            // ONLY allow confirmed same-machine UUID rotation (`matchesRotatedFamily`), never plain
+            // duplicate display names like two separate "MacBook Pro" machines.
+            if let byRotated = availableRelayInstances.first(where: {
+                $0.status.isReachable && $0.matchesRotatedFamily(as: trimmedName)
+            }) {
+                return byRotated
             }
         }
         if !trimmedId.isEmpty || !trimmedName.isEmpty {
@@ -168,15 +175,20 @@ extension AntigravitySessionStore {
             return resolveReachableRelayInstance(instanceId: trimmedId, hostname: trimmedName) != nil
         }
 
-        if !trimmedId.isEmpty,
-           let matched = hosts.first(where: { $0.instanceId == trimmedId }) {
-            return matched.isOnline && (matched.channel == .cloudRelay || isLiveBackendConnected)
+        if !trimmedId.isEmpty {
+            if let matched = hosts.first(where: { $0.instanceId == trimmedId }) {
+                return matched.isOnline && (matched.channel == .cloudRelay || isLiveBackendConnected)
+            }
+            // Explicit UUID not found in hosts (or empty relay list): unknown target MUST NOT inherit
+            // another device's (`activeHost`) online state.
+            return false
         }
         if !trimmedName.isEmpty {
             let nameMatches = hosts.filter { $0.hostname == trimmedName }
             if !nameMatches.isEmpty {
                 return nameMatches.contains { $0.isOnline && ($0.channel == .cloudRelay || isLiveBackendConnected) }
             }
+            return false
         }
         return isLiveBackendConnected && activeHost.isOnline
     }
@@ -377,9 +389,7 @@ extension AntigravitySessionStore {
             }
             if let originId = s.originInstanceUuid, !originId.isEmpty {
                 if originId == id { return true }
-                if let originHost = s.originHostName, !originHost.isEmpty, originHost == name {
-                    return true
-                }
+                // Never bleed across two separate same-name devices when both carry explicit UUIDs.
                 return false
             }
             if let originHost = s.originHostName, !originHost.isEmpty {
@@ -411,9 +421,7 @@ extension AntigravitySessionStore {
             }
             if let originId = proj.originInstanceUuid, !originId.isEmpty {
                 if originId == id { return true }
-                if !proj.hostName.isEmpty && proj.hostName == name {
-                    return true
-                }
+                // Never bleed across two separate same-name devices when both carry explicit UUIDs.
                 return false
             }
             if !proj.hostName.isEmpty {
