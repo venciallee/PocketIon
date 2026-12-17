@@ -63,6 +63,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+/** Longer than the handshake sibling-harvest window (25ms; 500ms on loopback relays), shorter than its 1s minimum RPC budget. */
+private const val DEFERRED_PRIMARY_TRAJECTORY_DELAY_MS: Long = 600L
+
 class CoreDomainStoreTest {
 
     @Test
@@ -411,7 +414,8 @@ class CoreDomainStoreTest {
                     }
                     path.endsWith("/ProxyCommand") -> {
                         val bodyText = runCatching { request.body.toByteArray().decodeToString() }.getOrDefault("")
-                        val jsonPayload = countMutex.withLock {
+                        val isTrajectoryCall = bodyText.contains("GetAllCascadeTrajectories")
+                        val (jsonPayload, isFirstTrajectoryCall) = countMutex.withLock {
                             when {
                                 bodyText.contains("GetWorkspaceInfos") -> {
                                     workspaceCalls += 1
@@ -419,19 +423,25 @@ class CoreDomainStoreTest {
                                         """{"workspaces":[]}"""
                                     } else {
                                         """{"workspaces":[{"workspaceUri":"file:///Users/dev/payments","displayName":"payments"}]}"""
-                                    }
+                                    } to false
                                 }
-                                bodyText.contains("GetAllCascadeTrajectories") -> {
+                                isTrajectoryCall -> {
                                     trajectoryCalls += 1
-                                    if (trajectoryCalls <= 1) {
-                                        // Call 1 is the initial handshake's local Desktop trajectory fetch (Cloud never hits Desktop ProxyCommand)
-                                        """{"trajectorySummaries":{}}"""
-                                    } else {
-                                        """{"trajectorySummaries":{"cas-bg-1":{"summary":"Background Hydrated Chat","stepCount":6,"status":"CORTEX_STEP_STATUS_DONE","workspaces":[{"workspaceFolderAbsoluteUri":"file:///Users/dev/payments"}]}}}"""
-                                    }
+                                    """{"trajectorySummaries":{"cas-bg-1":{"summary":"Background Hydrated Chat","stepCount":6,"status":"CORTEX_STEP_STATUS_DONE","workspaces":[{"workspaceFolderAbsoluteUri":"file:///Users/dev/payments"}]}}}""" to
+                                        (trajectoryCalls == 1)
                                 }
-                                else -> """{"projects":[]}"""
+                                else -> """{"projects":[]}""" to false
                             }
+                        }
+                        if (isFirstTrajectoryCall) {
+                            // The handshake's primary GetAllCascadeTrajectories is slow: GetWorkspaceInfos wins target
+                            // verification immediately, the trajectory branch misses the sibling-harvest window
+                            // (25ms, or 500ms on loopback relays), and the handshake returns with summaries deferred.
+                            // Since #573 the post-connect hydration reuses this still in-flight primary call instead of
+                            // issuing a second RPC, so the data must come from this call. A fixed "first call empty"
+                            // mock made the test depend on whether the trajectory branch beat the 25ms harvest window,
+                            // which flaked on the slower iOS simulator.
+                            delay(DEFERRED_PRIMARY_TRAJECTORY_DELAY_MS)
                         }
                         val b64 = ByteString.of(*jsonPayload.encodeToByteArray()).base64()
                         respond(
@@ -467,7 +477,8 @@ class CoreDomainStoreTest {
                 startSummaryStream = false,
             )
             assertEquals("MacBook Pro", handshake.resolvedHostname)
-            assertTrue(handshake.summaries.isEmpty(), "Initial handshake must simulate deferred empty summaries")
+            assertTrue(handshake.summaries.isEmpty(), "Initial handshake must defer summaries while the trajectory RPC is in flight")
+            assertFalse(handshake.initialSyncCompleted, "Deferred summaries must leave the initial sync incomplete")
 
             // Wait for the deferred background sync launched by onHandshakeSucceeded to populate summaries.
             var hydrated = false
