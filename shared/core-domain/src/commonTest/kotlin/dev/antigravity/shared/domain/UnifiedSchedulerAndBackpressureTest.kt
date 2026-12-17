@@ -791,4 +791,180 @@ class UnifiedSchedulerAndBackpressureTest {
         assertEquals(1, drainedDisk.diskWrites.size)
         assertEquals(4_096, drainedDisk.diskWrites.single().totalPayloadBytes)
     }
+
+    @Test
+    fun deleteClearsBackpressureQueueWaitRecoversGlobalDecodeClearsHostAndQueuedSpeculativeShedsOnFlagFlip() = runTest {
+        var nowMs = 300_000L
+
+        // Fix 1: DELETE on pressured cascade clears uiPendingBatchCount & isBackpressureActive.
+        val bpTransitions = mutableListOf<Pair<Int, Boolean>>()
+        val bpController = StreamBackpressureController(
+            clockMs = { nowMs },
+            config = StreamBackpressureConfig(
+                maxPendingStepSlots = 32,
+                backpressureHighWatermark = 16,
+                backpressureLowWatermark = 8,
+            ),
+            onBackpressureChanged = { backlog, pressured -> bpTransitions.add(backlog to pressured) },
+        )
+        bpController.advanceGeneration("cas-del", 1L)
+        // First readable flushes immediately, then 17 distinct step slots hit high watermark (>= 16).
+        bpController.ingest(
+            StreamRawEvent("cas-del", 1L, 1L, StreamEventChannel.ACTIVE_UI_DELTA, stepIndex = 0, textDelta = "init"),
+            nowMs = nowMs,
+        )
+        for (s in 1..17) {
+            bpController.ingest(
+                StreamRawEvent("cas-del", 1L, (s + 1).toLong(), StreamEventChannel.ACTIVE_UI_DELTA, stepIndex = s, textDelta = "x"),
+                nowMs = nowMs,
+            )
+        }
+        assertTrue(bpController.diagnosticsSnapshot().isBackpressureActive, "Cascade must be under backpressure before DELETE")
+
+        val delRes = bpController.ingest(
+            StreamRawEvent("cas-del", 1L, 100L, StreamEventChannel.CRITICAL_EVENT, criticalKind = StreamCriticalEventKind.DELETE),
+            nowMs = nowMs,
+        )
+        assertTrue(delRes.accepted)
+        assertFalse(delRes.isBackpressureActive, "DELETE must immediately clear stuck backpressure")
+        assertEquals(0, delRes.currentUiBacklog, "DELETE must clear pending backlog count to 0")
+        assertEquals(0 to false, bpTransitions.last(), "Backpressure callback must notify (0, false) on DELETE")
+
+        // Fix 2: Stale host.lastQueueWaitMs spike must NOT trap host in SEVERE congestion forever.
+        val scheduler = UnifiedTaskNetworkScheduler(
+            clockMs = { nowMs },
+            config = SchedulerBudgetConfig(
+                congestionRecoveryHoldMs = 15_000L,
+                congestionMinHealthySamples = 2,
+                decodePauseWatermark = 16,
+                decodeResumeWatermark = 8,
+            ),
+            initialTier = NetworkQualityTier.EXCELLENT_WIFI,
+        )
+        val b1Start = CompletableDeferred<Unit>()
+        val b1Release = CompletableDeferred<Unit>()
+        val b1 = async {
+            scheduler.execute(
+                ScheduledTaskDescriptor(
+                    intent = SchedulerTaskIntent.RUNNING_INCREMENTAL_PRELOAD,
+                    rpcMethod = "StreamAgentStateUpdates",
+                    hostKey = "desktop:mac-a",
+                    cascadeId = "cas-1",
+                ),
+            ) {
+                b1Start.complete(Unit)
+                b1Release.await()
+            }
+        }
+        b1Start.await()
+        val b2 = async {
+            scheduler.execute(
+                ScheduledTaskDescriptor(
+                    intent = SchedulerTaskIntent.RUNNING_INCREMENTAL_PRELOAD,
+                    rpcMethod = "StreamAgentStateUpdates",
+                    hostKey = "desktop:mac-a",
+                    cascadeId = "cas-2",
+                ),
+            ) { it }
+        }
+        yield()
+        nowMs += 2_000L // causes 2000ms queueWaitMs on mac-a (>= 1500ms SEVERE)
+        b1Release.complete(Unit)
+        b1.await()
+        assertEquals(2_000L, b2.await().queueWaitMs)
+
+        // First congestion evaluation consumes the 2000ms spike -> drops to VERY_WEAK.
+        val spikeDec = scheduler.updateHostCongestionSignals(
+            hostKey = "desktop:mac-a",
+            signals = CongestionSignals(controlRttMs = 80L),
+            nowMs = nowMs,
+        )
+        assertEquals(CongestionLevel.SEVERE, spikeDec.congestionLevel)
+        assertEquals(NetworkQualityTier.VERY_WEAK, spikeDec.effectiveTier)
+
+        // Subsequent healthy signals with NO new tasks on mac-a MUST evaluate as NONE and step up!
+        nowMs += 1_000L
+        val healthyStart = scheduler.updateHostCongestionSignals(
+            hostKey = "desktop:mac-a",
+            signals = CongestionSignals(controlRttMs = 80L),
+            nowMs = nowMs,
+        )
+        assertEquals(CongestionLevel.NONE, healthyStart.congestionLevel, "Consumed queueWait spike must NOT keep host stuck in SEVERE")
+        nowMs += 15_000L
+        val steppedUp = scheduler.updateHostCongestionSignals(
+            hostKey = "desktop:mac-a",
+            signals = CongestionSignals(controlRttMs = 80L),
+            nowMs = nowMs,
+        )
+        assertEquals(NetworkQualityTier.WEAK, steppedUp.effectiveTier, "Host must recover 1 tier after sustained healthy hold")
+
+        // Fix 3: Per-host decodeBacklog(20, "desktop:mac-b") cleared by global updateDecodeBacklog(0, null).
+        scheduler.updateDecodeBacklog(20, hostKey = "desktop:mac-b", nowMs = nowMs)
+        val pausedBulk = CompletableDeferred<Boolean>()
+        val pausedJob = launch {
+            scheduler.execute(
+                ScheduledTaskDescriptor(
+                    intent = SchedulerTaskIntent.RUNNING_INCREMENTAL_PRELOAD,
+                    rpcMethod = "StreamAgentStateUpdates",
+                    hostKey = "desktop:mac-b",
+                    cascadeId = "cas-b-bp",
+                ),
+            ) {
+                pausedBulk.complete(true)
+            }
+        }
+        yield()
+        assertFalse(pausedBulk.isCompleted, "Per-host decodeBacklog=20 must pause bulk download on mac-b")
+        scheduler.updateDecodeBacklog(0, hostKey = null, nowMs = nowMs)
+        assertTrue(pausedBulk.await(), "Global updateDecodeBacklog(0, null) must also clear per-host decodeBacklog and resume mac-b bulk")
+        pausedJob.join()
+
+        // Fix 4: Queued speculative task without deadline sheds immediately when enableSpeculativePreload flips false.
+        val prevFlag = ConnectionPowerPolicy.enableSpeculativePreload
+        try {
+            ConnectionPowerPolicy.enableSpeculativePreload = true
+            val holdStart = CompletableDeferred<Unit>()
+            val holdRelease = CompletableDeferred<Unit>()
+            val holdJob = async {
+                scheduler.execute(
+                    ScheduledTaskDescriptor(
+                        intent = SchedulerTaskIntent.RUNNING_INCREMENTAL_PRELOAD,
+                        rpcMethod = "StreamAgentStateUpdates",
+                        hostKey = "desktop:mac-b",
+                        cascadeId = "cas-b-hold",
+                    ),
+                ) {
+                    holdStart.complete(Unit)
+                    holdRelease.await()
+                }
+            }
+            holdStart.await()
+
+            val queuedSpec = async {
+                assertFailsWith<SchedulerRejectedException> {
+                    scheduler.execute(
+                        ScheduledTaskDescriptor(
+                            intent = SchedulerTaskIntent.RUNNING_INCREMENTAL_PRELOAD,
+                            rpcMethod = "StreamAgentStateUpdates",
+                            hostKey = "desktop:mac-b",
+                            cascadeId = "cas-b-queued",
+                            deadlineMs = null,
+                        ),
+                    ) { it }
+                }
+            }
+            yield()
+            assertEquals(1, scheduler.diagnosticsSnapshot(nowMs).queuedCount)
+
+            ConnectionPowerPolicy.enableSpeculativePreload = false
+            holdRelease.complete(Unit)
+            holdJob.await()
+
+            val rej = queuedSpec.await()
+            assertEquals(SchedulerRejectReason.SPECULATIVE_DISABLED, rej.reason, "Queued speculative task must be shed cleanly when rollback flag flips false")
+            assertTrue(scheduler.diagnosticsSnapshot(nowMs).speculativeDisabledDrops >= 1L)
+        } finally {
+            ConnectionPowerPolicy.enableSpeculativePreload = prevFlag
+        }
+    }
 }

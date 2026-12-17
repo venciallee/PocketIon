@@ -355,10 +355,17 @@ public actor UnifiedTaskNetworkScheduler {
     ) -> CongestionDecision {
         let now = nowMs ?? clockMs()
         let host = hostState(for: hostKey, nowMs: now)
+        let liveHostQueueWaitMs = waitQueue
+            .filter { $0.descriptor.hostKey == host.hostKey }
+            .map { max(0, now - $0.enqueuedAtMs) }
+            .max() ?? 0
+        let observedQueueWaitMs = max(signals.queueWaitMs, max(host.lastQueueWaitMs, liveHostQueueWaitMs))
+        // Consume historical lastQueueWaitMs so a past spike cannot trap the host in congestion forever.
+        host.lastQueueWaitMs = 0
         var merged = signals
         merged.inFlightBytes = max(signals.inFlightBytes, host.inFlightBytes)
         merged.decodeBacklog = max(signals.decodeBacklog, max(host.decodeBacklog, globalDecodeBacklog))
-        merged.queueWaitMs = max(signals.queueWaitMs, host.lastQueueWaitMs)
+        merged.queueWaitMs = observedQueueWaitMs
         merged.enableSpeculativePreload = signals.enableSpeculativePreload && speculativeFlagProvider()
         let decision = host.congestionController.evaluate(signals: merged, nowMs: now)
         host.lastDecision = decision
@@ -379,6 +386,12 @@ public actor UnifiedTaskNetworkScheduler {
         let clamped = max(0, pendingDecodeCount)
         if let hk = hostKey {
             hostState(for: hk, nowMs: now).decodeBacklog = clamped
+        } else {
+            // Global decode backlog update/clear clamps per-host decode backlogs so clearing
+            // global pressure unblocks every previously pressured host cleanly.
+            for h in hosts.values {
+                h.decodeBacklog = min(h.decodeBacklog, clamped)
+            }
         }
         globalDecodeBacklog = clamped
         if !decodeBackpressureActive && clamped >= config.decodePauseWatermark {
@@ -558,6 +571,9 @@ public actor UnifiedTaskNetworkScheduler {
     public func diagnosticsSnapshot(nowMs: Int64? = nil) -> SchedulerDiagnosticsSnapshot {
         let now = nowMs ?? clockMs()
         pruneExpiredWaiters(nowMs: now)
+        if !speculativeFlagProvider() {
+            shedDisabledSpeculative()
+        }
         let activeMap: [SchedulerResourceClass: Int] = [
             .interactiveWrite: globalActiveInteractive,
             .ordinaryRead: globalActiveOrdinaryReads,
@@ -657,6 +673,25 @@ public actor UnifiedTaskNetworkScheduler {
                     expiredSpeculativeDropped += 1
                 }
                 entry.continuation.resume(throwing: SchedulerRejectedError(reason: .deadlineExpired))
+            } else {
+                remaining.append(entry)
+            }
+        }
+        waitQueue = remaining
+    }
+
+    private func shedDisabledSpeculative() {
+        var remaining: [PendingEntry] = []
+        for entry in waitQueue {
+            if entry.descriptor.isSpeculative {
+                totalRejected += 1
+                speculativeDisabledDrops += 1
+                entry.continuation.resume(
+                    throwing: SchedulerRejectedError(
+                        reason: .speculativeDisabled,
+                        message: "Queued speculative task shed after enableSpeculativePreload flipped false"
+                    )
+                )
             } else {
                 remaining.append(entry)
             }
@@ -775,6 +810,9 @@ public actor UnifiedTaskNetworkScheduler {
 
     private func dispatchEligible(nowMs: Int64) {
         pruneExpiredWaiters(nowMs: nowMs)
+        if !speculativeFlagProvider() {
+            shedDisabledSpeculative()
+        }
         var progress = true
         while progress && !waitQueue.isEmpty {
             progress = false

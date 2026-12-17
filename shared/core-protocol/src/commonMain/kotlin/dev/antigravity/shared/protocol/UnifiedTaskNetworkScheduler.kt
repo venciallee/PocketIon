@@ -344,10 +344,17 @@ public class UnifiedTaskNetworkScheduler(
         nowMs: Long = clockMs(),
     ): CongestionDecision = mutex.withLock {
         val host = hostStateLocked(hostKey, nowMs)
+        val liveHostQueueWaitMs = waitQueue
+            .asSequence()
+            .filter { it.descriptor.hostKey == host.hostKey }
+            .maxOfOrNull { (nowMs - it.enqueuedAtMs).coerceAtLeast(0L) } ?: 0L
+        val observedQueueWaitMs = maxOf(signals.queueWaitMs, maxOf(host.lastQueueWaitMs, liveHostQueueWaitMs))
+        // Consume historical lastQueueWaitMs so a past spike cannot trap the host in congestion forever.
+        host.lastQueueWaitMs = 0L
         val mergedSignals = signals.copy(
             inFlightBytes = maxOf(signals.inFlightBytes, host.inFlightBytes),
             decodeBacklog = maxOf(signals.decodeBacklog, maxOf(host.decodeBacklog, globalDecodeBacklog)),
-            queueWaitMs = maxOf(signals.queueWaitMs, host.lastQueueWaitMs),
+            queueWaitMs = observedQueueWaitMs,
             enableSpeculativePreload = signals.enableSpeculativePreload && speculativeFlagProvider(),
         )
         host.lastSignals = mergedSignals
@@ -386,6 +393,12 @@ public class UnifiedTaskNetworkScheduler(
         mutex.withLock {
             if (hostKey != null) {
                 hostStateLocked(hostKey, nowMs).decodeBacklog = clamped
+            } else {
+                // Global decode backlog update/clear also clamps per-host decode backlogs so
+                // clearing global pressure unblocks every previously pressured host cleanly.
+                for (h in hosts.values) {
+                    h.decodeBacklog = minOf(h.decodeBacklog, clamped)
+                }
             }
             globalDecodeBacklog = clamped
             val wasActive = decodeBackpressureActive
@@ -626,6 +639,9 @@ public class UnifiedTaskNetworkScheduler(
     @Throws(Throwable::class)
     public suspend fun diagnosticsSnapshot(nowMs: Long = clockMs()): SchedulerDiagnosticsSnapshot = mutex.withLock {
         pruneExpiredWaitersLocked(nowMs)
+        if (!speculativeFlagProvider()) {
+            shedDisabledSpeculativeLocked()
+        }
         val activeMap = mapOf(
             SchedulerResourceClass.INTERACTIVE_WRITE to globalActiveInteractive,
             SchedulerResourceClass.ORDINARY_READ to globalActiveOrdinaryReads,
@@ -737,6 +753,24 @@ public class UnifiedTaskNetworkScheduler(
         }
     }
 
+    private fun shedDisabledSpeculativeLocked() {
+        val iter = waitQueue.iterator()
+        while (iter.hasNext()) {
+            val item = iter.next()
+            if (item.descriptor.isSpeculative) {
+                iter.remove()
+                totalRejected += 1L
+                speculativeDisabledDrops += 1L
+                item.gate.completeExceptionally(
+                    SchedulerRejectedException(
+                        reason = SchedulerRejectReason.SPECULATIVE_DISABLED,
+                        message = "Queued speculative task shed after enableSpeculativePreload flipped false",
+                    ),
+                )
+            }
+        }
+    }
+
     private fun shedQueuedSpeculativeLocked(hostKey: String, reason: SchedulerRejectReason) {
         val iter = waitQueue.iterator()
         while (iter.hasNext()) {
@@ -802,6 +836,9 @@ public class UnifiedTaskNetworkScheduler(
 
     private fun dispatchEligibleLocked(nowMs: Long) {
         pruneExpiredWaitersLocked(nowMs)
+        if (!speculativeFlagProvider()) {
+            shedDisabledSpeculativeLocked()
+        }
         var progress = true
         while (progress && waitQueue.isNotEmpty()) {
             progress = false

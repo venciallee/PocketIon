@@ -396,10 +396,15 @@ public class StreamBackpressureController(
                 StreamEventChannel.CRITICAL_EVENT -> {
                     val kind = event.criticalKind ?: StreamCriticalEventKind.ERROR
                     if (kind == StreamCriticalEventKind.DELETE) {
-                        // Delete clears any pending coalesced writes for this cascade before delivering DELETE.
+                        // Delete clears any pending coalesced writes for this cascade before delivering DELETE
+                        // and recomputes backlog & window anchors so backpressure never stays stuck.
                         pendingStepDeltas.entries.removeAll { it.key.cascadeId == event.cascadeId }
                         pendingSummaries.remove(event.cascadeId)
                         pendingDiskWrites.remove(event.cascadeId)
+                        uiPendingBatchCount = pendingStepDeltas.size
+                        uiWindowStartedAtMs = pendingStepDeltas.values.minOfOrNull { it.firstEnqueuedAtMs }
+                        summaryWindowStartedAtMs = pendingSummaries.values.minOfOrNull { it.firstEnqueuedAtMs }
+                        diskWindowStartedAtMs = pendingDiskWrites.values.minOfOrNull { it.firstEnqueuedAtMs }
                     }
                     // Always flush accumulated pending text for this generation BEFORE/WITH the critical
                     // event so full text is intact when approval / terminal DONE / disconnect lands.

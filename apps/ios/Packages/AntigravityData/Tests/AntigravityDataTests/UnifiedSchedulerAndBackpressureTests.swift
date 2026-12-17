@@ -541,7 +541,7 @@ final class UnifiedSchedulerAndBackpressureTests: XCTestCase {
             signals: CongestionSignals(isTunnelDegraded: true, controlRttMs: 3_000)
         )
 
-        // Backoff sleep must NEVER hold an ordinary read permit.
+        // 1. Backoff sleep must NEVER hold an ordinary read permit.
         let permitsBox = VirtualClockBox(initialMs: -1)
         struct TransientError: Error {}
         let result = try await scheduler.executeWithBackoff(
@@ -564,7 +564,121 @@ final class UnifiedSchedulerAndBackpressureTests: XCTestCase {
         XCTAssertEqual(result, "recovered")
         XCTAssertEqual(permitsBox.currentMs(), 0, "Read permit MUST be released before sleeping in backoff")
 
-        // Preload hit/wasted tracking.
+        // 2. Real age-promotion on Swift: occupy mac-a's 1 ordinary read slot, enqueue P4, advance +5s, enqueue P2 -> P4 runs first!
+        let holdStart = SignalGate()
+        let holdRelease = SignalGate()
+        let holdTask = Task {
+            try await scheduler.execute(
+                descriptor: ScheduledTaskDescriptor(
+                    intent: .openChatFirstScreen,
+                    rpcMethod: "StreamAgentStateUpdates",
+                    hostKey: "desktop:mac-a"
+                )
+            ) { _ in
+                await holdStart.signal()
+                await holdRelease.wait()
+            }
+        }
+        await holdStart.wait()
+
+        actor OrderRecorder {
+            var items: [String] = []
+            func append(_ s: String) { items.append(s) }
+            func snapshot() -> [String] { items }
+        }
+        let order = OrderRecorder()
+
+        let p4Task = Task {
+            try await scheduler.execute(
+                descriptor: ScheduledTaskDescriptor(
+                    intent: .listOrProjectMetadata,
+                    rpcMethod: "GetWorkspaceInfos",
+                    hostKey: "desktop:mac-a"
+                )
+            ) { permit in
+                await order.append("p4")
+                return permit
+            }
+        }
+        while await scheduler.diagnosticsSnapshot().queuedCount < 1 {
+            await Task.yield()
+        }
+
+        clock.advance(byMs: 5_000) // ages P4 by 3 ranks (P4 -> P1)
+        let p2Task = Task {
+            try await scheduler.execute(
+                descriptor: ScheduledTaskDescriptor(
+                    intent: .essentialSummarySync,
+                    rpcMethod: "GetAllCascadeTrajectories",
+                    hostKey: "desktop:mac-a"
+                )
+            ) { permit in
+                await order.append("p2")
+                return permit
+            }
+        }
+        while await scheduler.diagnosticsSnapshot().queuedCount < 2 {
+            await Task.yield()
+        }
+
+        await holdRelease.signal()
+        _ = try await holdTask.value
+        let p4Permit = try await p4Task.value
+        _ = try await p2Task.value
+        let recordedOrder = await order.snapshot()
+        XCTAssertTrue(p4Permit.wasAgePromoted, "Starved essential P4 task must be age-promoted")
+        XCTAssertEqual(recordedOrder, ["p4", "p2"], "Age-promoted P4 task must run ahead of fresher P2")
+
+        // 3. Real expired speculative preload drop on Swift.
+        let bulkHoldStart = SignalGate()
+        let bulkHoldRelease = SignalGate()
+        let bulkHoldTask = Task {
+            try await scheduler.execute(
+                descriptor: ScheduledTaskDescriptor(
+                    intent: .runningIncrementalPreload,
+                    rpcMethod: "StreamAgentStateUpdates",
+                    hostKey: "desktop:mac-b",
+                    cascadeId: "cas-b-1"
+                )
+            ) { _ in
+                await bulkHoldStart.signal()
+                await bulkHoldRelease.wait()
+            }
+        }
+        await bulkHoldStart.wait()
+
+        let expiredDeadline = clock.currentMs() + 500
+        let expiredTask = Task<SchedulerRejectReason?, Never> {
+            do {
+                _ = try await scheduler.execute(
+                    descriptor: ScheduledTaskDescriptor(
+                        intent: .runningIncrementalPreload,
+                        rpcMethod: "StreamAgentStateUpdates",
+                        hostKey: "desktop:mac-b",
+                        cascadeId: "cas-b-expired",
+                        deadlineMs: expiredDeadline
+                    )
+                ) { $0 }
+                return nil
+            } catch let err as SchedulerRejectedError {
+                return err.reason
+            } catch {
+                return nil
+            }
+        }
+        while await scheduler.diagnosticsSnapshot().queuedCount < 1 {
+            await Task.yield()
+        }
+
+        clock.advance(byMs: 600)
+        await bulkHoldRelease.signal()
+        _ = try await bulkHoldTask.value
+        let expiredReason = await expiredTask.value
+        XCTAssertEqual(expiredReason, .deadlineExpired)
+        let diagAfterExpiry = await scheduler.diagnosticsSnapshot()
+        XCTAssertGreaterThanOrEqual(diagAfterExpiry.expiredSpeculativeDropped, 1)
+
+        // 4. Preload hit/wasted tracking.
         await scheduler.recordPreloadCompleted(cascadeId: "cas-hit", estimatedBytes: 40_000)
         await scheduler.recordPreloadCompleted(cascadeId: "cas-miss", estimatedBytes: 60_000)
         let hit = await scheduler.recordPreloadConsumedByUser(cascadeId: "cas-hit")
@@ -574,5 +688,188 @@ final class UnifiedSchedulerAndBackpressureTests: XCTestCase {
         XCTAssertEqual(diag.preloadHitCount, 1)
         XCTAssertEqual(diag.preloadTotalCount, 2)
         XCTAssertEqual(diag.wastedPreloadBytes, 60_000)
+    }
+
+    func testDeleteClearsBackpressureQueueWaitRecoversGlobalDecodeClearsHostAndQueuedSpeculativeSheds() async throws {
+        let clock = VirtualClockBox(initialMs: 300_000)
+
+        // Fix 1: DELETE on pressured cascade clears backpressure & backlog count.
+        final class TransitionBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var items: [(Int, Bool)] = []
+            func append(_ v: (Int, Bool)) { lock.lock(); defer { lock.unlock() }; items.append(v) }
+            func last() -> (Int, Bool)? { lock.lock(); defer { lock.unlock() }; return items.last }
+        }
+        let transitions = TransitionBox()
+        let bpController = StreamBackpressureController(
+            clockMs: { clock.currentMs() },
+            config: StreamBackpressureConfig(
+                maxPendingStepSlots: 32,
+                backpressureHighWatermark: 16,
+                backpressureLowWatermark: 8
+            ),
+            onBackpressureChanged: { backlog, pressured in
+                transitions.append((backlog, pressured))
+            }
+        )
+        await bpController.advanceGeneration(cascadeId: "cas-del", newGeneration: 1)
+        _ = await bpController.ingest(
+            StreamRawEvent(cascadeId: "cas-del", generation: 1, sequence: 1, channel: .activeUIDelta, stepIndex: 0, textDelta: "init")
+        )
+        for s in 1...17 {
+            _ = await bpController.ingest(
+                StreamRawEvent(cascadeId: "cas-del", generation: 1, sequence: Int64(s + 1), channel: .activeUIDelta, stepIndex: s, textDelta: "x")
+            )
+        }
+        let beforeDelete = await bpController.diagnosticsSnapshot()
+        XCTAssertTrue(beforeDelete.isBackpressureActive)
+
+        let delRes = await bpController.ingest(
+            StreamRawEvent(cascadeId: "cas-del", generation: 1, sequence: 100, channel: .criticalEvent, criticalKind: .delete)
+        )
+        XCTAssertTrue(delRes.accepted)
+        XCTAssertFalse(delRes.isBackpressureActive)
+        XCTAssertEqual(delRes.currentUiBacklog, 0)
+        XCTAssertEqual(transitions.last()?.0, 0)
+        XCTAssertEqual(transitions.last()?.1, false)
+
+        // Fix 2: Stale host.lastQueueWaitMs spike must NOT trap host in SEVERE congestion forever.
+        let scheduler = UnifiedTaskNetworkScheduler(
+            clockMs: { clock.currentMs() },
+            config: SchedulerBudgetConfig(
+                decodePauseWatermark: 16,
+                decodeResumeWatermark: 8,
+                congestionRecoveryHoldMs: 15_000,
+                congestionMinHealthySamples: 2
+            ),
+            initialTier: .excellentWiFi
+        )
+        let b1Start = SignalGate()
+        let b1Release = SignalGate()
+        let b1 = Task {
+            try await scheduler.execute(
+                descriptor: ScheduledTaskDescriptor(
+                    intent: .runningIncrementalPreload,
+                    rpcMethod: "StreamAgentStateUpdates",
+                    hostKey: "desktop:mac-a",
+                    cascadeId: "cas-1"
+                )
+            ) { _ in
+                await b1Start.signal()
+                await b1Release.wait()
+            }
+        }
+        await b1Start.wait()
+        let b2 = Task {
+            try await scheduler.execute(
+                descriptor: ScheduledTaskDescriptor(
+                    intent: .runningIncrementalPreload,
+                    rpcMethod: "StreamAgentStateUpdates",
+                    hostKey: "desktop:mac-a",
+                    cascadeId: "cas-2"
+                )
+            ) { $0 }
+        }
+        while await scheduler.diagnosticsSnapshot().queuedCount < 1 {
+            await Task.yield()
+        }
+        clock.advance(byMs: 2_000)
+        await b1Release.signal()
+        _ = try await b1.value
+        let b2Permit = try await b2.value
+        XCTAssertEqual(b2Permit.queueWaitMs, 2_000)
+
+        let spikeDec = await scheduler.updateHostCongestionSignals(
+            hostKey: "desktop:mac-a",
+            signals: CongestionSignals(controlRttMs: 80)
+        )
+        XCTAssertEqual(spikeDec.congestionLevel, .severe)
+        XCTAssertEqual(spikeDec.effectiveTier, .veryWeak)
+
+        clock.advance(byMs: 1_000)
+        let healthyStart = await scheduler.updateHostCongestionSignals(
+            hostKey: "desktop:mac-a",
+            signals: CongestionSignals(controlRttMs: 80)
+        )
+        XCTAssertEqual(healthyStart.congestionLevel, .none)
+        clock.advance(byMs: 15_000)
+        let steppedUp = await scheduler.updateHostCongestionSignals(
+            hostKey: "desktop:mac-a",
+            signals: CongestionSignals(controlRttMs: 80)
+        )
+        XCTAssertEqual(steppedUp.effectiveTier, .weak)
+
+        // Fix 3: Global decode backlog clear unblocks per-host decodeBacklog(20, "desktop:mac-b").
+        await scheduler.updateDecodeBacklog(pendingDecodeCount: 20, hostKey: "desktop:mac-b")
+        let resumedBulkGate = SignalGate()
+        let pausedTask = Task {
+            try await scheduler.execute(
+                descriptor: ScheduledTaskDescriptor(
+                    intent: .runningIncrementalPreload,
+                    rpcMethod: "StreamAgentStateUpdates",
+                    hostKey: "desktop:mac-b",
+                    cascadeId: "cas-b-bp"
+                )
+            ) { _ in
+                await resumedBulkGate.signal()
+            }
+        }
+        while await scheduler.diagnosticsSnapshot().queuedCount < 1 {
+            await Task.yield()
+        }
+        await scheduler.updateDecodeBacklog(pendingDecodeCount: 0, hostKey: nil)
+        await resumedBulkGate.wait()
+        _ = try await pausedTask.value
+
+        // Fix 4: Queued speculative task without deadline sheds when enableSpeculativePreload flips false.
+        let prevFlag = ConnectionPowerPolicy.enableSpeculativePreload
+        defer { ConnectionPowerPolicy.enableSpeculativePreload = prevFlag }
+        ConnectionPowerPolicy.enableSpeculativePreload = true
+        let holdStart = SignalGate()
+        let holdRelease = SignalGate()
+        let holdTask = Task {
+            try await scheduler.execute(
+                descriptor: ScheduledTaskDescriptor(
+                    intent: .runningIncrementalPreload,
+                    rpcMethod: "StreamAgentStateUpdates",
+                    hostKey: "desktop:mac-b",
+                    cascadeId: "cas-b-hold"
+                )
+            ) { _ in
+                await holdStart.signal()
+                await holdRelease.wait()
+            }
+        }
+        await holdStart.wait()
+
+        let queuedSpecTask = Task<SchedulerRejectReason?, Never> {
+            do {
+                _ = try await scheduler.execute(
+                    descriptor: ScheduledTaskDescriptor(
+                        intent: .runningIncrementalPreload,
+                        rpcMethod: "StreamAgentStateUpdates",
+                        hostKey: "desktop:mac-b",
+                        cascadeId: "cas-b-queued",
+                        deadlineMs: nil
+                    )
+                ) { $0 }
+                return nil
+            } catch let err as SchedulerRejectedError {
+                return err.reason
+            } catch {
+                return nil
+            }
+        }
+        while await scheduler.diagnosticsSnapshot().queuedCount < 1 {
+            await Task.yield()
+        }
+
+        ConnectionPowerPolicy.enableSpeculativePreload = false
+        await holdRelease.signal()
+        _ = try await holdTask.value
+        let specReason = await queuedSpecTask.value
+        XCTAssertEqual(specReason, .speculativeDisabled)
+        let finalDiag = await scheduler.diagnosticsSnapshot()
+        XCTAssertGreaterThanOrEqual(finalDiag.speculativeDisabledDrops, 1)
     }
 }

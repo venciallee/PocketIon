@@ -431,6 +431,10 @@ public actor StreamBackpressureController {
                 pendingSummaryOrder.removeAll { $0 == event.cascadeId }
                 pendingDiskWrites.removeValue(forKey: event.cascadeId)
                 pendingDiskWriteOrder.removeAll { $0 == event.cascadeId }
+                uiPendingBatchCount = pendingStepDeltas.count
+                uiWindowStartedAtMs = pendingStepDeltas.values.map(\.firstEnqueuedAtMs).min()
+                summaryWindowStartedAtMs = pendingSummaries.values.map(\.firstEnqueuedAtMs).min()
+                diskWindowStartedAtMs = pendingDiskWrites.values.map(\.firstEnqueuedAtMs).min()
             }
             let flushedDeltas = kind == .delete
                 ? []
