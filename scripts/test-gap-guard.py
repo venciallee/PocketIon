@@ -153,17 +153,6 @@ def removed_lines(base: str, head: str, paths: list[str], repo_root: Path = REPO
     return [ln[1:] for ln in diff.splitlines() if ln.startswith("-") and not ln.startswith("---")]
 
 
-def files_at(head: str, repo_root: Path = REPO_ROOT) -> list[str]:
-    return _git(["ls-tree", "-r", "--name-only", head], repo_root).splitlines()
-
-
-def read_at(head: str, path: str, repo_root: Path = REPO_ROOT) -> str:
-    try:
-        return _git(["show", f"{head}:{path}"], repo_root)
-    except subprocess.CalledProcessError:
-        return ""
-
-
 # ---------------------------------------------------------------------- path kinds
 
 
@@ -209,30 +198,43 @@ def platform_of(path: str) -> str:
 # ------------------------------------------------------------------ 1. stale IDs
 
 
+def _git_grep_literals(head: str, literals: list[str], pathspecs: list[str], repo_root: Path) -> list[tuple[str, int, str]]:
+    """(path, line, matched literal) for every occurrence of any literal at `head`."""
+    if not literals:
+        return []
+    args = ["grep", "-n", "-o", "-F"]
+    for lit in literals:
+        args += ["-e", lit]
+    try:
+        out = _git([*args, head, "--", *pathspecs], repo_root)
+    except subprocess.CalledProcessError:  # exit 1 = no match
+        return []
+    hits: list[tuple[str, int, str]] = []
+    for row in out.splitlines():
+        # <head>:<path>:<line>:<match>
+        rest = row[len(head) + 1 :] if row.startswith(head + ":") else row
+        path, line, match = rest.split(":", 2)
+        hits.append((path, int(line), match))
+    return hits
+
+
 def find_stale_test_ids(base: str, head: str, changed: list[ChangedFile], repo_root: Path = REPO_ROOT) -> list[dict[str, Any]]:
     app_paths = [c.path for c in changed if is_app_source(c.path)]
-    removed_ids = {m for ln in removed_lines(base, head, app_paths, repo_root) for m in ID_LITERAL_RE.findall(ln)}
+    removed_ids = sorted({m for ln in removed_lines(base, head, app_paths, repo_root) for m in ID_LITERAL_RE.findall(ln)})
     if not removed_ids:
         return []
-    all_files = files_at(head, repo_root)
-    app_text = "\n".join(read_at(head, p, repo_root) for p in all_files if is_app_source(p))
-    still_in_app = {i for i in removed_ids if f'"{i}"' in app_text}
-    gone = sorted(removed_ids - still_in_app)
+    literals = [f'"{i}"' for i in removed_ids]
+    app_hits = _git_grep_literals(head, literals, ["apps/ios", "apps/android"], repo_root)
+    still_in_app = {m.strip('"') for path, _, m in app_hits if is_app_source(path)}
+    gone = [i for i in removed_ids if i not in still_in_app]
     if not gone:
         return []
-    stale: list[dict[str, Any]] = []
-    test_files = [p for p in all_files if is_ui_test_file(p) and p.endswith((".swift", ".kt"))]
-    test_texts = {p: read_at(head, p, repo_root) for p in test_files}
-    for ident in gone:
-        refs: list[str] = []
-        needle = f'"{ident}"'
-        for p, text in test_texts.items():
-            for n, line in enumerate(text.splitlines(), 1):
-                if needle in line:
-                    refs.append(f"{p}:{n}")
-        if refs:
-            stale.append({"id": ident, "references": refs})
-    return stale
+    test_hits = _git_grep_literals(head, [f'"{i}"' for i in gone], ["tests/ios-ui", "tests/watchos-ui", "apps/android"], repo_root)
+    refs: dict[str, list[str]] = {}
+    for path, line, m in test_hits:
+        if is_ui_test_file(path) and path.endswith((".swift", ".kt")):
+            refs.setdefault(m.strip('"'), []).append(f"{path}:{line}")
+    return [{"id": i, "references": refs[i]} for i in gone if i in refs]
 
 
 # ------------------------------------------------------------ 2. impact signals
