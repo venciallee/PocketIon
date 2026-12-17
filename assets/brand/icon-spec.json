@@ -85,6 +85,10 @@
       "borderAlpha": 0.1
     },
     "androidSplashIconBackground": "#131416",
+    "launchBackground": {
+      "light": "#F4F5F7",
+      "dark": "#08090A"
+    },
     "androidAdaptiveSafeScale": 0.7031,
     "androidForegroundHaloOuterColor": "#000000",
     "androidForegroundHaloOuterAlpha": 0.0,
@@ -94,6 +98,6 @@
     "launchLogoRimColor": "#FFFFFF",
     "launchLogoRimAlpha": 0.12,
     "launchLogoTopRimColor": "#FFFFFF",
-    "launchLogoTopRimAlpha": 0.14
+    "launchLogoTopRimAlpha": 0.0
   }
 }

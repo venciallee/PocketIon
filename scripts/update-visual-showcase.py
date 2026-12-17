@@ -193,8 +193,8 @@ def is_blank_frame(img_path: Path) -> bool:
                 if (
                     max(u_stat.stddev) < 2.0
                     and max(l_stat.stddev) < 2.0
-                    and min(u_stat.mean) > 245.0
-                    and min(l_stat.mean) > 245.0
+                    and min(u_stat.mean) > 240.0
+                    and min(l_stat.mean) > 240.0
                 ):
                     return True
                 if (

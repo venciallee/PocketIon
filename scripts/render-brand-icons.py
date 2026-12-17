@@ -13,7 +13,7 @@ Then run:
 
 This single command synchronizes EVERY brand icon surface across:
   - iOS AppIcon (Default, Dark, Tinted 1024x1024 opaque sRGB)
-  - iOS LaunchScreen icon (`LaunchIcon{,-Dark}@{2x,3x}.png` 96pt continuous squircle RGBA)
+  - iOS LaunchScreen assets (`LaunchIcon.imageset` 96pt @2x/@3x + `LaunchBackground.colorset` Any/Dark)
   - iOS in-app preview badge (`AntigravityAppIconPreview@{2x,3x}.png`)
   - Shared Apple SwiftUI vector brand mark (`apps/ios/SharedUI/Brand/AntigravityBrandMark.swift`)
     compiled into iOS App, Live Activity / Dynamic Island, Share Extension, Watch & WatchWidgets
@@ -1090,12 +1090,115 @@ def generate_android_splash_foreground_xml(
 """
 
 
-def update_android_splash_colors(colors_path: Path, icon_bg_hex: str, mark_hex: str) -> str:
+def generate_ios_launch_background_colorset(spec: dict[str, Any]) -> str:
+    launch_bg = spec["canvas"].get("launchBackground", {})
+    light_hex = launch_bg.get("light", "#F4F5F7")
+    dark_hex = launch_bg.get("dark", "#08090A")
+    lr, lg, lb = hex_to_rgb_floats(light_hex)
+    dr, dg, db = hex_to_rgb_floats(dark_hex)
+    payload = {
+        "colors": [
+            {
+                "color": {
+                    "color-space": "srgb",
+                    "components": {
+                        "alpha": "1.000",
+                        "blue": f"{lb:.4f}",
+                        "green": f"{lg:.4f}",
+                        "red": f"{lr:.4f}",
+                    },
+                },
+                "idiom": "universal",
+            },
+            {
+                "appearances": [
+                    {
+                        "appearance": "luminosity",
+                        "value": "dark",
+                    }
+                ],
+                "color": {
+                    "color-space": "srgb",
+                    "components": {
+                        "alpha": "1.000",
+                        "blue": f"{db:.4f}",
+                        "green": f"{dg:.4f}",
+                        "red": f"{dr:.4f}",
+                    },
+                },
+                "idiom": "universal",
+            },
+        ],
+        "info": {
+            "author": "xcode",
+            "version": 1,
+        },
+    }
+    return json.dumps(payload, indent=2, separators=(",", " : ")) + "\n"
+
+
+def generate_ios_launch_icon_imageset() -> str:
+    payload = {
+        "images": [
+            {
+                "filename": "LaunchIcon@2x.png",
+                "idiom": "universal",
+                "scale": "2x",
+            },
+            {
+                "filename": "LaunchIcon@3x.png",
+                "idiom": "universal",
+                "scale": "3x",
+            },
+            {
+                "appearances": [
+                    {
+                        "appearance": "luminosity",
+                        "value": "dark",
+                    }
+                ],
+                "filename": "LaunchIcon-Dark@2x.png",
+                "idiom": "universal",
+                "scale": "2x",
+            },
+            {
+                "appearances": [
+                    {
+                        "appearance": "luminosity",
+                        "value": "dark",
+                    }
+                ],
+                "filename": "LaunchIcon-Dark@3x.png",
+                "idiom": "universal",
+                "scale": "3x",
+            },
+        ],
+        "info": {
+            "author": "xcode",
+            "version": 1,
+        },
+    }
+    return json.dumps(payload, indent=2, separators=(",", " : ")) + "\n"
+
+
+def update_android_splash_colors(
+    colors_path: Path,
+    canvas_bg_hex: str,
+    icon_bg_hex: str,
+    mark_hex: str,
+) -> str:
     content = colors_path.read_text(encoding="utf-8")
+    updated, canvas_count = re.subn(
+        r'(<color\s+name="launch_background">)#[0-9A-Fa-f]{6,8}(</color>)',
+        rf"\g<1>{canvas_bg_hex.upper()}\g<2>",
+        content,
+    )
+    if canvas_count == 0:
+        raise RuntimeError(f"Could not locate launch_background in {colors_path}")
     updated, bg_count = re.subn(
         r'(<color\s+name="launch_icon_background">)#[0-9A-Fa-f]{6,8}(</color>)',
         rf"\g<1>{icon_bg_hex.upper()}\g<2>",
-        content,
+        updated,
     )
     if bg_count == 0:
         raise RuntimeError(f"Could not locate launch_icon_background in {colors_path}")
@@ -1442,7 +1545,7 @@ let lightRimAlpha = CGFloat((defaultCfg["borderAlpha"] as? NSNumber)?.doubleValu
 let rimHex = (canvas["launchLogoRimColor"] as? String) ?? "#FFFFFF"
 let rimAlpha = CGFloat((canvas["launchLogoRimAlpha"] as? NSNumber)?.doubleValue ?? 0.12)
 let topRimHex = (canvas["launchLogoTopRimColor"] as? String) ?? "#FFFFFF"
-let topRimAlpha = CGFloat((canvas["launchLogoTopRimAlpha"] as? NSNumber)?.doubleValue ?? 0.14)
+let topRimAlpha = CGFloat((canvas["launchLogoTopRimAlpha"] as? NSNumber)?.doubleValue ?? 0.0)
 for (suffix, px) in [("@2x", 192), ("@3x", 288)] {
     savePNG(
         renderLaunchIcon(defaultImg, size: px, rimHex: lightRimHex, rimAlpha: lightRimAlpha, topRimHex: lightRimHex, topRimAlpha: 0.0),
@@ -1711,13 +1814,32 @@ svg {{ width: 1024px; height: 1024px; display: block; }}
     from PIL import ImageDraw
     launch_dir = repo_root / "apps" / "ios" / "App" / "Resources" / "Assets.xcassets" / "LaunchIcon.imageset"
     launch_dir.mkdir(parents=True, exist_ok=True)
-    for src_img, stem in ((default_img, "LaunchIcon"), (dark_img, "LaunchIcon-Dark")):
+    default_cfg = spec["canvas"].get("default", {})
+    light_rim_r, light_rim_g, light_rim_b = [round(v * 255) for v in hex_to_rgb_floats(default_cfg.get("borderColor", "#0C0D10"))]
+    light_rim_a = round(float(default_cfg.get("borderAlpha", 0.06)) * 255)
+    dark_rim_r, dark_rim_g, dark_rim_b = [round(v * 255) for v in hex_to_rgb_floats(spec["canvas"].get("launchLogoRimColor", "#FFFFFF"))]
+    dark_rim_a = round(float(spec["canvas"].get("launchLogoRimAlpha", 0.12)) * 255)
+    for src_img, stem, rim_rgba in (
+        (default_img, "LaunchIcon", (light_rim_r, light_rim_g, light_rim_b, light_rim_a)),
+        (dark_img, "LaunchIcon-Dark", (dark_rim_r, dark_rim_g, dark_rim_b, dark_rim_a)),
+    ):
         for suffix, size in (("@2x", 192), ("@3x", 288)):
             tile = src_img.resize((size, size), Image.Resampling.LANCZOS).convert("RGBA")
+            radius = round(size * 0.2237)
             mask = Image.new("L", (size, size), 0)
-            ImageDraw.Draw(mask).rounded_rectangle([0, 0, size - 1, size - 1], radius=round(size * 0.2237), fill=255)
+            ImageDraw.Draw(mask).rounded_rectangle([0, 0, size - 1, size - 1], radius=radius, fill=255)
             out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
             out.paste(tile, (0, 0), mask)
+            if rim_rgba[3] > 0:
+                stroke_w = max(1, round(size * 0.0104))
+                rim_layer = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+                ImageDraw.Draw(rim_layer).rounded_rectangle(
+                    [0, 0, size - 1, size - 1],
+                    radius=radius,
+                    outline=rim_rgba,
+                    width=stroke_w,
+                )
+                out = Image.alpha_composite(out, rim_layer)
             out.save(launch_dir / f"{stem}{suffix}.png", format="PNG", optimize=True)
 
     android_res = repo_root / "apps" / "android" / "app" / "src" / "main" / "res"
@@ -1773,8 +1895,17 @@ def compute_deterministic_outputs(repo_root: Path, brand_dir: Path, spec: dict[s
 
     colors_light = repo_root / "apps" / "android" / "app" / "src" / "main" / "res" / "values" / "colors.xml"
     colors_night = repo_root / "apps" / "android" / "app" / "src" / "main" / "res" / "values-night" / "colors.xml"
+    launch_bg = spec["canvas"].get("launchBackground", {})
+    launch_bg_light = launch_bg.get("light", "#F4F5F7")
+    launch_bg_dark = launch_bg.get("dark", "#08090A")
 
     return {
+        repo_root / "apps" / "ios" / "App" / "Resources" / "Assets.xcassets" / "LaunchBackground.colorset" / "Contents.json": (
+            generate_ios_launch_background_colorset(spec)
+        ),
+        repo_root / "apps" / "ios" / "App" / "Resources" / "Assets.xcassets" / "LaunchIcon.imageset" / "Contents.json": (
+            generate_ios_launch_icon_imageset()
+        ),
         repo_root / "apps" / "android" / "app" / "src" / "main" / "res" / "drawable" / "ic_launcher_background.xml": (
             generate_android_background_xml(spec)
         ),
@@ -1804,11 +1935,13 @@ def compute_deterministic_outputs(repo_root: Path, brand_dir: Path, spec: dict[s
         ),
         colors_light: update_android_splash_colors(
             colors_light,
+            launch_bg_light,
             spec["canvas"]["default"]["gradientTop"],
             spec["canvas"]["default"]["glyphColor"],
         ),
         colors_night: update_android_splash_colors(
             colors_night,
+            launch_bg_dark,
             spec["canvas"]["androidSplashIconBackground"],
             spec["canvas"]["dark"]["glyphColor"],
         ),
