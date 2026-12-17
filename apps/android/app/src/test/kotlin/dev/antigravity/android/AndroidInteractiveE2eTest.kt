@@ -9615,7 +9615,12 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("composer-text-input").assertIsFocused()
 
             val hidesBeforeChatTap = hideCalls.get()
-            composeRule.onNodeWithTag("chat-steps-list").performTouchInput { click() }
+            // Tap the blank left content-padding gutter of the transcript list so vertical
+            // layout adjustments (e.g. the 44dp top status slot) cannot drift a center tap
+            // onto full-width navigational cards such as card-artifact-plan.
+            composeRule.onNodeWithTag("chat-steps-list").performTouchInput {
+                click(androidx.compose.ui.geometry.Offset(x = 4f, y = centerY))
+            }
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("composer-text-input").assertIsNotFocused()
             assertTrue(
