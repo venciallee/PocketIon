@@ -317,6 +317,7 @@ extension AntigravitySessionStore {
     /// Returns `true` when `cascadeId` is a brand-new local/unsynced empty conversation (rather than an
     /// existing historical conversation whose steps failed or returned empty).
     public func isBrandNewEmptyCascade(_ cascadeId: String) -> Bool {
+        if swarmWorkerRoutes[cascadeId] != nil { return false }
         if cascadeId.isEmpty {
             return true
         }
@@ -1037,8 +1038,18 @@ extension AntigravitySessionStore {
             ?? summaries.first(where: { AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId) })
     }
 
+    internal func routingSummary(for cascadeId: String) -> CascadeSummary? {
+        let summary = Self.resolveSummary(for: cascadeId, in: summaries)
+        guard let route = swarmWorkerRoutes[cascadeId] else { return summary }
+        guard var worker = summary else { return route }
+        guard !worker.isCloud else { return worker }
+        worker.originInstanceUuid = route.originInstanceUuid
+        worker.originHostName = route.originHostName
+        return worker
+    }
+
     internal func refreshCachedActiveSummary() {
-        let resolved = Self.resolveSummary(for: activeCascadeId, in: summaries)
+        let resolved = routingSummary(for: activeCascadeId)
         nonTrackingActiveWorkspaceURI = resolved?.workspaceUri
         if cachedActiveSummary != resolved {
             cachedActiveSummary = resolved
@@ -3170,6 +3181,23 @@ extension AntigravitySessionStore {
         }
     }
 
+    public func selectSwarmWorker(_ workerId: String, name: String) {
+        guard !workerId.isEmpty, workerId != activeCascadeId else { return }
+        if let parent = routingSummary(for: activeCascadeId), !parent.isCloud,
+           let uuid = parent.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !uuid.isEmpty, uuid != "auto", uuid != "unpaired" {
+            // This route must survive drawer refresh without adding a synthetic drawer entry.
+            swarmWorkerRoutes[workerId] = CascadeSummary(
+                cascadeId: workerId, title: "@\(name)", projectSlug: "", workspaceUri: "",
+                branchName: "", status: .unspecified, stepCount: 0, currentStepIndex: 0,
+                totalSteps: 0, modelLabel: "", isCloud: false,
+                originInstanceUuid: uuid, originHostName: parent.originHostName
+            )
+            kmpEngine?.bindSwarmWorker(workerId: workerId, workerName: name, desktopUuid: uuid, hostName: parent.originHostName)
+        }
+        selectCascade(workerId, prioritizeLatestRefresh: true)
+    }
+
     public func selectCascade(_ rawCascadeId: String, prioritizeLatestRefresh: Bool = false) {
         discardPendingDraftConversation()
         let matchedIdx = summaries.firstIndex(where: { $0.cascadeId == rawCascadeId })
@@ -3286,14 +3314,14 @@ extension AntigravitySessionStore {
                 }
                 return
             }
-            let selectedSummary = summaries.first(where: { $0.cascadeId == cascadeId })
+            let selectedSummary = routingSummary(for: cascadeId)
             if shouldSyncViewedAnnotation,
                !isVerificationMode,
                isSummaryHostOnline(selectedSummary),
                !cascadeId.hasPrefix("cas-") || Self.esddFixtureCascadeIds.contains(cascadeId),
                activeHost.channel == .cloudRelay,
                let clientRef = rpcClient {
-                let targetUuid = originUuidForViewSync
+                let targetUuid = selectedSummary?.originInstanceUuid ?? originUuidForViewSync
                 Task { [weak self] in
                     do {
                         try await clientRef.markCascadeViewed(

@@ -882,10 +882,8 @@ public struct ConversationActivitySheetView: View {
                                 isFullWidth: true,
                                 accessibilityIdentifier: "btn-swarm-open-worker-\(member.name)"
                             ) {
+                                store.selectSwarmWorker(workerConvId, name: member.name)
                                 closeSheet()
-                                Task { @MainActor in
-                                    store.selectCascade(workerConvId, prioritizeLatestRefresh: true)
-                                }
                             }
                         }
 

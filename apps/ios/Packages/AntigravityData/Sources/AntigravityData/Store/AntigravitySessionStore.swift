@@ -785,6 +785,7 @@ public final class AntigravitySessionStore {
     public var remoteSearchResults: [CascadeSummary] = []
     public var isSearchingAllConversations: Bool = false
     public var manuallyCancelledCascadeIds: Set<String> = []
+    internal var swarmWorkerRoutes: [String: CascadeSummary] = [:]
     public var locallyCreatedEmptyCascadeIds: Set<String> = []
     public var lastNotificationEvent: (id: String, title: String, body: String, cascadeId: String)? = nil
     /// Direct callback fired synchronously on `MainActor` for every eligible status-transition

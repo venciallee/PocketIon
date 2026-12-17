@@ -66,6 +66,40 @@ import kotlin.test.assertTrue
 class CoreDomainStoreTest {
 
     @Test
+    fun swarmWorkerKeepsOwnerWhenSummaryIsMissingAndAfterHydration() = runTest {
+        val coordinator = AntigravityCoreCoordinator()
+        coordinator.bindSwarmWorker("worker", "reviewer", "owner", "owner-mac")
+        val route = coordinator.routingSummary("worker")
+        assertEquals("owner", route?.originInstanceUuid)
+        assertEquals(0, route?.stepCount)
+        assertEquals(null, coordinator.routingSummary("other"))
+        assertTrue(coordinator.syncState.value.summaries.none { it.cascadeId == "worker" })
+        val hydrated = CascadeSummary(
+            cascadeId = "worker", title = "Review", workspaceUri = "", status = CortexStepStatus.DONE,
+            stepCount = 123, originInstanceUuid = "selected",
+        )
+        val worker = coordinator.withSwarmOwner("worker", hydrated)
+        assertEquals("owner", worker?.originInstanceUuid)
+        assertEquals("Review", worker?.title)
+        assertEquals(123, worker?.stepCount)
+        val cloud = hydrated.copy(isCloud = true)
+        assertEquals(cloud, coordinator.withSwarmOwner("worker", cloud))
+        coordinator.conversationSyncStore.applyHydratedStepsMetadata(
+            host = RemoteHostInstance(instanceId = "selected", hostname = "other", endpointUrl = "https://example.org"),
+            cascadeId = "worker",
+            steps = listOf(CascadeStep(
+                cascadeId = "worker", stepIndex = 122, type = CortexStepType.USER_INPUT, status = CortexStepStatus.DONE,
+            )),
+            persist = false,
+        )
+        val stored = coordinator.syncState.value.summaries.first { it.cascadeId == "worker" }
+        assertEquals("owner", stored.originInstanceUuid)
+        assertEquals("owner-mac", stored.originHostName)
+        coordinator.conversationSyncStore.clear()
+        assertNull(coordinator.routingSummary("worker"))
+    }
+
+    @Test
     fun testPerHostShardPreservationKeepsOfflineHostConversationsIntact() = runTest {
         val storage = InMemoryProjectionStorage()
         storage.saveHostShards(
@@ -5419,6 +5453,15 @@ class CoreDomainStoreTest {
             )
 
             // 1. While dark-ray is still offline, syncSteps short-circuits without sending dead ProxyCommand to dark-ray
+            val worker = "peer-worker"
+            coordinator.bindSwarmWorker(worker, "monitor", darkRayUuid, "mbp01a2b3c-dark-ray")
+            val offlineWorker = assertFailsWith<AntigravityRpcError.HttpError> {
+                coordinator.syncSteps(cascadeId = worker)
+            }
+            assertEquals(503, offlineWorker.statusCode)
+            assertEquals(0, onlineMacProxyStepCalls)
+            assertEquals(0, darkRayProxyStepCalls)
+
             var offlineErr: Throwable? = null
             try {
                 coordinator.syncSteps(
@@ -5459,6 +5502,11 @@ class CoreDomainStoreTest {
                 darkRayProxyStepCalls >= 1,
                 "Expected ProxyCommand step fetch against reconnected dark-ray (protobuf + JSON fallback), got $darkRayProxyStepCalls",
             )
+            val beforeWorker = darkRayProxyStepCalls
+            val workerSteps = coordinator.forceSyncSteps(cascadeId = worker, knownStepCount = 2)
+            assertEquals(2, workerSteps.size)
+            assertTrue(darkRayProxyStepCalls > beforeWorker)
+            assertEquals(darkRayUuid, coordinator.syncState.value.summaries.first { it.cascadeId == worker }.originInstanceUuid)
             assertEquals(0, onlineMacProxyStepCalls, "Peer Mac steps must never fail over to unrelated online Mac")
             assertNull(
                 coordinator.chatState.value.stepLoadErrorText,

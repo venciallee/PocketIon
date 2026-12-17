@@ -440,10 +440,7 @@ fun AntigravityAppRoot(
         activeChatOverlay = ChatOverlaySheet.NONE
         previewFileDiffTarget = null
         previewArtifactSnapshot = null
-        val summary = coordinator.syncState.value.summaries.firstOrNull {
-            it.cascadeId == targetCid ||
-                dev.antigravity.shared.model.AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, targetCid)
-        }
+        val summary = coordinator.routingSummary(targetCid)
         val resolvedCid = summary?.cascadeId ?: targetCid
         val targetIsCloud = isCloudConversation(resolvedCid, summary)
         val conn = coordinator.connectionState.value
@@ -496,7 +493,7 @@ fun AntigravityAppRoot(
     val activeChatRouteId = (currentRoute as? AppRoute.CascadeChat)?.cascadeId
     val activeChatSummary = remember(activeChatRouteId, syncState.summaries) {
         if (activeChatRouteId.isNullOrBlank()) null
-        else syncState.summaries.firstOrNull { it.cascadeId == activeChatRouteId }
+        else coordinator.routingSummary(activeChatRouteId)
     }
     val hasAnyReachableRelayHost = remember(connectionState.availableRelayInstances) {
         connectionState.availableRelayInstances.any { it.status.isReachable }
@@ -544,7 +541,7 @@ fun AntigravityAppRoot(
         if (!isManualRetry && !recoveredHostOnline && cid.startsWith("cas-") && coordinator.chatState.value.lastFailedSendByCascadeId.containsKey(cid)) {
             return@LaunchedEffect
         }
-        val summary = coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == cid }
+        val summary = coordinator.routingSummary(cid)
         val resolvedIsCloud = isCloudConversation(cid, summary)
         lastInitialSyncedRouteId = cid
         runCatching {
@@ -790,9 +787,7 @@ fun AntigravityAppRoot(
         }
         coordinator.discardPendingDraftConversation()
         coordinator.discardUnsentEmptyLocalDrafts(excludingCascadeId = cascadeId)
-        val targetSummary = syncState.summaries.firstOrNull {
-            it.cascadeId == cascadeId || dev.antigravity.shared.model.AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
-        }
+        val targetSummary = coordinator.routingSummary(cascadeId)
         val canLoadOverNetwork = connectionState.isConnected || (
             connectionState.hasPairedBackend &&
                 connectionState.activeHost?.channel == dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY &&
