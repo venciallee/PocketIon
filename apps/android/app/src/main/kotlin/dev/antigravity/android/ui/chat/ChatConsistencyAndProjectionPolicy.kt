@@ -244,6 +244,7 @@ internal fun isReadableAgentReplyStep(step: CascadeStep): Boolean =
 internal fun isReadableBodyRow(row: CascadeTimelineRow): Boolean = when (row) {
     is CascadeTimelineRow.SingleStep -> isReadableBodyStep(row.step)
     is CascadeTimelineRow.EvidenceGroupHeader,
+    is CascadeTimelineRow.ToolGroup,
     is CascadeTimelineRow.EvidenceStepRow,
     is CascadeTimelineRow.EvidenceShowMoreRow -> false
 }
@@ -251,6 +252,7 @@ internal fun isReadableBodyRow(row: CascadeTimelineRow): Boolean = when (row) {
 internal fun isAnyDisplayContentRow(row: CascadeTimelineRow): Boolean = when (row) {
     is CascadeTimelineRow.SingleStep,
     is CascadeTimelineRow.EvidenceGroupHeader,
+    is CascadeTimelineRow.ToolGroup,
     is CascadeTimelineRow.EvidenceStepRow -> true
     is CascadeTimelineRow.EvidenceShowMoreRow -> false
 }

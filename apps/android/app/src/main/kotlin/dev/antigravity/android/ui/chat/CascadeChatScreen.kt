@@ -3367,6 +3367,7 @@ fun CascadeChatScreen(
             hasUnansweredLatestUserTurn = CascadeStep.hasUnansweredLatestUserTurn(chatState.activeSteps),
             isAwaitingHistoricalPrefix = isAwaitingHistoricalPrefix,
         )
+        val isShowingHistoryLoadPill = floatingPillKind != AndroidChatFloatingPillKind.NONE
         val activeFloatingPillTitle: String? = when (floatingPillKind) {
             AndroidChatFloatingPillKind.NONE -> null
             AndroidChatFloatingPillKind.CONNECTING ->
