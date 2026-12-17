@@ -40,6 +40,7 @@ ALL_XCUITESTS: list[str] = [
     "testSingleTapBlankAreaDismissesKeyboardOnHomeAndChat",
     "testLiveAddContextWebParityEndToEnd",
     "testQueuedMessagesInlineBubblesAndSendNowOrder",
+    "testExpandedComposerModelChipShowsFullNameWithoutClipping",
 ]
 
 ALL_UE_STATES: list[str] = [
@@ -648,6 +649,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testSingleTapBlankAreaDismissesKeyboardOnHomeAndChat",
             "testLiveAddContextWebParityEndToEnd",
             "testQueuedMessagesInlineBubblesAndSendNowOrder",
+            "testExpandedComposerModelChipShowsFullNameWithoutClipping",
         ]
         res["simulator_screens"] = ["UE07_CHAT_AND_COMPOSER"]
         res["esdd_stages"] = [1, 3, 4]
