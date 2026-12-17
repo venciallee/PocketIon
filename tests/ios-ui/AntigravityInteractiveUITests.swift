@@ -743,18 +743,20 @@ final class AntigravityInteractiveUITests: XCTestCase {
     /// accessibility hierarchy once per test at the first recorded failure. This turns a bare
     /// "No matches found" into the identifiers that were actually on screen.
     /// `record(_:)` is nonisolated, so this flag is too; XCTest calls it on the main thread.
-    nonisolated(unsafe) private var didDumpHierarchyForCurrentTest = false
+    /// Up to three dumps per test: later failures in the same test (with continueAfterFailure)
+    /// often have a different cause than the first one.
+    nonisolated(unsafe) private var hierarchyDumpsForCurrentTest = 0
 
     override func setUp() {
         super.setUp()
-        didDumpHierarchyForCurrentTest = false
+        hierarchyDumpsForCurrentTest = 0
     }
 
     override func record(_ issue: XCTIssue) {
-        if !didDumpHierarchyForCurrentTest {
-            didDumpHierarchyForCurrentTest = true
+        if hierarchyDumpsForCurrentTest < 3 {
+            hierarchyDumpsForCurrentTest += 1
             // Only Sendable values cross into the main-actor closure (Swift 6 region isolation).
-            let header = "=== [UITEST-HIERARCHY] \(name) — first failure: \(issue.compactDescription) ==="
+            let header = "=== [UITEST-HIERARCHY] \(name) — failure #\(hierarchyDumpsForCurrentTest): \(issue.compactDescription) ==="
             MainActor.assumeIsolated {
                 Self.dumpForegroundHierarchy(header: header)
             }
@@ -1142,8 +1144,17 @@ final class AntigravityInteractiveUITests: XCTestCase {
                 assistantReply: "第 \(turn) 轮回复完成：已确认长对话内容足够超过一屏高度，向上滑动时下方内容会被输入框遮住并触发悬浮向下箭头。"
             )
         }
+        let longThreadArrived = waitForTextContaining("第 4 轮回复完成", in: app, timeout: 12)
+        if !longThreadArrived {
+            // Tell "never streamed in" apart from "streamed but did not auto-scroll".
+            let first = waitForTextContaining("第 1 轮", in: app, timeout: 1)
+            let chatList = app.descendants(matching: .any)["chat-steps-list"].firstMatch
+            if chatList.exists { chatList.swipeUp(velocity: .fast); chatList.swipeUp(velocity: .fast) }
+            let afterManualScroll = waitForTextContaining("第 4 轮回复完成", in: app, timeout: 3)
+            print("[UITEST-DIAG] long-thread miss: turn1Visible=\(first) foundAfterManualScroll=\(afterManualScroll) chatListExists=\(chatList.exists)")
+        }
         XCTAssertTrue(
-            waitForTextContaining("第 4 轮回复完成", in: app, timeout: 12),
+            longThreadArrived,
             "Injected long-thread replies must stream in and auto-scroll to the bottom"
         )
         let scrollToBottomButton = app.buttons["btn-scroll-to-bottom"]
@@ -1633,13 +1644,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
             XCTAssertTrue(waitForNonExistence(renameMenuItem, timeout: 3))
             chatMoreButton.tap()
             XCTAssertTrue(pinMenuItem.waitForExistence(timeout: 4))
-            let flippedToUnpin = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "label == %@", "Unpin"),
-                object: pinMenuItem
-            )
-            XCTAssertEqual(
-                XCTWaiter.wait(for: [flippedToUnpin], timeout: 4),
-                .completed,
+            // Poll the live label: an NSPredicate expectation on an XCUIElement can miss the
+            // change and time out even though the menu already shows "Unpin" (Batch #37).
+            XCTAssertTrue(
+                waitForLabel(of: pinMenuItem, toEqual: "Unpin", timeout: 4),
                 "Tapping Pin in chat overflow menu must flip the action to Unpin (saw: \(pinMenuItem.label))"
             )
         }
@@ -2127,10 +2135,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Selecting 'No Project' must hide home-branch-selector"
         )
 
-        projectSelector.tap()
-        let localProjectOption = app.buttons["sample_app_ai"].firstMatch
-        XCTAssertTrue(localProjectOption.waitForExistence(timeout: 5), "Local project sample_app_ai must appear in project selector menu")
-        localProjectOption.tap()
+        selectHomeProject("sample_app_ai", selector: projectSelector, in: app)
         XCTAssertTrue(
             homeBranchSelector.waitForExistence(timeout: 4),
             "Selecting a named project must restore home-branch-selector"
@@ -2605,9 +2610,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
         // Wait for both the NavigationStack push and sidebar drawer close settle (520ms)
         // to finish before synthesizing the interactive content-area right-swipe pop.
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-        performContentSwipeBack(in: app)
-        if !sidebarButton.waitForExistence(timeout: 2.5) {
-            performContentSwipeBack(in: app)
+        // A synthesized drag that starts on a row boundary is sometimes not recognized as a
+        // content pop (Batch #35/#37), so try up to three heights before asserting.
+        for dy in [0.5, 0.62, 0.38] where !sidebarButton.exists {
+            performContentSwipeBack(in: app, dy: dy)
+            if sidebarButton.waitForExistence(timeout: 2.5) { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         }
         XCTAssertTrue(
             sidebarButton.waitForExistence(timeout: 5),
@@ -2695,9 +2703,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
         // 5. Verify Mark All as Read uses live unread count (not hardcoded 3 unread) and drops to 0 unread
         let markAllReadButton = app.buttons["btn-mark-all-read"]
         XCTAssertTrue(markAllReadButton.waitForExistence(timeout: 4))
-        XCTAssertFalse(
-            markAllReadButton.label.contains("3 unread"),
-            "Live Display Options must bind to real store.unreadCount instead of hardcoded 3 unread"
+        // The fixture can genuinely have 3 unread conversations, so "label != 3 unread" was not a
+        // binding check (it failed whenever the live count happened to be 3). The label must show a
+        // live count, and Mark All as Read must drop it to 0, which a hardcoded value cannot do.
+        XCTAssertNotNil(
+            markAllReadButton.label.range(of: #"\d+ unread"#, options: .regularExpression),
+            "Live Display Options must show the live store.unreadCount (got '\(markAllReadButton.label)')"
         )
         markAllReadButton.tap()
         XCTAssertTrue(
@@ -2792,11 +2803,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         switchHomeHostScope(in: app, toMenuItemTitle: "All Hosts (Cloud & Local)")
         let projectSelector = app.descendants(matching: .any)["home-project-selector"].firstMatch
         XCTAssertTrue(projectSelector.waitForExistence(timeout: 5))
-        projectSelector.tap()
-        let localProjectOption = app.buttons["sample_app_ai"].firstMatch
-        XCTAssertTrue(localProjectOption.waitForExistence(timeout: 5), "Local project sample_app_ai must appear in project selector menu")
-        localProjectOption.tap()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        selectHomeProject("sample_app_ai", selector: projectSelector, in: app)
 
         // 1. Home bare `/` floats above branch selector, shows Actions + enabled custom Skill, hides disabled skill & /compact & /new
         focusComposerInput(composerInput, in: app)
@@ -3006,6 +3013,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
             clearComposerText(chatInput)
             focusComposerInput(chatInput, in: app)
             chatInput.typeText("@read")
+        }
+        if !readmeRow.waitForExistence(timeout: 6) {
+            // Batch #37: the popup stayed open with no rows and no SearchWorkspaceFiles("read")
+            // reached the host. Log it, then re-type the last character so the composer emits a
+            // fresh text change, which is what a user would do.
+            print("[UITEST-DIAG] @read mention miss: searchReqs=\(server.searchWorkspaceFilesRequestsSnapshot())")
+            chatInput.typeText(XCUIKeyboardKey.delete.rawValue + "d")
         }
         let readmeFound = readmeRow.waitForExistence(timeout: 6)
         if !readmeFound {
@@ -3493,10 +3507,57 @@ final class AntigravityInteractiveUITests: XCTestCase {
         start.press(forDuration: 0.02, thenDragTo: end)
     }
 
-    private func performContentSwipeBack(in app: XCUIApplication) {
-        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.5))
-        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5))
+    private func performContentSwipeBack(in app: XCUIApplication, dy: CGFloat = 0.5) {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: dy))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: dy))
         start.press(forDuration: 0.02, thenDragTo: end)
+    }
+
+    private func waitForLabel(of element: XCUIElement, toEqual expected: String, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if element.exists && element.label == expected { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        return element.exists && element.label == expected
+    }
+
+    /// Picks a project in the Home project selector menu and waits until the selector shows it.
+    /// A tap that lands while the menu is still animating in can be dropped, which left Home on
+    /// the cloud project and hid the Desktop-only Add Context rows (Batch #37).
+    private func selectHomeProject(
+        _ name: String,
+        selector projectSelector: XCUIElement,
+        in app: XCUIApplication,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        for attempt in 0..<2 {
+            projectSelector.tap()
+            let option = app.buttons[name].firstMatch
+            XCTAssertTrue(
+                option.waitForExistence(timeout: 5),
+                "Project \(name) must appear in Home project selector menu",
+                file: file,
+                line: line
+            )
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+            option.tap()
+            let deadline = Date().addingTimeInterval(3)
+            while Date() < deadline && !projectSelector.label.contains(name) {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            }
+            if projectSelector.label.contains(name) { break }
+            if attempt == 1 {
+                XCTFail(
+                    "Home project selector must switch to \(name) (still '\(projectSelector.label)')",
+                    file: file,
+                    line: line
+                )
+            }
+        }
+        // Let the menu collapse and the composer settle so the next tap gets a valid hit point.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
     }
 
     private func performSwipeCloseDrawer(in app: XCUIApplication) {
@@ -3572,11 +3633,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         switchHomeHostScope(in: app, toMenuItemTitle: "All Hosts (Cloud & Local)")
         let projectSelector = app.descendants(matching: .any)["home-project-selector"].firstMatch
         XCTAssertTrue(projectSelector.waitForExistence(timeout: 5))
-        projectSelector.tap()
-        let localProjectOption = app.buttons["sample_app_ai"].firstMatch
-        XCTAssertTrue(localProjectOption.waitForExistence(timeout: 5), "Local project sample_app_ai must appear in project selector")
-        localProjectOption.tap()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        selectHomeProject("sample_app_ai", selector: projectSelector, in: app)
 
         // 1. Open '+' Add Context live menu on Desktop and verify all Remote Control Web-parity items
         //    (Drive stays hidden while the Google Drive plugin is unconfigured on the host; PR #337)

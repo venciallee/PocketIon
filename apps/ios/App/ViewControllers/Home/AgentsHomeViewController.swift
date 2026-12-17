@@ -4891,6 +4891,11 @@ public struct AgentsSidebarDrawerPanelView: View {
                 isAnimated: isVisible && (!store.isVerificationMode || store.isLiveBackendConnected),
                 size: 14
             )
+            // The arc is drawn without an accessibility element of its own, so the identifier was
+            // dropped and VoiceOver never said the row is running. Make it one labeled element,
+            // like the failed and retrying indicators above.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(lang.t("Running", "运行中"))
             .accessibilityIdentifier("loading-four-dots-\(row.id)")
         } else if row.isUnread {
             Circle()
