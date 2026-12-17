@@ -4,9 +4,13 @@ import dev.antigravity.shared.domain.ChatHistoryPageRequest
 import dev.antigravity.shared.domain.ChatHistoryTriggerSource
 import dev.antigravity.shared.domain.ChatPagingEnvironmentState
 import dev.antigravity.shared.domain.ChatPagingScopeKey
+import dev.antigravity.shared.domain.ChatStepReadSource
 import dev.antigravity.shared.domain.LocalDisplayWindowMetrics
+import dev.antigravity.shared.domain.StepDetailRepairReason
 import dev.antigravity.shared.domain.StepWindowMetrics
 import dev.antigravity.shared.domain.ViewportScrollSignals
+import dev.antigravity.shared.model.StepInterval
+import dev.antigravity.shared.model.StepWriteSemantics
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AskQuestionInteractionSpec
@@ -654,4 +658,24 @@ public object KmpBridgeHelpers {
             expectedDataVersion = expectedDataVersion,
         )
     }
+
+    // MARK: - P0 Data Consistency & Semantics Factories
+
+    public fun makeStepInterval(startIndex: Int, endIndexExclusive: Int): StepInterval =
+        StepInterval(startIndex = startIndex, endIndexExclusive = endIndexExclusive)
+
+    public fun stepWriteSemanticsFromName(rawName: String): StepWriteSemantics =
+        StepWriteSemantics.entries.firstOrNull {
+            it.name.equals(rawName.trim(), ignoreCase = true)
+        } ?: StepWriteSemantics.EARLIER_PAGE
+
+    public fun chatStepReadSourceFromName(rawName: String): ChatStepReadSource =
+        ChatStepReadSource.entries.firstOrNull {
+            it.name.equals(rawName.trim(), ignoreCase = true)
+        } ?: ChatStepReadSource.EARLIER_PAGE_EXPLICIT
+
+    public fun stepDetailRepairReasonFromName(rawName: String): StepDetailRepairReason =
+        StepDetailRepairReason.entries.firstOrNull {
+            it.name.equals(rawName.trim(), ignoreCase = true)
+        } ?: StepDetailRepairReason.DEFERRED_TOOL_DETAIL
 }

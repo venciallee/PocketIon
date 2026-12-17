@@ -778,6 +778,67 @@ public data class StepInterval(
     public fun contains(stepIndex: Int): Boolean = stepIndex in startIndex until endIndexExclusive
 }
 
+/**
+ * Explicit write authority for every trajectory step mutation.
+ *
+ * Merge logic MUST NEVER infer deletion or truncation authority from `incoming.first().stepIndex`,
+ * list count, or a stale `totalLengthHint`. Only [ROLLBACK] may truncate confirmed steps.
+ */
+@Serializable(with = StepWriteSemanticsSerializer::class)
+public enum class StepWriteSemantics {
+    /** Bounded earlier-history page: may ONLY supplement `[approvedInterval]`; ZERO delete/rollback authority outside it. */
+    EARLIER_PAGE,
+    /** Latest tail refresh / incremental catch-up: updates/appends tail while preserving earlier prefix. */
+    TAIL_REFRESH,
+    /** Live stream delta frame (`StreamAgentStateUpdates`): updates/appends changed indices without truncating. */
+    LIVE_DELTA,
+    /** Single-step or narrow tool-detail repair: upgrades matching existing step(s) without deleting or downgrading. */
+    DETAIL_REPAIR,
+    /** Authoritative snapshot (cold full load or clean newer tail adoption across a large stale-cache gap). */
+    AUTHORITATIVE_SNAPSHOT,
+    /** Authoritative rollback / revert / regeneration: truncates `stepIndex >= totalLengthHint` and invalidates old pages. */
+    ROLLBACK,
+}
+
+public object StepWriteSemanticsSerializer : ResilientEnumSerializer<StepWriteSemantics>(
+    serialName = "dev.antigravity.shared.model.StepWriteSemantics",
+    entriesProvider = { StepWriteSemantics.entries },
+    fallbackProvider = { StepWriteSemantics.EARLIER_PAGE },
+)
+
+/**
+ * Result of a semantics-aware trajectory step merge, reporting the merged list, exact changed
+ * indices/interval for incremental UI invalidation, and covered intervals.
+ */
+public data class StepSliceMergeResult(
+    public val steps: List<CascadeStep>,
+    public val changedIndices: Set<Int>,
+    public val changedInterval: StepInterval?,
+    public val coveredIntervals: List<StepInterval>,
+    public val truncatedStepsCount: Int = 0,
+    public val writeSemantics: StepWriteSemantics,
+)
+
+/**
+ * Separated timeline completeness predicates distinguishing any displayed row (including
+ * process/tool evidence groups) from readable prose body, current-turn agent reply, terminal
+ * outcome, pending approval/question interaction, and remote caught-up state.
+ */
+public data class CascadeTimelineCompleteness(
+    public val hasAnyDisplayRow: Boolean,
+    public val hasReadableBody: Boolean,
+    public val hasCurrentTurnAgentReply: Boolean,
+    public val hasTerminalOutcome: Boolean,
+    public val hasPendingInteraction: Boolean,
+    public val isRemoteCaughtUp: Boolean,
+    public val isProcessOnly: Boolean,
+    public val isLatestTurnProcessOnly: Boolean = false,
+    public val lastConfirmedStepIndex: Int? = null,
+    public val latestReadableBodyStepIndex: Int? = null,
+    public val coveredIntervals: List<StepInterval> = emptyList(),
+    public val missingGaps: List<StepInterval> = emptyList(),
+)
+
 @Serializable
 public data class CascadeStep(
     public val cascadeId: String,
@@ -1823,54 +1884,575 @@ public data class CascadeStep(
             return StepInterval(startIndex = start, endIndexExclusive = endExclusive)
         }
 
+        private fun statusProgressionRank(status: CortexStepStatus): Int = when (status) {
+            CortexStepStatus.UNSPECIFIED -> 0
+            CortexStepStatus.PENDING -> 1
+            CortexStepStatus.IN_PROGRESS -> 2
+            CortexStepStatus.WAITING, CortexStepStatus.BLOCKED -> 3
+            CortexStepStatus.DONE, CortexStepStatus.ERROR, CortexStepStatus.CANCELLED -> 4
+        }
+
+        private fun pickRicherText(existing: String?, incoming: String?, allowReplace: Boolean): String? {
+            val existingTrim = existing?.trim().orEmpty()
+            val incomingTrim = incoming?.trim().orEmpty()
+            if (existingTrim.isEmpty()) return incoming
+            if (incomingTrim.isEmpty()) return existing
+            if (allowReplace) return incoming
+            if (existingTrim == incomingTrim) return incoming
+            if (incomingTrim.length > existingTrim.length) return incoming
+            if (existingTrim.startsWith(incomingTrim) || existingTrim.contains(incomingTrim)) return existing
+            return existing
+        }
+
+        private fun mergePlannerPayload(
+            existing: PlannerResponsePayload?,
+            incoming: PlannerResponsePayload?,
+            allowReplace: Boolean,
+        ): PlannerResponsePayload? {
+            if (existing == null) return incoming
+            if (incoming == null) return existing
+            val mergedResponse = pickRicherText(existing.response, incoming.response, allowReplace).orEmpty()
+            val mergedThinking = pickRicherText(existing.thinking, incoming.thinking, allowReplace)
+            val mergedDuration = incoming.thinkingDurationSeconds ?: existing.thinkingDurationSeconds
+            val mergedMessageId = incoming.messageId?.takeIf { it.isNotBlank() } ?: existing.messageId
+            val mergedFiles = when {
+                incoming.referencedFiles.size >= existing.referencedFiles.size && incoming.referencedFiles.isNotEmpty() ->
+                    incoming.referencedFiles
+                existing.referencedFiles.isNotEmpty() -> existing.referencedFiles
+                else -> incoming.referencedFiles
+            }
+            return incoming.copy(
+                response = mergedResponse,
+                thinking = mergedThinking,
+                thinkingDurationSeconds = mergedDuration,
+                messageId = mergedMessageId,
+                referencedFiles = mergedFiles,
+            )
+        }
+
+        private fun mergeRunCommandPayload(
+            existing: RunCommandPayload?,
+            incoming: RunCommandPayload?,
+            allowReplace: Boolean,
+        ): RunCommandPayload? {
+            if (existing == null) return incoming
+            if (incoming == null) return existing
+            val sameCommand = existing.commandId == incoming.commandId ||
+                existing.commandLine.trim() == incoming.commandLine.trim()
+            if (allowReplace && !sameCommand) return incoming
+            val output = pickRicherText(existing.outputPreview, incoming.outputPreview, allowReplace = allowReplace && !incoming.outputPreview.isNullOrBlank())
+            val summary = pickRicherText(existing.summary, incoming.summary, allowReplace = allowReplace && !incoming.summary.isNullOrBlank())
+            return incoming.copy(
+                commandId = incoming.commandId.ifBlank { existing.commandId },
+                commandLine = incoming.commandLine.ifBlank { existing.commandLine },
+                proposedCommandLine = incoming.proposedCommandLine?.takeIf { it.isNotBlank() } ?: existing.proposedCommandLine,
+                cwd = incoming.cwd.ifBlank { existing.cwd },
+                exitCode = incoming.exitCode ?: existing.exitCode,
+                outputPreview = output,
+                durationMs = incoming.durationMs ?: existing.durationMs,
+                summary = summary,
+            )
+        }
+
+        private fun mergeCodeActionPayload(
+            existing: CodeActionPayload?,
+            incoming: CodeActionPayload?,
+            allowReplace: Boolean,
+        ): CodeActionPayload? {
+            if (existing == null) return incoming
+            if (incoming == null) return existing
+            val targetUri = when {
+                incoming.hasResolvedFilePath -> incoming.targetFileUri
+                existing.hasResolvedFilePath -> existing.targetFileUri
+                else -> incoming.targetFileUri.ifBlank { existing.targetFileUri }
+            }
+            val desc = when {
+                incoming.hasMeaningfulDescription && (allowReplace || incoming.description.length >= existing.description.length || !existing.hasMeaningfulDescription) ->
+                    incoming.description
+                existing.hasMeaningfulDescription -> existing.description
+                else -> incoming.description.ifBlank { existing.description }
+            }
+            val diffLines = when {
+                incoming.diffPreviewLines.isNotEmpty() && (allowReplace || incoming.diffPreviewLines.size >= existing.diffPreviewLines.size) ->
+                    incoming.diffPreviewLines
+                existing.diffPreviewLines.isNotEmpty() -> existing.diffPreviewLines
+                else -> incoming.diffPreviewLines
+            }
+            val fileContent = pickRicherText(
+                existing.fileContent,
+                incoming.fileContent,
+                allowReplace = allowReplace && !incoming.fileContent.isNullOrBlank(),
+            )
+            return incoming.copy(
+                targetFileUri = targetUri,
+                description = desc,
+                additions = if (incoming.additions == 0 && existing.additions > 0 && incoming.diffPreviewLines.isEmpty()) existing.additions else incoming.additions,
+                deletions = if (incoming.deletions == 0 && existing.deletions > 0 && incoming.diffPreviewLines.isEmpty()) existing.deletions else incoming.deletions,
+                isArtifactFile = incoming.isArtifactFile || existing.isArtifactFile,
+                startLine = incoming.startLine ?: existing.startLine,
+                endLine = incoming.endLine ?: existing.endLine,
+                diffPreviewLines = diffLines,
+                fileContent = fileContent,
+            )
+        }
+
+        private fun mergeViewFilePayload(
+            existing: ViewFilePayload?,
+            incoming: ViewFilePayload?,
+            allowReplace: Boolean,
+        ): ViewFilePayload? {
+            if (existing == null) return incoming
+            if (incoming == null) return existing
+            return incoming.copy(
+                fileUri = incoming.fileUri.ifBlank { existing.fileUri },
+                fileContent = pickRicherText(
+                    existing.fileContent,
+                    incoming.fileContent,
+                    allowReplace = allowReplace && !incoming.fileContent.isNullOrBlank(),
+                ),
+            )
+        }
+
         /**
-         * Interval-preserving merge of server steps by absolute `stepIndex`: preserves disjoint
-         * cached intervals (e.g. `[0, 3574)` + fresh tail `[3651, 3701)`), replaces overlapping
-         * indices with fresher incoming steps (keeping `createdAtEpochMs` when omitted), and
-         * trims indices `>= totalLengthHint` when the server reports a shorter trajectory after
-         * rollback/regeneration.
+         * Resolves a step-level conflict for the same `stepIndex` without losing timestamps, local
+         * media attachments, repaired tool details, or in-place body growth.
+         *
+         * When [allowOverwriteSameOrLowerRichness] is `false` (used for `EARLIER_PAGE` and
+         * `DETAIL_REPAIR`), existing richer text, higher status progression, interactions, and
+         * repaired payloads are NEVER downgraded to older or empty values.
+         */
+        public fun selectRicherStep(
+            existing: CascadeStep,
+            incoming: CascadeStep,
+            allowOverwriteSameOrLowerRichness: Boolean = false,
+        ): CascadeStep {
+            val timestamp = if (incoming.createdAtEpochMs <= 0L && existing.createdAtEpochMs > 0L) {
+                existing.createdAtEpochMs
+            } else {
+                incoming.createdAtEpochMs
+            }
+            val mediaMerged = if (existing.type == CortexStepType.USER_INPUT || incoming.type == CortexStepType.USER_INPUT) {
+                StepMediaAttachment.mergeUserStepAttachments(remote = incoming, local = existing)
+            } else {
+                incoming
+            }
+            if (allowOverwriteSameOrLowerRichness) {
+                val preservePlannerIfEmpty = existing.plannerResponse != null &&
+                    !existing.plannerResponse.response.isBlank() &&
+                    mediaMerged.type == existing.type &&
+                    mediaMerged.status == existing.status &&
+                    mediaMerged.plannerResponse?.response.isNullOrBlank()
+                val mergedPlanner = if (preservePlannerIfEmpty) {
+                    mergePlannerPayload(existing.plannerResponse, mediaMerged.plannerResponse, allowReplace = false)
+                } else {
+                    mediaMerged.plannerResponse
+                }
+                val mergedRunCmd = if (mediaMerged.type == existing.type) {
+                    mergeRunCommandPayload(existing.runCommand, mediaMerged.runCommand, allowReplace = true)
+                } else {
+                    mediaMerged.runCommand
+                }
+                val mergedCodeAct = if (mediaMerged.type == existing.type) {
+                    mergeCodeActionPayload(existing.codeAction, mediaMerged.codeAction, allowReplace = true)
+                } else {
+                    mediaMerged.codeAction
+                }
+                val mergedView = if (mediaMerged.type == existing.type) {
+                    mergeViewFilePayload(existing.viewFile, mediaMerged.viewFile, allowReplace = true)
+                } else {
+                    mediaMerged.viewFile
+                }
+                val mergedMcp = if (mediaMerged.type == existing.type && existing.mcpToolCall != null && mediaMerged.mcpToolCall != null) {
+                    mediaMerged.mcpToolCall.copy(
+                        resultPreview = mediaMerged.mcpToolCall.resultPreview?.takeIf { it.isNotBlank() }
+                            ?: existing.mcpToolCall.resultPreview,
+                        pluginName = mediaMerged.mcpToolCall.pluginName?.takeIf { it.isNotBlank() }
+                            ?: existing.mcpToolCall.pluginName,
+                    )
+                } else {
+                    mediaMerged.mcpToolCall
+                }
+                return mediaMerged.copy(
+                    createdAtEpochMs = timestamp,
+                    plannerResponse = mergedPlanner,
+                    runCommand = mergedRunCmd,
+                    codeAction = mergedCodeAct,
+                    viewFile = mergedView,
+                    mcpToolCall = mergedMcp,
+                )
+            }
+
+            // Strict non-downgrading upgrade path (EARLIER_PAGE / DETAIL_REPAIR):
+            val resolvedType = if (mediaMerged.type == CortexStepType.UNSPECIFIED && existing.type != CortexStepType.UNSPECIFIED) {
+                existing.type
+            } else {
+                mediaMerged.type
+            }
+            val resolvedStatus = if (statusProgressionRank(existing.status) > statusProgressionRank(mediaMerged.status)) {
+                existing.status
+            } else {
+                mediaMerged.status
+            }
+            val resolvedUserInput = pickRicherText(existing.userInput, mediaMerged.userInput, allowReplace = false)
+            val resolvedPlanner = mergePlannerPayload(existing.plannerResponse, mediaMerged.plannerResponse, allowReplace = false)
+            val resolvedRunCmd = mergeRunCommandPayload(existing.runCommand, mediaMerged.runCommand, allowReplace = false)
+            val resolvedCodeAct = mergeCodeActionPayload(existing.codeAction, mediaMerged.codeAction, allowReplace = false)
+            val resolvedView = mergeViewFilePayload(existing.viewFile, mediaMerged.viewFile, allowReplace = false)
+            val resolvedError = when {
+                existing.errorMessage == null -> mediaMerged.errorMessage
+                mediaMerged.errorMessage == null -> existing.errorMessage
+                else -> mediaMerged.errorMessage.copy(
+                    message = pickRicherText(existing.errorMessage.message, mediaMerged.errorMessage.message, allowReplace = false).orEmpty(),
+                    detail = pickRicherText(existing.errorMessage.detail, mediaMerged.errorMessage.detail, allowReplace = false),
+                    errorCode = mediaMerged.errorMessage.errorCode?.takeIf { it.isNotBlank() } ?: existing.errorMessage.errorCode,
+                )
+            }
+            val resolvedInteraction = when {
+                existing.requestedInteraction != null && mediaMerged.requestedInteraction == null -> existing.requestedInteraction
+                else -> mediaMerged.requestedInteraction ?: existing.requestedInteraction
+            }
+            val resolvedMcp = when {
+                existing.mcpToolCall == null -> mediaMerged.mcpToolCall
+                mediaMerged.mcpToolCall == null -> existing.mcpToolCall
+                else -> mediaMerged.mcpToolCall.copy(
+                    resultPreview = pickRicherText(existing.mcpToolCall.resultPreview, mediaMerged.mcpToolCall.resultPreview, allowReplace = false),
+                    pluginName = mediaMerged.mcpToolCall.pluginName?.takeIf { it.isNotBlank() } ?: existing.mcpToolCall.pluginName,
+                    argumentsPreview = pickRicherText(existing.mcpToolCall.argumentsPreview, mediaMerged.mcpToolCall.argumentsPreview, allowReplace = false).orEmpty(),
+                )
+            }
+            return mediaMerged.copy(
+                type = resolvedType,
+                status = resolvedStatus,
+                createdAtEpochMs = timestamp,
+                userInput = resolvedUserInput,
+                plannerResponse = resolvedPlanner,
+                taskBoundary = mediaMerged.taskBoundary ?: existing.taskBoundary,
+                runCommand = resolvedRunCmd,
+                codeAction = resolvedCodeAct,
+                viewFile = resolvedView,
+                search = mediaMerged.search ?: existing.search,
+                errorMessage = resolvedError,
+                requestedInteraction = resolvedInteraction,
+                recordedExecutionMode = mediaMerged.recordedExecutionMode ?: existing.recordedExecutionMode,
+                recordedModelId = mediaMerged.recordedModelId ?: existing.recordedModelId,
+                subagent = mediaMerged.subagent ?: existing.subagent,
+                dynamicWorkflow = mediaMerged.dynamicWorkflow ?: existing.dynamicWorkflow,
+                swarmBoard = mediaMerged.swarmBoard ?: existing.swarmBoard,
+                mcpToolCall = resolvedMcp,
+                voiceSummary = mediaMerged.voiceSummary ?: existing.voiceSummary,
+                rawTypeName = mediaMerged.rawTypeName?.takeIf { it.isNotBlank() } ?: existing.rawTypeName,
+                fallbackSummary = pickRicherText(existing.fallbackSummary, mediaMerged.fallbackSummary, allowReplace = false),
+                sourceTrajectoryId = mediaMerged.sourceTrajectoryId ?: existing.sourceTrajectoryId,
+                sourceStepIndex = mediaMerged.sourceStepIndex ?: existing.sourceStepIndex,
+                sourceCascadeId = mediaMerged.sourceCascadeId ?: existing.sourceCascadeId,
+                subagentRole = mediaMerged.subagentRole ?: existing.subagentRole,
+                subagentTypeName = mediaMerged.subagentTypeName ?: existing.subagentTypeName,
+                focusUpdate = mediaMerged.focusUpdate?.takeIf { it.isNotBlank() } ?: existing.focusUpdate,
+                stepPlan = mediaMerged.stepPlan ?: existing.stepPlan,
+            )
+        }
+
+        /**
+         * Returns the maximal contiguous trailing segment of [steps] ending at `steps.last().stepIndex`
+         * so visible chat timelines never fake contiguity across uncached historical gaps.
+         */
+        public fun contiguousTailSegment(steps: List<CascadeStep>): List<CascadeStep> {
+            val canonical = canonicalizeSteps(steps)
+            if (canonical.size <= 1) return canonical
+            var cutIdx = canonical.lastIndex
+            while (cutIdx > 0 && canonical[cutIdx].stepIndex == canonical[cutIdx - 1].stepIndex + 1) {
+                cutIdx -= 1
+            }
+            return if (cutIdx == 0) canonical else canonical.subList(cutIdx, canonical.size)
+        }
+
+        /**
+         * Explicit, write-semantics-governed trajectory merge.
+         *
+         * Enforces the P0 data-consistency invariant:
+         * - [StepWriteSemantics.EARLIER_PAGE] may ONLY supplement [approvedInterval] (fills holes
+         *   and upgrades richer content); it has ZERO authority to delete, rollback, or truncate
+         *   steps outside [approvedInterval] even if [totalLengthHint] is smaller.
+         * - [StepWriteSemantics.DETAIL_REPAIR] only upgrades matching existing indices inside
+         *   [approvedInterval] and never deletes or downgrades.
+         * - [StepWriteSemantics.TAIL_REFRESH] / [StepWriteSemantics.LIVE_DELTA] never truncate
+         *   confirmed steps and preserve repaired details and earlier prefix.
+         * - [StepWriteSemantics.AUTHORITATIVE_SNAPSHOT] adopts a clean newer tail across a large
+         *   stale-cache gap without middle holes, but never wipes a newer tail with an older slice.
+         * - [StepWriteSemantics.ROLLBACK] authoritatively truncates indices `>= totalLengthHint`.
+         */
+        public fun mergeStepSlicesWithSemantics(
+            existing: List<CascadeStep>,
+            incoming: List<CascadeStep>,
+            writeSemantics: StepWriteSemantics,
+            approvedInterval: StepInterval? = null,
+            totalLengthHint: Int? = null,
+        ): StepSliceMergeResult {
+            val canonicalExisting = canonicalizeSteps(existing)
+            val canonicalIncoming = canonicalizeSteps(incoming)
+
+            fun buildResult(
+                merged: List<CascadeStep>,
+                changed: Set<Int>,
+                truncatedCount: Int = 0,
+            ): StepSliceMergeResult {
+                val interval = if (changed.isEmpty()) {
+                    null
+                } else {
+                    StepInterval(changed.min(), changed.max() + 1)
+                }
+                return StepSliceMergeResult(
+                    steps = merged,
+                    changedIndices = changed,
+                    changedInterval = interval,
+                    coveredIntervals = coveredStepIntervals(merged),
+                    truncatedStepsCount = truncatedCount,
+                    writeSemantics = writeSemantics,
+                )
+            }
+
+            if (writeSemantics == StepWriteSemantics.ROLLBACK) {
+                val upperBound = totalLengthHint?.takeIf { it >= 0 } ?: coveredStepExtent(canonicalIncoming)
+                val truncatedCount = canonicalExisting.count { it.stepIndex >= upperBound }
+                val byIndex = LinkedHashMap<Int, CascadeStep>(canonicalExisting.size + canonicalIncoming.size)
+                val changed = linkedSetOf<Int>()
+                for (step in canonicalExisting) {
+                    if (step.stepIndex < upperBound) {
+                        byIndex[step.stepIndex] = step
+                    } else {
+                        changed.add(step.stepIndex)
+                    }
+                }
+                for (step in canonicalIncoming) {
+                    if (step.stepIndex >= upperBound) continue
+                    val prev = byIndex[step.stepIndex]
+                    val next = if (prev == null) {
+                        step
+                    } else {
+                        selectRicherStep(prev, step, allowOverwriteSameOrLowerRichness = true)
+                    }
+                    if (next != prev) changed.add(step.stepIndex)
+                    byIndex[step.stepIndex] = next
+                }
+                val merged = canonicalizeSteps(byIndex.values.sortedBy { it.stepIndex })
+                return buildResult(merged, changed, truncatedCount)
+            }
+
+            if (canonicalIncoming.isEmpty()) {
+                return buildResult(canonicalExisting, emptySet())
+            }
+
+            if (writeSemantics == StepWriteSemantics.EARLIER_PAGE) {
+                val scopedIncoming = if (approvedInterval != null) {
+                    canonicalIncoming.filter { approvedInterval.contains(it.stepIndex) }
+                } else {
+                    canonicalIncoming
+                }
+                if (scopedIncoming.isEmpty()) {
+                    return buildResult(canonicalExisting, emptySet())
+                }
+                val byIndex = LinkedHashMap<Int, CascadeStep>(canonicalExisting.size + scopedIncoming.size)
+                for (step in canonicalExisting) {
+                    byIndex[step.stepIndex] = step
+                }
+                val changed = linkedSetOf<Int>()
+                for (step in scopedIncoming) {
+                    val prev = byIndex[step.stepIndex]
+                    val next = if (prev == null) {
+                        step
+                    } else {
+                        selectRicherStep(prev, step, allowOverwriteSameOrLowerRichness = false)
+                    }
+                    if (next != prev) {
+                        changed.add(step.stepIndex)
+                        byIndex[step.stepIndex] = next
+                    }
+                }
+                val merged = canonicalizeSteps(byIndex.values.sortedBy { it.stepIndex })
+                return buildResult(merged, changed)
+            }
+
+            if (writeSemantics == StepWriteSemantics.DETAIL_REPAIR) {
+                if (canonicalExisting.isEmpty()) {
+                    return buildResult(emptyList(), emptySet())
+                }
+                val scopedIncoming = if (approvedInterval != null) {
+                    canonicalIncoming.filter { approvedInterval.contains(it.stepIndex) }
+                } else {
+                    canonicalIncoming
+                }
+                val byIndex = LinkedHashMap<Int, CascadeStep>(canonicalExisting.size)
+                for (step in canonicalExisting) {
+                    byIndex[step.stepIndex] = step
+                }
+                val changed = linkedSetOf<Int>()
+                for (step in scopedIncoming) {
+                    val prev = byIndex[step.stepIndex] ?: continue
+                    val next = selectRicherStep(prev, step, allowOverwriteSameOrLowerRichness = false)
+                    if (next != prev) {
+                        changed.add(step.stepIndex)
+                        byIndex[step.stepIndex] = next
+                    }
+                }
+                val merged = canonicalizeSteps(byIndex.values.sortedBy { it.stepIndex })
+                return buildResult(merged, changed)
+            }
+
+            if (canonicalExisting.isEmpty()) {
+                val changed = canonicalIncoming.mapTo(linkedSetOf()) { it.stepIndex }
+                return buildResult(canonicalIncoming, changed)
+            }
+
+            val firstIncoming = canonicalIncoming.first().stepIndex
+            val lastIncoming = canonicalIncoming.last().stepIndex
+            val firstExisting = canonicalExisting.first().stepIndex
+            val lastExisting = canonicalExisting.last().stepIndex
+
+            // Stale-cache large-gap clean-tail adoption: e.g. stale [0, 16) + fresh authoritative tail [272, 320).
+            if (writeSemantics == StepWriteSemantics.AUTHORITATIVE_SNAPSHOT &&
+                firstIncoming > lastExisting + 1
+            ) {
+                val mediaPreserved = StepMediaAttachment.preserveLocalMediaAcrossSync(canonicalExisting, canonicalIncoming)
+                val changed = mediaPreserved.mapTo(linkedSetOf()) { it.stepIndex }
+                return buildResult(mediaPreserved, changed)
+            }
+
+            // Disjoint older slice arriving through TAIL_REFRESH / LIVE_DELTA / AUTHORITATIVE_SNAPSHOT:
+            // NEVER wipe the newer existing tail; merge non-destructively with non-downgrading upgrade.
+            val allowOverwrite = lastIncoming + 1 >= firstExisting
+            val byIndex = LinkedHashMap<Int, CascadeStep>(canonicalExisting.size + canonicalIncoming.size)
+            for (step in canonicalExisting) {
+                byIndex[step.stepIndex] = step
+            }
+            val changed = linkedSetOf<Int>()
+            for (step in canonicalIncoming) {
+                val prev = byIndex[step.stepIndex]
+                val next = if (prev == null) {
+                    step
+                } else {
+                    selectRicherStep(prev, step, allowOverwriteSameOrLowerRichness = allowOverwrite)
+                }
+                if (next != prev) {
+                    changed.add(step.stepIndex)
+                    byIndex[step.stepIndex] = next
+                }
+            }
+            val merged = canonicalizeSteps(byIndex.values.sortedBy { it.stepIndex })
+            return buildResult(merged, changed)
+        }
+
+        /**
+         * Interval-preserving non-truncating merge of server steps by absolute `stepIndex`.
+         *
+         * Preserves disjoint cached intervals, never downgrades richer content on non-authoritative
+         * overlap, and NEVER silently truncates confirmed steps based on [totalLengthHint].
+         * For explicit rollback/truncation, call [mergeStepSlicesWithSemantics] with
+         * [StepWriteSemantics.ROLLBACK].
          */
         public fun mergeStepSlices(
             existing: List<CascadeStep>,
             incoming: List<CascadeStep>,
             totalLengthHint: Int? = null,
         ): List<CascadeStep> {
-            if (existing.isEmpty()) {
-                val filtered = if (totalLengthHint != null && totalLengthHint >= 0) {
-                    incoming.filter { it.stepIndex < totalLengthHint }
-                } else {
-                    incoming
-                }
-                return canonicalizeSteps(filtered)
+            @Suppress("UNUSED_VARIABLE")
+            val ignoredHint = totalLengthHint
+            return mergeStepSlicesWithSemantics(
+                existing = existing,
+                incoming = incoming,
+                writeSemantics = StepWriteSemantics.EARLIER_PAGE,
+                approvedInterval = null,
+                totalLengthHint = null,
+            ).steps
+        }
+
+        /** Returns `true` when [step] carries human-readable message/reply/error body content (not tool/process-only). */
+        public fun hasReadableBodyStep(step: CascadeStep): Boolean {
+            if (step.isInternalHousekeepingStep) return false
+            if (step.isErrorMessageStep) return true
+            if (step.voiceSummary != null) return true
+            return when (step.type) {
+                CortexStepType.USER_INPUT ->
+                    !step.userInput.isNullOrBlank() ||
+                        step.attachedMentions.isNotEmpty() ||
+                        step.attachedMedia.isNotEmpty()
+                CortexStepType.PLANNER_RESPONSE,
+                CortexStepType.NOTIFY_USER,
+                CortexStepType.GENERATE_IMAGE,
+                CortexStepType.READ_URL_CONTENT,
+                CortexStepType.BROWSER_SUBAGENT ->
+                    !step.plannerResponse?.response.isNullOrBlank()
+                else -> !step.plannerResponse?.response.isNullOrBlank()
             }
-            if (incoming.isEmpty()) {
-                val filtered = if (totalLengthHint != null && totalLengthHint >= 0) {
-                    existing.filter { it.stepIndex < totalLengthHint }
-                } else {
-                    existing
-                }
-                return canonicalizeSteps(filtered)
+        }
+
+        /** Returns `true` when [step] is a confirmed assistant prose reply (not thinking/tool-only). */
+        public fun isCurrentTurnAgentReplyStep(step: CascadeStep): Boolean =
+            !step.isInternalHousekeepingStep &&
+                !step.isQueuedInOutbox &&
+                (step.type == CortexStepType.PLANNER_RESPONSE || step.type == CortexStepType.NOTIFY_USER) &&
+                !step.plannerResponse?.response.isNullOrBlank()
+
+        /**
+         * Evaluates separated timeline completeness predicates so UI and telemetry never conflate
+         * a process-group header row with readable body text or the latest agent reply.
+         */
+        public fun evaluateTimelineCompleteness(
+            steps: List<CascadeStep>,
+            displayItems: List<CascadeDisplayItem> = CascadeDisplayItem.buildDisplayItems(steps),
+            knownTotalStepCount: Int = 0,
+            isRemoteSyncSettled: Boolean = false,
+            pendingOptimisticStepIndices: Set<Int> = emptySet(),
+            subagentWaitingSteps: List<CascadeStep> = emptyList(),
+        ): CascadeTimelineCompleteness {
+            val hasAnyDisplayRow = displayItems.isNotEmpty()
+            val hasReadableBody = steps.any { hasReadableBodyStep(it) }
+            val lastUserPos = steps.indexOfLast {
+                it.type == CortexStepType.USER_INPUT &&
+                    !it.isQueuedInOutbox &&
+                    it.stepIndex !in pendingOptimisticStepIndices
             }
-            val mergedByIdx = LinkedHashMap<Int, CascadeStep>(existing.size + incoming.size)
-            for (step in existing) {
-                if (totalLengthHint == null || totalLengthHint < 0 || step.stepIndex < totalLengthHint) {
-                    mergedByIdx[step.stepIndex] = step
-                }
+            val latestTurnSteps = if (lastUserPos >= 0) {
+                steps.subList(lastUserPos + 1, steps.size)
+            } else {
+                steps
             }
-            for (step in incoming) {
-                if (totalLengthHint != null && totalLengthHint >= 0 && step.stepIndex >= totalLengthHint) continue
-                val prev = mergedByIdx[step.stepIndex]
-                mergedByIdx[step.stepIndex] = if (
-                    step.createdAtEpochMs <= 0L &&
-                    prev != null &&
-                    prev.createdAtEpochMs > 0L
-                ) {
-                    step.copy(createdAtEpochMs = prev.createdAtEpochMs)
-                } else {
-                    step
-                }
+            val hasCurrentTurnAgentReply = latestTurnSteps.any { isCurrentTurnAgentReplyStep(it) }
+            val hasTerminalOutcome = hasTerminalTurnOutcome(steps)
+            val hasPendingInteraction = activeMainWaitingSteps(steps, pendingOptimisticStepIndices).isNotEmpty() ||
+                subagentWaitingSteps.any { it.isWaitingForUser }
+            val lastConfirmed = steps.asSequence()
+                .filter { !it.isQueuedInOutbox && it.stepIndex >= 0 && it.stepIndex !in pendingOptimisticStepIndices }
+                .maxOfOrNull { it.stepIndex }
+            val latestReadableBodyIdx = steps.asSequence()
+                .filter { !it.isQueuedInOutbox && hasReadableBodyStep(it) }
+                .maxOfOrNull { it.stepIndex }
+            val covered = coveredStepIntervals(steps)
+            val extent = coveredStepExtent(steps)
+            val effectiveTotal = maxOf(knownTotalStepCount, extent)
+            val gaps = if (effectiveTotal > 0) missingStepIntervals(steps, effectiveTotal) else emptyList()
+            val caughtUp = isRemoteSyncSettled && (knownTotalStepCount <= 0 || extent >= knownTotalStepCount)
+            val isProcessOnly = hasAnyDisplayRow && !hasReadableBody && !hasPendingInteraction && !hasTerminalOutcome
+            val hasLatestTurnProcessRows = latestTurnSteps.any {
+                !it.isInternalHousekeepingStep && !hasReadableBodyStep(it) && it.hasRenderableChatContent
             }
-            return canonicalizeSteps(mergedByIdx.values.sortedBy { it.stepIndex })
+            val isLatestTurnProcessOnly = hasLatestTurnProcessRows &&
+                !hasCurrentTurnAgentReply &&
+                !hasPendingInteraction &&
+                !hasTerminalOutcome
+            return CascadeTimelineCompleteness(
+                hasAnyDisplayRow = hasAnyDisplayRow,
+                hasReadableBody = hasReadableBody,
+                hasCurrentTurnAgentReply = hasCurrentTurnAgentReply,
+                hasTerminalOutcome = hasTerminalOutcome,
+                hasPendingInteraction = hasPendingInteraction,
+                isRemoteCaughtUp = caughtUp,
+                isProcessOnly = isProcessOnly,
+                isLatestTurnProcessOnly = isLatestTurnProcessOnly,
+                lastConfirmedStepIndex = lastConfirmed,
+                latestReadableBodyStepIndex = latestReadableBodyIdx,
+                coveredIntervals = covered,
+                missingGaps = gaps,
+            )
         }
 
         /**

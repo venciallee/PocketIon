@@ -1256,6 +1256,9 @@ public data class ChatHistoryPageRequest(
     public val applyToVisibleTimeline: Boolean = triggerSource == ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY,
     public val expectedConnectionGeneration: Long? = null,
     public val expectedDataVersion: Long? = null,
+    public val operationId: String? = null,
+    public val startContentRevision: Long? = null,
+    public val isAuthoritativeSnapshot: Boolean = false,
 )
 
 public enum class ChatHistoryPageSource {
@@ -1275,6 +1278,12 @@ public data class ChatHistoryPageOutcome(
     public val source: ChatHistoryPageSource,
     public val appliedToVisibleTimeline: Boolean,
     public val elapsedMs: Long,
+    /** Strictly the steps inside the approved requested interval (never an unverified full snapshot). */
+    public val pageSteps: List<CascadeStep> = emptyList(),
+    public val contentRevision: Long = 0L,
+    public val historyGeneration: Long = 0L,
+    public val coveredIntervals: List<ModelStepInterval> = emptyList(),
+    public val missingGaps: List<ModelStepInterval> = emptyList(),
 )
 
 /**
@@ -1301,7 +1310,39 @@ public interface ChatHistoryPagingTransport {
         mergedSteps: List<CascadeStep>,
         knownTotalStepCount: Int,
     ): List<CascadeStep>
+    public fun currentContentRevision(cascadeId: String): Long = 0L
+    public fun currentHistoryGeneration(cascadeId: String): Long = 0L
     public fun onExplicitLoadingStateChanged(cascadeId: String, isLoading: Boolean) {}
+    public fun onPrefetchLoadingStateChanged(cascadeId: String, isPrefetching: Boolean) {}
+
+    /**
+     * Commits strictly an approved earlier-history interval against the latest commit-time confirmed
+     * steps using `StepWriteSemantics.EARLIER_PAGE` (zero authority outside [approvedInterval]).
+     */
+    public fun applyApprovedEarlierPageToVisibleTimeline(
+        cascadeId: String,
+        pageSteps: List<CascadeStep>,
+        approvedInterval: ModelStepInterval,
+        expectedHistoryGeneration: Long?,
+        knownTotalStepCount: Int,
+        triggerSource: ChatHistoryTriggerSource,
+    ): List<CascadeStep> {
+        val scoped = pageSteps.filter { approvedInterval.contains(it.stepIndex) }
+        if (scoped.isEmpty()) return visibleSteps(cascadeId)
+        val merged = CascadeStep.mergeStepSlicesWithSemantics(
+            existing = visibleSteps(cascadeId),
+            incoming = scoped,
+            writeSemantics = dev.antigravity.shared.model.StepWriteSemantics.EARLIER_PAGE,
+            approvedInterval = approvedInterval,
+        ).steps
+        val contiguous = CascadeStep.contiguousTailSegment(merged)
+        val effectiveTotal = maxOf(knownTotalStepCount, CascadeStep.coveredStepExtent(contiguous))
+        return applyMergedStepsToVisibleTimeline(
+            cascadeId = cascadeId,
+            mergedSteps = contiguous,
+            knownTotalStepCount = effectiveTotal,
+        )
+    }
 
     @Throws(Throwable::class)
     public suspend fun fetchBoundedRange(
@@ -1450,17 +1491,18 @@ public class ChatHistoryScrollPagingEngine(
             return transport.visibleSteps(cascadeId)
         }
         val revealStart = max(contiguousFloor, (beforeStepIndex - safePageSize).coerceAtLeast(0))
-        val sliceToReveal = rangeCache.filter { it.stepIndex in revealStart until beforeStepIndex }
+        val approvedInterval = ModelStepInterval(revealStart, beforeStepIndex)
+        val sliceToReveal = rangeCache.filter { approvedInterval.contains(it.stepIndex) }
         if (sliceToReveal.isEmpty()) {
             return transport.visibleSteps(cascadeId)
         }
-        val existingVisible = transport.visibleSteps(cascadeId)
-        val merged = CascadeStep.mergeStepSlices(existing = existingVisible, incoming = sliceToReveal)
-        val effectiveTotal = maxOf(knownStepCount, CascadeStep.coveredStepExtent(merged))
-        return transport.applyMergedStepsToVisibleTimeline(
+        return transport.applyApprovedEarlierPageToVisibleTimeline(
             cascadeId = cascadeId,
-            mergedSteps = merged,
-            knownTotalStepCount = effectiveTotal,
+            pageSteps = sliceToReveal,
+            approvedInterval = approvedInterval,
+            expectedHistoryGeneration = transport.currentHistoryGeneration(cascadeId),
+            knownTotalStepCount = knownStepCount,
+            triggerSource = ChatHistoryTriggerSource.SCROLL_PROGRESS,
         )
     }
 
@@ -1584,20 +1626,21 @@ public class ChatHistoryScrollPagingEngine(
             pageSize = effectivePageSize,
         )
         if (missingRange == null) {
-            val cachedSlice = rangeCacheBefore.filter { it.stepIndex in windowStart until request.beforeStepIndex }
+            val cachedSlice = rangeCacheBefore.filter { requestedRange.contains(it.stepIndex) }
             val resultSteps = if (request.applyToVisibleTimeline && cachedSlice.isNotEmpty()) {
-                val merged = CascadeStep.mergeStepSlices(
-                    existing = transport.visibleSteps(cascadeId),
-                    incoming = cachedSlice,
-                )
-                transport.applyMergedStepsToVisibleTimeline(
+                transport.applyApprovedEarlierPageToVisibleTimeline(
                     cascadeId = cascadeId,
-                    mergedSteps = merged,
-                    knownTotalStepCount = maxOf(request.knownStepCount, CascadeStep.coveredStepExtent(merged)),
+                    pageSteps = cachedSlice,
+                    approvedInterval = requestedRange,
+                    expectedHistoryGeneration = initialScope.dataVersion,
+                    knownTotalStepCount = request.knownStepCount,
+                    triggerSource = request.triggerSource,
                 )
             } else {
                 cachedSlice
             }
+            val rangeNow = transport.cachedRangeSteps(cascadeId)
+            val totalForGaps = maxOf(request.knownStepCount, CascadeStep.coveredStepExtent(rangeNow))
             return ChatHistoryPageOutcome(
                 cascadeId = cascadeId,
                 requestedRange = requestedRange,
@@ -1606,6 +1649,11 @@ public class ChatHistoryScrollPagingEngine(
                 source = ChatHistoryPageSource.RANGE_CACHE_HIT,
                 appliedToVisibleTimeline = request.applyToVisibleTimeline && cachedSlice.isNotEmpty(),
                 elapsedMs = (monotonicClockMs() - startedAtMs).coerceAtLeast(0L),
+                pageSteps = cachedSlice,
+                contentRevision = transport.currentContentRevision(cascadeId),
+                historyGeneration = transport.currentHistoryGeneration(cascadeId),
+                coveredIntervals = CascadeStep.coveredStepIntervals(rangeNow),
+                missingGaps = if (totalForGaps > 0) CascadeStep.missingStepIntervals(rangeNow, totalForGaps) else emptyList(),
             )
         }
 
@@ -1631,7 +1679,9 @@ public class ChatHistoryScrollPagingEngine(
         val tier = transport.currentNetworkTier()
 
         policy.onRemoteRequestStarted(initialScope, missingRange, request.triggerSource)
-        if (!isSpeculative) {
+        if (isSpeculative) {
+            transport.onPrefetchLoadingStateChanged(cascadeId, true)
+        } else {
             transport.onExplicitLoadingStateChanged(cascadeId, true)
         }
 
@@ -1710,7 +1760,8 @@ public class ChatHistoryScrollPagingEngine(
                 )
             }
 
-            val fetchedSteps = readOutcome.steps
+            // Extract strictly the approved missing-range intersection even if transport returned extra steps.
+            val fetchedSteps = readOutcome.steps.filter { missingRange.contains(it.stepIndex) }
             val elapsedMs = (monotonicClockMs() - startedAtMs).coerceAtLeast(1L)
             if (fetchedSteps.isNotEmpty()) {
                 transport.recordStepsInRangeCache(cascadeId, fetchedSteps)
@@ -1740,6 +1791,8 @@ public class ChatHistoryScrollPagingEngine(
             }
 
             // Step 4: Separate cache-only write (speculative prefetch) from visible timeline reveal!
+            // Always commit strictly the approved interval against commit-time latest confirmed steps.
+            val approvedPageSteps: List<CascadeStep>
             val finalSteps = if (request.applyToVisibleTimeline && fetchedSteps.isNotEmpty()) {
                 val rangeCacheNow = transport.cachedRangeSteps(cascadeId)
                 val cachedBridgePrefix = if (windowStart < missingRange.startIndex) {
@@ -1757,19 +1810,28 @@ public class ChatHistoryScrollPagingEngine(
                 } else {
                     emptyList()
                 }
-                val merged = CascadeStep.mergeStepSlices(
-                    existing = existingVisible,
-                    incoming = cachedBridgePrefix + fetchedSteps + cachedBridgeSuffix,
+                val combinedSlice = CascadeStep.canonicalizeSteps(cachedBridgePrefix + fetchedSteps + cachedBridgeSuffix)
+                approvedPageSteps = combinedSlice
+                val commitEndExclusive = maxOf(
+                    missingRange.endIndexExclusive,
+                    if (cachedBridgeSuffix.isNotEmpty()) existingFirstIdx else missingRange.endIndexExclusive,
                 )
-                transport.applyMergedStepsToVisibleTimeline(
+                val commitStart = minOf(windowStart, combinedSlice.first().stepIndex)
+                transport.applyApprovedEarlierPageToVisibleTimeline(
                     cascadeId = cascadeId,
-                    mergedSteps = merged,
-                    knownTotalStepCount = maxOf(request.knownStepCount, CascadeStep.coveredStepExtent(merged)),
+                    pageSteps = combinedSlice,
+                    approvedInterval = ModelStepInterval(commitStart, commitEndExclusive),
+                    expectedHistoryGeneration = currentScopeAfter.dataVersion,
+                    knownTotalStepCount = request.knownStepCount,
+                    triggerSource = request.triggerSource,
                 )
             } else {
+                approvedPageSteps = fetchedSteps
                 fetchedSteps
             }
 
+            val rangeAfter = transport.cachedRangeSteps(cascadeId)
+            val totalForGaps = maxOf(request.knownStepCount, CascadeStep.coveredStepExtent(rangeAfter))
             ChatHistoryPageOutcome(
                 cascadeId = cascadeId,
                 requestedRange = requestedRange,
@@ -1778,6 +1840,11 @@ public class ChatHistoryScrollPagingEngine(
                 source = source,
                 appliedToVisibleTimeline = request.applyToVisibleTimeline && fetchedSteps.isNotEmpty(),
                 elapsedMs = elapsedMs,
+                pageSteps = approvedPageSteps,
+                contentRevision = transport.currentContentRevision(cascadeId),
+                historyGeneration = transport.currentHistoryGeneration(cascadeId),
+                coveredIntervals = CascadeStep.coveredStepIntervals(rangeAfter),
+                missingGaps = if (totalForGaps > 0) CascadeStep.missingStepIntervals(rangeAfter, totalForGaps) else emptyList(),
             )
         } catch (ce: CancellationException) {
             policy.onRemotePageCancelled(initialScope, missingRange, tier)
@@ -1793,6 +1860,8 @@ public class ChatHistoryScrollPagingEngine(
                     source = ChatHistoryPageSource.SKIPPED_POLICY_BLOCKED,
                     appliedToVisibleTimeline = false,
                     elapsedMs = (monotonicClockMs() - startedAtMs).coerceAtLeast(0L),
+                    contentRevision = transport.currentContentRevision(cascadeId),
+                    historyGeneration = transport.currentHistoryGeneration(cascadeId),
                 )
             }
             throw rej
@@ -1806,7 +1875,9 @@ public class ChatHistoryScrollPagingEngine(
             throw err
         } finally {
             withContext(NonCancellable) {
-                if (!isSpeculative) {
+                if (isSpeculative) {
+                    transport.onPrefetchLoadingStateChanged(cascadeId, false)
+                } else {
                     transport.onExplicitLoadingStateChanged(cascadeId, false)
                 }
                 if (isSpeculative && callerJob != null) {
