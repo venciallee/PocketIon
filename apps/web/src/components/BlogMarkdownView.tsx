@@ -6,7 +6,133 @@ interface BlogMarkdownViewProps {
   resolveAsset: (src: string) => string;
 }
 
+interface MediaItem {
+  rawAlt: string;
+  resolvedSrc: string;
+}
+
 const VIDEO_EXT_RE = /\.(mp4|webm|mov)(\?.*)?$/i;
+const MEDIA_LINE_RE = /^!\[([^\]]*)\]\(([^)]+)\)$/;
+
+const STUDIO_STAGE_BG =
+  'radial-gradient(ellipse 75% 55% at 50% 0%, rgba(255, 255, 255, 0.065) 0%, transparent 72%), linear-gradient(180deg, #101319 0%, #090B0F 100%)';
+
+function parseFigureAlt(rawAlt: string): { figHeader: string; figCaption: string } {
+  const dashSplit = rawAlt.split(/\s+—\s+/);
+  return {
+    figHeader: dashSplit.length > 1 ? dashSplit[0] : '',
+    figCaption: dashSplit.length > 1 ? dashSplit.slice(1).join(' — ') : rawAlt,
+  };
+}
+
+function SingleImageFigure({
+  item,
+  onOpen,
+}: {
+  item: MediaItem;
+  onOpen: (item: { src: string; alt: string }) => void;
+}) {
+  const [isPortrait, setIsPortrait] = useState(false);
+  const { figHeader, figCaption } = parseFigureAlt(item.rawAlt);
+
+  return (
+    <figure className="brand-card-shadow my-8 overflow-hidden rounded-2xl border border-brand-border bg-brand-card">
+      {figHeader && (
+        <div className="border-b border-brand-border px-5 py-3 font-mono text-[12px] font-semibold tracking-wide text-brand-ink">
+          {figHeader}
+        </div>
+      )}
+      <button
+        type="button"
+        onClick={() => onOpen({ src: item.resolvedSrc, alt: item.rawAlt })}
+        className={
+          isPortrait
+            ? 'group flex w-full cursor-zoom-in items-center justify-center px-6 py-8 transition-opacity hover:opacity-95'
+            : 'block w-full cursor-zoom-in bg-[#0B0D11] transition-opacity hover:opacity-95'
+        }
+        style={isPortrait ? { background: STUDIO_STAGE_BG } : undefined}
+        aria-label={item.rawAlt || 'Zoom image'}
+      >
+        <img
+          src={item.resolvedSrc}
+          alt={item.rawAlt}
+          decoding="async"
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            if (img.naturalWidth > 0 && img.naturalHeight > img.naturalWidth * 1.15) {
+              setIsPortrait(true);
+            }
+          }}
+          className={
+            isPortrait
+              ? 'block max-h-[540px] w-auto max-w-full rounded-[26px] border border-white/[0.1] shadow-[0_24px_60px_rgba(0,0,0,0.65)] transition-transform duration-200 group-hover:scale-[1.015]'
+              : 'block h-auto w-full'
+          }
+        />
+      </button>
+      {figCaption && (
+        <figcaption className="border-t border-brand-border px-5 py-3 text-[13px] leading-relaxed text-brand-inkSec">
+          {figCaption}
+        </figcaption>
+      )}
+    </figure>
+  );
+}
+
+function ImageGalleryGrid({
+  items,
+  onOpen,
+}: {
+  items: MediaItem[];
+  onOpen: (item: { src: string; alt: string }) => void;
+}) {
+  const gridCols =
+    items.length >= 3
+      ? 'grid-cols-1 gap-4 sm:grid-cols-3'
+      : 'grid-cols-1 gap-4 sm:grid-cols-2';
+
+  return (
+    <div className={`my-8 grid ${gridCols}`}>
+      {items.map((item, idx) => {
+        const { figHeader, figCaption } = parseFigureAlt(item.rawAlt);
+        return (
+          <figure
+            key={`${item.resolvedSrc}-${idx}`}
+            className="brand-card-shadow group flex flex-col overflow-hidden rounded-2xl border border-brand-border bg-brand-card transition-all duration-200 hover:-translate-y-0.5 hover:border-brand-borderStrong"
+          >
+            <button
+              type="button"
+              onClick={() => onOpen({ src: item.resolvedSrc, alt: item.rawAlt })}
+              className="block w-full cursor-zoom-in overflow-hidden bg-[#F7F8FA]"
+              aria-label={item.rawAlt || 'Zoom image'}
+            >
+              <img
+                src={item.resolvedSrc}
+                alt={item.rawAlt}
+                decoding="async"
+                className="block h-auto w-full transition-transform duration-300 group-hover:scale-[1.015]"
+              />
+            </button>
+            {(figHeader || figCaption) && (
+              <figcaption className="flex flex-1 flex-col justify-start gap-1 border-t border-brand-border px-3.5 py-3">
+                {figHeader && (
+                  <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-brand-ink">
+                    {figHeader}
+                  </span>
+                )}
+                {figCaption && (
+                  <span className="text-[12px] leading-relaxed text-brand-inkSec">
+                    {figCaption}
+                  </span>
+                )}
+              </figcaption>
+            )}
+          </figure>
+        );
+      })}
+    </div>
+  );
+}
 
 function renderInline(text: string): React.ReactNode[] {
   const normalized = text.replace(/<br\s*\/?>/gi, '\n');
@@ -15,7 +141,7 @@ function renderInline(text: string): React.ReactNode[] {
   return lines.map((line, lineIdx) => {
     const tokens: React.ReactNode[] = [];
     const pattern =
-      /(\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\*\*([^*]+)\*\*|`([^`]+)`|(https?:\/\/[^\s<>()]+))/g;
+      /(\[([^\]]+)\]\(((?:https?:\/\/|\/)[^\s)]+)\)|\*\*([^*]+)\*\*|\*([^*\n]+)\*|`([^`]+)`|(https?:\/\/[^\s<>()]+))/g;
     let lastIndex = 0;
     let match: RegExpExecArray | null;
 
@@ -24,12 +150,13 @@ function renderInline(text: string): React.ReactNode[] {
         tokens.push(line.slice(lastIndex, match.index));
       }
       if (match[2] && match[3]) {
+        const isInternal = match[3].startsWith('/');
         tokens.push(
           <a
             key={`${lineIdx}-${match.index}`}
             href={match[3]}
-            target="_blank"
-            rel="noreferrer"
+            target={isInternal ? undefined : '_blank'}
+            rel={isInternal ? undefined : 'noreferrer'}
             className="text-brand-ink underline decoration-brand-borderStrong underline-offset-4 transition-colors hover:opacity-80"
           >
             {match[2]}
@@ -43,23 +170,29 @@ function renderInline(text: string): React.ReactNode[] {
         );
       } else if (match[5]) {
         tokens.push(
+          <em key={`${lineIdx}-${match.index}`} className="italic text-brand-inkSec">
+            {match[5]}
+          </em>,
+        );
+      } else if (match[6]) {
+        tokens.push(
           <code
             key={`${lineIdx}-${match.index}`}
             className="rounded-md border border-brand-border bg-brand-elevated px-1.5 py-0.5 font-mono text-[13px] text-brand-ink"
           >
-            {match[5]}
+            {match[6]}
           </code>,
         );
-      } else if (match[6]) {
+      } else if (match[7]) {
         tokens.push(
           <a
             key={`${lineIdx}-${match.index}`}
-            href={match[6]}
+            href={match[7]}
             target="_blank"
             rel="noreferrer"
             className="break-all text-brand-ink underline decoration-brand-borderStrong underline-offset-4 transition-colors hover:opacity-80"
           >
-            {match[6]}
+            {match[7]}
           </a>,
         );
       }
@@ -176,17 +309,14 @@ export function BlogMarkdownView({ content, resolveAsset }: BlogMarkdownViewProp
     }
 
     // Standalone image or video: ![caption](src)
-    const mediaMatch = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(trimmed);
+    const mediaMatch = MEDIA_LINE_RE.exec(trimmed);
     if (mediaMatch) {
       const rawAlt = mediaMatch[1].trim();
       const resolvedSrc = resolveAsset(mediaMatch[2]);
       const isVideo = VIDEO_EXT_RE.test(resolvedSrc) || VIDEO_EXT_RE.test(mediaMatch[2]);
 
-      const dashSplit = rawAlt.split(/\s+—\s+/);
-      const figHeader = dashSplit.length > 1 ? dashSplit[0] : '';
-      const figCaption = dashSplit.length > 1 ? dashSplit.slice(1).join(' — ') : rawAlt;
-
       if (isVideo) {
+        const { figHeader, figCaption } = parseFigureAlt(rawAlt);
         blocks.push(
           <figure
             key={`video-${i}`}
@@ -197,53 +327,65 @@ export function BlogMarkdownView({ content, resolveAsset }: BlogMarkdownViewProp
                 {figHeader}
               </div>
             )}
-            <video
-              src={resolvedSrc}
-              controls
-              playsInline
-              preload="metadata"
-              className="block w-full bg-[#090A0D]"
-            />
+            <div
+              className="flex items-center justify-center px-5 py-7"
+              style={{ background: STUDIO_STAGE_BG }}
+            >
+              <video
+                src={resolvedSrc}
+                controls
+                playsInline
+                preload="metadata"
+                className="block max-h-[560px] w-auto max-w-full rounded-[24px] border border-white/[0.12] bg-[#090A0D] shadow-[0_24px_60px_rgba(0,0,0,0.65)]"
+              />
+            </div>
             {figCaption && (
               <figcaption className="border-t border-brand-border px-5 py-3 text-[13px] leading-relaxed text-brand-inkSec">
                 {figCaption}
               </figcaption>
             )}
           </figure>,
+        );
+        i += 1;
+        continue;
+      }
+
+      // Group consecutive non-video images (separated only by blank lines) into a side-by-side gallery
+      const startIndex = i;
+      const gallery: MediaItem[] = [{ rawAlt, resolvedSrc }];
+      i += 1;
+      while (i < lines.length) {
+        let lookahead = i;
+        while (lookahead < lines.length && !lines[lookahead].trim()) {
+          lookahead += 1;
+        }
+        if (lookahead >= lines.length) break;
+        const nextMatch = MEDIA_LINE_RE.exec(lines[lookahead].trim());
+        if (!nextMatch) break;
+        const nextResolved = resolveAsset(nextMatch[2]);
+        const nextIsVideo = VIDEO_EXT_RE.test(nextResolved) || VIDEO_EXT_RE.test(nextMatch[2]);
+        if (nextIsVideo) break;
+        gallery.push({ rawAlt: nextMatch[1].trim(), resolvedSrc: nextResolved });
+        i = lookahead + 1;
+      }
+
+      if (gallery.length === 1) {
+        blocks.push(
+          <SingleImageFigure
+            key={`img-${startIndex}`}
+            item={gallery[0]}
+            onOpen={setLightbox}
+          />,
         );
       } else {
         blocks.push(
-          <figure
-            key={`img-${i}`}
-            className="brand-card-shadow my-8 overflow-hidden rounded-2xl border border-brand-border bg-brand-card"
-          >
-            {figHeader && (
-              <div className="border-b border-brand-border px-5 py-3 font-mono text-[12px] font-semibold tracking-wide text-brand-ink">
-                {figHeader}
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={() => setLightbox({ src: resolvedSrc, alt: rawAlt })}
-              className="block w-full cursor-zoom-in bg-[#0B0D11] transition-opacity hover:opacity-95"
-              aria-label={rawAlt || 'Zoom image'}
-            >
-              <img
-                src={resolvedSrc}
-                alt={rawAlt}
-                decoding="async"
-                className="block h-auto w-full"
-              />
-            </button>
-            {figCaption && (
-              <figcaption className="border-t border-brand-border px-5 py-3 text-[13px] leading-relaxed text-brand-inkSec">
-                {figCaption}
-              </figcaption>
-            )}
-          </figure>,
+          <ImageGalleryGrid
+            key={`gallery-${startIndex}`}
+            items={gallery}
+            onOpen={setLightbox}
+          />,
         );
       }
-      i += 1;
       continue;
     }
 
@@ -401,7 +543,7 @@ export function BlogMarkdownView({ content, resolveAsset }: BlogMarkdownViewProp
       !/^---+$/.test(lines[i].trim()) &&
       !/^```/.test(lines[i].trim()) &&
       !/^>/.test(lines[i].trim()) &&
-      !/^!\[[^\]]*\]\([^)]+\)$/.test(lines[i].trim()) &&
+      !MEDIA_LINE_RE.test(lines[i].trim()) &&
       !/^::media-placeholder\[.+\]$/.test(lines[i].trim()) &&
       !/^`[^`]+`$/.test(lines[i].trim()) &&
       !lines[i].trim().startsWith('|')

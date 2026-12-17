@@ -17,33 +17,31 @@ Nine days after writing our first post, **PocketIon for iOS is officially live o
 
 Getting through first-time Apple Developer onboarding, multi-target cloud signing, and App Review took a few late nights (and one last-minute rebrand from Pocket AGY to PocketIon). Now that it's out in the wild, anyone using Antigravity on Mac or PC can keep their coding agents moving without being chained to a desk.
 
-![DEMO · POCKETION ON iOS — 18-second hands-on walkthrough: dispatch a task, check model effort and permissions, and follow live execution right from your phone.](./assets/pocketion-demo.mp4)
+![PREVIEW · POCKETION FOR iOS — 26-second App Store preview: approve requests, review code diffs line by line, switch models, and manage automations and plugins on iPhone.](./assets/pocketion-demo.mp4)
 
 ## What You Can Actually Do Away From Your Desk
 
 Most mobile developer tools feel like shrunken desktop web pages. PocketIon was built natively in Swift 6 on top of a shared Kotlin Multiplatform core so it opens fast, scrolls smoothly, and focuses strictly on the moments where your agent needs you.
 
-### 1. Follow Progress on Dynamic Island & Approve Commands in One Tap
+### 1. Approve Commands, Review Diffs & Jump Between Repos
 
-Start a refactor or test run on your computer, lock your screen, and walk away. Live Activities keep the current step visible in your Dynamic Island and on your Lock Screen. The moment your agent pauses to ask before running a terminal command, you can inspect the exact command and tap **Allow** right from your phone.
+Start a refactor or test run on your computer, lock your screen, and walk away. Live Activities keep the current step visible in your Dynamic Island and on your Lock Screen. When your agent pauses on a terminal command, inspect it and tap **Submit** right from your phone, skim syntax-highlighted file diffs with one thumb, or switch between active repositories in your workspace.
 
-![FIG 01 · LIVE APPROVALS — Track task steps, test counts, and approve or steer pending terminal commands inline.](./assets/chat-approval.png)
+![01 · APPROVE CODE — Inspect pending terminal commands and approve or redirect your agent inline.](./assets/01_approve.png)
 
-![FIG 02 · DYNAMIC ISLAND — Glance at active agent progress and pending approvals without even opening the app.](./assets/dynamic-island.png)
+![02 · CODE DIFFS — Review line-by-line additions and deletions formatted cleanly for mobile screens.](./assets/02_diff.png)
 
-### 2. Review Real Code Diffs With One Thumb
+![03 · MULTI-REPO — Resume active chats across every project and host from one sidebar.](./assets/03_multi_repo.png)
 
-Before an agent moves on to the next step, you can open **Changed files** to inspect line-by-line additions and deletions with clean mobile syntax highlighting—no horizontal pinch-zooming required.
+### 2. Switch Models, Run Automations & Manage MCP Plugins
 
-![FIG 03 · MOBILE DIFF REVIEW — Syntax-highlighted file diffs formatted for comfortable one-handed review on iPhone.](./assets/diff-review.png)
+Need extra reasoning depth for a tricky concurrency bug, or want to check whether last night's scheduled dependency audit succeeded? Switch frontier models and thinking effort (`Low` to `Max`) mid-conversation, toggle scheduled and PR-triggered **Automations**, and control your desktop **Plugins** and MCP servers from anywhere.
 
-### 3. Switch Models, Thinking Effort, and Automations on the Go
+![04 · AI MODELS — Switch models and tune thinking effort from Low to Max mid-session.](./assets/05_model.png)
 
-Need extra reasoning depth for a tricky concurrency bug, or want to check whether last night's scheduled dependency audit succeeded? Switch models and thinking effort mid-conversation, or toggle scheduled and PR-triggered **Automations** directly from your phone.
+![05 · AUTOMATIONS — Monitor nightly audits, flaky-test reports, and always-on PR triage rules.](./assets/04_automations.png)
 
-![FIG 04 · MODELS & THINKING EFFORT — Switch between frontier models and tune thinking effort from Low to Max on the fly.](./assets/model-picker.png)
-
-![FIG 05 · AUTOMATIONS HUB — Monitor nightly audits, flaky-test reports, and always-on PR triage rules from anywhere.](./assets/automations.png)
+![06 · PLUGINS & MCP — View installed desktop plugins, MCP servers, and custom agents on the go.](./assets/06_plugin.png)
 
 ## Try It in 10 Seconds (Zero Setup Required)
 
@@ -70,33 +68,31 @@ If you give PocketIon a try, I'd genuinely love to hear what breaks or what you 
 
 从申请开发者账号、配多 Target 云端签名，到中途临时从 Pocket AGY 改名成 PocketIon 再一路过审，前后折腾了好几个通宵。现在终于可以交给同样在用 Antigravity 的朋友一起用了——出门喝咖啡、坐地铁，也不用一直守在电脑前干等。
 
-![DEMO · POCKETION iOS 实机演示 — 18 秒快速上手：手机派活、调整模型思考深度与安全权限，并实时追踪执行时间线。](./assets/pocketion-demo.mp4)
+![PREVIEW · POCKETION iOS 完整预览 — 26 秒 App Store 实机预览：手机审批命令、逐行审阅 Diff、切换模型与思考深度、管理自动化与 MCP 插件。](./assets/pocketion-demo.mp4)
 
 ## 离开电脑后，用它到底能干嘛？
 
 PocketIon 没有走网页套壳的捷径，而是用纯原生 Swift 6 + 共享 Kotlin Multiplatform 内核写的。启动快、手感轻，只保留离开电脑时真正高频的几件事：
 
-### 1. 灵动岛盯进度，终端命令一键审批
+### 1. 一键审批命令、单手看 Diff、随时切仓库
 
-在电脑上把重构或测试任务丢给 Agent 后就可以锁屏出门。锁屏实时活动（Live Activities）和灵动岛会一直显示当前步骤；一旦 Agent 准备跑终端命令停下来等你确认，手机上点开就能看清完整命令，一键点 **Allow** 放行或直接纠正方向。
+在电脑上把重构或测试任务丢给 Agent 后就可以锁屏出门。一旦 Agent 准备跑终端命令停下来等你确认，手机上点开就能看清完整命令并一键放行；想确认到底改了哪几行，点进 **Changed files** 就能看到专为小屏排版的红绿 Diff；多个项目和机器之间也能在侧边栏随时切换续聊。
 
-![FIG 01 · 实时任务与命令审批 — 随时查看步骤进度、测试通过数，手机端直接审批终端命令。](./assets/chat-approval.png)
+![01 · 命令审批 — 随时查看进度与待执行的终端命令，手机端一键放行或纠正。](./assets/01_approve.png)
 
-![FIG 02 · 灵动岛实时活动 — 不用一直亮屏守着 App，抬眼就能看清 Agent 跑到哪一步。](./assets/dynamic-island.png)
+![02 · 代码 Diff — 专为手机屏幕排版的逐行增删视图，单手也能轻松 Review。](./assets/02_diff.png)
 
-### 2. 地铁上单手就能看清的代码 Diff
+![03 · 多仓库管理 — 所有项目与运行中的会话集中在一个侧边栏里，随时接着聊。](./assets/03_multi_repo.png)
 
-想确认 Agent 到底改了哪几行？点进 **Changed files**，增删高亮、文件列表和语法着色都按手机屏幕重新排过版，单手滑两下就能做完一轮 Code Review。
+### 2. 切模型思考深度、管自动化任务、连 MCP 插件
 
-![FIG 03 · 移动端代码 Diff — 专为小屏排版的代码改动视图，红绿高亮一目了然。](./assets/diff-review.png)
+遇到难啃的并发 Bug 想临时切更高思考深度，或者早上通勤想看看昨晚的依赖巡检跑过没有？直接在对话里切换模型和 Thinking effort（`Low` 到 `Max`），在 **Automations** 页面一键启停定时与 PR 触发的自动化任务，还能随时管理桌面端已装的 **Plugins** 和 MCP 服务。
 
-### 3. 随时切模型思考深度，顺手管自动化任务
+![04 · 多模型切换 — 对话中途随时切换模型，按需调整 Low 到 Max 思考深度。](./assets/05_model.png)
 
-遇到难啃的并发 Bug 想临时切更高思考深度，或者早上通勤想看看昨晚的依赖巡检跑过没有？直接在对话里切换模型和 Thinking effort，或者在 **Automations** 页面一键启停定时与 PR 触发的自动化任务。
+![05 · 自动化任务 — 随时查看每日巡检、Flaky Test 报告与自动 PR 分诊状态。](./assets/04_automations.png)
 
-![FIG 04 · 多模型与思考深度 — 对话中途随时切换模型，按需调整 Low 到 Max 思考深度。](./assets/model-picker.png)
-
-![FIG 05 · 自动化任务中心 — 随时查看每日巡检、Flaky Test 报告与自动 PR 分诊状态。](./assets/automations.png)
+![06 · 插件与 MCP — 手机端随时启停桌面端已安装的 MCP 服务与自定义 Agent。](./assets/06_plugin.png)
 
 ## 10 秒体验，不用先配电脑
 
