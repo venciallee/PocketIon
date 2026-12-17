@@ -3244,6 +3244,15 @@ public final class AntigravitySessionStore {
         }
     }
 
+    @ObservationIgnored internal var lastRunningFrame: (cid: String, generation: UInt64, extent: Int, at: Date)?
+
+    internal func hasFreshRunningTail(_ cid: String, summary: CascadeSummary, now: Date = Date()) -> Bool {
+        guard let frame = lastRunningFrame, frame.cid == cid, frame.generation == hostSwitchGeneration,
+              summary.status == .inProgress, summary.stepCount > 0, summary.stepCount == frame.extent,
+              (0..<8).contains(now.timeIntervalSince(frame.at)) else { return false }
+        return CascadeStep.coveredStepExtent(in: confirmedServerSteps(for: cid)) == frame.extent
+    }
+
     internal func applyKmpLiveChatUpdate(_ update: KmpLiveChatUpdate) {
         let rawCid = update.cascadeId
         guard !rawCid.isEmpty else { return }
@@ -3276,6 +3285,12 @@ public final class AntigravitySessionStore {
                 )
             )
             let confirmedMerged = mergeOutcome.steps
+            if cid == activeCascadeId, !serverOnlyIncoming.isEmpty {
+                let extent = CascadeStep.coveredStepExtent(in: confirmedMerged)
+                if extent >= (update.totalLength ?? 0), CascadeStep.coveredStepExtent(in: serverOnlyIncoming) == extent {
+                    lastRunningFrame = (cid, hostSwitchGeneration, extent, Date())
+                }
+            }
             self.confirmedServerStepsByCascadeId[cid] = confirmedMerged
             if mergeOutcome.nonAdjacentCachedPages.isEmpty {
                 self.prefetchedHistoryStepsByCascadeId.removeValue(forKey: cid)
@@ -3900,7 +3915,9 @@ public final class AntigravitySessionStore {
                         let existingLoadedSteps = self.stepsByCascadeId[preferredCid] ?? self.stepsByCascadeId[matchedKey] ?? []
                         let existingLoadedExtent = CascadeStep.coveredStepExtent(in: existingLoadedSteps)
                         let hasUnfetchedSteps = merged.stepCount > existingLoadedExtent
-                        if isViewingThisChat && (hasUnfetchedSteps || meaningfulStatusChanged || (timestampAdvanced && isActivelyRunningOrWaiting)) {
+                        let needsTimestampRead = timestampAdvanced && isActivelyRunningOrWaiting
+                            && !self.hasFreshRunningTail(preferredCid, summary: merged)
+                        if isViewingThisChat && (hasUnfetchedSteps || meaningfulStatusChanged || needsTimestampRead) {
                             shouldSyncActiveChat = true
                         } else if !isViewingThisChat && isActivelyRunningOrWaiting && (stepCountAdvanced || hasUnfetchedSteps) {
                             self.scheduleBoundedRunningApprovalCatchUp(

@@ -311,6 +311,17 @@ public class AntigravityCoreCoordinator(
     private val lastNotifiedSignatureByCascadeId = MutableStateFlow<Map<String, String>>(emptyMap())
     private val notificationEventSeq = MutableStateFlow(0L)
     private var liveChatStreamJob: Job? = null
+    private var lastChatFrame: Triple<String, String?, Long>? = null
+
+    /** Only suppress redundant summary reads. Recovery, manual refresh and the watchdog bypass this. */
+    public fun hasFreshRunningTail(cascadeId: String, host: String?, stepCount: Int): Boolean {
+        val frame = lastChatFrame ?: return false
+        if (frame.first != cascadeId || frame.second != host || liveChatStreamCascadeId != cascadeId ||
+            liveChatStreamJob?.isActive != true || currentTimeMillis() - frame.third !in 0L until 8_000L
+        ) return false
+        val confirmed = chatStore.confirmedServerSteps(cascadeId)
+        return stepCount > 0 && CascadeStep.coveredStepExtent(confirmed) == stepCount
+    }
     private var liveChatStreamCascadeId: String? = null
     private var liveChatStreamIsCloud: Boolean = false
     private var liveChatStreamInstanceUuidOverride: String? = null
@@ -4703,6 +4714,11 @@ public class AntigravityCoreCoordinator(
                                             monitor.lastMeaningfulUpdateMs = nowMs
                                         }
                                         val effectiveExtent = CascadeStep.coveredStepExtent(effectiveSteps)
+                                        if (update.steps.isNotEmpty() && CascadeStep.coveredStepExtent(update.steps) == effectiveExtent &&
+                                            effectiveExtent >= (update.totalLength ?: 0)
+                                        ) {
+                                            lastChatFrame = Triple(cascadeId, targetUuid, nowMs)
+                                        }
                                         val prevExtent = CascadeStep.coveredStepExtent(prevSteps)
                                         val emittedUpdate = if (effectiveSteps.isNotEmpty() && effectiveSteps != update.steps) {
                                             update.copy(
@@ -5098,15 +5114,23 @@ public class AntigravityCoreCoordinator(
         knownStepCount: Int,
     ): List<CascadeStep> {
         val existing = chatStore.confirmedServerSteps(cascadeId)
-        val hasContiguousExisting = !isCloud && CascadeStep.hasContiguousStepRange(existing)
-        if (hasContiguousExisting && !client.isBinaryProtobufStepsUnsupported(targetUuid)) {
+        val tailStart = when {
+            isCloud -> null
+            CascadeStep.hasContiguousStepRange(existing) -> 0
+            else -> CascadeStep.sparseTailStart(existing, knownStepCount)
+        }
+        if (tailStart != null && !client.isBinaryProtobufStepsUnsupported(targetUuid) &&
+            knownStepCount.toLong() - existing.last().stepIndex <= 24L
+        ) {
             val baseIndex = existing.first().stepIndex
             val lastIndex = existing.last().stepIndex
             // Anchor 2 steps back (or back to the earliest non-terminal step) so both an optimistic
             // local USER_INPUT at the tail AND any earlier async/background IN_PROGRESS step are refreshed.
             val defaultAnchorPos = maxOf(0, existing.size - 2)
-            val earliestNonTerminalPos = CascadeStep.earliestNonTerminalStepIndex(existing)
-            val minBacktrackPos = maxOf(0, existing.size - AntigravityKmpRpcClient.MAX_LIVE_NON_TERMINAL_BACKTRACK)
+            val minBacktrackPos = maxOf(tailStart, existing.size - AntigravityKmpRpcClient.MAX_LIVE_NON_TERMINAL_BACKTRACK)
+            val earliestNonTerminalPos = CascadeStep.earliestNonTerminalStepIndex(
+                existing.subList(minBacktrackPos, existing.size),
+            ).let { if (it < 0) -1 else minBacktrackPos + it }
             val anchorPos = if (earliestNonTerminalPos in minBacktrackPos until defaultAnchorPos) {
                 earliestNonTerminalPos
             } else {
@@ -5270,6 +5294,7 @@ public class AntigravityCoreCoordinator(
     private fun stopLiveChatStreamOnly() {
         liveChatStreamJob?.cancel()
         liveChatStreamJob = null
+        lastChatFrame = null
         liveChatStreamCascadeId = null
         liveChatStreamIsCloud = false
         liveChatStreamInstanceUuidOverride = null
@@ -12960,8 +12985,10 @@ public class AntigravityCoreCoordinator(
                         }
                         if (decision.shouldVerifySessionSync) {
                             val stalledCid = chatStore.state.value.activeCascadeId
-                            if (stalledCid.isNotBlank()) {
-                                val stalledSummary = syncSnapshot.summaries.firstOrNull { it.cascadeId == stalledCid }
+                            val stalledSummary = syncSnapshot.summaries.firstOrNull { it.cascadeId == stalledCid }
+                            val fresh = stalledSummary?.status == CortexStepStatus.IN_PROGRESS &&
+                                hasFreshRunningTail(stalledCid, stalledSummary.originInstanceUuid, stalledSummary.stepCount)
+                            if (stalledCid.isNotBlank() && !fresh) {
                                 scope.launch {
                                     try {
                                         syncSteps(

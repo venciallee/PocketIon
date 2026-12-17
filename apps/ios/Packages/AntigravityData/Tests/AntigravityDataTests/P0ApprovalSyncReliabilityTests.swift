@@ -604,6 +604,46 @@ final class P0ApprovalSyncReliabilityTests: XCTestCase {
         XCTAssertTrue(coordinator.activePendingApprovals(hostId: "host-a").isEmpty)
     }
 
+    func testFreshFrameOnlyCoversSameRunningTailOnSameHost() throws {
+        let host = RemoteHostInstance(instanceId: "host-a", hostname: "demo-mac", channel: .cloudRelay,
+            endpointURL: try XCTUnwrap(URL(string: "https://example.org")), isOnline: true)
+        let store = AntigravitySessionStore(activeHost: host, createInitialRPCClient: false)
+        let cid = "demo-active"
+        store.activeCascadeId = cid
+        var summary = makeSummary(cascadeId: cid, hostId: "host-a", status: .inProgress, stepCount: 40)
+        store.applyKmpLiveChatUpdate(KmpLiveChatUpdate(cascadeId: cid,
+            steps: [makeDoneStep(cascadeId: cid, stepIndex: 39)], totalLength: 40))
+        let at = try XCTUnwrap(store.lastRunningFrame?.at)
+        XCTAssertTrue(store.hasFreshRunningTail(cid, summary: summary, now: at.addingTimeInterval(5)))
+        XCTAssertFalse(store.hasFreshRunningTail(cid, summary: summary, now: at.addingTimeInterval(8)))
+        summary.stepCount = 41
+        XCTAssertFalse(store.hasFreshRunningTail(cid, summary: summary, now: at))
+        summary.stepCount = 40
+        summary.status = .waiting
+        XCTAssertFalse(store.hasFreshRunningTail(cid, summary: summary, now: at))
+        summary.status = .inProgress
+        store.hostSwitchGeneration += 1
+        XCTAssertFalse(store.hasFreshRunningTail(cid, summary: summary, now: at))
+    }
+
+    func testActiveChatSkipsFreshApprovalReadButRecovers() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let coordinator = ApprovalSyncCoordinator(clock: { base })
+        let cid = "cas-active"
+        let summary = makeSummary(cascadeId: cid, hostId: "host-a", status: .inProgress, stepCount: 40, updatedAt: base)
+        coordinator.onSummaryBatchReceived(hostId: "host-a", summaries: [summary], now: base)
+        coordinator.onStepPageReceived(hostId: "host-a", cascadeId: cid,
+            steps: [makeDoneStep(cascadeId: cid, stepIndex: 39)], coveredStartIndex: 39,
+            coveredEndExclusive: 40, totalStepCount: 40, now: base)
+        func count(_ seconds: Double, _ reason: CatchUpReason) -> Int {
+            coordinator.planBoundedCatchUp(hostId: "host-a", activeCascadeId: cid,
+                summaries: [summary], reason: reason, now: base.addingTimeInterval(seconds)).count
+        }
+        XCTAssertEqual(count(5, .runningStaleCheck), 0)
+        XCTAssertEqual(count(6, .streamReconnect), 1)
+        XCTAssertEqual(count(16, .runningStaleCheck), 1)
+    }
+
     // MARK: - T19 & T23: Long 3701-Step Bounded Window & Failure Backoff (No Retry Storm)
 
     func testT19_T23_LongConversation3701StepsStaysBoundedAndBackoffPreventsRetryStorm() {

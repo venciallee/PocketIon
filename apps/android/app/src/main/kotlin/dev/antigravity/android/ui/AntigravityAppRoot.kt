@@ -671,6 +671,9 @@ fun AntigravityAppRoot(
             summaryStatus = summary?.status,
         )
         if (!decision.shouldSync) return@LaunchedEffect
+        if (summary?.status == CortexStepStatus.IN_PROGRESS &&
+            coordinator.hasFreshRunningTail(cid, summary.originInstanceUuid, summary.stepCount)
+        ) return@LaunchedEffect
         val syncKey = AndroidChatSyncKey(
             cascadeId = cid,
             summaryStepCount = summary?.stepCount ?: 0,

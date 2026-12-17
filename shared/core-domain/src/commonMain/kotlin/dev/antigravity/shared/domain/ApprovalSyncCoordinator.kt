@@ -991,7 +991,12 @@ public class ApprovalSyncCoordinator(
                     activeSummary.status == CortexStepStatus.WAITING ||
                     activeSummary.status == CortexStepStatus.BLOCKED
                 val forceOnRecovery = reason == CatchUpReason.FOREGROUND_RECOVERY || reason == CatchUpReason.STREAM_RECONNECT
-                if (canRetry && (hasGap || isActiveStatus || forceOnRecovery)) {
+                val approvalDue = conv?.lastApprovalVerifiedAtMs?.let {
+                    nowMs - it !in 0L until runningQueueStaleMs
+                } ?: true
+                val urgent = activeSummary.status == CortexStepStatus.WAITING ||
+                    activeSummary.status == CortexStepStatus.BLOCKED
+                if (canRetry && (hasGap || urgent || (isActiveStatus && approvalDue) || forceOnRecovery)) {
                     val (start, count) = computeBoundedDeltaRange(
                         localExtent = localExtent,
                         serverStepCount = activeSummary.stepCount,

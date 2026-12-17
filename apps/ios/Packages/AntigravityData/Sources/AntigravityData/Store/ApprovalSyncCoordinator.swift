@@ -1410,7 +1410,11 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
             let hasGap = activeSummary.stepCount > localExtent
             let isActiveStatus = activeSummary.status == .inProgress || activeSummary.status == .pending || activeSummary.status == .waiting || activeSummary.status == .blocked
             let forceOnRecovery = reason == .foregroundRecovery || reason == .streamReconnect
-            if canRetry && (hasGap || isActiveStatus || forceOnRecovery) {
+            let approvalDue = conv?.lastApprovalVerifiedAt.map {
+                !(0..<runningQueueStaleSeconds).contains(ts.timeIntervalSince($0))
+            } ?? true
+            let urgent = activeSummary.status == .waiting || activeSummary.status == .blocked
+            if canRetry && (hasGap || urgent || (isActiveStatus && approvalDue) || forceOnRecovery) {
                 let (start, count) = computeBoundedDeltaRange(localExtent: localExtent, serverStepCount: activeSummary.stepCount)
                 addBoundedItem(
                     cid: activeSummary.cascadeId,

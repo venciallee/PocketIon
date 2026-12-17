@@ -172,6 +172,9 @@ class P0ApprovalSyncReliabilityTest {
         coordinator.onSummaryBatchReceived("host-a", listOf(summary), nowMs = nowMs)
         coordinator.onStepPageReceived("host-a", cid, listOf(makeDoneStep(cid, 39)), 30, 40, 40, nowMs = nowMs)
 
+        assertTrue(coordinator.planBoundedCatchUp("host-a", cid, listOf(summary), nowMs = nowMs + 5_000).isEmpty())
+        assertEquals(1, coordinator.planBoundedCatchUp("host-a", cid, listOf(summary.copy(stepCount = 41)), nowMs = nowMs + 6_000).size)
+        assertEquals(1, coordinator.planBoundedCatchUp("host-a", cid, listOf(summary), nowMs = nowMs + 16_000).size)
         nowMs += 35_000L
         val plan = coordinator.planBoundedCatchUp("host-a", activeCascadeId = null, summaries = listOf(summary), nowMs = nowMs)
         assertEquals(1, plan.size)

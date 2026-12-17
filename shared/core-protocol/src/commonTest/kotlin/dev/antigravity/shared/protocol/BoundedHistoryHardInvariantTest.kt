@@ -360,25 +360,33 @@ class BoundedHistoryHardInvariantTest {
                 client.resolveCloudRelayInstance()
                 val discontIndices = (0..199).toList() + (777..877).toList()
                 assertEquals(301, discontIndices.size)
-                val cached = buildCachedSteps(discontIndices, cid)
+                val cached = buildCachedSteps(discontIndices, cid, nonTerminalIndex = 100)
                 val result = client.fetchAllTrajectorySteps(
                     cascadeId = cid,
                     knownStepCount = total,
                     existingSteps = cached,
                     preferTailOnly = true,
                 )
-                assertEquals(20, result.size)
+                assertEquals(discontIndices, result.map { it.stepIndex })
                 val stepCalls = calls.filter { it.rpcMethod == "GetCascadeTrajectorySteps" }
-                assertEquals(listOf(858), stepCalls.map { it.protoStepOffset }, "Discontinuous cache with coveredExtent=878 must fetch bounded tail 858, NEVER 0")
-                val diagLines = client.recentProtocolDiagnosticsSnapshot().joinToString("\n")
-                assertTrue(diagLines.contains("existingFirst=0"), "Missing existingFirst in diag: $diagLines")
-                assertTrue(diagLines.contains("existingLast=877"), "Missing existingLast in diag: $diagLines")
-                assertTrue(diagLines.contains("coveredExtent=878"), "Missing coveredExtent in diag: $diagLines")
-                assertTrue(diagLines.contains("contiguous=false"), "Missing contiguous=false in diag: $diagLines")
-                assertTrue(diagLines.contains("deltaSkip=non_contiguous"), "Missing deltaSkip=non_contiguous in diag: $diagLines")
-                assertTrue(diagLines.contains("actualStepOffset=858"), "Missing actualStepOffset=858 in diag: $diagLines")
+                assertEquals(listOf(877), stepCalls.map { it.protoStepOffset })
                 assertEquals(0L, trace.countersSnapshot().fullHistoryFetchCount)
                 assertEquals(1L, trace.countersSnapshot().boundedPageFetchCount)
+            }
+
+            // A hole inside the recent window still requires a bounded repair.
+            run {
+                val calls = mutableListOf<RecordedWireCall>()
+                val client = createRelayClient(instanceUuid, calls, OperationDiagnosticTrace()) { call ->
+                    val offset = call.protoStepOffset ?: 0
+                    val b64 = buildBinaryChatSteps(offset until total).toByteString().base64()
+                    HttpStatusCode.OK to """["$b64",[["content-type","application/proto"]]]"""
+                }
+                client.resolveCloudRelayInstance()
+                val cached = buildCachedSteps((777..877).filterNot { it == 870 }, cid)
+                val result = client.fetchAllTrajectorySteps(cascadeId = cid, knownStepCount = total, existingSteps = cached)
+                assertEquals((858..877).toList(), result.map { it.stepIndex })
+                assertEquals(listOf(858), calls.filter { it.rpcMethod == "GetCascadeTrajectorySteps" }.map { it.protoStepOffset })
             }
 
             // Case 2B (EXACT SINGLE-OUTLIER REPRO): 878 steps, 301 cached = step 144 + contiguous [578..877]
@@ -400,14 +408,9 @@ class BoundedHistoryHardInvariantTest {
                     existingSteps = cached,
                     preferTailOnly = true,
                 )
-                assertEquals(20, result.size)
+                assertEquals(outlierIndices, result.map { it.stepIndex })
                 val stepCalls = calls.filter { it.rpcMethod == "GetCascadeTrajectorySteps" }
-                assertEquals(listOf(858), stepCalls.map { it.protoStepOffset }, "Step 144 + [578..877] discontinuous cache must fetch bounded tail 858, NEVER 0")
-                val diagLines = client.recentProtocolDiagnosticsSnapshot().joinToString("\n")
-                assertTrue(diagLines.contains("existingFirst=144"))
-                assertTrue(diagLines.contains("existingLast=877"))
-                assertTrue(diagLines.contains("coveredExtent=878"))
-                assertTrue(diagLines.contains("contiguous=false"))
+                assertEquals(listOf(877), stepCalls.map { it.protoStepOffset })
                 assertEquals(0L, trace.countersSnapshot().fullHistoryFetchCount)
             }
 
@@ -640,7 +643,7 @@ class BoundedHistoryHardInvariantTest {
                     knownStepCount = total,
                     existingSteps = warmCache,
                 )
-                assertEquals(20, warm.size)
+                assertEquals(warmCache.map { it.stepIndex }, warm.map { it.stepIndex })
 
                 // 3. Reconnect with forceRefresh = true after pool reset
                 client.resetTransportConnectionPool(reason = "reconnect_test", force = true, includeStreaming = true, includeUnary = false)
@@ -657,10 +660,7 @@ class BoundedHistoryHardInvariantTest {
 
                 val stepCalls = calls.filter { it.rpcMethod == "GetCascadeTrajectorySteps" }
                 assertEquals(3, stepCalls.size)
-                assertTrue(
-                    stepCalls.all { (it.protoStepOffset ?: 0) == total - 20 },
-                    "All cold/warm/reconnect calls on $total-step chat must stay at ${total - 20}, got: $stepCalls",
-                )
+                assertEquals(listOf(total - 20, total - 1, total - 20), stepCalls.map { it.protoStepOffset })
                 val counters = trace.countersSnapshot()
                 assertEquals(0L, counters.fullHistoryFetchCount)
                 assertEquals(3L, counters.boundedPageFetchCount)

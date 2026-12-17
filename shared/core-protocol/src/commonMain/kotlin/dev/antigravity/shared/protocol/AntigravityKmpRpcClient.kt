@@ -9301,7 +9301,12 @@ public class AntigravityKmpRpcClient(
         onError: ((Throwable) -> Unit)? = null,
         onSkipReason: ((String) -> Unit)? = null,
     ): List<CascadeStep>? {
-        if (!CascadeStep.hasContiguousStepRange(existingSteps)) {
+        val tailStart = when {
+            CascadeStep.hasContiguousStepRange(existingSteps) -> 0
+            enforceBounded -> CascadeStep.sparseTailStart(existingSteps, knownStepCount)
+            else -> null
+        }
+        if (tailStart == null) {
             onSkipReason?.invoke("non_contiguous")
             return null
         }
@@ -9322,7 +9327,9 @@ public class AntigravityKmpRpcClient(
             return null
         }
 
-        val earliestNonTerminalPos = CascadeStep.earliestNonTerminalStepIndex(existingSteps)
+        val earliestNonTerminalPos = CascadeStep.earliestNonTerminalStepIndex(
+            existingSteps.subList(tailStart, existingSteps.size),
+        ).let { if (it < 0) -1 else tailStart + it }
         val anchorPos = if (earliestNonTerminalPos >= 0) {
             minOf(existingSteps.size - 1, earliestNonTerminalPos)
         } else {

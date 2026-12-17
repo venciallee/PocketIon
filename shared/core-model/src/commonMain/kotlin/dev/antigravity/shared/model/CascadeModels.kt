@@ -1733,6 +1733,17 @@ public data class CascadeStep(
             return true
         }
 
+        /** Only ignore older holes if the entire recent window is ordered and already present. */
+        public fun sparseTailStart(steps: List<CascadeStep>, knownCount: Int): Int? {
+            val start = steps.size - 20
+            if (start <= 0 || knownCount <= 0 || knownCount < steps.last().stepIndex + 1) return null
+            if (!hasContiguousStepRange(steps.subList(start, steps.size))) return null
+            for (i in 0 until start) {
+                if (steps[i].stepIndex < 0 || steps[i].stepIndex >= steps[i + 1].stepIndex) return null
+            }
+            return start
+        }
+
         /**
          * Returns the highest server step count covered by [steps] (`max(size, last.stepIndex + 1)`),
          * so tail-cached slices (`790..837`) accurately compare against `summary.stepCount` (`838`).

@@ -1465,7 +1465,10 @@ extension AntigravitySessionStore {
                             self.lastBackendActivityAt = Date()
                             continue
                         }
-                        if smartDecision.shouldVerifySessionSync && !self.activeCascadeId.isEmpty {
+                        if smartDecision.shouldVerifySessionSync && !self.activeCascadeId.isEmpty,
+                           self.routingSummary(for: self.activeCascadeId).map({
+                               !self.hasFreshRunningTail(self.activeCascadeId, summary: $0)
+                           }) ?? true {
                             self.syncStepsForCascade(
                                 self.activeCascadeId,
                                 pollUntilIdle: false,
@@ -2649,7 +2652,9 @@ extension AntigravitySessionStore {
                     }
                     let existingLoadedExtent = CascadeStep.coveredStepExtent(in: stepsByCascadeId[cid] ?? [])
                     let hasUnfetchedSteps = merged.stepCount > existingLoadedExtent
-                    if cid == activeCascadeId && (stepCountAdvanced || hasUnfetchedSteps || statusChanged || (timestampAdvanced && isActivelyRunningOrWaiting)) {
+                    let needsActivityRead = (stepCountAdvanced || (timestampAdvanced && isActivelyRunningOrWaiting))
+                        && !hasFreshRunningTail(cid, summary: merged)
+                    if cid == activeCascadeId && (needsActivityRead || hasUnfetchedSteps || statusChanged) {
                         activeChatNeedsStepSync = true
                     } else if cid != activeCascadeId && isActivelyRunningOrWaiting && (stepCountAdvanced || hasUnfetchedSteps) {
                         scheduleBoundedRunningApprovalCatchUp(
@@ -2739,10 +2744,14 @@ extension AntigravitySessionStore {
 
         if let single = singleEvent {
             let cid = single.cascadeId
-            if cid == activeCascadeId {
-                activeChatNeedsStepSync = true
-            }
             let newStatus = CortexStepStatus.from(jsonName: single.statusRaw)
+            if cid == activeCascadeId {
+                let covered = summaries.first(where: { $0.cascadeId == cid }).map {
+                    $0.status == newStatus && (single.stepCount ?? $0.stepCount) == $0.stepCount
+                        && hasFreshRunningTail(cid, summary: $0)
+                } ?? false
+                if !covered { activeChatNeedsStepSync = true }
+            }
             if let idx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
                 var updated = summaries[idx]
                 updated.status = newStatus
