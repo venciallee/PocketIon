@@ -1,5 +1,24 @@
 import Foundation
 
+/// Preserve the exact host destination until preview dispatch. Only shorten it for display or copy.
+public enum MarkdownFileReference {
+    public static func actionURL(for destination: String) -> URL? {
+        var components = URLComponents()
+        components.scheme = "antigravity-ref"
+        components.host = "copy"
+        components.queryItems = [URLQueryItem(name: "ref", value: destination)]
+        return components.url
+    }
+
+    public static func destination(from url: URL) -> String? {
+        guard url.scheme == "antigravity-ref", url.host == "copy",
+              let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "ref" })?.value,
+              !value.isEmpty else { return nil }
+        return value
+    }
+}
+
 // MARK: - AST Models (`Sendable`, Pure Swift 6, Zero UIKit Dependency)
 
 public enum MarkdownAlertKind: String, Sendable, Equatable, CaseIterable {

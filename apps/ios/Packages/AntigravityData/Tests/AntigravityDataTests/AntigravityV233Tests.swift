@@ -3152,6 +3152,19 @@ final class AntigravityV233Tests: XCTestCase {
         XCTAssertNil(binaryDataURI?.textContent)
     }
 
+    func testMarkdownPreviewKeepsHostPathSeparateFromDisplayPath() throws {
+        for raw in ["/Users/dev/demo-agent/Test.kt", "file:///home/dev/My%20Project/Test.kt#L12", "src/Test.kt"] {
+            let action = try XCTUnwrap(MarkdownFileReference.actionURL(for: raw))
+            let target = try XCTUnwrap(MarkdownFileReference.destination(from: action))
+            XCTAssertEqual(target, raw)
+            XCTAssertTrue(ResolvedEmbedResource.isPreviewableArtifactPath(target))
+            XCTAssertFalse(ResolvedEmbedResource.toFileURIIfLocalPath(target).hasPrefix("file:///~/"))
+        }
+        let path = "/Users/dev/demo-agent/Test.kt"
+        XCTAssertEqual(StepDisplayPathFormatter.cleanDisplayPath(path), "~/demo-agent/Test.kt")
+        XCTAssertEqual(ResolvedEmbedResource.toFileURIIfLocalPath(path), "file:///Users/dev/demo-agent/Test.kt")
+    }
+
     func testEmbedDisplayPathIsWorkspaceRelativeAndNeverAbsolute() {
         let ws = "file:///Users/dev/demo-agent"
         func path(_ src: String, _ root: String? = "file:///Users/dev/demo-agent") -> String {

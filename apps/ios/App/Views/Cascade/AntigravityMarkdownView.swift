@@ -245,7 +245,7 @@ public struct AntigravityMarkdownView: View {
                 return .handled
             }
             if url.scheme == "antigravity-ref" {
-                let targetRef = MarkdownLinkFormatting.extractCopiedReference(from: url)
+                guard let targetRef = MarkdownFileReference.destination(from: url) else { return .handled }
                 let shortBadge = MarkdownLinkFormatting.shortFileBadge(targetRef)
                 let isPreviewableArtifact = ResolvedEmbedResource.isPreviewableArtifactPath(targetRef)
                 Task { @MainActor in
@@ -257,7 +257,7 @@ public struct AntigravityMarkdownView: View {
                         }
                         return
                     }
-                    MarkdownClipboardHelper.copyText(targetRef)
+                    MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(targetRef))
                     copyGeneration += 1
                     let currentGen = copyGeneration
                     withAnimation(.easeInOut(duration: 0.16)) {
@@ -743,11 +743,7 @@ internal enum MarkdownLinkFormatting {
                 return direct
             }
         }
-        var comps = URLComponents()
-        comps.scheme = "antigravity-ref"
-        comps.host = "copy"
-        comps.queryItems = [URLQueryItem(name: "ref", value: cleanDisplayPath(trimmed))]
-        return comps.url
+        return MarkdownFileReference.actionURL(for: trimmed)
     }
 
     static func extractDesktopOnlyLinkKind(from url: URL) -> MarkdownDesktopOnlyLinkKind {
@@ -756,15 +752,6 @@ internal enum MarkdownLinkFormatting {
             .first(where: { $0.name == "kind" })?
             .value
         return MarkdownDesktopOnlyLinkKind.fromQueryToken(token)
-    }
-
-    static func extractCopiedReference(from url: URL) -> String {
-        if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
-           let ref = comps.queryItems?.first(where: { $0.name == "ref" })?.value,
-           !ref.isEmpty {
-            return ref
-        }
-        return url.absoluteString
     }
 
     static func cleanDisplayPath(_ raw: String, workspacePath: String? = nil) -> String {
