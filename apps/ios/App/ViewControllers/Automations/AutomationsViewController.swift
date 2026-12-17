@@ -451,10 +451,7 @@ public struct AutomationsViewController: View {
     }
 
     private func selectHostScopeDeferred(_ scope: AgentsHostFilterScope) {
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(140))
-            store.selectHostScope(scope)
-        }
+        store.scheduleHostScopeSwitchFromMenu(scope, entryPoint: .automationsPicker)
     }
 
     private var hostScopeSwitcherMenu: some View {

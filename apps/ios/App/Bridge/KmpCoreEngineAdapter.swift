@@ -703,9 +703,15 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
-    public func switchToRelayInstance(_ instance: AntigravityData.RelayInstanceInfo) async {
+    public func switchToRelayInstance(_ instance: AntigravityData.RelayInstanceInfo) async throws {
         let kmpInst = KmpModelConverters.toKmpRelayInstance(instance)
-        try? await coordinator.switchToRelayInstance(instance: kmpInst)
+        do {
+            try await coordinator.switchToRelayInstance(instance: kmpInst)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
     }
 
     public func syncSelectedHostScope(_ scope: AntigravityData.AgentsHostFilterScope) {

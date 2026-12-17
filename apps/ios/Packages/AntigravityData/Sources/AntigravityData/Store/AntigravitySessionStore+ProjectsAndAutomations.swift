@@ -1452,10 +1452,12 @@ extension AntigravitySessionStore {
                 }
             }
             if !refreshedHostKeys.isEmpty {
-                await persistHostProjections(refreshedHostKeys: refreshedHostKeys)
+                let keysSnapshot = refreshedHostKeys
+                Task { [weak self] in
+                    await self?.persistHostProjections(refreshedHostKeys: keysSnapshot)
+                }
             }
-            settledEmptyTitleCascadeIds.removeAll()
-            preloadAttemptedAtByCascadeId.removeAll()
+            invalidatePreloadCooldowns(forHostKeys: refreshedHostKeys)
             scheduleConversationPreload()
         } catch {
             guard self.hostSwitchGeneration == generation else { return }

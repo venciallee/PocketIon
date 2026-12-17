@@ -202,6 +202,7 @@ import dev.antigravity.android.ui.chat.formatComposerModelPillParts
 import dev.antigravity.android.ui.chat.isComposerExpandedState
 import dev.antigravity.android.ui.chat.rememberVoiceDictationController
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
 import dev.antigravity.shared.domain.ApprovalRiskClassifier
 import dev.antigravity.shared.domain.BatchApprovalItemOutcome
 import dev.antigravity.shared.domain.WorkspaceAndAutomationStore
@@ -326,10 +327,11 @@ fun AgentsHomeScreen(
         }
     }
     var isApprovalsSheetOpen by rememberSaveable { mutableStateOf(false) }
-    var isBatchApproving by remember { mutableStateOf(false) }
-    var approvingCascadeIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    val failedApprovalReasons = remember { mutableStateMapOf<String, String>() }
-    val collapsingApprovedRows = remember { mutableStateMapOf<String, CascadeSummary>() }
+    val hostScope = connectionState.selectedHostScope
+    var isBatchApproving by remember(hostScope) { mutableStateOf(false) }
+    var approvingCascadeIds by remember(hostScope) { mutableStateOf<Set<String>>(emptySet()) }
+    val failedApprovalReasons = remember(hostScope) { mutableStateMapOf<String, String>() }
+    val collapsingApprovedRows = remember(hostScope) { mutableStateMapOf<String, CascadeSummary>() }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var overrideDraftText by rememberSaveable(composerDraftOverride) {
         mutableStateOf(composerDraftOverride ?: "")
@@ -343,7 +345,6 @@ fun AgentsHomeScreen(
         }
     }
 
-    val hostScope = connectionState.selectedHostScope
     val pairedLocalHosts = remember(connectionState.knownHosts) {
         connectionState.knownHosts
             .filter {
@@ -434,9 +435,14 @@ fun AgentsHomeScreen(
     val isConnectingToHost = !coordinator.isVerificationMode &&
         connectionState.hasPairedBackend &&
         connectionState.isDeviceNetworkReachable &&
-        !connectionState.isConnected &&
-        !(hostScope is AgentsHostFilterScope.AntigravityCloud && connectionState.isCloudOnline && !connectionState.requiresCloudSignIn) &&
-        (connectionState.isConnecting || connectionState.lifecyclePhase is ConnectionLifecyclePhase.Connecting)
+        (
+            connectionState.verifyingTargetHostId != null ||
+                (
+                    !connectionState.isConnected &&
+                        !(hostScope is AgentsHostFilterScope.AntigravityCloud && connectionState.isCloudOnline && !connectionState.requiresCloudSignIn) &&
+                        (connectionState.isConnecting || connectionState.lifecyclePhase is ConnectionLifecyclePhase.Connecting)
+                    )
+            )
 
     val isHostOnline = remember(hostScope, connectionState) {
         connectionState.isHostScopeOnline(hostScope)
@@ -1049,8 +1055,13 @@ fun AgentsHomeScreen(
                                     )
                                 },
                                 onClick = {
+                                    val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
                                     hostMenuExpanded = false
-                                    coordinator.selectHostScope(AgentsHostFilterScope.AllHosts)
+                                    coordinator.selectHostScope(
+                                        targetScope = AgentsHostFilterScope.AllHosts,
+                                        entryPoint = DeviceSwitchEntryPoint.HOME_MENU,
+                                        clickedAtMonotonicMs = clickedAt,
+                                    )
                                 },
                                 modifier = Modifier
                                     .testTag("host-option-all")
@@ -1072,8 +1083,13 @@ fun AgentsHomeScreen(
                                     )
                                 },
                                 onClick = {
+                                    val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
                                     hostMenuExpanded = false
-                                    coordinator.selectHostScope(AgentsHostFilterScope.AntigravityCloud)
+                                    coordinator.selectHostScope(
+                                        targetScope = AgentsHostFilterScope.AntigravityCloud,
+                                        entryPoint = DeviceSwitchEntryPoint.HOME_MENU,
+                                        clickedAtMonotonicMs = clickedAt,
+                                    )
                                 },
                                 modifier = Modifier
                                     .testTag("host-option-cloud")
@@ -1140,9 +1156,12 @@ fun AgentsHomeScreen(
                                         )
                                     },
                                     onClick = {
+                                        val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
                                         hostMenuExpanded = false
                                         coordinator.selectHostScope(
-                                            AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname),
+                                            targetScope = AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname),
+                                            entryPoint = DeviceSwitchEntryPoint.HOME_MENU,
+                                            clickedAtMonotonicMs = clickedAt,
                                         )
                                     },
                                     modifier = Modifier
@@ -3729,10 +3748,10 @@ fun AgentsSidebarDrawerContent(
         }
     }
     val shouldOffloadDrawerProjection = !coordinator.isVerificationMode && syncState.summaries.size > 40
-    val cachedDrawerProjection = remember(coordinator) {
-        SidebarDrawerProjectionCache.get(coordinator)
+    val cachedDrawerProjection = remember(coordinator, hostScope) {
+        SidebarDrawerProjectionCache.get(coordinator, hostScope)
     }
-    val initialVisibleSummaries = remember(coordinator) {
+    val initialVisibleSummaries = remember(coordinator, hostScope) {
         cachedDrawerProjection?.visibleSummaries ?: computeVisibleSummaries()
     }
     val visibleSummaries by produceState(
@@ -3753,7 +3772,7 @@ fun AgentsSidebarDrawerContent(
         }
         value = next
         if (!coordinator.isVerificationMode) {
-            SidebarDrawerProjectionCache.putVisibleSummaries(coordinator, next)
+            SidebarDrawerProjectionCache.putVisibleSummaries(coordinator, hostScope, next)
         }
     }
 
@@ -4039,7 +4058,7 @@ fun AgentsSidebarDrawerContent(
                 )
             }
         }
-        val initialSections = remember(coordinator) {
+        val initialSections = remember(coordinator, hostScope) {
             cachedDrawerProjection?.sections ?: computeDrawerSections()
         }
         val sections by produceState(
@@ -4060,7 +4079,7 @@ fun AgentsSidebarDrawerContent(
             }
             value = next
             if (!coordinator.isVerificationMode) {
-                SidebarDrawerProjectionCache.putSections(coordinator, next)
+                SidebarDrawerProjectionCache.putSections(coordinator, hostScope, next)
             }
         }
         val pinnedProjectGroups = sections.pinnedProjectGroups
@@ -4763,21 +4782,34 @@ private data class SidebarDrawerProjectionSnapshot(
 )
 
 private object SidebarDrawerProjectionCache {
-    private val cache = java.util.WeakHashMap<AntigravityCoreCoordinator, SidebarDrawerProjectionSnapshot>()
+    private val cache = java.util.WeakHashMap<AntigravityCoreCoordinator, MutableMap<AgentsHostFilterScope, SidebarDrawerProjectionSnapshot>>()
 
     @Synchronized
-    fun get(coordinator: AntigravityCoreCoordinator): SidebarDrawerProjectionSnapshot? = cache[coordinator]
+    fun get(
+        coordinator: AntigravityCoreCoordinator,
+        hostScope: AgentsHostFilterScope,
+    ): SidebarDrawerProjectionSnapshot? = cache[coordinator]?.get(hostScope)
 
     @Synchronized
-    fun putVisibleSummaries(coordinator: AntigravityCoreCoordinator, summaries: List<CascadeSummary>) {
-        val current = cache[coordinator] ?: SidebarDrawerProjectionSnapshot()
-        cache[coordinator] = current.copy(visibleSummaries = summaries)
+    fun putVisibleSummaries(
+        coordinator: AntigravityCoreCoordinator,
+        hostScope: AgentsHostFilterScope,
+        summaries: List<CascadeSummary>,
+    ) {
+        val byScope = cache.getOrPut(coordinator) { linkedMapOf() }
+        val current = byScope[hostScope] ?: SidebarDrawerProjectionSnapshot()
+        byScope[hostScope] = current.copy(visibleSummaries = summaries)
     }
 
     @Synchronized
-    fun putSections(coordinator: AntigravityCoreCoordinator, sections: SidebarDrawerSections) {
-        val current = cache[coordinator] ?: SidebarDrawerProjectionSnapshot()
-        cache[coordinator] = current.copy(sections = sections)
+    fun putSections(
+        coordinator: AntigravityCoreCoordinator,
+        hostScope: AgentsHostFilterScope,
+        sections: SidebarDrawerSections,
+    ) {
+        val byScope = cache.getOrPut(coordinator) { linkedMapOf() }
+        val current = byScope[hostScope] ?: SidebarDrawerProjectionSnapshot()
+        byScope[hostScope] = current.copy(sections = sections)
     }
 }
 
