@@ -163,9 +163,10 @@ public struct RemotePairingViewController: View {
     ) {
         let isDemoMode = store.isInteractiveDemoMode
         let isNoInternet = !isDemoMode && store.hasPairedBackend && !store.isDeviceNetworkReachable
-        let isOnlineConnected = (!isDemoMode && store.isVerificationMode)
-            || (!isDemoMode && store.isDeviceNetworkReachable && store.isLiveBackendConnected && store.activeHost.isOnline)
-        let isCloudOnlyOnline = !store.isVerificationMode && !isOnlineConnected && store.isCloudOnlyConnected
+        let display = store.displaySyncState(for: store.selectedHostScope)
+        let isCloudOnlyOnline = !store.isVerificationMode && store.selectedHostScope == .allHosts && store.isCloudOnlyConnected
+        let isOnlineConnected = !isDemoMode && !isCloudOnlyOnline &&
+            (store.isVerificationMode || ((store.hasPairedBackend || store.isLiveBackendConnected) && display != .unavailable))
         let isOfflinePaired = !store.isVerificationMode && store.hasPairedBackend && !isOnlineConnected && !isCloudOnlyOnline
         let isGoogleAuthExpired = !store.isConnectingToBackend
             && !store.isSwitchingHost
@@ -181,11 +182,11 @@ public struct RemotePairingViewController: View {
             && !isCloudOnlyOnline
             && !isOfflinePaired
         let heroSlot: PocketIonAccentSlot = {
-            if isDemoMode || isUnpaired || isCloudOnlyOnline || store.isConnectingToBackend || store.isSwitchingHost {
+            if isDemoMode || isUnpaired {
                 return .ionBlue
             }
-            if isOnlineConnected {
-                return .emerald
+            if isOnlineConnected || isCloudOnlyOnline {
+                return store.selectedDeviceStatusSlot
             }
             if isGoogleAuthExpired {
                 return .amber
@@ -217,11 +218,11 @@ public struct RemotePairingViewController: View {
                 return lang.t("Offline Demo", "离线演示")
             }
             if conn.isOnlineConnected {
-                let hostName = store.activeHost.hostname.isEmpty ? "MacBook Pro" : store.activeHost.hostname
-                return lang.t("\(hostName) · Online", "\(hostName) · 在线")
+                let state = store.displaySyncState(for: store.selectedHostScope)
+                return "\(store.selectedDeviceTitle(lang)) · \(state.hostStatusText(lang))"
             }
             if conn.isCloudOnlyOnline {
-                return lang.t("Antigravity Cloud · Online", "Antigravity Cloud · 在线")
+                return "Antigravity Cloud · \(store.displaySyncState(for: .allHosts).hostStatusText(lang))"
             }
             if conn.isNoInternet {
                 return lang.t("No Internet", "无网络")
@@ -229,7 +230,7 @@ public struct RemotePairingViewController: View {
             if conn.isOfflinePaired {
                 return conn.isGoogleAuthExpired
                     ? lang.t("Sign-in expired", "登录已过期")
-                    : lang.t("\(store.activeHost.hostname) · Offline", "\(store.activeHost.hostname) · 离线")
+                    : lang.t("\(store.selectedDeviceTitle(lang)) · Offline", "\(store.selectedDeviceTitle(lang)) · 离线")
             }
             return lang.t("Not Connected", "未连接")
         }()
@@ -928,6 +929,7 @@ public struct RemotePairingViewController: View {
                         store.selectHostScope(.antigravityCloud)
                     }
                 } label: {
+                    let cloudState = store.displaySyncState(for: .antigravityCloud)
                     let cloudSubtitle: String = {
                         if !store.isDeviceNetworkReachable {
                             return lang.t("Remote · No internet", "云端 · 无网络")
@@ -938,10 +940,11 @@ public struct RemotePairingViewController: View {
                         if store.activeHost.channel == .cloudRelay && !store.isCloudOnline {
                             return lang.t("Remote · Offline", "云端 · 离线")
                         }
+                        if cloudState != .fresh { return cloudState.hostStatusText(lang) }
                         return lang.t("Remote · Online", "云端 · 在线")
                     }()
                     PocketIonListRow(
-                        leading: .badge(systemName: "cloud.fill", slot: .ionBlue),
+                        leading: .badge(systemName: "cloud.fill", slot: cloudState.hostStatusSlot(cloud: true)),
                         title: "Antigravity Cloud",
                         subtitle: cloudSubtitle
                     ) {
@@ -1096,10 +1099,13 @@ public struct RemotePairingViewController: View {
 
     @ViewBuilder
     private func hostGroupedRow(inst: RelayInstanceInfo, isSelected: Bool) -> some View {
-        let isInstOnline = (store.isVerificationMode || store.isDeviceNetworkReachable) && inst.status.isReachable
+        let state: HostBusinessSyncState = store.isVerificationMode
+            ? (inst.status.isReachable ? .fresh : .unavailable)
+            : store.displaySyncState(for: .localHost(id: inst.uuid, name: inst.name))
+        let isInstOnline = state != .unavailable
         let isRefreshingThisHost = store.isRefreshingHost(instanceId: inst.uuid, hostname: inst.name)
         let hostSymbol = inst.name.lowercased().contains("imac") ? "desktopcomputer" : "laptopcomputer"
-        let subtitle: String = isInstOnline
+        let subtitle: String = isInstOnline && state != .fresh ? state.hostStatusText(lang) : isInstOnline
             ? (isSelected
                 ? lang.t("This Computer · Connected", "本机电脑 · 已连接")
                 : lang.t("This Computer · Online", "本机电脑 · 在线"))
@@ -1121,7 +1127,7 @@ public struct RemotePairingViewController: View {
             }
         } label: {
             PocketIonListRow(
-                leading: .badge(systemName: hostSymbol, slot: isInstOnline ? .emerald : .neutral),
+                leading: .badge(systemName: hostSymbol, slot: state.hostStatusSlot()),
                 title: inst.name,
                 subtitle: subtitle
             ) {
@@ -1136,7 +1142,7 @@ public struct RemotePairingViewController: View {
                         .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkReading)
                 } else if !isInstOnline {
-                    PocketIonStatusChip(lang.t("Offline", "离线"), slot: .neutral)
+                    PocketIonStatusChip(lang.t("Offline", "离线"), slot: .coral)
                 }
             }
             .pocketIonSelectableRowBackground(isSelected: isSelected)

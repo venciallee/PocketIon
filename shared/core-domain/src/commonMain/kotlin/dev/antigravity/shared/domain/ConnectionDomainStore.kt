@@ -26,6 +26,8 @@ import dev.antigravity.shared.protocol.HostCircuitState
 import dev.antigravity.shared.protocol.HostReachabilityProbeResult
 import dev.antigravity.shared.protocol.NetworkQualityBudget
 import dev.antigravity.shared.protocol.NetworkQualityTier
+import dev.antigravity.shared.protocol.HostBusinessSyncState
+import dev.antigravity.shared.protocol.HostSyncHealth
 import dev.antigravity.shared.protocol.HostSyncHealthTracker
 import dev.antigravity.shared.protocol.HostTransportState
 import dev.antigravity.shared.protocol.OperationDeadlineBudget
@@ -87,6 +89,12 @@ public data class KmpNetworkQualityTelemetry(
     public val perMinutePreloadMaxBytes: Long,
     public val ordinaryReadConcurrency: Int,
     public val perDesktopBulkConcurrency: Int,
+)
+
+/** Transport snapshot and per-device business states from the same presentation update. */
+public data class ConnectionPresentation(
+    public val connection: ConnectionState,
+    public val statusByHost: Map<String, String>,
 )
 
 public data class ConnectionState(
@@ -327,6 +335,51 @@ public data class ConnectionState(
             }
         }
         return "$scopeKey|$targetSummary"
+    }
+
+    /** Presentation only. An empty health tracker does not prove disconnection. */
+    public fun displaySyncState(
+        scope: AgentsHostFilterScope,
+        health: Map<String, HostSyncHealth>,
+        verification: Boolean = false,
+    ): HostBusinessSyncState {
+        if (verification || !hasPairedBackend) return HostBusinessSyncState.FRESH
+        if (!isDeviceNetworkReachable || (activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY && requiresCloudSignIn)) {
+            return HostBusinessSyncState.UNAVAILABLE
+        }
+        if (scope == selectedHostScope && (isSwitchingHost || verifyingTargetHostId != null || (isConnecting && !isConnected))) {
+            return HostBusinessSyncState.SYNCING
+        }
+        if (scope == AgentsHostFilterScope.AntigravityCloud || (scope == AgentsHostFilterScope.AllHosts && isCloudOnlyOnline)) {
+            val online = if (activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY) isCloudOnline else isHostScopeOnline(scope)
+            return if (online) health["cloud"]?.syncState ?: HostBusinessSyncState.FRESH else HostBusinessSyncState.UNAVAILABLE
+        }
+        if (scope == AgentsHostFilterScope.AllHosts) {
+            val locals = if (availableRelayInstances.isNotEmpty()) {
+                availableRelayInstances.filter { it.status.isReachable }.map { AgentsHostFilterScope.LocalHost(it.uuid, it.name) }
+            } else {
+                knownHosts.ifEmpty { listOfNotNull(activeHost) }.filter { it.isOnline }
+                    .map { AgentsHostFilterScope.LocalHost(it.instanceId, it.hostname) }
+            }
+            val states = locals.map { displaySyncState(it, health) }
+            return when {
+                states.isEmpty() -> HostBusinessSyncState.UNAVAILABLE
+                states.distinct().size == 1 -> states.first()
+                else -> HostBusinessSyncState.DEGRADED
+            }
+        }
+        if (scope !is AgentsHostFilterScope.LocalHost || !isLocalHostOnline(scope.id, scope.name)) {
+            return HostBusinessSyncState.UNAVAILABLE
+        }
+        val key = resolveReachableRelayInstance(scope.id, scope.name)?.uuid ?: scope.id
+        val snapshot = health[key] ?: return HostBusinessSyncState.SYNCING
+        return when {
+            snapshot.authInvalidated -> HostBusinessSyncState.UNAVAILABLE
+            snapshot.syncState == HostBusinessSyncState.UNKNOWN -> HostBusinessSyncState.SYNCING
+            snapshot.syncState == HostBusinessSyncState.UNAVAILABLE &&
+                snapshot.lastFailureReason == null && snapshot.lastTargetRpcSuccessAt == null -> HostBusinessSyncState.SYNCING
+            else -> snapshot.syncState
+        }
     }
 
     /**
@@ -2341,7 +2394,7 @@ public class ConnectionDomainStore(
                     isOnline = true,
                     latencyMs = effectiveLatency,
                 )
-                allowCrossHostPromotion -> {
+                allowCrossHostPromotion && prev.selectedHostScope !is AgentsHostFilterScope.LocalHost -> {
                     val onlinePeer = instances.firstOrNull { it.uuid in succeededSet && it.status.isReachable }
                         ?: instances.firstOrNull { it.status.isReachable }
                     if (onlinePeer != null) {
@@ -2417,7 +2470,9 @@ public class ConnectionDomainStore(
                     ConnectionLifecyclePhase.OfflineBackoff(reconnectAttempt, delay)
                 }
             }
-            val nextScope = if (promotedRelayInstance != null && prev.selectedHostScope is AgentsHostFilterScope.LocalHost) {
+            val nextScope = if (promotedRelayInstance != null && prev.selectedHostScope is AgentsHostFilterScope.LocalHost &&
+                prev.selectedHostScope.id == currentActive?.instanceId
+            ) {
                 val promoted = promotedRelayInstance!!
                 AgentsHostFilterScope.LocalHost(promoted.uuid, promoted.name)
             } else {
@@ -2440,7 +2495,7 @@ public class ConnectionDomainStore(
         }
         promotedRelayInstance?.let { inst ->
             activeClient()?.setTargetRelayInstance(inst.uuid, inst.name)
-            if (_state.value.selectedHostScope is AgentsHostFilterScope.LocalHost) {
+            if ((_state.value.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id == inst.uuid) {
                 preferencesStore.putString(KEY_SELECTED_HOST_SCOPE, "local:${inst.uuid}|${inst.name}")
             }
         }

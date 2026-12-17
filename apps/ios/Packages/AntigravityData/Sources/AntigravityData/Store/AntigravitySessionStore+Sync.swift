@@ -1952,6 +1952,10 @@ extension AntigravitySessionStore {
                 hosts[idx] = updatedHost
             }
         }
+        if probe.targetVerified && probe.isSelectedHostOnline, let verified = probe.activeRelayInstance {
+            hostSyncHealthTracker.recordHeartbeatProbeSuccess(hostId: verified.uuid)
+            syncHealthRevision &+= 1
+        }
         let isOnlineNow = probe.isSelectedHostOnline && activeHost.isOnline
         if isOnlineNow || (activeHost.channel == .cloudRelay && probe.isCloudReachable) {
             isCloudReauthRequired = false
@@ -2453,6 +2457,7 @@ extension AntigravitySessionStore {
         )
         let effectiveOriginUuid = originInstanceUuid ?? activeHost.instanceId
         let effectiveOriginHost = forceCloud ? "Antigravity" : (originHostName ?? activeHost.hostname)
+
         let decodedBatch = AntigravityRPCClient.decodeJetboxSummariesEvent(
             event,
             forceCloud: forceCloud,
@@ -2484,6 +2489,16 @@ extension AntigravitySessionStore {
         let existingCloudProjects = projects.filter { $0.runtime == .cloud }
         let effectiveOriginUuid = originInstanceUuid ?? activeHost.instanceId
         let effectiveOriginHost = forceCloud ? "Antigravity" : (originHostName ?? activeHost.hostname)
+
+        if !upserts.isEmpty || !deletes.isEmpty || singleEvent != nil {
+            var owners = Set(upserts.compactMap { $0.isCloud ? "cloud" : $0.originInstanceUuid })
+            if forceCloud { owners = ["cloud"] }
+            if owners.isEmpty, let originInstanceUuid { owners.insert(originInstanceUuid) }
+            for owner in owners where !owner.isEmpty {
+                hostSyncHealthTracker.recordStreamFrame(hostId: owner)
+            }
+            if !owners.isEmpty { syncHealthRevision &+= 1 }
+        }
 
         if !upserts.isEmpty {
             let now = Date()

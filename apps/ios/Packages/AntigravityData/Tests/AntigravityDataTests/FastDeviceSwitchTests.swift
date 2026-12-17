@@ -103,6 +103,43 @@ final class FastDeviceSwitchTests: XCTestCase {
         func disconnectAndClearCredentials() async {}
     }
 
+    func testListedTargetWithoutSyncEvidenceIsNotOfflineAndSelectionReachesEngine() {
+        let engine = MockFailingKmpEngine()
+        let host = RemoteHostInstance(instanceId: "alpha", hostname: "One", channel: .cloudRelay,
+                                      endpointURL: URL(string: "https://example.invalid/r/alpha")!, isOnline: true)
+        let store = AntigravitySessionStore(hosts: [host], activeHost: host, kmpEngine: engine, createInitialRPCClient: false)
+        store.isVerificationMode = false
+        store.hasPairedBackend = true
+        store.isDeviceNetworkReachable = true
+        store.availableRelayInstances = [
+            RelayInstanceInfo(uuid: "alpha", name: "One", status: .connected),
+            RelayInstanceInfo(uuid: "beta", name: "Two", status: .connected)
+        ]
+        let beta = AgentsHostFilterScope.localHost(id: "beta", name: "Two")
+        store.selectedHostScope = beta
+        XCTAssertTrue(store.isLocalHostOnline(instanceId: "beta", hostname: "Two"))
+        XCTAssertEqual(store.currentTargetHostSyncHealth.syncState, .syncing)
+        XCTAssertEqual(engine.syncScopeCalls.last, beta)
+        let alpha = AgentsHostFilterScope.localHost(id: "alpha", name: "One")
+        store.recordVerifiedSummaries(["alpha"], cloud: false)
+        XCTAssertEqual(store.displaySyncState(for: alpha), .fresh)
+        XCTAssertEqual(store.displaySyncState(for: beta), .syncing)
+        store.hostSyncHealthTracker.recordSyncFailure(hostId: "beta", reason: "unregistered", isTunnelUnavailable: true)
+        XCTAssertEqual(store.displaySyncState(for: beta), .unavailable)
+        XCTAssertEqual(store.displaySyncState(for: alpha), .fresh)
+        store.recordVerifiedSummaries(["beta"], cloud: false)
+        XCTAssertEqual(store.displaySyncState(for: beta), .fresh)
+        store.hostSyncHealthTracker.recordStreamDisconnected(hostId: "beta")
+        XCTAssertEqual(store.displaySyncState(for: beta), .degraded)
+        store.kmpDisplayStatusByHost = ["alpha": .degraded, "beta": .fresh]
+        XCTAssertEqual(store.displaySyncState(for: alpha), .degraded)
+        XCTAssertEqual(store.displaySyncState(for: beta), .fresh)
+        XCTAssertEqual(store.displaySyncState(for: .allHosts), .degraded)
+        store.isDeviceNetworkReachable = false
+        XCTAssertEqual(store.displaySyncState(for: beta), .unavailable)
+        XCTAssertEqual(store.displaySyncState(for: alpha), .unavailable)
+    }
+
     func testMenuSwitchHasZero140msArtificialDelayAndRecords5Milestones() async throws {
         let hostA = RemoteHostInstance(
             instanceId: "host-a-uuid",

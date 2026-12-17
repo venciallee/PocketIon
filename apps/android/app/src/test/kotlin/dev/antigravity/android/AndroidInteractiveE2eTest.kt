@@ -5185,11 +5185,12 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Mac Mini · Offline", useUnmergedTree = true).assertIsDisplayed()
 
-        // 3. Navigate into Settings via Sidebar -> Hero Card shows "Connected: Antigravity Cloud"
+        // 3. Settings keeps the selected desktop offline and shows cloud availability separately.
         //    + "Reconnect Local" (NOT scary "Host Offline"), while Your Devices lists Mac Mini as Offline.
         composeRule.onNodeWithTag("btn-sidebar").performClick()
         composeRule.onNodeWithTag("drawer-settings").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("Mac Mini · Offline", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Antigravity Cloud", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("row-settings-hosts").performClick()
         composeRule.waitForIdle()
@@ -6661,7 +6662,7 @@ class AndroidInteractiveE2eTest {
                     .fetchSemanticsNodes().size,
             )
 
-            // Once connected, spinner disappears and pill transitions to Online
+            // Transport recovers first. Only fresh summary evidence completes sync.
             coordinator.connectionStore.cancelPendingConnectionAttempt()
             coordinator.connectionStore.seedVerificationConnection(
                 activeHost = macHost,
@@ -6669,6 +6670,9 @@ class AndroidInteractiveE2eTest {
                 statusText = "Connected · MacBook Pro · 24ms",
                 isCloudOnline = false,
             )
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("host-switcher-pill").assert(hasStateDescription("Syncing"))
+            coordinator.hostSyncHealthTracker.recordSummaryVerified(macHost.instanceId)
             composeRule.waitForIdle()
 
             composeRule.onNodeWithTag("host-switcher-pill")

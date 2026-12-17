@@ -254,6 +254,7 @@ public struct KmpConnectionStateSnapshot: Sendable, Equatable {
     public let availableRelayInstances: [RelayInstanceInfo]
     public let lastPingLatencyMs: Int?
     public let connectGeneration: Int64
+    public let statusByHost: [String: HostBusinessSyncState]
 
     public init(
         hasPairedBackend: Bool,
@@ -269,7 +270,8 @@ public struct KmpConnectionStateSnapshot: Sendable, Equatable {
         isCloudRelay: Bool = false,
         availableRelayInstances: [RelayInstanceInfo] = [],
         lastPingLatencyMs: Int? = nil,
-        connectGeneration: Int64 = 0
+        connectGeneration: Int64 = 0,
+        statusByHost: [String: HostBusinessSyncState] = [:]
     ) {
         self.hasPairedBackend = hasPairedBackend
         self.isConnected = isConnected
@@ -285,6 +287,7 @@ public struct KmpConnectionStateSnapshot: Sendable, Equatable {
         self.availableRelayInstances = availableRelayInstances
         self.lastPingLatencyMs = lastPingLatencyMs
         self.connectGeneration = connectGeneration
+        self.statusByHost = statusByHost
     }
 }
 

@@ -1233,6 +1233,7 @@ public final class AntigravitySessionStore {
     /// Monotonic revision bumped whenever `hostSyncHealthTracker` or `approvalSyncCoordinator` mutates
     /// so leaf Home status pills can re-render without broad store invalidations.
     public var syncHealthRevision: Int = 0
+    internal var kmpDisplayStatusByHost: [String: HostBusinessSyncState] = [:]
 
     /// `true` when the summary push stream degraded after repeated weak-network failures and
     /// unary HTTP short-polling fallback is actively keeping conversations synchronized.
@@ -1245,7 +1246,12 @@ public final class AntigravitySessionStore {
     public var reconnectAttemptCount: Int = 0
     public var nextReconnectAt: Date? = nil
     public var pendingOutboxCount: Int = 0
-    public var selectedHostScope: AgentsHostFilterScope = .allHosts
+    public var selectedHostScope: AgentsHostFilterScope = .allHosts {
+        didSet {
+            guard oldValue != selectedHostScope, hasPairedBackend, !isVerificationMode else { return }
+            kmpEngine?.syncSelectedHostScope(selectedHostScope)
+        }
+    }
     public var selectionGeneration: Int64 = 0
     public var isSwitchingHost: Bool = false
     public var isVerifyingSelectedHost: Bool = false
@@ -2912,6 +2918,9 @@ public final class AntigravitySessionStore {
            isLiveBackendConnected,
            activeHost.isOnline {
             return
+        }
+        if kmpDisplayStatusByHost != snapshot.statusByHost {
+            kmpDisplayStatusByHost = snapshot.statusByHost
         }
         // Progressive handshake feedback: even while `isConnectingToBackend` is still true (waiting
         // on initial workspace/summary sync), immediately apply the real resolved hostname & relay

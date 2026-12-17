@@ -1769,6 +1769,7 @@ extension AntigravitySessionStore {
     }
 
     public func disconnectBackendAndClearKeychain() async {
+        kmpDisplayStatusByHost.removeAll()
         pendingApprovalChecks.removeAll()
         let prevOrigin = RemoteHostInstance.parseRemoteControlTarget(activeHost.endpointURL.absoluteString)?.relayOrigin
             ?? SAPISIDHashGenerator.defaultOrigin
@@ -2382,6 +2383,8 @@ extension AntigravitySessionStore {
             )
         }
 
+        // Reassert the iOS choice before KMP resumes probes. The coordinator ignores equal scopes.
+        if hasPairedBackend && !isVerificationMode { kmpEngine?.syncSelectedHostScope(selectedHostScope) }
         await kmpEngine?.onForeground()
         await hydratePersistedDeliveryState()
         refreshTrackedPullRequestStatuses(forceRefresh: false)
@@ -4418,6 +4421,7 @@ extension AntigravitySessionStore {
 
         let hasExplicitAuthoritative = handshake.authoritativeSummaryInstanceUuids != nil
         let authoritativeLocalUuids = Set(handshake.effectiveAuthoritativeSummaryInstanceUuids)
+        recordVerifiedSummaries(authoritativeLocalUuids, cloud: handshake.effectiveCloudSummariesSucceeded)
         let hasExplicitAuthoritativeWorkspace = handshake.authoritativeWorkspaceInstanceUuids != nil
         let authoritativeWorkspaceLocalUuids = Set(handshake.effectiveAuthoritativeWorkspaceInstanceUuids)
         var refreshedSummaryHostKeys = Set<String>()

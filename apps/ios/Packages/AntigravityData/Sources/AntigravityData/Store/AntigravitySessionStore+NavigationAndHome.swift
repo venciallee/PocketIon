@@ -644,11 +644,9 @@ extension AntigravitySessionStore {
         case .allHosts:
             targetHostId = activeHost.instanceId.isEmpty ? "default-host" : activeHost.instanceId
         }
-        let hasRunning = !runningHomeSummaries(for: selectedHostScope).isEmpty
-        return hostSyncHealthTracker.evaluateStaleness(
-            hostId: targetHostId,
-            hasRunningConversations: hasRunning
-        )
+        var snapshot = hostSyncHealthTracker.snapshot(hostId: targetHostId)
+        snapshot.syncState = displaySyncState(for: selectedHostScope)
+        return snapshot
     }
 
     /// Returns true when a Running conversation's steps/approvals have not been verified recently
@@ -2056,6 +2054,9 @@ extension AntigravitySessionStore {
             return replacedLocalUuids.contains(activeHost.instanceId)
         }
 
+        if isCurrentSwitchGeneration {
+            recordVerifiedSummaries(result.effectiveAuthoritativeSummaryLocalHostUuids, cloud: result.refreshedCloud)
+        }
         var authoritativeLocalUuids = result.effectiveAuthoritativeSummaryLocalHostUuids
         var authoritativeLocalHostNames = result.effectiveAuthoritativeSummaryLocalHostNames
         if case .localHost(let targetId, let targetName) = scope,
@@ -2629,7 +2630,6 @@ extension AntigravitySessionStore {
         let hostKey = DeviceSwitchTelemetryRecorder.scopeHostKey(scope)
 
         selectedHostScope = scope
-        kmpEngine?.syncSelectedHostScope(scope)
 
         // Persist scope asynchronously guarded by selectionGeneration so late Host A writes never overwrite Host B.
         Task { @MainActor [weak self] in
@@ -2894,7 +2894,6 @@ extension AntigravitySessionStore {
         if scopeChanged {
             selectionGeneration &+= 1
             selectedHostScope = targetScope
-            kmpEngine?.syncSelectedHostScope(targetScope)
             let genForPersist = selectionGeneration
             Task { @MainActor [weak self] in
                 guard let self, self.selectionGeneration == genForPersist else { return }

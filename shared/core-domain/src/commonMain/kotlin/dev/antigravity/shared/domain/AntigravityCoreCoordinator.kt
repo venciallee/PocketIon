@@ -149,6 +149,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -726,6 +729,17 @@ public class AntigravityCoreCoordinator(
 
     public val connectionState: StateFlow<ConnectionState>
         get() = connectionStore.state
+
+    /** Publish health-only changes to native consumers without starting another probe or subscription. */
+    public val connectionPresentation: Flow<ConnectionPresentation>
+        get() = combine(connectionState, hostSyncHealthFlow) { connection, health ->
+            val states = health.mapValues { (id, _) ->
+                val scope = if (id == "cloud") AgentsHostFilterScope.AntigravityCloud
+                else AgentsHostFilterScope.LocalHost(id, "")
+                connection.displaySyncState(scope, health).label
+            }
+            ConnectionPresentation(connection, states)
+        }.distinctUntilChanged()
 
     public val syncState: StateFlow<ConversationSyncState>
         get() = conversationSyncStore.state
@@ -9191,8 +9205,8 @@ public class AntigravityCoreCoordinator(
                 val conn = connectionStore.state.value
                 val client = connectionStore.activeClient() ?: return@launch
                 val host = conn.activeHost ?: return@launch
-                if (!conn.isNetworkingSuspended &&
-                    conn.isDeviceNetworkReachable &&
+                if (conn.selectionGeneration == selectionGen && conn.selectedHostScope == targetScope &&
+                    !conn.isNetworkingSuspended && conn.isDeviceNetworkReachable &&
                     host.channel == RemoteConnectionChannel.CLOUD_RELAY
                 ) {
                     if (targetScope is AgentsHostFilterScope.AntigravityCloud) {

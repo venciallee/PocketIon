@@ -5031,7 +5031,8 @@ private struct CascadeDraftTargetSelectorBarView: View {
             let localHosts = store.pairedLocalHosts
             let selectedHostId = draft.originInstanceUuid ?? store.activeHost.instanceId
             let selectedHostOnline = !isPendingDraftSendBlocked
-            let hostDotColor = selectedHostOnline ? AntigravityTheme.statusDone : AntigravityTheme.statusWaiting
+            let hostDotColor = store.displaySyncState(for: .localHost(id: selectedHostId, name: activeHostDisplayName))
+                .hostStatusSlot().swatchColor
             let hostPillLabel = HStack(spacing: 6) {
                 Circle()
                     .fill(hostDotColor)
@@ -5068,7 +5069,8 @@ private struct CascadeDraftTargetSelectorBarView: View {
                         ForEach(localHosts, id: \.instanceId) { host in
                             let isSelected = (host.instanceId == selectedHostId)
                                 || (draft.originInstanceUuid == nil && host.hostname == activeHostDisplayName)
-                            let hostOnline = store.isLocalHostOnline(instanceId: host.instanceId, hostname: host.hostname)
+                            let status = store.displaySyncState(for: .localHost(id: host.instanceId, name: host.hostname))
+                            let hostOnline = status != .unavailable
                             Button {
                                 performAfterMenuCollapse {
                                     store.updatePendingDraftHost(instanceId: host.instanceId, hostname: host.hostname)
@@ -5076,7 +5078,7 @@ private struct CascadeDraftTargetSelectorBarView: View {
                             } label: {
                                 Label {
                                     Text(host.hostname)
-                                    Text(hostOnline ? lang.t("Online", "在线") : lang.t("Offline", "离线"))
+                                    Text(status.hostStatusText(lang))
                                 } icon: {
                                     Image(systemName: isSelected ? "checkmark" : (hostOnline ? "laptopcomputer" : "laptopcomputer.slash"))
                                 }

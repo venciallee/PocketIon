@@ -57,7 +57,7 @@ Shipping iOS v0.0.1 is just the first milestone. Right now we're focused on:
 2. **Even faster history & reconnects** — smoother cold opens on huge sessions and seamless recovery when switching between Wi-Fi and 5G.
 3. **Personal Dev Agent** — evolving from a clean remote controller into a lightweight on-device companion that summarizes noisy diffs and turns quick voice notes into structured tasks.
 
-If you give PocketIon a try, I'd genuinely love to hear what breaks or what you wish it did next—open an issue on GitHub, check the [Support page](/support), or drop a review on the App Store.
+If you give PocketIon a try, I'd genuinely love to hear what breaks or what you wish it did next—open an issue on GitHub, check the [Support page](https://pocketion.com/support), or drop a review on the App Store.
 
 *Disclaimer: PocketIon is an independent, unofficial open-source (MIT) client and is not affiliated with, endorsed by, or sponsored by Google LLC.*
 
@@ -108,6 +108,6 @@ iOS 首个版本上架只是起点，接下来重点推进三件事：
 2. **更快的长会话加载与无感重连**：继续优化超大历史会话的秒开体验，以及 Wi-Fi / 5G 切换时的稳定性。
 3. **端侧 Personal Dev Agent**：一步步从「远程遥控器」进化成手机里的个人开发搭子——帮你把一堆 Diff 提炼成重点，把路上随口说的想法整理成清晰任务。
 
-欢迎下载体验！用起来遇到任何 Bug 或有想要的交互，直接去 GitHub 提 Issue、看 [支持页](/support)，或者顺手给个 Star 和好评支持一下。
+欢迎下载体验！用起来遇到任何 Bug 或有想要的交互，直接去 GitHub 提 Issue、看 [支持页](https://pocketion.com/support)，或者顺手给个 Star 和好评支持一下。
 
 *免责声明：PocketIon 是一款独立的第三方开源（MIT）客户端，与 Google LLC 没有任何关联，亦未获得其背书或赞助。*

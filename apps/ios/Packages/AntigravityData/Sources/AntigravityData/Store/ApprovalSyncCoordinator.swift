@@ -458,6 +458,11 @@ public final class HostSyncHealthTracker: @unchecked Sendable {
         return current
     }
 
+    /// Read-only projection for rendering. Do not insert an offline host on a cache miss.
+    internal func displayState(for snapshot: HostSyncHealth, hasRunning: Bool) -> HostBusinessSyncState {
+        computeSyncStateLocked(snapshot, now: clock(), hasRunningConversations: hasRunning)
+    }
+
     private func computeSyncStateLocked(
         _ health: HostSyncHealth,
         now: Date,

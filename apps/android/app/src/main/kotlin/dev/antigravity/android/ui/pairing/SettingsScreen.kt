@@ -116,11 +116,14 @@ import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.ui.hostStatusSlot
+import dev.antigravity.android.ui.hostStatusText
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.DeviceSwitchEntryPoint
+import dev.antigravity.shared.protocol.HostBusinessSyncState
 import dev.antigravity.shared.domain.ConnectionState
 import dev.antigravity.shared.domain.SettingsState
 import dev.antigravity.shared.model.AgentPermissionPreset
@@ -186,17 +189,13 @@ fun SettingsAndCustomizationsScreen(
 
     var activeSubpage by rememberSaveable { mutableStateOf(AndroidSettingsSubpage.NONE) }
     var languageMenuExpanded by remember { mutableStateOf(false) }
-    var selectedHostId by rememberSaveable(
-        connectionState.activeHost?.instanceId,
-        connectionState.selectedHostScope,
-    ) {
-        val initial = when (val hostScope = connectionState.selectedHostScope) {
-            is AgentsHostFilterScope.AntigravityCloud -> ANTIGRAVITY_CLOUD_HOST_ID
-            is AgentsHostFilterScope.LocalHost -> hostScope.id
-            else -> connectionState.activeHost?.instanceId ?: "macbook-pro-local"
-        }
-        mutableStateOf(initial)
+    val selectedHostId = when (val hostScope = connectionState.selectedHostScope) {
+        is AgentsHostFilterScope.AntigravityCloud -> ANTIGRAVITY_CLOUD_HOST_ID
+        is AgentsHostFilterScope.LocalHost -> hostScope.id
+        else -> connectionState.activeHost?.instanceId ?: "macbook-pro-local"
     }
+    val health by coordinator.hostSyncHealthFlow.collectAsStateWithLifecycle()
+    val selectedStatus = connectionState.displaySyncState(connectionState.selectedHostScope, health, coordinator.isVerificationMode)
     var didRefreshHosts by remember { mutableStateOf(false) }
     var isPullRefreshingHosts by remember { mutableStateOf(false) }
     var diagnosticsExpanded by rememberSaveable { mutableStateOf(false) }
@@ -217,14 +216,10 @@ fun SettingsAndCustomizationsScreen(
         connectionState.isDeviceNetworkReachable &&
         (connectionState.isConnecting || connectionState.lifecyclePhase is ConnectionLifecyclePhase.Connecting)
     val isSelectedCloudScope = connectionState.selectedHostScope is AgentsHostFilterScope.AntigravityCloud
-    val isOnlineConnected = (coordinator.isVerificationMode && !isDemoMode) ||
-        (!isDemoMode && connectionState.isDeviceNetworkReachable && (
-            (isSelectedCloudScope && connectionState.isCloudOnline) ||
-                (connectionState.isConnected && (activeHost?.isOnline == true))
-            ))
     val isCloudOnlyOnline = !coordinator.isVerificationMode &&
-        !isOnlineConnected &&
-        connectionState.isCloudOnlyOnline
+        connectionState.selectedHostScope == AgentsHostFilterScope.AllHosts && connectionState.isCloudOnlyOnline
+    val isOnlineConnected = !isDemoMode && !isCloudOnlyOnline &&
+        (coordinator.isVerificationMode || (connectionState.hasPairedBackend && selectedStatus != HostBusinessSyncState.UNAVAILABLE))
     DisposableEffect(activeSubpage) {
         val isHostsOpen = activeSubpage == AndroidSettingsSubpage.HOSTS
         coordinator.setHostPickerVisible(isHostsOpen)
@@ -312,8 +307,8 @@ fun SettingsAndCustomizationsScreen(
     val heroSlot = when {
         isDemoMode -> PocketIonAccentSlot.ION_BLUE
         isUnpaired -> PocketIonAccentSlot.ION_BLUE
-        isOnlineConnected -> PocketIonAccentSlot.EMERALD
-        isCloudOnlyOnline -> PocketIonAccentSlot.ION_BLUE
+        isOnlineConnected -> selectedStatus.hostStatusSlot(isSelectedCloudScope)
+        isCloudOnlyOnline -> selectedStatus.hostStatusSlot(cloud = true)
         isConnectingHero -> PocketIonAccentSlot.ION_BLUE
         isGoogleAuthExpired -> PocketIonAccentSlot.AMBER
         else -> PocketIonAccentSlot.CORAL
@@ -392,13 +387,13 @@ fun SettingsAndCustomizationsScreen(
                 val hostDisplayName = when (val scope = connectionState.selectedHostScope) {
                     is AgentsHostFilterScope.AntigravityCloud -> "Antigravity Cloud"
                     is AgentsHostFilterScope.LocalHost -> scope.name.ifBlank { activeHost?.hostname ?: "MacBook Pro" }
-                    AgentsHostFilterScope.AllHosts -> activeHost?.hostname?.takeIf { it.isNotBlank() } ?: "MacBook Pro"
+                    AgentsHostFilterScope.AllHosts -> if (displayHosts.size > 1) tr("All Hosts", "全部主机") else activeHost?.hostname ?: "MacBook Pro"
                 }
                 val hostSubtitleText = when {
                     isConnectingHero -> tr("Connecting…", "连接中…")
                     isDemoMode -> tr("Offline Demo", "离线演示")
-                    isOnlineConnected -> tr("$hostDisplayName · Online", "$hostDisplayName · 在线")
-                    isCloudOnlyOnline -> tr("Antigravity Cloud · Online", "Antigravity Cloud · 在线")
+                    isOnlineConnected -> "$hostDisplayName · ${selectedStatus.hostStatusText(lang)}"
+                    isCloudOnlyOnline -> "Antigravity Cloud · ${selectedStatus.hostStatusText(lang)}"
                     isNoInternet -> tr("No Internet", "无网络")
                     isGoogleAuthExpired -> tr("Sign-in Expired", "登录已过期")
                     isUnpaired -> tr("Not Connected", "未连接")
@@ -466,9 +461,11 @@ fun SettingsAndCustomizationsScreen(
                             val bannerTone = when {
                                 isGoogleAuthExpired -> PocketIonBannerTone.WARNING
                                 isUnpaired -> PocketIonBannerTone.INFO
+                                connectionState.isCloudOnlyOnline -> PocketIonBannerTone.INFO
                                 else -> PocketIonBannerTone.ERROR
                             }
                             val bannerTitle = when {
+                                connectionState.isCloudOnlyOnline -> tr("Connected to Antigravity Cloud", "已连接 Antigravity Cloud")
                                 isGoogleAuthExpired -> tr(
                                     "Google sign-in expired · Tap to sign in again",
                                     "Google 登录已过期 · 点击重新登录",
@@ -863,18 +860,18 @@ fun SettingsAndCustomizationsScreen(
                                         isConnectingHero -> tr("Connecting…", "正在连接…")
                                         isNoInternet -> tr("No Internet Connection", "无网络连接")
                                         isGoogleAuthExpired -> tr("Google Sign-In Expired", "Google 登录已过期")
-                                        isCloudOnlyOnline -> tr("Connected to Antigravity Cloud", "已连接 Antigravity Cloud")
+                                        connectionState.isCloudOnlyOnline -> tr("Connected to Antigravity Cloud", "已连接 Antigravity Cloud")
                                         else -> tr("Local Host Offline", "本地主机离线")
                                     },
                                     subtitle = statusReason,
                                     tone = when {
                                         isConnectingHero -> PocketIonBannerTone.SYNCING
                                         isGoogleAuthExpired -> PocketIonBannerTone.WARNING
-                                        isCloudOnlyOnline -> PocketIonBannerTone.INFO
+                                        connectionState.isCloudOnlyOnline -> PocketIonBannerTone.INFO
                                         else -> PocketIonBannerTone.OFFLINE
                                     },
                                     actionText = if (!isConnectingHero && !isNoInternet) {
-                                        if (isCloudOnlyOnline) tr("Reconnect Local", "重连本地") else tr("Reconnect", "重连")
+                                        if (connectionState.isCloudOnlyOnline) tr("Reconnect Local", "重连本地") else tr("Reconnect", "重连")
                                     } else null,
                                     onActionClick = if (!isConnectingHero && !isNoInternet) {
                                         {
@@ -909,11 +906,10 @@ fun SettingsAndCustomizationsScreen(
                             // 2. Hosts Segmented Card Stack (Board 135: local online -> Antigravity Cloud -> offline)
                             val totalHostRows = displayHosts.size + if (showCloudRow) 1 else 0
                             if (totalHostRows > 0) {
-                                val onlineLocalHosts = displayHosts.filter { host ->
-                                    connectionState.isLocalHostOnline(host.instanceId, host.hostname)
-                                }
-                                val offlineLocalHosts = displayHosts.filterNot { host ->
-                                    connectionState.isLocalHostOnline(host.instanceId, host.hostname)
+                                val (onlineLocalHosts, offlineLocalHosts) = displayHosts.partition { host ->
+                                    connectionState.displaySyncState(
+                                        AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname), health, coordinator.isVerificationMode,
+                                    ) != HostBusinessSyncState.UNAVAILABLE
                                 }
                                 // Preserve exact Board 135 order: online local hosts -> Antigravity Cloud -> offline hosts
                                 val orderedEntries = buildList<HostListEntry> {
@@ -932,6 +928,9 @@ fun SettingsAndCustomizationsScreen(
                                         when (entry) {
                                             is HostListEntry.Cloud -> {
                                                 val isCloudSelected = selectedHostId == ANTIGRAVITY_CLOUD_HOST_ID
+                                                val cloudState = connectionState.displaySyncState(
+                                                    AgentsHostFilterScope.AntigravityCloud, health, coordinator.isVerificationMode,
+                                                )
                                                 val cloudSubtitle = when {
                                                     !connectionState.isDeviceNetworkReachable ->
                                                         tr("Remote · No internet", "云端 · 无网络")
@@ -941,7 +940,7 @@ fun SettingsAndCustomizationsScreen(
                                                     connectionState.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
                                                         !connectionState.isCloudOnline ->
                                                         tr("Remote · Offline", "云端 · 离线")
-                                                    else -> tr("Remote · Online", "云端 · 在线")
+                                                    else -> cloudState.hostStatusText(lang)
                                                 }
                                                 PocketIonListRow(
                                                     title = "Antigravity Cloud",
@@ -952,12 +951,11 @@ fun SettingsAndCustomizationsScreen(
                                                     leadingContent = {
                                                         PocketIonLeadingIconBox(
                                                             icon = Icons.Rounded.CloudDone,
-                                                            slot = PocketIonAccentSlot.ION_BLUE,
+                                                            slot = cloudState.hostStatusSlot(cloud = true),
                                                         )
                                                     },
                                                     onClick = {
                                                         val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
-                                                        selectedHostId = ANTIGRAVITY_CLOUD_HOST_ID
                                                         coordinator.selectHostScope(
                                                             targetScope = AgentsHostFilterScope.AntigravityCloud,
                                                             entryPoint = DeviceSwitchEntryPoint.SETTINGS_HOSTS,
@@ -970,11 +968,16 @@ fun SettingsAndCustomizationsScreen(
 
                                             is HostListEntry.Local -> {
                                                 val host = entry.host
+                                                val status = connectionState.displaySyncState(
+                                                    AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname), health, coordinator.isVerificationMode,
+                                                )
                                                 val hostOnline = entry.isOnline
                                                 val isSelected = selectedHostId == host.instanceId
                                                 val versionBadge = RemoteHostInstance.formatHostVersionBadge(host.version, lang)
                                                 val versionA11y = RemoteHostInstance.formatHostVersionAccessibilityLabel(host.version, lang)
-                                                val subtitle = if (hostOnline) {
+                                                val subtitle = if (hostOnline && status != HostBusinessSyncState.FRESH) {
+                                                    status.hostStatusText(lang)
+                                                } else if (hostOnline) {
                                                     val base = if (isSelected) {
                                                         tr("This Computer · Connected", "本机电脑 · 已连接")
                                                     } else {
@@ -997,7 +1000,7 @@ fun SettingsAndCustomizationsScreen(
                                                     leadingContent = {
                                                         PocketIonLeadingIconBox(
                                                             icon = Icons.Rounded.LaptopMac,
-                                                            slot = if (hostOnline) PocketIonAccentSlot.EMERALD else PocketIonAccentSlot.NEUTRAL,
+                                                            slot = status.hostStatusSlot(),
                                                         )
                                                     },
                                                     trailingContent = if (!hostOnline || versionBadge != null) {
@@ -1043,7 +1046,6 @@ fun SettingsAndCustomizationsScreen(
                                                     } else null,
                                                     onClick = {
                                                         val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
-                                                        selectedHostId = host.instanceId
                                                         coordinator.selectHostScope(
                                                             targetScope = AgentsHostFilterScope.LocalHost(id = host.instanceId, name = host.hostname),
                                                             entryPoint = DeviceSwitchEntryPoint.SETTINGS_HOSTS,
