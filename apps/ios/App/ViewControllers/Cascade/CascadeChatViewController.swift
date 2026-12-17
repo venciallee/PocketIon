@@ -436,6 +436,12 @@ public struct CascadeChatViewController: View {
             )
         }
         if store.displayItems.isEmpty || CascadeStep.hasUnansweredLatestUserTurn(in: store.activeSteps) {
+            if store.isFirstOpenSlowHintVisible(for: store.activeCascadeId) {
+                return (
+                    lang.t("Taking longer than usual...", "响应较慢，仍在加载..."),
+                    "chat-loading-steps"
+                )
+            }
             return (
                 lang.t("Loading conversation...", "正在加载对话..."),
                 "chat-loading-steps"
@@ -2130,6 +2136,7 @@ public struct CascadeChatViewController: View {
                                 })?.id
                                 ChatTimelineCollectionView(
                                     cascadeId: store.activeCascadeId,
+                                    selectionGeneration: store.chatSelectionGeneration,
                                     entries: timelineEntries,
                                     renderFingerprint: timelineRenderFingerprint,
                                     expandedEvidenceGroupCount: store.expandedEvidenceGroupIds.count,
@@ -2146,6 +2153,9 @@ public struct CascadeChatViewController: View {
                                     onAttachController: { controller in
                                         controller?.onFirstVisibleContent = { [weak store] id in
                                             store?.kmpEngine?.recordChatOpenStage(cascadeId: id, stage: "visible")
+                                        }
+                                        controller?.onFirstReadableContent = { [weak store] id in
+                                            store?.kmpEngine?.recordChatOpenStage(cascadeId: id, stage: "readable")
                                         }
                                         scrollBookkeeping.timelineController = controller
                                     },
@@ -5532,8 +5542,11 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     private var entriesById: [String: ChatTimelineEntry] = [:]
     private var currentItemIds: [String] = []
     private var lastCascadeId: String = ""
+    private var lastSelectionGeneration: UInt64 = 0
     private var reportedVisibleContent = false
+    private var reportedReadableContent = false
     var onFirstVisibleContent: (@MainActor (String) -> Void)?
+    var onFirstReadableContent: (@MainActor (String) -> Void)?
     private var lastRenderFingerprint: Int = 0
     private var lastScrollToBottomNonce: Int = 0
     private var lastExpandedEvidenceGroupCount: Int = 0
@@ -5719,6 +5732,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
 
     func update(
         cascadeId: String,
+        selectionGeneration: UInt64,
         entries: [ChatTimelineEntry],
         renderFingerprint: Int,
         expandedEvidenceGroupCount: Int,
@@ -5756,6 +5770,12 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
 
         let isFirstUpdate = lastCascadeId.isEmpty
         let didSwitchCascade = (cascadeId != lastCascadeId)
+        let didChangeSelection = didSwitchCascade || (selectionGeneration != lastSelectionGeneration)
+        if didChangeSelection {
+            reportedVisibleContent = false
+            reportedReadableContent = false
+            lastSelectionGeneration = selectionGeneration
+        }
         let didRequestExplicitScroll = !isFirstUpdate && (scrollToBottomNonce != lastScrollToBottomNonce)
         self.lastScrollToBottomNonce = scrollToBottomNonce
         if didSwitchCascade {
@@ -5811,7 +5831,10 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
 
         self.entriesById = newEntriesById
         self.currentItemIds = newIds
-        if didSwitchCascade { reportedVisibleContent = false }
+        if didSwitchCascade {
+            reportedVisibleContent = false
+            reportedReadableContent = false
+        }
         self.lastCascadeId = cascadeId
         self.lastRenderFingerprint = renderFingerprint
 
@@ -6113,16 +6136,31 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     }
 
     private func reportVisibleContentIfNeeded() {
-        guard !reportedVisibleContent, !lastCascadeId.isEmpty, let onFirstVisibleContent,
+        guard (!reportedVisibleContent || !reportedReadableContent),
+              !lastCascadeId.isEmpty,
               let collectionView, collectionView.window != nil, !collectionView.isHidden else { return }
         for path in collectionView.indexPathsForVisibleItems {
             guard let id = dataSource.itemIdentifier(for: path), let entry = entriesById[id] else { continue }
             switch entry {
-            case .singleStep, .evidenceStepRow, .evidenceGroupHeader:
-                reportedVisibleContent = true
-                onFirstVisibleContent(lastCascadeId)
+            case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _):
+                if !reportedVisibleContent {
+                    reportedVisibleContent = true
+                    onFirstVisibleContent?(lastCascadeId)
+                }
+                if !reportedReadableContent && step.hasReadableConversationText {
+                    reportedReadableContent = true
+                    onFirstReadableContent?(lastCascadeId)
+                }
+            case .evidenceStepRow, .evidenceGroupHeader:
+                if !reportedVisibleContent {
+                    reportedVisibleContent = true
+                    onFirstVisibleContent?(lastCascadeId)
+                }
+            default:
+                continue
+            }
+            if reportedVisibleContent && reportedReadableContent {
                 return
-            default: continue
             }
         }
     }
@@ -6331,6 +6369,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
 
 private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRepresentable {
     let cascadeId: String
+    let selectionGeneration: UInt64
     let entries: [ChatTimelineEntry]
     let renderFingerprint: Int
     let expandedEvidenceGroupCount: Int
@@ -6407,6 +6446,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
         onAttachController(uiViewController)
         uiViewController.update(
             cascadeId: cascadeId,
+            selectionGeneration: selectionGeneration,
             entries: entries,
             renderFingerprint: renderFingerprint,
             expandedEvidenceGroupCount: expandedEvidenceGroupCount,
@@ -6425,6 +6465,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
 
     static func dismantleUIViewController(_ uiViewController: ChatTimelineViewController, coordinator: ()) {
         uiViewController.onFirstVisibleContent = nil
+        uiViewController.onFirstReadableContent = nil
         uiViewController.onPullToRefresh = nil
         uiViewController.onOcclusionChanged = nil
         uiViewController.onLiveLineVisibilityChanged = nil

@@ -1060,6 +1060,27 @@ public data class CascadeStep(
     public val displayToolSummary: String?
         get() = sanitizeToolFallbackSummary(fallbackSummary)
 
+    /**
+     * Returns `true` ONLY when this step carries genuine human-readable user/agent text
+     * (non-blank user input/attachments, non-blank planner/agent response or thinking text, or
+     * non-blank error text). Empty in-progress placeholders, tool-only execution groups, and
+     * internal housekeeping steps return `false`.
+     */
+    public val hasReadableConversationText: Boolean
+        get() {
+            if (isInternalHousekeepingStep) return false
+            if (isErrorMessageStep) {
+                return !errorMessage?.message.isNullOrBlank() || !fallbackSummary.isNullOrBlank()
+            }
+            return when (type) {
+                CortexStepType.USER_INPUT ->
+                    !userInput.isNullOrBlank() || attachedMentions.isNotEmpty() || attachedMedia.isNotEmpty()
+                CortexStepType.PLANNER_RESPONSE, CortexStepType.NOTIFY_USER ->
+                    !plannerResponse?.response.isNullOrBlank() || !plannerResponse?.thinking.isNullOrBlank()
+                else -> !plannerResponse?.response.isNullOrBlank()
+            }
+        }
+
     public val hasRenderableChatContent: Boolean
         get() {
             if (isWaitingForUser || requestedInteraction != null) return true

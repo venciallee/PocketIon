@@ -1710,7 +1710,37 @@ public final class AntigravitySessionStore {
     public var isResumingForegroundNetworking: Bool {
         foregroundResumeTask != nil
     }
+    @MainActor
+    internal final class InFlightPreloadMeta {
+        let hostId: String
+        let hostSwitchGeneration: UInt64
+        let knownStepCount: Int
+        let startedAtMonotonicMs: Int64
+        var isTakenOver: Bool = false
+
+        init(hostId: String, hostSwitchGeneration: UInt64, knownStepCount: Int, startedAtMonotonicMs: Int64) {
+            self.hostId = hostId
+            self.hostSwitchGeneration = hostSwitchGeneration
+            self.knownStepCount = knownStepCount
+            self.startedAtMonotonicMs = startedAtMonotonicMs
+        }
+    }
+
     @ObservationIgnored internal var inFlightPreloadTasksByCascadeId: [String: Task<[CascadeStep], Never>] = [:]
+    @ObservationIgnored internal var inFlightPreloadMetaByCascadeId: [String: InFlightPreloadMeta] = [:]
+    /// Monotonic selection counter bumped on every `selectCascade` so UI resets first-visible/readable markers even when re-selecting the same chat.
+    public var chatSelectionGeneration: UInt64 = 0
+    /// Active conversations whose uncached first-open exceeded the lightweight ~2s UX hint threshold.
+    public var firstOpenSlowHintCascadeIds: Set<String> = []
+    /// Maximum time (ms) a foreground chat open waits for a compatible in-flight preload before detaching and taking over.
+    @ObservationIgnored public var preloadTakeoverWaitCapMs: Int64 = 400
+    @ObservationIgnored public var firstOpenBudgetTotalMsOverrideForTesting: Int64? = nil
+    @ObservationIgnored public var firstOpenUxHintAfterMsOverrideForTesting: Int64? = nil
+    @ObservationIgnored public var lastFirstOpenDeadlineTelemetry: OperationDeadlineTelemetrySnapshot? = nil
+
+    public func isFirstOpenSlowHintVisible(for cascadeId: String) -> Bool {
+        firstOpenSlowHintCascadeIds.contains(cascadeId)
+    }
     internal typealias PendingOptimisticUserTurn = PendingMessageRecord
 
     @ObservationIgnored internal var syncedStepsMarkerByCascadeId: [String: (stepCount: Int, updatedAt: Date)] = [:]
@@ -2804,11 +2834,16 @@ public final class AntigravitySessionStore {
                 self.clearResolvedFailedSend(for: cid)
             }
             if self.activeCascadeId == cid {
+                let hasReadable = normalizedMergedSteps.contains(where: \.hasReadableConversationText)
+                if hasReadable {
+                    self.firstOpenSlowHintCascadeIds.remove(cid)
+                }
                 let hasRenderable = normalizedMergedSteps.contains(where: \.hasRenderableChatContent)
                 let isSparseUserOnlyTail = (normalizedMergedSteps.first?.stepIndex ?? 0) > 0
                     && normalizedMergedSteps.allSatisfy { $0.type == .userInput }
                 let isIncompletePartialSlice = !update.isSnapshotComplete
-                    && (!hasRenderable
+                    && (!hasReadable
+                        && !hasRenderable
                         || isSparseUserOnlyTail
                         || CascadeStep.hasUnansweredLatestUserTurn(in: normalizedMergedSteps))
                 if !isIncompletePartialSlice {
@@ -2818,6 +2853,31 @@ public final class AntigravitySessionStore {
                     if self.isSyncingLatestSteps {
                         self.isSyncingLatestSteps = false
                     }
+                }
+                // P0-3: Decouple Running live-stream handoff from waiting on non-critical wire repair.
+                let summaryNow = self.summaries.first(where: {
+                    $0.cascadeId == cid || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cid)
+                })
+                let isRunningSummaryNow = summaryNow?.status == .inProgress
+                    || summaryNow?.status == .pending
+                    || summaryNow?.status == .waiting
+                    || summaryNow?.status == .blocked
+                let rawRunUpper = update.runStatus?.uppercased() ?? ""
+                let isRunningFrame = rawRunUpper.contains("RUNNING")
+                    || rawRunUpper.contains("IN_PROGRESS")
+                    || rawRunUpper.contains("PENDING")
+                    || rawRunUpper.contains("WAITING")
+                if !update.isSnapshotComplete,
+                   (isRunningSummaryNow || isRunningFrame),
+                   self.activeStepSyncPollsUntilIdle,
+                   let engine = self.kmpEngine,
+                   engine.supportsNativeLiveChatStream {
+                    let isCloudNow = self.resolveEffectiveCloudRuntime(for: cid, summary: summaryNow)
+                    engine.startLiveChatStream(
+                        cascadeId: cid,
+                        isCloud: isCloudNow,
+                        instanceUuidOverride: summaryNow?.originInstanceUuid
+                    )
                 }
                 let preserveApprovalFailureBanner = !remoteAdvanced
                     && (self.stepLoadErrorText?.hasPrefix("Approval failed:") == true)

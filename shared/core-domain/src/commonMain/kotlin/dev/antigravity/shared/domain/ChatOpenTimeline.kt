@@ -8,38 +8,130 @@ import kotlinx.coroutines.flow.update
 
 /** Only the newest selection accepts milestones. Late work for other chats cannot close it. */
 internal class ChatOpenTimeline(private val clock: TimeSource = TimeSource.Monotonic) {
+    internal data class OpenContext(
+        val openId: String,
+        val selectionGeneration: Long,
+        val conversationTag: String,
+    )
+
     private data class Open(
+        val openId: String,
+        val selectionGeneration: Long,
         val tag: String,
         val start: TimeMark,
+        val source: String? = null,
+        val sharedTaskId: Long? = null,
         val stages: Map<String, Long> = emptyMap(),
     )
 
-    private val recent = MutableStateFlow(emptyList<Open>())
+    private data class TimelineState(
+        val nextSeq: Long = 1L,
+        val recent: List<Open> = emptyList(),
+    )
 
-    fun mark(cascadeId: String, stage: String) {
+    private val state = MutableStateFlow(TimelineState())
+
+    fun mark(
+        cascadeId: String,
+        stage: String,
+        source: String? = null,
+        sharedTaskId: Long? = null,
+    ) {
         if (stage !in allowed) return
         val tag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId) ?: return
         if (stage == "select") {
-            val open = Open(tag, clock.markNow())
-            recent.update { (it + open).takeLast(4) }
+            state.update { prev ->
+                val seq = prev.nextSeq
+                val open = Open(
+                    openId = "open-$seq",
+                    selectionGeneration = seq,
+                    tag = tag,
+                    start = clock.markNow(),
+                    source = source?.takeIf { it in allowedSources },
+                    sharedTaskId = sharedTaskId,
+                )
+                prev.copy(
+                    nextSeq = seq + 1L,
+                    recent = (prev.recent + open).takeLast(4),
+                )
+            }
             return
         }
-        recent.update { entries ->
-            val open = entries.lastOrNull() ?: return@update entries
-            if (open.tag != tag || stage in open.stages || "visible" in open.stages) return@update entries
+        state.update { prev ->
+            val open = prev.recent.lastOrNull() ?: return@update prev
+            if (open.tag != tag || stage in open.stages || open.stages.size >= 32) return@update prev
             val elapsed = open.start.elapsedNow().inWholeMilliseconds
-            entries.dropLast(1) + open.copy(stages = open.stages + (stage to elapsed))
+            val validSource = source?.takeIf { it in allowedSources }
+            val updated = open.copy(
+                source = validSource ?: open.source,
+                sharedTaskId = sharedTaskId ?: open.sharedTaskId,
+                stages = open.stages + (stage to elapsed),
+            )
+            prev.copy(recent = prev.recent.dropLast(1) + updated)
         }
     }
 
-    fun report(): String = recent.value.asReversed().joinToString("\n") { open ->
+    fun currentOpenContext(cascadeId: String): OpenContext? {
+        val tag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId) ?: return null
+        val open = state.value.recent.lastOrNull() ?: return null
+        if (open.tag != tag) return null
+        return OpenContext(
+            openId = open.openId,
+            selectionGeneration = open.selectionGeneration,
+            conversationTag = open.tag,
+        )
+    }
+
+    fun report(): String = state.value.recent.asReversed().joinToString("\n") { open ->
         val age = open.start.elapsedNow().inWholeMilliseconds
         val stages = open.stages.entries.joinToString(" ") { (key, value) -> "$key@$value" }
-        "Chat open ${open.tag} selectAgo=${age}ms (+ms): $stages"
+        val meta = buildString {
+            append(" ${open.openId} sel#${open.selectionGeneration}")
+            open.source?.let { append(" src=$it") }
+            open.sharedTaskId?.let { append(" shared=#$it") }
+        }
+        "Chat open ${open.tag}$meta selectAgo=${age}ms (+ms): $stages"
     }
 
     private companion object {
-        val allowed = setOf("select", "disk", "diskHit", "diskMiss", "preloadWait", "preloadHit",
-            "preloadEmpty", "sync", "partial", "merged", "bridgeReturn", "visible")
+        val allowed = setOf(
+            "select",
+            "memHit",
+            "disk",
+            "diskHit",
+            "diskMiss",
+            "preloadWait",
+            "preloadHit",
+            "preloadEmpty",
+            "preloadTakeover",
+            "preloadTimeout",
+            "preloadCancel",
+            "sync",
+            "partial",
+            "partialMissed",
+            "merged",
+            "bridgeReturn",
+            "visible",
+            "readable",
+            "latestSynced",
+            "budgetHint",
+            "budgetExpired",
+            "streamStart",
+            "streamFirstFrame",
+            "repairStart",
+            "repairDone",
+            "cancelled",
+            "error",
+        )
+        val allowedSources = setOf(
+            "mem",
+            "disk",
+            "preload",
+            "snapshot",
+            "tail",
+            "compact",
+            "delta",
+            "stream",
+        )
     }
 }

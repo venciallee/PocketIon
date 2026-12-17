@@ -3198,6 +3198,11 @@ fun CascadeChatScreen(
             }
         }
 
+        val isFirstOpenSlowHintActive by remember(coordinator, activeCascadeId) {
+            coordinator.firstOpenSlowHintActiveByCascadeId
+                .map { activeCascadeId in it }
+                .distinctUntilChanged()
+        }.collectAsStateWithLifecycle(initialValue = false)
         val isActivelyConnectingForChat = activePendingDraft == null &&
             !coordinator.isVerificationMode &&
             !isUnsentLocalDraft &&
@@ -3229,7 +3234,11 @@ fun CascadeChatScreen(
             isShowingHistoryLoadPill && !connectionState.isConnected && connectionState.isConnecting ->
                 tr("Connecting to $cleanHostLabel...", "正在连接 $cleanHostLabel...")
             isShowingHistoryLoadPill && (displayItems.isEmpty() || CascadeStep.hasUnansweredLatestUserTurn(chatState.activeSteps)) ->
-                tr("Loading conversation...", "正在加载对话...")
+                if (isFirstOpenSlowHintActive) {
+                    tr("Taking longer than usual...", "响应较慢，仍在加载...")
+                } else {
+                    tr("Loading conversation...", "正在加载对话...")
+                }
             isShowingHistoryLoadPill && isAwaitingHistoricalPrefix -> tr("Loading older messages...", "正在加载历史消息...")
             isShowingHistoryLoadPill -> tr("Syncing latest messages...", "正在同步最新消息...")
             else -> null
@@ -4194,6 +4203,19 @@ fun CascadeChatScreen(
                         }
                     }.first { it }
                     coordinator.recordChatOpenStage(activeCascadeId, "visible")
+                }
+                LaunchedEffect(activeCascadeId, listState) {
+                    snapshotFlow {
+                        val rows = latestRows.value
+                        listState.layoutInfo.visibleItemsInfo.any { visible ->
+                            rows.any {
+                                it.id == visible.key &&
+                                    it is CascadeTimelineRow.SingleStep &&
+                                    it.step.hasReadableConversationText
+                            }
+                        }
+                    }.first { it }
+                    coordinator.recordChatOpenStage(activeCascadeId, "readable")
                 }
                 val renderedRowIdSet = remember(renderedRowIds) { renderedRowIds.toHashSet() }
                 val latestRenderedRowIds by rememberUpdatedState(renderedRowIds)

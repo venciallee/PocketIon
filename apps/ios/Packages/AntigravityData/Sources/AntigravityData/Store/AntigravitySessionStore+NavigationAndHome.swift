@@ -3175,7 +3175,10 @@ extension AntigravitySessionStore {
         let matchedIdx = summaries.firstIndex(where: { $0.cascadeId == rawCascadeId })
             ?? summaries.firstIndex(where: { AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, rawCascadeId) })
         let cascadeId = matchedIdx.map { summaries[$0].cascadeId } ?? rawCascadeId
+        chatSelectionGeneration &+= 1
         kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: "select")
+        // Preempt unrelated speculative preloads immediately on tap so candidate prefetch never delays the active open.
+        preemptNonTargetPreloads(keeping: cascadeId, targetCascadeId: cascadeId)
         discardUnsentEmptyLocalDrafts(excluding: cascadeId)
         let resolvedIdx = summaries.firstIndex(where: { $0.cascadeId == cascadeId })
         if cascadeId != rawCascadeId,
@@ -3197,15 +3200,16 @@ extension AntigravitySessionStore {
         if (stepsByCascadeId[cascadeId] ?? []).isEmpty,
            let peekedSteps = projectionStore.peekCachedSteps(cascadeId: cascadeId),
            !peekedSteps.isEmpty {
+            // Populate memory immediately so `syncStepsForCascade` sees cached content (no spinner cover
+            // and no redundant disk read), while keeping heavy >40-step projection off the main thread.
+            stepsByCascadeId[cascadeId] = peekedSteps
             if !isVerificationMode && peekedSteps.count > 40 {
                 scheduleOffMainChatProjection(
                     cascadeId: cascadeId,
                     steps: peekedSteps,
                     includeEmbedHarvest: true,
-                    applyStepsToStore: true
+                    applyStepsToStore: false
                 )
-            } else {
-                stepsByCascadeId[cascadeId] = peekedSteps
             }
         }
         if didChangeCascade && !isVerificationMode {

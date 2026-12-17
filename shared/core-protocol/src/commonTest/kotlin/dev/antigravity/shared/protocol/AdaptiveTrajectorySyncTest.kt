@@ -6896,7 +6896,11 @@ class AdaptiveTrajectorySyncTest {
 
             // 2. Normal bounded chat with unknown total (`knownStepCount == 0`) recovers via bounded StreamAgentStateUpdates and survives Frame-1 empty stub
             returnFromGetTrajectory = false
-            val viaStream = client.fetchAllTrajectorySteps(cascadeId = "$cid-stream", knownStepCount = 0, isCloud = false)
+            val viaStream = client.fetchAllTrajectorySteps(
+                cascadeId = "$cid-stream",
+                knownStepCount = 0,
+                isCloud = false,
+            )
             assertEquals(1, viaStream.size)
             assertEquals("Recovered via StreamAgentStateUpdates", viaStream.first().userInput)
             val methodsSnapshot = mutex.withLock { calledMethods.toList() }
@@ -7901,6 +7905,9 @@ class AdaptiveTrajectorySyncTest {
 
             // 2. Growing chat (1700 -> 1760) where tailOffset 1680 lands on USER_INPUT must NOT falsely mark
             //    stepOffsetIgnoredHosts or re-index steps to 0..79.
+            //    Restore healthy Wi-Fi tier after Step 1's simulated 504 timeout (VERY_WEAK legitimately narrows window to 8).
+            repeat(6) { client.networkQualityTracker.recordRequestOutcome(timedOut = false, targetId = instanceUuid) }
+            repeat(4) { client.networkQualityTracker.recordControlRttSample(20L, targetId = instanceUuid) }
             mutex.withLock {
                 requestedOffsets.clear()
                 fail48TailWith504 = false

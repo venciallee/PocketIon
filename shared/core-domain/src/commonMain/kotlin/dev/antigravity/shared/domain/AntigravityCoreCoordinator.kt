@@ -68,7 +68,10 @@ import dev.antigravity.shared.platform.SecretStore
 import dev.antigravity.shared.platform.SilentCookieRenewalResult
 import dev.antigravity.shared.platform.StaticPowerStateProvider
 import dev.antigravity.shared.protocol.OperationDeadlineBudget
+import dev.antigravity.shared.protocol.HostCircuitState
 import dev.antigravity.shared.protocol.OperationDeadlineKind
+import dev.antigravity.shared.protocol.SchedulerPriority
+import dev.antigravity.shared.protocol.StepCountKnowledge
 import dev.antigravity.shared.protocol.OperationDeadlineTelemetrySnapshot
 import dev.antigravity.shared.protocol.DiagnosticFailureCategory
 import dev.antigravity.shared.protocol.OperationDiagnosticTrace
@@ -324,6 +327,17 @@ public class AntigravityCoreCoordinator(
     private val _historyPageUxHintActiveByCascadeId = MutableStateFlow<Set<String>>(emptySet())
     public val historyPageUxHintActiveByCascadeId: StateFlow<Set<String>> =
         _historyPageUxHintActiveByCascadeId.asStateFlow()
+    private val _firstOpenSlowHintActiveByCascadeId = MutableStateFlow<Set<String>>(emptySet())
+    public val firstOpenSlowHintActiveByCascadeId: StateFlow<Set<String>> =
+        _firstOpenSlowHintActiveByCascadeId.asStateFlow()
+    private val _lastFirstOpenDeadlineTelemetry = MutableStateFlow<OperationDeadlineTelemetrySnapshot?>(null)
+    public val lastFirstOpenDeadlineTelemetry: StateFlow<OperationDeadlineTelemetrySnapshot?> =
+        _lastFirstOpenDeadlineTelemetry.asStateFlow()
+    private val activeWireRepairJobsByCascadeId = MutableStateFlow<Map<String, Job>>(emptyMap())
+    internal var firstOpenBudgetTotalMsOverrideForTesting: Long? = null
+    internal var firstOpenUxHintAfterMsOverrideForTesting: Long? = null
+    internal var backgroundWireRepairDelayMsForTesting: Long = 0L
+    internal var backgroundWireRepairFailForTesting: Boolean = false
     internal var deadlineClockMs: () -> Long = OperationDeadlineBudget::defaultMonotonicClockMs
     internal var isCircuitOpenOverrideForTesting: ((hostKey: String) -> Boolean)? = null
     internal fun setConsecutiveLightTimeoutsForTesting(hostKey: String, count: Int) {
@@ -734,6 +748,106 @@ public class AntigravityCoreCoordinator(
         }
     }
 
+    public fun recordChatOpenStageDetails(
+        cascadeId: String,
+        stage: String,
+        source: String? = null,
+        sharedTaskId: Long? = null,
+    ) {
+        chatOpenTimeline.mark(cascadeId, stage, source = source, sharedTaskId = sharedTaskId)
+    }
+
+    private fun isHostCircuitOpenForTarget(targetUuid: String?): Boolean {
+        val hostKey = activeSchedulerHostKey(targetUuid)
+        if (isCircuitOpenOverrideForTesting?.invoke(hostKey) == true) return true
+        if (!targetUuid.isNullOrBlank() && isCircuitOpenOverrideForTesting?.invoke(targetUuid) == true) return true
+        val nowMs = currentTimeMillis()
+        val targetId = targetUuid?.takeIf { it.isNotBlank() } ?: hostKey
+        return connectionStore.heartbeatArbiter.effectiveCircuitState(targetId, nowMs) == HostCircuitState.CIRCUIT_OPEN
+    }
+
+    private fun scheduleDeferredWireRepair(
+        client: AntigravityKmpRpcClient,
+        cascadeId: String,
+        candidateSteps: List<CascadeStep>,
+        expectedGeneration: Long,
+        targetUuid: String?,
+        isCloud: Boolean,
+        fallbackProjectSlug: String,
+        fallbackWorkspaceUri: String,
+    ) {
+        if (candidateSteps.isEmpty()) return
+        val existingJob = activeWireRepairJobsByCascadeId.value[cascadeId]
+        if (existingJob?.isActive == true) {
+            existingJob.cancel()
+        }
+        val job = scope.launch(workDispatcher) {
+            try {
+                recordChatOpenStage(cascadeId, "repairStart")
+                if (backgroundWireRepairDelayMsForTesting > 0L) {
+                    delay(backgroundWireRepairDelayMsForTesting)
+                }
+                if (backgroundWireRepairFailForTesting) {
+                    throw AntigravityRpcError.HttpError(504, "Simulated deferred repair failure")
+                }
+                val repairBudget = OperationDeadlineBudget(
+                    kind = OperationDeadlineKind.BACKGROUND_WIRE_REPAIR,
+                    clockMs = deadlineClockMs,
+                )
+                val deltaRepaired = client.repairDeferredWireSteps(
+                    steps = candidateSteps,
+                    cascadeId = cascadeId,
+                    instanceUuidOverride = targetUuid,
+                    allowCrossHostFailover = isCloud,
+                    allowNonCriticalRepair = true,
+                    deadlineBudget = repairBudget,
+                    requestPriority = SchedulerPriority.P3_RUNNING_PRELOAD,
+                )
+                if (deltaRepaired.isNotEmpty()) {
+                    val patched = chatStore.applyRepairedStepsPatch(
+                        cascadeId = cascadeId,
+                        repairedDeltaSteps = deltaRepaired,
+                        expectedGeneration = expectedGeneration,
+                    )
+                    if (patched) {
+                        val currentSteps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
+                        if (currentSteps.isNotEmpty()) {
+                            _liveChatUpdates.tryEmit(
+                                AgentStateLiveUpdate(
+                                    cascadeId = cascadeId,
+                                    steps = currentSteps,
+                                    totalLength = CascadeStep.coveredStepExtent(currentSteps),
+                                    runStatus = derivedTerminalRunStatus(currentSteps),
+                                    isSnapshotComplete = false,
+                                ),
+                            )
+                            conversationSyncStore.applyHydratedStepsMetadata(
+                                host = connectionStore.state.value.activeHost,
+                                cascadeId = cascadeId,
+                                steps = currentSteps,
+                                persist = false,
+                                isCloudHint = isCloud,
+                                defaultProjectSlug = fallbackProjectSlug,
+                                defaultWorkspaceUri = fallbackWorkspaceUri,
+                            )
+                        }
+                    }
+                }
+                recordChatOpenStage(cascadeId, "repairDone")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Bounded background repair failure must NEVER clear or disturb already-rendered first-screen content.
+                recordChatOpenStage(cascadeId, "repairDone")
+            } finally {
+                activeWireRepairJobsByCascadeId.update { prev ->
+                    if (prev[cascadeId] === coroutineContext[Job]) prev - cascadeId else prev
+                }
+            }
+        }
+        activeWireRepairJobsByCascadeId.update { it + (cascadeId to job) }
+    }
+
     /** Starts an anonymized launch (`cold_launch`) or resume (`foreground_resume`, `deep_link`, etc.) timeline session. */
     public fun beginLaunchOrResumeSession(
         triggerLabel: String,
@@ -780,7 +894,6 @@ public class AntigravityCoreCoordinator(
 
     public fun launchResumeTimelineSnapshot(): LaunchResumeSessionSnapshot? =
         connectionStore.launchResumeTimeline.latestSnapshot()
-
     public fun connectionDiagnosticsReport(): String {
         val base = connectionStore.formatDiagnosticsReport(
             isStreamHealthy = conversationSyncStore.state.value.isStreamHealthy,
@@ -4186,6 +4299,7 @@ public class AntigravityCoreCoordinator(
         liveChatStreamIsCloud = effectiveCloudHint
         liveChatStreamInstanceUuidOverride = instanceUuidOverride
         suspendedLiveChatTarget = null
+        recordChatOpenStageDetails(cascadeId, "streamStart", source = "stream")
         liveChatStreamJob = scope.launch {
             var lastPersistedSteps: List<CascadeStep>? = null
             try {
@@ -4297,6 +4411,9 @@ public class AntigravityCoreCoordinator(
                                         initialSteps = seedSteps,
                                     ).collect { update ->
                                         val nowMs = currentTimeMillis()
+                                        if (!monitor.receivedAnyFrame) {
+                                            recordChatOpenStageDetails(cascadeId, "streamFirstFrame", source = "stream")
+                                        }
                                         monitor.receivedAnyFrame = true
                                         consecutiveStreamFailures = 0
                                         lastBackendActivityAtMs = nowMs
@@ -5126,7 +5243,52 @@ public class AntigravityCoreCoordinator(
             )
         }
         val effectiveKnownCount = maxOf(knownStepCount, summary?.stepCount ?: 0)
-        val shouldPreemptTargetPreload = resolvedCloud || effectiveKnownCount >= 50
+        val cachedStepsBeforeSync = chatStore.confirmedServerSteps(cascadeId)
+        val cachedExtentBeforeSync = CascadeStep.coveredStepExtent(cachedStepsBeforeSync)
+        val effectiveKnownFloor = maxOf(effectiveKnownCount, cachedExtentBeforeSync)
+        val stepCountKnowledge = when {
+            effectiveKnownFloor > 0 -> StepCountKnowledge.KNOWN_POSITIVE
+            summary != null &&
+                summary.stepCount == 0 &&
+                !conversationSyncStore.state.value.hasIncompleteSummarySync &&
+                cachedStepsBeforeSync.isEmpty() -> StepCountKnowledge.EXPLICITLY_EMPTY
+            else -> StepCountKnowledge.UNKNOWN
+        }
+        client.isHostCircuitOpenCheck = { target -> isHostCircuitOpenForTarget(target) }
+        val openCtx = chatOpenTimeline.currentOpenContext(cascadeId)
+        val firstOpenBudget = if (!allowFullHistory) {
+            OperationDeadlineBudget(
+                kind = OperationDeadlineKind.CHAT_FIRST_OPEN,
+                totalBudgetMs = firstOpenBudgetTotalMsOverrideForTesting
+                    ?: OperationDeadlineKind.CHAT_FIRST_OPEN.defaultTotalBudgetMs,
+                uxHintAfterMs = firstOpenUxHintAfterMsOverrideForTesting
+                    ?: OperationDeadlineKind.CHAT_FIRST_OPEN.defaultUxHintAfterMs,
+                clockMs = deadlineClockMs,
+            )
+        } else {
+            null
+        }
+        val uxHintDelayMs = firstOpenBudget?.uxHintAfterMs
+        val slowHintJob: Job? = if (uxHintDelayMs != null && uxHintDelayMs > 0L) {
+            scope.launch {
+                try {
+                    delay(uxHintDelayMs)
+                    val hasReadableNow = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
+                        .any { it.hasReadableConversationText }
+                    if (!hasReadableNow) {
+                        _firstOpenSlowHintActiveByCascadeId.update { it + cascadeId }
+                        recordChatOpenStage(cascadeId, "budgetHint")
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Best-effort lightweight UX hint timer.
+                }
+            }
+        } else {
+            null
+        }
+        val shouldPreemptTargetPreload = resolvedCloud || effectiveKnownFloor >= 50
         activeForegroundSyncCount.update { it + 1 }
         return try {
             val preemptedTarget = preemptNonTargetPreloads(
@@ -5136,6 +5298,7 @@ public class AntigravityCoreCoordinator(
             var latestPageRunStatus: String? = null
             var latestPageTotalLength: Int? = null
             var lastEmittedPartialSteps: List<CascadeStep>? = null
+            var didEmitPartial = false
             recordChatOpenStage(cascadeId, "sync")
             val steps = chatStore.syncSteps(
                 client = client,
@@ -5152,9 +5315,33 @@ public class AntigravityCoreCoordinator(
                 allowFullHistory = allowFullHistory,
                 showLatestSyncIndicator = showLatestSyncIndicator,
                 suppressTransientTimeoutBanner = conversationSyncStore.state.value.isStreamHealthy,
+                deadlineBudget = firstOpenBudget,
+                stepCountKnowledge = stepCountKnowledge,
+                parentOpId = openCtx?.openId,
+                selectionGeneration = openCtx?.selectionGeneration,
+                deferNonCriticalWireRepair = !allowFullHistory,
+                onDeferredRepairCandidates = { candidates, syncGen ->
+                    scheduleDeferredWireRepair(
+                        client = client,
+                        cascadeId = cascadeId,
+                        candidateSteps = candidates,
+                        expectedGeneration = syncGen,
+                        targetUuid = resolvedTargetUuid,
+                        isCloud = resolvedCloud,
+                        fallbackProjectSlug = fallbackProjectSlug,
+                        fallbackWorkspaceUri = fallbackWorkspaceUri,
+                    )
+                },
+                onOpenStage = { stage, source, sharedTaskId ->
+                    recordChatOpenStageDetails(cascadeId, stage, source = source, sharedTaskId = sharedTaskId)
+                },
                 onPartialSteps = { partial ->
                     if (partial.isNotEmpty() && partial != lastEmittedPartialSteps) {
+                        didEmitPartial = true
                         recordChatOpenStage(cascadeId, "partial")
+                        if (partial.any { it.hasReadableConversationText }) {
+                            _firstOpenSlowHintActiveByCascadeId.update { it - cascadeId }
+                        }
                         lastEmittedPartialSteps = partial
                         val effectiveRun = derivedTerminalRunStatus(partial) ?: latestPageRunStatus
                         val effectiveTotal = maxOf(
@@ -5222,6 +5409,9 @@ public class AntigravityCoreCoordinator(
                     }
                 },
             )
+            if (steps.isNotEmpty() && !didEmitPartial && cachedStepsBeforeSync.isEmpty()) {
+                recordChatOpenStage(cascadeId, "partialMissed")
+            }
             recordChatOpenStage(cascadeId, "merged")
             lastBackendActivityAtMs = currentTimeMillis()
             if (steps.isNotEmpty() || latestPageRunStatus != null) {
@@ -5244,10 +5434,17 @@ public class AntigravityCoreCoordinator(
                 defaultProjectSlug = fallbackProjectSlug,
                 defaultWorkspaceUri = fallbackWorkspaceUri,
             )
+            recordChatOpenStage(cascadeId, "latestSynced")
             steps
         } catch (e: CancellationException) {
+            recordChatOpenStage(cascadeId, "cancelled")
             throw e
         } catch (e: Throwable) {
+            if (firstOpenBudget?.isExhausted() == true) {
+                recordChatOpenStage(cascadeId, "budgetExpired")
+            } else {
+                recordChatOpenStage(cascadeId, "error")
+            }
             if (e is AntigravityRpcError.Unauthorized &&
                 connectionStore.state.value.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
             ) {
@@ -5275,14 +5472,20 @@ public class AntigravityCoreCoordinator(
                         wakeOfflineRecoveryLoopIfNeeded()
                     }
                 } else if (connectionStore.state.value.activeHost?.channel == RemoteConnectionChannel.DIRECT_HOST &&
-                    ConnectionDomainStore.isBackendOfflineError(e)
+                    ConnectionDomainStore.isBackendOfflineError(e) &&
+                    !OperationDeadlineBudget.isTimeoutLikeError(e)
                 ) {
+                    // Never mark a host offline directly on operation deadline/timeout (P0-2 invariant);
+                    // only explicit connection-refused/reset/offline errors flip Direct LAN offline.
                     connectionStore.markAllChannelHostsOffline(error = e)
                     wakeOfflineRecoveryLoopIfNeeded()
                 }
             }
             throw e
         } finally {
+            slowHintJob?.cancel()
+            _firstOpenSlowHintActiveByCascadeId.update { it - cascadeId }
+            firstOpenBudget?.let { _lastFirstOpenDeadlineTelemetry.value = it.telemetrySnapshot() }
             activeForegroundSyncCount.update { (it - 1).coerceAtLeast(0) }
         }
     }
@@ -5908,7 +6111,10 @@ public class AntigravityCoreCoordinator(
                             instanceUuidOverride = resolvedTargetUuid,
                             requireRemoteRefresh = isRunningBackground || isCompletedOrFailedUnread,
                         )
-                        if (loaded.isNotEmpty() && shouldMarkHydrating &&
+                        if (loaded.isNotEmpty() &&
+                            shouldMarkHydrating &&
+                            activeForegroundSyncCount.value == 0 &&
+                            chatStore.state.value.activeCascadeId != cascadeId &&
                             CascadeSummaryTitleResolver.deriveTitleFromSteps(loaded) == null
                         ) {
                             loaded = chatStore.preloadSteps(

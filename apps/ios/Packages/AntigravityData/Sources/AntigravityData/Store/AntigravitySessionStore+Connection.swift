@@ -1820,6 +1820,10 @@ extension AntigravitySessionStore {
         pendingStreamResyncCascadeId = nil
         isLoadingSteps = false
         isSyncingLatestSteps = false
+        for meta in inFlightPreloadMetaByCascadeId.values {
+            meta.isTakenOver = true
+        }
+        inFlightPreloadMetaByCascadeId.removeAll()
         for task in inFlightPreloadTasksByCascadeId.values {
             task.cancel()
         }

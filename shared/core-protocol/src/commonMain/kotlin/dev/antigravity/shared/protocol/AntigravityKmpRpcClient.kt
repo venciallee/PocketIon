@@ -761,6 +761,7 @@ public class AntigravityKmpRpcClient(
     private var cachedCloudGroupedModels: List<CascadeModelConfig> = emptyList()
     private var cachedCloudModelsFetchedAtMs: Long = 0L
     private val wokenInstanceCascadeKeys = mutableSetOf<String>()
+    private val lastKnownStepCountByCascadeKey = linkedMapOf<String, Int>()
     private data class ReadDirWorkspaceFileCacheEntry(
         val items: List<dev.antigravity.shared.model.WorkspaceFileSearchItem>,
         val fetchedAtMs: Long,
@@ -905,6 +906,25 @@ public class AntigravityKmpRpcClient(
     @kotlin.concurrent.Volatile
     private var lastPhoneToGoogleHttpResponseAtMs: Long = 0L
 
+    /**
+     * Priority-aware, deadline-bounded, reserve-protected concurrency gate for Cloud Relay unary reads.
+     * Reserves dedicated foreground capacity (`P1_ACTIVE_CHAT`) so blocked background reads never starve
+     * chat opening, and releases permits before any retry backoff sleep.
+     */
+    public val relayReadPriorityGate: RelayReadPriorityGate = RelayReadPriorityGate()
+
+    /** Optional coordinator hook to fail-fast when the target host circuit breaker is OPEN. */
+    public var isHostCircuitOpenCheck: ((targetUuid: String?) -> Boolean)? = null
+
+    private fun resolveRelayReadPriority(
+        method: String,
+        requestedPriority: SchedulerPriority?,
+    ): SchedulerPriority = when {
+        isP0PriorityRelayMethod(method) -> SchedulerPriority.P0_INTERACTIVE_CRITICAL
+        requestedPriority != null -> requestedPriority
+        method in NON_CRITICAL_METADATA_RPC_METHODS -> SchedulerPriority.P4_METADATA
+        else -> SchedulerPriority.P2_ESSENTIAL_SYNC
+    }
     private val negativeSliceUnsupportedHosts = mutableSetOf<String>()
 
     private fun recordPhoneToGoogleHttpResponse() {
@@ -5278,6 +5298,9 @@ public class AntigravityKmpRpcClient(
         allowTimeoutPoolResetRetry: Boolean = true,
         allowMicroCacheWithTimeout: Boolean = false,
         timing: StepReadTiming? = null,
+        deadlineBudget: OperationDeadlineBudget? = null,
+        requestPriority: SchedulerPriority? = null,
+        forceFreshRead: Boolean = false,
     ): JsonObject {
         // Inverse-allowlist negative cache: fast-fail any non-core RPC previously rejected as
         // unimplemented by this host (including future optional RPCs not yet assigned a HostCapability).
@@ -5286,6 +5309,10 @@ public class AntigravityKmpRpcClient(
             if (cachedProfile.isMethodKnownUnsupported(method)) {
                 throw AntigravityRpcError.HttpError(501, "unimplemented (cached): $method")
             }
+        }
+        if (deadlineBudget != null && deadlineBudget.isExhausted()) {
+            operationTrace.recordBudgetExpired()
+            throw AntigravityRpcError.HttpError(504, "Client timeout: operation deadline budget exhausted [$method]")
         }
 
         if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
@@ -5298,6 +5325,9 @@ public class AntigravityKmpRpcClient(
                 allowStripUnknownFields = allowStripUnknownFields,
                 perCallTimeoutMs = perCallTimeoutMs,
                 allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
+                deadlineBudget = deadlineBudget,
+                requestPriority = requestPriority,
+                forceFreshRead = forceFreshRead,
                 allowMicroCacheWithTimeout = allowMicroCacheWithTimeout,
             )
         }
@@ -5480,6 +5510,9 @@ public class AntigravityKmpRpcClient(
         allowTimeoutPoolResetRetry: Boolean = true,
         allowMicroCacheWithTimeout: Boolean = false,
         timing: StepReadTiming? = null,
+        deadlineBudget: OperationDeadlineBudget? = null,
+        requestPriority: SchedulerPriority? = null,
+        forceFreshRead: Boolean = false,
     ): JsonObject {
         if (method in localDesktopOnlyMethods) {
             mutateCapabilityProfile(instanceUuidOverride) { it.recordMethodUnsupported(method) }
@@ -5526,6 +5559,9 @@ public class AntigravityKmpRpcClient(
                     allowCrossHostFailover = effectiveFailover,
                     perCallTimeoutMs = perCallTimeoutMs,
                     allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
+                    deadlineBudget = deadlineBudget,
+                    requestPriority = requestPriority,
+                    forceFreshRead = forceFreshRead,
                     allowMicroCacheWithTimeout = allowMicroCacheWithTimeout,
                 )
             } catch (err: Throwable) {
@@ -5719,6 +5755,9 @@ public class AntigravityKmpRpcClient(
         perCallTimeoutMs: Long? = null,
         ignoreCachedOfflineStatus: Boolean = false,
         timing: StepReadTiming? = null,
+        deadlineBudget: OperationDeadlineBudget? = null,
+        requestPriority: SchedulerPriority? = null,
+        forceFreshRead: Boolean = false,
     ): DecodedProxyCommandResponse = callCloudRelayProxyCommandWithTarget(
         method = method,
         payload = payload,
@@ -5728,6 +5767,9 @@ public class AntigravityKmpRpcClient(
         perCallTimeoutMs = perCallTimeoutMs,
         ignoreCachedOfflineStatus = ignoreCachedOfflineStatus,
         timing = timing,
+        deadlineBudget = deadlineBudget,
+        requestPriority = requestPriority,
+        forceFreshRead = forceFreshRead,
     ).first
 
     private suspend fun callCloudRelayProxyCommandWithTarget(
@@ -5741,10 +5783,26 @@ public class AntigravityKmpRpcClient(
         allowTimeoutPoolResetRetry: Boolean = true,
         allowMicroCacheWithTimeout: Boolean = false,
         timing: StepReadTiming? = null,
+        deadlineBudget: OperationDeadlineBudget? = null,
+        requestPriority: SchedulerPriority? = null,
+        forceFreshRead: Boolean = false,
     ): Pair<DecodedProxyCommandResponse, String> {
         val observe = currentCoroutineContext()[ScopedRefreshTrace]?.read(method)
+        if (deadlineBudget != null && deadlineBudget.isExhausted()) {
+            operationTrace.recordBudgetExpired()
+            throw AntigravityRpcError.HttpError(504, "Client timeout: operation deadline budget exhausted [$method]")
+        }
         val sheddingCheckTarget = instanceUuidOverride?.takeIf { it.isNotBlank() }
             ?: currentResolvedInstanceUuid()
+        if (!ignoreCachedOfflineStatus &&
+            method !in EXPLICIT_USER_INTERACTIVE_WRITE_METHODS &&
+            isHostCircuitOpenCheck?.invoke(sheddingCheckTarget) == true
+        ) {
+            throw AntigravityRpcError.HttpError(
+                503,
+                "CIRCUIT_OPEN: target host circuit breaker is open [$method]",
+            )
+        }
         val circuitShedsMetadata = method in NON_CRITICAL_METADATA_RPC_METHODS &&
             heartbeatArbiter?.shouldAdmitRequest(
                 hostId = sheddingCheckTarget,
@@ -5824,18 +5882,30 @@ public class AntigravityKmpRpcClient(
                 observe = observe,
                 timing = timing,
                 allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
+                deadlineBudget = deadlineBudget,
+                requestPriority = requestPriority,
             )
         }
 
-        if (ConnectionPowerPolicy.enableReadRequestCoalescing &&
+        if (!forceFreshRead &&
+            ConnectionPowerPolicy.enableReadRequestCoalescing &&
             ReadRequestPolicy.isWhitelistedReadOnlyMethod(method)
         ) {
-            val isStrongProbe = ignoreCachedOfflineStatus ||
-                (perCallTimeoutMs != null && !allowMicroCacheWithTimeout && method in SINGLE_FLIGHT_COALESCED_PROXY_METHODS)
-            val ttlMs = if (enableReadMicroCache && !isStrongProbe) {
+            val isStrongProbe = ignoreCachedOfflineStatus
+            val ttlMs = if (enableReadMicroCache && !isStrongProbe && (perCallTimeoutMs == null || allowMicroCacheWithTimeout)) {
                 microCacheTtlMsForMethod(method) ?: 0L
             } else {
                 0L
+            }
+            val effectivePriority = resolveRelayReadPriority(method, requestPriority)
+            val readPriority = when (effectivePriority) {
+                SchedulerPriority.P0_INTERACTIVE_CRITICAL -> ReadRequestPriority.P0_INTERACTIVE
+                SchedulerPriority.P1_ACTIVE_CHAT -> ReadRequestPriority.P1_ACTIVE_CHAT
+                SchedulerPriority.P2_ESSENTIAL_SYNC -> ReadRequestPriority.P2_ESSENTIAL_SYNC
+                SchedulerPriority.P3_RUNNING_PRELOAD -> ReadRequestPriority.P3_PRELOAD
+                SchedulerPriority.P4_METADATA,
+                SchedulerPriority.P5_MAINTENANCE,
+                -> ReadRequestPriority.P4_BACKGROUND
             }
             val isBulkRead = method in BULK_PAYLOAD_RPC_METHODS
             val readKey = ReadRequestKey(
@@ -5853,42 +5923,23 @@ public class AntigravityKmpRpcClient(
             val capturedOpCtx = currentNetworkOperationContext()
             observe?.invoke(initialTargetUuid, "read")
             timing?.mark("read")
-            val outcome = readRequestCoordinator.executeWithOutcome(
-                key = readKey,
-                options = ReadExecutionOptions(
-                    ttlMs = ttlMs,
-                    priority = if (method in NON_CRITICAL_METADATA_RPC_METHODS) {
-                        ReadRequestPriority.P4_BACKGROUND
-                    } else {
-                        ReadRequestPriority.P1_ACTIVE_CHAT
-                    },
-                    strength = if (isStrongProbe) ReadRequestStrength.STRONG_PROBE else ReadRequestStrength.STANDARD,
-                    graceMs = if (isBulkRead) {
-                        LastConsumerGracePolicy.IMMEDIATE_CANCEL.graceMs
-                    } else {
-                        LastConsumerGracePolicy.SHORT_300MS.graceMs
-                    },
-                    isHeavyResponse = isBulkRead,
-                    waiterDeadlineMs = capturedOpCtx?.monotonicDeadlineMs?.takeIf { it > 0L },
-                ),
-            ) {
-                if (capturedOpCtx != null) {
-                    withNetworkOperationContext(capturedOpCtx) {
-                        executeCloudRelayProxyCommandWithTargetUncoalesced(
-                            method = method,
-                            payload = payload,
-                            contentType = contentType,
-                            initialTargetUuid = initialTargetUuid,
-                            instanceUuidOverride = instanceUuidOverride,
-                            allowCrossHostFailover = allowCrossHostFailover,
-                            perCallTimeoutMs = perCallTimeoutMs,
-                            ignoreCachedOfflineStatus = ignoreCachedOfflineStatus,
-                            observe = observe,
-                            timing = timing,
-                            allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
-                        )
-                    }
-                } else {
+            val outcome = try {
+                readRequestCoordinator.executeWithOutcome(
+                    key = readKey,
+                    options = ReadExecutionOptions(
+                        ttlMs = ttlMs,
+                        priority = readPriority,
+                        strength = if (isStrongProbe) ReadRequestStrength.STRONG_PROBE else ReadRequestStrength.STANDARD,
+                        waiterDeadlineMs = deadlineBudget?.remainingMs()?.coerceAtLeast(1L)
+                            ?: capturedOpCtx?.monotonicDeadlineMs?.takeIf { it > 0L },
+                        graceMs = if (isBulkRead) {
+                            LastConsumerGracePolicy.IMMEDIATE_CANCEL.graceMs
+                        } else {
+                            LastConsumerGracePolicy.SHORT_300MS.graceMs
+                        },
+                        isHeavyResponse = isBulkRead,
+                    ),
+                ) {
                     executeCloudRelayProxyCommandWithTargetUncoalesced(
                         method = method,
                         payload = payload,
@@ -5901,8 +5952,16 @@ public class AntigravityKmpRpcClient(
                         observe = observe,
                         timing = timing,
                         allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
+                        deadlineBudget = deadlineBudget,
+                        requestPriority = effectivePriority,
                     )
                 }
+            } catch (e: ReadWaiterTimeoutException) {
+                operationTrace.recordBudgetExpired()
+                throw AntigravityRpcError.HttpError(
+                    504,
+                    "Client timeout: coalesced read waiter deadline exceeded [$method]",
+                )
             }
             timing?.mark(outcome.hitKind.name + (outcome.taskId?.let { "#$it" } ?: ""))
             observe?.invoke(initialTargetUuid, outcome.hitKind.name)
@@ -5930,6 +5989,8 @@ public class AntigravityKmpRpcClient(
             observe = observe,
             timing = timing,
             allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
+            deadlineBudget = deadlineBudget,
+            requestPriority = requestPriority,
         )
     }
 
@@ -5938,6 +5999,8 @@ public class AntigravityKmpRpcClient(
         targetUuid: String,
         purposeContext: RequestPurposeContext?,
         timeoutMs: Long,
+        effectivePriority: SchedulerPriority? = null,
+        deadlineBudget: OperationDeadlineBudget? = null,
     ): ScheduledTaskDescriptor {
         val purpose = purposeContext?.purpose
         val intent = when {
@@ -5949,7 +6012,7 @@ public class AntigravityKmpRpcClient(
                 SchedulerTaskIntent.APPROVAL_DISCOVERY_SYNC
             isP0PriorityRelayMethod(method) ->
                 SchedulerTaskIntent.CANCEL_OPERATION
-            purpose == RequestPurpose.ACTIVE_CHAT_SYNC ->
+            purpose == RequestPurpose.ACTIVE_CHAT_SYNC || effectivePriority == SchedulerPriority.P1_ACTIVE_CHAT ->
                 SchedulerTaskIntent.OPEN_CHAT_FIRST_SCREEN
             purpose == RequestPurpose.HISTORY_PAGE ->
                 SchedulerTaskIntent.USER_PAGE_HISTORY
@@ -5965,6 +6028,14 @@ public class AntigravityKmpRpcClient(
                 SchedulerTaskIntent.ESSENTIAL_SUMMARY_SYNC
         }
         val targetCtx = purposeContext?.targetContext
+        val resolvedPriority = when {
+            purpose == RequestPurpose.INTERACTIVE_WRITE ||
+                purpose == RequestPurpose.APPROVAL_DISCOVERY ||
+                purpose == RequestPurpose.APPROVAL_VERIFY ||
+                isP0PriorityRelayMethod(method) -> intent.defaultPriority
+            effectivePriority != null -> effectivePriority
+            else -> intent.defaultPriority
+        }
         return ScheduledTaskDescriptor(
             intent = intent,
             rpcMethod = method,
@@ -5972,8 +6043,11 @@ public class AntigravityKmpRpcClient(
             hostKey = targetUuid.trim().ifEmpty { "default-host" },
             cascadeId = targetCtx?.cascadeId,
             consumer = "rpc-client",
-            deadlineMs = if (intent.isSpeculative) currentTimeMillis() + timeoutMs else null,
+            priority = resolvedPriority,
+            deadlineMs = deadlineBudget?.let { currentTimeMillis() + it.remainingMs() }
+                ?: if (intent.isSpeculative) currentTimeMillis() + timeoutMs else null,
             generation = targetCtx?.generation ?: 0L,
+            isSpeculative = intent.isSpeculative,
         )
     }
 
@@ -5989,18 +6063,46 @@ public class AntigravityKmpRpcClient(
         allowTimeoutPoolResetRetry: Boolean = true,
         observe: ((String, String) -> Unit)?,
         timing: StepReadTiming? = null,
+        deadlineBudget: OperationDeadlineBudget? = null,
+        requestPriority: SchedulerPriority? = null,
     ): Pair<DecodedProxyCommandResponse, String> {
         timing?.mark("dispatch")
-        val preWarmLeaderGate = acquirePostResetPreWarmLeader()
+        val preWarmLeaderGate = if (deadlineBudget != null) {
+            val rem = deadlineBudget.remainingMs()
+            if (rem <= 0L) {
+                operationTrace.recordBudgetExpired()
+                throw AntigravityRpcError.HttpError(504, "Client timeout: operation deadline budget exhausted [$method]")
+            }
+            val preWarmBox = withSafeTimeoutOrNull(rem) {
+                Result.success(acquirePostResetPreWarmLeader())
+            } ?: run {
+                operationTrace.recordBudgetExpired()
+                throw AntigravityRpcError.HttpError(504, "Client timeout: pre-warm wait exceeded deadline [$method]")
+            }
+            preWarmBox.getOrNull()
+        } else {
+            acquirePostResetPreWarmLeader()
+        }
         timing?.mark("warmEnd")
         val url = "$relayOrigin${SapisidHashGenerator.API_SERVICE_PREFIX}/ProxyCommand?\$unique=$method"
         val defaultTimeoutMs = adaptiveDefaultProxyTimeoutMs(targetUuid = initialTargetUuid)
-        val effectiveTimeoutMs = perCallTimeoutMs ?: if (method in EXPLICIT_USER_INTERACTIVE_WRITE_METHODS) {
+        val rawEffectiveTimeoutMs = perCallTimeoutMs ?: if (method in EXPLICIT_USER_INTERACTIVE_WRITE_METHODS) {
             maxOf(defaultTimeoutMs, INTERACTIVE_WRITE_MIN_TIMEOUT_MS)
         } else {
             defaultTimeoutMs
         }
-        val callStartMs = currentTimeMillis()
+        val effectiveTimeoutMs = if (deadlineBudget != null) {
+            val capped = deadlineBudget.nextStageTimeoutMs(rawEffectiveTimeoutMs)
+            if (capped <= 0L) {
+                releasePostResetPreWarmLeader(preWarmLeaderGate)
+                operationTrace.recordBudgetExpired()
+                throw AntigravityRpcError.HttpError(504, "Client timeout: operation deadline budget exhausted [$method]")
+            }
+            capped
+        } else {
+            rawEffectiveTimeoutMs
+        }
+        val effectivePriority = resolveRelayReadPriority(method, requestPriority)
         val purposeContext = currentCoroutineContext()[RequestPurposeContext]
         val isHighPriorityInteractiveOrApproval = isP0PriorityRelayMethod(method) ||
             purposeContext?.purpose == RequestPurpose.INTERACTIVE_WRITE ||
@@ -6018,7 +6120,6 @@ public class AntigravityKmpRpcClient(
             return executeCloudRelayProxyCommandWithTargetBody(
                 url = url,
                 effectiveTimeoutMs = effectiveTimeoutMs,
-                callStartMs = callStartMs,
                 method = method,
                 payload = payload,
                 contentType = contentType,
@@ -6030,6 +6131,8 @@ public class AntigravityKmpRpcClient(
                 allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
                 observe = observe,
                 timing = timing,
+                deadlineBudget = deadlineBudget,
+                effectivePriority = effectivePriority,
                 purposeContext = purposeContext,
             )
         } finally {
@@ -6040,7 +6143,6 @@ public class AntigravityKmpRpcClient(
     private suspend fun executeCloudRelayProxyCommandWithTargetBody(
         url: String,
         effectiveTimeoutMs: Long,
-        callStartMs: Long,
         method: String,
         payload: ByteArray,
         contentType: String,
@@ -6052,8 +6154,14 @@ public class AntigravityKmpRpcClient(
         allowTimeoutPoolResetRetry: Boolean = true,
         observe: ((String, String) -> Unit)?,
         timing: StepReadTiming? = null,
+        deadlineBudget: OperationDeadlineBudget? = null,
+        effectivePriority: SchedulerPriority = SchedulerPriority.P2_ESSENTIAL_SYNC,
         purposeContext: RequestPurposeContext? = null,
     ): Pair<DecodedProxyCommandResponse, String> {
+        val callStartMs = currentTimeMillis()
+
+        fun hasRemainingBudgetAtLeast(minMs: Long): Boolean =
+            deadlineBudget == null || deadlineBudget.remainingMs() >= minMs
 
         val opCtx = currentNetworkOperationContext()
         if (method == "GetWorkspaceInfos") {
@@ -6062,8 +6170,13 @@ public class AntigravityKmpRpcClient(
 
         suspend fun sendOnce(targetUuid: String, authUserOverride: String? = null): Pair<DecodedProxyCommandResponse, String> {
             val activeAuth = authUserOverride ?: currentAuthUser()
+            var lastHttpAttemptStartMs = currentTimeMillis()
 
             suspend fun postWithKeyRaw(apiKey: String?, timeoutMs: Long = effectiveTimeoutMs): Pair<HttpResponse, ByteArray>? {
+                if (deadlineBudget != null && deadlineBudget.isExhausted()) {
+                    operationTrace.recordBudgetExpired()
+                    return null
+                }
                 val clampedTimeoutMs = opCtx?.clampTimeoutMs(timeoutMs, clockMsProvider()) ?: timeoutMs
                 val headers = SapisidHashGenerator.buildApiServiceHeaders(
                     cookieHeader = currentSessionCookieHeader().orEmpty(),
@@ -6085,39 +6198,103 @@ public class AntigravityKmpRpcClient(
                     targetUuid = targetUuid,
                     purposeContext = purposeContext,
                     timeoutMs = clampedTimeoutMs,
+                    effectivePriority = effectivePriority,
+                    deadlineBudget = deadlineBudget,
                 )
                 observe?.invoke(targetUuid, "queue")
                 timing?.mark("queue")
-                return taskScheduler.execute(descriptor) { _ ->
-                    operationTrace.recordPhysicalHttpAttempt(scheduledViaScheduler = true)
-                    observe?.invoke(targetUuid, "permit")
-                    timing?.mark("permit")
-                    timing?.mark("http")
-                    measureRelayAttempt(
-                        method = method,
-                        targetUuid = targetUuid,
-                        authUser = activeAuth,
-                        apiKey = apiKey,
-                        requestBytes = jspbBody.size,
-                    ) {
-                        withSafeTimeoutOrNull(clampedTimeoutMs) {
-                            observe?.invoke(targetUuid, "post-start")
-                            val response = httpClient.post(url) {
-                                for ((k, v) in headers) {
-                                    if (!k.equals("Content-Type", ignoreCase = true)) header(k, v)
-                                }
-                                setBody(ByteArrayContent(jspbBody, ContentType.parse("application/json+protobuf")))
+                return try {
+                    val runScheduled: suspend () -> Pair<HttpResponse, ByteArray>? = {
+                        taskScheduler.execute(descriptor) { _ ->
+                            operationTrace.recordPhysicalHttpAttempt(scheduledViaScheduler = true)
+                            observe?.invoke(targetUuid, "permit")
+                            timing?.mark("permit")
+                            val boundedAttemptTimeoutMs = if (deadlineBudget != null) {
+                                deadlineBudget.nextStageTimeoutMs(clampedTimeoutMs)
+                            } else {
+                                clampedTimeoutMs
                             }
-                            timing?.mark("postReturn")
-                            val bytes = response.bodyAsBytes()
-                            timing?.mark("body")
-                            recordResponseSetCookies(relayOrigin, response)
-                            response to bytes
-                        }.also { result ->
-                            observe?.invoke(targetUuid, if (result == null) "client-timeout" else "http=${result.first.status.value}")
-                            timing?.mark(if (result == null) "timeout" else "status${result.first.status.value}")
+                            if (boundedAttemptTimeoutMs <= 0L) {
+                                operationTrace.recordBudgetExpired()
+                                return@execute null
+                            }
+                            lastHttpAttemptStartMs = clockMsProvider()
+                            timing?.mark("http")
+                            val attemptStartMs = lastHttpAttemptStartMs
+                            measureRelayAttempt(
+                                method = method,
+                                targetUuid = targetUuid,
+                                authUser = activeAuth,
+                                apiKey = apiKey,
+                                requestBytes = jspbBody.size,
+                            ) {
+                                withSafeTimeoutOrNull(boundedAttemptTimeoutMs) {
+                                    observe?.invoke(targetUuid, "post-start")
+                                    val response = httpClient.post(url) {
+                                        for ((k, v) in headers) {
+                                            if (!k.equals("Content-Type", ignoreCase = true)) header(k, v)
+                                        }
+                                        setBody(ByteArrayContent(jspbBody, ContentType.parse("application/json+protobuf")))
+                                    }
+                                    timing?.mark("postReturn")
+                                    val bytes = response.bodyAsBytes()
+                                    timing?.mark("body")
+                                    recordResponseSetCookies(relayOrigin, response)
+                                    response to bytes
+                                }.also { result ->
+                                    observe?.invoke(targetUuid, if (result == null) "client-timeout" else "http=${result.first.status.value}")
+                                    timing?.mark(if (result == null) "timeout" else "status${result.first.status.value}")
+                                    val attemptElapsed = (clockMsProvider() - attemptStartMs).coerceAtLeast(0L)
+                                    deadlineBudget?.recordAttempt(
+                                        attemptMs = attemptElapsed,
+                                        stageTimeoutMs = boundedAttemptTimeoutMs,
+                                        succeeded = result != null && result.first.status.value in 200..299,
+                                        failureTag = when {
+                                            result == null -> "timeout"
+                                            result.first.status.value in 200..299 -> null
+                                            else -> "http-${result.first.status.value}"
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
+                    if (deadlineBudget != null) {
+                        val rem = deadlineBudget.remainingMs()
+                        if (rem <= 0L) {
+                            operationTrace.recordBudgetExpired()
+                            timing?.mark("timeout")
+                            null
+                        } else {
+                            val boxed = withSafeTimeoutOrNull(rem) { Result.success(runScheduled()) }
+                            if (boxed == null) {
+                                operationTrace.recordBudgetExpired()
+                                timing?.mark("timeout")
+                                null
+                            } else {
+                                boxed.getOrNull()
+                            }
+                        }
+                    } else {
+                        runScheduled()
+                    }
+                } catch (e: SchedulerRejectedException) {
+                    if (e.reason == SchedulerRejectReason.DEADLINE_EXPIRED) {
+                        operationTrace.recordBudgetExpired()
+                        timing?.mark("timeout")
+                        throw AntigravityRpcError.HttpError(
+                            504,
+                            e.message ?: "Client timeout: Relay scheduler deadline exceeded [$method]",
+                        )
+                    }
+                    throw e
+                } catch (e: RelayQueueDeadlineExceededException) {
+                    operationTrace.recordBudgetExpired()
+                    timing?.mark("timeout")
+                    throw AntigravityRpcError.HttpError(
+                        504,
+                        e.message ?: "Client timeout: Relay queue deadline exceeded [$method]",
+                    )
                 }
             }
 
@@ -6139,7 +6316,10 @@ public class AntigravityKmpRpcClient(
                 if (firstAttempt != null) {
                     recordPhoneToGoogleHttpResponse()
                     firstAttempt
-                } else if (allowTimeoutPoolResetRetry && method in TIMEOUT_RETRYABLE_PROXY_METHODS) {
+                } else if (allowTimeoutPoolResetRetry &&
+                    method in TIMEOUT_RETRYABLE_PROXY_METHODS &&
+                    hasRemainingBudgetAtLeast(800L)
+                ) {
                     if (!isPhoneToGoogleHttpSocketRecentlyHealthy()) {
                         resetTransportConnectionPool(
                             reason = "proxy_timeout_retry_$method",
@@ -6150,7 +6330,9 @@ public class AntigravityKmpRpcClient(
                     if (method == "GetWorkspaceInfos") {
                         operationTrace.recordWorkspaceInfosAttempt(WorkspaceProbeSource.LOW_LEVEL_RETRY)
                     }
-                    if (transportRetryDelayMs > 0L) delay(OperationBudgetPolicy.jitteredDelayMs(transportRetryDelayMs))
+                    if (transportRetryDelayMs > 0L && hasRemainingBudgetAtLeast(transportRetryDelayMs + 500L)) {
+                        delay(OperationBudgetPolicy.jitteredDelayMs(transportRetryDelayMs))
+                    }
                     postWithKey(activeApiKey, timeoutMs = minOf(effectiveTimeoutMs, 8_000L)).also {
                         recordPhoneToGoogleHttpResponse()
                     }
@@ -6163,7 +6345,9 @@ public class AntigravityKmpRpcClient(
                 throw e
             } catch (e: Throwable) {
                 val isPreConnect = isPreConnectTransportError(e)
-                if (method in IDEMPOTENT_READ_ONLY_PROXY_METHODS || isPreConnect) {
+                if ((method in IDEMPOTENT_READ_ONLY_PROXY_METHODS || isPreConnect) &&
+                    hasRemainingBudgetAtLeast(800L)
+                ) {
                     resetTransportConnectionPool(
                         reason = if (isPreConnect && method !in IDEMPOTENT_READ_ONLY_PROXY_METHODS) {
                             "proxy_preconnect_write_retry_$method"
@@ -6178,7 +6362,9 @@ public class AntigravityKmpRpcClient(
                     if (method == "GetWorkspaceInfos") {
                         operationTrace.recordWorkspaceInfosAttempt(WorkspaceProbeSource.LOW_LEVEL_RETRY)
                     }
-                    if (transportRetryDelayMs > 0L) delay(OperationBudgetPolicy.jitteredDelayMs(transportRetryDelayMs))
+                    if (transportRetryDelayMs > 0L && hasRemainingBudgetAtLeast(transportRetryDelayMs + 500L)) {
+                        delay(OperationBudgetPolicy.jitteredDelayMs(transportRetryDelayMs))
+                    }
                     val retry = try {
                         postWithKey(activeApiKey)
                     } catch (retryError: Throwable) {
@@ -6186,7 +6372,8 @@ public class AntigravityKmpRpcClient(
                         // when BOTH attempts failed before connecting, never on uncertain delivery.
                         if (method != "StartCascade" || !isPreConnect ||
                             retryError is CancellationException || retryError is AntigravityRpcError ||
-                            !isPreConnectTransportError(retryError)
+                            !isPreConnectTransportError(retryError) ||
+                            !hasRemainingBudgetAtLeast(1_800L)
                         ) {
                             throw retryError
                         }
@@ -6214,7 +6401,8 @@ public class AntigravityKmpRpcClient(
             // receiving an HTTP status proves the local socket to Google is alive.
             if (code in setOf(429, 500, 502, 503) &&
                 method in IDEMPOTENT_READ_ONLY_PROXY_METHODS &&
-                hasHandshakeBudgetAtLeast(2_500L)
+                hasHandshakeBudgetAtLeast(2_500L) &&
+                hasRemainingBudgetAtLeast(1_000L)
             ) {
                 val retryAfterMs = if (code == 429 || code == 503) {
                     extractRetryAfterDelayMs(respHeaders)
@@ -6225,18 +6413,21 @@ public class AntigravityKmpRpcClient(
                     recordRateLimitOrOverloadHint(retryAfterMs)
                 }
                 if (transportRetryDelayMs > 0L) {
+                    val budgetMaxSleep = deadlineBudget?.remainingMs()?.let { (it - 600L).coerceAtLeast(0L) } ?: Long.MAX_VALUE
                     val backoffMs = if (retryAfterMs != null) {
-                        minOf(retryAfterMs, remainingHandshakeBudgetMs(minMs = 250L, maxMs = retryAfterMs))
+                        minOf(retryAfterMs, remainingHandshakeBudgetMs(minMs = 250L, maxMs = retryAfterMs), budgetMaxSleep)
                     } else {
-                        350L
+                        minOf(350L, budgetMaxSleep)
                     }
-                    delay(backoffMs)
+                    if (backoffMs > 0L) delay(backoffMs)
                 }
-                val retry = postWithKey(activeApiKey, timeoutMs = minOf(effectiveTimeoutMs, 6_000L))
-                response = retry.first
-                rawBytes = retry.second
-                code = response.status.value
-                respHeaders = response.flattenHeaders()
+                if (hasRemainingBudgetAtLeast(500L)) {
+                    val retry = postWithKey(activeApiKey, timeoutMs = minOf(effectiveTimeoutMs, 6_000L))
+                    response = retry.first
+                    rawBytes = retry.second
+                    code = response.status.value
+                    respHeaders = response.flattenHeaders()
+                }
             }
 
             if (code == 400 || code == 403) {
@@ -6326,7 +6517,7 @@ public class AntigravityKmpRpcClient(
                 recordDesktopTransportSuccess(
                     targetUuid = targetUuid,
                     method = method,
-                    elapsedMs = (clockMsProvider() - callStartMs).coerceAtLeast(0L),
+                    elapsedMs = (clockMsProvider() - lastHttpAttemptStartMs).coerceAtLeast(0L),
                     responseBytes = rawBytes.size.toLong(),
                     isDiagnosticProbe = opCtx?.probeSource == WorkspaceProbeSource.DIAGNOSTIC_PROBE,
                 )
@@ -6367,16 +6558,15 @@ public class AntigravityKmpRpcClient(
             val firstIsRelay502Or503 = firstErr is AntigravityRpcError.HttpError && firstErr.statusCode in setOf(502, 503)
             val canGraceRetrySameHost = method != "HandleCascadeUserInteraction" && !ignoreCachedOfflineStatus &&
                 isRelayInstanceKnownLive(initialTargetUuid) &&
+                hasRemainingBudgetAtLeast(1_000L) &&
                 (firstIsUnregistered || (!isAnyMutatingWrite && firstIsRelay502Or503))
             val e: Throwable = if (canGraceRetrySameHost) {
-                // Absorb Desktop's ~1.2-3.4s WebChannel drain/reconnect gap transparently without
-                // poisoning a live host into dead-instance cooldown or flapping UI to Offline.
-                // `INSTANCE_NOT_REGISTERED` is rejected by Google Cloud Relay before reaching Desktop,
-                // so a 2-step retry is 100% idempotent even for `StartCascade`/`SendUserCascadeMessage`.
                 var latestErr: Throwable = firstErr
                 val graceDelays = transientTunnelGraceRetryDelaysMs(allowSecondRetry = firstIsUnregistered)
                 for (retryDelayMs in graceDelays) {
+                    if (!hasRemainingBudgetAtLeast(retryDelayMs + 500L)) break
                     delay(retryDelayMs)
+                    if (!hasRemainingBudgetAtLeast(500L)) break
                     try {
                         return sendOnce(initialTargetUuid)
                     } catch (retryErr: Throwable) {
@@ -8205,13 +8395,30 @@ public class AntigravityKmpRpcClient(
         repairUnknownSteps: Boolean = true,
         perCallTimeoutMs: Long? = null,
         onDecodedBeforeRepair: (suspend (List<CascadeStep>) -> Unit)? = null,
+        deadlineBudget: OperationDeadlineBudget? = null,
+        requestPriority: SchedulerPriority? = null,
+        forceFreshRead: Boolean = false,
+        parentOpId: String? = null,
+        selectionGeneration: Long? = null,
         readIntent: DiagnosticReadIntent = if (startIndex > 0) DiagnosticReadIntent.PAGE_EARLIER else DiagnosticReadIntent.OPEN,
         confirmedTotalSteps: Int? = null,
     ): List<CascadeStep> {
         return readProtoSteps(
-            cascadeId, startIndex, endIndex, instanceUuidOverride, allowCrossHostFailover,
-            allowNonCriticalRepair, repairUnknownSteps, perCallTimeoutMs, onDecodedBeforeRepair,
+            cascadeId = cascadeId,
+            startIndex = startIndex,
+            endIndex = endIndex,
+            instanceUuidOverride = instanceUuidOverride,
+            allowCrossHostFailover = allowCrossHostFailover,
+            allowNonCriticalRepair = allowNonCriticalRepair,
+            repairUnknownSteps = repairUnknownSteps,
+            perCallTimeoutMs = perCallTimeoutMs,
+            onDecodedBeforeRepair = onDecodedBeforeRepair,
             source = "direct",
+            parentOpId = parentOpId,
+            selectionGeneration = selectionGeneration,
+            deadlineBudget = deadlineBudget,
+            requestPriority = requestPriority,
+            forceFreshRead = forceFreshRead,
             readIntent = readIntent,
             confirmedTotalSteps = confirmedTotalSteps,
         )
@@ -8228,6 +8435,13 @@ public class AntigravityKmpRpcClient(
         perCallTimeoutMs: Long? = null,
         onDecodedBeforeRepair: (suspend (List<CascadeStep>) -> Unit)? = null,
         source: String,
+        parentOpId: String? = null,
+        selectionGeneration: Long? = null,
+        deadlineBudget: OperationDeadlineBudget? = null,
+        requestPriority: SchedulerPriority? = null,
+        forceFreshRead: Boolean = false,
+        deferNonCriticalWireRepair: Boolean = false,
+        onDeferredRepairCandidates: ((List<CascadeStep>) -> Unit)? = null,
         readIntent: DiagnosticReadIntent = if (startIndex > 0) DiagnosticReadIntent.PAGE_EARLIER else DiagnosticReadIntent.OPEN,
         confirmedTotalSteps: Int? = null,
     ): List<CascadeStep> {
@@ -8244,10 +8458,25 @@ public class AntigravityKmpRpcClient(
         if (isWireUnboundedAttempt) {
             operationTrace.recordUnboundedAttempt()
         } else {
+            if (startIndex == 0 && isConfirmedSinglePageShort) {
+                operationTrace.recordLegitimateShortZeroRead()
+            }
             operationTrace.recordBoundedRead()
             operationTrace.recordHistoryFetch(isFullHistory = false)
         }
         val opKind = readIntent.toOperationKind()
+        val convTag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId)
+        operationTrace.startActiveOperation(
+            ActiveDiagnosticOperation(
+                opId = opId,
+                operationKind = opKind,
+                conversationTag = convTag,
+                source = source,
+                parentOpId = parentOpId,
+                selectionGeneration = selectionGeneration,
+                startedAtEpochMs = reqStartMs,
+            ),
+        )
         if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
             val timing = StepReadTiming()
             timing.mark(source)
@@ -8261,6 +8490,13 @@ public class AntigravityKmpRpcClient(
                         instanceUuidOverride = instanceUuidOverride,
                         allowCrossHostFailover = allowCrossHostFailover,
                         perCallTimeoutMs = perCallTimeoutMs,
+                        deadlineBudget = deadlineBudget,
+                        requestPriority = requestPriority ?: if (source == "preload") {
+                            SchedulerPriority.P3_RUNNING_PRELOAD
+                        } else {
+                            SchedulerPriority.P1_ACTIVE_CHAT
+                        },
+                        forceFreshRead = forceFreshRead,
                     )
                 } catch (e: CancellationException) {
                     operationTrace.recordReadCancelled()
@@ -8276,8 +8512,11 @@ public class AntigravityKmpRpcClient(
                             operationKind = opKind,
                             channel = DiagnosticChannel.CLOUD_RELAY,
                             method = "GetCascadeTrajectorySteps(proto)",
-                            conversationTag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId),
+                            conversationTag = convTag,
                             hostTag = OperationDiagnosticTrace.anonymizeTag("h", instanceUuidOverride ?: host.instanceId),
+                            parentOpId = parentOpId,
+                            selectionGeneration = selectionGeneration,
+                            source = source,
                             timings = DiagnosticPhaseTimings(totalMs = (currentTimeMillis() - reqStartMs).coerceAtLeast(0L)),
                             stepRange = DiagnosticStepRange(
                                 requestedStart = startIndex,
@@ -8304,16 +8543,21 @@ public class AntigravityKmpRpcClient(
                             operationKind = opKind,
                             channel = DiagnosticChannel.CLOUD_RELAY,
                             method = "GetCascadeTrajectorySteps(proto)",
-                            conversationTag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId),
+                            conversationTag = convTag,
                             hostTag = OperationDiagnosticTrace.anonymizeTag("h", instanceUuidOverride ?: host.instanceId),
+                            parentOpId = parentOpId,
+                            selectionGeneration = selectionGeneration,
+                            source = source,
                             timings = DiagnosticPhaseTimings(totalMs = (currentTimeMillis() - reqStartMs).coerceAtLeast(0L)),
                             stepRange = DiagnosticStepRange(
                                 requestedStart = startIndex,
                                 requestedEndExclusive = endIndex.takeIf { it > startIndex },
                             ),
+                            wireBytes = rawBytes.size,
+                            decodedBytes = unwrapped.size,
                             failureCategory = cat,
                             httpStatus = status,
-                            stateTransition = "actualStepOffset=$startIndex wireUnbounded=$isWireUnboundedAttempt",
+                            stateTransition = "actualStepOffset=$startIndex wireUnbounded=$isWireUnboundedAttempt protoErr",
                             readIntent = readIntent,
                         ),
                     )
@@ -8325,9 +8569,10 @@ public class AntigravityKmpRpcClient(
                 val isFullResponse = isWireUnboundedAttempt ||
                     (startIndex == 0 && decoded.size > DEFAULT_INITIAL_BOUNDED_STREAM_WINDOW)
                 if (isFullResponse) {
-                    operationTrace.recordFullResponse()
                     operationTrace.recordHistoryFetch(isFullHistory = true)
                 }
+                val expectedWindowSpan = if (endIndex > startIndex) endIndex - startIndex else 0
+                val grownSteps = if (expectedWindowSpan > 0) (decoded.size - expectedWindowSpan).coerceAtLeast(0) else 0
                 operationTrace.record(
                     DiagnosticEventRecord(
                         opId = opId,
@@ -8335,8 +8580,11 @@ public class AntigravityKmpRpcClient(
                         operationKind = opKind,
                         channel = DiagnosticChannel.CLOUD_RELAY,
                         method = "GetCascadeTrajectorySteps(proto)",
-                        conversationTag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId),
+                        conversationTag = convTag,
                         hostTag = OperationDiagnosticTrace.anonymizeTag("h", instanceUuidOverride ?: host.instanceId),
+                        parentOpId = parentOpId,
+                        selectionGeneration = selectionGeneration,
+                        source = source,
                         timings = DiagnosticPhaseTimings(
                             totalMs = (nowMs - reqStartMs).coerceAtLeast(0L),
                             decodeMs = (nowMs - decodeStartMs).coerceAtLeast(0L),
@@ -8350,37 +8598,52 @@ public class AntigravityKmpRpcClient(
                         ),
                         wireBytes = rawBytes.size,
                         decodedBytes = unwrapped.size,
-                        stateTransition = "actualStepOffset=$startIndex wireUnbounded=$isWireUnboundedAttempt",
+                        stateTransition = buildString {
+                            append("actualStepOffset=$startIndex wireUnbounded=$isWireUnboundedAttempt retCount=${decoded.size}")
+                            if (grownSteps > 0) append(" grown=$grownSteps")
+                        },
                         readIntent = readIntent,
                     ),
                 )
+                if (decoded.isEmpty()) return decoded
+                val hostKey = stateMutex.withLock { hostCapabilityKey(instanceUuidOverride) }
+                val locallyRepaired = decoded.toMutableList()
+                applyLearnedWireStepTypesLocally(locallyRepaired, hostKey)
                 if (!repairUnknownSteps) {
-                    if (decoded.isEmpty()) return decoded
-                    val hostKey = stateMutex.withLock { hostCapabilityKey(instanceUuidOverride) }
-                    val locallyRepaired = decoded.toMutableList()
-                    applyLearnedWireStepTypesLocally(locallyRepaired, hostKey)
                     return locallyRepaired
                 }
-                if (decoded.isNotEmpty() && onDecodedBeforeRepair != null && hasStepsNeedingWireRepair(decoded, allowNonCriticalRepair)) {
+                val needsRemoteRepair = hasStepsNeedingWireRepair(locallyRepaired, allowNonCriticalRepair)
+                if (onDecodedBeforeRepair != null && (needsRemoteRepair || deferNonCriticalWireRepair)) {
                     timing.mark("partial")
-                    onDecodedBeforeRepair(decoded)
+                    onDecodedBeforeRepair(locallyRepaired)
                     timing.mark("partialEnd")
+                }
+                if (deferNonCriticalWireRepair) {
+                    if (needsRemoteRepair) {
+                        timing.mark("repairDeferred")
+                        onDeferredRepairCandidates?.invoke(locallyRepaired)
+                    }
+                    return locallyRepaired
                 }
                 timing.mark("repair")
                 return repairUnrecognizedWireStepsIfNeeded(
                     timing = timing,
-                    steps = decoded,
+                    steps = locallyRepaired,
                     cascadeId = cascadeId,
                     instanceUuidOverride = instanceUuidOverride,
                     allowCrossHostFailover = allowCrossHostFailover,
                     allowNonCriticalRepair = allowNonCriticalRepair,
+                    deadlineBudget = deadlineBudget,
+                    requestPriority = requestPriority,
                 )
             } finally {
                 timing.mark("end")
                 operationTrace.finishStepTiming(opId, timing)
+                operationTrace.finishActiveOperation(opId)
             }
         }
 
+        try {
         val url = "$endpointBaseUrl$SERVICE_PREFIX/GetCascadeTrajectorySteps"
         val response = try {
             httpClient.post(url) {
@@ -8404,8 +8667,11 @@ public class AntigravityKmpRpcClient(
                     operationKind = opKind,
                     channel = DiagnosticChannel.DIRECT_HOST,
                     method = "GetCascadeTrajectorySteps(proto)",
-                    conversationTag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId),
+                    conversationTag = convTag,
                     hostTag = OperationDiagnosticTrace.anonymizeTag("h", instanceUuidOverride ?: host.instanceId),
+                    parentOpId = parentOpId,
+                    selectionGeneration = selectionGeneration,
+                    source = source,
                     timings = DiagnosticPhaseTimings(totalMs = (currentTimeMillis() - reqStartMs).coerceAtLeast(0L)),
                     stepRange = DiagnosticStepRange(
                         requestedStart = startIndex,
@@ -8437,8 +8703,11 @@ public class AntigravityKmpRpcClient(
                     operationKind = opKind,
                     channel = DiagnosticChannel.DIRECT_HOST,
                     method = "GetCascadeTrajectorySteps(proto)",
-                    conversationTag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId),
+                    conversationTag = convTag,
                     hostTag = OperationDiagnosticTrace.anonymizeTag("h", instanceUuidOverride ?: host.instanceId),
+                    parentOpId = parentOpId,
+                    selectionGeneration = selectionGeneration,
+                    source = source,
                     timings = DiagnosticPhaseTimings(totalMs = (currentTimeMillis() - reqStartMs).coerceAtLeast(0L)),
                     stepRange = DiagnosticStepRange(
                         requestedStart = startIndex,
@@ -8459,9 +8728,10 @@ public class AntigravityKmpRpcClient(
         val isFullResponse = isWireUnboundedAttempt ||
             (startIndex == 0 && decoded.size > DEFAULT_INITIAL_BOUNDED_STREAM_WINDOW)
         if (isFullResponse) {
-            operationTrace.recordFullResponse()
             operationTrace.recordHistoryFetch(isFullHistory = true)
         }
+        val expectedWindowSpan = if (endIndex > startIndex) endIndex - startIndex else 0
+        val grownSteps = if (expectedWindowSpan > 0) (decoded.size - expectedWindowSpan).coerceAtLeast(0) else 0
         operationTrace.record(
             DiagnosticEventRecord(
                 opId = opId,
@@ -8469,8 +8739,11 @@ public class AntigravityKmpRpcClient(
                 operationKind = opKind,
                 channel = DiagnosticChannel.DIRECT_HOST,
                 method = "GetCascadeTrajectorySteps(proto)",
-                conversationTag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId),
+                conversationTag = convTag,
                 hostTag = OperationDiagnosticTrace.anonymizeTag("h", instanceUuidOverride ?: host.instanceId),
+                parentOpId = parentOpId,
+                selectionGeneration = selectionGeneration,
+                source = source,
                 timings = DiagnosticPhaseTimings(
                     totalMs = (nowMs - reqStartMs).coerceAtLeast(0L),
                     decodeMs = (nowMs - decodeStartMs).coerceAtLeast(0L),
@@ -8484,27 +8757,42 @@ public class AntigravityKmpRpcClient(
                 ),
                 wireBytes = data.size,
                 decodedBytes = unwrapped.size,
-                stateTransition = "actualStepOffset=$startIndex wireUnbounded=$isWireUnboundedAttempt",
+                stateTransition = buildString {
+                    append("actualStepOffset=$startIndex wireUnbounded=$isWireUnboundedAttempt retCount=${decoded.size}")
+                    if (grownSteps > 0) append(" grown=$grownSteps")
+                },
                 readIntent = readIntent,
             ),
         )
+        if (decoded.isEmpty()) return decoded
+        val directHostKey = stateMutex.withLock { hostCapabilityKey(instanceUuidOverride) }
+        val directLocallyRepaired = decoded.toMutableList()
+        applyLearnedWireStepTypesLocally(directLocallyRepaired, directHostKey)
         if (!repairUnknownSteps) {
-            if (decoded.isEmpty()) return decoded
-            val hostKey = stateMutex.withLock { hostCapabilityKey(instanceUuidOverride) }
-            val locallyRepaired = decoded.toMutableList()
-            applyLearnedWireStepTypesLocally(locallyRepaired, hostKey)
-            return locallyRepaired
+            return directLocallyRepaired
         }
-        if (decoded.isNotEmpty() && onDecodedBeforeRepair != null && hasStepsNeedingWireRepair(decoded, allowNonCriticalRepair)) {
-            onDecodedBeforeRepair(decoded)
+        val directNeedsRemoteRepair = hasStepsNeedingWireRepair(directLocallyRepaired, allowNonCriticalRepair)
+        if (onDecodedBeforeRepair != null && (directNeedsRemoteRepair || deferNonCriticalWireRepair)) {
+            onDecodedBeforeRepair(directLocallyRepaired)
+        }
+        if (deferNonCriticalWireRepair) {
+            if (directNeedsRemoteRepair) {
+                onDeferredRepairCandidates?.invoke(directLocallyRepaired)
+            }
+            return directLocallyRepaired
         }
         return repairUnrecognizedWireStepsIfNeeded(
-            steps = decoded,
+            steps = directLocallyRepaired,
             cascadeId = cascadeId,
             instanceUuidOverride = instanceUuidOverride,
             allowCrossHostFailover = allowCrossHostFailover,
             allowNonCriticalRepair = allowNonCriticalRepair,
+            deadlineBudget = deadlineBudget,
+            requestPriority = requestPriority,
         )
+        } finally {
+            operationTrace.finishActiveOperation(opId)
+        }
     }
 
     private fun needsCodeActionWireRepair(step: CascadeStep): Boolean {
@@ -8648,6 +8936,40 @@ public class AntigravityKmpRpcClient(
         return updated
     }
 
+    /**
+     * Post-first-screen bounded wire repair for steps decoded by [fetchAllTrajectorySteps] with
+     * `deferNonCriticalWireRepair = true`. Runs under its own small [OperationDeadlineBudget]
+     * (default `BACKGROUND_WIRE_REPAIR`, 3s) and returns only steps whose content/type/interaction
+     * actually changed so callers can patch individual rows without clearing first-screen content.
+     */
+    @Throws(Throwable::class)
+    public suspend fun repairDeferredWireSteps(
+        steps: List<CascadeStep>,
+        cascadeId: String,
+        instanceUuidOverride: String? = null,
+        allowCrossHostFailover: Boolean = false,
+        allowNonCriticalRepair: Boolean = true,
+        deadlineBudget: OperationDeadlineBudget = OperationDeadlineBudget(OperationDeadlineKind.BACKGROUND_WIRE_REPAIR),
+        requestPriority: SchedulerPriority = SchedulerPriority.P3_RUNNING_PRELOAD,
+    ): List<CascadeStep> {
+        if (steps.isEmpty()) return emptyList()
+        val repaired = repairUnrecognizedWireStepsIfNeeded(
+            steps = steps,
+            cascadeId = cascadeId,
+            instanceUuidOverride = instanceUuidOverride,
+            allowCrossHostFailover = allowCrossHostFailover,
+            allowNonCriticalRepair = allowNonCriticalRepair,
+            timing = null,
+            deadlineBudget = deadlineBudget,
+            requestPriority = requestPriority,
+        )
+        val originalByIndex = steps.associateBy { it.stepIndex }
+        return repaired.filter { step ->
+            val prev = originalByIndex[step.stepIndex]
+            prev == null || prev != step
+        }
+    }
+
     internal suspend fun repairUnrecognizedWireStepsIfNeeded(
         steps: List<CascadeStep>,
         cascadeId: String,
@@ -8655,6 +8977,8 @@ public class AntigravityKmpRpcClient(
         allowCrossHostFailover: Boolean = false,
         allowNonCriticalRepair: Boolean = true,
         timing: StepReadTiming? = null,
+        deadlineBudget: OperationDeadlineBudget? = null,
+        requestPriority: SchedulerPriority? = null,
     ): List<CascadeStep> {
         val totalStepCount = steps.size
         val targetIndices = steps.indices.filter { idx ->
@@ -8738,6 +9062,11 @@ public class AntigravityKmpRpcClient(
                         put("backend", "BACKEND_TYPE_REMOTE_AICODE")
                     }
                 }
+                val repairCapMs = if (needsInteractionRepair) 4_000L else 2_000L
+                if (deadlineBudget != null && deadlineBudget.remainingMs() < 400L) {
+                    break
+                }
+                val repairTimeoutMs = deadlineBudget?.nextStageTimeoutMs(repairCapMs) ?: repairCapMs
                 timing?.mark("repairRpc")
                 val jsonResp = try {
                     callUnaryJsonInternal(
@@ -8746,7 +9075,13 @@ public class AntigravityKmpRpcClient(
                         body = reqBody,
                         instanceUuidOverride = instanceUuidOverride,
                         allowCrossHostFailover = allowCrossHostFailover,
-                        perCallTimeoutMs = if (needsInteractionRepair) 4_000L else 2_000L,
+                        perCallTimeoutMs = repairTimeoutMs,
+                        deadlineBudget = deadlineBudget,
+                        requestPriority = requestPriority ?: if (needsInteractionRepair) {
+                            SchedulerPriority.P1_ACTIVE_CHAT
+                        } else {
+                            SchedulerPriority.P3_RUNNING_PRELOAD
+                        },
                     )
                 } catch (e: AntigravityRpcError.Unauthorized) {
                     throw e
@@ -8956,6 +9291,11 @@ public class AntigravityKmpRpcClient(
         targetUuid: String?,
         allowNonCriticalRepair: Boolean = true,
         isBackgroundPreload: Boolean = false,
+        deadlineBudget: OperationDeadlineBudget? = null,
+        requestPriority: SchedulerPriority? = null,
+        forceFreshRead: Boolean = false,
+        parentOpId: String? = null,
+        selectionGeneration: Long? = null,
         totalKnowledge: StepTotalKnowledge = if (knownStepCount > 0) StepTotalKnowledge.KNOWN else StepTotalKnowledge.UNKNOWN,
         enforceBounded: Boolean = true,
         readIntent: DiagnosticReadIntent = if (isBackgroundPreload) DiagnosticReadIntent.PRELOAD else DiagnosticReadIntent.OPEN,
@@ -9018,6 +9358,15 @@ public class AntigravityKmpRpcClient(
                 allowCrossHostFailover = false,
                 allowNonCriticalRepair = allowNonCriticalRepair,
                 perCallTimeoutMs = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 10_000L else null,
+                deadlineBudget = deadlineBudget,
+                requestPriority = requestPriority ?: if (isBackgroundPreload) {
+                    SchedulerPriority.P3_RUNNING_PRELOAD
+                } else {
+                    SchedulerPriority.P1_ACTIVE_CHAT
+                },
+                forceFreshRead = forceFreshRead,
+                parentOpId = parentOpId,
+                selectionGeneration = selectionGeneration,
                 readIntent = readIntent,
                 confirmedTotalSteps = knownStepCount.takeIf { it > 0 },
             )
@@ -11148,6 +11497,14 @@ public class AntigravityKmpRpcClient(
         preferTailOnly: Boolean = true,
         forceRefresh: Boolean = false,
         allowFullHistory: Boolean = false,
+        stepCountKnowledge: StepCountKnowledge? = null,
+        parentOpId: String? = null,
+        selectionGeneration: Long? = null,
+        deadlineBudget: OperationDeadlineBudget? = null,
+        requestPriority: SchedulerPriority? = null,
+        forceFreshRead: Boolean = false,
+        deferNonCriticalWireRepair: Boolean = false,
+        onDeferredRepairCandidates: ((List<CascadeStep>) -> Unit)? = null,
         onPartialSteps: (suspend (List<CascadeStep>) -> Unit)? = null,
         onPartialStatus: (suspend (CortexStepStatus?, Int?) -> Unit)? = null,
         totalKnowledge: StepTotalKnowledge? = null,
@@ -11155,8 +11512,14 @@ public class AntigravityKmpRpcClient(
     ): List<CascadeStep> {
         val allowNonCriticalRepair = !isBackgroundPreload
         val isRemoteCloud = isKnownCloudCascade(cascadeId, isCloud = isCloud)
+        val effectivePriority = requestPriority ?: if (isBackgroundPreload) {
+            SchedulerPriority.P3_RUNNING_PRELOAD
+        } else {
+            SchedulerPriority.P1_ACTIVE_CHAT
+        }
         val resolvedTotalKnowledge = totalKnowledge ?: when {
             knownStepCount > 0 -> StepTotalKnowledge.KNOWN
+            stepCountKnowledge == StepCountKnowledge.EXPLICITLY_EMPTY -> StepTotalKnowledge.EXPLICITLY_EMPTY
             else -> StepTotalKnowledge.UNKNOWN
         }
         val resolvedReadIntent = readIntent ?: when {
@@ -11164,6 +11527,10 @@ public class AntigravityKmpRpcClient(
             allowFullHistory && !preferTailOnly -> DiagnosticReadIntent.FULL_HISTORY
             forceRefresh -> DiagnosticReadIntent.REFRESH
             else -> DiagnosticReadIntent.OPEN
+        }
+        if (deadlineBudget != null && deadlineBudget.isExhausted()) {
+            operationTrace.recordBudgetExpired()
+            throw AntigravityRpcError.HttpError(504, "Client timeout: operation deadline budget exhausted [fetchAllTrajectorySteps]")
         }
 
         // Direct OnePlatform Cloud (`aicode.clients6.google.com` -> `GetConversation` with 3x backoff retry):
@@ -11288,6 +11655,11 @@ public class AntigravityKmpRpcClient(
                         targetUuid = primaryTarget,
                         allowNonCriticalRepair = if (channel == RemoteConnectionChannel.CLOUD_RELAY && preferTailOnly) false else allowNonCriticalRepair,
                         isBackgroundPreload = isBackgroundPreload,
+                        deadlineBudget = deadlineBudget,
+                        requestPriority = effectivePriority,
+                        forceFreshRead = forceFreshRead,
+                        parentOpId = parentOpId,
+                        selectionGeneration = selectionGeneration,
                         totalKnowledge = resolvedTotalKnowledge,
                         enforceBounded = preferTailOnly || !allowFullHistory,
                         readIntent = resolvedReadIntent,
@@ -11332,6 +11704,14 @@ public class AntigravityKmpRpcClient(
                     forceRefresh = forceRefresh,
                     allowFullHistory = allowFullHistory,
                     forceTailOnlyOnTimeout = deltaTimedOut && channel == RemoteConnectionChannel.CLOUD_RELAY,
+                    stepCountKnowledge = stepCountKnowledge,
+                    parentOpId = parentOpId,
+                    selectionGeneration = selectionGeneration,
+                    deadlineBudget = deadlineBudget,
+                    requestPriority = effectivePriority,
+                    forceFreshRead = forceFreshRead,
+                    deferNonCriticalWireRepair = deferNonCriticalWireRepair,
+                    onDeferredRepairCandidates = onDeferredRepairCandidates,
                     totalKnowledge = resolvedTotalKnowledge,
                     readIntent = resolvedReadIntent,
                     onPartialSteps = onPartialSteps,
@@ -11355,7 +11735,12 @@ public class AntigravityKmpRpcClient(
             primaryError = AntigravityRpcError.HttpError(503, "Selected Antigravity Desktop host is offline")
         }
 
-        if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
+        val primaryBlockedOrExhausted = (deadlineBudget != null && deadlineBudget.remainingMs() < 600L) ||
+            (primaryError != null && (
+                OperationDeadlineBudget.isCircuitOpenError(primaryError) ||
+                    (primaryError is AntigravityRpcError.HttpError && primaryError.statusCode == 501)
+                ))
+        if (channel == RemoteConnectionChannel.CLOUD_RELAY && !primaryBlockedOrExhausted) {
             // Strict host ownership: for local cascades, NEVER probe peer instances solely because
             // the pinned/selected host is in cooldown, offline (503), timed out (504), or hit server 500.
             // Cross-instance peer probing for local cascades is ONLY allowed when primary confirmed
@@ -11470,6 +11855,14 @@ public class AntigravityKmpRpcClient(
                                         preferTailOnly = preferTailOnly,
                                         forceRefresh = forceRefresh,
                                         allowFullHistory = allowFullHistory,
+                                        stepCountKnowledge = stepCountKnowledge,
+                                        parentOpId = parentOpId,
+                                        selectionGeneration = selectionGeneration,
+                                        deadlineBudget = deadlineBudget,
+                                        requestPriority = effectivePriority,
+                                        forceFreshRead = forceFreshRead,
+                                        deferNonCriticalWireRepair = deferNonCriticalWireRepair,
+                                        onDeferredRepairCandidates = onDeferredRepairCandidates,
                                         totalKnowledge = resolvedTotalKnowledge,
                                         readIntent = resolvedReadIntent,
                                         onPartialSteps = onPartialSteps,
@@ -11910,6 +12303,14 @@ public class AntigravityKmpRpcClient(
         forceRefresh: Boolean = false,
         allowFullHistory: Boolean = false,
         forceTailOnlyOnTimeout: Boolean = false,
+        stepCountKnowledge: StepCountKnowledge? = null,
+        parentOpId: String? = null,
+        selectionGeneration: Long? = null,
+        deadlineBudget: OperationDeadlineBudget? = null,
+        requestPriority: SchedulerPriority? = null,
+        forceFreshRead: Boolean = false,
+        deferNonCriticalWireRepair: Boolean = false,
+        onDeferredRepairCandidates: ((List<CascadeStep>) -> Unit)? = null,
         totalKnowledge: StepTotalKnowledge = if (knownStepCount > 0) StepTotalKnowledge.KNOWN else StepTotalKnowledge.UNKNOWN,
         readIntent: DiagnosticReadIntent = if (isBackgroundPreload) DiagnosticReadIntent.PRELOAD else DiagnosticReadIntent.OPEN,
         onPartialSteps: (suspend (List<CascadeStep>) -> Unit)? = null,
@@ -11918,57 +12319,92 @@ public class AntigravityKmpRpcClient(
         val fetchDeadline = MonotonicOperationDeadline(
             operationId = "steps-${cascadeId.take(12)}-$fetchStartMs",
             startedAtMs = fetchStartMs,
-            totalBudgetMs = MonotonicOperationDeadline.BOUNDED_HISTORY_PAGE_BUDGET_MS,
+            totalBudgetMs = deadlineBudget?.remainingMs()?.coerceAtLeast(1L)
+                ?: MonotonicOperationDeadline.BOUNDED_HISTORY_PAGE_BUDGET_MS,
         )
+        if (deadlineBudget != null && deadlineBudget.isExhausted()) {
+            operationTrace.recordBudgetExpired()
+            throw AntigravityRpcError.HttpError(504, "Client timeout: operation deadline budget exhausted [fetchSteps]")
+        }
+        if (!isRemoteCloud && isHostCircuitOpenCheck?.invoke(targetUuid) == true) {
+            throw AntigravityRpcError.HttpError(503, "CIRCUIT_OPEN: target host circuit breaker is open")
+        }
+        fun stageRemainingTimeout(capMs: Long): Long? {
+            val fromBudget = deadlineBudget?.nextStageTimeoutMs(capMs)?.takeIf { it > 0L }
+            val fromDeadline = fetchDeadline.clampTimeoutMs(capMs, minRequiredMs = 500L)
+            return when {
+                fromBudget != null && fromDeadline != null -> minOf(fromBudget, fromDeadline)
+                fromBudget != null -> fromBudget
+                else -> fromDeadline
+            }
+        }
+        fun hasBudgetForFallback(minMs: Long = 500L): Boolean =
+            (deadlineBudget == null || deadlineBudget.remainingMs() >= minMs) &&
+                fetchDeadline.clampTimeoutMs(minMs, minRequiredMs = minMs) != null
+        val effectivePriority = requestPriority ?: if (isBackgroundPreload) {
+            SchedulerPriority.P3_RUNNING_PRELOAD
+        } else {
+            SchedulerPriority.P1_ACTIVE_CHAT
+        }
         val cidTag = cascadeId.take(28)
         val targetTag = targetUuid?.take(8) ?: "direct"
-        val enforceBounded = preferTailOnly || !allowFullHistory
         val opCtx = currentNetworkOperationContext()
-        // P0-E Hard Invariant: when summary omitted `stepCount` (`knownStepCount == 0`) but local
-        // sparse cache already proves high step indices (e.g., 301 steps with max index 867),
-        // derive the authoritative floor from cache so `mustStayBounded` NEVER drops to `offset=0`.
-        val cacheLowerBound = maxOf(
-            existingStepsCount,
-            existingCoveredExtent,
-            if (existingLastIndex >= 0) existingLastIndex + 1 else 0,
-        )
-        val effectiveKnownStepCount = maxOf(knownStepCount, cacheLowerBound)
-        val isUnknownTotal = knownStepCount <= 0
-        val policyInitialWindow = currentNetworkBudget().initialWindowSteps
-            .coerceIn(10, DEFAULT_INITIAL_BOUNDED_STREAM_WINDOW)
-        // Recomputed from current existingSteps on every call (so reverts immediately lower this bound).
-        // Used strictly as a lower bound for bounded tail anchoring — NEVER treated as full remote total.
+        val wakeKey = "${targetUuid ?: "direct"}|$cascadeId"
         val cachedCoverageLowerBound = maxOf(
             existingCoveredExtent,
             if (existingLastIndex >= 0) existingLastIndex + 1 else 0,
         )
-        val effectiveKnownScale = maxOf(knownStepCount, cachedCoverageLowerBound)
-        val boundedOpenWindow = when {
-            channel != RemoteConnectionChannel.CLOUD_RELAY -> minOf(policyInitialWindow, 48)
-            forceTailOnlyOnTimeout -> minOf(policyInitialWindow, 12)
-            effectiveKnownScale >= 150 -> 20
-            else -> minOf(policyInitialWindow, 48)
+        val rememberedKnownCount = if (knownStepCount <= 0) {
+            stateMutex.withLock { lastKnownStepCountByCascadeKey[wakeKey] ?: 0 }
+        } else {
+            0
         }
-        val isConfirmedShortSession = totalKnowledge == StepTotalKnowledge.EXPLICITLY_EMPTY || (
+        val effectiveKnownCount = maxOf(knownStepCount, existingStepsCount, cachedCoverageLowerBound, rememberedKnownCount)
+        val effectiveTailAnchor = maxOf(knownStepCount, cachedCoverageLowerBound, rememberedKnownCount)
+        val resolvedKnowledge = when {
+            effectiveKnownCount > 0 -> StepCountKnowledge.KNOWN_POSITIVE
+            totalKnowledge == StepTotalKnowledge.EXPLICITLY_EMPTY ||
+                stepCountKnowledge == StepCountKnowledge.EXPLICITLY_EMPTY -> StepCountKnowledge.EXPLICITLY_EMPTY
+            else -> StepCountKnowledge.UNKNOWN
+        }
+        val enforceBounded = preferTailOnly || !allowFullHistory
+        val policyInitialWindow = currentNetworkBudget().initialWindowSteps
+            .coerceIn(4, DEFAULT_INITIAL_BOUNDED_STREAM_WINDOW)
+        val channelWindowCap = if (channel != RemoteConnectionChannel.CLOUD_RELAY) 48 else DEFAULT_INITIAL_BOUNDED_STREAM_WINDOW
+        val longSessionCap = if (channel == RemoteConnectionChannel.CLOUD_RELAY && effectiveKnownCount >= 150) 20 else 48
+        val timeoutShrinkCap = if (channel == RemoteConnectionChannel.CLOUD_RELAY && forceTailOnlyOnTimeout) 12 else Int.MAX_VALUE
+        // Shrink-only effective window: long-session & timeout caps can ONLY narrow network budget, never expand VERY_WEAK (8) or WEAK (15).
+        val boundedOpenWindow = minOf(policyInitialWindow, channelWindowCap, longSessionCap, timeoutShrinkCap)
+        val isUnknownTotal = !isRemoteCloud && resolvedKnowledge == StepCountKnowledge.UNKNOWN
+        val isConfirmedShortSession = resolvedKnowledge == StepCountKnowledge.EXPLICITLY_EMPTY || (
             totalKnowledge == StepTotalKnowledge.KNOWN &&
                 knownStepCount in 1..boundedOpenWindow &&
                 cachedCoverageLowerBound <= boundedOpenWindow
             )
-        // HARD INVARIANT: Normal chat ALWAYS enforces a bounded window even when knownStepCount == 0 (UNKNOWN)!
+        // HARD INVARIANT (P0-4): Normal chat ALWAYS enforces a bounded window even when knownStepCount == 0 (UNKNOWN)!
         // Only explicit full-trajectory callers (preferTailOnly == false && allowFullHistory == true) or
         // confirmed short sessions fitting inside 1 page may use startIndex = 0.
         val mustStayBounded = !isRemoteCloud && enforceBounded && !isConfirmedShortSession
+        suspend fun rememberObservedStepCount(steps: List<CascadeStep>) {
+            val observed = maxOf(effectiveKnownCount, CascadeStep.coveredStepExtent(steps))
+            if (observed <= 0) return
+            stateMutex.withLock {
+                if (lastKnownStepCountByCascadeKey.size >= 512 && wakeKey !in lastKnownStepCountByCascadeKey) {
+                    lastKnownStepCountByCascadeKey.keys.firstOrNull()?.let { lastKnownStepCountByCascadeKey.remove(it) }
+                }
+                lastKnownStepCountByCascadeKey[wakeKey] = maxOf(lastKnownStepCountByCascadeKey[wakeKey] ?: 0, observed)
+            }
+        }
         if (!isBackgroundPreload) {
             logStepSyncDiag(
                 "StepSync start engine=${platformTransportEngineName()} cid=$cidTag isCloud=$isRemoteCloud known=$knownStepCount " +
-                    "totalKnowledge=${totalKnowledge.label} effectiveKnown=$effectiveKnownStepCount unknownTotal=$isUnknownTotal " +
+                    "totalKnowledge=${totalKnowledge.label} effectiveKnown=$effectiveKnownCount knowledge=${resolvedKnowledge.name} " +
                     "existing=$existingStepsCount existingFirst=$existingFirstIndex existingLast=$existingLastIndex " +
                     "coveredExtent=$existingCoveredExtent cachedLowerBound=$cachedCoverageLowerBound contiguous=$existingContiguous earliestNonTerm=$earliestNonTerminalIndex " +
                     "deltaSkip=$deltaSkipReason preferTail=$preferTailOnly forceRefresh=$forceRefresh bounded=$mustStayBounded " +
-                    "window=$boundedOpenWindow intent=${readIntent.label} target=$targetTag peer=$isPeerProbe"
+                    "window=$boundedOpenWindow netBudget=${currentNetworkBudget().initialWindowSteps} intent=${readIntent.label} target=$targetTag peer=$isPeerProbe"
             )
         }
-        val wakeKey = "${targetUuid ?: "direct"}|$cascadeId"
         var lastError: Throwable? = null
         var cloudStreamError: Throwable? = null
         var cloudStreamTimedOut = false
@@ -12076,11 +12512,6 @@ public class AntigravityKmpRpcClient(
         // Saves ~65% mobile bandwidth, avoids server-side JSON truncation dynamically,
         // paints recent tail steps immediately on long uncached chats, emits before JSON repair,
         // and wakes dormant disk sessions on empty OR 404 `not_found`.
-        val effectiveTailAnchor = when {
-            knownStepCount > 0 -> knownStepCount
-            cachedCoverageLowerBound > 0 -> cachedCoverageLowerBound
-            else -> 0
-        }
         val boundedTailOffset = if (effectiveTailAnchor > boundedOpenWindow) {
             max(1, effectiveTailAnchor - boundedOpenWindow)
         } else if (isUnknownTotal && existingFirstIndex > 0) {
@@ -12095,7 +12526,7 @@ public class AntigravityKmpRpcClient(
             isBinaryProtobufStepsUnsupported(targetUuid) -> "proto_unsupported"
             deltaHitNotFound -> "delta_404"
             mustStayBounded && !hasPositiveTailOffset -> "unknown_total_no_positive_offset"
-            !mustStayBounded && knownStepCount <= boundedOpenWindow -> "below_bounded_window"
+            !mustStayBounded && effectiveKnownCount <= boundedOpenWindow -> "below_bounded_window"
             else -> "none"
         }
         var fallbackReason = if (deltaHitNotFound) "delta_404" else "none"
@@ -12125,15 +12556,19 @@ public class AntigravityKmpRpcClient(
                     )
                 )
             if (!shouldAttemptTailFirst && tailSkipReason == "none") {
-                tailSkipReason = if (effectiveTailAnchor <= tailWindow) "below_bounded_window" else "full_history_explicit"
+                tailSkipReason = when {
+                    isUnknownTotal && !hasPositiveTailOffset -> "unknown_total_no_positive_offset"
+                    effectiveTailAnchor <= tailWindow -> "below_bounded_window"
+                    else -> "full_history_explicit"
+                }
             }
             if (shouldAttemptTailFirst) {
                 val tailStartMs = currentTimeMillis()
                 try {
                     val tailTimeout = if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
-                        val deadlineClamped = fetchDeadline.clampTimeoutMs(5_000L, minRequiredMs = 500L)
-                        if (deadlineClamped != null) {
-                            opCtx?.clampTimeoutMs(deadlineClamped, clockMsProvider()) ?: deadlineClamped
+                        val stageClamped = stageRemainingTimeout(5_000L)
+                        if (stageClamped != null) {
+                            opCtx?.clampTimeoutMs(stageClamped, clockMsProvider()) ?: stageClamped
                         } else {
                             null
                         }
@@ -12144,20 +12579,26 @@ public class AntigravityKmpRpcClient(
                         source = if (isBackgroundPreload) "preload" else "tail",
                         cascadeId = cascadeId,
                         startIndex = tailOffset,
-                        endIndex = effectiveKnownStepCount,
+                        endIndex = effectiveKnownCount,
                         instanceUuidOverride = targetUuid,
                         allowCrossHostFailover = false,
                         allowNonCriticalRepair = if (mustStayBounded && channel == RemoteConnectionChannel.CLOUD_RELAY) false else allowNonCriticalRepair,
                         repairUnknownSteps = false,
                         perCallTimeoutMs = tailTimeout,
+                        parentOpId = parentOpId,
+                        selectionGeneration = selectionGeneration,
+                        deadlineBudget = deadlineBudget,
+                        requestPriority = effectivePriority,
+                        forceFreshRead = forceFreshRead,
                         readIntent = readIntent,
                         confirmedTotalSteps = knownStepCount.takeIf { it > 0 },
                     )
                     if (tailSteps.isNotEmpty()) {
+                        rememberObservedStepCount(tailSteps)
                         // GetCascadeTrajectorySteps has no endIndex on the wire: when summary.stepCount
-                        // is stale and Desktop grew past knownStepCount, tailSteps.size legitimately exceeds
+                        // is stale and Desktop grew past effectiveKnownCount, tailSteps.size legitimately exceeds
                         // tailWindow. Only conclude the server ignored stepOffset when step[0] actually
-                        // matches cached step 0 OR starts from a genuine step-0 USER_INPUT covering nearly all of knownStepCount.
+                        // matches cached step 0 OR starts from a genuine step-0 USER_INPUT covering nearly all of effectiveTailAnchor.
                         val minIgnoredOffsetCount = maxOf(tailWindow + 1, effectiveTailAnchor - 16)
                         val serverIgnoredOffset = tailOffset > 0 && when {
                             existingFirstStep != null ->
@@ -12178,12 +12619,20 @@ public class AntigravityKmpRpcClient(
                                 if (step.stepIndex == idx) step else step.copy(stepIndex = idx)
                             }
                             onPartialSteps?.invoke(normalized)
+                            if (deferNonCriticalWireRepair) {
+                                if (hasStepsNeedingWireRepair(normalized, allowNonCriticalRepair)) {
+                                    onDeferredRepairCandidates?.invoke(normalized)
+                                }
+                                return SingleInstanceFetchOutcome(normalized)
+                            }
                             val repaired = repairUnrecognizedWireStepsIfNeeded(
                                 steps = normalized,
                                 cascadeId = cascadeId,
                                 instanceUuidOverride = targetUuid,
                                 allowCrossHostFailover = false,
                                 allowNonCriticalRepair = allowNonCriticalRepair,
+                                deadlineBudget = deadlineBudget,
+                                requestPriority = effectivePriority,
                             )
                             return SingleInstanceFetchOutcome(repaired)
                         }
@@ -12201,12 +12650,20 @@ public class AntigravityKmpRpcClient(
                         // In bounded mode, ALWAYS return the fetched tail immediately — even when the tail
                         // consists purely of tool calls (0 chat bubbles). Never fall through to `startIndex = 0`.
                         if (mustStayBounded || (preferTailOnly && channel == RemoteConnectionChannel.CLOUD_RELAY)) {
+                            if (deferNonCriticalWireRepair) {
+                                if (hasStepsNeedingWireRepair(tailSteps, allowNonCriticalRepair = false)) {
+                                    onDeferredRepairCandidates?.invoke(tailSteps)
+                                }
+                                return SingleInstanceFetchOutcome(tailSteps)
+                            }
                             val repairedTail = repairUnrecognizedWireStepsIfNeeded(
                                 steps = tailSteps,
                                 cascadeId = cascadeId,
                                 instanceUuidOverride = targetUuid,
                                 allowCrossHostFailover = false,
                                 allowNonCriticalRepair = false,
+                                deadlineBudget = deadlineBudget,
+                                requestPriority = effectivePriority,
                             )
                             return SingleInstanceFetchOutcome(repairedTail)
                         }
@@ -12243,21 +12700,19 @@ public class AntigravityKmpRpcClient(
                 }
             }
 
-            // Adaptive tail shrink on timeout: on media/log-heavy coding sessions over Cloud Relay,
-            // even 20-24 steps can exceed several MB and time out. Immediately retry a compact 10-step tail
-            // (~1-2 recent turns) with a 6s deadline so screenshot-heavy sessions finish cleanly before
-            // falling back to bounded streaming.
+            // Adaptive tail shrink on timeout: shrink-only (never expand VERY_WEAK=8 up to 10!).
+            val compactTailWindow = minOf(10, maxOf(4, tailWindow / 2))
             if (tailHitTimeout &&
+                hasBudgetForFallback(OperationDeadlineBudget.MIN_SHRINK_RETRY_BUDGET_MS) &&
+                !isBackgroundPreload &&
                 !isBinaryProtobufStepsUnsupported(targetUuid) &&
                 !offsetIgnored &&
                 effectiveTailAnchor >= 24 &&
-                tailWindow > 10 &&
+                tailWindow > compactTailWindow &&
                 (opCtx == null || !opCtx.isDeadlineExpired(clockMsProvider()))
             ) {
-                val compactTailWindow = 10
                 val compactTailOffset = max(1, effectiveTailAnchor - compactTailWindow)
-                val compactDeadlineClamped = fetchDeadline.clampTimeoutMs(6_000L, minRequiredMs = 500L)
-                val compactBudget = compactDeadlineClamped?.let {
+                val compactBudget = stageRemainingTimeout(6_000L)?.let {
                     opCtx?.clampTimeoutMs(it, clockMsProvider()) ?: it
                 }
                 val compactStartMs = currentTimeMillis()
@@ -12266,16 +12721,22 @@ public class AntigravityKmpRpcClient(
                         source = if (isBackgroundPreload) "preload" else "compact",
                         cascadeId = cascadeId,
                         startIndex = compactTailOffset,
-                        endIndex = effectiveKnownStepCount,
+                        endIndex = effectiveKnownCount,
                         instanceUuidOverride = targetUuid,
                         allowCrossHostFailover = false,
                         allowNonCriticalRepair = false,
                         repairUnknownSteps = false,
                         perCallTimeoutMs = compactBudget,
+                        parentOpId = parentOpId,
+                        selectionGeneration = selectionGeneration,
+                        deadlineBudget = deadlineBudget,
+                        requestPriority = effectivePriority,
+                        forceFreshRead = forceFreshRead,
                         readIntent = readIntent,
                         confirmedTotalSteps = knownStepCount.takeIf { it > 0 },
                     )
                     if (compactSteps.isNotEmpty()) {
+                        rememberObservedStepCount(compactSteps)
                         tailFastPainted = true
                         cachedTailSteps = compactSteps
                         stateMutex.withLock { wokenInstanceCascadeKeys.add(wakeKey) }
@@ -12288,12 +12749,20 @@ public class AntigravityKmpRpcClient(
                         }
                         onPartialSteps?.invoke(compactSteps)
                         if (mustStayBounded || preferTailOnly) {
+                            if (deferNonCriticalWireRepair) {
+                                if (hasStepsNeedingWireRepair(compactSteps, allowNonCriticalRepair = false)) {
+                                    onDeferredRepairCandidates?.invoke(compactSteps)
+                                }
+                                return SingleInstanceFetchOutcome(compactSteps)
+                            }
                             val repairedCompact = repairUnrecognizedWireStepsIfNeeded(
                                 steps = compactSteps,
                                 cascadeId = cascadeId,
                                 instanceUuidOverride = targetUuid,
                                 allowCrossHostFailover = false,
                                 allowNonCriticalRepair = false,
+                                deadlineBudget = deadlineBudget,
+                                requestPriority = effectivePriority,
                             )
                             return SingleInstanceFetchOutcome(repairedCompact)
                         }
@@ -12323,13 +12792,21 @@ public class AntigravityKmpRpcClient(
                             source = if (isBackgroundPreload) "preload" else "snapshot",
                             cascadeId = cascadeId,
                             startIndex = 0,
-                            endIndex = knownStepCount,
+                            endIndex = effectiveKnownCount,
                             instanceUuidOverride = targetUuid,
                             allowCrossHostFailover = false,
                             allowNonCriticalRepair = allowNonCriticalRepair,
                             onDecodedBeforeRepair = onPartialSteps,
+                            parentOpId = parentOpId,
+                            selectionGeneration = selectionGeneration,
+                            deadlineBudget = deadlineBudget,
+                            requestPriority = effectivePriority,
+                            forceFreshRead = forceFreshRead,
+                            deferNonCriticalWireRepair = deferNonCriticalWireRepair,
+                            onDeferredRepairCandidates = onDeferredRepairCandidates,
                         )
                         if (protoSteps.isNotEmpty()) {
+                            rememberObservedStepCount(protoSteps)
                             stateMutex.withLock { wokenInstanceCascadeKeys.add(wakeKey) }
                             if (!isBackgroundPreload) {
                                 logStepSyncDiag(
@@ -12371,7 +12848,11 @@ public class AntigravityKmpRpcClient(
                 var loadTrajectoryServerFailed = false
                 val priorErrorWasNotFound = tailHitTrajectoryNotFound ||
                     (lastError != null && ProtocolCompatibilityEngine.isTrajectoryNotFoundError(lastError!!))
-                if (shouldWakeAndRetryProto && !isBackgroundPreload && !isBinaryProtobufStepsUnsupported(targetUuid)) {
+                if (shouldWakeAndRetryProto &&
+                    hasBudgetForFallback(700L) &&
+                    !isBackgroundPreload &&
+                    !isBinaryProtobufStepsUnsupported(targetUuid)
+                ) {
                     didAttemptWake = true
                     try {
                         loadTrajectory(cascadeId, isCloud = false, instanceUuidOverride = targetUuid)
@@ -12406,7 +12887,7 @@ public class AntigravityKmpRpcClient(
                                 var postWakeTail = fetchTrajectoryStepsProtobuf(
                                     cascadeId = cascadeId,
                                     startIndex = postWakeTailOffset,
-                                    endIndex = effectiveKnownStepCount,
+                                    endIndex = effectiveKnownCount,
                                     instanceUuidOverride = targetUuid,
                                     allowCrossHostFailover = false,
                                     allowNonCriticalRepair = false,
@@ -12419,7 +12900,7 @@ public class AntigravityKmpRpcClient(
                                     postWakeTail = fetchTrajectoryStepsProtobuf(
                                         cascadeId = cascadeId,
                                         startIndex = postWakeTailOffset,
-                                        endIndex = effectiveKnownStepCount,
+                                        endIndex = effectiveKnownCount,
                                         instanceUuidOverride = targetUuid,
                                         allowCrossHostFailover = false,
                                         allowNonCriticalRepair = false,
@@ -12429,6 +12910,7 @@ public class AntigravityKmpRpcClient(
                                     )
                                 }
                                 if (postWakeTail.isNotEmpty()) {
+                                    rememberObservedStepCount(postWakeTail)
                                     val minIgnoredOffsetCount = maxOf(tailWindow + 1, effectiveTailAnchor - 16)
                                     val serverIgnoredOffset = postWakeTailOffset > 0 && when {
                                         existingFirstStep != null ->
@@ -12498,7 +12980,7 @@ public class AntigravityKmpRpcClient(
                                 var retryProtoSteps = fetchTrajectoryStepsProtobuf(
                                     cascadeId = cascadeId,
                                     startIndex = 0,
-                                    endIndex = knownStepCount,
+                                    endIndex = effectiveKnownCount,
                                     instanceUuidOverride = targetUuid,
                                     allowCrossHostFailover = false,
                                     allowNonCriticalRepair = allowNonCriticalRepair,
@@ -12511,7 +12993,7 @@ public class AntigravityKmpRpcClient(
                                     retryProtoSteps = fetchTrajectoryStepsProtobuf(
                                         cascadeId = cascadeId,
                                         startIndex = 0,
-                                        endIndex = knownStepCount,
+                                        endIndex = effectiveKnownCount,
                                         instanceUuidOverride = targetUuid,
                                         allowCrossHostFailover = false,
                                         allowNonCriticalRepair = allowNonCriticalRepair,
@@ -12519,6 +13001,7 @@ public class AntigravityKmpRpcClient(
                                     )
                                 }
                                 if (retryProtoSteps.isNotEmpty()) {
+                                    rememberObservedStepCount(retryProtoSteps)
                                     stateMutex.withLock { wokenInstanceCascadeKeys.add(wakeKey) }
                                     return SingleInstanceFetchOutcome(retryProtoSteps)
                                 }
@@ -12571,13 +13054,14 @@ public class AntigravityKmpRpcClient(
                 !isBackgroundPreload &&
                     (isTransportTimeoutError(lastError) || cachedTailSteps.isNotEmpty())
                 )
-            if (shouldFastTryLocalStream) {
+            if (shouldFastTryLocalStream && hasBudgetForFallback(600L)) {
                 didAttemptAgentStream = true
-                val localStreamTimeoutMs = if (isTransportTimeoutError(lastError) || cachedTailSteps.isNotEmpty()) {
+                val rawLocalStreamTimeoutMs = if (isTransportTimeoutError(lastError) || cachedTailSteps.isNotEmpty()) {
                     10_000L
                 } else {
                     4_500L
                 }
+                val localStreamTimeoutMs = stageRemainingTimeout(rawLocalStreamTimeoutMs) ?: rawLocalStreamTimeoutMs
                 val streamFallbackReason = when {
                     fallbackReason != "none" -> fallbackReason
                     tailSkipReason != "none" -> tailSkipReason
@@ -12587,8 +13071,12 @@ public class AntigravityKmpRpcClient(
                 val negSliceUnsupported = stateMutex.withLock { hostKey in negativeSliceUnsupportedHosts }
                 val streamStartBound = if (mustStayBounded) {
                     when {
-                        knownStepCount > boundedOpenWindow -> {
-                            if (tailHitTimeout && knownStepCount >= 24) max(1, knownStepCount - 10) else boundedTailOffset
+                        effectiveTailAnchor > boundedOpenWindow -> {
+                            if (tailHitTimeout && effectiveTailAnchor >= 24) {
+                                max(1, effectiveTailAnchor - minOf(10, boundedOpenWindow))
+                            } else {
+                                boundedTailOffset
+                            }
                         }
                         !negSliceUnsupported -> -boundedOpenWindow
                         hasPositiveTailOffset -> boundedTailOffset
@@ -12597,22 +13085,24 @@ public class AntigravityKmpRpcClient(
                 } else {
                     null
                 }
-                val streamEndBound = if (mustStayBounded && streamStartBound != null && streamStartBound > 0 && knownStepCount > streamStartBound) {
-                    knownStepCount
+                val streamEndBound = if (mustStayBounded && streamStartBound != null && streamStartBound > 0 && effectiveTailAnchor > streamStartBound) {
+                    effectiveTailAnchor
                 } else {
                     null
                 }
-                val streamBudget = fetchDeadline.clampTimeoutMs(localStreamTimeoutMs, minRequiredMs = 500L)
+                val streamBudget = stageRemainingTimeout(localStreamTimeoutMs)
                 if (streamBudget != null) try {
                     when (
                         val streamOutcome = fetchStepsViaAgentStateStream(
                             cascadeId = cascadeId,
                             isRemoteCloud = false,
                             targetUuid = targetUuid,
-                            knownStepCount = effectiveKnownStepCount,
+                            knownStepCount = effectiveKnownCount,
                             timeoutMs = streamBudget,
                             isBackgroundPreload = isBackgroundPreload,
                             preferTailOnly = preferTailOnly || mustStayBounded,
+                            mustStayBounded = mustStayBounded,
+                            boundedWindowOverride = boundedOpenWindow,
                             forcedTailStartIndex = streamStartBound,
                             forcedTailEndExclusive = streamEndBound,
                             fallbackReason = streamFallbackReason,
@@ -12623,6 +13113,7 @@ public class AntigravityKmpRpcClient(
                     ) {
                         is AgentStateStreamOutcome.Snapshot -> {
                             if (streamOutcome.steps.isNotEmpty() || streamOutcome.authoritativeEmpty) {
+                                rememberObservedStepCount(streamOutcome.steps)
                                 stateMutex.withLock { wokenInstanceCascadeKeys.add(wakeKey) }
                                 if (!isBackgroundPreload) {
                                     logStepSyncDiag(
@@ -12639,7 +13130,7 @@ public class AntigravityKmpRpcClient(
                             if (mustStayBounded && lastError == null) {
                                 lastError = AntigravityRpcError.HttpError(
                                     501,
-                                    "Bounded history window [$boundedTailOffset..$knownStepCount) is not supported on this host",
+                                    "Bounded history window [${streamStartBound ?: boundedTailOffset}..${streamEndBound ?: "*"}) is not supported on this host",
                                 )
                             }
                         }
@@ -12748,7 +13239,9 @@ public class AntigravityKmpRpcClient(
                 operationTrace.recordHistoryFetchBucket(HistoryFetchBucket.BLOCKED)
                 if (!isBackgroundPreload) {
                     logStepSyncDiag(
-                        "StepSync BoundedHardStop cid=$cidTag target=$targetTag tailSkip=$tailSkipReason fallbackReason=$fallbackReason err=${path1DeadErr?.message?.take(100) ?: "empty"} t=${currentTimeMillis() - fetchStartMs}ms"
+                        "StepSync BoundedHardStop cid=$cidTag target=$targetTag known=$knownStepCount effectiveKnown=$effectiveKnownCount " +
+                            "knowledge=${resolvedKnowledge.name} tailSkip=$tailSkipReason fallbackReason=$fallbackReason " +
+                            "err=${path1DeadErr?.message?.take(100) ?: "empty"} t=${currentTimeMillis() - fetchStartMs}ms"
                     )
                 }
                 path1DeadErr?.let { throw it }
@@ -12779,25 +13272,32 @@ public class AntigravityKmpRpcClient(
             // Binary Protobuf is known unsupported on this host, yet this is a long or unknown-total
             // conversation under bounded mode: try bounded `StreamAgentStateUpdates(initialStepsPageBounds)` ONLY,
             // never falling through to unbounded Path 2 JSON (`0..N`).
+            if (!hasBudgetForFallback(500L)) {
+                operationTrace.recordBudgetExpired()
+                throw lastError ?: AntigravityRpcError.HttpError(504, "Client timeout: operation deadline budget exhausted [boundedStream]")
+            }
             didAttemptAgentStream = true
-            val streamStartForUnsupportedProto = if (hasPositiveTailOffset) boundedTailOffset else -boundedOpenWindow
-            val streamEndForUnsupportedProto = if (streamStartForUnsupportedProto > 0 && knownStepCount > streamStartForUnsupportedProto) {
-                knownStepCount
+            val protoUnsupStart = if (hasPositiveTailOffset) boundedTailOffset else -boundedOpenWindow
+            val protoUnsupEnd = if (protoUnsupStart > 0 && effectiveTailAnchor > protoUnsupStart) {
+                effectiveTailAnchor
             } else {
                 null
             }
+            val protoUnsupTimeoutMs = stageRemainingTimeout(8_000L) ?: 8_000L
             try {
                 when (
                     val streamOutcome = fetchStepsViaAgentStateStream(
                         cascadeId = cascadeId,
                         isRemoteCloud = false,
                         targetUuid = targetUuid,
-                        knownStepCount = knownStepCount,
-                        timeoutMs = 8_000L,
+                        knownStepCount = effectiveKnownCount,
+                        timeoutMs = protoUnsupTimeoutMs,
                         isBackgroundPreload = isBackgroundPreload,
                         preferTailOnly = true,
-                        forcedTailStartIndex = streamStartForUnsupportedProto,
-                        forcedTailEndExclusive = streamEndForUnsupportedProto,
+                        mustStayBounded = true,
+                        boundedWindowOverride = boundedOpenWindow,
+                        forcedTailStartIndex = protoUnsupStart,
+                        forcedTailEndExclusive = protoUnsupEnd,
                         fallbackReason = "proto_unsupported_bounded_stream",
                         totalKnowledge = totalKnowledge,
                         readIntent = readIntent,
@@ -12806,6 +13306,7 @@ public class AntigravityKmpRpcClient(
                 ) {
                     is AgentStateStreamOutcome.Snapshot -> {
                         if (streamOutcome.steps.isNotEmpty() || streamOutcome.authoritativeEmpty) {
+                            rememberObservedStepCount(streamOutcome.steps)
                             stateMutex.withLock { wokenInstanceCascadeKeys.add(wakeKey) }
                             return SingleInstanceFetchOutcome(
                                 steps = streamOutcome.steps,
@@ -12816,14 +13317,14 @@ public class AntigravityKmpRpcClient(
                     is AgentStateStreamOutcome.Unsupported -> {
                         throw AntigravityRpcError.HttpError(
                             501,
-                            "Bounded history window [$boundedTailOffset..$knownStepCount) is not supported on this host",
+                            "Bounded history window [$protoUnsupStart..${protoUnsupEnd ?: "*"}) is not supported on this host",
                         )
                     }
                     is AgentStateStreamOutcome.NoData -> {
                         streamOutcome.lastError?.let { throw it }
                         throw AntigravityRpcError.HttpError(
                             501,
-                            "Bounded history window [$boundedTailOffset..$knownStepCount) returned no data on this host",
+                            "Bounded history window [$protoUnsupStart..${protoUnsupEnd ?: "*"}) returned no data on this host",
                         )
                     }
                 }
@@ -12837,6 +13338,10 @@ public class AntigravityKmpRpcClient(
             return SingleInstanceFetchOutcome(emptyList())
         }
 
+        if (!hasBudgetForFallback(500L)) {
+            operationTrace.recordBudgetExpired()
+            throw lastError ?: AntigravityRpcError.HttpError(504, "Client timeout: operation deadline budget exhausted [Path2]")
+        }
         // Path 2: Adaptive JSON (`GetCascadeTrajectorySteps` + `LoadTrajectory` + `GetCascadeTrajectory`)
         // for Cloud fallback or local sessions, skipping duplicate `LoadTrajectory` / Binary Protobuf calls
         // that Path 1 already executed.
@@ -12846,7 +13351,7 @@ public class AntigravityKmpRpcClient(
         val adaptiveSteps = try {
             fetchStepsViaAdaptiveJson(
                 cascadeId = cascadeId,
-                knownStepCount = knownStepCount,
+                knownStepCount = effectiveKnownCount,
                 isRemoteCloud = isRemoteCloud,
                 targetUuid = targetUuid,
                 wakeKey = wakeKey,
@@ -12857,6 +13362,8 @@ public class AntigravityKmpRpcClient(
                 cloudStreamSupported = isRemoteCloud && !cloudStreamWasUnsupported,
                 preferTailOnly = preferTailOnly || mustStayBounded,
                 allowFullHistory = allowFullHistory,
+                mustStayBounded = mustStayBounded,
+                isConfirmedShort = isConfirmedShortSession,
                 onLoadTrajectorySucceeded = { didWakeViaLoadTrajectory = true },
             )
         } catch (e: AntigravityRpcError.Unauthorized) {
@@ -12895,25 +13402,31 @@ public class AntigravityKmpRpcClient(
             !isTransportTimeoutError(adaptiveError) &&
             adaptiveError?.let { ProtocolCompatibilityEngine.isTrajectoryNotFoundError(it) } == true
         ) {
-            val bareRecoveryStart = if (enforceBounded && knownStepCount > boundedOpenWindow) {
-                max(0, knownStepCount - boundedOpenWindow)
+            val bareEnforceBounded = enforceBounded && (effectiveKnownCount > boundedOpenWindow || resolvedKnowledge == StepCountKnowledge.UNKNOWN)
+            if (bareEnforceBounded && effectiveKnownCount <= boundedOpenWindow) {
+                operationTrace.recordUnboundedAttempt(blocked = true)
             } else {
-                0
-            }
-            val localProtoSteps = runCatching {
-                fetchTrajectoryStepsProtobuf(
-                    cascadeId = cascadeId,
-                    startIndex = bareRecoveryStart,
-                    endIndex = knownStepCount,
-                    instanceUuidOverride = targetUuid,
-                    allowCrossHostFailover = false,
-                    allowNonCriticalRepair = allowNonCriticalRepair,
-                    onDecodedBeforeRepair = onPartialSteps,
-                )
-            }.getOrNull().orEmpty()
-            if (localProtoSteps.isNotEmpty()) {
-                stateMutex.withLock { wokenInstanceCascadeKeys.add(wakeKey) }
-                return SingleInstanceFetchOutcome(localProtoSteps)
+                val bareRecoveryStart = if (enforceBounded && effectiveKnownCount > boundedOpenWindow) {
+                    max(0, effectiveKnownCount - boundedOpenWindow)
+                } else {
+                    0
+                }
+                val localProtoSteps = runCatching {
+                    fetchTrajectoryStepsProtobuf(
+                        cascadeId = cascadeId,
+                        startIndex = bareRecoveryStart,
+                        endIndex = effectiveKnownCount,
+                        instanceUuidOverride = targetUuid,
+                        allowCrossHostFailover = false,
+                        allowNonCriticalRepair = allowNonCriticalRepair,
+                        onDecodedBeforeRepair = onPartialSteps,
+                    )
+                }.getOrNull().orEmpty()
+                if (localProtoSteps.isNotEmpty()) {
+                    rememberObservedStepCount(localProtoSteps)
+                    stateMutex.withLock { wokenInstanceCascadeKeys.add(wakeKey) }
+                    return SingleInstanceFetchOutcome(localProtoSteps)
+                }
             }
         }
 
@@ -12923,27 +13436,40 @@ public class AntigravityKmpRpcClient(
         // - For dormant Cloud chats: if `LoadTrajectory` just succeeded in waking the conversation into
         //   daemon memory during Path 2 while legacy unary RPCs still returned empty/404, retry
         //   `StreamAgentStateUpdates` now that the trajectory is warm.
-        val shouldRetryAgentStateStream = (!isRemoteCloud && !didAttemptAgentStream && (adaptiveError != null || knownStepCount > 0 || !isBackgroundPreload)) ||
-            (isRemoteCloud && didWakeViaLoadTrajectory)
+        val shouldRetryAgentStateStream = hasBudgetForFallback(600L) && (
+            (!isRemoteCloud && !didAttemptAgentStream && (adaptiveError != null || effectiveKnownCount > 0 || !isBackgroundPreload)) ||
+                (isRemoteCloud && didWakeViaLoadTrajectory)
+            )
         if (shouldRetryAgentStateStream) {
             try {
+                val p3Start = when {
+                    !mustStayBounded -> null
+                    effectiveKnownCount > boundedOpenWindow -> boundedTailOffset
+                    else -> -boundedOpenWindow
+                }
+                val p3End = if (mustStayBounded && effectiveKnownCount > boundedOpenWindow) effectiveKnownCount else null
+                val rawP3TimeoutMs = if (isRemoteCloud) 6_000L else 4_000L
+                val p3TimeoutMs = stageRemainingTimeout(rawP3TimeoutMs) ?: rawP3TimeoutMs
                 when (
                     val streamOutcome = fetchStepsViaAgentStateStream(
                         cascadeId = cascadeId,
                         isRemoteCloud = isRemoteCloud,
                         targetUuid = targetUuid,
-                        knownStepCount = knownStepCount,
-                        timeoutMs = if (isRemoteCloud) 6_000L else 4_000L,
+                        knownStepCount = effectiveKnownCount,
+                        timeoutMs = p3TimeoutMs,
                         isBackgroundPreload = isBackgroundPreload,
                         preferTailOnly = preferTailOnly || mustStayBounded,
-                        forcedTailStartIndex = if (mustStayBounded) boundedTailOffset else null,
-                        forcedTailEndExclusive = if (mustStayBounded) knownStepCount else null,
+                        mustStayBounded = mustStayBounded,
+                        boundedWindowOverride = boundedOpenWindow,
+                        forcedTailStartIndex = p3Start,
+                        forcedTailEndExclusive = p3End,
                         fallbackReason = "path3_stream_fallback",
                         onPartialSteps = onPartialSteps,
                     )
                 ) {
                     is AgentStateStreamOutcome.Snapshot -> {
                         if (streamOutcome.steps.isNotEmpty() || streamOutcome.authoritativeEmpty) {
+                            rememberObservedStepCount(streamOutcome.steps)
                             stateMutex.withLock { wokenInstanceCascadeKeys.add(wakeKey) }
                             return SingleInstanceFetchOutcome(
                                 steps = streamOutcome.steps,
@@ -13878,17 +14404,20 @@ public class AntigravityKmpRpcClient(
                         .strippedFieldsByMethod["StreamAgentStateUpdates"]
                         .orEmpty() to (hostKey in negativeSliceUnsupportedHosts)
                 }
+                val liveTailWindow = currentNetworkBudget().initialWindowSteps
+                    .coerceIn(4, DEFAULT_INITIAL_BOUNDED_STREAM_WINDOW)
                 val liveTailStartIndex: Int? = if (legacyBackendField != null) {
                     null
                 } else if (computedPositiveTailStart != null) {
                     computedPositiveTailStart
                 } else if (!negativeSliceUnsupported) {
-                    -DEFAULT_INITIAL_BOUNDED_STREAM_WINDOW
+                    -liveTailWindow
                 } else {
                     null
                 }
                 val boundsStripped = isStreamFieldStripped(strippedFields, "initialStepsPageBounds", "initial_steps_page_bounds")
                 if (boundsStripped && highestInitialStepIndex >= DEFAULT_INITIAL_BOUNDED_STREAM_WINDOW) {
+                    operationTrace.recordUnboundedAttempt(blocked = true)
                     throw AntigravityRpcError.HttpError(
                         501,
                         "Bounded StreamAgentStateUpdates initialStepsPageBounds is unsupported on this host",
@@ -14109,6 +14638,8 @@ public class AntigravityKmpRpcClient(
         timeoutMs: Long = 12_000L,
         isBackgroundPreload: Boolean = false,
         preferTailOnly: Boolean = true,
+        mustStayBounded: Boolean = false,
+        boundedWindowOverride: Int? = null,
         forcedTailStartIndex: Int? = null,
         forcedTailEndExclusive: Int? = null,
         fallbackReason: String? = null,
@@ -14123,8 +14654,13 @@ public class AntigravityKmpRpcClient(
         if (initialProfile.isMethodKnownUnsupported("StreamAgentStateUpdates")) {
             return AgentStateStreamOutcome.Unsupported
         }
-        val streamBoundedWindow = currentNetworkBudget().initialWindowSteps
-            .coerceIn(10, DEFAULT_INITIAL_BOUNDED_STREAM_WINDOW)
+        val networkWindow = currentNetworkBudget().initialWindowSteps
+            .coerceIn(4, DEFAULT_INITIAL_BOUNDED_STREAM_WINDOW)
+        val streamBoundedWindow = if (boundedWindowOverride != null && boundedWindowOverride > 0) {
+            minOf(networkWindow, boundedWindowOverride)
+        } else {
+            networkWindow
+        }
 
         val initialStripped = initialProfile.strippedFieldsByMethod["StreamAgentStateUpdates"].orEmpty()
         val legacyBackendQueue = mutableListOf<String?>(null)
@@ -14181,23 +14717,29 @@ public class AntigravityKmpRpcClient(
                     (totalKnowledge == StepTotalKnowledge.KNOWN && knownStepCount in 1..streamBoundedWindow)
                 // Never silently issue an unbounded StreamAgentStateUpdates request on a long OR unknown-total chat
                 // when `initialStepsPageBounds` is unsupported by an older host.
-                if (preferTailOnly && boundsStripped && (!isConfirmedShortForStream || forcedTailStartIndex != null)) {
+                if (boundsStripped && (mustStayBounded || (preferTailOnly && (!isConfirmedShortForStream || forcedTailStartIndex != null)))) {
                     operationTrace.recordReadRejected()
+                    operationTrace.recordUnboundedAttempt(blocked = true)
                     return AgentStateStreamOutcome.Unsupported
                 }
                 val subscriberId = "pocket-${randomUuidV4()}"
                 val canUsePageBounds = legacyBackendField == null &&
                     allowTailPagingForCanonical &&
                     !boundsStripped &&
-                    (preferTailOnly || !currentProfile.isMethodKnownUnsupported("RequestAgentStatePageUpdate"))
+                    (preferTailOnly || mustStayBounded || !currentProfile.isMethodKnownUnsupported("RequestAgentStatePageUpdate"))
                 val activeTailStartIndex: Int? = when {
                     !canUsePageBounds -> null
                     forcedTailStartIndex != null -> {
                         if (forcedTailStartIndex < 0 && negativeSliceUnsupported) null else forcedTailStartIndex
                     }
                     knownStepCount > streamBoundedWindow -> max(0, knownStepCount - streamBoundedWindow).takeIf { it > 0 }
-                    preferTailOnly && knownStepCount == 0 && !negativeSliceUnsupported -> -streamBoundedWindow
+                    (preferTailOnly || mustStayBounded) && knownStepCount == 0 && !negativeSliceUnsupported -> -streamBoundedWindow
                     else -> null
+                }
+                // HARD INVARIANT: Under `mustStayBounded`, NEVER fall back to unbounded `activeTailStartIndex == null` (`[0, *)`).
+                if (mustStayBounded && activeTailStartIndex == null) {
+                    operationTrace.recordUnboundedAttempt(blocked = true)
+                    return AgentStateStreamOutcome.Unsupported
                 }
                 val activeTailEndExclusive: Int? = if (activeTailStartIndex != null && activeTailStartIndex >= 0) {
                     forcedTailEndExclusive ?: knownStepCount.takeIf { it > activeTailStartIndex }
@@ -14490,6 +15032,10 @@ public class AntigravityKmpRpcClient(
                     } == null
 
                     if (probeFallbackRequired) {
+                        if (mustStayBounded) {
+                            operationTrace.recordUnboundedAttempt(blocked = true)
+                            return AgentStateStreamOutcome.Unsupported
+                        }
                         allowTailPagingForCanonical = false
                         fieldStripRetries += 1
                         continue
@@ -14552,6 +15098,10 @@ public class AntigravityKmpRpcClient(
                     }
                     break
                 } catch (_: TailOvershootRetrySignal) {
+                    if (mustStayBounded) {
+                        operationTrace.recordUnboundedAttempt(blocked = true)
+                        return AgentStateStreamOutcome.NoData(lastError = lastError, timedOut = false)
+                    }
                     allowTailPagingForCanonical = false
                     fieldStripRetries += 1
                     continue
@@ -14606,6 +15156,10 @@ public class AntigravityKmpRpcClient(
                         fieldStripRetries < 4
                     ) {
                         stateMutex.withLock { negativeSliceUnsupportedHosts.add(hostKey) }
+                        if (mustStayBounded) {
+                            operationTrace.recordUnboundedAttempt(blocked = true)
+                            return AgentStateStreamOutcome.Unsupported
+                        }
                         fieldStripRetries += 1
                         continue
                     }
@@ -14667,17 +15221,20 @@ public class AntigravityKmpRpcClient(
         cloudStreamSupported: Boolean = false,
         preferTailOnly: Boolean = true,
         allowFullHistory: Boolean = false,
+        mustStayBounded: Boolean = false,
+        isConfirmedShort: Boolean = knownStepCount in 1..DEFAULT_INITIAL_BOUNDED_STREAM_WINDOW,
         onLoadTrajectorySucceeded: () -> Unit = {},
     ): List<CascadeStep> {
         // HARD INVARIANT: Adaptive JSON has no `stepOffset` bound on `GetCascadeTrajectorySteps` /
         // `GetCascadeTrajectory`; never execute it on a long or unknown-total local conversation under bounded mode.
-        val isConfirmedShortForJson = knownStepCount in 1..DEFAULT_INITIAL_BOUNDED_STREAM_WINDOW
-        if (!isRemoteCloud && (preferTailOnly || !allowFullHistory) && !isConfirmedShortForJson) {
+        val isConfirmedShortForJson = isConfirmedShort || knownStepCount in 1..DEFAULT_INITIAL_BOUNDED_STREAM_WINDOW
+        if (mustStayBounded || (!isRemoteCloud && (preferTailOnly || !allowFullHistory) && !isConfirmedShortForJson)) {
             operationTrace.recordReadRejected()
+            operationTrace.recordUnboundedAttempt(blocked = true)
             initialError?.let { throw it }
             throw AntigravityRpcError.HttpError(
                 501,
-                "Unbounded JSON fallback blocked for $knownStepCount-step conversation",
+                "Unbounded JSON fallback blocked for bounded conversation (known=$knownStepCount)",
             )
         }
         var lastError: Throwable? = initialError

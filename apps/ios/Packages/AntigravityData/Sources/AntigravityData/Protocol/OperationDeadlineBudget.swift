@@ -13,6 +13,10 @@ public enum OperationDeadlineKind: String, Sendable, Equatable, CaseIterable {
     case historyPageLoad = "history-page-load"
     /// Soft UX hint while waiting for latest remote delta over cached content (2s soft hint).
     case waitLatestDataHint = "wait-latest-data-hint"
+    /// Uncached first-screen chat open (7.5s total deadline, 5.5s single-stage cap, 2s lightweight UX hint).
+    case chatFirstOpen = "chat-first-open"
+    /// Independent small background budget for post-first-screen non-critical wire repair.
+    case backgroundWireRepair = "background-wire-repair"
 
     public var defaultTotalBudgetMs: Int64 {
         switch self {
@@ -20,6 +24,8 @@ public enum OperationDeadlineKind: String, Sendable, Equatable, CaseIterable {
         case .userManualReconnect: return 6_500
         case .historyPageLoad: return 9_000
         case .waitLatestDataHint: return 9_000
+        case .chatFirstOpen: return 7_500
+        case .backgroundWireRepair: return 3_000
         }
     }
 
@@ -29,6 +35,8 @@ public enum OperationDeadlineKind: String, Sendable, Equatable, CaseIterable {
         case .userManualReconnect: return 6_500
         case .historyPageLoad: return 6_000
         case .waitLatestDataHint: return 6_000
+        case .chatFirstOpen: return 5_500
+        case .backgroundWireRepair: return 2_500
         }
     }
 
@@ -38,6 +46,8 @@ public enum OperationDeadlineKind: String, Sendable, Equatable, CaseIterable {
         case .userManualReconnect: return 3_000
         case .historyPageLoad: return 3_500
         case .waitLatestDataHint: return 2_000
+        case .chatFirstOpen: return 2_000
+        case .backgroundWireRepair: return nil
         }
     }
 }

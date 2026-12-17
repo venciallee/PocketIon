@@ -330,11 +330,10 @@ fun AgentsHomeScreen(
             isSearchOpen = true
         }
     }
-    var isApprovalsSheetOpen by rememberSaveable { mutableStateOf(false) }
+    val pendingChecks by coordinator.pendingApprovalChecks.collectAsStateWithLifecycle()
     val hostScope = connectionState.selectedHostScope
     var isBatchApproving by remember(hostScope) { mutableStateOf(false) }
     var approvingCascadeIds by remember(hostScope) { mutableStateOf<Set<String>>(emptySet()) }
-    val pendingChecks by coordinator.pendingApprovalChecks.collectAsStateWithLifecycle()
     val failedApprovalReasons = remember(hostScope) { mutableStateMapOf<String, String>() }
     val collapsingApprovedRows = remember(hostScope) { mutableStateMapOf<String, CascadeSummary>() }
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -549,13 +548,19 @@ fun AgentsHomeScreen(
         else -> if (isHostOnline) colors.statusDone else colors.statusError
     }
 
-    var waitingExpanded by rememberSaveable(hostScope) { mutableStateOf(false) }
-    var runningExpanded by rememberSaveable(hostScope) { mutableStateOf(false) }
+    var openList by remember(hostScope) { mutableStateOf<HomeList?>(null) }
+    var selectedConversation by remember(hostScope) { mutableStateOf<String?>(null) }
+    LaunchedEffect(openList, selectedConversation) {
+        if (openList == null) selectedConversation?.let { id ->
+            selectedConversation = null
+            onOpenConversation(id)
+        }
+    }
     val workingLabel = tr("Working…", "正在处理…")
-    fun runningSubtitle(runtime: String, summary: CascadeSummary): String {
-        val raw = summary.statusSubtitle.trim()
+    fun runningSubtitle(runtime: String, summary: CascadeSummary, focus: String?): String {
+        val raw = (focus ?: summary.statusSubtitle).trim()
         val action = if (raw.isBlank() || raw.equals("Running", true) || raw == "运行中" ||
-            raw.startsWith("Step ", true)) workingLabel else raw
+            raw.startsWith("Step ", true) || raw.contains(" · Step ", true)) workingLabel else raw
         return if (hostScope is AgentsHostFilterScope.AllHosts) "$runtime · $action" else action
     }
     val scopedSummaries = remember(
@@ -587,7 +592,7 @@ fun AgentsHomeScreen(
                     it.cascadeId !in waitingIds &&
                     (it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING)
             }
-            .take(2)
+            .sortedByDescending { it.updatedAtEpochMs }
     }
 
     val hasFailedSend = remember(scopedSummaries, failedSendCascadeIds, workspaceState.displayOptions.archivedOnly) {
@@ -1404,8 +1409,8 @@ fun AgentsHomeScreen(
             ) {
                     Column(modifier = Modifier.fillMaxSize()) {
                         val approvalCount = waitingApprovalSummaries.size
-                        val isBusyManyWaiting = showNeedsApprovalBanner &&
-                            (approvalCount >= 2 || (approvalCount == 1 && runningSummaries.size >= 2))
+                        val hasHomeLists = showNeedsApprovalBanner &&
+                            (approvalCount > 0 || runningSummaries.isNotEmpty())
 
                         // Board 027 (Calm) & Board 033 (Many Waiting) Hero Canvas
                         Box(
@@ -1415,9 +1420,9 @@ fun AgentsHomeScreen(
                                 .antigravityDismissKeyboardOnTap(
                                     enabled = homeSlashMatches.isEmpty() && homeMentionContext == null,
                                 )
-                                .padding(horizontal = if (isBusyManyWaiting) spacing.s20 else spacing.s24)
+                                .padding(horizontal = if (hasHomeLists) spacing.s20 else spacing.s24)
                                 .testTag("home-hero-canvas"),
-                            contentAlignment = if (isBusyManyWaiting) Alignment.TopStart else Alignment.CenterStart,
+                            contentAlignment = if (hasHomeLists) Alignment.TopStart else Alignment.CenterStart,
                         ) {
                             if (showGreeting) {
                                 val greetingDisplayName = if (coordinator.isVerificationMode) {
@@ -1432,54 +1437,20 @@ fun AgentsHomeScreen(
                                     "I’m PocketIon, your Personal Dev Agent.",
                                     "我是 PocketIon，你的个人助理。",
                                 )
-                                val busyHeadlineText = if (approvalCount == 1) {
-                                    tr("1 thing needs you", "1 项需要你处理")
-                                } else {
-                                    tr("$approvalCount things need you", "$approvalCount 项需要你处理")
-                                }
-                                if (isBusyManyWaiting) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = spacing.s8, bottom = spacing.s8),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(spacing.s12),
-                                    ) {
-                                        Surface(
-                                            modifier = Modifier.size(style.metrics.androidIconBoxSize),
-                                            shape = RoundedCornerShape(radii.md12),
-                                            color = colors.surfacePopover,
-                                            border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                PocketIonBrandMark(
-                                                    size = style.iconSizes.composer,
-                                                    tint = colors.inkReading,
-                                                )
-                                            }
-                                        }
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(spacing.s2),
-                                        ) {
-                                            Text(
-                                                text = heroGreetingText,
-                                                style = style.typography.bodyMedium,
-                                                color = colors.inkSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.testTag("home-greeting"),
-                                            )
-                                            Text(
-                                                text = busyHeadlineText,
-                                                style = style.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
-                                                color = colors.inkReading,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.testTag("home-greeting-subtitle"),
-                                            )
-                                        }
-                                    }
+                                val busyHeadlineText = tr(
+                                    (if (approvalCount == 1) "1 needs you" else "$approvalCount need you") +
+                                        " · ${runningSummaries.size} running",
+                                    "$approvalCount 项待处理 · ${runningSummaries.size} 项运行中",
+                                )
+                                if (hasHomeLists) {
+                                    Text(
+                                        text = busyHeadlineText,
+                                        style = style.typography.titleMedium,
+                                        color = colors.inkReading,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(vertical = spacing.s8).testTag("home-greeting"),
+                                    )
                                 } else {
                                     Column(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1589,9 +1560,7 @@ fun AgentsHomeScreen(
                                                     failedCount += 1
                                                     failedApprovalReasons[cid] = if (isZh) "内容已变化" else "action changed"
                                                 }
-                                                BatchApprovalItemOutcome.Checking -> {
-                                                    failedApprovalReasons.remove(cid)
-                                                }
+                                                BatchApprovalItemOutcome.Checking -> { failedApprovalReasons.remove(cid) }
                                                 BatchApprovalItemOutcome.SkippedQuestion -> Unit
                                             }
                                         },
@@ -1609,394 +1578,316 @@ fun AgentsHomeScreen(
                                 }
                             }
 
-                            val visibleRunning = if (runningExpanded) runningSummaries else runningSummaries.take(3)
-                            val runningDisclosure: @Composable () -> Unit = {
-                                val count = runningSummaries.size - 3
-                                TextButton(onClick = { runningExpanded = !runningExpanded }) {
-                                    Text(if (runningExpanded) tr("Show less ⌃", "收起 ⌃") else tr("$count more ⌄", "另有 $count 项 ⌄"))
+                            val visibleRunning = runningSummaries.take(3)
+                            val topWaiting = waitingApprovalSummaries.take(3)
+                            fun openHomeRow(id: String, inSheet: Boolean) {
+                                if (inSheet) {
+                                    selectedConversation = id
+                                    openList = null
+                                } else onOpenConversation(id)
+                            }
+                            val renderWaiting: @Composable (CascadeSummary, PocketIonSegmentedPosition, Int, Boolean) -> Unit = { summary, pos, idx, inSheet ->
+                                val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
+                                val isQuestionOnly = coordinator.isWaitingConversationQuestionOnly(summary)
+                                val request = coordinator.buildBatchApprovalItems(listOf(summary)).firstOrNull()
+                                val action = when {
+                                    isQuestionOnly -> tr("Answer a question", "回答问题")
+                                    request?.isCommandPreview == true -> tr("Run a command", "运行命令")
+                                    waitingIconForSummary(summary) == Icons.Rounded.Public -> tr("Open a page", "打开页面")
+                                    else -> tr("Review request", "查看请求")
+                                }
+                                val waitingReason = if (request?.riskLevel == dev.antigravity.shared.domain.ApprovalRiskLevel.HIGH) {
+                                    action + tr(" · risky", " · 高风险")
+                                } else action
+                                val failureReason = failedApprovalReasons[summary.cascadeId]
+                                val subtitleText = when {
+                                    summary.cascadeId in pendingChecks -> tr("Approval unconfirmed", "审批结果待核对")
+                                    !isCurrentHostOnline -> tr("Host offline", "主机离线")
+                                    failureReason != null -> tr("Failed · $failureReason", "失败 · $failureReason")
+                                    relTime.isNotBlank() -> "$waitingReason · $relTime"
+                                    else -> waitingReason
+                                }
+                                HomeNeedsYouSegmentedRow(
+                                    title = coordinator.displayTitleForSummary(summary),
+                                    subtitle = subtitleText,
+                                    isWaiting = true,
+                                    waitingIcon = waitingIconForSummary(summary),
+                                    animated = !coordinator.isVerificationMode,
+                                    segmentPosition = pos,
+                                    isOffline = !isCurrentHostOnline,
+                                    isApproving = summary.cascadeId in approvingCascadeIds,
+                                    failureReason = failureReason,
+                                    onCheckClick = if (summary.cascadeId in pendingChecks) {
+                                        { coordinator.requestApprovalCheck(summary.cascadeId) }
+                                    } else null,
+                                    onRetryClick = if (failureReason != null && isCurrentHostOnline) {
+                                        {
+                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                            launchBatchApprovals(
+                                                targetSummaries = listOf(summary),
+                                                isSingleRetry = true,
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    cascadeIdForTags = summary.cascadeId,
+                                    onClick = {
+                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                        openHomeRow(summary.cascadeId, inSheet)
+                                    },
+                                    modifier = if (inSheet) {
+                                        Modifier.testTag("home-approval-item-${summary.cascadeId}")
+                                    } else if (idx == 0) {
+                                        Modifier.testTag("home-needs-approval-banner")
+                                    } else {
+                                        Modifier.testTag("home-needs-approval-item-${summary.cascadeId}")
+                                    },
+                                )
+                            }
+                            val renderRunning: @Composable (CascadeSummary, PocketIonSegmentedPosition, Boolean) -> Unit = { summary, pos, inSheet ->
+                                val activity by remember(coordinator, summary.cascadeId) {
+                                    coordinator.chatState.map { state ->
+                                        val steps = state.stepsByCascadeId[summary.cascadeId].orEmpty()
+                                        val user = steps.lastOrNull { it.type == dev.antigravity.shared.model.CortexStepType.USER_INPUT }
+                                        val focus = steps.asReversed().asSequence().takeWhile { it !== user }
+                                            .mapNotNull { it.focusUpdate?.trim()?.takeIf(String::isNotEmpty) }.firstOrNull()
+                                        focus to user?.takeUnless { it.isQueuedInOutbox || it.isOptimisticLocal }?.createdAtEpochMs
+                                    }.distinctUntilChanged()
+                                }.collectAsStateWithLifecycle(initialValue = Pair<String?, Long?>(null, null))
+                                val runtimePrefix = if (summary.isCloud) {
+                                    tr("Cloud", "云端")
+                                } else {
+                                    summary.originHostName?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面设备")
+                                }
+                                val isStaleRunning = !coordinator.isVerificationMode &&
+                                    (activeTargetSyncState == HostBusinessSyncState.STALE ||
+                                        activeTargetSyncState == HostBusinessSyncState.DEGRADED)
+                                val runningRowSubtitle = if (isStaleRunning) {
+                                    val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
+                                    if (relTime.isNotBlank()) {
+                                        tr("Updated $relTime · Syncing", "上次更新 $relTime · 正在恢复同步")
+                                    } else {
+                                        tr("Syncing latest status", "正在恢复同步")
+                                    }
+                                } else {
+                                    runningSubtitle(runtimePrefix, summary, activity.first)
+                                }
+                                HomeNeedsYouSegmentedRow(
+                                    title = coordinator.displayTitleForSummary(summary),
+                                    subtitle = runningRowSubtitle,
+                                    startedAt = activity.second?.takeUnless { isStaleRunning },
+                                    isWaiting = false,
+                                    waitingIcon = Icons.Rounded.Terminal,
+                                    animated = !coordinator.isVerificationMode,
+                                    segmentPosition = pos,
+                                    onClick = { openHomeRow(summary.cascadeId, inSheet) },
+                                    modifier = Modifier.testTag(if (inSheet) "sheet-running-${summary.cascadeId}" else "home-running-item-${summary.cascadeId}"),
+                                )
+                            }
+                            openList?.let { section ->
+                                val waiting = section == HomeList.WAITING
+                                val source = if (waiting) waitingApprovalSummaries else runningSummaries
+                                val allowBatch = waiting && isCurrentHostOnline && !isBatchApproving &&
+                                    source.count { !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks } >= 2
+                                HomeSectionSheet(
+                                    section = section,
+                                    summaries = source,
+                                    onApprove = if (allowBatch) ({ launchBatchApprovals(source, false) }) else null,
+                                    onDismiss = { openList = null },
+                                ) { summary, position, index ->
+                                    if (waiting) renderWaiting(summary, position, index, true)
+                                    else renderRunning(summary, position, true)
                                 }
                             }
-                            if (waitingApprovalSummaries.isNotEmpty() || isBatchApproving || collapsingApprovedRows.isNotEmpty()) {
-                                // Board 033 + v2-ds-approve-all: Many waiting (>= 2) -> oldest-first top 3 + overflow row + Running
-                                val topWaiting = if (waitingExpanded) waitingApprovalSummaries else waitingApprovalSummaries.take(3)
-                                val activeWaitingIds = waitingApprovalSummaries.mapTo(HashSet()) { it.cascadeId }
-                                val collapsingVisibleRows = collapsingApprovedRows.values.filter {
-                                    it.cascadeId !in activeWaitingIds
+                            val activeWaitingIds = waitingApprovalSummaries.mapTo(HashSet()) { it.cascadeId }
+                            val collapsingVisibleRows = collapsingApprovedRows.values.filter {
+                                it.cascadeId !in activeWaitingIds
+                            }
+                            val overflowItems = waitingApprovalSummaries.drop(3)
+                            val overflowCount = overflowItems.size
+                            val totalWaitingRows = topWaiting.size + if (overflowCount > 0) 1 else 0
+                            val overflowIsApproving = overflowItems.any { it.cascadeId in approvingCascadeIds }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = spacing.s16),
+                                verticalArrangement = Arrangement.spacedBy(spacing.s8),
+                            ) {
+                                val approvableCount = waitingApprovalSummaries.count {
+                                    !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks
                                 }
-                                val overflowItems = waitingApprovalSummaries.drop(3)
-                                val overflowCount = overflowItems.size
-                                val totalWaitingRows = topWaiting.size + if (overflowCount > 0) 1 else 0
-                                val overflowIsApproving = overflowItems.any { it.cascadeId in approvingCascadeIds }
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = spacing.s16),
-                                    verticalArrangement = Arrangement.spacedBy(spacing.s8),
-                                ) {
-                                    val approvableCount = waitingApprovalSummaries.count {
-                                        !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks
-                                    }
-                                    val showApproveAll = (approvableCount >= 2 && isCurrentHostOnline) || isBatchApproving
-                                    if (totalWaitingRows > 0 || showApproveAll || collapsingVisibleRows.isNotEmpty()) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = spacing.s4),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = tr("Needs you", "待你处理"),
-                                                style = style.typography.titleSmall,
-                                                color = colors.inkSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier
-                                                    .weight(1f, fill = false)
-                                                    .testTag("home-needs-approval-count"),
-                                            )
-                                            if (showApproveAll) {
-                                                Spacer(modifier = Modifier.width(spacing.s8))
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = colors.tonalButtonBackground,
-                                                    contentColor = colors.tonalButtonForeground,
-                                                    modifier = Modifier
-                                                        .height(36.dp)
-                                                        .clip(CircleShape)
-                                                        .alpha(if (isBatchApproving) 0.42f else 1f)
-                                                        .clickable(enabled = !isBatchApproving) {
-                                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                            launchBatchApprovals(
-                                                                targetSummaries = waitingApprovalSummaries,
-                                                                isSingleRetry = false,
-                                                            )
-                                                        }
-                                                        .testTag("btn-approve-all-home"),
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(start = 12.dp, end = 16.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Check,
-                                                            contentDescription = null,
-                                                            tint = colors.tonalButtonForeground,
-                                                            modifier = Modifier.size(16.dp),
-                                                        )
-                                                        Text(
-                                                            text = tr("Approve all", "全部批准"),
-                                                            style = style.typography.labelLarge.copy(
-                                                                fontSize = 14.sp,
-                                                                fontWeight = FontWeight.Medium,
-                                                            ),
-                                                            color = colors.tonalButtonForeground,
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if (totalWaitingRows > 0 || collapsingVisibleRows.isNotEmpty()) {
-                                        PocketIonSegmentedGroup(
-                                            modifier = Modifier.animateContentSize(
-                                                animationSpec = tween(
-                                                    durationMillis = if (style.reducedMotion) 0 else 250,
-                                                ),
-                                            ),
-                                        ) {
-                                            topWaiting.forEachIndexed { idx, summary ->
-                                                key(summary.cascadeId) {
-                                                    val pos = PocketIonSegmentedPosition.forIndex(idx, totalWaitingRows)
-                                                    val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
-                                                    val isQuestionOnly = coordinator.isWaitingConversationQuestionOnly(summary)
-                                                    val waitingReason = coordinator.waitingApprovalPreview(summary)?.takeIf { it.isNotBlank() }
-                                                        ?: summary.pendingInteractionTitle?.takeIf { it.isNotBlank() }
-                                                        ?: if (isQuestionOnly) {
-                                                            tr("Answer a question", "回答问题")
-                                                        } else {
-                                                            tr("Approve action", "等待审批")
-                                                        }
-                                                    val failureReason = failedApprovalReasons[summary.cascadeId]
-                                                    val subtitleText = when {
-                                                        !isCurrentHostOnline -> tr("Host offline", "主机离线")
-                                                        summary.cascadeId in pendingChecks -> tr("Approval unconfirmed", "审批结果待核对")
-                                                        failureReason != null -> tr("Failed · $failureReason", "失败 · $failureReason")
-                                                        relTime.isNotBlank() -> "$waitingReason · $relTime"
-                                                        else -> waitingReason
-                                                    }
-                                                    HomeNeedsYouSegmentedRow(
-                                                        title = coordinator.displayTitleForSummary(summary),
-                                                        subtitle = subtitleText,
-                                                        isWaiting = true,
-                                                        waitingIcon = waitingIconForSummary(summary),
-                                                        animated = !coordinator.isVerificationMode,
-                                                        segmentPosition = pos,
-                                                        isOffline = !isCurrentHostOnline,
-                                                        isApproving = summary.cascadeId in approvingCascadeIds,
-                                                        onCheckClick = if (summary.cascadeId in pendingChecks) {
-                                                            { coordinator.requestApprovalCheck(summary.cascadeId) }
-                                                        } else null,
-                                                        failureReason = failureReason,
-                                                        onRetryClick = if (failureReason != null && isCurrentHostOnline) {
-                                                            {
-                                                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                                launchBatchApprovals(
-                                                                    targetSummaries = listOf(summary),
-                                                                    isSingleRetry = true,
-                                                                )
-                                                            }
-                                                        } else {
-                                                            null
-                                                        },
-                                                        cascadeIdForTags = summary.cascadeId,
-                                                        onClick = {
-                                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                            onOpenConversation(summary.cascadeId)
-                                                        },
-                                                        modifier = if (idx == 0) {
-                                                            Modifier.testTag("home-needs-approval-banner")
-                                                        } else {
-                                                            Modifier.testTag("home-needs-approval-item-${summary.cascadeId}")
-                                                        },
-                                                    )
-                                                }
-                                            }
-                                            collapsingVisibleRows.forEach { collapsingSummary ->
-                                                key("collapsing-${collapsingSummary.cascadeId}") {
-                                                    val visibleState = remember {
-                                                        MutableTransitionState(true).apply { targetState = false }
-                                                    }
-                                                    LaunchedEffect(visibleState.isIdle, visibleState.currentState) {
-                                                        if (visibleState.isIdle && !visibleState.currentState) {
-                                                            collapsingApprovedRows.remove(collapsingSummary.cascadeId)
-                                                        }
-                                                    }
-                                                    AnimatedVisibility(
-                                                        visibleState = visibleState,
-                                                        exit = fadeOut(animationSpec = tween(250)) +
-                                                            shrinkVertically(animationSpec = tween(250)),
-                                                    ) {
-                                                        HomeNeedsYouSegmentedRow(
-                                                            title = coordinator.displayTitleForSummary(collapsingSummary),
-                                                            subtitle = coordinator.waitingApprovalPreview(collapsingSummary)
-                                                                ?.takeIf { it.isNotBlank() }
-                                                                ?: collapsingSummary.pendingInteractionTitle
-                                                                    ?.takeIf { it.isNotBlank() }
-                                                                ?: tr("Approve action", "等待审批"),
-                                                            isWaiting = true,
-                                                            waitingIcon = waitingIconForSummary(collapsingSummary),
-                                                            animated = false,
-                                                            segmentPosition = PocketIonSegmentedPosition.MIDDLE,
-                                                            isOffline = false,
-                                                            isApproving = true,
-                                                            onClick = {},
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            if (overflowCount > 0) {
-                                                PocketIonListRow(
-                                                    title = if (waitingExpanded) tr("Show less ⌃", "收起 ⌃") else tr("$overflowCount more ⌄", "另有 $overflowCount 项 ⌄"),
-                                                    subtitle = "",
-                                                    rhythm = PocketIonRowRhythm.ANDROID_M3,
-                                                    segmentPosition = PocketIonSegmentedPosition.BOTTOM,
-                                                    showChevron = false,
-                                                    onClick = {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                        waitingExpanded = !waitingExpanded
-                                                    },
-                                                    modifier = Modifier.testTag("home-needs-approval-overflow"),
-                                                    leadingContent = {
-                                                        Box(
-                                                            modifier = Modifier.size(style.metrics.androidIconBoxSize),
-                                                            contentAlignment = Alignment.Center,
-                                                        ) {
-                                                            StatusDot(
-                                                                color = colors.slotAmber,
-                                                                size = style.metrics.statusDotSize,
-                                                                glow = false,
-                                                            )
-                                                        }
-                                                    },
-                                                    trailingContent = if (overflowIsApproving) {
-                                                        {
-                                                            PocketIonBrandRingSpinner(
-                                                                size = 18.dp,
-                                                                animated = !coordinator.isVerificationMode,
-                                                                modifier = Modifier.testTag("home-needs-approval-overflow-spinner"),
-                                                            )
-                                                        }
-                                                    } else {
-                                                        null
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                    if (runningSummaries.isNotEmpty()) {
-                                        Text(
-                                            text = tr("Running · ${runningSummaries.size}", "运行中 · ${runningSummaries.size}"),
-                                            style = style.typography.titleSmall,
-                                            color = colors.inkSecondary,
-                                            modifier = Modifier.padding(start = spacing.s4, end = spacing.s4, top = spacing.s4),
-                                        )
-                                        PocketIonSegmentedGroup {
-                                            visibleRunning.forEachIndexed { idx, summary ->
-                                                val pos = PocketIonSegmentedPosition.forIndex(idx, visibleRunning.size)
-                                                val runtimePrefix = if (summary.isCloud) {
-                                                    tr("Cloud", "云端")
-                                                } else {
-                                                    AntigravityCloudDetector.displayProjectLabel(
-                                                        rawSlug = summary.projectSlug,
-                                                        fallback = tr("Desktop", "桌面设备"),
-                                                    )
-                                                }
-                                                val isStaleRunning = !coordinator.isVerificationMode &&
-                                                    (activeTargetSyncState == HostBusinessSyncState.STALE ||
-                                                        activeTargetSyncState == HostBusinessSyncState.DEGRADED)
-                                                val runningRowSubtitle = if (isStaleRunning) {
-                                                    val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
-                                                    if (relTime.isNotBlank()) {
-                                                        tr("Updated $relTime · Syncing", "上次更新 $relTime · 正在恢复同步")
-                                                    } else {
-                                                        tr("Syncing latest status", "正在恢复同步")
-                                                    }
-                                                } else {
-                                                    runningSubtitle(runtimePrefix, summary)
-                                                }
-                                                HomeNeedsYouSegmentedRow(
-                                                    title = coordinator.displayTitleForSummary(summary),
-                                                    subtitle = runningRowSubtitle,
-                                                    isWaiting = false,
-                                                    waitingIcon = Icons.Rounded.Terminal,
-                                                    animated = !coordinator.isVerificationMode,
-                                                    segmentPosition = pos,
-                                                    onClick = { onOpenConversation(summary.cascadeId) },
-                                                    modifier = Modifier.testTag("home-running-item-${summary.cascadeId}"),
-                                                )
-                                            }
-                                        }
-                                        if (runningSummaries.size > 3) runningDisclosure()
-                                    }
-                                }
-                            } else {
-                                // Board 027: Calm state (0 or 1 waiting + optional running items in one segmented stack)
-                                val firstWaitingSummary = waitingApprovalSummaries.firstOrNull()
-                                val calmItems = buildList<Pair<CascadeSummary, Boolean>> {
-                                    if (firstWaitingSummary != null) {
-                                        add(firstWaitingSummary to true)
-                                    }
-                                    visibleRunning.forEach {
-                                        add(it to false)
-                                    }
-                                }
-                                if (calmItems.isNotEmpty()) {
-                                    Column(
+                                val showApproveAll = (approvableCount >= 2 && isCurrentHostOnline) || isBatchApproving
+                                if (totalWaitingRows > 0 || showApproveAll || collapsingVisibleRows.isNotEmpty()) {
+                                    Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = spacing.s16),
-                                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
+                                            .padding(horizontal = spacing.s4),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            text = if (firstWaitingSummary != null) {
-                                                tr("Needs you", "待你处理")
-                                            } else {
-                                                tr("Running", "运行中")
-                                            },
+                                            text = tr("Needs you", "待你处理"),
                                             style = style.typography.titleSmall,
                                             color = colors.inkSecondary,
-                                            modifier = Modifier.padding(horizontal = spacing.s4),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .weight(1f, fill = false)
+                                                .testTag("home-needs-approval-count"),
                                         )
-                                        PocketIonSegmentedGroup(
-                                            modifier = Modifier.animateContentSize(
-                                                animationSpec = tween(
-                                                    durationMillis = if (style.reducedMotion) 0 else 250,
-                                                ),
-                                            ),
-                                        ) {
-                                            calmItems.forEachIndexed { idx, (summary, isWaiting) ->
-                                                val pos = PocketIonSegmentedPosition.forIndex(idx, calmItems.size)
-                                                val failureReason = if (isWaiting) failedApprovalReasons[summary.cascadeId] else null
-                                                val subtitle = if (isWaiting) {
-                                                    val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
-                                                    val isQuestionOnly = coordinator.isWaitingConversationQuestionOnly(summary)
-                                                    val waitingReason = coordinator.waitingApprovalPreview(summary)?.takeIf { it.isNotBlank() }
-                                                        ?: summary.pendingInteractionTitle?.takeIf { it.isNotBlank() }
-                                                        ?: if (isQuestionOnly) {
-                                                            tr("Answer a question", "回答问题")
-                                                        } else {
-                                                            tr("Approve a command", "等待审批命令")
-                                                        }
-                                                    when {
-                                                        !isCurrentHostOnline -> tr("Host offline", "主机离线")
-                                                        summary.cascadeId in pendingChecks -> tr("Approval unconfirmed", "审批结果待核对")
-                                                        failureReason != null -> tr("Failed · $failureReason", "失败 · $failureReason")
-                                                        relTime.isNotBlank() -> "$waitingReason · $relTime"
-                                                        else -> waitingReason
-                                                    }
-                                                } else {
-                                                    val runtimePrefix = if (summary.isCloud) {
-                                                        tr("Cloud", "云端")
-                                                    } else {
-                                                        AntigravityCloudDetector.displayProjectLabel(
-                                                            rawSlug = summary.projectSlug,
-                                                            fallback = tr("Desktop", "桌面设备"),
+                                        if (showApproveAll) {
+                                            Spacer(modifier = Modifier.width(spacing.s8))
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = colors.tonalButtonBackground,
+                                                contentColor = colors.tonalButtonForeground,
+                                                modifier = Modifier
+                                                    .height(36.dp)
+                                                    .clip(CircleShape)
+                                                    .alpha(if (isBatchApproving) 0.42f else 1f)
+                                                    .clickable(enabled = !isBatchApproving) {
+                                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                                        launchBatchApprovals(
+                                                            targetSummaries = waitingApprovalSummaries,
+                                                            isSingleRetry = false,
                                                         )
                                                     }
-                                                    val isStaleRunning = !coordinator.isVerificationMode &&
-                                                        (activeTargetSyncState == HostBusinessSyncState.STALE ||
-                                                            activeTargetSyncState == HostBusinessSyncState.DEGRADED)
-                                                    if (isStaleRunning) {
-                                                        val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
-                                                        if (relTime.isNotBlank()) {
-                                                            tr("Updated $relTime · Syncing", "上次更新 $relTime · 正在恢复同步")
-                                                        } else {
-                                                            tr("Syncing latest status", "正在恢复同步")
-                                                        }
-                                                    } else {
-                                                        runningSubtitle(runtimePrefix, summary)
-                                                    }
+                                                    .testTag("btn-approve-all-home"),
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(start = 12.dp, end = 16.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = null,
+                                                        tint = colors.tonalButtonForeground,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                    Text(
+                                                        text = tr("Approve all", "全部批准"),
+                                                        style = style.typography.labelLarge.copy(
+                                                            fontSize = 14.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                        ),
+                                                        color = colors.tonalButtonForeground,
+                                                    )
                                                 }
-                                                HomeNeedsYouSegmentedRow(
-                                                    title = coordinator.displayTitleForSummary(summary),
-                                                    subtitle = subtitle,
-                                                    isWaiting = isWaiting,
-                                                    waitingIcon = waitingIconForSummary(summary),
-                                                    animated = !coordinator.isVerificationMode,
-                                                    segmentPosition = pos,
-                                                    isOffline = isWaiting && !isCurrentHostOnline,
-                                                    isApproving = isWaiting && summary.cascadeId in approvingCascadeIds,
-                                                    onCheckClick = if (summary.cascadeId in pendingChecks) {
-                                                        { coordinator.requestApprovalCheck(summary.cascadeId) }
-                                                    } else null,
-                                                    failureReason = failureReason,
-                                                    onRetryClick = if (isWaiting && failureReason != null && isCurrentHostOnline) {
-                                                        {
-                                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                            launchBatchApprovals(
-                                                                targetSummaries = listOf(summary),
-                                                                isSingleRetry = true,
-                                                            )
-                                                        }
-                                                    } else {
-                                                        null
-                                                    },
-                                                    cascadeIdForTags = summary.cascadeId,
-                                                    onClick = {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                        onOpenConversation(summary.cascadeId)
-                                                    },
-                                                    modifier = if (isWaiting) {
-                                                        Modifier.testTag("home-needs-approval-banner")
-                                                    } else {
-                                                        Modifier.testTag("home-running-item-${summary.cascadeId}")
-                                                    },
-                                                )
                                             }
                                         }
-                                        if (runningSummaries.size > 3) runningDisclosure()
+                                    }
+                                }
+                                if (totalWaitingRows > 0 || collapsingVisibleRows.isNotEmpty()) {
+                                    PocketIonSegmentedGroup(
+                                        modifier = Modifier.animateContentSize(
+                                            animationSpec = tween(
+                                                durationMillis = if (style.reducedMotion) 0 else 250,
+                                            ),
+                                        ),
+                                    ) {
+                                        topWaiting.forEachIndexed { idx, summary ->
+                                            key(summary.cascadeId) {
+                                                val pos = PocketIonSegmentedPosition.forIndex(idx, totalWaitingRows)
+                                                renderWaiting(summary, pos, idx, false)
+                                            }
+                                        }
+                                        collapsingVisibleRows.forEach { collapsingSummary ->
+                                            key("collapsing-${collapsingSummary.cascadeId}") {
+                                                val visibleState = remember {
+                                                    MutableTransitionState(true).apply { targetState = false }
+                                                }
+                                                LaunchedEffect(visibleState.isIdle, visibleState.currentState) {
+                                                    if (visibleState.isIdle && !visibleState.currentState) {
+                                                        collapsingApprovedRows.remove(collapsingSummary.cascadeId)
+                                                    }
+                                                }
+                                                AnimatedVisibility(
+                                                    visibleState = visibleState,
+                                                    exit = fadeOut(animationSpec = tween(250)) +
+                                                        shrinkVertically(animationSpec = tween(250)),
+                                                ) {
+                                                    HomeNeedsYouSegmentedRow(
+                                                        title = coordinator.displayTitleForSummary(collapsingSummary),
+                                                        subtitle = tr("Processing request…", "正在处理请求…"),
+                                                        isWaiting = true,
+                                                        waitingIcon = waitingIconForSummary(collapsingSummary),
+                                                        animated = false,
+                                                        segmentPosition = PocketIonSegmentedPosition.MIDDLE,
+                                                        isOffline = false,
+                                                        isApproving = true,
+                                                        onClick = {},
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (overflowCount > 0) {
+                                            PocketIonListRow(
+                                                title = tr("$overflowCount more waiting", "还有 $overflowCount 项待处理"),
+                                                rhythm = PocketIonRowRhythm.ANDROID_M3,
+                                                segmentPosition = PocketIonSegmentedPosition.BOTTOM,
+                                                showChevron = !overflowIsApproving,
+                                                onClick = {
+                                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                                    openList = HomeList.WAITING
+                                                },
+                                                modifier = Modifier.testTag("home-needs-approval-overflow"),
+                                                leadingContent = {
+                                                    Box(
+                                                        modifier = Modifier.size(style.metrics.androidIconBoxSize),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        StatusDot(
+                                                            color = colors.slotAmber,
+                                                            size = style.metrics.statusDotSize,
+                                                            glow = false,
+                                                        )
+                                                    }
+                                                },
+                                                trailingContent = if (overflowIsApproving) {
+                                                    {
+                                                        PocketIonBrandRingSpinner(
+                                                            size = 18.dp,
+                                                            animated = !coordinator.isVerificationMode,
+                                                            modifier = Modifier.testTag("home-needs-approval-overflow-spinner"),
+                                                        )
+                                                    }
+                                                } else {
+                                                    null
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                                if (runningSummaries.isNotEmpty()) {
+                                    Text(
+                                        text = tr("Running · ${runningSummaries.size}", "运行中 · ${runningSummaries.size}"),
+                                        style = style.typography.titleSmall,
+                                        color = colors.inkSecondary,
+                                        modifier = Modifier.padding(start = spacing.s4, end = spacing.s4, top = spacing.s4),
+                                    )
+                                    PocketIonSegmentedGroup {
+                                        val total = visibleRunning.size + if (runningSummaries.size > 3) 1 else 0
+                                        visibleRunning.forEachIndexed { idx, summary ->
+                                            renderRunning(summary, PocketIonSegmentedPosition.forIndex(idx, total), false)
+                                        }
+                                        if (runningSummaries.size > 3) {
+                                            val count = runningSummaries.size - 3
+                                            PocketIonListRow(
+                                                title = tr("$count more running", "还有 $count 项运行中"),
+                                                rhythm = PocketIonRowRhythm.ANDROID_M3,
+                                                segmentPosition = PocketIonSegmentedPosition.BOTTOM,
+                                                showChevron = true,
+                                                onClick = { openList = HomeList.RUNNING },
+                                                modifier = Modifier.testTag("home-running-overflow"),
+                                                leadingContent = {
+                                                    Box(Modifier.size(style.metrics.androidIconBoxSize), contentAlignment = Alignment.Center) {
+                                                        PocketIonBrandRingSpinner(size = 18.dp, animated = !coordinator.isVerificationMode)
+                                                    }
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -3058,18 +2949,6 @@ fun AgentsHomeScreen(
             )
         }
 
-        if (isApprovalsSheetOpen) {
-            HomePendingApprovalsSheet(
-                coordinator = coordinator,
-                summaries = waitingApprovalSummaries,
-                onOpenConversation = { cascadeId ->
-                    isApprovalsSheetOpen = false
-                    onOpenConversation(cascadeId)
-                },
-                onDismiss = { isApprovalsSheetOpen = false },
-            )
-        }
-
         if (isBranchSheetOpen && selectedProject != null) {
             val activeSelection = workspaceState.homeBranchSelectionByProjectId[selectedProject.id]
             val cachedSnap = workspaceState.repoBranchesByKey[
@@ -3136,11 +3015,12 @@ private fun HomeNeedsYouSegmentedRow(
     animated: Boolean,
     segmentPosition: PocketIonSegmentedPosition,
     onClick: () -> Unit,
+    startedAt: Long? = null,
     isOffline: Boolean = false,
     isApproving: Boolean = false,
     failureReason: String? = null,
-    onRetryClick: (() -> Unit)? = null,
     onCheckClick: (() -> Unit)? = null,
+    onRetryClick: (() -> Unit)? = null,
     cascadeIdForTags: String? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -3211,6 +3091,20 @@ private fun HomeNeedsYouSegmentedRow(
                 )
             }
 
+            if (startedAt != null && startedAt > 1_000_000_000_000L && startedAt <= currentTimeMillis()) {
+                val minutes by produceState((currentTimeMillis() - startedAt) / 60_000, startedAt) {
+                    while (true) {
+                        val elapsed = (currentTimeMillis() - startedAt).coerceAtLeast(0L)
+                        value = elapsed / 60_000
+                        delay(60_000 - elapsed % 60_000)
+                    }
+                }
+                Text(
+                    if (minutes == 0L) tr("<1m", "不到 1 分钟") else tr("${minutes}m", "${minutes} 分钟"),
+                    style = style.typography.bodySmall,
+                    color = colors.inkSecondary,
+                )
+            }
             when {
                 isApproving -> {
                     PocketIonBrandRingSpinner(
@@ -3260,66 +3154,45 @@ private fun HomeNeedsYouSegmentedRow(
     }
 }
 
+private enum class HomeList { WAITING, RUNNING }
+
 @Composable
-private fun HomePendingApprovalsSheet(
-    coordinator: AntigravityCoreCoordinator,
+private fun HomeSectionSheet(
+    section: HomeList,
     summaries: List<CascadeSummary>,
-    onOpenConversation: (String) -> Unit,
+    onApprove: (() -> Unit)?,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
+    row: @Composable (CascadeSummary, PocketIonSegmentedPosition, Int) -> Unit,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    val lang = LocalAppLanguage.current
-
-    LaunchedEffect(summaries.size) {
-        if (summaries.isEmpty()) {
-            onDismiss()
-        }
+    val waiting = section == HomeList.WAITING
+    val spacing = LocalPocketIonStyle.current.spacing
+    var order by remember(section) { mutableStateOf(summaries.map { it.cascadeId }) }
+    val sorted = remember(order, summaries) {
+        val ranks = order.withIndex().associate { it.value to it.index }
+        summaries.sortedBy { ranks[it.cascadeId] ?: Int.MAX_VALUE }
     }
-
+    LaunchedEffect(sorted) {
+        if (sorted.isEmpty()) onDismiss() else order = sorted.map { it.cascadeId }
+    }
     PocketIonModalSheet(
-        title = tr("Needs you", "待你处理"),
-        subtitle = tr(
-            "${summaries.size} waiting · oldest first",
-            "${summaries.size} 项等待处理 · 最早优先",
-        ),
+        title = (if (waiting) tr("Needs you", "待你处理") else tr("Running", "运行中")) + " · ${sorted.size}",
+        trailingActionText = if (onApprove != null) tr("Approve all", "全部批准") else null,
+        onTrailingActionClick = onApprove,
         onDismiss = onDismiss,
         showCloseButton = true,
-        closeTestTag = "btn-close-approvals-sheet",
-        modifier = modifier,
-        sheetModifier = Modifier
-            .heightIn(max = 560.dp)
-            .testTag("home-pending-approvals-sheet"),
-        scrimTestTag = "home-pending-approvals-scrim",
-        contentPadding = PaddingValues(
-            start = spacing.s16,
-            end = spacing.s16,
-            bottom = spacing.s20,
-        ),
+        closeTestTag = if (waiting) "btn-close-approvals-sheet" else "btn-close-running-sheet",
+        sheetModifier = Modifier.testTag(if (waiting) "home-pending-approvals-sheet" else "home-running-sheet"),
+        scrimTestTag = if (waiting) "home-pending-approvals-scrim" else "home-running-scrim",
+        contentPadding = PaddingValues(start = spacing.s16, end = spacing.s16, bottom = spacing.s20),
     ) {
         LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f, fill = false),
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
             verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
         ) {
-            itemsIndexed(summaries, key = { _, item -> item.cascadeId }) { index, summary ->
-                val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
-                val waitingReason = summary.pendingInteractionTitle?.takeIf { it.isNotBlank() }
-                    ?: coordinator.waitingApprovalPreview(summary)?.takeIf { it.isNotBlank() }
-                    ?: tr("Approve action", "等待审批")
-                HomeNeedsYouSegmentedRow(
-                    title = coordinator.displayTitleForSummary(summary),
-                    subtitle = "$waitingReason · $relTime",
-                    isWaiting = true,
-                    waitingIcon = waitingIconForSummary(summary),
-                    animated = !coordinator.isVerificationMode,
-                    segmentPosition = PocketIonSegmentedPosition.forIndex(index, summaries.size),
-                    onClick = { onOpenConversation(summary.cascadeId) },
-                    modifier = Modifier.testTag("home-approval-item-${summary.cascadeId}"),
-                )
+            itemsIndexed(sorted, key = { _, item -> item.cascadeId }) { index, summary ->
+                Box(Modifier.animateItem()) {
+                    row(summary, PocketIonSegmentedPosition.forIndex(index, sorted.size), index)
+                }
             }
         }
     }

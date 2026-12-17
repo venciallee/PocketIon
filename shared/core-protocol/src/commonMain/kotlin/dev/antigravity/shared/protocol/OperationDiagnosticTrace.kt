@@ -193,6 +193,10 @@ public data class DiagnosticEventRecord(
     public val conversationTag: String? = null,
     public val hostTag: String? = null,
     public val subscriptionGeneration: Long? = null,
+    public val parentOpId: String? = null,
+    public val selectionGeneration: Long? = null,
+    public val originTaskId: Long? = null,
+    public val source: String? = null,
     public val timings: DiagnosticPhaseTimings = DiagnosticPhaseTimings(totalMs = 0L),
     public val stepRange: DiagnosticStepRange? = null,
     public val wireBytes: Int = 0,
@@ -207,6 +211,10 @@ public data class DiagnosticEventRecord(
         return buildString {
             append("[-${ageSec}s] $opId ${operationKind.label} ${channel.label}/$method")
             if (attempt > 1) append(" try#$attempt")
+            parentOpId?.let { append(" parent=$it") }
+            selectionGeneration?.let { append(" sel#$it") }
+            source?.let { append(" src=$it") }
+            originTaskId?.let { append(" shared=#$it") }
             readIntent?.let { append(" intent=${it.label}") }
             conversationTag?.let { append(" $it") }
             hostTag?.let { append(" $it") }
@@ -238,6 +246,29 @@ public enum class HistoryFetchBucket(public val label: String) {
     CANCELLED("cancelled"),
 }
 
+/** Anonymized snapshot of an in-flight (not yet finished) diagnostic operation. */
+public data class ActiveDiagnosticOperation(
+    public val opId: String,
+    public val operationKind: DiagnosticOperationKind,
+    public val conversationTag: String? = null,
+    public val source: String? = null,
+    public val parentOpId: String? = null,
+    public val selectionGeneration: Long? = null,
+    public val startedAtEpochMs: Long,
+) {
+    public fun formatLine(nowMs: Long): String {
+        val elapsedMs = (nowMs - startedAtEpochMs).coerceAtLeast(0L)
+        return buildString {
+            append("ACTIVE $opId ${operationKind.label}")
+            source?.let { append(" src=$it") }
+            parentOpId?.let { append(" parent=$it") }
+            selectionGeneration?.let { append(" sel#$it") }
+            conversationTag?.let { append(" $it") }
+            append(" elapsed=${elapsedMs}ms")
+        }
+    }
+}
+
 /** Immutable counter snapshot for diagnostics and automated test assertions. */
 public data class OperationDiagnosticCounters(
     public val boundedPageFetchCount: Long = 0L,
@@ -250,6 +281,10 @@ public data class OperationDiagnosticCounters(
     public val fullHistoryReturnedCount: Long = 0L,
     public val unboundedBlockedCount: Long = 0L,
     public val cancelledHistoryFetchCount: Long = 0L,
+    public val legitimateShortZeroReadCount: Long = 0L,
+    public val staleResponseDroppedCount: Long = 0L,
+    public val preloadTakeoverCount: Long = 0L,
+    public val budgetExpiredCount: Long = 0L,
     public val streamFrameCount: Long = 0L,
     public val cacheL1Hits: Long = 0L,
     public val cacheL2Hits: Long = 0L,
@@ -294,6 +329,7 @@ public class OperationDiagnosticTrace(
     private data class TraceState(
         val nextOpSeq: Long = 1L,
         val stepTimings: Map<String, String> = emptyMap(),
+        val activeOperations: Map<String, ActiveDiagnosticOperation> = emptyMap(),
         val records: List<DiagnosticEventRecord> = emptyList(),
         val targetSelectionRecords: List<TargetSelectionTraceRecord> = emptyList(),
         val counters: OperationDiagnosticCounters = OperationDiagnosticCounters(),
@@ -314,10 +350,28 @@ public class OperationDiagnosticTrace(
 
     public fun countersSnapshot(): OperationDiagnosticCounters = state.value.counters
 
+    public fun activeOperationsSnapshot(): List<ActiveDiagnosticOperation> =
+        state.value.activeOperations.values.toList()
+
+    public fun startActiveOperation(op: ActiveDiagnosticOperation) {
+        state.update { prev ->
+            val next = prev.activeOperations.toMutableMap()
+            next[op.opId] = op
+            if (next.size > maxRecords) next.remove(next.keys.first())
+            prev.copy(activeOperations = next)
+        }
+    }
+
+    public fun finishActiveOperation(opId: String) {
+        state.update { prev ->
+            if (opId !in prev.activeOperations) return@update prev
+            prev.copy(activeOperations = prev.activeOperations - opId)
+        }
+    }
+
     internal fun finishStepTiming(id: String, timing: StepReadTiming) {
         val line = timing.line()
         state.update { prev ->
-            if (prev.records.none { it.opId == id }) return@update prev
             val recent = prev.stepTimings.toMutableMap()
             recent[id] = line
             if (recent.size > maxRecords) recent.remove(recent.keys.first())
@@ -361,6 +415,7 @@ public class OperationDiagnosticTrace(
                     )
                     HistoryFetchBucket.FULL_RETURNED -> c.copy(
                         fullHistoryReturnedCount = c.fullHistoryReturnedCount + 1L,
+                        fullResponseCount = c.fullResponseCount + 1L,
                         fullHistoryFetchCount = c.fullHistoryFetchCount + 1L,
                     )
                     HistoryFetchBucket.BOUNDED -> c.copy(
@@ -372,6 +427,19 @@ public class OperationDiagnosticTrace(
                     HistoryFetchBucket.CANCELLED -> c.copy(
                         cancelledHistoryFetchCount = c.cancelledHistoryFetchCount + 1L,
                     )
+                },
+            )
+        }
+    }
+
+    public fun recordUnboundedAttempt(blocked: Boolean) {
+        state.update { prev ->
+            val c = prev.counters
+            prev.copy(
+                counters = if (blocked) {
+                    c.copy(unboundedBlockedCount = c.unboundedBlockedCount + 1L)
+                } else {
+                    c.copy(unboundedAttemptCount = c.unboundedAttemptCount + 1L)
                 },
             )
         }
@@ -396,6 +464,46 @@ public class OperationDiagnosticTrace(
             prev.copy(
                 counters = prev.counters.copy(
                     fullResponseCount = prev.counters.fullResponseCount + count,
+                ),
+            )
+        }
+    }
+
+    public fun recordLegitimateShortZeroRead() {
+        state.update { prev ->
+            prev.copy(
+                counters = prev.counters.copy(
+                    legitimateShortZeroReadCount = prev.counters.legitimateShortZeroReadCount + 1L,
+                ),
+            )
+        }
+    }
+
+    public fun recordStaleResponseDropped() {
+        state.update { prev ->
+            prev.copy(
+                counters = prev.counters.copy(
+                    staleResponseDroppedCount = prev.counters.staleResponseDroppedCount + 1L,
+                ),
+            )
+        }
+    }
+
+    public fun recordPreloadTakeover() {
+        state.update { prev ->
+            prev.copy(
+                counters = prev.counters.copy(
+                    preloadTakeoverCount = prev.counters.preloadTakeoverCount + 1L,
+                ),
+            )
+        }
+    }
+
+    public fun recordBudgetExpired() {
+        state.update { prev ->
+            prev.copy(
+                counters = prev.counters.copy(
+                    budgetExpiredCount = prev.counters.budgetExpiredCount + 1L,
                 ),
             )
         }
@@ -648,6 +756,10 @@ public class OperationDiagnosticTrace(
             c.fullHistoryReturnedCount > 0L ||
             c.unboundedBlockedCount > 0L ||
             c.cancelledHistoryFetchCount > 0L ||
+            c.legitimateShortZeroReadCount > 0L ||
+            c.staleResponseDroppedCount > 0L ||
+            c.preloadTakeoverCount > 0L ||
+            c.budgetExpiredCount > 0L ||
             c.streamFrameCount > 0L ||
             c.cacheL1Hits > 0L ||
             c.cacheL2Hits > 0L ||
@@ -663,7 +775,7 @@ public class OperationDiagnosticTrace(
             c.workspaceInfosBySource.isNotEmpty() ||
             c.physicalHttpAttemptCount > 0L ||
             c.failuresByCategory.isNotEmpty()
-        if (snap.records.isEmpty() && snap.targetSelectionRecords.isEmpty() && !hasAnyCounter) return emptyList()
+        if (snap.records.isEmpty() && snap.activeOperations.isEmpty() && snap.targetSelectionRecords.isEmpty() && !hasAnyCounter) return emptyList()
 
         return buildList {
             add(
@@ -671,8 +783,21 @@ public class OperationDiagnosticTrace(
                     "unboundedAttempts=${c.unboundedAttemptCount} fullResp=${c.fullResponseCount} " +
                     "boundedReads=${c.boundedReadCount} rejected=${c.rejectedCount} " +
                     "blocked=${c.unboundedBlockedCount} cancelled=${c.cancelledCount} " +
+                    "(fullReturned=${c.fullHistoryReturnedCount},short0=${c.legitimateShortZeroReadCount}) " +
                     "streamFrames=${c.streamFrameCount} | cache(L1=${c.cacheL1Hits},L2=${c.cacheL2Hits},miss=${c.cacheMisses})",
             )
+            if (c.staleResponseDroppedCount > 0L || c.preloadTakeoverCount > 0L || c.budgetExpiredCount > 0L) {
+                add(
+                    "First-Open Guards: preloadTakeover=${c.preloadTakeoverCount} budgetExpired=${c.budgetExpiredCount} " +
+                        "staleDropped=${c.staleResponseDroppedCount}",
+                )
+            }
+            if (snap.activeOperations.isNotEmpty()) {
+                add("Active In-Flight Operations (${snap.activeOperations.size}):")
+                for (active in snap.activeOperations.values.take(8)) {
+                    add("  ${active.formatLine(nowMs)}")
+                }
+            }
             if (c.preloadQueued > 0L || c.preloadFetched > 0L || c.preloadSkippedBudget > 0L || c.preloadNegativeCached > 0L) {
                 add(
                     "Preload Stats: queued=${c.preloadQueued} fetched=${c.preloadFetched} useful=${c.preloadUsefulHits} " +
