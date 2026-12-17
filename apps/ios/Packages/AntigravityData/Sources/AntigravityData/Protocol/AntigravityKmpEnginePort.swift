@@ -1,5 +1,59 @@
 import Foundation
 
+/// Live network quality + per-host circuit snapshot bridged from KMP's
+/// `AdaptiveNetworkQualityTracker` & `SmartHeartbeatCoordinator` so iOS and Android produce
+/// identical window, concurrency, and probe decisions.
+public struct KmpNetworkQualitySnapshot: Sendable, Equatable {
+    public let tier: NetworkQualityTier
+    public let controlEwmaRttMs: Int64
+    public let controlRttSampleCount: Int
+    public let ttfbEwmaMs: Int64
+    public let throughputBytesPerSec: Int64
+    public let timeoutRate: Double
+    public let isTunnelDegraded: Bool
+    public let circuitStateLabel: String
+    public let budget: NetworkQualityBudget
+
+    public var isCircuitOpen: Bool {
+        circuitStateLabel == "circuit-open"
+    }
+
+    public init(
+        tier: NetworkQualityTier,
+        controlEwmaRttMs: Int64,
+        controlRttSampleCount: Int,
+        ttfbEwmaMs: Int64,
+        throughputBytesPerSec: Int64,
+        timeoutRate: Double,
+        isTunnelDegraded: Bool,
+        circuitStateLabel: String,
+        budget: NetworkQualityBudget
+    ) {
+        self.tier = tier
+        self.controlEwmaRttMs = controlEwmaRttMs
+        self.controlRttSampleCount = controlRttSampleCount
+        self.ttfbEwmaMs = ttfbEwmaMs
+        self.throughputBytesPerSec = throughputBytesPerSec
+        self.timeoutRate = timeoutRate
+        self.isTunnelDegraded = isTunnelDegraded
+        self.circuitStateLabel = circuitStateLabel
+        self.budget = budget
+    }
+}
+
+/// Strict fallback classification when KMP returns nil/empty or throws.
+/// ONLY `.capabilityUnsupported` may attempt a verified Swift RPC fallback — `.emptyData` and
+/// `.temporaryFailure` must NEVER trigger redundant duplicate Swift RPCs on top of KMP.
+public enum KmpRpcFallbackReason: String, Sendable, Equatable {
+    case emptyData = "EMPTY_DATA"
+    case temporaryFailure = "TEMPORARY_FAILURE"
+    case capabilityUnsupported = "CAPABILITY_UNSUPPORTED"
+
+    public var allowsSwiftRpcFallback: Bool {
+        self == .capabilityUnsupported
+    }
+}
+
 /// Unified 3-clock SmartHeartbeat scheduling decision bridged from Shared KMP `SmartHeartbeatCoordinator`.
 public struct SmartHeartbeatDecisionSnapshot: Sendable, Equatable {
     public let kindLabel: String
@@ -522,6 +576,25 @@ public protocol AntigravityKmpEnginePort: Sendable {
 
     /// `true` when KMP's active transport client observes weak-network EWMA RTT / congestion.
     func isWeakNetworkLink() async -> Bool
+
+    /// Live KMP network quality & per-host circuit snapshot (RTT, TTFB, timeout rate, tunnel degraded, budget).
+    func currentNetworkQualitySnapshot(targetHostId: String?) async -> KmpNetworkQualitySnapshot?
+
+    /// Per-host 4-state circuit breaker admission check (`HEALTHY` / `SHEDDING` / `CIRCUIT_OPEN` / `HALF_OPEN`).
+    func shouldAdmitRequest(hostId: String?, isInteractiveOrEssential: Bool) -> Bool
+
+    /// Current anonymized circuit state label for `hostId` (`"healthy"`, `"shedding"`, `"circuit-open"`, `"half-open"`).
+    func hostCircuitStateLabel(hostId: String?) -> String
+
+    /// Explicit user reconnect signal transitioning `CIRCUIT_OPEN -> HALF_OPEN` for immediate E2E probe.
+    func notifyExplicitUserReconnect(hostId: String?)
+
+    /// Indicates whether the KMP engine natively handles these auxiliary metadata RPCs so Swift
+    /// distinguishes `EMPTY_DATA` / `TEMPORARY_FAILURE` from `CAPABILITY_UNSUPPORTED`.
+    var supportsNativeModelCatalog: Bool { get }
+    var supportsNativeRepoBranches: Bool { get }
+    var supportsNativeAutomations: Bool { get }
+    var supportsNativeUserProfile: Bool { get }
 
     /// Notifies KMP of OS memory pressure (`0` normal, `1` moderate, `2` critical) so rebuildable
     /// caches drop first and value-tiered step-window trimming runs without evicting Running/Unread.
@@ -1173,6 +1246,14 @@ public extension AntigravityKmpEnginePort {
     func recordActiveChatProgress(cascadeId: String) {}
     func allCapabilityProfiles() async -> [String: HostCapabilityProfile] { [:] }
     func isWeakNetworkLink() async -> Bool { false }
+    func currentNetworkQualitySnapshot(targetHostId: String?) async -> KmpNetworkQualitySnapshot? { nil }
+    func shouldAdmitRequest(hostId: String?, isInteractiveOrEssential: Bool) -> Bool { true }
+    func hostCircuitStateLabel(hostId: String?) -> String { "healthy" }
+    func notifyExplicitUserReconnect(hostId: String?) {}
+    var supportsNativeModelCatalog: Bool { false }
+    var supportsNativeRepoBranches: Bool { false }
+    var supportsNativeAutomations: Bool { false }
+    var supportsNativeUserProfile: Bool { false }
     func handleMemoryPressure(levelCode: Int) {}
     var hasActiveBackendClient: Bool { true }
     func ensureSummaryStreamRunning(forceRestart: Bool) async -> Bool { false }

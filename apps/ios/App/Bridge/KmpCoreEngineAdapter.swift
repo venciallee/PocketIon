@@ -880,6 +880,70 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         return weak?.boolValue ?? false
     }
 
+    public func currentNetworkQualitySnapshot(
+        targetHostId: String?
+    ) async -> AntigravityData.KmpNetworkQualitySnapshot? {
+        guard let telemetry = try? await coordinator.connectionStore.currentNetworkQualityTelemetry(
+            targetHostId: targetHostId
+        ) else {
+            return nil
+        }
+        let tier = AntigravityData.NetworkQualityTier(rawValue: telemetry.tierName) ?? .normalWiFi
+        let refreshSeconds: TimeInterval = telemetry.runningMinRefreshIntervalMs == Int64.max
+            ? .infinity
+            : TimeInterval(telemetry.runningMinRefreshIntervalMs) / 1_000.0
+        let budget = AntigravityData.NetworkQualityBudget(
+            tier: tier,
+            initialWindowSteps: Int(telemetry.initialWindowSteps),
+            historyPageSteps: Int(telemetry.historyPageSteps),
+            completedUnreadPreloadSteps: Int(telemetry.completedUnreadPreloadSteps),
+            runningPreloadSteps: Int(telemetry.runningPreloadSteps),
+            maxPreloadCandidates: Int(telemetry.maxPreloadCandidates),
+            relayPreloadConcurrency: Int(telemetry.relayPreloadConcurrency),
+            runningMinRefreshIntervalSeconds: refreshSeconds,
+            adjacentPagePrefetchDepth: Int(telemetry.adjacentPagePrefetchDepth),
+            perPreloadMaxBytes: telemetry.perPreloadMaxBytes,
+            perMinutePreloadMaxBytes: telemetry.perMinutePreloadMaxBytes,
+            ordinaryReadConcurrency: Int(telemetry.ordinaryReadConcurrency),
+            perDesktopBulkConcurrency: Int(telemetry.perDesktopBulkConcurrency)
+        )
+        return AntigravityData.KmpNetworkQualitySnapshot(
+            tier: tier,
+            controlEwmaRttMs: telemetry.controlEwmaRttMs,
+            controlRttSampleCount: Int(telemetry.controlRttSampleCount),
+            ttfbEwmaMs: telemetry.ttfbEwmaMs,
+            throughputBytesPerSec: telemetry.throughputBytesPerSec,
+            timeoutRate: telemetry.timeoutRate,
+            isTunnelDegraded: telemetry.isTunnelDegraded,
+            circuitStateLabel: telemetry.circuitStateLabel,
+            budget: budget
+        )
+    }
+
+    public func shouldAdmitRequest(hostId: String?, isInteractiveOrEssential: Bool) -> Bool {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
+        return coordinator.connectionStore.shouldAdmitHostRequest(
+            hostId: hostId,
+            isInteractiveOrEssential: isInteractiveOrEssential,
+            nowMs: nowMs
+        )
+    }
+
+    public func hostCircuitStateLabel(hostId: String?) -> String {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
+        return coordinator.connectionStore.hostCircuitState(hostId: hostId, nowMs: nowMs).label
+    }
+
+    public func notifyExplicitUserReconnect(hostId: String?) {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
+        coordinator.connectionStore.notifyExplicitUserReconnect(hostId: hostId, nowMs: nowMs)
+    }
+
+    public var supportsNativeModelCatalog: Bool { true }
+    public var supportsNativeRepoBranches: Bool { true }
+    public var supportsNativeAutomations: Bool { true }
+    public var supportsNativeUserProfile: Bool { true }
+
     public func handleMemoryPressure(levelCode: Int) {
         coordinator.handleMemoryPressure(levelCode: Int32(levelCode))
     }
@@ -1470,6 +1534,14 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public func recordActiveChatProgress(cascadeId: String) {}
     public func allCapabilityProfiles() async -> [String: AntigravityData.HostCapabilityProfile] { [:] }
     public func isWeakNetworkLink() async -> Bool { false }
+    public func currentNetworkQualitySnapshot(targetHostId: String?) async -> AntigravityData.KmpNetworkQualitySnapshot? { nil }
+    public func shouldAdmitRequest(hostId: String?, isInteractiveOrEssential: Bool) -> Bool { true }
+    public func hostCircuitStateLabel(hostId: String?) -> String { "healthy" }
+    public func notifyExplicitUserReconnect(hostId: String?) {}
+    public var supportsNativeModelCatalog: Bool { false }
+    public var supportsNativeRepoBranches: Bool { false }
+    public var supportsNativeAutomations: Bool { false }
+    public var supportsNativeUserProfile: Bool { false }
     public func handleMemoryPressure(levelCode: Int) {}
     public var hasActiveBackendClient: Bool { false }
     public func resolveEmbedResource(uri: String, cascadeId: String?) async -> AntigravityData.ResolvedEmbedResource? { nil }

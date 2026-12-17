@@ -231,6 +231,7 @@ struct ChatScrollAndPagedHistoryTests {
         store.isVerificationMode = true
         store.isLiveBackendConnected = true
         store.isDeviceNetworkReachable = true
+        store.recordSwiftTransportLatencySample(latencyMs: 80)
         store.summaries = [
             CascadeSummary(
                 cascadeId: cid,
@@ -718,6 +719,7 @@ struct ChatScrollAndPagedHistoryTests {
         store.isVerificationMode = true
         store.isLiveBackendConnected = true
         store.isDeviceNetworkReachable = true
+        store.recordSwiftTransportLatencySample(latencyMs: 80)
         store.summaries = [
             CascadeSummary(
                 cascadeId: cid,
@@ -886,6 +888,7 @@ struct ChatScrollAndPagedHistoryTests {
         store.isVerificationMode = true
         store.isLiveBackendConnected = true
         store.isDeviceNetworkReachable = true
+        store.recordSwiftTransportLatencySample(latencyMs: 80)
         store.summaries = [
             CascadeSummary(
                 cascadeId: cid,
@@ -1253,6 +1256,10 @@ struct ChatScrollAndPagedHistoryTests {
         store.lowPowerModeOverrideForTesting = false
         store.thermalThrottledOverrideForTesting = false
         #expect(store.isDeviceResourceIdleForPreload())
+        // Cold start with 0 RTT samples starts conservatively at NORMAL_WIFI (30),
+        // then promotes to EXCELLENT_WIFI (50) once a real fast RTT sample arrives.
+        #expect(store.recommendedHistoryPageSize() == 30)
+        store.recordSwiftTransportLatencySample(latencyMs: 80)
         #expect(store.recommendedHistoryPageSize() == 50)
 
         store.thermalThrottledOverrideForTesting = true

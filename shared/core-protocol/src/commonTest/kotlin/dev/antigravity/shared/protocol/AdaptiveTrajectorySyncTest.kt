@@ -2151,7 +2151,9 @@ class AdaptiveTrajectorySyncTest {
             host = testHost("mac-tail-fast"),
             csrfToken = "test-csrf",
             httpClientOverride = HttpClient(engine),
-        )
+        ).apply {
+            networkQualityTracker.recordControlRttSample(20L)
+        }
         val full = client.fetchAllTrajectorySteps(
             cascadeId = "cas-long-100",
             knownStepCount = 100,
@@ -2181,7 +2183,9 @@ class AdaptiveTrajectorySyncTest {
             host = testHost("mac-tail-ignored"),
             csrfToken = "test-csrf",
             httpClientOverride = HttpClient(ignoredEngine),
-        )
+        ).apply {
+            networkQualityTracker.recordControlRttSample(20L)
+        }
         val ignoredPartials = mutableListOf<List<CascadeStep>>()
         val fullSingleRtt = ignoredClient.fetchAllTrajectorySteps(
             cascadeId = "cas-long-ignored",
