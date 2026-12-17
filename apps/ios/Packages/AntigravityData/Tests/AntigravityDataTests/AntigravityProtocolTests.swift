@@ -2979,7 +2979,14 @@ final class AntigravityProtocolTests: XCTestCase {
         XCTAssertEqual(streamedItems.first?.id, "cid-demo-group-81")
         let collapsedRows = CascadeTimelineRow.flatten(items: streamedItems, expandedEvidenceGroupIds: [])
         XCTAssertEqual(collapsedRows.count, 1)
-        let expandedRows = CascadeTimelineRow.flatten(items: streamedItems, expandedEvidenceGroupIds: ["cid-demo-group-81"])
+        let summaryRows = CascadeTimelineRow.flatten(items: streamedItems, expandedEvidenceGroupIds: ["cid-demo-group-81"])
+        guard summaryRows.count == 3, case .toolGroup(let key, 2, true, false, false) = summaryRows[1] else {
+            return XCTFail("Two completed commands should collapse above the current file read")
+        }
+        let expandedRows = CascadeTimelineRow.flatten(items: streamedItems, expandedEvidenceGroupIds: ["cid-demo-group-81", key]).filter {
+            if case .toolGroup = $0 { return false }
+            return true
+        }
         XCTAssertEqual(expandedRows.count, 4)
         if case .evidenceStepRow(let gId, let s0, let pos0) = expandedRows[1],
            case .evidenceStepRow(_, let s1, let pos1) = expandedRows[2],
