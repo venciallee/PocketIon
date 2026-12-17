@@ -104,6 +104,7 @@ public struct AntigravityApp: App {
                 activeVerifyCase: $activeVerifyCase,
                 activeShowcaseCase: activeShowcaseCase
             )
+                .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
                 .environment(\.appLanguage, store.appearancePreferences.language)
                 .environment(\.locale, Locale(identifier: store.appearancePreferences.language.localeIdentifier))
                 .preferredColorScheme(resolvedColorScheme)
