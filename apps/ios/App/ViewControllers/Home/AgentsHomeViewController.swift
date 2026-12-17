@@ -348,8 +348,8 @@ public struct AgentsHomeViewController: View {
                     VStack(spacing: PocketIonSpacing.s16) {
                         homeStatusBanners
 
-                        if hasActiveHomeCards {
-                            compactManyPendingHero(waitingCount: pendingApprovals.count, runningCount: runningConversations.count)
+                        if !pendingApprovals.isEmpty && !runningConversations.isEmpty {
+                            compactHomeGreeting(waitingCount: pendingApprovals.count, runningCount: runningConversations.count)
                                 .padding(.top, PocketIonSpacing.s6)
                         } else {
                             VStack(spacing: 0) {
@@ -758,15 +758,24 @@ public struct AgentsHomeViewController: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func compactManyPendingHero(waitingCount: Int, runningCount: Int) -> some View {
+    private func compactHomeGreeting(waitingCount: Int, runningCount: Int) -> some View {
         let waiting = waitingCount == 1 ? lang.t("1 needs you", "1 项待处理")
             : lang.t("\(waitingCount) need you", "\(waitingCount) 项待处理")
-        return Text(waiting + lang.t(" · \(runningCount) running", " · \(runningCount) 项运行中"))
-            .font(.headline)
+        return HStack(spacing: PocketIonSpacing.s12) {
+            AntigravityBrandVectorBadge(size: 40, cornerRadius: 9)
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+                Text(homeGreetingEyebrow)
+                    .font(.footnote)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .accessibilityIdentifier("home-hero-subtitle")
+                Text(waiting + lang.t(" · \(runningCount) running", " · \(runningCount) 项运行中"))
+                    .font(.headline)
+                    .minimumScaleFactor(0.8)
+                    .accessibilityIdentifier("home-hero-greeting")
+            }
             .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityIdentifier("home-hero-greeting")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func homeNeedsYouSection(_ summaries: [CascadeSummary]) -> some View {

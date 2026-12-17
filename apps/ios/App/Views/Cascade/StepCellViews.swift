@@ -1998,7 +1998,9 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
 
     @ViewBuilder
     private func runningCurrentStepRow(for step: CascadeStep?) -> some View {
-        let sentence = runningStepSentence(for: step)
+        let sentence = isExpanded && trimmedActiveFocus == nil
+            ? lang.t("Working…", "执行中…")
+            : runningStepSentence(for: step)
         let rowContent = HStack(alignment: .center, spacing: 8) {
             Group {
                 if shouldAnimateLive {

@@ -10318,12 +10318,29 @@ class AndroidInteractiveE2eTest {
                 }
             }
             composeRule.waitForIdle()
+            composeRule.onNodeWithText("0 need you", substring = true).assertDoesNotExist()
             composeRule.onNodeWithTag("home-running-item-demo-running-3").assertIsDisplayed()
             composeRule.onNodeWithTag("home-running-item-demo-running-2").assertDoesNotExist()
             composeRule.onNodeWithTag("home-running-overflow").assertIsDisplayed().performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("home-running-sheet").assertIsDisplayed()
             composeRule.onNodeWithTag("sheet-running-demo-running-2").assertIsDisplayed()
+            composeRule.runOnIdle { coordinator.conversationSyncStore.updateSummaries { it.take(1) } }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("btn-close-running-sheet").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("0 need you", substring = true).assertDoesNotExist()
+            composeRule.onNodeWithText("Running · 1").assertIsDisplayed()
+            composeRule.onNodeWithTag("home-greeting-subtitle").assertIsDisplayed()
+            composeRule.runOnIdle {
+                coordinator.conversationSyncStore.updateSummaries { current ->
+                    (1..5).map { current.first().copy(cascadeId = "demo-more-$it") }
+                }
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-running-overflow").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-running-sheet").assertIsDisplayed()
             composeRule.runOnIdle { coordinator.conversationSyncStore.updateSummaries { emptyList() } }
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("home-running-sheet").assertDoesNotExist()
