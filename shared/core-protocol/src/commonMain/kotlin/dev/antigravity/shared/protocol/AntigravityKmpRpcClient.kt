@@ -5807,6 +5807,9 @@ public class AntigravityKmpRpcClient(
             }
         }
 
+        if (method == "HandleCascadeUserInteraction" && !instanceUuidOverride.isNullOrBlank() &&
+            instanceUuidOverride != initialTargetUuid
+        ) throw AntigravityRpcError.HttpError(409, "Approval host changed")
         if (isMutatingWrite) {
             invalidateReadMicroCache(targetUuid = initialTargetUuid)
             return executeCloudRelayProxyCommandWithTargetUncoalesced(
@@ -6362,7 +6365,7 @@ public class AntigravityKmpRpcClient(
             val isAnyMutatingWrite = isHeavyInteractiveWrite || ReadRequestPolicy.isMutatingWriteMethod(method)
             val firstIsUnregistered = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(firstErr)
             val firstIsRelay502Or503 = firstErr is AntigravityRpcError.HttpError && firstErr.statusCode in setOf(502, 503)
-            val canGraceRetrySameHost = !ignoreCachedOfflineStatus &&
+            val canGraceRetrySameHost = method != "HandleCascadeUserInteraction" && !ignoreCachedOfflineStatus &&
                 isRelayInstanceKnownLive(initialTargetUuid) &&
                 (firstIsUnregistered || (!isAnyMutatingWrite && firstIsRelay502Or503))
             val e: Throwable = if (canGraceRetrySameHost) {
@@ -6455,7 +6458,7 @@ public class AntigravityKmpRpcClient(
             // Desktop host may already have accepted the write; only failover when the Relay explicitly
             // rejected routing (`instance unregistered`).
             val isNonIdempotentWrite = isAnyMutatingWrite
-            val shouldFailover = !isTrajectoryNotFound && if (isNonIdempotentWrite) {
+            val shouldFailover = method != "HandleCascadeUserInteraction" && !isTrajectoryNotFound && if (isNonIdempotentWrite) {
                 isInstanceUnregistered
             } else {
                 isInstanceUnregistered ||
@@ -13280,6 +13283,7 @@ public class AntigravityKmpRpcClient(
         instanceUuidOverride: String? = null,
         perCallTimeoutMs: Long? = null,
         isSpeculativePreload: Boolean = false,
+        requireExactOwner: Boolean = false,
         readIntent: DiagnosticReadIntent = if (isSpeculativePreload) DiagnosticReadIntent.PRELOAD else DiagnosticReadIntent.PAGE_EARLIER,
         priority: ReadRequestPriority = if (isSpeculativePreload) ReadRequestPriority.P3_PRELOAD else ReadRequestPriority.P1_ACTIVE_CHAT,
         strength: ReadRequestStrength = if (perCallTimeoutMs != null) ReadRequestStrength.STRONG_PROBE else ReadRequestStrength.STANDARD,
@@ -13304,6 +13308,9 @@ public class AntigravityKmpRpcClient(
             ) ?: throw AntigravityRpcError.HttpError(503, "Selected Antigravity Desktop host is offline")
         } else {
             instanceUuidOverride
+        }
+        if (requireExactOwner && !isRemoteCloud && !instanceUuidOverride.isNullOrBlank() && targetUuid != instanceUuidOverride) {
+            throw AntigravityRpcError.HttpError(409, "Approval owner changed")
         }
         val hostKey = stateMutex.withLock { hostCapabilityKey(targetUuid) }
         val profile = stateMutex.withLock { getOrCreateProfileLocked(hostKey) }
@@ -16126,6 +16133,9 @@ public class AntigravityKmpRpcClient(
         } else {
             instanceUuidOverride
         }
+        if (!isCloud && !instanceUuidOverride.isNullOrBlank() && effectiveInstanceUuid != instanceUuidOverride) {
+            throw AntigravityRpcError.HttpError(409, "Approval owner changed")
+        }
         val rc = payload.runCommand
         val perm = payload.permission
         val fp = payload.filePermission
@@ -16219,9 +16229,11 @@ public class AntigravityKmpRpcClient(
             )
         } catch (e: AntigravityRpcError.HttpError) {
             val lowerBody = e.body.lowercase()
-            if (e.statusCode != 400 && !lowerBody.contains("unknown field") && !lowerBody.contains("invalid_argument")) {
-                throw e
-            }
+            if (e.statusCode != 400 || ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e) ||
+                ProtocolCompatibilityEngine.isInteractionInputNotRegisteredError(e) ||
+                (!lowerBody.contains("unknown field") && !lowerBody.contains("invalid_argument") &&
+                    !lowerBody.contains("unknown name"))
+            ) throw e
             // Retry with minimal proto3-compatible fields matching exact upstream `cortex.proto`
             val fallbackObj = buildJsonObject {
                 put("trajectoryId", effectiveTrajectoryId)

@@ -12104,11 +12104,12 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.waitForIdle()
 
-            // UE v3 Simple: summary row shows failed status without step/file counts
+            // A nonzero exit belongs to the command, not the whole segment.
             val groupId = "$cid-group-1"
             composeRule.onNodeWithTag("chat-steps-list")
                 .performScrollToNode(hasTestTag("row-worked-for-$groupId"))
             composeRule.onNodeWithTag("row-worked-for-$groupId", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("1 failed", substring = true, useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("34 steps · 1 file", substring = true, useUnmergedTree = true)
                 .assertDoesNotExist()
 

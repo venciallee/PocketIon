@@ -167,6 +167,7 @@ public data class BatchApprovalTarget(
  */
 public sealed interface BatchApprovalItemOutcome {
     public data object Approved : BatchApprovalItemOutcome
+    public data object Checking : BatchApprovalItemOutcome
     public data object Changed : BatchApprovalItemOutcome
     public data object SkippedQuestion : BatchApprovalItemOutcome
     public data class Failed(public val message: String) : BatchApprovalItemOutcome

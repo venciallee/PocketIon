@@ -44,6 +44,33 @@ private final class JetboxSnapshotMockURLProtocol: URLProtocol {
 }
 
 final class DrawerSyncAndCacheProtectionTests: XCTestCase {
+    func testProjectHostAliasRequiresUniqueInstanceAndMatchingWorkspace() {
+        func row(_ id: String, _ uuid: String?, _ path: String = "work") -> CascadeSummary {
+            CascadeSummary(
+                cascadeId: id, title: id, projectSlug: "Sample",
+                workspaceUri: "file:///Users/dev/\(path)/Sample", branchName: "main",
+                status: .done, stepCount: 1, updatedAt: Date(), relativeTimeLabel: "now",
+                statusSubtitle: "Done", isCloud: false,
+                originInstanceUuid: uuid, originHostName: "demo-host"
+            )
+        }
+        func reconcile(_ rows: inout [CascadeSummary]) -> [ProjectWorkspace] {
+            AntigravitySessionStore.reconcileLiveProjects(
+                workspaces: [], summaries: &rows, existingProjects: [], hostName: "demo-host"
+            ).filter { !$0.isNoProject }
+        }
+        var rows = [row("new", nil), row("history", "instance-a")]
+        XCTAssertEqual(reconcile(&rows).map(\.id), ["Sample"])
+        XCTAssertEqual(Set(rows.map(\.projectSlug)), ["Sample"])
+        XCTAssertNil(rows[0].originInstanceUuid)
+        XCTAssertEqual(reconcile(&rows).count, 1)
+
+        var ambiguous = [row("a", "instance-a"), row("b", "instance-b"), row("new", nil)]
+        XCTAssertEqual(reconcile(&ambiguous).count, 3)
+        var differentPaths = [row("a", "instance-a"), row("new", nil, "other")]
+        XCTAssertEqual(reconcile(&differentPaths).count, 2)
+    }
+
 
     @MainActor
     func testPartialScopedRefreshWithoutAuthoritativeWorkspacesPreservesCachedProjectsAndPinnedSummaries() async {

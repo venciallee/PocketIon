@@ -146,6 +146,9 @@ public struct AgentsHomeViewController: View {
         if !store.isSummaryHostOnline(summary) {
             return lang.t("Host offline", "主机离线")
         }
+        if store.approvalNeedsCheck(summary.cascadeId) {
+            return lang.t("Approval unconfirmed", "审批结果待核对")
+        }
         if let failureReason = failedApprovalReasonsByCascadeId[summary.cascadeId] {
             return lang.t("Failed · \(failureReason)", "失败 · \(failureReason)")
         }
@@ -341,9 +344,16 @@ public struct AgentsHomeViewController: View {
                             compactManyPendingHero(waitingCount: pendingApprovals.count)
                                 .padding(.top, PocketIonSpacing.s6)
                         } else {
-                            verticalBrandHero
-                                .padding(.top, hasActiveHomeCards ? PocketIonSpacing.s20 : max(48, (draftState.canvasHeight - 200) * 0.42))
-                                .padding(.bottom, hasActiveHomeCards ? PocketIonSpacing.s8 : PocketIonSpacing.s24)
+                            VStack(spacing: 0) {
+                                // Follow the scroll viewport without feeding keyboard motion back into Home state.
+                                Color.clear
+                                    .containerRelativeFrame(.vertical) { height, _ in
+                                        hasActiveHomeCards ? PocketIonSpacing.s20 : max(48, (height - 200) * 0.42)
+                                    }
+                                    .allowsHitTesting(false)
+                                verticalBrandHero
+                            }
+                            .padding(.bottom, hasActiveHomeCards ? PocketIonSpacing.s8 : PocketIonSpacing.s24)
                         }
 
                         if !pendingApprovals.isEmpty {
@@ -777,7 +787,7 @@ public struct AgentsHomeViewController: View {
         let visibleItems = waitingExpanded ? summaries : Array(summaries.prefix(3))
         let overflowItems = Array(summaries.dropFirst(visibleItems.count))
         let overflowCount = overflowItems.count
-        let approvableCount = summaries.filter { !store.isWaitingConversationQuestionOnly($0) }.count
+        let approvableCount = summaries.filter { !store.isWaitingConversationQuestionOnly($0) && !store.approvalNeedsCheck($0.cascadeId) }.count
         let showApproveAll = (approvableCount >= 2 && isCurrentHostOnline) || isBatchApproving
         let isAnimated = !store.isVerificationMode || store.isLiveBackendConnected
 
@@ -905,6 +915,11 @@ public struct AgentsHomeViewController: View {
                 )
                 .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
                 .accessibilityIdentifier("home-needs-you-spinner-\(cid)")
+            } else if store.approvalNeedsCheck(cid) {
+                Button(lang.t("Check status", "核对状态")) {
+                    Task { await store.checkPendingApproval(cid) }
+                }
+                .accessibilityIdentifier("btn-check-approval-\(cid)")
             } else if failureReason != nil && isCurrentHostOnline {
                 Button {
                     AntigravityHaptics.selection()
@@ -941,7 +956,7 @@ public struct AgentsHomeViewController: View {
 
     private func triggerOneTapApproveAll(_ summaries: [CascadeSummary]) {
         guard !isBatchApproving, isCurrentHostOnline else { return }
-        let items = store.buildBatchApprovalItems(for: summaries).filter { !$0.isQuestionOnly }
+        let items = store.buildBatchApprovalItems(for: summaries).filter { !$0.isQuestionOnly && !store.approvalNeedsCheck($0.cascadeId) }
         let targets = items.map { $0.toTarget() }
         guard !targets.isEmpty else { return }
 
@@ -972,7 +987,7 @@ public struct AgentsHomeViewController: View {
                     case .changed:
                         failedCount += 1
                         failedApprovalReasonsByCascadeId[cid] = isZh ? "内容已变化" : "action changed"
-                    case .skippedQuestion:
+                    case .checking, .skippedQuestion:
                         break
                     }
                 }
@@ -1019,7 +1034,7 @@ public struct AgentsHomeViewController: View {
                     )
                 case .changed:
                     failedApprovalReasonsByCascadeId[cid] = isZh ? "内容已变化" : "action changed"
-                case .skippedQuestion:
+                case .checking, .skippedQuestion:
                     break
                 }
             }
@@ -1035,7 +1050,7 @@ public struct AgentsHomeViewController: View {
                 AntigravityHaptics.successNotification()
             case .failed, .changed:
                 AntigravityHaptics.errorNotification()
-            case .skippedQuestion:
+            case .checking, .skippedQuestion:
                 break
             }
         }
@@ -5872,7 +5887,7 @@ private struct HomeAutocompleteOverlay: View {
         let slashMatches = activeHomeSlashCommands
         let mentionContext = activeHomeMentionContext(slashMatchesEmpty: slashMatches.isEmpty)
         let isPopupVisible = !slashMatches.isEmpty || mentionContext != nil
-        let popupMaxHeight = min(340, max(120, draftState.canvasHeight - 24))
+        let popupMaxHeight: CGFloat = isPopupVisible ? min(340, max(120, draftState.canvasHeight - 24)) : 0
 
         ZStack(alignment: .bottom) {
             if !slashMatches.isEmpty {

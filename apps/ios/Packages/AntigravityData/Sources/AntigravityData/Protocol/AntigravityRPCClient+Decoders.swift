@@ -1468,6 +1468,8 @@ extension AntigravityRPCClient {
             viewFile: viewFilePayload,
             search: searchPayload,
             errorMessage: errorMessagePayload,
+            errorIsBenign: obj["error"]?.objectValue?["isBenign"]?.boolValue
+                ?? obj["error"]?.objectValue?["is_benign"]?.boolValue ?? false,
             requestedInteraction: interaction,
             recordedExecutionMode: recordedMode,
             recordedModelId: recordedModelId,

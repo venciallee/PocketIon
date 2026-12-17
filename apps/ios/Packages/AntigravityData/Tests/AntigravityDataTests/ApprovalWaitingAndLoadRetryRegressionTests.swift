@@ -10,6 +10,7 @@ private actor ApprovalRetryTestKmpEngineDouble: AntigravityKmpEnginePort {
     var resolvedInteractions: [(stepIndex: Int, commandLine: String, decision: InteractionDecision, originUuid: String?)] = []
     var cancelledCascadeIds: [String] = []
     var resetPoolReasons: [String] = []
+    var writeCount = 0
     var resolveError: Error? = nil
     var cancelError: Error? = nil
     var nextError: Error? = AntigravityRPCError.httpError(
@@ -113,12 +114,18 @@ private actor ApprovalRetryTestKmpEngineDouble: AntigravityKmpEnginePort {
         KmpSendMessageResult(resolvedCascadeId: cascadeId, dispatchedLive: true, queuedInOutbox: false)
     }
 
+    func checkApprovalStep(cascadeId: String, sourceCascadeId: String, index: Int, origin: String?, isCloud: Bool) async throws -> CascadeStep? {
+        if let err = nextError { throw err }
+        return nextSteps.first { $0.stepIndex == index }
+    }
+
     func resolveWaitingInteraction(
         step: CascadeStep,
         decision: InteractionDecision,
         workspaceUri: String?,
         instanceUuidOverride: String?
     ) async throws -> CascadeUserInteractionPayload {
+        writeCount += 1
         if let err = resolveError { throw err }
         let cmd = step.runCommand?.commandLine ?? step.effectiveRequestedInteraction?.runCommand?.proposedCommandLine ?? ""
         resolvedInteractions.append((step.stepIndex, cmd, decision, instanceUuidOverride))
@@ -435,6 +442,81 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
             [cid],
             "Prioritized notification refresh must be preserved across suspended networking and execute forceSyncSteps"
         )
+    }
+
+    func testLostApprovalReplyNeverReplaysWriteOnSecondTap() async throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let engine = ApprovalRetryTestKmpEngineDouble()
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: dir), secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore(), kmpEngine: engine
+        )
+        let cid = "demo-gate"
+        let waiting = makeWaitingCommandStep(cascadeId: cid)
+        store.isLiveBackendConnected = true
+        store.hasPairedBackend = true
+        store.stepsByCascadeId[cid] = [waiting]
+        await engine.setActionErrors(resolveError: AntigravityRPCError.httpError(statusCode: 504, body: "timeout"))
+        _ = await store.resolveWaitingApprovalForConversation(cid, allow: true)
+        _ = await store.resolveWaitingApprovalForConversation(cid, allow: true)
+        let count = await engine.writeCount
+        XCTAssertEqual(count, 1)
+        XCTAssertNil(store.approvalFailureMessage(for: waiting, cascadeId: cid))
+        XCTAssertTrue(store.approvalNeedsCheck(cid))
+        await engine.setNextResult(steps: [])
+        await store.checkPendingApproval(cid)
+        XCTAssertTrue(store.approvalNeedsCheck(cid))
+        var done = waiting
+        done.status = .done
+        await engine.setNextResult(steps: [done])
+        await store.checkPendingApproval(cid)
+        XCTAssertFalse(store.approvalNeedsCheck(cid))
+        XCTAssertEqual(store.stepsByCascadeId[cid]?.first?.status, .done)
+        let finalWrites = await engine.writeCount
+        XCTAssertEqual(finalWrites, 1)
+        store.suspendNetworkingForBackground()
+    }
+
+    func testBatchCheckIsReadOnlyAndOnlyMatchingWaitingStepUnlocksAction() async throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let engine = ApprovalRetryTestKmpEngineDouble()
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: dir), secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore(), kmpEngine: engine
+        )
+        let cid = "demo-batch"
+        let waiting = makeWaitingCommandStep(cascadeId: cid)
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.stepsByCascadeId[cid] = [waiting]
+        let target = BatchApprovalTarget(cascadeId: cid, expectedStepIndex: waiting.stepIndex, expectedCommandPreview: "")
+        _ = await store.resolveBatchApprovalItem(target)
+        let preflightWrites = await engine.writeCount
+        XCTAssertEqual(preflightWrites, 0)
+        await engine.setNextResult(steps: [waiting])
+        await engine.setActionErrors(resolveError: AntigravityRPCError.httpError(statusCode: 400, body: "TUNNEL_UNAVAILABLE"))
+        let result = await store.resolveBatchApprovalItem(target)
+        XCTAssertEqual(result, .checking)
+        let second = await store.resolveBatchApprovalItem(target)
+        XCTAssertEqual(second, .checking)
+        var unrelated = waiting
+        unrelated.cascadeId = "other"
+        await engine.setNextResult(steps: [unrelated])
+        await store.checkPendingApproval(cid)
+        XCTAssertTrue(store.approvalNeedsCheck(cid))
+        await engine.setNextResult(steps: [waiting])
+        await store.checkPendingApproval(cid)
+        XCTAssertFalse(store.approvalNeedsCheck(cid))
+        let count = await engine.writeCount
+        XCTAssertEqual(count, 1)
+        await engine.setActionErrors()
+        let approved = await store.resolveBatchApprovalItem(target)
+        XCTAssertEqual(approved, .approved)
+        let finalCount = await engine.writeCount
+        XCTAssertEqual(finalCount, 2)
+        store.suspendNetworkingForBackground()
     }
 
     func testDynamicIslandApprovalResolvesPreferredStepIndexAndCommandOverKmpEngine() async throws {

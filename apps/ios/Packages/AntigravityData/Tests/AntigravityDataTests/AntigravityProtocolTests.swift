@@ -10978,3 +10978,26 @@ final class BackgroundListTests: XCTestCase {
         XCTAssertTrue(AntigravitySessionStore.scopedRunningTasks(rows, id: "").isEmpty)
     }
 }
+
+final class StepErrorPresentationTests: XCTestCase {
+    func testCommandExitAndStepFailureAreIndependent() throws {
+        func step(_ status: Int, _ error: String) throws -> CascadeStep {
+            let json = """
+            {"type":21,"status":\(status),"runCommand":{"commandLine":"grep demo","exitCode":1},"error":\(error)}
+            """
+            let value = try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
+            return try XCTUnwrap(AntigravityRPCClient.decodeJSONStep(value, cascadeId: "demo", fallbackIndex: 1))
+        }
+        let done = try step(3, "{}")
+        XCTAssertEqual(done.runCommand?.exitCode, 1)
+        XCTAssertFalse(done.showsStepError)
+        XCTAssertTrue(try step(4, "{}").showsStepError)
+        XCTAssertTrue(try step(4, #"{"isBenign":false}"#).showsStepError)
+        XCTAssertFalse(try step(4, #"{"isBenign":true}"#).showsStepError)
+        XCTAssertFalse(try step(4, #"{"is_benign":true}"#).showsStepError)
+        let data = Data([10, 9, 8, 21, 32, 4, 250, 1, 2, 32, 1])
+        let parsed = try XCTUnwrap(ProtobufStepCodec.decodeStepsResponse(data, cascadeId: "demo").first)
+        XCTAssertTrue(parsed.errorIsBenign)
+        XCTAssertFalse(parsed.showsStepError)
+    }
+}

@@ -871,6 +871,7 @@ public data class CascadeStep(
     public val viewFile: ViewFilePayload? = null,
     public val search: SearchPayload? = null,
     public val errorMessage: ErrorMessagePayload? = null,
+    public val errorIsBenign: Boolean = false,
     public val requestedInteraction: RequestedInteraction? = null,
     public val recordedExecutionMode: CascadeExecutionMode? = null,
     public val recordedModelId: String? = null,
@@ -893,6 +894,7 @@ public data class CascadeStep(
     public val localDisplayId: String? = null,
     public val isOptimisticLocal: Boolean = false,
 ) {
+    public val showsStepError: Boolean get() = status == CortexStepStatus.ERROR && !errorIsBenign
     public val id: String get() = "$cascadeId-$stepIndex"
 
     /** Stable UI identity preserved across optimistic send -> server confirmation -> draft migration. */
@@ -2087,7 +2089,7 @@ public data class CascadeStep(
             val turnTail = if (lastUserIdx >= 0) steps.subList(lastUserIdx + 1, steps.size) else steps
             val meaningfulTail = turnTail.filter { !it.isInternalHousekeepingStep }
             val lastMeaningful = meaningfulTail.lastOrNull() ?: return null
-            if (lastMeaningful.isErrorMessageStep || lastMeaningful.status == CortexStepStatus.ERROR) {
+            if (lastMeaningful.isErrorMessageStep || lastMeaningful.showsStepError) {
                 return CortexStepStatus.ERROR
             }
             if (lastMeaningful.status == CortexStepStatus.CANCELLED) {
@@ -2449,7 +2451,7 @@ public sealed interface CascadeDisplayItem {
                 val snapshotSteps = bufferSteps.toList()
                 val groupOutcome = when {
                     followingStandaloneStep != null &&
-                        (followingStandaloneStep.isErrorMessageStep || followingStandaloneStep.status == CortexStepStatus.ERROR) ->
+                        (followingStandaloneStep.isErrorMessageStep || followingStandaloneStep.showsStepError) ->
                         EvidenceGroupOutcome.FAILED
                     followingStandaloneStep?.status == CortexStepStatus.CANCELLED ->
                         EvidenceGroupOutcome.STOPPED
@@ -2457,7 +2459,7 @@ public sealed interface CascadeDisplayItem {
                         EvidenceGroupOutcome.COMPLETED
                     bufferHasActiveWork ->
                         EvidenceGroupOutcome.COMPLETED
-                    snapshotSteps.lastOrNull()?.status == CortexStepStatus.ERROR ->
+                    snapshotSteps.lastOrNull()?.showsStepError == true ->
                         EvidenceGroupOutcome.FAILED
                     snapshotSteps.lastOrNull()?.status == CortexStepStatus.CANCELLED ->
                         EvidenceGroupOutcome.STOPPED

@@ -2833,6 +2833,10 @@ public actor AntigravityRPCClient {
             )
         }
 
+        if method == "HandleCascadeUserInteraction", let owner = instanceUuidOverride,
+           !owner.isEmpty, owner != initialTargetUuid {
+            throw AntigravityRPCError.httpError(statusCode: 409, body: "Approval host changed")
+        }
         if isMutatingWrite {
             invalidateReadMicroCache(targetUuid: initialTargetUuid)
         }
@@ -3145,6 +3149,7 @@ public actor AntigravityRPCClient {
             let error: Error
             if !ignoreCachedOfflineStatus,
                self.isRelayInstanceKnownLive(initialTargetUuid),
+               method != "HandleCascadeUserInteraction",
                (firstIsUnregistered || (!isHeavyInteractiveWrite && firstIsRelay502Or503)) {
                 // Ride out Desktop's ~1.2-3.4s WebChannel drain/reconnect window transparently without
                 // poisoning a live host into dead-instance cooldown or flapping UI to Offline.
@@ -3260,7 +3265,7 @@ public actor AntigravityRPCClient {
             let isTrajectoryNotFound = ProtocolCompatibilityEngine.isTrajectoryNotFoundError(error)
             let isNonIdempotentWrite = isHeavyInteractiveWrite || method == "HandleCascadeUserInteraction"
             let shouldFailover: Bool = {
-                if isTrajectoryNotFound { return false }
+                if isTrajectoryNotFound || method == "HandleCascadeUserInteraction" { return false }
                 if isInstanceUnregistered { return true }
                 // Never silently fail over non-idempotent write RPCs (`SendUserCascadeMessage`, `StartCascade`,
                 // `HandleCascadeUserInteraction`) to a sibling Desktop window on ambiguous 502/503/504/URLError drops —

@@ -506,6 +506,9 @@ public protocol AntigravityKmpEnginePort: Sendable {
         clientMessageId: String?
     ) async throws -> KmpSendMessageResult
 
+    var validatesRelayCommandBeforeWrite: Bool { get }
+    func checkApprovalStep(cascadeId: String, sourceCascadeId: String, index: Int, origin: String?, isCloud: Bool) async throws -> CascadeStep?
+
     func resolveWaitingInteraction(
         step: CascadeStep,
         decision: InteractionDecision,
@@ -835,6 +838,9 @@ public protocol AntigravityKmpEnginePort: Sendable {
 }
 
 public extension AntigravityKmpEnginePort {
+    var validatesRelayCommandBeforeWrite: Bool { false }
+    func checkApprovalStep(cascadeId: String, sourceCascadeId: String, index: Int, origin: String?, isCloud: Bool) async throws -> CascadeStep? { nil }
+
     func loadEarlierHistoryPage(
         cascadeId: String,
         beforeStepIndex: Int,

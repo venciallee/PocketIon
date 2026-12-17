@@ -1435,44 +1435,12 @@ func resizeOpaque(_ image: CGImage, size: Int) -> CGImage {
     return ctx.makeImage()!
 }
 
-func renderLaunchIcon(
-    _ master: CGImage,
-    size: Int,
-    rimHex: String,
-    rimAlpha: CGFloat,
-    topRimHex: String,
-    topRimAlpha: CGFloat
-) -> CGImage {
+func renderLaunchIcon(_ mark: CGImage, size: Int, color: String) -> CGImage {
     let ctx = makeContext(width: size, height: size, opaque: false)
-    let f = CGFloat(size)
-    let rect = CGRect(x: 0, y: 0, width: f, height: f)
-    let squircle = RoundedRectangle(cornerRadius: f * 0.2237, style: .continuous).path(in: rect).cgPath
-    ctx.saveGState()
-    ctx.addPath(squircle)
-    ctx.clip()
-    ctx.draw(master, in: rect)
-    if topRimAlpha > 0 {
-        let rimH = max(2.0, f * 0.016)
-        let topGrad = CGGradient(
-            colorsSpace: srgbSpace,
-            colors: [RGB(topRimHex).cgColor(alpha: topRimAlpha), RGB(topRimHex).cgColor(alpha: 0.0)] as CFArray,
-            locations: [0.0, 1.0]
-        )!
-        ctx.drawLinearGradient(topGrad, start: CGPoint(x: f / 2.0, y: f), end: CGPoint(x: f / 2.0, y: f - rimH), options: [])
-    }
-    ctx.restoreGState()
-
-    if rimAlpha > 0 {
-        let inset = max(1.0, f * 0.0104)
-        let rimRect = rect.insetBy(dx: inset / 2.0, dy: inset / 2.0)
-        let rimPath = RoundedRectangle(cornerRadius: rimRect.width * 0.2237, style: .continuous).path(in: rimRect).cgPath
-        ctx.saveGState()
-        ctx.addPath(rimPath)
-        ctx.setStrokeColor(RGB(rimHex).cgColor(alpha: rimAlpha))
-        ctx.setLineWidth(inset)
-        ctx.strokePath()
-        ctx.restoreGState()
-    }
+    let rect = CGRect(x: 0, y: 0, width: size, height: size)
+    ctx.clip(to: rect, mask: mark)
+    ctx.setFillColor(RGB(color).cgColor())
+    ctx.fill(rect)
     return ctx.makeImage()!
 }
 
@@ -1539,21 +1507,17 @@ savePNG(resizeOpaque(darkImg, size: 128), to: "\(iosPreview)/AntigravityAppIconP
 savePNG(resizeOpaque(darkImg, size: 192), to: "\(iosPreview)/AntigravityAppIconPreview-Dark@3x.png", opaque: true)
 
 let launchDir = "\(root)/apps/ios/App/Resources/Assets.xcassets/LaunchIcon.imageset"
-let defaultCfg = (canvas["default"] as? [String: Any]) ?? [:]
-let lightRimHex = (defaultCfg["borderColor"] as? String) ?? "#0C0D10"
-let lightRimAlpha = CGFloat((defaultCfg["borderAlpha"] as? NSNumber)?.doubleValue ?? 0.06)
-let rimHex = (canvas["launchLogoRimColor"] as? String) ?? "#FFFFFF"
-let rimAlpha = CGFloat((canvas["launchLogoRimAlpha"] as? NSNumber)?.doubleValue ?? 0.12)
-let topRimHex = (canvas["launchLogoTopRimColor"] as? String) ?? "#FFFFFF"
-let topRimAlpha = CGFloat((canvas["launchLogoTopRimAlpha"] as? NSNumber)?.doubleValue ?? 0.0)
+let lightColor = (canvas["default"] as! [String: Any])["glyphColor"] as! String
+let darkColor = (canvas["dark"] as! [String: Any])["glyphColor"] as! String
 for (suffix, px) in [("@2x", 192), ("@3x", 288)] {
+    let mark = rasterizeVectorOrRaster(job["monoSvg"] as! String, size: px)
     savePNG(
-        renderLaunchIcon(defaultImg, size: px, rimHex: lightRimHex, rimAlpha: lightRimAlpha, topRimHex: lightRimHex, topRimAlpha: 0.0),
+        renderLaunchIcon(mark, size: px, color: lightColor),
         to: "\(launchDir)/LaunchIcon\(suffix).png",
         opaque: false
     )
     savePNG(
-        renderLaunchIcon(darkImg, size: px, rimHex: rimHex, rimAlpha: rimAlpha, topRimHex: topRimHex, topRimAlpha: topRimAlpha),
+        renderLaunchIcon(mark, size: px, color: darkColor),
         to: "\(launchDir)/LaunchIcon-Dark\(suffix).png",
         opaque: false
     )
@@ -1811,35 +1775,14 @@ svg {{ width: 1024px; height: 1024px; display: block; }}
     dark_img.resize((128, 128), Image.Resampling.LANCZOS).save(preview_dir / "AntigravityAppIconPreview-Dark@2x.png", format="PNG", optimize=True)
     dark_img.resize((192, 192), Image.Resampling.LANCZOS).save(preview_dir / "AntigravityAppIconPreview-Dark@3x.png", format="PNG", optimize=True)
 
-    from PIL import ImageDraw
     launch_dir = repo_root / "apps" / "ios" / "App" / "Resources" / "Assets.xcassets" / "LaunchIcon.imageset"
     launch_dir.mkdir(parents=True, exist_ok=True)
-    default_cfg = spec["canvas"].get("default", {})
-    light_rim_r, light_rim_g, light_rim_b = [round(v * 255) for v in hex_to_rgb_floats(default_cfg.get("borderColor", "#0C0D10"))]
-    light_rim_a = round(float(default_cfg.get("borderAlpha", 0.06)) * 255)
-    dark_rim_r, dark_rim_g, dark_rim_b = [round(v * 255) for v in hex_to_rgb_floats(spec["canvas"].get("launchLogoRimColor", "#FFFFFF"))]
-    dark_rim_a = round(float(spec["canvas"].get("launchLogoRimAlpha", 0.12)) * 255)
-    for src_img, stem, rim_rgba in (
-        (default_img, "LaunchIcon", (light_rim_r, light_rim_g, light_rim_b, light_rim_a)),
-        (dark_img, "LaunchIcon-Dark", (dark_rim_r, dark_rim_g, dark_rim_b, dark_rim_a)),
-    ):
+    # The tinted master is the white monochrome mark on black.
+    mask = tinted_img.convert("L")
+    for appearance, stem in (("default", "LaunchIcon"), ("dark", "LaunchIcon-Dark")):
         for suffix, size in (("@2x", 192), ("@3x", 288)):
-            tile = src_img.resize((size, size), Image.Resampling.LANCZOS).convert("RGBA")
-            radius = round(size * 0.2237)
-            mask = Image.new("L", (size, size), 0)
-            ImageDraw.Draw(mask).rounded_rectangle([0, 0, size - 1, size - 1], radius=radius, fill=255)
-            out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-            out.paste(tile, (0, 0), mask)
-            if rim_rgba[3] > 0:
-                stroke_w = max(1, round(size * 0.0104))
-                rim_layer = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-                ImageDraw.Draw(rim_layer).rounded_rectangle(
-                    [0, 0, size - 1, size - 1],
-                    radius=radius,
-                    outline=rim_rgba,
-                    width=stroke_w,
-                )
-                out = Image.alpha_composite(out, rim_layer)
+            out = Image.new("RGBA", (size, size), spec["canvas"][appearance]["glyphColor"])
+            out.putalpha(mask.resize((size, size), Image.Resampling.LANCZOS))
             out.save(launch_dir / f"{stem}{suffix}.png", format="PNG", optimize=True)
 
     android_res = repo_root / "apps" / "android" / "app" / "src" / "main" / "res"

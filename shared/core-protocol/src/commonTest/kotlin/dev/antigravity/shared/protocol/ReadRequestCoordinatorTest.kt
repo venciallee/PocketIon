@@ -749,6 +749,43 @@ class ReadRequestCoordinatorTest {
     }
 
     @Test
+    fun emptyAndPartialPagesLeaveMissingStepsRetryable() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val coordinator = ReadRequestCoordinator(
+            monotonicClockMs = { testScheduler.currentTime },
+            operationTrace = OperationDiagnosticTrace(),
+            dispatcher = dispatcher,
+            delayProvider = { ms -> delay(ms) },
+        )
+        val scope = StepRangeScopeKey(
+            accountContextHash = ReadRequestKey.hashAccountContext("demo-acct-1"),
+            channel = "relay",
+            targetHostId = "demo-mac-1",
+            resourceId = "cas-demo-long",
+            method = "GetCascadeTrajectorySteps",
+            responseFormat = "application/proto",
+            connectionGeneration = 1L,
+        )
+
+        val page = StepInterval(30, 35)
+        val options = ReadExecutionOptions(ttlMs = 30_000L)
+        for (indices in listOf(emptyList(), listOf(34, 30, 34, 33))) {
+            val result = coordinator.executeStepRange(
+                scopeKey = scope, requestedInterval = page, options = options,
+                stepIndexOf = { it: Int -> it },
+            ) { _, _ -> indices }
+            assertEquals(listOf(page), result.dispatchedDeltas)
+        }
+        val retry = coordinator.executeStepRange(
+            scopeKey = scope, requestedInterval = page, options = options,
+            stepIndexOf = { it: Int -> it },
+        ) { delta, _ -> (delta.startInclusive until delta.endExclusive).toList() }
+        assertEquals(listOf(StepInterval(31, 33)), retry.dispatchedDeltas)
+        assertEquals((30 until 35).toList(), retry.steps)
+        coordinator.close()
+    }
+
+    @Test
     fun intervalSubtractionReuse50CachedPlus50InFlightAnd120RequestFetchesOnly20Delta() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val coordinator = ReadRequestCoordinator(
