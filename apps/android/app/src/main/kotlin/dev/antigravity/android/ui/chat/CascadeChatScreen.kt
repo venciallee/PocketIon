@@ -3169,7 +3169,7 @@ fun CascadeChatScreen(
             coordinator.firstOpenSlowHintActiveByCascadeId
                 .map { activeCascadeId in it }
                 .distinctUntilChanged()
-        }.collectAsStateWithLifecycle(initialValue = activeCascadeId in coordinator.firstOpenSlowHintActiveByCascadeId.value)
+        }.collectAsStateWithLifecycle(initialValue = false)
         val isActivelyConnectingForChat = activePendingDraft == null &&
             !coordinator.isVerificationMode &&
             !isUnsentLocalDraft &&
