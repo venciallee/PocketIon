@@ -22,6 +22,9 @@ struct HomeBranchPickerSheet: View {
     @State private var createNewWorktree: Bool
     @State private var visibleLimit: Int = RepoBranchesSnapshot.clientPageSize
     @State private var selectedDetent: PresentationDetent = .medium
+    @State private var headerHeight: CGFloat = 0
+    @State private var listContentHeight: CGFloat = 0
+    @State private var footerHeight: CGFloat = 0
     @State private var deferredRefreshTask: Task<Void, Never>? = nil
     @State private var expandChunkTask: Task<Void, Never>? = nil
     @FocusState private var isSearchFocused: Bool
@@ -129,6 +132,22 @@ struct HomeBranchPickerSheet: View {
         }
     }
 
+    /// Short lists hug their content so the dimmed area right below them dismisses the sheet;
+    /// longer lists keep the standard half-height detent.
+    private var compactDetent: PresentationDetent {
+        let fitted = headerHeight + listContentHeight + footerHeight + PocketIonSpacing.s16
+        guard listContentHeight > 0, !isInitialLoading, fitted < Self.compactDetentMaxHeight else {
+            return .medium
+        }
+        return .height(fitted.rounded(.up))
+    }
+
+    private static let compactDetentMaxHeight: CGFloat = 440
+
+    private var availableDetents: [PresentationDetent] {
+        [compactDetent, .large]
+    }
+
     var body: some View {
         let allBranches = allOrderedBranches
         let totalCount = allBranches.count
@@ -139,14 +158,17 @@ struct HomeBranchPickerSheet: View {
         let prefetchIndex = max(0, displayedBranches.count - RepoBranchesSnapshot.clientPrefetchThreshold)
 
         VStack(spacing: 0) {
-            searchBar(totalCount: totalCount)
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, PocketIonSpacing.s16)
-                .padding(.bottom, PocketIonSpacing.s10)
+            VStack(spacing: 0) {
+                searchBar(totalCount: totalCount)
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.top, PocketIonSpacing.s16)
+                    .padding(.bottom, PocketIonSpacing.s10)
 
-            repoHeaderRow
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.bottom, PocketIonSpacing.s8)
+                repoHeaderRow
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.bottom, PocketIonSpacing.s8)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
 
             ScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -206,6 +228,7 @@ struct HomeBranchPickerSheet: View {
                     }
                 }
                 .padding(.bottom, PocketIonSpacing.s8)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listContentHeight = $0 }
             }
             .onScrollPhaseChange { _, newPhase in
                 if newPhase == .interacting && selectedDetent != .large {
@@ -215,17 +238,24 @@ struct HomeBranchPickerSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if !isCloudProject {
-                Divider()
-                    .overlay(AntigravityTheme.cardBorder)
+                VStack(spacing: 0) {
+                    Divider()
+                        .overlay(AntigravityTheme.cardBorder)
 
-                newWorktreeFooterRow
-                    .padding(.horizontal, PocketIonSpacing.s16)
-                    .padding(.vertical, PocketIonSpacing.s12)
+                    newWorktreeFooterRow
+                        .padding(.horizontal, PocketIonSpacing.s16)
+                        .padding(.vertical, PocketIonSpacing.s12)
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 }
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home-branch-picker-sheet")
-        .presentationDetents([.medium, .large], selection: $selectedDetent)
+        .presentationDetents(Set(availableDetents), selection: $selectedDetent)
+        .onChange(of: compactDetent) { _, newValue in
+            // Keep the selection inside the detent set when the fitted height changes.
+            if selectedDetent != .large { selectedDetent = newValue }
+        }
         .presentationDragIndicator(.visible)
         .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
         .onChange(of: isSearchFocused) { _, focused in
