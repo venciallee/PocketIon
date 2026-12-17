@@ -62,25 +62,24 @@ public struct SideQuestionSheetView: View {
                             let lastAssistantId = messages.last(where: { !$0.isUser })?.id
                             ForEach(messages) { msg in
                                 if msg.isUser {
-                                    HStack {
-                                        Spacer(minLength: 48)
-                                        Text(msg.text)
-                                            .pocketIonFont(.subhead, maxPointSize: 18)
-                                            .foregroundStyle(AntigravityTheme.inkReading)
-                                            .padding(.horizontal, PocketIonSpacing.s14)
-                                            .padding(.vertical, PocketIonSpacing.s10)
-                                            .background(
-                                                AntigravityTheme.surfaceBubble,
-                                                in: UnevenRoundedRectangle(
-                                                    topLeadingRadius: 20,
-                                                    bottomLeadingRadius: 20,
-                                                    bottomTrailingRadius: 6,
-                                                    topTrailingRadius: 20,
-                                                    style: .continuous
-                                                )
+                                    Text(msg.text)
+                                        .pocketIonFont(.subhead, maxPointSize: 18)
+                                        .foregroundStyle(AntigravityTheme.inkReading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .padding(.horizontal, PocketIonSpacing.s14)
+                                        .padding(.vertical, PocketIonSpacing.s10)
+                                        .background(
+                                            AntigravityTheme.surfaceBubble,
+                                            in: UnevenRoundedRectangle(
+                                                topLeadingRadius: 20,
+                                                bottomLeadingRadius: 20,
+                                                bottomTrailingRadius: 6,
+                                                topTrailingRadius: 20,
+                                                style: .continuous
                                             )
-                                    }
-                                    .id(msg.id)
+                                        )
+                                        .frame(maxWidth: .infinity, alignment: .trailing)
+                                        .id(msg.id)
                                 } else {
                                     VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
                                         AntigravityMarkdownView(

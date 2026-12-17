@@ -786,7 +786,6 @@ private fun UserInputStepView(
                 isQueued
 
             Column(
-                modifier = Modifier.widthIn(max = 310.dp),
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {

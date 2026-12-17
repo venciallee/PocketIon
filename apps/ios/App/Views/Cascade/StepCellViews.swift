@@ -262,9 +262,7 @@ public struct UserPromptContextBubbleView: View {
         let hasTextBubbleBody = !(promptText?.isEmpty ?? true)
             || !parsedPrompt.remainingChips.isEmpty
 
-        return HStack {
-            Spacer(minLength: 48)
-            VStack(alignment: .trailing, spacing: PocketIonSpacing.s6) {
+        return VStack(alignment: .trailing, spacing: PocketIonSpacing.s6) {
                 // Board 078 Attachment Chips ABOVE User Bubble (`28pt`, `r=14`, MIT file icon + mono filename)
                 if !nonImageMedia.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -412,8 +410,8 @@ public struct UserPromptContextBubbleView: View {
                     .foregroundStyle(PocketIonAccentSlot.amber.textColor)
                     .accessibilityIdentifier("step-user-steered-badge")
                 }
-            }
         }
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     @ViewBuilder

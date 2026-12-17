@@ -449,14 +449,15 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
     }
 
     public var body: some View {
-        HStack {
-            Spacer(minLength: 48)
+        HStack(spacing: 0) {
+            Spacer(minLength: 0)
 
             Menu {
                 bubbleMenuActions
             } label: {
                 bubbleCard(opacity: isEditing ? Self.editingOpacity : Self.dimmedOpacity, showEditingOutline: isEditing)
             }
+            .layoutPriority(1)
             .buttonStyle(.plain)
             .contentShape(.contextMenuPreview, Self.bubbleShape)
             .contextMenu {
@@ -627,8 +628,8 @@ public struct QueuedUnsentSlotView: View, Equatable {
     }
 
     public var body: some View {
-        HStack {
-            Spacer(minLength: 48)
+        HStack(spacing: 0) {
+            Spacer(minLength: 0)
 
             HStack(spacing: PocketIonSpacing.s6) {
                 Text(lang.t("Unsent", "已撤回"))
@@ -687,8 +688,8 @@ public struct QueuedInlineCaptionView: View, Equatable {
     }
 
     public var body: some View {
-        HStack {
-            Spacer(minLength: 48)
+        HStack(spacing: 0) {
+            Spacer(minLength: 0)
 
             HStack(spacing: PocketIonSpacing.s6) {
                 switch state {
