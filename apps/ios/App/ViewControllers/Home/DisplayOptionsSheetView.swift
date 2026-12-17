@@ -383,5 +383,8 @@ public struct DisplayOptionsSheetView: View {
         }
         .padding(PocketIonSpacing.s4)
         .pocketIonGlassNestedSurface(.sheetNestedGroup, in: Capsule())
+        // Keep the control a container so a caller's `.accessibilityIdentifier` (e.g. `row-group-by`)
+        // names the group instead of overwriting every option's own `group-opt-*` / `sort-opt-*` id.
+        .accessibilityElement(children: .contain)
     }
 }

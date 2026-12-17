@@ -901,16 +901,19 @@ final class AntigravityInteractiveUITests: XCTestCase {
             heroGreeting.waitForExistence(timeout: 5),
             "New Conversation Home must render hero greeting"
         )
+        // v3 hero: the signed-in name moved to the eyebrow above the greeting ("Welcome back, <name>").
+        let heroSubtitle = app.descendants(matching: .any)["home-hero-subtitle"].firstMatch
+        XCTAssertTrue(heroSubtitle.waitForExistence(timeout: 5), "New Conversation Home must render hero eyebrow")
         let resolvedNamePredicate = NSPredicate(format: "label CONTAINS[c] %@", "Vencial")
-        let resolvedNameExpectation = XCTNSPredicateExpectation(predicate: resolvedNamePredicate, object: heroGreeting)
+        let resolvedNameExpectation = XCTNSPredicateExpectation(predicate: resolvedNamePredicate, object: heroSubtitle)
         XCTAssertEqual(
             XCTWaiter.wait(for: [resolvedNameExpectation], timeout: 10),
             .completed,
-            "Live hero greeting must display the signed-in user name from GetUserStatus (saw: \(heroGreeting.label))"
+            "Live hero eyebrow must display the signed-in user name from GetUserStatus (saw: \(heroSubtitle.label))"
         )
         XCTAssertFalse(
-            heroGreeting.label.contains("Alex"),
-            "Live hero greeting must never show hardcoded mock name 'Alex' (saw: \(heroGreeting.label))"
+            heroSubtitle.label.contains("Alex") || heroGreeting.label.contains("Alex"),
+            "Live hero must never show hardcoded mock name 'Alex' (saw: \(heroSubtitle.label) / \(heroGreeting.label))"
         )
         attachScreenshot(named: "01_Live_Agents_Home")
 
@@ -961,9 +964,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let displayOptionsButton = app.buttons["btn-display-options"]
         XCTAssertTrue(displayOptionsButton.waitForExistence(timeout: 5))
         displayOptionsButton.tap()
-        let groupByRow = app.buttons["row-group-by"]
-        XCTAssertTrue(groupByRow.waitForExistence(timeout: 5))
-        groupByRow.tap()
+        // v3 Display Options: `row-group-by` is an inline segmented control (Project / Host / None);
+        // `Host` groups the drawer into Local (per device) and Cloud runtime sections.
+        let groupByRow = app.descendants(matching: .any)["row-group-by"].firstMatch
+        XCTAssertTrue(groupByRow.waitForExistence(timeout: 5), "Display Options must present inline Group by control")
+        let groupByHostOption = app.buttons["group-opt-host"]
+        XCTAssertTrue(groupByHostOption.waitForExistence(timeout: 4), "Group by control must expose group-opt-host")
+        groupByHostOption.tap()
         let doneButton = app.buttons["sheet-done-btn"]
         XCTAssertTrue(doneButton.waitForExistence(timeout: 5))
         doneButton.tap()
@@ -1583,20 +1590,28 @@ final class AntigravityInteractiveUITests: XCTestCase {
             app.buttons["chat-diff-pill"].exists,
             "UE v3 chat header must not show standalone +128/-14 nav diff pill"
         )
-        let chatMoreButton = app.buttons["btn-chat-more"]
+        // UE v3 Simple: the overflow button is `btn-chat-more-menu` and opens the custom
+        // `chat-more-menu-popover`; each row carries a stable `chat-menu-*` identifier.
+        let chatMoreButton = app.buttons["btn-chat-more-menu"]
         XCTAssertTrue(
             chatMoreButton.waitForExistence(timeout: 5),
             "Chat header must expose top-right overflow menu button"
         )
         chatMoreButton.tap()
-        let renameMenuItem = app.buttons["Rename"]
+        let chatMenuPopover = app.descendants(matching: .any)["chat-more-menu-popover"].firstMatch
+        XCTAssertTrue(chatMenuPopover.waitForExistence(timeout: 4), "Tapping ••• must open the chat overflow popover")
+        let renameMenuItem = app.buttons["chat-menu-rename"]
+        let pinMenuItem = app.buttons["chat-menu-pin"]
+        let archiveMenuItem = app.buttons["chat-menu-archive"]
+        let copyIdMenuItem = app.buttons["chat-menu-copy-id"]
         XCTAssertTrue(
             renameMenuItem.waitForExistence(timeout: 4),
             "Chat overflow menu must include Rename"
         )
-        XCTAssertTrue(app.buttons["Pin"].exists || app.buttons["Unpin"].exists, "Chat overflow menu must include Pin/Unpin")
-        XCTAssertTrue(app.buttons["Archive"].exists || app.buttons["Unarchive"].exists, "Chat overflow menu must include Archive/Unarchive")
-        XCTAssertTrue(app.buttons["Copy ID"].exists, "Chat overflow menu must include concise single-line Copy ID")
+        XCTAssertTrue(pinMenuItem.exists, "Chat overflow menu must include Pin/Unpin")
+        XCTAssertTrue(archiveMenuItem.exists, "Chat overflow menu must include Archive/Unarchive")
+        XCTAssertTrue(copyIdMenuItem.exists, "Chat overflow menu must include concise single-line Copy ID")
+        XCTAssertEqual(copyIdMenuItem.label, "Copy ID", "Copy ID row must keep its concise single-line title")
         for removedTitle in [
             "Conversation Overview",
             "Copy Conversation ID",
@@ -1608,30 +1623,32 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Refresh Trajectory Steps",
         ] {
             XCTAssertFalse(
-                app.buttons[removedTitle].exists,
+                chatMenuPopover.buttons[removedTitle].exists,
                 "Simplified chat overflow menu must not contain '\(removedTitle)'"
             )
         }
-        // Toggle Pin -> reopen menu and verify it flips to Unpin, then open Artifacts via `•••` (or header fallback) and close cleanly
-        if app.buttons["Pin"].exists {
-            app.buttons["Pin"].tap()
+        // Toggle Pin -> reopen menu and verify it flips to Unpin, then open Artifacts (first row of `•••`) and close cleanly
+        if pinMenuItem.label == "Pin" {
+            pinMenuItem.tap()
             XCTAssertTrue(waitForNonExistence(renameMenuItem, timeout: 3))
             chatMoreButton.tap()
-            XCTAssertTrue(
-                app.buttons["Unpin"].waitForExistence(timeout: 4),
-                "Tapping Pin in chat overflow menu must flip the action to Unpin"
+            XCTAssertTrue(pinMenuItem.waitForExistence(timeout: 4))
+            let flippedToUnpin = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "label == %@", "Unpin"),
+                object: pinMenuItem
+            )
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [flippedToUnpin], timeout: 4),
+                .completed,
+                "Tapping Pin in chat overflow menu must flip the action to Unpin (saw: \(pinMenuItem.label))"
             )
         }
-        let artifactsMenuItem = app.buttons.matching(NSPredicate(format: "identifier == 'btn-chat-menu-artifacts' OR label BEGINSWITH 'Artifacts'")).firstMatch
-        if artifactsMenuItem.waitForExistence(timeout: 2) {
-            artifactsMenuItem.tap()
-        } else {
-            app.buttons["Copy ID"].tap()
-            XCTAssertTrue(waitForNonExistence(renameMenuItem, timeout: 3))
-            let chatArtifactsFallback = app.buttons["btn-chat-artifacts"]
-            XCTAssertTrue(chatArtifactsFallback.waitForExistence(timeout: 4), "Artifacts entry must be accessible from chat menu or header")
-            chatArtifactsFallback.tap()
-        }
+        let artifactsMenuItem = app.buttons["chat-menu-artifacts"]
+        XCTAssertTrue(
+            artifactsMenuItem.waitForExistence(timeout: 4),
+            "Artifacts entry must be the first row of the chat overflow menu"
+        )
+        artifactsMenuItem.tap()
         let artifactsSheet = app.descendants(matching: .any)["sheet_conversation_overview"].firstMatch
         XCTAssertTrue(
             artifactsSheet.waitForExistence(timeout: 5),
@@ -2025,8 +2042,9 @@ final class AntigravityInteractiveUITests: XCTestCase {
             closeAddContextButton.waitForExistence(timeout: 5),
             "Tapping composer '+' button must present AddContextSheetView responsively without freezing"
         )
-        XCTAssertTrue(app.buttons["ctx-menu-model"].waitForExistence(timeout: 5), "AddContextSheetView must expose ctx-menu-model")
         XCTAssertTrue(app.buttons["ctx-menu-permission"].waitForExistence(timeout: 5), "AddContextSheetView must expose ctx-menu-permission")
+        // #517 moved Model out of `+` into the expanded composer's inline chip (`composer-btn-model`, checked below once typing expands it).
+        XCTAssertFalse(app.buttons["ctx-menu-model"].exists, "Model now lives in the inline composer-btn-model chip, not in AddContextSheetView")
         closeAddContextButton.tap()
         let micButton = app.buttons["composer-btn-mic"]
         XCTAssertTrue(micButton.waitForExistence(timeout: 5))
@@ -2066,9 +2084,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         if voiceErrorBanner.exists {
             voiceErrorBanner.tap()
         }
+        // Two-state composer (#517): an empty draft shows Mic in the trailing slot, and Send only appears once there is something to send.
         let sendButton = app.buttons["composer-btn-send"]
-        XCTAssertTrue(sendButton.waitForExistence(timeout: 5))
-        XCTAssertFalse(sendButton.isEnabled, "Send button must stay disabled when draft text is empty")
+        XCTAssertTrue(micButton.waitForExistence(timeout: 5), "Empty Home draft must show composer-btn-mic in the trailing slot")
+        XCTAssertFalse(sendButton.exists, "Send must not be offered while the draft is empty")
         XCTAssertFalse(
             app.buttons["home-runtime-toggle"].exists,
             "Redundant top-right cloud/local toggle button must not appear in Home composer"
@@ -2119,9 +2138,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         addContextButton.tap()
         XCTAssertTrue(homePermRow.waitForExistence(timeout: 5))
+        // v2 UE: the local default preset is titled "Request Review" (Settings marks it with a "Default" chip).
         XCTAssertTrue(
-            homePermRow.label.localizedCaseInsensitiveContains("Default"),
-            "Switching to a local project must update AddContext Permission row to Default (got '\(homePermRow.label)')"
+            homePermRow.label.localizedCaseInsensitiveContains("Request Review")
+                || homePermRow.label.localizedCaseInsensitiveContains("Default"),
+            "Switching to a local project must update AddContext Permission row to the local default preset (got '\(homePermRow.label)')"
         )
         homePermRow.tap()
         let homeAutoRow = app.buttons["permission-row-auto"]
@@ -2143,14 +2164,22 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Selecting Auto in PermissionsSheetView must immediately update AddContext Permission row (got '\(homePermRow.label)')"
         )
 
-        // 2b. Verify v2 native Model bottom sheet & in-sheet Usage sub-page drill-down (opened via `+` -> Model)
-        let modelRow = app.buttons["ctx-menu-model"]
-        XCTAssertTrue(modelRow.waitForExistence(timeout: 5))
+        // 2b. Verify v2 native Model bottom sheet & in-sheet Usage sub-page drill-down.
+        // Since #517 the sheet opens from the expanded composer's inline model chip, not from `+`.
+        let closeAddContextForModel = app.buttons["btn-close-add-context"].firstMatch
+        if closeAddContextForModel.waitForExistence(timeout: 3) {
+            closeAddContextForModel.tap()
+        }
+        let modelChipInput = app.descendants(matching: .any)["composer-text-input"].firstMatch
+        XCTAssertTrue(modelChipInput.waitForExistence(timeout: 5))
+        focusComposerInput(modelChipInput, in: app)
+        let modelRow = app.buttons["composer-btn-model"].firstMatch
+        XCTAssertTrue(modelRow.waitForExistence(timeout: 5), "Focused Home composer must expand and show composer-btn-model")
         modelRow.tap()
         let modelSheet = app.descendants(matching: .any)["model-picker-sheet"].firstMatch
         XCTAssertTrue(
             modelSheet.waitForExistence(timeout: 5),
-            "Tapping ctx-menu-model inside '+' sheet must open the v2 native Model bottom sheet"
+            "Tapping composer-btn-model must open the v2 native Model bottom sheet"
         )
         attachScreenshot(named: "04a1_Live_Model_Sheet_Claude_Style")
 
@@ -2248,6 +2277,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(
             sendButton.waitForExistence(timeout: 5) && sendButton.isEnabled,
             "Typing into the composer must enable the Send button"
+        )
+        XCTAssertTrue(
+            app.buttons["composer-btn-model"].firstMatch.waitForExistence(timeout: 5),
+            "Expanded composer (holding a draft) must expose the inline composer-btn-model chip"
         )
         attachScreenshot(named: "04b_Live_Composer_Typing_Send_Morph")
         sendButton.tap()
@@ -2384,8 +2417,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertFalse(app.buttons["theme-preset-nord"].exists, "Theme swatch presets must not render in Settings")
         XCTAssertFalse(app.buttons["theme-preset-everforest"].exists, "Theme swatch presets must not render in Settings")
 
-        // 2. Switch to Light Mode, Dark Mode, and back to Light Mode
+        // 2. Switch to Light Mode, Dark Mode, and back to Light Mode.
+        // The first tap can land while the Settings push transition is still settling
+        // (Batch #34 saw it dropped once, then pass on retry), so allow one re-tap.
         lightButton.tap()
+        if !waitForAppearanceOptionSelected(lightButton, timeout: 2) {
+            lightButton.tap()
+        }
         XCTAssertTrue(
             waitForAppearanceOptionSelected(lightButton, timeout: 4),
             "Tapping appearance-mode-light must select Light Mode in Appearance"
@@ -2527,13 +2565,15 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         XCTAssertTrue(app.buttons["row-settings-permissions"].waitForExistence(timeout: 5))
         app.buttons["row-settings-permissions"].tap()
-        let permissionsDefaultButton = app.buttons["settings-permission-default"]
+        // v2/v3 UE: the local "Default" preset is Request Review (`AgentPermissionPreset.defaultPreset(isRemote: false)`);
+        // the old `default` row no longer renders on the This Mac/PC tab.
+        let permissionsDefaultButton = app.buttons["settings-permission-request_review"]
         scrollUntilHittable(permissionsDefaultButton, in: app, maxSwipes: 4, avoidBottomInset: 40)
         XCTAssertTrue(permissionsDefaultButton.waitForExistence(timeout: 5))
         permissionsDefaultButton.tap()
         XCTAssertTrue(
             waitForAppearanceOptionSelected(permissionsDefaultButton, timeout: 4),
-            "Restoring Default permission must mark settings-permission-default as selected"
+            "Restoring the default permission must mark settings-permission-request_review as selected"
         )
         app.buttons["btn-settings-subpage-back"].tap()
 
@@ -2759,8 +2799,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
                 softwareKeyboard.frame.minY + 4,
                 "Home composer text input must stay visible above the software keyboard"
             )
+            // Two-state composer (#517): with an empty draft the trailing slot is Mic, not Send.
+            let trailingAction = app.buttons["composer-btn-mic"].firstMatch
+            XCTAssertTrue(trailingAction.waitForExistence(timeout: 3), "Focused empty Home composer must show composer-btn-mic")
             XCTAssertLessThanOrEqual(
-                sendButton.frame.maxY,
+                trailingAction.frame.maxY,
                 softwareKeyboard.frame.minY + 4,
                 "Home composer toolbar must stay visible above the software keyboard"
             )
@@ -3090,7 +3133,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
             RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         }
-        let captionSendNowBtn = app.buttons["btn-queued-send-now"].firstMatch
+        let captionSendNowBtn = app.buttons["btn-queued-inline-send-now"].firstMatch
         let sendNowFallbackBtn = app.buttons["Send now"].firstMatch
         if captionSendNowBtn.waitForExistence(timeout: 3) {
             captionSendNowBtn.tap()
@@ -3506,7 +3549,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(app.buttons["ctx-row-pick-photos"].exists)
         XCTAssertTrue(app.buttons["ctx-row-attach-device-file"].exists)
         XCTAssertTrue(app.buttons["ctx-menu-mentions"].exists)
-        XCTAssertTrue(app.buttons["ctx-menu-actions"].exists)
+        // v2 UE board `v2-ios-sheet-context` (#482) dropped the Actions row from the iOS `+` menu; `/` is typed in the composer.
+        XCTAssertFalse(app.buttons["ctx-menu-actions"].exists, "iOS Add Context menu no longer has an Actions row")
         XCTAssertTrue(app.buttons["ctx-menu-browser"].exists)
         XCTAssertFalse(app.buttons["ctx-menu-files"].exists, "Cloud Add Context must hide Desktop Files")
         XCTAssertFalse(app.buttons["ctx-menu-folder"].exists, "Cloud Add Context must hide Desktop Folder")
@@ -3535,7 +3579,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(app.buttons["ctx-menu-files"].exists)
         XCTAssertTrue(app.buttons["ctx-menu-folder"].exists)
         XCTAssertTrue(app.buttons["ctx-menu-mentions"].exists)
-        XCTAssertTrue(app.buttons["ctx-menu-actions"].exists)
+        // v2 UE board `v2-ios-sheet-context` (#482) dropped the Actions row from the iOS `+` menu; `/` is typed in the composer.
+        XCTAssertFalse(app.buttons["ctx-menu-actions"].exists, "iOS Add Context menu no longer has an Actions row")
         XCTAssertTrue(app.buttons["ctx-menu-browser"].exists)
         XCTAssertFalse(
             app.buttons["ctx-menu-drive"].exists,
@@ -3580,12 +3625,14 @@ final class AntigravityInteractiveUITests: XCTestCase {
         convRow.tap()
         XCTAssertTrue(waitForNonExistence(mentionPopup, timeout: 4))
 
-        // 4b. Tap Actions -> closes sheet & opens floating composer-slash-popup -> select /plan
-        addContextButton.tap()
-        XCTAssertTrue(app.buttons["ctx-menu-actions"].waitForExistence(timeout: 5))
-        app.buttons["ctx-menu-actions"].tap()
+        // 4b. Type `/` in the (still empty) composer -> floating composer-slash-popup -> select /plan.
+        // This is what the old `+` -> Actions row did for an empty draft before #482 removed that row on iOS.
+        let liveComposerInput = app.descendants(matching: .any)["composer-text-input"].firstMatch
+        XCTAssertTrue(liveComposerInput.waitForExistence(timeout: 5))
+        focusComposerInput(liveComposerInput, in: app)
+        liveComposerInput.typeText("/")
         let slashPopup = app.descendants(matching: .any)["composer-slash-popup"].firstMatch
-        XCTAssertTrue(slashPopup.waitForExistence(timeout: 6), "Tapping Actions must open live floating / slash command popup")
+        XCTAssertTrue(slashPopup.waitForExistence(timeout: 6), "Typing '/' must open live floating / slash command popup")
         let planItem = app.buttons["composer-slash-item-plan"].firstMatch
         XCTAssertTrue(planItem.waitForExistence(timeout: 4))
         planItem.tap()
@@ -3701,14 +3748,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
 
         // 2. Tap caption "Send now" and confirm queued messages dispatch in FIFO order
-        let captionSendNow = app.buttons["btn-queued-send-now"].firstMatch
-        let sendNowLabelBtn = app.buttons["Send now"].firstMatch
-        if captionSendNow.waitForExistence(timeout: 4) {
-            captionSendNow.tap()
-        } else {
-            XCTAssertTrue(sendNowLabelBtn.waitForExistence(timeout: 4), "Queued caption must expose Send now")
-            sendNowLabelBtn.tap()
-        }
+        // UE v3 inline queue caption (`queued-inline-caption`) exposes `btn-queued-inline-send-now`.
+        let captionSendNow = app.buttons["btn-queued-inline-send-now"].firstMatch
+        XCTAssertTrue(captionSendNow.waitForExistence(timeout: 5), "Queued caption must expose btn-queued-inline-send-now")
+        captionSendNow.tap()
 
         let dispatchedInOrder = waitUntilCondition(timeout: 8.0) {
             let bodies = server.sentMessageBodiesSnapshot()
