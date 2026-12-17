@@ -210,7 +210,10 @@ jobs:
         needs.adaptive-gatekeeper.outputs.is_release == 'true'
       )
     runs-on: xcode-27
-    timeout-minutes: 75
+    # One full pass (KMP iOS tests ~15m + app/UI-test build ~22m + 15 XCUITests ~29m + device
+    # build) already takes ~75m, so the old 75m ceiling cancelled every run before the XCUITest
+    # retry pass or Gate 3b could finish. A green run still takes only as long as it needs.
+    timeout-minutes: 120
     permissions:
       contents: read
 

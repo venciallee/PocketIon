@@ -2353,9 +2353,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         attachScreenshot(named: "04_Live_Composed_And_Streamed_Reply")
 
         // Verify long-pressing the user bubble exposes Rewind and presents the Confirm Undo sheet
-        let sentUserBubble = app.staticTexts["Verify live Simulator tap and send"].firstMatch
+        // Target the bubble container: the nav title carries the same label as the prompt text.
+        let sentUserBubble = app.descendants(matching: .any)["step-user-0"].firstMatch
         XCTAssertTrue(sentUserBubble.waitForExistence(timeout: 5))
-        sentUserBubble.press(forDuration: 1.0)
+        sentUserBubble.press(forDuration: 1.2)
         let rewindMenuBtn = app.buttons["Rewind"].firstMatch
         XCTAssertTrue(
             rewindMenuBtn.waitForExistence(timeout: 5),
@@ -2638,7 +2639,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         welcomeSettingsBtn.tap()
         XCTAssertTrue(welcomePushedSettingsBack.waitForExistence(timeout: 5))
+        // Same settle-and-retry as the Home path above: a swipe that lands while the push is still
+        // animating is dropped by the navigation stack.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         performContentSwipeBack(in: welcomeApp)
+        if !welcomeSettingsBtn.waitForExistence(timeout: 2.5) {
+            performContentSwipeBack(in: welcomeApp)
+        }
         XCTAssertTrue(
             welcomeSettingsBtn.waitForExistence(timeout: 5),
             "Content-area right-swipe on Settings pushed from Welcome must pop cleanly back to Welcome"
@@ -2702,8 +2709,9 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let resetButton = app.buttons["sheet-reset-btn"]
         XCTAssertTrue(resetButton.waitForExistence(timeout: 4))
         resetButton.tap()
+        // v3 Display Options shows the default sort as the segment `Updated` (`sort-opt-last-updated`).
         XCTAssertTrue(
-            waitForTextContaining("Last Updated", in: app, timeout: 4),
+            waitForAppearanceOptionSelected(app.buttons["sort-opt-last-updated"], timeout: 4),
             "Tapping Reset must restore default sort field 'Last Updated'"
         )
 
