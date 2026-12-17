@@ -1,0 +1,1597 @@
+import Foundation
+
+/// Constants mirrored 1:1 with KMP `ChatHistoryPagingConstants` (`shared/core-domain`).
+public enum ChatHistoryPagingConstants {
+    public static let idlePrefetchDelayMs: Int64 = 1_200
+    public static let idlePrefetchDelayNanoseconds: UInt64 = 1_200_000_000
+    public static let defaultLocalPageItems: Int = 60
+
+    public static let slowVelocityThresholdPtsPerSec: Double = 350.0
+    public static let normalVelocityThresholdPtsPerSec: Double = 1_400.0
+    public static let localSlowThresholdMultiplier: Double = 0.75
+    public static let localNormalThresholdMultiplier: Double = 1.5
+    public static let localFastThresholdMultiplier: Double = 2.5
+    public static let localFastMinMultiplier: Double = 2.0
+    public static let localFastMaxMultiplier: Double = 3.0
+    public static let localMinThresholdPts: Double = 240.0
+
+    public static let remoteMinThresholdMultiplier: Double = 0.75
+    public static let remoteMaxThresholdMultiplier: Double = 4.0
+    public static let hysteresisExitMultiplier: Double = 1.35
+    public static let zeroVelocityEpsilonPtsPerSec: Double = 1.0
+    public static let fastDownwardReversalVelocityPtsPerSec: Double = -900.0
+
+    public static let safetyMarginMs: Int64 = 180
+    public static let defaultDecodeMergePrepMs: Int64 = 60
+    public static let defaultLayoutPrepMs: Int64 = 40
+    public static let defaultEstimatedDisplayItemHeightPts: Double = 92.0
+
+    /// Bounded render window ceiling (display items) so scrolling an entire 3,000+ step
+    /// conversation never permanently mounts every row in memory.
+    public static let defaultMaxRenderedDisplayItems: Int = 240
+    public static let pressuredMaxRenderedDisplayItems: Int = 120
+}
+
+/// Unified trigger source across all 3 history paging paths (post-entry idle, scroll progress,
+/// and explicit top-reach / manual retry).
+public enum ChatHistoryTriggerSource: String, Sendable, Equatable {
+    case postEntryIdle = "POST_ENTRY_IDLE"
+    case scrollProgress = "SCROLL_PROGRESS"
+    case explicitTopOrRetry = "EXPLICIT_TOP_OR_RETRY"
+}
+
+/// Unit 1: Server absolute step indices. Never conflate with local display items or layout rows.
+public struct StepWindowMetrics: Sendable, Equatable {
+    /// Oldest server step index currently visible/loaded in the active timeline.
+    public let oldestLoadedStepIndex: Int
+    /// Oldest server step index contiguously covered in local cache (stopping at the first gap).
+    public let oldestContiguousCachedStepIndex: Int
+    /// Known total step count from summary/metadata (`0` if unknown).
+    public let knownTotalStepCount: Int
+    /// True when earlier server steps exist before `oldestLoadedStepIndex` (or `oldestContiguousCachedStepIndex`).
+    public let hasUnloadedServerHistoryPrefix: Bool
+
+    public init(
+        oldestLoadedStepIndex: Int,
+        oldestContiguousCachedStepIndex: Int,
+        knownTotalStepCount: Int = 0,
+        hasUnloadedServerHistoryPrefix: Bool
+    ) {
+        self.oldestLoadedStepIndex = max(0, oldestLoadedStepIndex)
+        self.oldestContiguousCachedStepIndex = max(0, min(oldestLoadedStepIndex, oldestContiguousCachedStepIndex))
+        self.knownTotalStepCount = max(0, knownTotalStepCount)
+        self.hasUnloadedServerHistoryPrefix = hasUnloadedServerHistoryPrefix
+    }
+
+    /// Exclusive upper bound of the next missing remote range immediately preceding the contiguous cache.
+    public var nextRemoteGapEndExclusive: Int {
+        oldestContiguousCachedStepIndex
+    }
+
+    /// Number of contiguous cached steps buffered above `oldestLoadedStepIndex` (available locally without network).
+    public var bufferedCachedStepsAboveLoaded: Int {
+        max(0, oldestLoadedStepIndex - oldestContiguousCachedStepIndex)
+    }
+
+    public var hasRemoteGapBeforeContiguousCache: Bool {
+        hasUnloadedServerHistoryPrefix && nextRemoteGapEndExclusive > 0
+    }
+}
+
+/// Unit 2: Local display-item window metrics (stopping at the first cache gap).
+public struct LocalDisplayWindowMetrics: Sendable, Equatable {
+    public let totalLocalDisplayItemCount: Int
+    public let hiddenLocalPrefixItemCount: Int
+    /// Estimated vertical height (pt) of contiguous cached-but-hidden local items before the first remote gap.
+    public let estimatedHiddenPrefixHeightPts: Double
+
+    public init(
+        totalLocalDisplayItemCount: Int,
+        hiddenLocalPrefixItemCount: Int,
+        estimatedHiddenPrefixHeightPts: Double
+    ) {
+        self.totalLocalDisplayItemCount = max(0, totalLocalDisplayItemCount)
+        self.hiddenLocalPrefixItemCount = max(0, hiddenLocalPrefixItemCount)
+        self.estimatedHiddenPrefixHeightPts = max(0.0, estimatedHiddenPrefixHeightPts)
+    }
+}
+
+/// Unit 3: Native screen viewport & scroll signals (excluding programmatic/bounce/compensation).
+public struct ViewportScrollSignals: Sendable, Equatable {
+    public let viewportHeightPts: Double
+    /// Inset-adjusted distance from the top of the currently unfolded local list (`>= 0`; negative values represent overscroll pull).
+    public let distanceToLocalTopPts: Double
+    /// Smoothed upward velocity toward older history (`> 0` scrolling up toward older, `< 0` scrolling down toward latest).
+    public let upwardVelocityPtsPerSec: Double
+    public let isDragging: Bool
+    public let isDecelerating: Bool
+    public let isProgrammaticOrBottomSnap: Bool
+    public let isPullToRefreshActive: Bool
+    public let isOverscrollBouncing: Bool
+    public let isPinnedToBottom: Bool
+    public let hasSettledInitialScroll: Bool
+    public let isPullingPastTopEdge: Bool
+
+    public init(
+        viewportHeightPts: Double,
+        distanceToLocalTopPts: Double,
+        upwardVelocityPtsPerSec: Double,
+        isDragging: Bool = false,
+        isDecelerating: Bool = false,
+        isProgrammaticOrBottomSnap: Bool = false,
+        isPullToRefreshActive: Bool = false,
+        isOverscrollBouncing: Bool = false,
+        isPinnedToBottom: Bool = false,
+        hasSettledInitialScroll: Bool = true,
+        isPullingPastTopEdge: Bool = false
+    ) {
+        self.viewportHeightPts = max(1.0, viewportHeightPts)
+        self.distanceToLocalTopPts = distanceToLocalTopPts
+        self.upwardVelocityPtsPerSec = upwardVelocityPtsPerSec
+        self.isDragging = isDragging
+        self.isDecelerating = isDecelerating
+        self.isProgrammaticOrBottomSnap = isProgrammaticOrBottomSnap
+        self.isPullToRefreshActive = isPullToRefreshActive
+        self.isOverscrollBouncing = isOverscrollBouncing
+        self.isPinnedToBottom = isPinnedToBottom
+        self.hasSettledInitialScroll = hasSettledInitialScroll
+        self.isPullingPastTopEdge = isPullingPastTopEdge
+    }
+}
+
+/// Isolation key scoping paging state, latency buckets, and stale-response rejection.
+public struct ChatPagingScopeKey: Sendable, Hashable {
+    public let accountKey: String
+    public let channel: String
+    public let hostId: String
+    public let cascadeId: String
+    public let connectionGeneration: Int64
+    public let dataVersion: Int64
+
+    public init(
+        accountKey: String = "default",
+        channel: String,
+        hostId: String,
+        cascadeId: String,
+        connectionGeneration: Int64 = 0,
+        dataVersion: Int64 = 0
+    ) {
+        self.accountKey = accountKey
+        self.channel = channel
+        self.hostId = hostId
+        self.cascadeId = cascadeId
+        self.connectionGeneration = connectionGeneration
+        self.dataVersion = dataVersion
+    }
+
+    public var conversationKey: String {
+        "\(accountKey)|\(channel)|\(hostId)|\(cascadeId)"
+    }
+}
+
+/// Network, power, pressure, and session flags governing speculative vs explicit remote paging.
+public struct ChatPagingEnvironmentState: Sendable, Equatable {
+    public let networkTier: NetworkQualityTier
+    public let adjacentPagePrefetchDepth: Int
+    public let recommendedRemotePageSteps: Int
+    public let isNetworkReachable: Bool
+    public let isLowPowerMode: Bool
+    public let isThermalThrottled: Bool
+    public let isMemoryUnderPressure: Bool
+    public let isCircuitBreakerOpen: Bool
+    public let enableSpeculativePreload: Bool
+    public let isCascadeStreaming: Bool
+    public let isCloudSession: Bool
+    public let isVerificationMode: Bool
+    public let isAppInForeground: Bool
+    public let isInitialStepsLoading: Bool
+    public let isAwaitingHistoricalPrefix: Bool
+    public let isPullRefreshing: Bool
+
+    public init(
+        networkTier: NetworkQualityTier = .excellentWiFi,
+        adjacentPagePrefetchDepth: Int? = nil,
+        recommendedRemotePageSteps: Int? = nil,
+        isNetworkReachable: Bool = true,
+        isLowPowerMode: Bool = false,
+        isThermalThrottled: Bool = false,
+        isMemoryUnderPressure: Bool = false,
+        isCircuitBreakerOpen: Bool = false,
+        enableSpeculativePreload: Bool = ConnectionPowerPolicy.enableSpeculativePreload,
+        isCascadeStreaming: Bool = false,
+        isCloudSession: Bool = false,
+        isVerificationMode: Bool = false,
+        isAppInForeground: Bool = true,
+        isInitialStepsLoading: Bool = false,
+        isAwaitingHistoricalPrefix: Bool = false,
+        isPullRefreshing: Bool = false
+    ) {
+        let budget = NetworkQualityBudget.forTier(networkTier)
+        self.networkTier = networkTier
+        self.adjacentPagePrefetchDepth = adjacentPagePrefetchDepth ?? budget.adjacentPagePrefetchDepth
+        self.recommendedRemotePageSteps = max(1, recommendedRemotePageSteps ?? budget.historyPageSteps)
+        self.isNetworkReachable = isNetworkReachable
+        self.isLowPowerMode = isLowPowerMode
+        self.isThermalThrottled = isThermalThrottled
+        self.isMemoryUnderPressure = isMemoryUnderPressure
+        self.isCircuitBreakerOpen = isCircuitBreakerOpen
+        self.enableSpeculativePreload = enableSpeculativePreload
+        self.isCascadeStreaming = isCascadeStreaming
+        self.isCloudSession = isCloudSession
+        self.isVerificationMode = isVerificationMode
+        self.isAppInForeground = isAppInForeground
+        self.isInitialStepsLoading = isInitialStepsLoading
+        self.isAwaitingHistoricalPrefix = isAwaitingHistoricalPrefix
+        self.isPullRefreshing = isPullRefreshing
+    }
+
+    /// Effective max speculative lead pages: 1 on healthy normal/excellent Wi-Fi, 0 on cellular/weak/pressure/guarded states.
+    public var effectiveAdjacentPagePrefetchDepth: Int {
+        guard isNetworkReachable,
+              isAppInForeground,
+              enableSpeculativePreload,
+              !isLowPowerMode,
+              !isThermalThrottled,
+              !isMemoryUnderPressure,
+              !isCircuitBreakerOpen,
+              !isVerificationMode,
+              !isCloudSession else {
+            return 0
+        }
+        switch networkTier {
+        case .excellentWiFi, .normalWiFi:
+            return min(1, max(0, adjacentPagePrefetchDepth))
+        case .cellular5G, .weak, .veryWeak, .temporarilyUnreachable:
+            return 0
+        }
+    }
+
+    public var maxRenderedDisplayItems: Int {
+        (isMemoryUnderPressure || isThermalThrottled || isLowPowerMode)
+            ? ChatHistoryPagingConstants.pressuredMaxRenderedDisplayItems
+            : ChatHistoryPagingConstants.defaultMaxRenderedDisplayItems
+    }
+}
+
+public struct LocalExpandPlan: Sendable, Equatable {
+    public let shouldExpand: Bool
+    public let pageSize: Int
+    public let targetHiddenPrefixCount: Int
+    public let localThresholdPts: Double
+    public let reason: String
+
+    public init(
+        shouldExpand: Bool,
+        pageSize: Int,
+        targetHiddenPrefixCount: Int,
+        localThresholdPts: Double,
+        reason: String
+    ) {
+        self.shouldExpand = shouldExpand
+        self.pageSize = pageSize
+        self.targetHiddenPrefixCount = targetHiddenPrefixCount
+        self.localThresholdPts = localThresholdPts
+        self.reason = reason
+    }
+}
+
+public enum RemotePrefetchAction: String, Sendable, Equatable {
+    case none = "NONE"
+    case prefetchToCache = "PREFETCH_TO_CACHE"
+    case explicitLoad = "EXPLICIT_LOAD"
+    case cancelSpeculative = "CANCEL_SPECULATIVE"
+}
+
+public struct RemotePrefetchPlan: Sendable, Equatable {
+    public let action: RemotePrefetchAction
+    public let targetRange: StepInterval?
+    public let priority: ReadRequestPriority
+    public let triggerSource: ChatHistoryTriggerSource
+    public let remoteThresholdPts: Double
+    public let distanceToRemoteGapPts: Double
+    public let etaToLocalBoundaryMs: Int64?
+    public let etaToRemoteGapMs: Int64?
+    public let prepTimeEstimateMs: Int64
+    public let reason: String
+
+    public init(
+        action: RemotePrefetchAction,
+        targetRange: StepInterval?,
+        priority: ReadRequestPriority,
+        triggerSource: ChatHistoryTriggerSource,
+        remoteThresholdPts: Double,
+        distanceToRemoteGapPts: Double,
+        etaToLocalBoundaryMs: Int64?,
+        etaToRemoteGapMs: Int64?,
+        prepTimeEstimateMs: Int64,
+        reason: String
+    ) {
+        self.action = action
+        self.targetRange = targetRange
+        self.priority = priority
+        self.triggerSource = triggerSource
+        self.remoteThresholdPts = remoteThresholdPts
+        self.distanceToRemoteGapPts = distanceToRemoteGapPts
+        self.etaToLocalBoundaryMs = etaToLocalBoundaryMs
+        self.etaToRemoteGapMs = etaToRemoteGapMs
+        self.prepTimeEstimateMs = prepTimeEstimateMs
+        self.reason = reason
+    }
+}
+
+public enum ChatHistoryTopFeedbackKind: String, Sendable, Equatable {
+    case none = "NONE"
+    case loadingRemote = "LOADING_REMOTE"
+    case retryableError = "RETRYABLE_ERROR"
+    case offlineCachedOnly = "OFFLINE_CACHED_ONLY"
+    case endOfHistory = "END_OF_HISTORY"
+}
+
+public struct ChatHistoryTopFeedbackState: Sendable, Equatable {
+    public let kind: ChatHistoryTopFeedbackKind
+    public let failedBeforeStepIndex: Int?
+    public let errorMessage: String?
+
+    public init(
+        kind: ChatHistoryTopFeedbackKind,
+        failedBeforeStepIndex: Int? = nil,
+        errorMessage: String? = nil
+    ) {
+        self.kind = kind
+        self.failedBeforeStepIndex = failedBeforeStepIndex
+        self.errorMessage = errorMessage
+    }
+
+    public static let none = ChatHistoryTopFeedbackState(kind: .none)
+}
+
+public struct ChatHistoryPagingDecision: Sendable, Equatable {
+    public let localExpandPlan: LocalExpandPlan
+    public let remotePrefetchPlan: RemotePrefetchPlan
+    public let topFeedbackState: ChatHistoryTopFeedbackState
+    public let cancelSpeculativePrefetch: Bool
+    public let cancelReason: String?
+
+    public init(
+        localExpandPlan: LocalExpandPlan,
+        remotePrefetchPlan: RemotePrefetchPlan,
+        topFeedbackState: ChatHistoryTopFeedbackState,
+        cancelSpeculativePrefetch: Bool,
+        cancelReason: String?
+    ) {
+        self.localExpandPlan = localExpandPlan
+        self.remotePrefetchPlan = remotePrefetchPlan
+        self.topFeedbackState = topFeedbackState
+        self.cancelSpeculativePrefetch = cancelSpeculativePrefetch
+        self.cancelReason = cancelReason
+    }
+}
+
+/// Smoothed upward velocity estimator that strictly ignores programmatic scroll, auto-bottom-snap,
+/// layout offset compensation, overscroll bounce, and pull-to-refresh.
+public struct ChatScrollVelocitySmoother: Sendable, Equatable {
+    private static let ewmaAlpha: Double = 0.35
+    private static let maxSampleDeltaSeconds: Double = 0.25
+    private static let minSampleDeltaSeconds: Double = 0.004
+    private static let maxAbsVelocityPtsPerSec: Double = 12_000.0
+
+    private var lastTimestampSeconds: Double?
+    private var lastDistanceFromTopPts: Double?
+    public private(set) var smoothedUpwardVelocityPtsPerSec: Double = 0.0
+
+    public init() {}
+
+    public mutating func reset() {
+        lastTimestampSeconds = nil
+        lastDistanceFromTopPts = nil
+        smoothedUpwardVelocityPtsPerSec = 0.0
+    }
+
+    /// Feeds a new scroll offset sample and returns the smoothed upward velocity (pt/s).
+    /// Positive = scrolling up toward older messages; negative = scrolling down toward latest.
+    @discardableResult
+    public mutating func recordSample(
+        distanceFromTopPts: Double,
+        timestampSeconds: Double,
+        isProgrammaticOrCompensating: Bool,
+        isPullToRefreshActive: Bool,
+        isOverscrollBouncing: Bool
+    ) -> Double {
+        if isProgrammaticOrCompensating || isPullToRefreshActive || isOverscrollBouncing {
+            // Re-anchor reference position without polluting velocity with synthetic jumps/bounce.
+            lastTimestampSeconds = timestampSeconds
+            lastDistanceFromTopPts = distanceFromTopPts
+            if isProgrammaticOrCompensating || isPullToRefreshActive {
+                smoothedUpwardVelocityPtsPerSec = 0.0
+            }
+            return smoothedUpwardVelocityPtsPerSec
+        }
+
+        defer {
+            lastTimestampSeconds = timestampSeconds
+            lastDistanceFromTopPts = distanceFromTopPts
+        }
+
+        guard let prevTs = lastTimestampSeconds,
+              let prevDist = lastDistanceFromTopPts else {
+            return smoothedUpwardVelocityPtsPerSec
+        }
+        let dt = timestampSeconds - prevTs
+        if dt <= 0 || dt > Self.maxSampleDeltaSeconds {
+            smoothedUpwardVelocityPtsPerSec = 0.0
+            return 0.0
+        }
+        guard dt >= Self.minSampleDeltaSeconds else {
+            return smoothedUpwardVelocityPtsPerSec
+        }
+        let rawVelocity = -(distanceFromTopPts - prevDist) / dt
+        let clamped = min(Self.maxAbsVelocityPtsPerSec, max(-Self.maxAbsVelocityPtsPerSec, rawVelocity))
+        if abs(smoothedUpwardVelocityPtsPerSec) < 0.001 {
+            smoothedUpwardVelocityPtsPerSec = clamped
+        } else {
+            smoothedUpwardVelocityPtsPerSec = Self.ewmaAlpha * clamped + (1.0 - Self.ewmaAlpha) * smoothedUpwardVelocityPtsPerSec
+        }
+        return smoothedUpwardVelocityPtsPerSec
+    }
+}
+
+/// Coarse quantized scroll state so native views only notify the paging policy when direction,
+/// distance band, velocity tier, or boundary state actually transitions (zero per-frame spam).
+public struct ChatScrollQuantizedKey: Sendable, Equatable {
+    public enum Direction: Int, Sendable, Equatable {
+        case idle = 0
+        case upward = 1
+        case downward = -1
+    }
+
+    public enum VelocityTier: Int, Sendable, Equatable {
+        case stationary = 0
+        case slow = 1
+        case normal = 2
+        case fast = 3
+        case fastReversal = -1
+    }
+
+    public let distanceBand: Int
+    public let direction: Direction
+    public let velocityTier: VelocityTier
+    public let isPullingPastTop: Bool
+    public let isDragging: Bool
+    public let isDecelerating: Bool
+    public let hiddenPrefixCount: Int
+    public let oldestLoadedStepIndex: Int
+
+    public static func quantize(
+        signals: ViewportScrollSignals,
+        hiddenPrefixCount: Int,
+        oldestLoadedStepIndex: Int
+    ) -> ChatScrollQuantizedKey {
+        let h = max(1.0, signals.viewportHeightPts)
+        let ratio = max(0.0, signals.distanceToLocalTopPts) / h
+        let band: Int
+        if signals.distanceToLocalTopPts <= 4.0 {
+            band = 0
+        } else if ratio <= 0.25 {
+            band = 1
+        } else if ratio <= 0.75 {
+            band = 2
+        } else if ratio <= 1.5 {
+            band = 3
+        } else if ratio <= 2.5 {
+            band = 4
+        } else if ratio <= 4.0 {
+            band = 5
+        } else {
+            band = 6
+        }
+
+        let v = signals.upwardVelocityPtsPerSec
+        let direction: Direction
+        if v >= ChatHistoryPagingConstants.zeroVelocityEpsilonPtsPerSec {
+            direction = .upward
+        } else if v <= -ChatHistoryPagingConstants.zeroVelocityEpsilonPtsPerSec {
+            direction = .downward
+        } else {
+            direction = .idle
+        }
+
+        let tier: VelocityTier
+        if v <= ChatHistoryPagingConstants.fastDownwardReversalVelocityPtsPerSec {
+            tier = .fastReversal
+        } else if v < ChatHistoryPagingConstants.zeroVelocityEpsilonPtsPerSec {
+            tier = .stationary
+        } else if v <= ChatHistoryPagingConstants.slowVelocityThresholdPtsPerSec {
+            tier = .slow
+        } else if v < ChatHistoryPagingConstants.normalVelocityThresholdPtsPerSec {
+            tier = .normal
+        } else {
+            tier = .fast
+        }
+
+        return ChatScrollQuantizedKey(
+            distanceBand: band,
+            direction: direction,
+            velocityTier: tier,
+            isPullingPastTop: signals.isPullingPastTopEdge,
+            isDragging: signals.isDragging,
+            isDecelerating: signals.isDecelerating,
+            hiddenPrefixCount: hiddenPrefixCount,
+            oldestLoadedStepIndex: oldestLoadedStepIndex
+        )
+    }
+}
+
+/// Per-`(channel, hostId, networkTier)` P90 latency tracker for history page preparation.
+/// Separates success latency samples from failure/cancel statistics and uses conservative cold defaults.
+public final class ChatHistoryLatencyTracker: @unchecked Sendable {
+    public struct BucketKey: Sendable, Hashable {
+        public let channel: String
+        public let hostId: String
+        public let networkTier: NetworkQualityTier
+
+        public init(channel: String, hostId: String, networkTier: NetworkQualityTier) {
+            self.channel = channel
+            self.hostId = hostId
+            self.networkTier = networkTier
+        }
+    }
+
+    public struct BucketStats: Sendable, Equatable {
+        public var successNetworkMsSamples: [Int64] = []
+        public var decodeMergeMsSamples: [Int64] = []
+        public var layoutPrepMsSamples: [Int64] = []
+        public var failureCount: Int = 0
+        public var cancelCount: Int = 0
+    }
+
+    private static let maxSamplesPerBucket: Int = 24
+    private static let maxTrackedBuckets: Int = 64
+
+    private let lock = NSLock()
+    private var buckets: [BucketKey: BucketStats] = [:]
+    private var bucketAccessOrder: [BucketKey] = []
+
+    public init() {}
+
+    public func recordSuccess(
+        channel: String,
+        hostId: String,
+        networkTier: NetworkQualityTier,
+        networkMs: Int64,
+        decodeMergeMs: Int64 = ChatHistoryPagingConstants.defaultDecodeMergePrepMs,
+        layoutPrepMs: Int64 = ChatHistoryPagingConstants.defaultLayoutPrepMs
+    ) {
+        let key = BucketKey(channel: channel, hostId: hostId, networkTier: networkTier)
+        let clampedNet = max(1, min(networkMs, 30_000))
+        let clampedDecode = max(0, min(decodeMergeMs, 5_000))
+        let clampedLayout = max(0, min(layoutPrepMs, 5_000))
+        lock.lock()
+        defer { lock.unlock() }
+        var stats = buckets[key] ?? BucketStats()
+        Self.appendBounded(&stats.successNetworkMsSamples, value: clampedNet)
+        Self.appendBounded(&stats.decodeMergeMsSamples, value: clampedDecode)
+        Self.appendBounded(&stats.layoutPrepMsSamples, value: clampedLayout)
+        buckets[key] = stats
+        touchBucketLocked(key)
+    }
+
+    public func recordFailure(channel: String, hostId: String, networkTier: NetworkQualityTier) {
+        let key = BucketKey(channel: channel, hostId: hostId, networkTier: networkTier)
+        lock.lock()
+        defer { lock.unlock() }
+        var stats = buckets[key] ?? BucketStats()
+        stats.failureCount += 1
+        buckets[key] = stats
+        touchBucketLocked(key)
+    }
+
+    public func recordCancel(channel: String, hostId: String, networkTier: NetworkQualityTier) {
+        let key = BucketKey(channel: channel, hostId: hostId, networkTier: networkTier)
+        lock.lock()
+        defer { lock.unlock() }
+        var stats = buckets[key] ?? BucketStats()
+        stats.cancelCount += 1
+        buckets[key] = stats
+        touchBucketLocked(key)
+    }
+
+    public func statsSnapshot(channel: String, hostId: String, networkTier: NetworkQualityTier) -> BucketStats {
+        let key = BucketKey(channel: channel, hostId: hostId, networkTier: networkTier)
+        lock.lock()
+        defer { lock.unlock() }
+        return buckets[key] ?? BucketStats()
+    }
+
+    /// Returns total estimated preparation time in ms:
+    /// `p90(network) + p90(decode/merge) + p90(layout) + safetyMarginMs`.
+    public func estimatedPrepTimeMs(
+        channel: String,
+        hostId: String,
+        networkTier: NetworkQualityTier
+    ) -> Int64 {
+        let key = BucketKey(channel: channel, hostId: hostId, networkTier: networkTier)
+        lock.lock()
+        let stats = buckets[key]
+        lock.unlock()
+
+        let networkP90 = stats.flatMap { Self.p90($0.successNetworkMsSamples) }
+            ?? Self.conservativeDefaultNetworkMs(channel: channel, networkTier: networkTier)
+        let decodeP90 = stats.flatMap { Self.p90($0.decodeMergeMsSamples) }
+            ?? ChatHistoryPagingConstants.defaultDecodeMergePrepMs
+        let layoutP90 = stats.flatMap { Self.p90($0.layoutPrepMsSamples) }
+            ?? ChatHistoryPagingConstants.defaultLayoutPrepMs
+        return networkP90 + decodeP90 + layoutP90 + ChatHistoryPagingConstants.safetyMarginMs
+    }
+
+    public static func conservativeDefaultNetworkMs(
+        channel: String,
+        networkTier: NetworkQualityTier
+    ) -> Int64 {
+        let isRelay = channel.lowercased().contains("relay") || channel.lowercased().contains("cloud")
+        switch networkTier {
+        case .excellentWiFi:
+            return isRelay ? 650 : 280
+        case .normalWiFi:
+            return isRelay ? 1_100 : 520
+        case .cellular5G:
+            return isRelay ? 1_500 : 850
+        case .weak:
+            return isRelay ? 2_400 : 1_600
+        case .veryWeak, .temporarilyUnreachable:
+            return isRelay ? 3_500 : 2_500
+        }
+    }
+
+    public static func p90(_ samples: [Int64]) -> Int64? {
+        guard !samples.isEmpty else { return nil }
+        let sorted = samples.sorted()
+        let rank = Int(ceil(0.9 * Double(sorted.count))) - 1
+        let idx = max(0, min(sorted.count - 1, rank))
+        return sorted[idx]
+    }
+
+    private static func appendBounded(_ array: inout [Int64], value: Int64) {
+        if array.count >= maxSamplesPerBucket {
+            array.removeFirst()
+        }
+        array.append(value)
+    }
+
+    private func touchBucketLocked(_ key: BucketKey) {
+        bucketAccessOrder.removeAll { $0 == key }
+        bucketAccessOrder.append(key)
+        if bucketAccessOrder.count > Self.maxTrackedBuckets {
+            let evicted = bucketAccessOrder.removeFirst()
+            buckets.removeValue(forKey: evicted)
+        }
+    }
+}
+
+/// Lightweight instrumentation counters for scroll-pagination benchmarks & tests (zero UX overhead).
+public final class ChatHistoryScrollInstrumentation: @unchecked Sendable {
+    public struct Snapshot: Sendable, Equatable {
+        public let firstTriggerTopDistancePts: Double?
+        public let localExpandTriggerCount: Int
+        public let localPrepLatenciesMs: [Double]
+        public let anchorDriftsPts: [Double]
+        public let maxAnchorDriftPts: Double
+        public let topStallCount: Int
+        public let totalTopStallDurationMs: Double
+        public let remotePrefetchStartedCount: Int
+        public let remotePrefetchHitCount: Int
+        public let remotePrefetchCancelledCount: Int
+        public let remotePrefetchWastedBytes: Int64
+        public let remoteExplicitLoadCount: Int
+        public let coalescedInFlightHitCount: Int
+    }
+
+    private static let maxRingSamples: Int = 64
+    private let lock = NSLock()
+    private var firstTriggerTopDistancePts: Double?
+    private var localExpandTriggerCount: Int = 0
+    private var localPrepLatenciesMs: [Double] = []
+    private var anchorDriftsPts: [Double] = []
+    private var maxAnchorDriftPts: Double = 0.0
+    private var topStallCount: Int = 0
+    private var totalTopStallDurationMs: Double = 0.0
+    private var activeTopStallStartedMs: Int64?
+    private var remotePrefetchStartedCount: Int = 0
+    private var remotePrefetchHitCount: Int = 0
+    private var remotePrefetchCancelledCount: Int = 0
+    private var remotePrefetchWastedBytes: Int64 = 0
+    private var remoteExplicitLoadCount: Int = 0
+    private var coalescedInFlightHitCount: Int = 0
+
+    public init() {}
+
+    public func reset() {
+        lock.lock()
+        defer { lock.unlock() }
+        firstTriggerTopDistancePts = nil
+        localExpandTriggerCount = 0
+        localPrepLatenciesMs.removeAll()
+        anchorDriftsPts.removeAll()
+        maxAnchorDriftPts = 0.0
+        topStallCount = 0
+        totalTopStallDurationMs = 0.0
+        activeTopStallStartedMs = nil
+        remotePrefetchStartedCount = 0
+        remotePrefetchHitCount = 0
+        remotePrefetchCancelledCount = 0
+        remotePrefetchWastedBytes = 0
+        remoteExplicitLoadCount = 0
+        coalescedInFlightHitCount = 0
+    }
+
+    public func recordLocalExpandTriggered(distanceFromTopPts: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        if firstTriggerTopDistancePts == nil {
+            firstTriggerTopDistancePts = distanceFromTopPts
+        }
+        localExpandTriggerCount += 1
+    }
+
+    public func recordLocalPrepLatency(ms: Double) {
+        guard ms >= 0 else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        if localPrepLatenciesMs.count >= Self.maxRingSamples {
+            localPrepLatenciesMs.removeFirst()
+        }
+        localPrepLatenciesMs.append(ms)
+    }
+
+    public func recordAnchorDrift(pts: Double) {
+        let absDrift = abs(pts)
+        lock.lock()
+        defer { lock.unlock() }
+        if anchorDriftsPts.count >= Self.maxRingSamples {
+            anchorDriftsPts.removeFirst()
+        }
+        anchorDriftsPts.append(absDrift)
+        if absDrift > maxAnchorDriftPts {
+            maxAnchorDriftPts = absDrift
+        }
+    }
+
+    public func beginTopStallIfNeeded(nowMs: Int64) {
+        lock.lock()
+        defer { lock.unlock() }
+        if activeTopStallStartedMs == nil {
+            activeTopStallStartedMs = nowMs
+            topStallCount += 1
+        }
+    }
+
+    public func endTopStallIfActive(nowMs: Int64) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let started = activeTopStallStartedMs else { return }
+        activeTopStallStartedMs = nil
+        if nowMs >= started {
+            totalTopStallDurationMs += Double(nowMs - started)
+        }
+    }
+
+    public func recordRemotePrefetchStarted() {
+        lock.lock()
+        defer { lock.unlock() }
+        remotePrefetchStartedCount += 1
+    }
+
+    public func recordRemotePrefetchHit() {
+        lock.lock()
+        defer { lock.unlock() }
+        remotePrefetchHitCount += 1
+    }
+
+    public func recordRemotePrefetchCancelled(wastedBytes: Int64 = 0) {
+        lock.lock()
+        defer { lock.unlock() }
+        remotePrefetchCancelledCount += 1
+        if wastedBytes > 0 {
+            remotePrefetchWastedBytes += wastedBytes
+        }
+    }
+
+    public func recordRemotePrefetchAbandoned(wastedBytes: Int64) {
+        guard wastedBytes > 0 else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        remotePrefetchWastedBytes += wastedBytes
+    }
+
+    public func recordRemoteExplicitLoad() {
+        lock.lock()
+        defer { lock.unlock() }
+        remoteExplicitLoadCount += 1
+    }
+
+    public func recordCoalescedInFlightHit() {
+        lock.lock()
+        defer { lock.unlock() }
+        coalescedInFlightHitCount += 1
+    }
+
+    public func snapshot() -> Snapshot {
+        lock.lock()
+        defer { lock.unlock() }
+        return Snapshot(
+            firstTriggerTopDistancePts: firstTriggerTopDistancePts,
+            localExpandTriggerCount: localExpandTriggerCount,
+            localPrepLatenciesMs: localPrepLatenciesMs,
+            anchorDriftsPts: anchorDriftsPts,
+            maxAnchorDriftPts: maxAnchorDriftPts,
+            topStallCount: topStallCount,
+            totalTopStallDurationMs: totalTopStallDurationMs,
+            remotePrefetchStartedCount: remotePrefetchStartedCount,
+            remotePrefetchHitCount: remotePrefetchHitCount,
+            remotePrefetchCancelledCount: remotePrefetchCancelledCount,
+            remotePrefetchWastedBytes: remotePrefetchWastedBytes,
+            remoteExplicitLoadCount: remoteExplicitLoadCount,
+            coalescedInFlightHitCount: coalescedInFlightHitCount
+        )
+    }
+}
+
+/// Deterministic, monotonic-clock shared paging & prefetch state machine mirrored 1:1 from KMP
+/// `ChatHistoryScrollPagingEngine`.
+///
+/// Enforces:
+/// - Pure-local expansion completely decoupled from `isLoadingSteps`, dragging/deceleration, and network.
+/// - Remote speculative prefetch allowed while `hiddenPrefixCount > 0` when ETA to remote gap warrants it.
+/// - Single unified decision path across `POST_ENTRY_IDLE`, `SCROLL_PROGRESS`, and `EXPLICIT_TOP_OR_RETRY`.
+/// - Max 1-page lead budget (`effectiveAdjacentPagePrefetchDepth`), no auto-loop on page arrival.
+/// - Hysteresis (`1.35x`), zero-velocity safety (`1.0 pt/s`), fast downward reversal cancel (`<= -900 pt/s`).
+/// - Failed-boundary pause until explicit retry, data version change, or recovery.
+public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
+    private struct ConversationPagingState {
+        var lastScopeKey: ChatPagingScopeKey
+        var idlePrefetchConsumed: Bool = false
+        var remotePrefetchHysteresisArmed: Bool = true
+        /// Tracks the `oldestLoadedStepIndex` at which the last speculative prefetch was issued
+        /// so arriving pages or list growth NEVER auto-trigger a sweep without forward user progress.
+        var lastSpeculativeAnchorLoadedStepIndex: Int?
+        var inFlightSpeculativeRange: StepInterval?
+        var inFlightExplicitRange: StepInterval?
+        var failedBeforeStepIndex: Int?
+        var failureMessage: String?
+        /// Unconsumed speculative prefetched range (for hit/waste telemetry).
+        var unconsumedPrefetchedRange: StepInterval?
+        var unconsumedPrefetchedBytes: Int64 = 0
+    }
+
+    private let lock = NSLock()
+    private let monotonicClockMs: @Sendable () -> Int64
+    public let latencyTracker: ChatHistoryLatencyTracker
+    public let instrumentation: ChatHistoryScrollInstrumentation
+    private var statesByConversationKey: [String: ConversationPagingState] = [:]
+
+    public init(
+        monotonicClockMs: @escaping @Sendable () -> Int64 = ReadRequestCoordinator.defaultMonotonicClockMs,
+        latencyTracker: ChatHistoryLatencyTracker = ChatHistoryLatencyTracker(),
+        instrumentation: ChatHistoryScrollInstrumentation = ChatHistoryScrollInstrumentation()
+    ) {
+        self.monotonicClockMs = monotonicClockMs
+        self.latencyTracker = latencyTracker
+        self.instrumentation = instrumentation
+    }
+
+    /// Computes the velocity-aware local expand threshold in points for viewport height `H`.
+    public static func localExpandThresholdPts(
+        viewportHeightPts: Double,
+        upwardVelocityPtsPerSec: Double
+    ) -> Double {
+        let h = max(1.0, viewportHeightPts)
+        let v = max(0.0, upwardVelocityPtsPerSec)
+        let multiplier: Double
+        if v <= ChatHistoryPagingConstants.slowVelocityThresholdPtsPerSec {
+            multiplier = ChatHistoryPagingConstants.localSlowThresholdMultiplier
+        } else if v < ChatHistoryPagingConstants.normalVelocityThresholdPtsPerSec {
+            multiplier = ChatHistoryPagingConstants.localNormalThresholdMultiplier
+        } else {
+            multiplier = min(
+                ChatHistoryPagingConstants.localFastMaxMultiplier,
+                max(ChatHistoryPagingConstants.localFastMinMultiplier, ChatHistoryPagingConstants.localFastThresholdMultiplier)
+            )
+        }
+        return max(ChatHistoryPagingConstants.localMinThresholdPts, h * multiplier)
+    }
+
+    /// Computes the ETA-based remote prefetch distance threshold:
+    /// `clamp(upwardVelocity * prepTimeSec, 0.75 * H, 4.0 * H)`.
+    public static func remotePrefetchThresholdPts(
+        viewportHeightPts: Double,
+        upwardVelocityPtsPerSec: Double,
+        prepTimeEstimateMs: Int64
+    ) -> Double {
+        let h = max(1.0, viewportHeightPts)
+        let minT = h * ChatHistoryPagingConstants.remoteMinThresholdMultiplier
+        let maxT = h * ChatHistoryPagingConstants.remoteMaxThresholdMultiplier
+        let prepSec = max(0.0, Double(prepTimeEstimateMs) / 1_000.0)
+        let raw = max(0.0, upwardVelocityPtsPerSec) * prepSec
+        return min(maxT, max(minT, raw))
+    }
+
+    /// Evaluates both local window expansion and remote prefetch/explicit-load decisions for a quantized update.
+    public func evaluate(
+        scope: ChatPagingScopeKey,
+        viewport: ViewportScrollSignals,
+        steps: StepWindowMetrics,
+        localWindow: LocalDisplayWindowMetrics,
+        env: ChatPagingEnvironmentState,
+        triggerSource: ChatHistoryTriggerSource = .scrollProgress,
+        localPageSize: Int = ChatHistoryPagingConstants.defaultLocalPageItems
+    ) -> ChatHistoryPagingDecision {
+        lock.lock()
+        var state = ensureStateLocked(for: scope)
+
+        // Reset failure boundary if data version moved or loaded boundary advanced past it.
+        if let failedIdx = state.failedBeforeStepIndex,
+           failedIdx != steps.nextRemoteGapEndExclusive {
+            state.failedBeforeStepIndex = nil
+            state.failureMessage = nil
+        }
+
+        // If the user has advanced past the previous speculative anchor, re-arm the 1-page speculative slot.
+        if let prevAnchor = state.lastSpeculativeAnchorLoadedStepIndex,
+           steps.oldestLoadedStepIndex < prevAnchor {
+            state.lastSpeculativeAnchorLoadedStepIndex = nil
+            state.remotePrefetchHysteresisArmed = true
+        }
+
+        let safeLocalPageSize = max(1, localPageSize)
+        let localThreshold = Self.localExpandThresholdPts(
+            viewportHeightPts: viewport.viewportHeightPts,
+            upwardVelocityPtsPerSec: viewport.upwardVelocityPtsPerSec
+        )
+
+        // 1. Evaluate PURE-LOCAL expansion (NEVER blocked by isInitialStepsLoading / network / drag / deceleration).
+        let localPlan: LocalExpandPlan = {
+            guard localWindow.hiddenLocalPrefixItemCount > 0 else {
+                return LocalExpandPlan(
+                    shouldExpand: false,
+                    pageSize: safeLocalPageSize,
+                    targetHiddenPrefixCount: 0,
+                    localThresholdPts: localThreshold,
+                    reason: "no-hidden-local-prefix"
+                )
+            }
+            if triggerSource == .explicitTopOrRetry {
+                let targetHidden = max(0, localWindow.hiddenLocalPrefixItemCount - safeLocalPageSize)
+                return LocalExpandPlan(
+                    shouldExpand: true,
+                    pageSize: safeLocalPageSize,
+                    targetHiddenPrefixCount: targetHidden,
+                    localThresholdPts: localThreshold,
+                    reason: "explicit-local-expand"
+                )
+            }
+            guard viewport.hasSettledInitialScroll,
+                  !viewport.isProgrammaticOrBottomSnap,
+                  !viewport.isPullToRefreshActive,
+                  !env.isPullRefreshing else {
+                return LocalExpandPlan(
+                    shouldExpand: false,
+                    pageSize: safeLocalPageSize,
+                    targetHiddenPrefixCount: localWindow.hiddenLocalPrefixItemCount,
+                    localThresholdPts: localThreshold,
+                    reason: "suppressed-cold-or-programmatic"
+                )
+            }
+            let canTriggerWhenPinned = viewport.isPullingPastTopEdge
+            if viewport.isPinnedToBottom && !canTriggerWhenPinned {
+                return LocalExpandPlan(
+                    shouldExpand: false,
+                    pageSize: safeLocalPageSize,
+                    targetHiddenPrefixCount: localWindow.hiddenLocalPrefixItemCount,
+                    localThresholdPts: localThreshold,
+                    reason: "pinned-to-bottom"
+                )
+            }
+            // Allow near-edge low-speed drag or velocity-aware threshold while approaching top.
+            let nearTopEdge = viewport.distanceToLocalTopPts <= max(160.0, viewport.viewportHeightPts * 0.5)
+            let movingDownwardFast = viewport.upwardVelocityPtsPerSec <= ChatHistoryPagingConstants.fastDownwardReversalVelocityPtsPerSec
+            let withinThreshold = viewport.distanceToLocalTopPts <= localThreshold
+            let shouldExpandLocal: Bool
+            let reason: String
+            if viewport.isPullingPastTopEdge {
+                shouldExpandLocal = true
+                reason = "pull-past-top-local-expand"
+            } else if movingDownwardFast {
+                shouldExpandLocal = false
+                reason = "fast-downward-reversal"
+            } else if withinThreshold && (viewport.upwardVelocityPtsPerSec >= ChatHistoryPagingConstants.zeroVelocityEpsilonPtsPerSec || nearTopEdge) {
+                shouldExpandLocal = true
+                reason = viewport.upwardVelocityPtsPerSec >= ChatHistoryPagingConstants.normalVelocityThresholdPtsPerSec
+                    ? "fast-upward-local-expand"
+                    : (nearTopEdge ? "near-edge-local-expand" : "velocity-local-expand")
+            } else {
+                shouldExpandLocal = false
+                reason = "outside-local-threshold"
+            }
+            let targetHidden = shouldExpandLocal
+                ? max(0, localWindow.hiddenLocalPrefixItemCount - safeLocalPageSize)
+                : localWindow.hiddenLocalPrefixItemCount
+            return LocalExpandPlan(
+                shouldExpand: shouldExpandLocal,
+                pageSize: safeLocalPageSize,
+                targetHiddenPrefixCount: targetHidden,
+                localThresholdPts: localThreshold,
+                reason: reason
+            )
+        }()
+
+        // 2. Compute ETA metrics & remote threshold.
+        let prepTimeMs = latencyTracker.estimatedPrepTimeMs(
+            channel: scope.channel,
+            hostId: scope.hostId,
+            networkTier: env.networkTier
+        )
+        let remoteThreshold = Self.remotePrefetchThresholdPts(
+            viewportHeightPts: viewport.viewportHeightPts,
+            upwardVelocityPtsPerSec: viewport.upwardVelocityPtsPerSec,
+            prepTimeEstimateMs: prepTimeMs
+        )
+        let hysteresisExitThreshold = remoteThreshold * ChatHistoryPagingConstants.hysteresisExitMultiplier
+        let clampedLocalTop = max(0.0, viewport.distanceToLocalTopPts)
+        let distanceToRemoteGap = clampedLocalTop + localWindow.estimatedHiddenPrefixHeightPts
+
+        let etaToLocalMs: Int64? = {
+            guard viewport.upwardVelocityPtsPerSec >= ChatHistoryPagingConstants.zeroVelocityEpsilonPtsPerSec else {
+                return nil
+            }
+            return Int64(((clampedLocalTop / viewport.upwardVelocityPtsPerSec) * 1_000.0).rounded())
+        }()
+        let etaToRemoteGapMs: Int64? = {
+            guard viewport.upwardVelocityPtsPerSec >= ChatHistoryPagingConstants.zeroVelocityEpsilonPtsPerSec else {
+                return nil
+            }
+            return Int64(((distanceToRemoteGap / viewport.upwardVelocityPtsPerSec) * 1_000.0).rounded())
+        }()
+
+        // Re-arm hysteresis once user scrolls clearly outside the exit threshold.
+        if distanceToRemoteGap > hysteresisExitThreshold {
+            state.remotePrefetchHysteresisArmed = true
+        }
+
+        // 3. Fast downward reversal cancels in-flight speculative prefetch (preserves explicit P1 tasks).
+        let shouldCancelSpeculative = viewport.upwardVelocityPtsPerSec <= ChatHistoryPagingConstants.fastDownwardReversalVelocityPtsPerSec
+            && state.inFlightSpeculativeRange != nil
+        if shouldCancelSpeculative {
+            state.remotePrefetchHysteresisArmed = true
+        }
+
+        // 4. Target remote range immediately preceding the contiguous cache floor (Unit 1: Server Step Indices).
+        let remotePageSteps = max(1, env.recommendedRemotePageSteps)
+        let nextRemoteRange: StepInterval? = {
+            guard steps.hasRemoteGapBeforeContiguousCache else { return nil }
+            let endExclusive = steps.nextRemoteGapEndExclusive
+            let startInclusive = max(0, endExclusive - remotePageSteps)
+            guard endExclusive > startInclusive else { return nil }
+            return StepInterval(startInclusive: startInclusive, endExclusive: endExclusive)
+        }()
+
+        let isFailedAtCurrentBoundary: Bool = {
+            guard let failedIdx = state.failedBeforeStepIndex else { return false }
+            return failedIdx == steps.nextRemoteGapEndExclusive
+        }()
+
+        // 5. Evaluate unified REMOTE decision across all 3 trigger sources.
+        let remotePlan: RemotePrefetchPlan = {
+            if shouldCancelSpeculative {
+                return RemotePrefetchPlan(
+                    action: .cancelSpeculative,
+                    targetRange: state.inFlightSpeculativeRange,
+                    priority: .p3Preload,
+                    triggerSource: triggerSource,
+                    remoteThresholdPts: remoteThreshold,
+                    distanceToRemoteGapPts: distanceToRemoteGap,
+                    etaToLocalBoundaryMs: etaToLocalMs,
+                    etaToRemoteGapMs: etaToRemoteGapMs,
+                    prepTimeEstimateMs: prepTimeMs,
+                    reason: "fast-downward-reversal-cancel"
+                )
+            }
+
+            // Explicit top reach / manual retry: works online even when speculative prefetch is OFF (cellular/weak/low-power).
+            if triggerSource == .explicitTopOrRetry {
+                guard !env.isCloudSession else {
+                    return Self.noRemotePlan(
+                        triggerSource: triggerSource,
+                        remoteThreshold: remoteThreshold,
+                        distanceToRemoteGap: distanceToRemoteGap,
+                        etaToLocalMs: etaToLocalMs,
+                        etaToRemoteGapMs: etaToRemoteGapMs,
+                        prepTimeMs: prepTimeMs,
+                        reason: "cloud-session-unsupported"
+                    )
+                }
+                guard env.isNetworkReachable else {
+                    return Self.noRemotePlan(
+                        triggerSource: triggerSource,
+                        remoteThreshold: remoteThreshold,
+                        distanceToRemoteGap: distanceToRemoteGap,
+                        etaToLocalMs: etaToLocalMs,
+                        etaToRemoteGapMs: etaToRemoteGapMs,
+                        prepTimeMs: prepTimeMs,
+                        reason: "offline"
+                    )
+                }
+                guard let range = nextRemoteRange else {
+                    return Self.noRemotePlan(
+                        triggerSource: triggerSource,
+                        remoteThreshold: remoteThreshold,
+                        distanceToRemoteGap: distanceToRemoteGap,
+                        etaToLocalMs: etaToLocalMs,
+                        etaToRemoteGapMs: etaToRemoteGapMs,
+                        prepTimeMs: prepTimeMs,
+                        reason: "no-remote-gap"
+                    )
+                }
+                // Explicit retry clears any paused failure at this boundary.
+                state.failedBeforeStepIndex = nil
+                state.failureMessage = nil
+                return RemotePrefetchPlan(
+                    action: .explicitLoad,
+                    targetRange: range,
+                    priority: .p1ActiveChat,
+                    triggerSource: .explicitTopOrRetry,
+                    remoteThresholdPts: remoteThreshold,
+                    distanceToRemoteGapPts: distanceToRemoteGap,
+                    etaToLocalBoundaryMs: etaToLocalMs,
+                    etaToRemoteGapMs: etaToRemoteGapMs,
+                    prepTimeEstimateMs: prepTimeMs,
+                    reason: "explicit-top-or-retry"
+                )
+            }
+
+            // Speculative triggers (POST_ENTRY_IDLE or SCROLL_PROGRESS):
+            // First check pull-past-top when already at remote boundary (hiddenPrefixCount == 0 & no buffered cached steps).
+            if triggerSource == .scrollProgress
+                && viewport.isPullingPastTopEdge
+                && localWindow.hiddenLocalPrefixItemCount == 0
+                && steps.bufferedCachedStepsAboveLoaded == 0
+                && !isFailedAtCurrentBoundary
+                && !env.isCloudSession
+                && env.isNetworkReachable
+                && !env.isPullRefreshing
+                && !env.isInitialStepsLoading
+                && !env.isAwaitingHistoricalPrefix,
+               let range = nextRemoteRange {
+                return RemotePrefetchPlan(
+                    action: .explicitLoad,
+                    targetRange: range,
+                    priority: .p1ActiveChat,
+                    triggerSource: .explicitTopOrRetry,
+                    remoteThresholdPts: remoteThreshold,
+                    distanceToRemoteGapPts: distanceToRemoteGap,
+                    etaToLocalBoundaryMs: etaToLocalMs,
+                    etaToRemoteGapMs: etaToRemoteGapMs,
+                    prepTimeEstimateMs: prepTimeMs,
+                    reason: "pull-past-top-explicit"
+                )
+            }
+
+            // Speculative budget & environment guards.
+            let maxLeadPages = env.effectiveAdjacentPagePrefetchDepth
+            guard maxLeadPages > 0 else {
+                return Self.noRemotePlan(
+                    triggerSource: triggerSource,
+                    remoteThreshold: remoteThreshold,
+                    distanceToRemoteGap: distanceToRemoteGap,
+                    etaToLocalMs: etaToLocalMs,
+                    etaToRemoteGapMs: etaToRemoteGapMs,
+                    prepTimeMs: prepTimeMs,
+                    reason: "speculative-budget-disabled"
+                )
+            }
+            guard !env.isInitialStepsLoading,
+                  !env.isAwaitingHistoricalPrefix,
+                  !env.isPullRefreshing,
+                  !isFailedAtCurrentBoundary,
+                  let range = nextRemoteRange else {
+                return Self.noRemotePlan(
+                    triggerSource: triggerSource,
+                    remoteThreshold: remoteThreshold,
+                    distanceToRemoteGap: distanceToRemoteGap,
+                    etaToLocalMs: etaToLocalMs,
+                    etaToRemoteGapMs: etaToRemoteGapMs,
+                    prepTimeMs: prepTimeMs,
+                    reason: isFailedAtCurrentBoundary ? "paused-at-failed-boundary" : "busy-or-no-gap"
+                )
+            }
+
+            // Enforce max lead = 1 page ahead (`adjacentPagePrefetchDepth`):
+            // If we already buffered >= 1 remote page in cache ahead of the currently loaded window,
+            // or already issued a speculative prefetch for the current loaded anchor, DO NOT sweep!
+            let alreadyHasFullLeadPageBuffered = steps.bufferedCachedStepsAboveLoaded >= remotePageSteps
+            if alreadyHasFullLeadPageBuffered {
+                return Self.noRemotePlan(
+                    triggerSource: triggerSource,
+                    remoteThreshold: remoteThreshold,
+                    distanceToRemoteGap: distanceToRemoteGap,
+                    etaToLocalMs: etaToLocalMs,
+                    etaToRemoteGapMs: etaToRemoteGapMs,
+                    prepTimeMs: prepTimeMs,
+                    reason: "lead-budget-satisfied-by-cache"
+                )
+            }
+            if state.inFlightSpeculativeRange != nil || state.inFlightExplicitRange != nil {
+                return Self.noRemotePlan(
+                    triggerSource: triggerSource,
+                    remoteThreshold: remoteThreshold,
+                    distanceToRemoteGap: distanceToRemoteGap,
+                    etaToLocalMs: etaToLocalMs,
+                    etaToRemoteGapMs: etaToRemoteGapMs,
+                    prepTimeMs: prepTimeMs,
+                    reason: "already-in-flight"
+                )
+            }
+
+            if triggerSource == .postEntryIdle {
+                guard viewport.hasSettledInitialScroll,
+                      !state.idlePrefetchConsumed,
+                      !env.isCascadeStreaming else {
+                    return Self.noRemotePlan(
+                        triggerSource: triggerSource,
+                        remoteThreshold: remoteThreshold,
+                        distanceToRemoteGap: distanceToRemoteGap,
+                        etaToLocalMs: etaToLocalMs,
+                        etaToRemoteGapMs: etaToRemoteGapMs,
+                        prepTimeMs: prepTimeMs,
+                        reason: state.idlePrefetchConsumed ? "idle-already-consumed" : "idle-guard-blocked"
+                    )
+                }
+                return RemotePrefetchPlan(
+                    action: .prefetchToCache,
+                    targetRange: range,
+                    priority: .p3Preload,
+                    triggerSource: .postEntryIdle,
+                    remoteThresholdPts: remoteThreshold,
+                    distanceToRemoteGapPts: distanceToRemoteGap,
+                    etaToLocalBoundaryMs: etaToLocalMs,
+                    etaToRemoteGapMs: etaToRemoteGapMs,
+                    prepTimeEstimateMs: prepTimeMs,
+                    reason: "post-entry-idle-one-shot"
+                )
+            }
+
+            // triggerSource == .scrollProgress:
+            guard viewport.hasSettledInitialScroll,
+                  !viewport.isProgrammaticOrBottomSnap,
+                  !viewport.isPullToRefreshActive,
+                  !viewport.isOverscrollBouncing,
+                  !viewport.isPinnedToBottom else {
+                return Self.noRemotePlan(
+                    triggerSource: triggerSource,
+                    remoteThreshold: remoteThreshold,
+                    distanceToRemoteGap: distanceToRemoteGap,
+                    etaToLocalMs: etaToLocalMs,
+                    etaToRemoteGapMs: etaToRemoteGapMs,
+                    prepTimeMs: prepTimeMs,
+                    reason: "scroll-guard-blocked"
+                )
+            }
+
+            // Zero-velocity safety: stationary viewport never auto-triggers speculative remote scroll prefetch.
+            guard viewport.upwardVelocityPtsPerSec >= ChatHistoryPagingConstants.zeroVelocityEpsilonPtsPerSec else {
+                return Self.noRemotePlan(
+                    triggerSource: triggerSource,
+                    remoteThreshold: remoteThreshold,
+                    distanceToRemoteGap: distanceToRemoteGap,
+                    etaToLocalMs: etaToLocalMs,
+                    etaToRemoteGapMs: etaToRemoteGapMs,
+                    prepTimeMs: prepTimeMs,
+                    reason: "zero-or-downward-velocity"
+                )
+            }
+
+            // No auto-replenish without forward user progress from the last speculative anchor.
+            if let lastAnchor = state.lastSpeculativeAnchorLoadedStepIndex,
+               steps.oldestLoadedStepIndex >= lastAnchor {
+                return Self.noRemotePlan(
+                    triggerSource: triggerSource,
+                    remoteThreshold: remoteThreshold,
+                    distanceToRemoteGap: distanceToRemoteGap,
+                    etaToLocalMs: etaToLocalMs,
+                    etaToRemoteGapMs: etaToRemoteGapMs,
+                    prepTimeMs: prepTimeMs,
+                    reason: "awaiting-forward-user-progress"
+                )
+            }
+
+            guard state.remotePrefetchHysteresisArmed else {
+                return Self.noRemotePlan(
+                    triggerSource: triggerSource,
+                    remoteThreshold: remoteThreshold,
+                    distanceToRemoteGap: distanceToRemoteGap,
+                    etaToLocalMs: etaToLocalMs,
+                    etaToRemoteGapMs: etaToRemoteGapMs,
+                    prepTimeMs: prepTimeMs,
+                    reason: "hysteresis-disarmed"
+                )
+            }
+
+            // Trigger speculative prefetch even when `hiddenLocalPrefixItemCount > 0`
+            // IF total distance to the actual remote gap is within the ETA-based threshold!
+            let etaWarrantsPrefetch = (etaToRemoteGapMs ?? Int64.max) <= prepTimeMs
+            if distanceToRemoteGap <= remoteThreshold || etaWarrantsPrefetch {
+                return RemotePrefetchPlan(
+                    action: .prefetchToCache,
+                    targetRange: range,
+                    priority: .p3Preload,
+                    triggerSource: .scrollProgress,
+                    remoteThresholdPts: remoteThreshold,
+                    distanceToRemoteGapPts: distanceToRemoteGap,
+                    etaToLocalBoundaryMs: etaToLocalMs,
+                    etaToRemoteGapMs: etaToRemoteGapMs,
+                    prepTimeEstimateMs: prepTimeMs,
+                    reason: localWindow.hiddenLocalPrefixItemCount > 0
+                        ? "eta-prefetch-through-hidden-local"
+                        : "eta-prefetch-at-remote-boundary"
+                )
+            }
+
+            return Self.noRemotePlan(
+                triggerSource: triggerSource,
+                remoteThreshold: remoteThreshold,
+                distanceToRemoteGap: distanceToRemoteGap,
+                etaToLocalMs: etaToLocalMs,
+                etaToRemoteGapMs: etaToRemoteGapMs,
+                prepTimeMs: prepTimeMs,
+                reason: "outside-remote-threshold"
+            )
+        }()
+
+        // 6. Compute stable P1 top feedback state (never duplicate banners or local-expand flicker).
+        let topFeedback: ChatHistoryTopFeedbackState = {
+            if localWindow.hiddenLocalPrefixItemCount > 0 || steps.bufferedCachedStepsAboveLoaded > 0 {
+                // Local cached history is immediately available — never show remote spinner/offline/end chrome!
+                return .none
+            }
+            if !steps.hasUnloadedServerHistoryPrefix || steps.oldestLoadedStepIndex == 0 {
+                // Reached step 0 (natural beginning of conversation) when conversation has meaningful history.
+                if localWindow.totalLocalDisplayItemCount > 0 && steps.oldestLoadedStepIndex == 0 {
+                    return ChatHistoryTopFeedbackState(kind: .endOfHistory)
+                }
+                return .none
+            }
+            if state.inFlightExplicitRange != nil || remotePlan.action == .explicitLoad {
+                return ChatHistoryTopFeedbackState(kind: .loadingRemote)
+            }
+            if isFailedAtCurrentBoundary {
+                return ChatHistoryTopFeedbackState(
+                    kind: .retryableError,
+                    failedBeforeStepIndex: state.failedBeforeStepIndex,
+                    errorMessage: state.failureMessage
+                )
+            }
+            if !env.isNetworkReachable {
+                return ChatHistoryTopFeedbackState(kind: .offlineCachedOnly)
+            }
+            if state.inFlightSpeculativeRange != nil && viewport.distanceToLocalTopPts <= max(80.0, viewport.viewportHeightPts * 0.25) {
+                return ChatHistoryTopFeedbackState(kind: .loadingRemote)
+            }
+            return .none
+        }()
+
+        statesByConversationKey[scope.conversationKey] = state
+        lock.unlock()
+
+        return ChatHistoryPagingDecision(
+            localExpandPlan: localPlan,
+            remotePrefetchPlan: remotePlan,
+            topFeedbackState: topFeedback,
+            cancelSpeculativePrefetch: shouldCancelSpeculative,
+            cancelReason: shouldCancelSpeculative ? "fast-downward-reversal" : nil
+        )
+    }
+
+    // MARK: - State Lifecycle Hooks
+
+    public func markRemoteRequestStarted(
+        scope: ChatPagingScopeKey,
+        range: StepInterval,
+        triggerSource: ChatHistoryTriggerSource,
+        oldestLoadedStepIndex: Int
+    ) {
+        lock.lock()
+        var state = ensureStateLocked(for: scope)
+        switch triggerSource {
+        case .postEntryIdle:
+            state.idlePrefetchConsumed = true
+            state.inFlightSpeculativeRange = range
+            state.lastSpeculativeAnchorLoadedStepIndex = oldestLoadedStepIndex
+            state.remotePrefetchHysteresisArmed = false
+            instrumentation.recordRemotePrefetchStarted()
+        case .scrollProgress:
+            state.inFlightSpeculativeRange = range
+            state.lastSpeculativeAnchorLoadedStepIndex = oldestLoadedStepIndex
+            state.remotePrefetchHysteresisArmed = false
+            instrumentation.recordRemotePrefetchStarted()
+        case .explicitTopOrRetry:
+            state.inFlightExplicitRange = range
+            state.failedBeforeStepIndex = nil
+            state.failureMessage = nil
+            instrumentation.recordRemoteExplicitLoad()
+        }
+        statesByConversationKey[scope.conversationKey] = state
+        lock.unlock()
+    }
+
+    public func markRemoteRequestSucceeded(
+        scope: ChatPagingScopeKey,
+        range: StepInterval,
+        triggerSource: ChatHistoryTriggerSource,
+        networkTier: NetworkQualityTier,
+        networkMs: Int64,
+        decodeMergeMs: Int64 = ChatHistoryPagingConstants.defaultDecodeMergePrepMs,
+        layoutPrepMs: Int64 = ChatHistoryPagingConstants.defaultLayoutPrepMs,
+        estimatedBytes: Int64 = 0,
+        revealedImmediately: Bool
+    ) {
+        latencyTracker.recordSuccess(
+            channel: scope.channel,
+            hostId: scope.hostId,
+            networkTier: networkTier,
+            networkMs: networkMs,
+            decodeMergeMs: decodeMergeMs,
+            layoutPrepMs: layoutPrepMs
+        )
+        lock.lock()
+        var state = ensureStateLocked(for: scope)
+        if state.inFlightSpeculativeRange == range {
+            state.inFlightSpeculativeRange = nil
+        }
+        if state.inFlightExplicitRange == range {
+            state.inFlightExplicitRange = nil
+        }
+        if state.failedBeforeStepIndex == range.endExclusive {
+            state.failedBeforeStepIndex = nil
+            state.failureMessage = nil
+        }
+        if triggerSource != .explicitTopOrRetry && !revealedImmediately {
+            state.unconsumedPrefetchedRange = range
+            state.unconsumedPrefetchedBytes = max(0, estimatedBytes)
+        }
+        statesByConversationKey[scope.conversationKey] = state
+        lock.unlock()
+    }
+
+    public func markRemoteRequestFailed(
+        scope: ChatPagingScopeKey,
+        range: StepInterval,
+        triggerSource: ChatHistoryTriggerSource,
+        networkTier: NetworkQualityTier,
+        message: String,
+        recordFailureBoundary: Bool
+    ) {
+        latencyTracker.recordFailure(channel: scope.channel, hostId: scope.hostId, networkTier: networkTier)
+        lock.lock()
+        var state = ensureStateLocked(for: scope)
+        if state.inFlightSpeculativeRange == range {
+            state.inFlightSpeculativeRange = nil
+        }
+        if state.inFlightExplicitRange == range {
+            state.inFlightExplicitRange = nil
+        }
+        if recordFailureBoundary {
+            state.failedBeforeStepIndex = range.endExclusive
+            state.failureMessage = message
+        }
+        statesByConversationKey[scope.conversationKey] = state
+        lock.unlock()
+    }
+
+    public func markRemoteRequestCancelled(
+        scope: ChatPagingScopeKey,
+        range: StepInterval?,
+        networkTier: NetworkQualityTier,
+        wastedBytes: Int64 = 0
+    ) {
+        latencyTracker.recordCancel(channel: scope.channel, hostId: scope.hostId, networkTier: networkTier)
+        instrumentation.recordRemotePrefetchCancelled(wastedBytes: wastedBytes)
+        lock.lock()
+        var state = ensureStateLocked(for: scope)
+        if range == nil || state.inFlightSpeculativeRange == range {
+            state.inFlightSpeculativeRange = nil
+        }
+        state.remotePrefetchHysteresisArmed = true
+        statesByConversationKey[scope.conversationKey] = state
+        lock.unlock()
+    }
+
+    /// Marks that previously prefetched cached steps were consumed/revealed into the visible timeline.
+    public func markPrefetchedRangeConsumed(scope: ChatPagingScopeKey, newOldestLoadedStepIndex: Int) {
+        lock.lock()
+        var state = ensureStateLocked(for: scope)
+        if let unconsumed = state.unconsumedPrefetchedRange,
+           newOldestLoadedStepIndex < unconsumed.endExclusive {
+            state.unconsumedPrefetchedRange = nil
+            state.unconsumedPrefetchedBytes = 0
+            instrumentation.recordRemotePrefetchHit()
+        }
+        if let prevAnchor = state.lastSpeculativeAnchorLoadedStepIndex,
+           newOldestLoadedStepIndex < prevAnchor {
+            state.lastSpeculativeAnchorLoadedStepIndex = nil
+            state.remotePrefetchHysteresisArmed = true
+        }
+        statesByConversationKey[scope.conversationKey] = state
+        lock.unlock()
+    }
+
+    public func clearFailureBoundary(scope: ChatPagingScopeKey) {
+        lock.lock()
+        var state = ensureStateLocked(for: scope)
+        state.failedBeforeStepIndex = nil
+        state.failureMessage = nil
+        statesByConversationKey[scope.conversationKey] = state
+        lock.unlock()
+    }
+
+    /// Resets transient session paging state on conversation switch / background / data rollback,
+    /// accounting any unconsumed speculative bytes as wasted telemetry.
+    public func resetConversationState(scope: ChatPagingScopeKey) {
+        lock.lock()
+        if let existing = statesByConversationKey.removeValue(forKey: scope.conversationKey) {
+            if existing.unconsumedPrefetchedRange != nil && existing.unconsumedPrefetchedBytes > 0 {
+                instrumentation.recordRemotePrefetchAbandoned(wastedBytes: existing.unconsumedPrefetchedBytes)
+            }
+        }
+        lock.unlock()
+    }
+
+    public func isScopeCurrent(_ scope: ChatPagingScopeKey) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let existing = statesByConversationKey[scope.conversationKey] else { return true }
+        return existing.lastScopeKey.connectionGeneration == scope.connectionGeneration
+            && existing.lastScopeKey.dataVersion == scope.dataVersion
+    }
+
+    public func nowMonotonicMs() -> Int64 {
+        monotonicClockMs()
+    }
+
+    private func ensureStateLocked(for scope: ChatPagingScopeKey) -> ConversationPagingState {
+        if var existing = statesByConversationKey[scope.conversationKey] {
+            if existing.lastScopeKey.connectionGeneration != scope.connectionGeneration
+                || existing.lastScopeKey.dataVersion != scope.dataVersion {
+                if existing.unconsumedPrefetchedRange != nil && existing.unconsumedPrefetchedBytes > 0 {
+                    instrumentation.recordRemotePrefetchAbandoned(wastedBytes: existing.unconsumedPrefetchedBytes)
+                }
+                existing = ConversationPagingState(lastScopeKey: scope)
+                statesByConversationKey[scope.conversationKey] = existing
+            }
+            return existing
+        }
+        let fresh = ConversationPagingState(lastScopeKey: scope)
+        statesByConversationKey[scope.conversationKey] = fresh
+        return fresh
+    }
+
+    private static func noRemotePlan(
+        triggerSource: ChatHistoryTriggerSource,
+        remoteThreshold: Double,
+        distanceToRemoteGap: Double,
+        etaToLocalMs: Int64?,
+        etaToRemoteGapMs: Int64?,
+        prepTimeMs: Int64,
+        reason: String
+    ) -> RemotePrefetchPlan {
+        RemotePrefetchPlan(
+            action: .none,
+            targetRange: nil,
+            priority: .p4Background,
+            triggerSource: triggerSource,
+            remoteThresholdPts: remoteThreshold,
+            distanceToRemoteGapPts: distanceToRemoteGap,
+            etaToLocalBoundaryMs: etaToLocalMs,
+            etaToRemoteGapMs: etaToRemoteGapMs,
+            prepTimeEstimateMs: prepTimeMs,
+            reason: reason
+        )
+    }
+}

@@ -299,11 +299,15 @@ public enum ChatTailWindowPolicy {
     /// Resolves the topmost visible content row ID to keep anchored across a timeline update
     /// when older items are prepended above the viewport.
     ///
-    /// Inspects ONLY the topmost visible content row (comparing content-only indices so removing a
-    /// top load-earlier sentinel does not mask a single-row prepend). If that row's content index
-    /// did not increase, any insertions occurred inside or below the viewport (for example,
-    /// expanding a `Worked for` evidence group) and MUST return `nil` so the scroll view never
-    /// jumps down to chase rows pushed below the expanded header.
+    /// Inspects visible content rows in top-to-bottom order (comparing content-only indices so
+    /// removing a top load-earlier sentinel does not mask a single-row prepend).
+    /// - If the topmost visible content row survived AND its content index did NOT increase, any
+    ///   insertions occurred inside or below the viewport (for example, expanding a `Worked for`
+    ///   evidence group) and MUST return `nil` so the scroll view never jumps down to chase rows
+    ///   pushed below the expanded header.
+    /// - If the topmost visible content row disappeared during the update (e.g. re-grouped or
+    ///   re-indexed), falls back to the nearest surviving visible content row whose content index
+    ///   increased (never snapping to bottom as fallback).
     public static func resolveTopPrependAnchorId(
         previousContentIds: [String],
         newContentIds: [String],
@@ -311,15 +315,70 @@ public enum ChatTailWindowPolicy {
         isAutoScrollPinnedToBottom: Bool
     ) -> String? {
         guard !isAutoScrollPinnedToBottom,
-              let topVisibleId = visibleOrderedContentIds.first else {
+              !visibleOrderedContentIds.isEmpty else {
             return nil
         }
-        guard let oldContentIdx = previousContentIds.firstIndex(of: topVisibleId),
-              let newContentIdx = newContentIds.firstIndex(of: topVisibleId),
-              newContentIdx > oldContentIdx else {
-            return nil
+        var oldIndexById: [String: Int] = Dictionary(minimumCapacity: previousContentIds.count)
+        for (idx, id) in previousContentIds.enumerated() where oldIndexById[id] == nil {
+            oldIndexById[id] = idx
         }
-        return topVisibleId
+        var newIndexById: [String: Int] = Dictionary(minimumCapacity: newContentIds.count)
+        for (idx, id) in newContentIds.enumerated() where newIndexById[id] == nil {
+            newIndexById[id] = idx
+        }
+
+        if let topVisibleId = visibleOrderedContentIds.first,
+           let oldIdx = oldIndexById[topVisibleId],
+           let newIdx = newIndexById[topVisibleId] {
+            return newIdx > oldIdx ? topVisibleId : nil
+        }
+
+        // Topmost visible content row disappeared: fall back to the nearest surviving visible content row.
+        for candidateId in visibleOrderedContentIds.dropFirst() {
+            if let oldIdx = oldIndexById[candidateId],
+               let newIdx = newIndexById[candidateId] {
+                return newIdx > oldIdx ? candidateId : nil
+            }
+        }
+        return nil
+    }
+
+    /// Computes a bounded rendered suffix trim when the user has expanded far into older history,
+    /// ensuring scrolling through 3,000+ items never permanently mounts every row in the collection view.
+    /// Returns the number of trailing display items that can be safely trimmed offscreen (`>= 0`).
+    public static func boundedHiddenSuffixCount(
+        totalItemCount: Int,
+        hiddenPrefixCount: Int,
+        currentHiddenSuffixCount: Int,
+        maxRenderedItems: Int,
+        isPinnedToBottom: Bool,
+        distanceFromBottomPts: Double,
+        viewportHeightPts: Double
+    ) -> Int {
+        guard !isPinnedToBottom, totalItemCount > 0 else { return 0 }
+        let safeMax = max(defaultPageSize, maxRenderedItems)
+        let safePrefix = min(max(0, hiddenPrefixCount), totalItemCount)
+        let safeCurrentSuffix = min(max(0, currentHiddenSuffixCount), max(0, totalItemCount - safePrefix))
+        let renderedCount = totalItemCount - safePrefix - safeCurrentSuffix
+        if renderedCount <= safeMax {
+            return safeCurrentSuffix
+        }
+        // Only trim far-below-viewport tail rows when user is at least 3 viewports away from bottom.
+        let safeViewport = max(1.0, viewportHeightPts)
+        guard distanceFromBottomPts >= safeViewport * 3.0 else {
+            return safeCurrentSuffix
+        }
+        let excess = renderedCount - safeMax
+        let maxTrim = max(0, totalItemCount - safePrefix - safeMax)
+        return min(maxTrim, safeCurrentSuffix + excess)
+    }
+
+    /// Re-expands a trimmed trailing suffix by one page as the user scrolls back down toward latest messages.
+    public static func expandNewerPage(
+        currentHiddenSuffixCount: Int,
+        pageSize: Int = defaultPageSize
+    ) -> Int {
+        max(0, currentHiddenSuffixCount - max(1, pageSize))
     }
 }
 
@@ -4315,97 +4374,383 @@ extension AntigravitySessionStore {
         }
     }
 
-    /// Loads one preceding history page (or falls back to full history when remaining prefix fits
-    /// in one page / on Cloud) when the user scrolls near the top, taps retry, or enters a long
-    /// tail-hydrated chat idle (`silentBackgroundPreload = true`).
-    public func loadFullHistoryForCascade(
-        _ cascadeId: String,
-        silentBackgroundPreload: Bool = false
-    ) {
-        guard !cascadeId.isEmpty else { return }
-        if !silentBackgroundPreload && earlierHistoryLoadFailureByCascadeId[cascadeId] != nil {
-            earlierHistoryLoadFailureByCascadeId.removeValue(forKey: cascadeId)
-        }
-        let existingSteps = stepsByCascadeId[cascadeId] ?? []
-        let firstStepIndex = existingSteps.first?.stepIndex ?? 0
+    // MARK: - Unified Earlier-History Paging, Range Cache & Remote Relay
+
+    public func currentPagingScopeKey(for cascadeId: String) -> ChatPagingScopeKey {
+        let summary = summaries.first(where: {
+            $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
+        })
+        let hostId = resolveLiveRelayTargetUuid(
+            rawUuid: summary?.originInstanceUuid,
+            hintHostName: summary?.originHostName
+        ) ?? activeHost.instanceId
+        return ChatPagingScopeKey(
+            accountKey: activeHost.endpointURL.host ?? activeHost.instanceId,
+            channel: activeHost.channel.rawValue,
+            hostId: hostId,
+            cascadeId: cascadeId,
+            connectionGeneration: Int64(hostSwitchGeneration),
+            dataVersion: historyDataVersionByCascadeId[cascadeId] ?? 0
+        )
+    }
+
+    public func currentPagingEnvironmentState(
+        for cascadeId: String,
+        isPullRefreshing: Bool = false,
+        isAwaitingHistoricalPrefix: Bool = false
+    ) -> ChatPagingEnvironmentState {
         let summary = summaries.first(where: {
             $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
         })
         let isCloud = resolveEffectiveCloudRuntime(for: cascadeId, summary: summary)
-        guard firstStepIndex > 0,
+        let budget = currentNetworkBudget()
+        let recommendedSteps = recommendedHistoryPageSize()
+        let circuitOpen = isHistoryCircuitBreakerOpenForTesting
+            ?? (activeHost.channel == .cloudRelay && isSwiftSummaryStreamInShortPollingFallback)
+        return ChatPagingEnvironmentState(
+            networkTier: budget.tier,
+            adjacentPagePrefetchDepth: budget.adjacentPagePrefetchDepth,
+            recommendedRemotePageSteps: recommendedSteps,
+            isNetworkReachable: isDeviceNetworkReachable && !isNetworkingSuspended,
+            isLowPowerMode: isLowPowerModeEnabled,
+            isThermalThrottled: isThermalThrottled,
+            isMemoryUnderPressure: isMemoryUnderPressure,
+            isCircuitBreakerOpen: circuitOpen,
+            enableSpeculativePreload: ConnectionPowerPolicy.enableSpeculativePreload,
+            isCascadeStreaming: isCascadeStreaming && (activeCascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(activeCascadeId, cascadeId)),
+            isCloudSession: isCloud,
+            isVerificationMode: isVerificationMode,
+            isAppInForeground: isAppInForegroundForPaging,
+            isInitialStepsLoading: isLoadingSteps && (stepsByCascadeId[cascadeId]?.isEmpty ?? true),
+            isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
+            isPullRefreshing: isPullRefreshing
+        )
+    }
+
+    /// Returns all covered step intervals combining active visible steps and speculatively prefetched cache steps.
+    public func cachedCoveredStepIntervals(for cascadeId: String) -> [CascadeStep.StepInterval] {
+        let loaded = stepsByCascadeId[cascadeId] ?? []
+        let prefetched = prefetchedHistoryStepsByCascadeId[cascadeId]?.values.map { $0 } ?? []
+        if prefetched.isEmpty {
+            return CascadeStep.coveredStepIntervals(in: loaded)
+        }
+        return CascadeStep.coveredStepIntervals(in: loaded + prefetched)
+    }
+
+    /// Returns the oldest server step index contiguously covered in local cache immediately preceding
+    /// `beforeStepIndex`, strictly stopping at the first cache hole.
+    public func cachedContiguousFloorBefore(cascadeId: String, beforeStepIndex: Int) -> Int {
+        let clampedBefore = max(0, beforeStepIndex)
+        guard clampedBefore > 0 else { return 0 }
+        let intervals = cachedCoveredStepIntervals(for: cascadeId)
+        var floor = clampedBefore
+        // Walk intervals from highest to lowest to find contiguous coverage reaching `floor`.
+        for interval in intervals.reversed() {
+            if interval.startIndex <= floor && interval.endIndexExclusive >= floor {
+                floor = interval.startIndex
+            } else if interval.endIndexExclusive < floor {
+                break
+            }
+        }
+        return floor
+    }
+
+    /// Returns the number of contiguous prefetched cached steps buffered immediately above
+    /// `stepsByCascadeId[cascadeId].first?.stepIndex` (0 when no contiguous prefix is cached).
+    public func bufferedCachedStepsAboveLoaded(for cascadeId: String) -> Int {
+        guard let oldestLoaded = stepsByCascadeId[cascadeId]?.first?.stepIndex, oldestLoaded > 0 else {
+            return 0
+        }
+        let contiguousFloor = cachedContiguousFloorBefore(cascadeId: cascadeId, beforeStepIndex: oldestLoaded)
+        return max(0, oldestLoaded - contiguousFloor)
+    }
+
+    /// Bumps the per-cascade data version and clears stale prefetched range cache (e.g. on revert/rollback).
+    public func invalidateHistoryPagingDataVersion(for cascadeId: String, reason: String) {
+        guard !cascadeId.isEmpty else { return }
+        historyDataVersionByCascadeId[cascadeId] = (historyDataVersionByCascadeId[cascadeId] ?? 0) &+ 1
+        prefetchedHistoryStepsByCascadeId.removeValue(forKey: cascadeId)
+        earlierHistoryLoadFailureByCascadeId.removeValue(forKey: cascadeId)
+        cancelSpeculativeHistoryPrefetch(cascadeId: cascadeId, reason: reason)
+        let scope = currentPagingScopeKey(for: cascadeId)
+        historyPagingEngine.resetConversationState(scope: scope)
+        let coordinator = historyReadCoordinator
+        Task {
+            await coordinator.invalidateResource(
+                targetHostId: scope.hostId,
+                resourceId: cascadeId,
+                reason: .revert
+            )
+        }
+    }
+
+    public func clearHistoryPagingFailureBoundary(for cascadeId: String) {
+        guard !cascadeId.isEmpty else { return }
+        earlierHistoryLoadFailureByCascadeId.removeValue(forKey: cascadeId)
+        historyPagingEngine.clearFailureBoundary(scope: currentPagingScopeKey(for: cascadeId))
+    }
+
+    /// Cancels any in-flight speculative prefetch waiter task without cancelling explicit P1 user loads.
+    public func cancelSpeculativeHistoryPrefetch(cascadeId: String? = nil, reason: String) {
+        if let targetCid = cascadeId,
+           let activeSpecCid = speculativeHistoryPrefetchCascadeId,
+           targetCid != activeSpecCid {
+            return
+        }
+        guard let task = speculativeHistoryPrefetchTask else { return }
+        let cancelledCid = speculativeHistoryPrefetchCascadeId ?? cascadeId ?? activeCascadeId
+        speculativeHistoryPrefetchTaskToken &+= 1
+        speculativeHistoryPrefetchTask = nil
+        speculativeHistoryPrefetchCascadeId = nil
+        task.cancel()
+        if !cancelledCid.isEmpty {
+            let scope = currentPagingScopeKey(for: cancelledCid)
+            let tier = currentNetworkBudget().tier
+            historyPagingEngine.markRemoteRequestCancelled(scope: scope, range: nil, networkTier: tier)
+            kmpEngine?.cancelSpeculativeHistoryPrefetch(cascadeId: cancelledCid, reason: reason)
+        }
+    }
+
+    /// Promotes up to `maxSteps` contiguous prefetched steps from `prefetchedHistoryStepsByCascadeId`
+    /// into `stepsByCascadeId` + off-main projection when the user scrolls up to consume buffered history.
+    /// Returns `true` when cached steps were promoted into the active timeline.
+    @discardableResult
+    public func revealCachedEarlierHistoryPage(
+        cascadeId: String,
+        maxSteps: Int = 60
+    ) async -> Bool {
+        guard !cascadeId.isEmpty,
+              let existingSteps = stepsByCascadeId[cascadeId],
+              let oldestLoaded = existingSteps.first?.stepIndex,
+              oldestLoaded > 0,
+              var cachedBucket = prefetchedHistoryStepsByCascadeId[cascadeId],
+              !cachedBucket.isEmpty else {
+            return false
+        }
+        let contiguousFloor = cachedContiguousFloorBefore(cascadeId: cascadeId, beforeStepIndex: oldestLoaded)
+        guard contiguousFloor < oldestLoaded else { return false }
+
+        let targetStart = max(contiguousFloor, oldestLoaded - max(1, maxSteps))
+        var promoted: [CascadeStep] = []
+        promoted.reserveCapacity(oldestLoaded - targetStart)
+        for idx in targetStart..<oldestLoaded {
+            if let step = cachedBucket.removeValue(forKey: idx) {
+                promoted.append(step)
+            }
+        }
+        guard !promoted.isEmpty else { return false }
+        if cachedBucket.isEmpty {
+            prefetchedHistoryStepsByCascadeId.removeValue(forKey: cascadeId)
+        } else {
+            prefetchedHistoryStepsByCascadeId[cascadeId] = cachedBucket
+        }
+
+        let confirmedBase = confirmedServerSteps(for: cascadeId)
+        let hadPendingOptimistic = hasPendingOptimisticUserTurn(for: cascadeId)
+        let preserveSteers = !hadPendingOptimistic
+        let mergeResult = await Task.detached(priority: .userInitiated) {
+            let mergedConfirmed = AntigravitySessionStore.mergeConfirmedServerPrefix(
+                existingConfirmed: confirmedBase,
+                incoming: promoted + existingSteps
+            )
+            let mergedPrefix = AntigravitySessionStore.mergeIncomingStepsPreservingCachedPrefix(
+                existing: confirmedBase,
+                incoming: mergedConfirmed,
+                preserveUnmatchedRecentSteers: preserveSteers,
+                steerSourceSteps: existingSteps
+            )
+            return (mergedConfirmed, mergedPrefix)
+        }.value
+
+        confirmedServerStepsByCascadeId[cascadeId] = mergeResult.0
+        let effective = mergeRemoteStepsPreservingOptimisticTurn(
+            cascadeId: cascadeId,
+            remoteSteps: mergeResult.1
+        )
+        if !isVerificationMode && effective.count > 40 {
+            scheduleOffMainChatProjection(
+                cascadeId: cascadeId,
+                steps: effective,
+                includeEmbedHarvest: true,
+                applyStepsToStore: true
+            )
+            await activeDisplayProjectionTasks[cascadeId]?.value
+        } else {
+            stepsByCascadeId[cascadeId] = effective
+            harvestEmbedResources(from: effective)
+        }
+        let newOldest = effective.first?.stepIndex ?? oldestLoaded
+        historyPagingEngine.markPrefetchedRangeConsumed(
+            scope: currentPagingScopeKey(for: cascadeId),
+            newOldestLoadedStepIndex: newOldest
+        )
+        if newOldest == 0 {
+            let storeRef = projectionStore
+            Task(priority: .utility) {
+                await storeRef.saveProjectedSteps(effective, for: cascadeId)
+            }
+        }
+        return true
+    }
+
+    /// Unified single entry for all 3 earlier-history triggers (`POST_ENTRY_IDLE`, `SCROLL_PROGRESS`,
+    /// and `EXPLICIT_TOP_OR_RETRY`).
+    ///
+    /// - Coalesces overlapping in-flight requests and subtracts already-cached/in-flight intervals via
+    ///   `ReadRequestCoordinator.executeStepRange`.
+    /// - Promotes in-flight speculative prefetches (`P2`/`P3`) to `P1` when an explicit demand arrives.
+    /// - Writes speculative prefetches (`applyToVisibleTimeline == false`) into `prefetchedHistoryStepsByCascadeId`
+    ///   without mutating `stepsByCascadeId` or dumping unrequested rows into a scrolling list.
+    /// - Rejects stale responses on conversation switch, host switch, or data version rollback.
+    @discardableResult
+    public func requestEarlierHistoryPage(
+        cascadeId: String,
+        triggerSource: ChatHistoryTriggerSource,
+        beforeStepIndex explicitBeforeStepIndex: Int? = nil,
+        pageSize explicitPageSize: Int? = nil,
+        applyToVisibleTimeline explicitApplyToTimeline: Bool? = nil
+    ) -> Task<Void, Never>? {
+        guard !cascadeId.isEmpty else { return nil }
+        let isExplicit = (triggerSource == .explicitTopOrRetry)
+        let applyToVisibleTimeline = explicitApplyToTimeline ?? isExplicit
+
+        if isExplicit && earlierHistoryLoadFailureByCascadeId[cascadeId] != nil {
+            earlierHistoryLoadFailureByCascadeId.removeValue(forKey: cascadeId)
+            historyPagingEngine.clearFailureBoundary(scope: currentPagingScopeKey(for: cascadeId))
+        }
+
+        let existingSteps = stepsByCascadeId[cascadeId] ?? []
+        let oldestLoadedIndex = existingSteps.first?.stepIndex ?? 0
+        let contiguousCacheFloor = cachedContiguousFloorBefore(cascadeId: cascadeId, beforeStepIndex: oldestLoadedIndex)
+        let targetBeforeIndex = explicitBeforeStepIndex ?? (applyToVisibleTimeline ? oldestLoadedIndex : contiguousCacheFloor)
+
+        let summary = summaries.first(where: {
+            $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
+        })
+        let isCloud = resolveEffectiveCloudRuntime(for: cascadeId, summary: summary)
+
+        // If explicit demand can already be satisfied from contiguous local range cache, reveal immediately!
+        if isExplicit && applyToVisibleTimeline && contiguousCacheFloor < oldestLoadedIndex {
+            let revealTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                let pageSize = explicitPageSize ?? self.recommendedHistoryPageSize()
+                _ = await self.revealCachedEarlierHistoryPage(cascadeId: cascadeId, maxSteps: pageSize)
+            }
+            earlierHistoryPageTask = revealTask
+            return revealTask
+        }
+
+        guard targetBeforeIndex > 0,
               !isCloud,
               !isNetworkingSuspended,
               isDeviceNetworkReachable else {
-            if !silentBackgroundPreload && firstStepIndex > 0 && !isCloud {
+            if isExplicit && targetBeforeIndex > 0 && !isCloud {
                 earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
-                    beforeStepIndex: firstStepIndex,
+                    beforeStepIndex: targetBeforeIndex,
                     message: "Offline. Reconnect to load earlier messages."
                 )
             }
-            return
+            return nil
         }
+
         let engine = kmpEngine
         let fallbackRpcClient = engine == nil ? rpcClient : nil
         guard engine != nil || fallbackRpcClient != nil else {
-            if !silentBackgroundPreload {
+            if isExplicit {
                 earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
-                    beforeStepIndex: firstStepIndex,
+                    beforeStepIndex: targetBeforeIndex,
                     message: "Host is offline."
                 )
             }
-            return
-        }
-        if silentBackgroundPreload && (stepPollingTask != nil || loadingEarlierHistoryCascadeId != nil) {
-            return
+            return nil
         }
         let runtime = DeadlineSyncRuntimeRegistry.state(for: self)
-        let pageKey = "\(cascadeId)|\(firstStepIndex)"
-        // Coalesce compatible in-flight paging requests for the same `(cascadeId, beforeStepIndex)`
+        let pageKey = "\(cascadeId)|\(targetBeforeIndex)"
+        // Coalesce compatible in-flight explicit paging requests for the same `(cascadeId, targetBeforeIndex)`
         // instead of cancelling and re-sending; once finished/failed, an explicit user retry starts
         // a fresh `OperationDeadlineBudget`.
-        if !silentBackgroundPreload,
+        if isExplicit,
            loadingEarlierHistoryCascadeId == cascadeId,
-           stepPollingTask != nil,
+           earlierHistoryPageTask != nil,
            runtime.inFlightHistoryPageKey == pageKey {
-            return
+            return earlierHistoryPageTask
         }
 
-        stepPollingTask?.cancel()
-        stepPollingTask = nil
-        activeStepSyncCascadeId = cascadeId
-        inFlightStepSyncCascadeId = cascadeId
-        loadingEarlierHistoryCascadeId = cascadeId
-        runtime.inFlightHistoryPageKey = pageKey
-        activeStepSyncPollsUntilIdle = false
-        isSleepingBetweenStepPolls = false
-        stepSyncGeneration &+= 1
-        let generation = stepSyncGeneration
-        if !silentBackgroundPreload {
-            isLoadingSteps = true
+        // Speculative trigger respects already-running explicit load or same-cascade speculative prefetch.
+        if !isExplicit {
+            if loadingEarlierHistoryCascadeId == cascadeId || speculativeHistoryPrefetchTask != nil {
+                return speculativeHistoryPrefetchTask
+            }
         }
-        let knownCount = max(summary?.stepCount ?? 0, CascadeStep.coveredStepExtent(in: existingSteps))
+
+        let adaptivePageSize = max(1, explicitPageSize ?? recommendedHistoryPageSize())
+        let rangeStart = max(0, targetBeforeIndex - adaptivePageSize)
+        guard targetBeforeIndex > rangeStart else { return nil }
+        let requestedInterval = StepInterval(startInclusive: rangeStart, endExclusive: targetBeforeIndex)
+
+        let scope = currentPagingScopeKey(for: cascadeId)
+        let budget = currentNetworkBudget()
+        let networkTier = budget.tier
+        // Strictly authoritative total from summary metadata — NEVER fabricate from `coveredStepExtent`,
+        // which would falsely report a small bounded total on a sparse slice and unlock legacy fallback.
+        let knownCount = max(0, summary?.stepCount ?? 0)
         let originUuid = resolveLiveRelayTargetUuid(
             rawUuid: summary?.originInstanceUuid,
             hintHostName: summary?.originHostName
         )
         let confirmedBase = confirmedServerSteps(for: cascadeId)
+        let readCoordinator = historyReadCoordinator
+        let pagingEngine = historyPagingEngine
         let isTargetHealthy = isSummaryHostOnline(summary)
         let hostKey = originUuid ?? activeHost.instanceId
-        stepPollingTask = Task { [weak self] in
+        let readScopeKey = StepRangeScopeKey(
+            accountContextHash: scope.accountKey,
+            channel: scope.channel,
+            targetHostId: scope.hostId,
+            resourceId: cascadeId,
+            method: "GetCascadeTrajectorySteps",
+            connectionGeneration: scope.connectionGeneration
+        )
+        let requestPriority: ReadRequestPriority = {
+            switch triggerSource {
+            case .explicitTopOrRetry: return .p1ActiveChat
+            case .scrollProgress: return .p3Preload
+            case .postEntryIdle: return .p4Background
+            }
+        }()
+
+        let taskToken: UInt64
+        if isExplicit {
+            earlierHistoryExplicitTaskToken &+= 1
+            taskToken = earlierHistoryExplicitTaskToken
+            loadingEarlierHistoryCascadeId = cascadeId
+            runtime.inFlightHistoryPageKey = pageKey
+        } else {
+            speculativeHistoryPrefetchTaskToken &+= 1
+            taskToken = speculativeHistoryPrefetchTaskToken
+        }
+        pagingEngine.markRemoteRequestStarted(
+            scope: scope,
+            range: requestedInterval,
+            triggerSource: triggerSource,
+            oldestLoadedStepIndex: oldestLoadedIndex
+        )
+        let startedMs = pagingEngine.nowMonotonicMs()
+        let capturedHostGen = hostSwitchGeneration
+        let capturedDataVersion = scope.dataVersion
+
+        let task = Task { @MainActor [weak self] in
             defer {
-                if let self, self.stepSyncGeneration == generation {
-                    if !silentBackgroundPreload,
-                       (self.activeCascadeId == cascadeId
-                        || AntigravityCloudDetector.matchesCascadeIdentifier(self.activeCascadeId, cascadeId)) {
-                        self.isLoadingSteps = false
+                if let self {
+                    if isExplicit && self.earlierHistoryExplicitTaskToken == taskToken {
+                        if self.loadingEarlierHistoryCascadeId == cascadeId {
+                            self.loadingEarlierHistoryCascadeId = nil
+                        }
+                        self.earlierHistoryPageTask = nil
                     }
-                    self.stepPollingTask = nil
-                    self.activeStepSyncCascadeId = nil
-                    if self.inFlightStepSyncCascadeId == cascadeId {
-                        self.inFlightStepSyncCascadeId = nil
-                    }
-                    if self.loadingEarlierHistoryCascadeId == cascadeId {
-                        self.loadingEarlierHistoryCascadeId = nil
+                    if !isExplicit && self.speculativeHistoryPrefetchTaskToken == taskToken {
+                        self.speculativeHistoryPrefetchTask = nil
+                        self.speculativeHistoryPrefetchCascadeId = nil
                     }
                     let box = DeadlineSyncRuntimeRegistry.state(for: self)
                     if box.inFlightHistoryPageKey == pageKey {
@@ -4415,92 +4760,182 @@ extension AntigravitySessionStore {
                 }
             }
             guard let self else { return }
-            let budget = OperationDeadlineBudget(
+            let deadlineBudget = OperationDeadlineBudget(
                 kind: .historyPageLoad,
                 clockMs: self.deadlineBudgetClockMs
             )
-            let uxHintTask: Task<Void, Never>? = (!silentBackgroundPreload && budget.uxHintAfterMs != nil) ? Task { [weak self] in
-                guard let hintMs = budget.uxHintAfterMs else { return }
+            let uxHintTask: Task<Void, Never>? = (isExplicit && deadlineBudget.uxHintAfterMs != nil) ? Task { [weak self] in
+                guard let hintMs = deadlineBudget.uxHintAfterMs else { return }
                 try? await Task.sleep(nanoseconds: UInt64(max(0, hintMs)) * 1_000_000)
-                guard !Task.isCancelled, let self, self.stepSyncGeneration == generation else { return }
-                if budget.shouldShowUxHint() {
+                guard !Task.isCancelled,
+                      let self,
+                      self.earlierHistoryExplicitTaskToken == taskToken,
+                      self.hostSwitchGeneration == capturedHostGen else { return }
+                if deadlineBudget.shouldShowUxHint() {
                     DeadlineSyncRuntimeRegistry.state(for: self).historyPageUxHintCascadeIds.insert(cascadeId)
                 }
             } : nil
             defer { uxHintTask?.cancel() }
             do {
-                let adaptivePageSize = self.recommendedHistoryPageSize()
-                let fetchedSteps: [CascadeStep]
-                if let engine {
-                    fetchedSteps = try await self.executeBoundedHistoryPageFetch(
-                        cascadeId: cascadeId,
-                        beforeStepIndex: firstStepIndex,
-                        pageSize: adaptivePageSize,
-                        isSpeculativePreload: silentBackgroundPreload,
-                        hostKey: hostKey,
-                        isTargetHealthy: isTargetHealthy,
-                        allowShrinkRetry: false,
-                        budget: budget
-                    ) { _, _, _ in
-                        try await engine.loadEarlierHistoryPage(
-                            cascadeId: cascadeId,
-                            beforeStepIndex: firstStepIndex,
-                            pageSize: adaptivePageSize,
-                            knownStepCount: knownCount,
-                            isCloud: false,
-                            instanceUuidOverride: originUuid
-                        )
+                let options = ReadExecutionOptions(
+                    ttlMs: 30_000,
+                    priority: requestPriority,
+                    strength: .standard,
+                    graceMs: (isExplicit ? LastConsumerGracePolicy.medium500ms : LastConsumerGracePolicy.short300ms).graceMs
+                )
+                let outcome = try await readCoordinator.executeStepRange(
+                    scopeKey: readScopeKey,
+                    requestedInterval: requestedInterval,
+                    options: options,
+                    stepIndexOf: { $0.stepIndex },
+                    fetchDelta: { deltaInterval, _ in
+                        if let engine {
+                            // Route speculative prefetches through cache-only `prefetchEarlierHistoryPageToCache`
+                            // so KMP writes strictly to its range cache without mutating visible timeline state;
+                            // route explicit user demand through `loadEarlierHistoryPage` (0-RTT cache hit or P1).
+                            let engineSteps = try await self.executeBoundedHistoryPageFetch(
+                                cascadeId: cascadeId,
+                                beforeStepIndex: deltaInterval.endExclusive,
+                                pageSize: deltaInterval.length,
+                                isSpeculativePreload: !isExplicit,
+                                hostKey: hostKey,
+                                isTargetHealthy: isTargetHealthy,
+                                allowShrinkRetry: false,
+                                budget: deadlineBudget
+                            ) { _, _, _ in
+                                if applyToVisibleTimeline {
+                                    return try await engine.loadEarlierHistoryPage(
+                                        cascadeId: cascadeId,
+                                        beforeStepIndex: deltaInterval.endExclusive,
+                                        pageSize: deltaInterval.length,
+                                        knownStepCount: knownCount,
+                                        isCloud: false,
+                                        instanceUuidOverride: originUuid
+                                    )
+                                } else {
+                                    return try await engine.prefetchEarlierHistoryPageToCache(
+                                        cascadeId: cascadeId,
+                                        beforeStepIndex: deltaInterval.endExclusive,
+                                        pageSize: deltaInterval.length,
+                                        knownStepCount: knownCount,
+                                        isCloud: false,
+                                        instanceUuidOverride: originUuid,
+                                        isPostEntryIdle: triggerSource == .postEntryIdle
+                                    )
+                                }
+                            }
+                            return engineSteps
+                                .filter { $0.stepIndex >= deltaInterval.startInclusive && $0.stepIndex < deltaInterval.endExclusive }
+                                .sorted { $0.stepIndex < $1.stepIndex }
+                        } else if let fallbackRpcClient {
+                            let raw = try await self.executeBoundedHistoryPageFetch(
+                                cascadeId: cascadeId,
+                                beforeStepIndex: deltaInterval.endExclusive,
+                                pageSize: deltaInterval.length,
+                                isSpeculativePreload: !isExplicit,
+                                hostKey: hostKey,
+                                isTargetHealthy: isTargetHealthy,
+                                allowShrinkRetry: true,
+                                budget: deadlineBudget
+                            ) { startIdx, endIdx, stageTimeoutMs in
+                                try await fallbackRpcClient.fetchBoundedHistoryPage(
+                                    cascadeId: cascadeId,
+                                    startIndex: startIdx,
+                                    endIndexExclusive: endIdx,
+                                    knownStepCount: knownCount,
+                                    isCloud: false,
+                                    instanceUuidOverride: originUuid,
+                                    timeoutSeconds: Double(stageTimeoutMs) / 1000.0
+                                )
+                            }
+                            return try AntigravityRPCClient.validateAndSliceBoundedHistoryPage(
+                                raw,
+                                requestedStart: deltaInterval.startInclusive,
+                                requestedEndExclusive: deltaInterval.endExclusive
+                            )
+                        } else {
+                            return []
+                        }
                     }
-                } else if let fallbackRpcClient {
-                    let pageSlice = try await self.executeBoundedHistoryPageFetch(
-                        cascadeId: cascadeId,
-                        beforeStepIndex: firstStepIndex,
-                        pageSize: adaptivePageSize,
-                        isSpeculativePreload: silentBackgroundPreload,
-                        hostKey: hostKey,
-                        isTargetHealthy: isTargetHealthy,
-                        allowShrinkRetry: true,
-                        budget: budget
-                    ) { startIdx, endIdx, stageTimeoutMs in
-                        try await fallbackRpcClient.fetchBoundedHistoryPage(
-                            cascadeId: cascadeId,
-                            startIndex: startIdx,
-                            endIndexExclusive: endIdx,
-                            knownStepCount: knownCount,
-                            isCloud: false,
-                            instanceUuidOverride: originUuid,
-                            timeoutSeconds: Double(stageTimeoutMs) / 1000.0
-                        )
-                    }
-                    if pageSlice.isEmpty {
-                        fetchedSteps = []
-                    } else {
-                        var byIdx: [Int: CascadeStep] = [:]
-                        byIdx.reserveCapacity(existingSteps.count + pageSlice.count)
-                        for step in existingSteps { byIdx[step.stepIndex] = step }
-                        for step in pageSlice { byIdx[step.stepIndex] = step }
-                        fetchedSteps = byIdx.values.sorted { $0.stepIndex < $1.stepIndex }
-                    }
-                } else {
-                    fetchedSteps = []
+                )
+
+                guard !Task.isCancelled,
+                      self.hostSwitchGeneration == capturedHostGen,
+                      (self.historyDataVersionByCascadeId[cascadeId] ?? 0) == capturedDataVersion else {
+                    return
                 }
-                guard !Task.isCancelled, self.stepSyncGeneration == generation else { return }
-                guard !fetchedSteps.isEmpty else {
-                    if !silentBackgroundPreload {
+
+                if !outcome.inFlightIntervalsJoined.isEmpty {
+                    pagingEngine.instrumentation.recordCoalescedInFlightHit()
+                }
+                let networkMs = max(1, pagingEngine.nowMonotonicMs() - startedMs)
+                let fetchedPage = outcome.steps
+                guard !fetchedPage.isEmpty else {
+                    pagingEngine.markRemoteRequestFailed(
+                        scope: scope,
+                        range: requestedInterval,
+                        triggerSource: triggerSource,
+                        networkTier: networkTier,
+                        message: "No earlier messages returned.",
+                        recordFailureBoundary: true
+                    )
+                    if isExplicit {
                         self.earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
-                            beforeStepIndex: firstStepIndex,
+                            beforeStepIndex: targetBeforeIndex,
                             message: "No earlier messages returned."
                         )
                     }
                     return
                 }
+
+                let estimatedBytes = Int64(fetchedPage.count) * self.adaptiveNetworkTracker.currentEwmaBytesPerStep(cascadeId: cascadeId)
+
+                if !applyToVisibleTimeline {
+                    // Write speculative remote page strictly to range cache — NEVER dump into visible scrolling list.
+                    var bucket = self.prefetchedHistoryStepsByCascadeId[cascadeId] ?? [:]
+                    for step in fetchedPage {
+                        bucket[step.stepIndex] = step
+                    }
+                    self.prefetchedHistoryStepsByCascadeId[cascadeId] = bucket
+                    pagingEngine.markRemoteRequestSucceeded(
+                        scope: scope,
+                        range: requestedInterval,
+                        triggerSource: triggerSource,
+                        networkTier: networkTier,
+                        networkMs: networkMs,
+                        estimatedBytes: estimatedBytes,
+                        revealedImmediately: false
+                    )
+                    return
+                }
+
+                // Merge fetched range + any contiguous cached steps into active visible timeline.
+                let mergeStartedMs = pagingEngine.nowMonotonicMs()
                 let currentCached = self.stepsByCascadeId[cascadeId] ?? []
+                var combinedIncoming = fetchedPage
+                if var prefetchedBucket = self.prefetchedHistoryStepsByCascadeId[cascadeId], !prefetchedBucket.isEmpty {
+                    for idx in requestedInterval.startInclusive..<oldestLoadedIndex {
+                        if let cached = prefetchedBucket.removeValue(forKey: idx) {
+                            combinedIncoming.append(cached)
+                        }
+                    }
+                    if prefetchedBucket.isEmpty {
+                        self.prefetchedHistoryStepsByCascadeId.removeValue(forKey: cascadeId)
+                    } else {
+                        self.prefetchedHistoryStepsByCascadeId[cascadeId] = prefetchedBucket
+                    }
+                }
+
                 let hadPendingOptimistic = self.hasPendingOptimisticUserTurn(for: cascadeId)
                 let preserveSteers = !hadPendingOptimistic
                 let mergeResult = await Task.detached(priority: .userInitiated) {
+                    var byIdx: [Int: CascadeStep] = Dictionary(minimumCapacity: currentCached.count + combinedIncoming.count)
+                    for step in currentCached { byIdx[step.stepIndex] = step }
+                    for step in combinedIncoming { byIdx[step.stepIndex] = step }
+                    let stitched = byIdx.values.sorted { $0.stepIndex < $1.stepIndex }
                     let mergedConfirmed = AntigravitySessionStore.mergeConfirmedServerPrefix(
                         existingConfirmed: confirmedBase,
-                        incoming: fetchedSteps
+                        incoming: stitched
                     )
                     let mergedPrefix = AntigravitySessionStore.mergeIncomingStepsPreservingCachedPrefix(
                         existing: confirmedBase,
@@ -4510,22 +4945,41 @@ extension AntigravitySessionStore {
                     )
                     return (mergedConfirmed, mergedPrefix)
                 }.value
-                guard !Task.isCancelled, self.stepSyncGeneration == generation else { return }
+
+                guard !Task.isCancelled,
+                      self.hostSwitchGeneration == capturedHostGen,
+                      (self.historyDataVersionByCascadeId[cascadeId] ?? 0) == capturedDataVersion else {
+                    return
+                }
+                let decodeMergeMs = max(0, pagingEngine.nowMonotonicMs() - mergeStartedMs)
                 self.confirmedServerStepsByCascadeId[cascadeId] = mergeResult.0
                 let effective = self.mergeRemoteStepsPreservingOptimisticTurn(
                     cascadeId: cascadeId,
                     remoteSteps: mergeResult.1
                 )
-                if (effective.first?.stepIndex ?? firstStepIndex) >= firstStepIndex {
-                    if !silentBackgroundPreload {
+
+                if (effective.first?.stepIndex ?? targetBeforeIndex) >= targetBeforeIndex {
+                    pagingEngine.markRemoteRequestFailed(
+                        scope: scope,
+                        range: requestedInterval,
+                        triggerSource: triggerSource,
+                        networkTier: networkTier,
+                        message: "No earlier messages returned.",
+                        recordFailureBoundary: true
+                    )
+                    if isExplicit {
                         self.earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
-                            beforeStepIndex: firstStepIndex,
+                            beforeStepIndex: targetBeforeIndex,
                             message: "No earlier messages returned."
                         )
                     }
-                } else if self.earlierHistoryLoadFailureByCascadeId[cascadeId] != nil {
+                    return
+                }
+
+                if self.earlierHistoryLoadFailureByCascadeId[cascadeId] != nil {
                     self.earlierHistoryLoadFailureByCascadeId.removeValue(forKey: cascadeId)
                 }
+
                 if !self.isVerificationMode && effective.count > 40 {
                     self.scheduleOffMainChatProjection(
                         cascadeId: cascadeId,
@@ -4533,14 +4987,23 @@ extension AntigravitySessionStore {
                         includeEmbedHarvest: true,
                         applyStepsToStore: true
                     )
-                    // Wait for the off-main projection to land on MainActor before clearing
-                    // loading flags so scroll-near-top preloading cannot re-fire for the stale
-                    // `firstStepIndex` during the projection window.
                     await self.activeDisplayProjectionTasks[cascadeId]?.value
                 } else {
                     self.stepsByCascadeId[cascadeId] = effective
                     self.harvestEmbedResources(from: effective)
                 }
+
+                pagingEngine.markRemoteRequestSucceeded(
+                    scope: scope,
+                    range: requestedInterval,
+                    triggerSource: triggerSource,
+                    networkTier: networkTier,
+                    networkMs: networkMs,
+                    decodeMergeMs: decodeMergeMs,
+                    estimatedBytes: estimatedBytes,
+                    revealedImmediately: true
+                )
+
                 if (effective.first?.stepIndex ?? 0) == 0 {
                     let storeRef = self.projectionStore
                     Task(priority: .utility) {
@@ -4548,16 +5011,71 @@ extension AntigravitySessionStore {
                     }
                 }
             } catch is CancellationError {
+                if !isExplicit {
+                    pagingEngine.markRemoteRequestCancelled(scope: scope, range: requestedInterval, networkTier: networkTier)
+                }
                 return
             } catch {
                 // Deadline exhaustion or UX hint expiry NEVER flips the host offline; preserve cached steps.
-                guard !Task.isCancelled, self.stepSyncGeneration == generation else { return }
-                if !silentBackgroundPreload {
-                    let formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+                guard !Task.isCancelled,
+                      self.hostSwitchGeneration == capturedHostGen,
+                      (self.historyDataVersionByCascadeId[cascadeId] ?? 0) == capturedDataVersion else {
+                    return
+                }
+                let formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+                pagingEngine.markRemoteRequestFailed(
+                    scope: scope,
+                    range: requestedInterval,
+                    triggerSource: triggerSource,
+                    networkTier: networkTier,
+                    message: formatted,
+                    recordFailureBoundary: isExplicit
+                )
+                if isExplicit {
                     self.earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
-                        beforeStepIndex: firstStepIndex,
+                        beforeStepIndex: targetBeforeIndex,
                         message: formatted
                     )
+                }
+            }
+        }
+
+        if isExplicit {
+            earlierHistoryPageTask = task
+        } else {
+            speculativeHistoryPrefetchTask = task
+            speculativeHistoryPrefetchCascadeId = cascadeId
+        }
+        return task
+    }
+
+    /// Loads one preceding history page (or falls back to full history when remaining prefix fits
+    /// in one page / on Cloud) when the user scrolls near the top, taps retry, or enters a long
+    /// tail-hydrated chat idle (`silentBackgroundPreload = true`).
+    ///
+    /// Routes through the unified `requestEarlierHistoryPage` coordinator so concurrent idle,
+    /// scroll, and explicit requests share interval-subtraction dedup and priority promotion,
+    /// while preserving existing `stepPollingTask` live tail syncs.
+    public func loadFullHistoryForCascade(
+        _ cascadeId: String,
+        silentBackgroundPreload: Bool = false
+    ) {
+        guard !cascadeId.isEmpty else { return }
+        if silentBackgroundPreload && (stepPollingTask != nil || loadingEarlierHistoryCascadeId != nil) {
+            return
+        }
+        let task = requestEarlierHistoryPage(
+            cascadeId: cascadeId,
+            triggerSource: silentBackgroundPreload ? .postEntryIdle : .explicitTopOrRetry,
+            applyToVisibleTimeline: true
+        )
+        // Mirror onto `stepPollingTask` ONLY when no live tail poll is active so legacy callers/tests
+        // awaiting `store.stepPollingTask?.value` remain compatible without killing live tail polling.
+        if let task, stepPollingTask == nil {
+            stepPollingTask = Task { @MainActor [weak self] in
+                await task.value
+                if let self {
+                    self.stepPollingTask = nil
                 }
             }
         }

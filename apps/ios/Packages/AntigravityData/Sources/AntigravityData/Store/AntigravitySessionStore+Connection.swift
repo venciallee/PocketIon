@@ -2082,6 +2082,8 @@ extension AntigravitySessionStore {
         guard !isVerificationMode else { return }
         guard !isNetworkingSuspended else { return }
         lastBackgroundedAt = Date()
+        isAppInForegroundForPaging = false
+        cancelSpeculativeHistoryPrefetch(cascadeId: nil, reason: "app-background")
         flushPendingStepsPersistence()
         flushPendingComposerDraftPersistence(force: true)
         isNetworkingSuspended = true
@@ -2135,6 +2137,7 @@ extension AntigravitySessionStore {
     /// Resumes connectivity cleanly when the screen unlocks or the app returns to `.active`:
     /// performs a single fresh reconciliation pass and restarts push streams + low-power scheduler.
     public func resumeNetworkingFromForeground() async {
+        isAppInForegroundForPaging = true
         cancelPendingBackgroundSuspension()
         guard !isVerificationMode else { return }
         if let existingTask = foregroundResumeTask {
