@@ -109,6 +109,22 @@ import kotlinx.coroutines.delay
  * - Cyan plugin cards with Desktop-managed info modal (`085`)
  * - Superscript Ion Blue footnotes (`084`)
  */
+object AndroidMarkdownAstCache {
+    private val cache = android.util.LruCache<String, List<MarkdownBlock>>(256)
+
+    fun parse(markdown: String): List<MarkdownBlock> {
+        if (markdown.isEmpty()) return emptyList()
+        cache.get(markdown)?.let { return it }
+        val parsed = AntigravityMarkdownParser.parse(markdown)
+        cache.put(markdown, parsed)
+        return parsed
+    }
+
+    fun clearAll() {
+        cache.evictAll()
+    }
+}
+
 @Composable
 fun PocketIonMarkdownContentView(
     markdown: String,
@@ -121,7 +137,7 @@ fun PocketIonMarkdownContentView(
     val uriHandler = LocalUriHandler.current
     val embedResolver = LocalEmbedResourceResolver.current
 
-    val blocks = remember(markdown) { AntigravityMarkdownParser.parse(markdown) }
+    val blocks = remember(markdown) { AndroidMarkdownAstCache.parse(markdown) }
     var inspectedArtifactUri by remember { mutableStateOf<String?>(null) }
     var desktopOnlyLinkNotice by remember { mutableStateOf<MarkdownDesktopOnlyLinkKind?>(null) }
 

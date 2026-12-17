@@ -2663,6 +2663,7 @@ fun CascadeChatScreen(
                     val loadedSteps = coordinator.loadEarlierHistoryPage(
                         cascadeId = targetCid,
                         beforeStepIndex = beforeIdx,
+                        pageSize = coordinator.recommendedHistoryPageSize(),
                         knownStepCount = summaryNow?.stepCount ?: 0,
                         isCloud = isCloudNow,
                         instanceUuidOverride = summaryNow?.originInstanceUuid,

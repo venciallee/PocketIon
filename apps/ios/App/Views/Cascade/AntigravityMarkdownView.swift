@@ -96,7 +96,7 @@ public extension EnvironmentValues {
 /// re-entries and SwiftUI re-evaluations avoid re-parsing unchanged Markdown on the main thread
 /// (mirrors Android `MarkdownAstLruCache`).
 @MainActor
-private enum MarkdownASTCache {
+internal enum MarkdownASTCache {
     private struct Entry {
         let source: String
         let blocks: [MarkdownBlock]
@@ -105,6 +105,11 @@ private enum MarkdownASTCache {
     private static var storage: [String: Entry] = [:]
     private static var order: [String] = []
     private static let maxEntries = 256
+
+    static func clearAll() {
+        storage.removeAll()
+        order.removeAll()
+    }
 
     static func parse(_ markdown: String) -> [MarkdownBlock] {
         guard !markdown.isEmpty else { return [] }
