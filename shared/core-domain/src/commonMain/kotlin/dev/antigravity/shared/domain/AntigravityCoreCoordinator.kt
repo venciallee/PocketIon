@@ -2904,7 +2904,8 @@ public class AntigravityCoreCoordinator(
         }
         val targetHostForCatchUp = (effectiveScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
             ?: effectiveHost.instanceId.takeIf { it.isNotBlank() && it != "unpaired" }
-        if (targetHostForCatchUp != null &&
+        val allowAutoBackgroundCatchUp = enableForegroundHeartbeatLoop || conversationSyncStore.hasActiveSummaryStream()
+        if (allowAutoBackgroundCatchUp && targetHostForCatchUp != null &&
             currentSummariesAfterRefresh.any {
                 !it.isArchived && (it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING || it.status == CortexStepStatus.WAITING || it.status == CortexStepStatus.BLOCKED)
             }
@@ -7714,7 +7715,8 @@ public class AntigravityCoreCoordinator(
                     updated.status == CortexStepStatus.WAITING ||
                     updated.status == CortexStepStatus.BLOCKED
                 val stepAdvanced = updated.stepCount > (previous?.stepCount ?: 0)
-                if (!isVerificationMode && !updated.isArchived && isRunningOrWaiting && stepAdvanced) {
+                val allowAutoStreamCatchUp = enableForegroundHeartbeatLoop || conversationSyncStore.hasActiveSummaryStream()
+                if (!isVerificationMode && allowAutoStreamCatchUp && !updated.isArchived && isRunningOrWaiting && stepAdvanced) {
                     scheduleBoundedRunningApprovalCatchUp(
                         reason = CatchUpReason.RUNNING_STEP_DELTA,
                         targetHostId = updated.originInstanceUuid,

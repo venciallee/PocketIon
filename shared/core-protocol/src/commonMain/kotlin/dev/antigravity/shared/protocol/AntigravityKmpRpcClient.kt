@@ -1547,6 +1547,7 @@ public class AntigravityKmpRpcClient(
             relayControlSheddingUntilMs = 0L
 
             if (isBulkPayload) {
+                networkQualityTracker.recordRequestOutcome(timedOut = false, targetId = key)
                 if (responseBytes > 0L && elapsedMs != null && elapsedMs > 0L) {
                     networkQualityTracker.recordBulkTransferSample(bytes = responseBytes, elapsedMs = elapsedMs)
                 }
@@ -1688,7 +1689,7 @@ public class AntigravityKmpRpcClient(
     public suspend fun hasFastHealthyLinkForStreamRecovery(targetUuid: String? = null): Boolean = stateMutex.withLock {
         val nowMs = currentTimeMillis()
         val key = desktopHealthKey(targetUuid)
-        val hostFastSuccesses = desktopHealthByUuid[key]?.consecutiveFastCoreSuccesses ?: 0
+        val hostFastSuccesses = desktopHealthByUuid[key]?.consecutiveFastCoreSuccesses ?: consecutiveFastCoreSuccesses
         !isMetadataSheddingActiveLocked(nowMs, targetUuid) &&
             hostFastSuccesses >= ConnectionPowerPolicy.STREAM_FAST_RECOVERY_SUCCESS_THRESHOLD
     }
