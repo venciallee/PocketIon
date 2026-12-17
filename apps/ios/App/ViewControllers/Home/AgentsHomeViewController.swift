@@ -86,30 +86,11 @@ public struct AgentsHomeViewController: View {
     }
 
     private var waitingApprovalConversations: [CascadeSummary] {
-        store.summaries
-            .filter {
-                !$0.isArchived
-                    && !store.isUnsentLocalNewConversation($0.cascadeId)
-                    && ($0.status == .waiting
-                        || $0.status == .blocked
-                        || !($0.pendingInteractionTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                        || !$0.pendingWaitingSteps.isEmpty)
-                    && (!usesLiveStoreData || store.summaryMatchesHostScope($0))
-            }
-            .sorted { $0.updatedAt < $1.updatedAt }
+        store.waitingApprovalSummaries(for: selectedHost, applyHostScope: usesLiveStoreData)
     }
 
     private var runningHomeConversations: [CascadeSummary] {
-        let waitingIds = Set(waitingApprovalConversations.map(\.cascadeId))
-        return store.summaries
-            .filter {
-                !$0.isArchived
-                    && !waitingIds.contains($0.cascadeId)
-                    && !store.isUnsentLocalNewConversation($0.cascadeId)
-                    && ($0.status == .inProgress || $0.status == .pending)
-                    && (!usesLiveStoreData || store.summaryMatchesHostScope($0))
-            }
-            .sorted { $0.updatedAt > $1.updatedAt }
+        store.runningHomeSummaries(for: selectedHost, applyHostScope: usesLiveStoreData)
     }
 
     private var homeGreetingEyebrow: String {
@@ -168,7 +149,13 @@ public struct AgentsHomeViewController: View {
         if let failureReason = failedApprovalReasonsByCascadeId[summary.cascadeId] {
             return lang.t("Failed · \(failureReason)", "失败 · \(failureReason)")
         }
+        let isUnverified = store.approvalSyncCoordinator
+            .activePendingApprovals(cascadeId: summary.cascadeId)
+            .contains(where: \.isStaleUnverified)
         let action = approvalActionPreviewText(for: summary)
+        if isUnverified {
+            return lang.t("\(action) · Verifying status", "\(action) · 状态待确认")
+        }
         let rel = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
         return rel.isEmpty ? action : "\(action) · \(rel)"
     }
@@ -1071,10 +1058,19 @@ public struct AgentsHomeViewController: View {
                     let envLabel = isCloud
                         ? lang.t("Cloud", "云端")
                         : (summary.originHostName?.isEmpty == false ? summary.originHostName! : lang.t("Local", "本地"))
-                    let raw = summary.statusSubtitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let action = raw.isEmpty || ["running", "运行中"].contains(raw.lowercased()) || raw.lowercased().hasPrefix("step ")
-                        ? lang.t("Working…", "正在处理…") : raw
-                    let subtitle = selectedHost == .allHosts ? "\(envLabel) · \(action)" : action
+                    let subtitle: String = {
+                        if !store.isVerificationMode && store.isRunningConversationStale(summary) {
+                            let rel = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
+                            if rel.isEmpty {
+                                return lang.t("Syncing latest status", "正在恢复同步")
+                            }
+                            return lang.t("Updated \(rel) · Syncing", "上次更新 \(rel) · 正在恢复同步")
+                        }
+                        let raw = summary.statusSubtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let action = raw.isEmpty || ["running", "运行中"].contains(raw.lowercased()) || raw.lowercased().hasPrefix("step ")
+                            ? lang.t("Working…", "正在处理…") : raw
+                        return selectedHost == .allHosts ? "\(envLabel) · \(action)" : action
+                    }()
 
                     Button {
                         AntigravityHaptics.selection()
@@ -1614,7 +1610,24 @@ private struct HomeHostSwitcherMenuView: View {
             && (store.isConnectingToBackend || store.connectionLifecyclePhase == .connecting)
     }
 
+    private var activeTargetSyncState: HostBusinessSyncState {
+        guard !store.isVerificationMode, store.hasPairedBackend, isSelectedHostOnline else {
+            return .fresh
+        }
+        return store.currentTargetHostSyncHealth.syncState
+    }
+
     private var hostSwitcherAccentSlot: PocketIonAccentSlot {
+        if !store.isVerificationMode && store.hasPairedBackend && isSelectedHostOnline {
+            switch activeTargetSyncState {
+            case .syncing, .stale, .degraded:
+                return .amber
+            case .unavailable:
+                return .coral
+            case .fresh, .unknown:
+                break
+            }
+        }
         switch selectedHost {
         case .antigravityCloud:
             return isSelectedHostOnline ? .ionBlue : .coral
@@ -1634,6 +1647,22 @@ private struct HomeHostSwitcherMenuView: View {
         }
     }
 
+    private func appendSyncStateSuffixIfNeeded(to baseLabel: String) -> String {
+        guard !store.isVerificationMode, store.hasPairedBackend, isSelectedHostOnline, !isConnectingToHost else {
+            return baseLabel
+        }
+        switch activeTargetSyncState {
+        case .syncing:
+            return lang.t("\(baseLabel) · Syncing", "\(baseLabel) · 正在同步")
+        case .stale, .degraded:
+            return lang.t("\(baseLabel) · Sync delayed", "\(baseLabel) · 同步延迟")
+        case .unavailable:
+            return lang.t("\(baseLabel) · Offline", "\(baseLabel) · 离线")
+        case .fresh, .unknown:
+            return baseLabel
+        }
+    }
+
     private var hostSwitcherLabelText: String {
         if store.hasPairedBackend && !store.isDeviceNetworkReachable {
             return lang.t("No Network", "无网络")
@@ -1643,11 +1672,13 @@ private struct HomeHostSwitcherMenuView: View {
             if store.hasPairedBackend && !isConnectingToHost && !isSelectedHostOnline {
                 return lang.t("Antigravity · Offline", "Antigravity · 离线")
             }
-            return "Antigravity"
+            return appendSyncStateSuffixIfNeeded(to: "Antigravity")
         case .localHost(let id, let fallbackName):
             let resolved = selectedLocalHostResolvedName(id: id, fallback: fallbackName)
             if store.hasPairedBackend && !isConnectingToHost {
-                return isSelectedHostOnline ? resolved : lang.t("\(resolved) · Offline", "\(resolved) · 离线")
+                return isSelectedHostOnline
+                    ? appendSyncStateSuffixIfNeeded(to: resolved)
+                    : lang.t("\(resolved) · Offline", "\(resolved) · 离线")
             }
             return resolved
         case .allHosts:
@@ -1657,11 +1688,13 @@ private struct HomeHostSwitcherMenuView: View {
                 }
                 if pairedLocalHosts.count > 1 {
                     if isConnectingToHost { return lang.t("All Hosts", "全部主机") }
-                    return isSelectedHostOnline ? lang.t("All Hosts", "全部主机") : lang.t("All Hosts · Offline", "全部主机 · 离线")
+                    return isSelectedHostOnline
+                        ? appendSyncStateSuffixIfNeeded(to: lang.t("All Hosts", "全部主机"))
+                        : lang.t("All Hosts · Offline", "全部主机 · 离线")
                 }
                 if isConnectingToHost { return store.activeHost.hostname }
                 return isSelectedHostOnline
-                    ? store.activeHost.hostname
+                    ? appendSyncStateSuffixIfNeeded(to: store.activeHost.hostname)
                     : lang.t("\(store.activeHost.hostname) · Offline", "\(store.activeHost.hostname) · 离线")
             }
             return store.isVerificationMode ? store.activeHost.hostname : lang.t("Desktop", "桌面设备")
@@ -1672,7 +1705,7 @@ private struct HomeHostSwitcherMenuView: View {
         if isConnectingToHost {
             return lang.t("Connecting", "连接中")
         }
-        if store.isRefreshingSelectedHost || store.isSwitchingHost {
+        if store.isRefreshingSelectedHost || store.isSwitchingHost || activeTargetSyncState == .syncing {
             return lang.t("Syncing", "同步中")
         }
         if store.hasPairedBackend && !store.isDeviceNetworkReachable {
@@ -1680,6 +1713,9 @@ private struct HomeHostSwitcherMenuView: View {
         }
         if store.hasPairedBackend && !isSelectedHostOnline {
             return lang.t("Offline", "离线")
+        }
+        if activeTargetSyncState == .stale || activeTargetSyncState == .degraded {
+            return lang.t("Sync delayed", "同步延迟")
         }
         return lang.t("Online", "在线")
     }

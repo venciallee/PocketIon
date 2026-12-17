@@ -2204,6 +2204,90 @@ class AdaptiveTrajectorySyncTest {
     }
 
     @Test
+    fun workerWithoutLiveStreamRetriesEmptyDeclaredRangeOnceWithoutFetchingTheTail() = runTest {
+        val requests = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            assertTrue(request.url.encodedPath.endsWith("/StreamAgentStateUpdates"))
+            requests.add((request.body as ByteArrayContent).bytes().decodeToString())
+            val steps = if (requests.size == 1) {
+                """"steps":[]"""
+            } else {
+                """"indices":[149],"steps":[{"type":"CORTEX_STEP_TYPE_USER_INPUT","userInput":{"items":[{"text":"demo"}]}}]"""
+            }
+            val frame = ConnectEnvelope.encode(
+                """{"update":{"mainTrajectoryUpdate":{"stepsUpdate":{"totalLength":3701,$steps}}}}""".encodeToByteArray()
+            )
+            respond(
+                frame + ConnectEnvelope.encode("{}".encodeToByteArray(), flags = ConnectEnvelopeFlags.END_STREAM),
+                HttpStatusCode.OK,
+                headersOf(HttpHeaders.ContentType, "application/connect+json"),
+            )
+        }
+        val client = AntigravityKmpRpcClient(
+            host = testHost("idle-worker"), csrfToken = "test", httpClientOverride = HttpClient(engine),
+        )
+        val page = client.fetchBoundedHistoryPage("idle-worker", 110, 150)
+        assertEquals(listOf(149), page.map { it.stepIndex })
+        assertEquals(2, requests.size)
+        assertTrue(requests.first().contains("\"startIndex\":110,\"endIndexExclusive\":150"))
+        assertTrue(requests.last().contains("\"startIndex\":130,\"endIndexExclusive\":150"))
+    }
+
+    @Test
+    fun workerHistoryUsesLiveSubscriberWithoutSummaryAndReleasesItOnClose() = runTest {
+        withContext(Dispatchers.Default) {
+            val cid = "worker-no-summary"
+            val channel = ByteChannel(autoFlush = true)
+            val ready = CompletableDeferred<Unit>()
+            val subscriber = CompletableDeferred<String>()
+            val update = CompletableDeferred<String>()
+            fun frame(index: Int) = ConnectEnvelope.encode(
+                """{"update":{"mainTrajectoryUpdate":{"stepsUpdate":{"indices":[$index],"totalLength":200,"steps":[{"type":"CORTEX_STEP_TYPE_USER_INPUT","userInput":{"items":[{"text":"demo"}]}}]}}}}""".encodeToByteArray()
+            )
+            val engine = MockEngine { request ->
+                val body = (request.body as ByteArrayContent).bytes().decodeToString()
+                val headers = headersOf(HttpHeaders.ContentType, "application/connect+json")
+                when {
+                    request.url.encodedPath.endsWith("/StreamAgentStateUpdates") -> {
+                        if (!subscriber.isCompleted) {
+                            subscriber.complete(body.substringAfter("\"subscriberId\":\"").substringBefore('"'))
+                            channel.writeFully(frame(199))
+                            respond(channel, HttpStatusCode.OK, headers)
+                        } else {
+                            respond(frame(197), HttpStatusCode.OK, headers)
+                        }
+                    }
+                    request.url.encodedPath.endsWith("/RequestAgentStatePageUpdate") -> {
+                        update.complete(body)
+                        channel.writeFully(frame(198))
+                        respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+            val client = AntigravityKmpRpcClient(
+                host = testHost("worker-host"), csrfToken = "test", httpClientOverride = HttpClient(engine),
+            )
+            val job = launch {
+                client.streamAgentStateUpdates(cid).collect { ready.complete(Unit) }
+            }
+            try {
+                kotlinx.coroutines.withTimeout(5_000) { ready.await() }
+                val page = client.fetchBoundedHistoryPage(cid, 198, 199)
+                assertEquals(listOf(198), page.map { it.stepIndex })
+                assertTrue(update.isCompleted)
+                assertTrue(update.await().contains("\"subscriberId\":\"${subscriber.await()}\""))
+                assertTrue(update.await().contains("\"startIndex\":-50"))
+            } finally {
+                channel.flushAndClose()
+                job.cancel()
+                job.join()
+            }
+            assertEquals(listOf(197), client.fetchBoundedHistoryPage(cid, 197, 198).map { it.stepIndex })
+        }
+    }
+
+    @Test
     fun testStreamAgentStateUpdatesEmitsRealTimeFramesWithStatusAndMergesSparseIndices() = runTest {
         val cid = "cas-live-stream-1"
         val frame1 = ConnectEnvelope.encode(

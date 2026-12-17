@@ -229,6 +229,7 @@ import dev.antigravity.shared.model.UserGreetingFormatter
 import dev.antigravity.shared.model.localizedTitle
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
+import dev.antigravity.shared.protocol.HostBusinessSyncState
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlin.math.ceil
 import kotlinx.coroutines.CancellationException
@@ -447,12 +448,40 @@ fun AgentsHomeScreen(
                     )
             )
 
+    val hostSyncHealthMap by coordinator.hostSyncHealthFlow.collectAsStateWithLifecycle()
+    val approvalSyncState by coordinator.approvalSyncCoordinator.state.collectAsStateWithLifecycle()
+
     val isHostOnline = remember(hostScope, connectionState) {
         connectionState.isHostScopeOnline(hostScope)
     }
     val isCurrentHostOnline = coordinator.isVerificationMode || !connectionState.hasPairedBackend || isHostOnline
 
-    val hostDisplayName = remember(hostScope, connectionState, pairedLocalHosts, isHostOnline, isConnectingToHost, isCloudOnlyOnline, lang, coordinator.isVerificationMode) {
+    val activeTargetSyncState = remember(hostScope, connectionState, hostSyncHealthMap, isHostOnline, isConnectingToHost, coordinator.isVerificationMode) {
+        if (coordinator.isVerificationMode || !connectionState.hasPairedBackend || !isHostOnline || isConnectingToHost) {
+            HostBusinessSyncState.FRESH
+        } else {
+            val targetHostKey = when (hostScope) {
+                is AgentsHostFilterScope.LocalHost -> hostScope.id.ifBlank { connectionState.activeHost?.instanceId.orEmpty() }
+                AgentsHostFilterScope.AntigravityCloud -> "cloud"
+                AgentsHostFilterScope.AllHosts -> connectionState.activeHost?.instanceId.orEmpty()
+            }.ifBlank { "default-host" }
+            hostSyncHealthMap[targetHostKey]?.syncState ?: HostBusinessSyncState.FRESH
+        }
+    }
+
+    fun appendSyncSuffix(base: String): String {
+        if (coordinator.isVerificationMode || !connectionState.hasPairedBackend || !isHostOnline || isConnectingToHost) {
+            return base
+        }
+        return when (activeTargetSyncState) {
+            HostBusinessSyncState.SYNCING -> lang.t("$base · Syncing", "$base · 正在同步")
+            HostBusinessSyncState.STALE, HostBusinessSyncState.DEGRADED -> lang.t("$base · Sync delayed", "$base · 同步延迟")
+            HostBusinessSyncState.UNAVAILABLE -> lang.t("$base · Offline", "$base · 离线")
+            HostBusinessSyncState.FRESH, HostBusinessSyncState.UNKNOWN -> base
+        }
+    }
+
+    val hostDisplayName = remember(hostScope, connectionState, pairedLocalHosts, isHostOnline, isConnectingToHost, isCloudOnlyOnline, activeTargetSyncState, lang, coordinator.isVerificationMode) {
         if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !connectionState.isDeviceNetworkReachable) {
             return@remember lang.t("No Network", "无网络")
         }
@@ -461,7 +490,7 @@ fun AgentsHomeScreen(
                 if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !isConnectingToHost && !isHostOnline) {
                     lang.t("Cloud · Offline", "云端 · 离线")
                 } else {
-                    lang.t("Cloud", "云端")
+                    appendSyncSuffix(lang.t("Cloud", "云端"))
                 }
             }
             is AgentsHostFilterScope.LocalHost -> {
@@ -469,7 +498,7 @@ fun AgentsHomeScreen(
                 if (!coordinator.isVerificationMode && connectionState.hasPairedBackend && !isConnectingToHost && !isHostOnline) {
                     lang.t("$baseName · Offline", "$baseName · 离线")
                 } else {
-                    baseName
+                    appendSyncSuffix(baseName)
                 }
             }
             AgentsHostFilterScope.AllHosts -> {
@@ -479,15 +508,19 @@ fun AgentsHomeScreen(
                     if (!isConnectingToHost && isCloudOnlyOnline) {
                         lang.t("Cloud Only", "仅云端")
                     } else if (pairedLocalHosts.size > 1) {
-                        if (isConnectingToHost || isHostOnline) {
+                        if (isConnectingToHost) {
                             lang.t("All Hosts", "全部主机")
+                        } else if (isHostOnline) {
+                            appendSyncSuffix(lang.t("All Hosts", "全部主机"))
                         } else {
                             lang.t("All Hosts · Offline", "全部主机 · 离线")
                         }
                     } else {
                         val activeName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: lang.t("Desktop", "桌面设备")
-                        if (isConnectingToHost || isHostOnline) {
+                        if (isConnectingToHost) {
                             activeName
+                        } else if (isHostOnline) {
+                            appendSyncSuffix(activeName)
                         } else {
                             lang.t("$activeName · Offline", "$activeName · 离线")
                         }
@@ -499,14 +532,20 @@ fun AgentsHomeScreen(
         }
     }
 
-    val hostDotColor = when (hostScope) {
-        AgentsHostFilterScope.AntigravityCloud -> if (isHostOnline) colors.accentPeriwinkle else colors.statusError
-        AgentsHostFilterScope.AllHosts -> when {
+    val hostDotColor = when {
+        !coordinator.isVerificationMode && connectionState.hasPairedBackend && isHostOnline &&
+            (activeTargetSyncState == HostBusinessSyncState.SYNCING ||
+                activeTargetSyncState == HostBusinessSyncState.STALE ||
+                activeTargetSyncState == HostBusinessSyncState.DEGRADED) -> colors.statusWaiting
+        !coordinator.isVerificationMode && connectionState.hasPairedBackend &&
+            activeTargetSyncState == HostBusinessSyncState.UNAVAILABLE -> colors.statusError
+        hostScope is AgentsHostFilterScope.AntigravityCloud -> if (isHostOnline) colors.accentPeriwinkle else colors.statusError
+        hostScope is AgentsHostFilterScope.AllHosts -> when {
             isCloudOnlyOnline -> colors.accentPeriwinkle
             isHostOnline -> colors.statusDone
             else -> colors.statusError
         }
-        is AgentsHostFilterScope.LocalHost -> if (isHostOnline) colors.statusDone else colors.statusError
+        else -> if (isHostOnline) colors.statusDone else colors.statusError
     }
 
     var waitingExpanded by rememberSaveable(hostScope) { mutableStateOf(false) }
@@ -531,12 +570,13 @@ fun AgentsHomeScreen(
         }
     }
 
-    val waitingApprovalSummaries = remember(scopedSummaries) {
-        scopedSummaries
-            .filter {
-                !it.isArchived && (it.pendingInteractionTitle != null || it.status == CortexStepStatus.WAITING || it.status == CortexStepStatus.BLOCKED)
-            }
-            .sortedBy { it.updatedAtEpochMs }
+    val waitingApprovalSummaries = remember(scopedSummaries, approvalSyncState) {
+        coordinator.approvalSyncCoordinator.waitingApprovalSummaries(scopedSummaries)
+    }
+    LaunchedEffect(waitingApprovalSummaries) {
+        coordinator.recordHomeRenderedApprovals(
+            renderedCascadeIds = waitingApprovalSummaries.mapTo(HashSet()) { it.cascadeId },
+        )
     }
     val runningSummaries = remember(scopedSummaries, waitingApprovalSummaries) {
         val waitingIds = waitingApprovalSummaries.mapTo(HashSet()) { it.cascadeId }
@@ -1797,9 +1837,22 @@ fun AgentsHomeScreen(
                                                         fallback = tr("Desktop", "桌面设备"),
                                                     )
                                                 }
+                                                val isStaleRunning = !coordinator.isVerificationMode &&
+                                                    (activeTargetSyncState == HostBusinessSyncState.STALE ||
+                                                        activeTargetSyncState == HostBusinessSyncState.DEGRADED)
+                                                val runningRowSubtitle = if (isStaleRunning) {
+                                                    val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
+                                                    if (relTime.isNotBlank()) {
+                                                        tr("Updated $relTime · Syncing", "上次更新 $relTime · 正在恢复同步")
+                                                    } else {
+                                                        tr("Syncing latest status", "正在恢复同步")
+                                                    }
+                                                } else {
+                                                    runningSubtitle(runtimePrefix, summary)
+                                                }
                                                 HomeNeedsYouSegmentedRow(
                                                     title = coordinator.displayTitleForSummary(summary),
-                                                    subtitle = runningSubtitle(runtimePrefix, summary),
+                                                    subtitle = runningRowSubtitle,
                                                     isWaiting = false,
                                                     waitingIcon = Icons.Rounded.Terminal,
                                                     animated = !coordinator.isVerificationMode,
@@ -1875,7 +1928,19 @@ fun AgentsHomeScreen(
                                                             fallback = tr("Desktop", "桌面设备"),
                                                         )
                                                     }
-                                                    runningSubtitle(runtimePrefix, summary)
+                                                    val isStaleRunning = !coordinator.isVerificationMode &&
+                                                        (activeTargetSyncState == HostBusinessSyncState.STALE ||
+                                                            activeTargetSyncState == HostBusinessSyncState.DEGRADED)
+                                                    if (isStaleRunning) {
+                                                        val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
+                                                        if (relTime.isNotBlank()) {
+                                                            tr("Updated $relTime · Syncing", "上次更新 $relTime · 正在恢复同步")
+                                                        } else {
+                                                            tr("Syncing latest status", "正在恢复同步")
+                                                        }
+                                                    } else {
+                                                        runningSubtitle(runtimePrefix, summary)
+                                                    }
                                                 }
                                                 HomeNeedsYouSegmentedRow(
                                                     title = coordinator.displayTitleForSummary(summary),

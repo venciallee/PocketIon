@@ -3374,7 +3374,6 @@ extension AntigravitySessionStore {
             decision = .allowOnce
         }
         lastNotifiedAlertSignatureByCascadeId.removeValue(forKey: resolvedCid)
-        stepConfirmedWaitingCascadeIds.remove(resolvedCid)
 
         let previousSummary = summary
         let currentSubagentWaitings = pendingSubagentWaitingSteps(for: resolvedCid)
@@ -3415,6 +3414,19 @@ extension AntigravitySessionStore {
         lastDispatchedInteraction = payload
 
         let originUuid = summary?.originInstanceUuid
+        let approvalHostId = originUuid?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? originUuid!
+            : (summary?.isCloud == true ? "cloud" : activeHost.instanceId)
+        let approvalIdentity = ApprovalIdentity(
+            accountId: activeAuthUser.isEmpty ? "default" : activeAuthUser,
+            hostId: approvalHostId,
+            cascadeId: resolvedCid,
+            stepIndex: step.stepIndex,
+            interactionKey: step.waitingInteractionKey,
+            trajectoryRevision: summary?.trajectoryId ?? step.sourceTrajectoryId,
+            isSubagent: isSubagentTarget,
+            subagentCascadeId: step.sourceCascadeId
+        )
         do {
             if let engineRef = kmpEngine {
                 var bridgedStep = step
@@ -3434,6 +3446,8 @@ extension AntigravitySessionStore {
             }
             submittingApprovalKeys.remove(approvalKey)
             approvalFailureByKey.removeValue(forKey: approvalKey)
+            stepConfirmedWaitingCascadeIds.remove(resolvedCid)
+            approvalSyncCoordinator.markSubmissionConfirmed(identity: approvalIdentity)
             applyResolvedWaitingStepLocally(
                 cascadeId: resolvedCid,
                 targetStep: step,
@@ -3450,6 +3464,8 @@ extension AntigravitySessionStore {
             submittingApprovalKeys.remove(approvalKey)
             if ProtocolCompatibilityEngine.isInteractionInputNotRegisteredError(error) {
                 approvalFailureByKey.removeValue(forKey: approvalKey)
+                stepConfirmedWaitingCascadeIds.remove(resolvedCid)
+                approvalSyncCoordinator.markSubmissionConfirmed(identity: approvalIdentity)
                 applyResolvedWaitingStepLocally(
                     cascadeId: resolvedCid,
                     targetStep: step,
@@ -3460,6 +3476,16 @@ extension AntigravitySessionStore {
                 syncedStepsMarkerByCascadeId.removeValue(forKey: resolvedCid)
                 syncStepsForCascade(resolvedCid, pollUntilIdle: false, forceRefresh: false, bypassIdleCache: true)
                 return true
+            }
+            let isUnknownOutcome: Bool = {
+                if case let AntigravityRPCError.httpError(code, _) = error, code == 504 { return true }
+                return error.localizedDescription.lowercased().contains("timed out")
+            }()
+            if isUnknownOutcome {
+                approvalSyncCoordinator.markSubmissionResultUnknown(identity: approvalIdentity, reason: "http-504")
+                scheduleBoundedRunningApprovalCatchUp(reason: .reconcileUnknownSubmission, targetHostId: approvalHostId)
+            } else {
+                approvalSyncCoordinator.markSubmissionFailedPreExecution(identity: approvalIdentity, reason: error.localizedDescription)
             }
             // Keep the approval pending and record the failure on this interaction key so
             // re-entering the conversation displays the retry hint directly on the approval card
@@ -3750,7 +3776,6 @@ extension AntigravitySessionStore {
             : ""
         let cid = activeCascadeId
         lastNotifiedAlertSignatureByCascadeId.removeValue(forKey: cid)
-        stepConfirmedWaitingCascadeIds.remove(cid)
         let currentSubagentWaitings = pendingSubagentWaitingSteps(for: cid)
         let matchedSubagentStep: CascadeStep? = {
             if let override = stepOverride, override.isSubagentWaitingStep {
@@ -3820,6 +3845,19 @@ extension AntigravitySessionStore {
             let engineRef = kmpEngine
             let workspaceUriRef = selectedWorkspaceUri
             let originUuid = previousSummary?.originInstanceUuid
+            let approvalHostId = originUuid?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                ? originUuid!
+                : (previousSummary?.isCloud == true ? "cloud" : activeHost.instanceId)
+            let approvalIdentity = ApprovalIdentity(
+                accountId: activeAuthUser.isEmpty ? "default" : activeAuthUser,
+                hostId: approvalHostId,
+                cascadeId: cid,
+                stepIndex: targetStep.stepIndex,
+                interactionKey: targetStep.waitingInteractionKey,
+                trajectoryRevision: previousSummary?.trajectoryId ?? targetStep.sourceTrajectoryId,
+                isSubagent: isSubagentTarget,
+                subagentCascadeId: targetStep.sourceCascadeId
+            )
             let isRejection = (decision == .reject)
             let usesSwiftApprovalOutbox = (engineRef?.supportsNativeDurableOutbox != true)
             let entry = OutboxEntry(cascadeId: cid, kind: .interactionApproval, messageText: "\(payload.stepIndex)")
@@ -3829,6 +3867,7 @@ extension AntigravitySessionStore {
                 }
                 var interactionError: String? = nil
                 var interactionExpiredOnHost = false
+                var isUnknownTimeoutOutcome = false
                 do {
                     if let engineRef {
                         var bridgedStep = targetStep
@@ -3850,6 +3889,11 @@ extension AntigravitySessionStore {
                     if ProtocolCompatibilityEngine.isInteractionInputNotRegisteredError(error) {
                         interactionExpiredOnHost = true
                     } else {
+                        if case let AntigravityRPCError.httpError(code, _) = error, code == 504 {
+                            isUnknownTimeoutOutcome = true
+                        } else if error.localizedDescription.lowercased().contains("timed out") {
+                            isUnknownTimeoutOutcome = true
+                        }
                         interactionError = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
                     }
                 }
@@ -3860,12 +3904,20 @@ extension AntigravitySessionStore {
                 self.submittingApprovalKeys.remove(approvalKey)
 
                 if let interactionError {
+                    if isUnknownTimeoutOutcome {
+                        self.approvalSyncCoordinator.markSubmissionResultUnknown(identity: approvalIdentity, reason: "http-504")
+                        self.scheduleBoundedRunningApprovalCatchUp(reason: .reconcileUnknownSubmission, targetHostId: approvalHostId)
+                    } else {
+                        self.approvalSyncCoordinator.markSubmissionFailedPreExecution(identity: approvalIdentity, reason: interactionError)
+                    }
                     self.optimisticActiveUntilByCascadeId.removeValue(forKey: cid)
                     self.approvalFailureByKey[approvalKey] = interactionError
                     if self.activeCascadeId == cid {
                         self.stepLoadErrorText = "Approval failed: \(interactionError)"
                     }
                 } else {
+                    self.stepConfirmedWaitingCascadeIds.remove(cid)
+                    self.approvalSyncCoordinator.markSubmissionConfirmed(identity: approvalIdentity)
                     self.approvalFailureByKey.removeValue(forKey: approvalKey)
                     self.applyResolvedWaitingStepLocally(
                         cascadeId: cid,

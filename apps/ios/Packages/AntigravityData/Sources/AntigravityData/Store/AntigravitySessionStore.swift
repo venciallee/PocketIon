@@ -1117,8 +1117,16 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var lastPassiveOfflineRecoveryAttemptAt: Date = .distantPast
     /// Cascade IDs whose fetched/preloaded steps confirmed an unresolved `.waiting`/`.blocked` step
     /// at the tail of the latest turn, protecting their `.waiting` badge from being clobbered by a
-    /// stale remote `CASCADE_RUN_STATUS_IDLE` summary at equal `stepCount`.
+    /// stale remote `CASCADE_RUN_STATUS_IDLE` or `RUNNING` summary.
     @ObservationIgnored internal var stepConfirmedWaitingCascadeIds: Set<String> = []
+    /// Per-host transport vs. business-sync health tracker (pure Swift mirror of KMP `HostSyncHealthTracker`).
+    @ObservationIgnored public let hostSyncHealthTracker = HostSyncHealthTracker()
+    /// Unified approval discovery, anti-overwrite, lifecycle, and bounded catch-up coordinator.
+    @ObservationIgnored public let approvalSyncCoordinator = ApprovalSyncCoordinator()
+    @ObservationIgnored internal var boundedApprovalCatchUpTask: Task<Void, Never>? = nil
+    /// Monotonic revision bumped whenever `hostSyncHealthTracker` or `approvalSyncCoordinator` mutates
+    /// so leaf Home status pills can re-render without broad store invalidations.
+    public var syncHealthRevision: Int = 0
 
     /// `true` when the summary push stream degraded after repeated weak-network failures and
     /// unary HTTP short-polling fallback is actively keeping conversations synchronized.
@@ -3171,6 +3179,16 @@ public final class AntigravitySessionStore {
                         merged.localProjectId = merged.isCloud ? nil : (incoming.localProjectId ?? existing.localProjectId)
                         self.preserveStableLocalProjectIfUnindexed(merged: &merged, existing: existing)
 
+                        let stepCountAdvanced = merged.stepCount > existing.stepCount
+                        let timestampAdvanced = incoming.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5
+                        self.applyApprovalPreservingSummaryMerge(
+                            existing: existing,
+                            merged: &merged,
+                            incoming: incoming,
+                            stepCountAdvanced: stepCountAdvanced,
+                            timestampAdvanced: timestampAdvanced
+                        )
+
                         if let optimisticExpiry = self.optimisticActiveUntilByCascadeId[preferredCid]
                             ?? self.optimisticActiveUntilByCascadeId[matchedKey],
                            optimisticExpiry > now,
@@ -3181,8 +3199,6 @@ public final class AntigravitySessionStore {
                         let latestViewed = [existing.lastUserViewTime, incoming.lastUserViewTime].compactMap { $0 }.max()
                         merged.lastUserViewTime = latestViewed
 
-                        let stepCountAdvanced = merged.stepCount > existing.stepCount
-                        let timestampAdvanced = incoming.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5
                         let isActivelyRunningOrWaiting = merged.status == .inProgress
                             || merged.status == .pending
                             || merged.status == .waiting
@@ -3231,8 +3247,14 @@ public final class AntigravitySessionStore {
                             now: now
                         )
 
+                        merged = self.approvalSyncCoordinator.projectSummaryWithTrackedApprovals(
+                            merged,
+                            hostId: merged.originInstanceUuid ?? (merged.isCloud ? "cloud" : self.activeHost.instanceId)
+                        )
                         if merged.status == .waiting || merged.status == .blocked {
-                            merged.pendingInteractionTitle = incoming.pendingInteractionTitle ?? existing.pendingInteractionTitle
+                            merged.pendingInteractionTitle = merged.pendingInteractionTitle
+                                ?? incoming.pendingInteractionTitle
+                                ?? existing.pendingInteractionTitle
                         } else {
                             merged.pendingInteractionTitle = nil
                         }
@@ -3251,6 +3273,11 @@ public final class AntigravitySessionStore {
                         let hasUnfetchedSteps = merged.stepCount > existingLoadedExtent
                         if isViewingThisChat && (hasUnfetchedSteps || meaningfulStatusChanged || (timestampAdvanced && isActivelyRunningOrWaiting)) {
                             shouldSyncActiveChat = true
+                        } else if !isViewingThisChat && isActivelyRunningOrWaiting && (stepCountAdvanced || hasUnfetchedSteps) {
+                            self.scheduleBoundedRunningApprovalCatchUp(
+                                reason: .runningStepDelta,
+                                targetHostId: merged.originInstanceUuid
+                            )
                         }
                     } else {
                         var fresh = incoming

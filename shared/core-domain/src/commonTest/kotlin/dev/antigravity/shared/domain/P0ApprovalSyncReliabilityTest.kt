@@ -1,0 +1,327 @@
+package dev.antigravity.shared.domain
+
+import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.CascadeSummary
+import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.CortexStepType
+import dev.antigravity.shared.model.PlannerResponsePayload
+import dev.antigravity.shared.model.RequestedInteraction
+import dev.antigravity.shared.model.RunCommandInteractionSpec
+import dev.antigravity.shared.model.RunCommandPayload
+import dev.antigravity.shared.protocol.AntigravityRpcError
+import dev.antigravity.shared.protocol.HostBusinessSyncState
+import dev.antigravity.shared.protocol.HostSyncHealthTracker
+import dev.antigravity.shared.protocol.HostTransportState
+import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
+import dev.antigravity.shared.protocol.RequestPurpose
+import dev.antigravity.shared.protocol.TargetContext
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class P0ApprovalSyncReliabilityTest {
+
+    private fun makeSummary(
+        cascadeId: String,
+        hostId: String = "host-a",
+        hostName: String = "Dev Mac A",
+        status: CortexStepStatus = CortexStepStatus.IN_PROGRESS,
+        stepCount: Int = 110,
+        updatedAtMs: Long = 1_700_000_000_000L,
+        pendingTitle: String? = null,
+        pendingWaitingSteps: List<CascadeStep> = emptyList(),
+        isUnread: Boolean = false,
+    ): CascadeSummary = CascadeSummary(
+        cascadeId = cascadeId,
+        title = "Sample Task $cascadeId",
+        projectSlug = "sample-svc",
+        workspaceUri = "file:///Users/dev/sample-svc",
+        branchName = "main",
+        status = status,
+        stepCount = stepCount,
+        currentStepIndex = maxOf(1, stepCount),
+        totalSteps = maxOf(1, stepCount),
+        updatedAtEpochMs = updatedAtMs,
+        relativeTimeLabel = "just now",
+        statusSubtitle = if (status == CortexStepStatus.IN_PROGRESS) "Running · Step $stepCount" else "$stepCount steps",
+        isUnread = isUnread,
+        originInstanceUuid = hostId,
+        originHostName = hostName,
+        pendingInteractionTitle = pendingTitle,
+        pendingWaitingSteps = pendingWaitingSteps,
+        hasResolvedTitle = true,
+    )
+
+    private fun makeWaitingStep(
+        cascadeId: String,
+        stepIndex: Int,
+        commandLine: String = "gradle test",
+        isSubagent: Boolean = false,
+        subagentCascadeId: String? = null,
+    ): CascadeStep = CascadeStep(
+        cascadeId = cascadeId,
+        stepIndex = stepIndex,
+        type = CortexStepType.RUN_COMMAND,
+        status = CortexStepStatus.WAITING,
+        runCommand = RunCommandPayload(
+            commandId = "cmd-$stepIndex",
+            commandLine = commandLine,
+            proposedCommandLine = commandLine,
+            cwd = "~/sample-svc",
+        ),
+        requestedInteraction = RequestedInteraction(
+            kind = RequestedInteraction.MemberKind.RUN_COMMAND,
+            runCommand = RunCommandInteractionSpec(
+                proposedCommandLine = commandLine,
+                cwd = "~/sample-svc",
+            ),
+            rawMemberKey = "runCommand",
+        ),
+        sourceCascadeId = if (isSubagent) (subagentCascadeId ?: "$cascadeId-sub-1") else null,
+        sourceStepIndex = if (isSubagent) stepIndex else null,
+        subagentRole = if (isSubagent) "Test Runner" else null,
+    )
+
+    private fun makeDoneStep(
+        cascadeId: String,
+        stepIndex: Int,
+        type: CortexStepType = CortexStepType.PLANNER_RESPONSE,
+    ): CascadeStep = CascadeStep(
+        cascadeId = cascadeId,
+        stepIndex = stepIndex,
+        type = type,
+        status = CortexStepStatus.DONE,
+        plannerResponse = if (type == CortexStepType.PLANNER_RESPONSE) PlannerResponsePayload(response = "Done") else null,
+    )
+
+    @Test
+    fun originalIncidentRepro_hostBHealthyDoesNotMaskHostA_andBoundedCatchUpFindsStep121() {
+        var nowMs = 1_700_000_000_000L
+        val healthTracker = HostSyncHealthTracker(clockMs = { nowMs })
+        val approvalCoordinator = ApprovalSyncCoordinator(clockMs = { nowMs })
+        val cid = "cas-incident-122"
+
+        // Seed stale phone state (stepCount = 110, localMax = 109) on Host A
+        approvalCoordinator.onStepPageReceived(
+            hostId = "host-a",
+            cascadeId = cid,
+            steps = listOf(makeDoneStep(cid, 109)),
+            coveredStartIndex = 100,
+            coveredEndExclusive = 110,
+            totalStepCount = 110,
+            nowMs = nowMs - 469_000L,
+        )
+        healthTracker.recordSyncFailure("host-a", reason = "tunnel-unavailable", isTunnelUnavailable = true)
+        healthTracker.recordHostListOnlineHint("host-a")
+
+        // Host B has healthy heartbeat + push stream
+        healthTracker.recordHeartbeatProbeSuccess("host-b", nowMs = nowMs)
+        healthTracker.recordStreamFrame("host-b", hasBusinessPayload = true, nowMs = nowMs)
+        assertEquals(HostBusinessSyncState.FRESH, healthTracker.snapshot("host-b").syncState)
+
+        // 1. Host B online must NOT mask Host A sync problem
+        val hostABefore = healthTracker.evaluateStaleness("host-a", hasRunningConversations = true, nowMs = nowMs)
+        assertNotEquals(HostBusinessSyncState.FRESH, hostABefore.syncState)
+
+        // Foreground resume after Desktop advanced to stepCount = 122 while still reporting RUNNING
+        approvalCoordinator.markHostCatchUpDebt("host-a", reason = "app-background", nowMs = nowMs)
+        nowMs += 5_000L
+        val runningAt122 = makeSummary(cid, hostId = "host-a", status = CortexStepStatus.IN_PROGRESS, stepCount = 122, updatedAtMs = nowMs)
+        approvalCoordinator.onSummaryBatchReceived("host-a", listOf(runningAt122), source = ApprovalDiscoverySource.SUMMARY_RPC, nowMs = nowMs)
+
+        // 2 & 3. Plan bounded catch-up without opening the chat (activeCascadeId = null)
+        val plan = approvalCoordinator.planBoundedCatchUp(
+            hostId = "host-a",
+            activeCascadeId = null,
+            summaries = listOf(runningAt122),
+            reason = CatchUpReason.FOREGROUND_RECOVERY,
+            nowMs = nowMs,
+        )
+        assertEquals(1, plan.size)
+        assertEquals(cid, plan[0].cascadeId)
+        assertEquals(108, plan[0].fetchStartIndex, "Must fetch bounded delta [108, 122), never offset=0")
+        assertEquals(14, plan[0].fetchCount)
+
+        // 4 & 5. Bounded delta returns Step 121 = WAITING -> projected onto Home approval list
+        val step121 = makeWaitingStep(cid, stepIndex = 121, commandLine = "pytest -q")
+        approvalCoordinator.onStepPageReceived(
+            hostId = "host-a",
+            cascadeId = cid,
+            steps = listOf(step121),
+            coveredStartIndex = 108,
+            coveredEndExclusive = 122,
+            totalStepCount = 122,
+            nowMs = nowMs,
+        )
+        val projected = approvalCoordinator.projectSummaryWithTrackedApprovals(runningAt122, hostId = "host-a")
+        assertEquals(CortexStepStatus.WAITING, projected.status)
+        assertEquals("pytest -q", projected.pendingInteractionTitle)
+        assertEquals(listOf(cid), approvalCoordinator.waitingApprovalSummaries(listOf(projected)).map { it.cascadeId })
+    }
+
+    @Test
+    fun t03_unchangedStepCountMutatingToWaitingIsScheduledAfter30s() {
+        var nowMs = 1_700_000_000_000L
+        val coordinator = ApprovalSyncCoordinator(clockMs = { nowMs })
+        val cid = "cas-t03"
+        val summary = makeSummary(cid, hostId = "host-a", status = CortexStepStatus.IN_PROGRESS, stepCount = 40, updatedAtMs = nowMs)
+        coordinator.onSummaryBatchReceived("host-a", listOf(summary), nowMs = nowMs)
+        coordinator.onStepPageReceived("host-a", cid, listOf(makeDoneStep(cid, 39)), 30, 40, 40, nowMs = nowMs)
+
+        nowMs += 35_000L
+        val plan = coordinator.planBoundedCatchUp("host-a", activeCascadeId = null, summaries = listOf(summary), nowMs = nowMs)
+        assertEquals(1, plan.size)
+        assertEquals(CatchUpReason.RUNNING_STALE_CHECK, plan[0].reason)
+        assertTrue(plan[0].fetchStartIndex > 0)
+    }
+
+    @Test
+    fun t09_t20_rapidHostSwitchAndGenerationIsolationPreventContamination() {
+        var nowMs = 1_700_000_000_000L
+        val tracker = HostSyncHealthTracker(clockMs = { nowMs })
+        val coordinator = ApprovalSyncCoordinator(clockMs = { nowMs })
+
+        val genA1 = tracker.advanceGeneration("host-a")
+        val genB1 = tracker.advanceGeneration("host-b")
+        val genA2 = tracker.advanceGeneration("host-a")
+
+        val staleCtx = TargetContext(hostId = "host-a", generation = genA1, requestPurpose = RequestPurpose.SUMMARY_SYNC)
+        assertFalse(staleCtx.matchesTarget("host-a", genA2))
+        tracker.recordTargetRpcSuccess(staleCtx, nowMs = nowMs)
+        assertNull(tracker.snapshot("host-a").lastTargetRpcSuccessAt)
+
+        coordinator.onStepPageReceived("host-a", "cas-a", listOf(makeWaitingStep("cas-a", 8)), 0, 9, 9, generation = genA2, nowMs = nowMs)
+        val rec = coordinator.activePendingApprovals(hostId = "host-a").first()
+        assertTrue(coordinator.activePendingApprovals(hostId = "host-b").isEmpty())
+
+        assertTrue(coordinator.beginSubmission(rec.identity, activeHostId = "host-b", currentGeneration = genB1) is ApprovalSubmissionGuardResult.HostMismatch)
+        assertTrue(coordinator.beginSubmission(rec.identity, activeHostId = "host-a", currentGeneration = genA1) is ApprovalSubmissionGuardResult.HostMismatch)
+    }
+
+    @Test
+    fun t10_t11_t12_t24_antiOverwriteProtectsKnownApprovalsAgainstRunningSummariesPartialPagesAndOffTail() {
+        val nowMs = 1_700_000_000_000L
+        val coordinator = ApprovalSyncCoordinator(clockMs = { nowMs })
+        val cid = "cas-anti-overwrite"
+        val ws50 = makeWaitingStep(cid, stepIndex = 50, commandLine = "make check")
+        coordinator.onStepPageReceived("host-a", cid, listOf(ws50), 45, 51, 51, nowMs = nowMs)
+
+        // T10: Ordinary RUNNING summary with empty waiting list MUST NOT clear approval
+        val runningSummary = makeSummary(cid, hostId = "host-a", status = CortexStepStatus.IN_PROGRESS, stepCount = 51, updatedAtMs = nowMs + 1_000L)
+        coordinator.onSummaryBatchReceived("host-a", listOf(runningSummary), nowMs = nowMs + 1_000L)
+        assertTrue(coordinator.hasPendingApproval(cid, hostId = "host-a"))
+        assertEquals(CortexStepStatus.WAITING, coordinator.projectSummaryWithTrackedApprovals(runningSummary, "host-a").status)
+
+        // T11: Historical page [0..20) with no WAITING steps MUST NOT clear step 50
+        val hist = (0 until 20).map { makeDoneStep(cid, it) }
+        coordinator.onStepPageReceived("host-a", cid, hist, 0, 20, 51, isSnapshotComplete = false, nowMs = nowMs + 2_000L)
+        assertTrue(coordinator.hasPendingApproval(cid, hostId = "host-a"))
+
+        // T24: Tail page [80..100) not covering step 50 retains it as staleUnverified & plans targeted verify [48..54)
+        val tail = (80 until 100).map { makeDoneStep(cid, it, type = CortexStepType.VIEW_FILE) }
+        coordinator.onStepPageReceived("host-a", cid, tail, 80, 100, 100, isSnapshotComplete = false, nowMs = nowMs + 3_000L)
+        val retained = coordinator.activePendingApprovals(hostId = "host-a", cascadeId = cid).single()
+        assertTrue(retained.isStaleUnverified)
+        val plan = coordinator.planBoundedCatchUp("host-a", null, listOf(makeSummary(cid, "host-a", stepCount = 100)), nowMs = nowMs + 4_000L)
+        assertEquals(CatchUpReason.OFF_TAIL_APPROVAL_VERIFY, plan.first().reason)
+        assertEquals(48, plan.first().fetchStartIndex)
+        assertEquals(50, plan.first().targetApprovalStepIndex)
+
+        // T12: Empty summary batch NEVER clears approval
+        coordinator.onSummaryBatchReceived("host-a", emptyList(), nowMs = nowMs + 5_000L)
+        assertTrue(coordinator.hasPendingApproval(cid, hostId = "host-a"))
+    }
+
+    @Test
+    fun t13_t14_t15_t16_t17_t19_t21_t23_fullLifecycleDedupeBounded3701And504Reconcile() {
+        var nowMs = 1_700_000_000_000L
+        val coordinator = ApprovalSyncCoordinator(clockMs = { nowMs })
+
+        // T13, T14, T15, T21: Multi-session + subagent + 100x dedupe
+        val w1 = makeWaitingStep("cas-1", 10, "git status")
+        val sub1 = makeWaitingStep("cas-1", 4, "cargo test", isSubagent = true, subagentCascadeId = "cas-1-sub")
+        val sum1 = makeSummary("cas-1", "host-a", status = CortexStepStatus.IN_PROGRESS, stepCount = 11, pendingWaitingSteps = listOf(w1, sub1))
+        repeat(100) { idx ->
+            coordinator.onSummaryBatchReceived("host-a", listOf(sum1), nowMs = nowMs + idx * 100L)
+        }
+        assertEquals(2, coordinator.activePendingApprovals("host-a", "cas-1").size)
+        assertTrue(coordinator.state.value.suppressedDuplicates >= 198L)
+
+        // T17: Submit -> double-tap blocked -> 504 -> RECONCILING -> Desktop resolved removes it (T16)
+        val rec = coordinator.activePendingApprovals("host-a", "cas-1").first { !it.identity.isSubagent }
+        assertTrue(coordinator.beginSubmission(rec.identity, "host-a", 0L, "git status") is ApprovalSubmissionGuardResult.Proceed)
+        assertEquals(ApprovalSubmissionGuardResult.AlreadySubmitting, coordinator.beginSubmission(rec.identity, "host-a", 0L, "git status"))
+        assertTrue(coordinator.beginSubmission(rec.identity, "host-a", 0L, "rm -rf /") is ApprovalSubmissionGuardResult.AlreadySubmitting)
+
+        coordinator.markSubmissionResultUnknown(rec.identity, "http-504", nowMs = nowMs + 10_000L)
+        val reconciling = coordinator.activePendingApprovals("host-a", "cas-1").first { it.identity == rec.identity }
+        assertEquals(ApprovalLifecycleState.RECONCILING, reconciling.state)
+
+        // Desktop resolved step 10 + 409 matcher recognizes Desktop resolution
+        coordinator.onStepPageReceived("host-a", "cas-1", listOf(makeDoneStep("cas-1", 10)), 8, 12, 12, nowMs = nowMs + 11_000L)
+        assertTrue(coordinator.activePendingApprovals("host-a", "cas-1").none { it.identity == rec.identity })
+        assertTrue(
+            ProtocolCompatibilityEngine.isInteractionInputNotRegisteredError(
+                AntigravityRpcError.HttpError(409, "This approval was already resolved on Desktop."),
+            ),
+        )
+
+        // T19 & T23: 3701-step conversation stays strictly bounded & backs off on failure
+        val sum3701 = makeSummary("cas-3701", "host-a", status = CortexStepStatus.IN_PROGRESS, stepCount = 3701, updatedAtMs = nowMs)
+        coordinator.onStepPageReceived("host-a", "cas-3701", listOf(makeDoneStep("cas-3701", 299)), 280, 300, 3701, nowMs = nowMs)
+        val plan3701 = coordinator.planBoundedCatchUp("host-a", null, listOf(sum3701), CatchUpReason.FOREGROUND_RECOVERY, nowMs = nowMs + 1_000L)
+        val item3701 = plan3701.first { it.cascadeId == "cas-3701" }
+        assertEquals(3701 - ApprovalSyncCoordinator.DEFAULT_MAX_BOUNDED_CATCHUP_STEPS, item3701.fetchStartIndex)
+        assertEquals(ApprovalSyncCoordinator.DEFAULT_MAX_BOUNDED_CATCHUP_STEPS, item3701.fetchCount)
+
+        coordinator.recordCatchUpOutcome("host-a", "cas-3701", succeeded = false, failureReason = "http-504", nowMs = nowMs + 2_000L)
+        val suppressed = coordinator.planBoundedCatchUp("host-a", null, listOf(sum3701), CatchUpReason.RUNNING_STALE_CHECK, nowMs = nowMs + 6_000L)
+        assertTrue(suppressed.none { it.cascadeId == "cas-3701" }, "Backoff must prevent retry storm")
+    }
+
+    @Test
+    fun section11_diagnosticsAreAnonymizedAndDetectAnomalies() {
+        val nowMs = 1_700_000_000_000L
+        val tracker = HostSyncHealthTracker(clockMs = { nowMs })
+        val coordinator = ApprovalSyncCoordinator(clockMs = { nowMs })
+
+        val ws = makeWaitingStep("cas-raw-sample", 121, commandLine = "sample-cli --flag demo-arg-999")
+        coordinator.onStepPageReceived("host-raw-sample", "cas-raw-sample", listOf(ws), 110, 122, 122, nowMs = nowMs)
+        coordinator.recordHomeRenderedApprovals("host-raw-sample", emptySet(), nowMs = nowMs)
+        tracker.recordHeartbeatProbeSuccess("host-raw-sample", nowMs = nowMs)
+        val stale = tracker.evaluateStaleness("host-raw-sample", hasRunningConversations = true, nowMs = nowMs + 120_000L)
+
+        val anomalies = coordinator.detectAnomalies(
+            selectedHostId = "host-raw-sample",
+            activeHostId = "host-raw-sample",
+            resolvedHostId = "host-other",
+            streamHostId = "host-other",
+            hostHealth = stale,
+            nowMs = nowMs + 120_000L,
+        )
+        assertTrue(SyncDiagnosticAnomaly.TARGET_MISMATCH in anomalies)
+        assertTrue(SyncDiagnosticAnomaly.SYNC_STALE in anomalies)
+        assertTrue(SyncDiagnosticAnomaly.APPROVAL_RENDER_MISSING in anomalies)
+
+        val report = coordinator.formatDiagnosticsLines(
+            hostHealthTracker = tracker,
+            selectedHostId = "host-raw-sample",
+            activeHostId = "host-raw-sample",
+            resolvedHostId = "host-other",
+            streamHostId = "host-other",
+            nowMs = nowMs + 120_000L,
+        ).joinToString("\n")
+        assertTrue(report.contains("Host Sync Health:"))
+        assertTrue(report.contains("Approval Sync:"))
+        assertTrue(report.contains("TARGET_MISMATCH"))
+        assertFalse(report.contains("demo-arg-999"))
+        assertFalse(report.contains("sample-cli"))
+        assertFalse(report.contains("host-raw-sample"))
+        assertFalse(report.contains("cas-raw-sample"))
+        assertNotNull(stale.lastTargetRpcSuccessAt)
+    }
+}
