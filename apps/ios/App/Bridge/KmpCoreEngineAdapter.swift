@@ -880,6 +880,10 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         coordinator.isUsingShortPollingFallback()
     }
 
+    public func bindSwarmWorker(workerId: String, workerName: String, desktopUuid: String, hostName: String?) {
+        coordinator.bindSwarmWorker(workerId: workerId, workerName: workerName, desktopUuid: desktopUuid, hostName: hostName)
+    }
+
     public func recordChatOpenStage(cascadeId: String, stage: String) {
         coordinator.recordChatOpenStage(cascadeId: cascadeId, stage: stage)
     }

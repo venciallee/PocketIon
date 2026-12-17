@@ -2,6 +2,19 @@
 
 Release history for **PocketIon** across iOS, Apple Watch, and Android.
 
+## v0.0.2 (2026-12-17)
+
+<!-- RELEASE_NOTES:START -->
+### ✨ What's New (iOS · Submitting for Review)
+
+- **Approve All**: review and approve every waiting command in one tap, with risk checks first.
+- **Simpler chat**: each step reads as one sentence, with clear live status from Sending to Working.
+- Pick a branch or create a worktree right from Home.
+- Choose the model and thinking effort per conversation.
+- Much faster chat opening, smoother history scrolling, and steadier connections on weak networks.
+- Dynamic Island and Live Activity fixes, plus many other improvements.
+<!-- RELEASE_NOTES:END -->
+
 ## snapshot-2026-12-16 (2026-12-16)
 
 Visual UE summary: **0 new screen(s)**, **67 updated screen(s)** across iOS, Android, and Apple Watch.
@@ -119,6 +132,14 @@ Visual UE summary: **0 new screen(s)**, **67 updated screen(s)** across iOS, And
 ## v0.0.1 (2026-12-07)
 
 <!-- RELEASE_NOTES:START -->
+### 🚀 Initial iOS App Store Release
+
+- **Native iOS client**: built in Swift for Google Antigravity Remote Control, now live on the App Store (outside Mainland China).
+- **3-step QR pairing**: scan once to connect over Wi-Fi or 5G via Antigravity Cloud Relay.
+- **Remote agent workflow**: follow Cascade conversations, review code diffs, and approve or deny waiting commands from your phone.
+- **Lock Screen & Dynamic Island**: track live agent progress and pending approvals right from Live Activities.
+- **Make Things Simple & Safe**: zero ads, zero trackers, local Apple Keychain encryption, and 100% MIT open source.
+
 ### 🔧 Maintenance & CI
 
 - Unify iOS, Apple Watch, and Android app versions to `0.0.1` (`VERSION` single source of truth).

@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -1761,6 +1762,42 @@ class CoreModelParityTest {
                 isCascadeStreaming = true,
                 isOfflineReconnecting = false,
             ),
+        )
+    }
+
+    @Test
+    fun testWaitingInteractionKeyNormalizesMainTrajectoryAndPreservesSubagentTrajectory() {
+        val mainWithoutTid = CascadeStep(
+            cascadeId = "cas-main-1",
+            stepIndex = 12,
+            type = CortexStepType.RUN_COMMAND,
+            status = CortexStepStatus.WAITING,
+            sourceTrajectoryId = null,
+        )
+        val mainWithTid = mainWithoutTid.copy(sourceTrajectoryId = "traj-main-1")
+        assertFalse(mainWithoutTid.isSubagentWaitingStep)
+        assertFalse(mainWithTid.isSubagentWaitingStep)
+        assertEquals(
+            mainWithoutTid.waitingInteractionKey,
+            mainWithTid.waitingInteractionKey,
+            "Main-trajectory steps must produce the same waitingInteractionKey regardless of sourceTrajectoryId",
+        )
+
+        val subA = CascadeStep(
+            cascadeId = "cas-main-1",
+            stepIndex = 2,
+            type = CortexStepType.RUN_COMMAND,
+            status = CortexStepStatus.WAITING,
+            sourceTrajectoryId = "traj-sub-a",
+            subagentTypeName = "subagent",
+        )
+        val subB = subA.copy(sourceTrajectoryId = "traj-sub-b")
+        assertTrue(subA.isSubagentWaitingStep)
+        assertTrue(subB.isSubagentWaitingStep)
+        assertNotEquals(
+            subA.waitingInteractionKey,
+            subB.waitingInteractionKey,
+            "Distinct subagent trajectories at the same stepIndex must keep distinct keys",
         )
     }
 }

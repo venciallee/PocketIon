@@ -2284,4 +2284,38 @@ class CoreProtocolParityTest {
         assertNull(Json.parseToJsonElement("\"2026-01-01T00:00:00Z\"").jsonPrimitive.fastLongOrNull())
         assertNull(Json.parseToJsonElement("null").jsonPrimitive.fastLongOrNull())
     }
+
+    @Test
+    fun testSubtrajectoryDeltaWithoutSubagentSpecStillMarksSubagentWaitingStep() {
+        val jsonFrame = Json.parseToJsonElement(
+            """
+            {
+              "update": {
+                "conversationId": "cas-parent-delta",
+                "status": "CASCADE_RUN_STATUS_IDLE",
+                "subtrajectoryUpdates": {
+                  "traj-sub-delta-1": {
+                    "waitingSteps": [
+                      {
+                        "stepIndex": 3,
+                        "step": {
+                          "type": "CORTEX_STEP_TYPE_RUN_COMMAND",
+                          "status": "CORTEX_STEP_STATUS_WAITING",
+                          "runCommand": { "commandLine": "git status" }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+            """.trimIndent(),
+        ) as kotlinx.serialization.json.JsonObject
+        val decoded = JsonStepAndSummaryDecoder.decodeAgentStateStepsUpdate(jsonFrame, "cas-parent-delta")
+        val subStep = decoded.subtrajectoryWaitingStepsByKey["traj-sub-delta-1"]?.firstOrNull()
+        assertNotNull(subStep)
+        assertTrue(subStep.isSubagentWaitingStep, "Delta subtrajectory waiting step must still be classified as subagent")
+        assertNull(subStep.subagentRole, "Fallback classification must not pollute display subagentRole")
+        assertEquals("traj-sub-delta-1", subStep.sourceTrajectoryId)
+    }
 }

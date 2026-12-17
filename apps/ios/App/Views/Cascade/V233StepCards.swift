@@ -1187,8 +1187,27 @@ public struct StepInlineApprovalCardView: View {
         let allowAccessibilityId = isStaticCommandFixture ? "btn-command-allow-faceid" : "btn-step-approve-\(step.stepIndex)"
         let safeTotal = max(1, pendingAskTotal)
         let safeIndex = min(max(1, pendingAskIndex), safeTotal)
+        let subagentSourceLabel: String? = {
+            guard step.isSubagentWaitingStep else { return nil }
+            let trimmedRole = step.subagentRole?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmedRole.isEmpty ? lang.t("Subagent", "子代理") : trimmedRole
+        }()
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
+            if let subagentSourceLabel {
+                HStack(spacing: PocketIonSpacing.s6) {
+                    Circle()
+                        .fill(AntigravityTheme.statusWaiting)
+                        .frame(width: 7, height: 7)
+                        .accessibilityHidden(true)
+                    Text(subagentSourceLabel)
+                        .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .lineLimit(1)
+                }
+                .accessibilityIdentifier("label-approval-subagent-source")
+            }
+
             // 1. Title row: question as title + optional muted right-aligned "1 of 3" queue counter
             HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s10) {
                 Text(info.title)

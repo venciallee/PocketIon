@@ -574,6 +574,7 @@ public protocol AntigravityKmpEnginePort: Sendable {
 
     /// Secret-redacted connection stability diagnostic report from KMP.
     var connectionDiagnosticsReport: String { get }
+    func bindSwarmWorker(workerId: String, workerName: String, desktopUuid: String, hostName: String?)
     func recordChatOpenStage(cascadeId: String, stage: String)
     func beginLaunchOrResumeSession(triggerLabel: String, targetHostId: String?, cacheState: String)
     func markLaunchResumeMilestone(stage: String, targetHostId: String?, platformRelativeOffsetMs: Int64?)
@@ -1300,6 +1301,7 @@ public extension AntigravityKmpEnginePort {
     var isSummaryStreamHealthy: Bool { false }
     var isUsingShortPollingFallback: Bool { false }
     var connectionDiagnosticsReport: String { "" }
+    func bindSwarmWorker(workerId: String, workerName: String, desktopUuid: String, hostName: String?) {}
     func recordChatOpenStage(cascadeId: String, stage: String) {}
     func beginLaunchOrResumeSession(triggerLabel: String, targetHostId: String?, cacheState: String) {}
     func markLaunchResumeMilestone(stage: String, targetHostId: String?, platformRelativeOffsetMs: Int64?) {}

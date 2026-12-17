@@ -1411,10 +1411,13 @@ private fun ExpandableCommandRowContent(
             }
             if (isRunning && command.exitCode == null) {
                 Box(
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.size(16.dp).alignBy { it.measuredHeight / 2 },
                     contentAlignment = Alignment.Center,
                 ) {
-                    PocketIonBrandRingSpinner(size = 12.dp)
+                    PocketIonBrandRingSpinner(
+                        modifier = Modifier.testTag("command-spinner-" + command.commandId),
+                        size = 12.dp,
+                    )
                 }
             }
             Text(
@@ -1426,15 +1429,20 @@ private fun ExpandableCommandRowContent(
                 color = onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).testTag("command-label-" + command.commandId).alignBy { text ->
+                    // Subtract the distance between baselines to exclude any wrapped line.
+                    val first = text[androidx.compose.ui.layout.FirstBaseline]
+                    val last = text[androidx.compose.ui.layout.LastBaseline]
+                    (text.measuredHeight - (last - first)) / 2
+                },
             )
             Icon(
                 imageVector = Icons.Rounded.ExpandMore,
                 contentDescription = null,
                 tint = outlineColor,
                 modifier = Modifier
-                    .padding(top = 3.dp)
                     .size(14.dp)
+                    .alignBy { it.measuredHeight / 2 }
                     .rotate(chevronRotation),
             )
         }
@@ -2690,6 +2698,33 @@ private fun StepPlanCard(
 private const val APPROVAL_CODE_MAX_LINES = 8
 
 @Composable
+private fun ApprovalSubagentSourceRow(step: CascadeStep) {
+    if (!step.isSubagentWaitingStep) return
+    val colors = LocalPocketIonStyle.current.colors
+    val subagentSourceLabel = step.subagentRole?.trim()?.takeIf { it.isNotEmpty() }
+        ?: tr("Subagent", "子代理")
+    Row(
+        modifier = Modifier.testTag("label-approval-subagent-source"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(colors.statusWaiting),
+        )
+        Text(
+            text = subagentSourceLabel,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.inkSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 private fun ApprovalPanelHeaderRow(
     title: String,
     titleColor: Color,
@@ -2828,6 +2863,8 @@ private fun CommandApprovalCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            ApprovalSubagentSourceRow(step = step)
+
             ApprovalPanelHeaderRow(
                 title = titleText,
                 titleColor = if (isApproved) colors.statusDone else colors.inkReading,
@@ -3075,6 +3112,8 @@ internal fun GenericFallbackInteractionCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            ApprovalSubagentSourceRow(step = step)
+
             ApprovalPanelHeaderRow(
                 title = title,
                 titleColor = colors.inkReading,

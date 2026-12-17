@@ -3349,6 +3349,44 @@ final class KmpEnginePortTests: XCTestCase {
     }
 
     @MainActor
+    func testSwarmWorkerInheritsCoordinatorPeerBeforeFirstReadAndPaging() async throws {
+        let engine = RecordingKmpEngineDouble()
+        let primary = RemoteHostInstance(
+            instanceId: "selected", hostname: "selected-mac", version: "2.36.0", channel: .cloudRelay,
+            endpointURL: URL(string: "https://example.org/relay")!, isOnline: true
+        )
+        let store = AntigravitySessionStore(
+            hosts: [primary], activeHost: primary, kmpEngine: engine, createInitialRPCClient: false
+        )
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.availableRelayInstances = [
+            RelayInstanceInfo(uuid: "selected", name: "selected-mac", version: "2.36.0", status: .connected),
+            RelayInstanceInfo(uuid: "owner", name: "owner-mac", version: "2.36.0", status: .connected)
+        ]
+        store.summaries = [CascadeSummary(
+            cascadeId: "parent", title: "Coordinator", workspaceUri: "", status: .done, stepCount: 595,
+            originInstanceUuid: "owner", originHostName: "owner-mac"
+        )]
+        store.activeCascadeId = "parent"
+        store.selectSwarmWorker("worker", name: "monitor")
+        XCTAssertFalse(store.isBrandNewEmptyCascade("worker"))
+        XCTAssertEqual(store.activeSummary?.originInstanceUuid, "owner")
+        XCTAssertEqual(store.activeSummary?.stepCount, 0)
+        XCTAssertEqual(store.currentPagingScopeKey(for: "worker").hostId, "owner")
+        for _ in 0..<80 {
+            if !(await engine.syncStepsInstanceOverrides).isEmpty { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        let targets = await engine.syncStepsInstanceOverrides
+        XCTAssertEqual(targets.first ?? nil, "owner")
+        store.summaries = []
+        XCTAssertEqual(store.currentPagingScopeKey(for: "worker").hostId, "owner")
+        XCTAssertEqual(store.currentPagingScopeKey(for: "unrelated").hostId, "selected")
+    }
+
+    @MainActor
     func testSyncStepsLoadsOnlinePeerMacWhenActiveHostIsOfflineAndResolvesRotatedUuid() async throws {
         let engine = RecordingKmpEngineDouble()
         let offlinePrimary = RemoteHostInstance(

@@ -469,7 +469,17 @@ fun ConversationActivitySheet(
                         member = member,
                         activeCascadeId = activeCascadeId,
                         onBack = { route = ActivitySheetRoute.Root },
-                        onOpenWorkerConversation = onOpenConversation,
+                        onOpenWorkerConversation = onOpenConversation?.let { open ->
+                            { workerId ->
+                                val parent = coordinator.withSwarmOwner(activeCascadeId, activeSummary)
+                                if (parent != null && !parent.isCloud) {
+                                    parent.originInstanceUuid?.let { uuid ->
+                                        coordinator.bindSwarmWorker(workerId, currentRoute.memberName, uuid, parent.originHostName)
+                                    }
+                                }
+                                open(workerId)
+                            }
+                        },
                         onMentionInChat = { memberName ->
                             val existing = coordinator.chatState.value.draftInputText
                             val mention = "@$memberName "

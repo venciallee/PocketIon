@@ -3139,15 +3139,15 @@ extension AntigravitySessionStore {
         forCascadeId cascadeId: String,
         preferredStepIndex: Int? = nil
     ) -> CascadeStep? {
-        let subagents = pendingSubagentWaitingSteps(for: cascadeId)
+        let extraWaitings = pendingExtraWaitingSteps(for: cascadeId)
         let loadedSteps = stepsByCascadeId[cascadeId] ?? []
         let summaryWaitings = summaries.first(where: {
             $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
         })?.pendingWaitingSteps ?? []
 
         if let preferredStepIndex, preferredStepIndex >= 0 {
-            if let exactSub = subagents.last(where: { $0.stepIndex == preferredStepIndex && $0.isWaitingForUser }) {
-                return exactSub
+            if let exactExtra = extraWaitings.last(where: { $0.stepIndex == preferredStepIndex && $0.isWaitingForUser }) {
+                return exactExtra
             }
             if let exactLoaded = loadedSteps.last(where: { $0.stepIndex == preferredStepIndex && $0.isWaitingForUser }) {
                 return exactLoaded
@@ -3156,8 +3156,8 @@ extension AntigravitySessionStore {
                 return exactSummary
             }
         }
-        if let sub = subagents.last(where: \.isWaitingForUser) {
-            return sub
+        if let extra = extraWaitings.last(where: \.isWaitingForUser) {
+            return extra
         }
         if let loaded = loadedSteps.last(where: {
             $0.isWaitingForUser && $0.effectiveRequestedInteraction != nil

@@ -8130,6 +8130,85 @@ final class AntigravityProtocolTests: XCTestCase {
         XCTAssertEqual(store.lastDispatchedInteraction?.permission?.scope, "PERMISSION_SCOPE_CONVERSATION")
         XCTAssertTrue(store.activeSubagentWaitingSteps.isEmpty)
     }
+
+    @MainActor
+    func testMainFallbackWaitingStepDoesNotTriggerSubagentBlockedAndDeduplicatesWithSyncedStep() {
+        let store = AntigravitySessionStore.makeLiveStore()
+        store.isVerificationMode = false
+        let cid = "cas-main-fallback-ios"
+        store.activeCascadeId = cid
+
+        let summaryMainWaiting = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 14,
+            type: .runCommand,
+            status: .waiting,
+            runCommand: RunCommandPayload(commandId: "cmd-14", commandLine: "git fetch origin main", cwd: "/Users/dev/code/demo-app"),
+            sourceTrajectoryId: "traj-main-ios"
+        )
+        let summary = CascadeSummary(
+            cascadeId: cid,
+            title: "Main fallback approval",
+            workspaceUri: "file:///Users/dev/code/demo-app",
+            status: .waiting,
+            stepCount: 15,
+            trajectoryId: "traj-main-ios",
+            pendingWaitingSteps: [summaryMainWaiting],
+            blockedSubagentCount: 0
+        )
+        store.summaries = [summary]
+        store.syncSubagentWaitingStepsFromSummaries([summary])
+
+        // 1. Before steps finish syncing, approval is still docked but NOT misclassified as a blocked subagent
+        XCTAssertTrue(
+            store.activeSubagentWaitingSteps.isEmpty,
+            "Main-agent fallback approval must never appear in activeSubagentWaitingSteps"
+        )
+        XCTAssertEqual(store.pendingWaitingSteps(for: cid).count, 1)
+        XCTAssertEqual(store.pendingWaitingStep?.stepIndex, 14)
+
+        // 2. Once main steps arrive with sourceTrajectoryId == nil, waitingInteractionKey normalizes and deduplicates
+        let syncedMainStep = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 14,
+            type: .runCommand,
+            status: .waiting,
+            runCommand: RunCommandPayload(commandId: "cmd-14", commandLine: "git fetch origin main", cwd: "/Users/dev/code/demo-app"),
+            sourceTrajectoryId: nil
+        )
+        XCTAssertEqual(summaryMainWaiting.waitingInteractionKey, syncedMainStep.waitingInteractionKey)
+        store.stepsByCascadeId[cid] = [syncedMainStep]
+        store.syncSubagentWaitingStepsFromSummaries([summary])
+        XCTAssertTrue(store.activeSubagentWaitingSteps.isEmpty)
+        XCTAssertEqual(store.pendingWaitingSteps(for: cid).count, 1)
+
+        // 3. Delta subtrajectory waiting step without subagentSpec still classifies as subagent
+        let deltaSubJSON: [String: JSONValue] = [
+            "update": .object([
+                "conversationId": .string(cid),
+                "status": .string("CASCADE_RUN_STATUS_IDLE"),
+                "subtrajectoryUpdates": .object([
+                    "traj-sub-delta-ios": .object([
+                        "waitingSteps": .array([
+                            .object([
+                                "stepIndex": .int(2),
+                                "step": .object([
+                                    "type": .string("CORTEX_STEP_TYPE_RUN_COMMAND"),
+                                    "status": .string("CORTEX_STEP_STATUS_WAITING"),
+                                    "runCommand": .object(["commandLine": .string("git status")])
+                                ])
+                            ])
+                        ])
+                    ])
+                ])
+            ])
+        ]
+        let decodedDelta = AntigravityRPCClient.decodeAgentStateStepsUpdate(deltaSubJSON, cascadeId: cid)
+        let subStep = decodedDelta.subtrajectoryWaitingStepsByKey["traj-sub-delta-ios"]?.first
+        XCTAssertNotNil(subStep)
+        XCTAssertEqual(subStep?.isSubagentWaitingStep, true)
+        XCTAssertNil(subStep?.subagentRole)
+    }
 }
 
 private final class AtomicTestInt: @unchecked Sendable {

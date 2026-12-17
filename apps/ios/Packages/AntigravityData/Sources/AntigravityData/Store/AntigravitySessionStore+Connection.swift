@@ -1887,6 +1887,7 @@ extension AntigravitySessionStore {
         composerWorkflowCommand = nil
         optimisticActiveUntilByCascadeId.removeAll()
         syncedConfigCascadeIds.removeAll()
+        swarmWorkerRoutes.removeAll()
         locallyCreatedEmptyCascadeIds.removeAll()
         rpcClient = nil
         lastPingLatencyMs = nil

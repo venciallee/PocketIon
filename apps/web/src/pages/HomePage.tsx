@@ -39,9 +39,31 @@ export function HomePage() {
           {t.home.subtitle}
         </p>
 
-        {/* One primary capsule. While the apps are not out yet, the only real action is the source. */}
+        {/* Primary CTA: App Store download once iOS is live, plus GitHub source link. */}
         <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-          {SITE_FLAGS.appsComingSoon ? (
+          {SITE_FLAGS.iosReleased ? (
+            <>
+              <a
+                href={SITE_LINKS.iosDownload}
+                target="_blank"
+                rel="noreferrer"
+                className="linear-cta inline-flex h-11 items-center gap-2 rounded-full pl-5 pr-4 text-[15px] font-semibold transition-all"
+              >
+                <Download className="h-4 w-4" />
+                <span>{t.home.downloadIos}</span>
+                <ArrowUpRight className="h-4 w-4" />
+              </a>
+              <a
+                href={SITE_LINKS.githubRepo}
+                target="_blank"
+                rel="noreferrer"
+                className="glass-btn inline-flex h-11 items-center gap-2 rounded-full pl-5 pr-4 text-[15px] font-semibold transition-colors"
+              >
+                <span>{t.home.viewOnGithub}</span>
+                <ArrowUpRight className="h-4 w-4" />
+              </a>
+            </>
+          ) : SITE_FLAGS.appsComingSoon ? (
             <a
               href={SITE_LINKS.githubRepo}
               target="_blank"
@@ -73,11 +95,24 @@ export function HomePage() {
           )}
         </div>
 
-        {SITE_FLAGS.appsComingSoon && (
-          <p className="mt-4 inline-flex items-center gap-2 text-[13px] font-medium text-brand-inkSec">
-            <span className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--tone-amber-text)' }} />
-            {t.home.platformsComingSoon}
-          </p>
+        {SITE_FLAGS.iosReleased ? (
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-[13px] font-medium text-brand-inkSec">
+            <span className="inline-flex items-center gap-2">
+              <span className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--tone-emerald-text)' }} />
+              {t.home.iosLiveStatus}
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <span className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--tone-amber-text)' }} />
+              {t.home.otherPlatformsComingSoon}
+            </span>
+          </div>
+        ) : (
+          SITE_FLAGS.appsComingSoon && (
+            <p className="mt-4 inline-flex items-center gap-2 text-[13px] font-medium text-brand-inkSec">
+              <span className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--tone-amber-text)' }} />
+              {t.home.platformsComingSoon}
+            </p>
+          )
         )}
 
         <p className="mt-1.5 text-xs text-brand-inkMuted">{t.home.unofficialCaption}</p>

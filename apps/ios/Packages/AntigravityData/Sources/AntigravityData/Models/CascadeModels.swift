@@ -1302,7 +1302,9 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
     }
 
     public var waitingInteractionKey: String {
-        let tid = sourceTrajectoryId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let tid = isSubagentWaitingStep
+            ? (sourceTrajectoryId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+            : ""
         return "\(effectiveApprovalTargetCascadeId)|\(tid)|\(sourceStepIndex ?? stepIndex)"
     }
 

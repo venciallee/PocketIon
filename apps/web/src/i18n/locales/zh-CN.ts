@@ -32,10 +32,12 @@ export const zhCN: TranslationSchema = {
     headline: 'Native mobile app for Antigravity.',
     subtitle:
       '离开工位，照样能鞭策 Agent。手机和手表随时看进度、扫一眼改动，点一下就够了，一步到位。',
-    downloadIos: '下载 iOS 版',
+    downloadIos: '在 App Store 下载',
     downloadAndroid: '下载 Android 版',
     comingSoonBadge: 'Coming soon',
-    platformsComingSoon: 'iOS、Apple Watch 和 Android 版即将上线',
+    iosLiveStatus: 'iOS 已上架 App Store（非国区）',
+    otherPlatformsComingSoon: 'Apple Watch 与 Android 版即将上线',
+    platformsComingSoon: 'iOS 已上架 App Store（非国区）· Apple Watch 与 Android 版即将上线',
     viewOnGithub: '在 GitHub 查看',
     unofficialCaption:
       '非官方独立开源客户端 · MIT 协议 · 与 Google LLC 无隶属关系',
@@ -87,10 +89,10 @@ export const zhCN: TranslationSchema = {
       },
     ],
     downloadModal: {
-      iosTitle: 'iOS 与 Apple Watch 版 — Coming Soon',
+      iosTitle: 'PocketIon iOS 版',
       androidTitle: 'Android 版 — Coming Soon',
       iosDesc:
-        'PocketIon iOS 与 Apple Watch 版尚未正式上线，正在筹备 App Store 与 TestFlight 发布。你也可以先关注 GitHub Releases 或从 MIT 开源仓库自行编译。',
+        'PocketIon iOS 版现已上架 App Store（非中国大陆地区）。你也可以关注 GitHub Releases 或从 MIT 开源仓库自行编译。',
       androidDesc:
         'PocketIon Android 版尚未正式上线，正在筹备 Google Play 发布。你也可以先关注 GitHub Releases 或从源码构建。',
       openReleases: '查看 GitHub Releases',

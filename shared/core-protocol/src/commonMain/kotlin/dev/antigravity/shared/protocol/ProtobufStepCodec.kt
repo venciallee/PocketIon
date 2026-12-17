@@ -482,6 +482,8 @@ public object ProtobufStepCodec {
                             subtrajWaitingByKey[subKey] = emptyList()
                         } else {
                             val subTargetCascadeId = if (!parsed.parentConversationId.isNullOrBlank()) subKey else null
+                            val effectiveSubTypeName = parsed.subagentTypeName
+                                ?: if (parsed.subagentRole == null && subTargetCascadeId == null) "subagent" else null
                             val rawWaiting = parsed.waitingSteps.ifEmpty {
                                 parsed.steps.filter { it.isWaitingForUser }
                             }
@@ -492,7 +494,7 @@ public object ProtobufStepCodec {
                                     sourceTrajectoryId = ws.sourceTrajectoryId ?: subKey,
                                     sourceStepIndex = ws.sourceStepIndex ?: ws.stepIndex,
                                     subagentRole = ws.subagentRole ?: parsed.subagentRole,
-                                    subagentTypeName = ws.subagentTypeName ?: parsed.subagentTypeName,
+                                    subagentTypeName = ws.subagentTypeName ?: effectiveSubTypeName,
                                 )
                             }
                         }

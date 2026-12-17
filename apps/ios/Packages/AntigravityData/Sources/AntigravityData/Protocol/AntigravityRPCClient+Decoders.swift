@@ -2357,6 +2357,7 @@ extension AntigravityRPCClient {
                     ?? nonEmptyString(subMeta?["rootConversationId"]?.stringValue)
                     ?? nonEmptyString(subMeta?["root_conversation_id"]?.stringValue)
                 let subTargetCascadeId = subParentId != nil ? subKey : nil
+                let effectiveSubTypeName = subTypeName ?? ((subRole == nil && subTargetCascadeId == nil) ? "subagent" : nil)
                 let subStatusRaw = nonEmptyString(subObj["status"]?.stringValue)
                 let subStatus = subStatusRaw.map { CortexStepStatus.from(jsonName: $0) }
                 let subTerminal = (subObj["killed"]?.boolValue == true)
@@ -2375,7 +2376,7 @@ extension AntigravityRPCClient {
                     targetCascadeId: subTargetCascadeId,
                     defaultTrajectoryId: subKey,
                     subagentRole: subRole,
-                    subagentTypeName: subTypeName
+                    subagentTypeName: effectiveSubTypeName
                 )
                 if !explicitSubWaiting.isEmpty {
                     subtrajWaitingByKey[subKey] = explicitSubWaiting

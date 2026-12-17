@@ -109,6 +109,7 @@ public class ConversationSyncStore(
     @kotlin.concurrent.Volatile
     private var activeSummaryStreamTargetUuids: Set<String> = emptySet()
     private val summaryStreamGeneration = MutableStateFlow(0L)
+    internal val workerRoutes = MutableStateFlow<Map<String, CascadeSummary>>(emptyMap())
     private val clearEpoch = MutableStateFlow(0L)
     private val persistShardsMutex = Mutex()
     private val persistRevisionByHostKey = MutableStateFlow<Map<String, Long>>(emptyMap())
@@ -1862,7 +1863,8 @@ public class ConversationSyncStore(
         val existingSummaryBefore = _state.value.summaries.firstOrNull {
             it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
         }
-        val effectiveHostId = existingSummaryBefore?.originInstanceUuid?.takeIf { it.isNotBlank() }
+        val worker = workerRoutes.value[cascadeId]?.takeUnless { isCloudHint || existingSummaryBefore?.isCloud == true }
+        val effectiveHostId = worker?.originInstanceUuid ?: existingSummaryBefore?.originInstanceUuid?.takeIf { it.isNotBlank() }
             ?: if (isCloudHint || existingSummaryBefore?.isCloud == true) "cloud" else host?.instanceId?.takeIf { it.isNotBlank() } ?: "default-host"
         val totalStepHint = maxOf(existingSummaryBefore?.stepCount ?: 0, effectiveEnd)
         if (steps.isNotEmpty()) {
@@ -1938,8 +1940,8 @@ public class ConversationSyncStore(
                     updatedAtEpochMs = steps.lastOrNull()?.createdAtEpochMs?.takeIf { it > 0L } ?: currentTimeMillis(),
                     statusSubtitle = "$coveredStepCount steps",
                     isCloud = resolvedCloud,
-                    originInstanceUuid = if (resolvedCloud) null else host?.instanceId,
-                    originHostName = if (resolvedCloud) "Antigravity" else host?.hostname,
+                    originInstanceUuid = if (resolvedCloud) null else worker?.originInstanceUuid ?: host?.instanceId,
+                    originHostName = if (resolvedCloud) "Antigravity" else if (worker != null) worker.originHostName else host?.hostname,
                     hasResolvedTitle = !derivedTitle.isNullOrBlank(),
                 )
                 changed = true
@@ -1950,7 +1952,10 @@ public class ConversationSyncStore(
                     cachedStepCascadeIds = nextCached,
                 )
             }
-            val current = prev.summaries[idx]
+            val original = prev.summaries[idx]
+            val current = if (worker != null && !original.isCloud) {
+                original.copy(originInstanceUuid = worker.originInstanceUuid, originHostName = worker.originHostName)
+            } else original
             val canonicalId = AntigravityCloudDetector.preferCanonicalCascadeId(current.cascadeId, cascadeId)
             val nextStepCount = maxOf(current.stepCount, coveredStepCount)
             val shouldUpdateTitle = current.needsTitleHydration && !derivedTitle.isNullOrBlank()
@@ -1975,7 +1980,7 @@ public class ConversationSyncStore(
             } else {
                 current.isUnread
             }
-            val updated = if (shouldUpdateTitle ||
+            val updated = if (current != original || shouldUpdateTitle ||
                 nextStepCount != current.stepCount ||
                 canonicalId != current.cascadeId ||
                 nextStatus != current.status ||
@@ -2720,6 +2725,7 @@ public class ConversationSyncStore(
     }
 
     public fun clear() {
+        workerRoutes.value = emptyMap()
         clearEpoch.update { it + 1L }
         stopSummarySubscriptionStream()
         refreshTracker.value = RefreshConcurrencyTracker()

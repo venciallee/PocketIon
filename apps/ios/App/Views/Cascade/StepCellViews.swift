@@ -1458,6 +1458,17 @@ private struct ExecutedCommandExpandableView: View {
         return combined
     }
 
+    // Give the ring and chevron the same first line box as the command, even at larger text sizes.
+    private func commandLineSlot<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        Text("M")
+            .font(.footnote)
+            .lineLimit(1)
+            .fixedSize()
+            .hidden()
+            .frame(width: 16)
+            .overlay { content() }
+    }
+
     var body: some View {
         let tail = outputTail
         VStack(alignment: .leading, spacing: 0) {
@@ -1468,18 +1479,22 @@ private struct ExecutedCommandExpandableView: View {
                     onToggleExpanded()
                 }
             } label: {
-                HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s6) {
+                HStack(alignment: .top, spacing: PocketIonSpacing.s6) {
                     if showsStepError {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-                            .accessibilityLabel(lang.t("Step error", "步骤出错"))
-                    }
-                    if isRunning && shouldAnimateLive && command.exitCode == nil {
-                        PocketIonRingSpinner(
-                            size: 12,
-                            tint: AntigravityTheme.inkSecondary,
-                            respectsShowDelay: false
-                        )
+                        commandLineSlot {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                                .accessibilityLabel(lang.t("Step error", "步骤出错"))
+                        }
+                    } else if isRunning && shouldAnimateLive && command.exitCode == nil {
+                        commandLineSlot {
+                            PocketIonRingSpinner(
+                                size: 12,
+                                tint: AntigravityTheme.inkSecondary,
+                                respectsShowDelay: false
+                            )
+                        }
                     }
 
                     headerSentenceText
@@ -1489,11 +1504,13 @@ private struct ExecutedCommandExpandableView: View {
 
                     Spacer(minLength: PocketIonSpacing.s6)
 
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkMuted)
-                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
-                        .animation(expandAnimation, value: isExpanded)
+                    commandLineSlot {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(AntigravityTheme.inkMuted)
+                            .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                            .animation(expandAnimation, value: isExpanded)
+                    }
                 }
                 .padding(.leading, rowLeadingInset)
                 .padding(.trailing, EvidenceCardMetrics.trailingInset)
