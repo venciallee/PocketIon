@@ -3508,7 +3508,11 @@ extension AntigravitySessionStore {
                     && !CascadeStep.isHydratedTailSlice(in: currentForDisk)
                     && initialKnownCount > currentForDisk.count)
             if needsDiskHydration {
+                self?.kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: "disk")
                 let cached = await storeRef.loadProjectedSteps(cascadeId: cascadeId)
+                if self?.stepSyncGeneration == generation {
+                    self?.kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: cached.isEmpty ? "diskMiss" : "diskHit")
+                }
                 if !cached.isEmpty, let self {
                     let latestNow = self.stepsByCascadeId[cascadeId] ?? []
                     let cachedCoversMore = cached.count > latestNow.count
@@ -3595,8 +3599,10 @@ extension AntigravitySessionStore {
 
             // Coalesce onto an already in-flight background preload for the same conversation instead of firing a duplicate RPC.
             if let self, (!forceRefresh || !cancelInFlight), let inFlightPreload = self.inFlightPreloadTasksByCascadeId[cascadeId] {
+                self.kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: "preloadWait")
                 let rawPreloadedSteps = await inFlightPreload.value
                 guard !Task.isCancelled, self.stepSyncGeneration == generation else { return }
+                self.kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: rawPreloadedSteps.isEmpty ? "preloadEmpty" : "preloadHit")
                 if !rawPreloadedSteps.isEmpty {
                     let hadPendingOptimistic = self.hasPendingOptimisticUserTurn(for: cascadeId)
                     let currentCached = self.stepsByCascadeId[cascadeId] ?? []
@@ -3761,6 +3767,9 @@ extension AntigravitySessionStore {
                                 isCloud: summaryIsCloud,
                                 instanceUuidOverride: originUuid
                             )
+                        }
+                        if self.stepSyncGeneration == generation {
+                            engine.recordChatOpenStage(cascadeId: cascadeId, stage: "bridgeReturn")
                         }
                     } else if let clientRef {
                         remoteSteps = try await clientRef.fetchAllTrajectorySteps(

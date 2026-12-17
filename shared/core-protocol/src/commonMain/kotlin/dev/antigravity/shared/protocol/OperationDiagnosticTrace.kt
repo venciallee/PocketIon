@@ -211,6 +211,7 @@ public class OperationDiagnosticTrace(
 ) {
     private data class TraceState(
         val nextOpSeq: Long = 1L,
+        val stepTimings: Map<String, String> = emptyMap(),
         val records: List<DiagnosticEventRecord> = emptyList(),
         val counters: OperationDiagnosticCounters = OperationDiagnosticCounters(),
     )
@@ -226,6 +227,17 @@ public class OperationDiagnosticTrace(
     public fun recordsSnapshot(): List<DiagnosticEventRecord> = state.value.records
 
     public fun countersSnapshot(): OperationDiagnosticCounters = state.value.counters
+
+    internal fun finishStepTiming(id: String, timing: StepReadTiming) {
+        val line = timing.line()
+        state.update { prev ->
+            if (prev.records.none { it.opId == id }) return@update prev
+            val recent = prev.stepTimings.toMutableMap()
+            recent[id] = line
+            if (recent.size > maxRecords) recent.remove(recent.keys.first())
+            prev.copy(stepTimings = recent)
+        }
+    }
 
     public fun resetForTesting() {
         state.value = TraceState()
@@ -434,6 +446,7 @@ public class OperationDiagnosticTrace(
                 add("Correlated Operations (${recent.size}/${snap.records.size}):")
                 for (rec in recent) {
                     add("  ${rec.formatLine(nowMs)}")
+                    snap.stepTimings[rec.opId]?.let { add("    ${rec.opId} stages (+ms): $it") }
                 }
             }
         }

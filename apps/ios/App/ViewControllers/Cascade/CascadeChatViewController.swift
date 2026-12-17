@@ -1429,7 +1429,7 @@ public struct CascadeChatViewController: View {
                 .padding(.vertical, 4)
                 .accessibilityIdentifier("row-subagent-waiting-status-\(subStep.stepIndex)")
             }
-        case .trailingLiveRunning(let startedAt):
+        case .trailingLiveRunning(let sentence, let startedAt, let showClock):
             HStack(alignment: .center, spacing: 8) {
                 Group {
                     if shouldAnimateLive {
@@ -1447,8 +1447,8 @@ public struct CascadeChatViewController: View {
                 .frame(width: 12, height: 12, alignment: .center)
 
                 LiveTurnClockSentenceView(
-                    sentence: lang.t("Thinking…", "思考中…"),
-                    startedAt: startedAt,
+                    sentence: sentence,
+                    startedAt: showClock ? startedAt : nil,
                     fallbackDurationSeconds: nil,
                     shouldAnimateLive: shouldAnimateLive
                 )
@@ -1516,6 +1516,65 @@ public struct CascadeChatViewController: View {
         return store.activeTurnTerminalOutcome
     }
 
+    private func resolvedTrailingLiveRunningEntry(
+        renderedRows: [CascadeTimelineRow],
+        isHeaderOffline: Bool
+    ) -> ChatTimelineEntry? {
+        guard !isStaticESDDFixtureView else { return nil }
+        let trailingEvidenceHeaderRendersLiveLine: Bool = {
+            guard let lastRow = renderedRows.last,
+                  case .evidenceGroupHeader(_, _, let hasActiveStep, let metadata, let currentStep, let isExpanded, let isTrailingItem) = lastRow else {
+                return false
+            }
+            guard isTrailingItem && store.isCascadeStreaming && !isExpanded else { return false }
+            let hasFocus = !(metadata.latestFocus?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            return currentStep != nil || hasFocus || hasActiveStep
+        }()
+        let hasQueuedOutbox = store.activeSteps.contains(where: \.isQueuedInOutbox)
+        guard let liveStatus = CascadeDisplayItem.resolveTrailingLiveStatus(
+            in: store.displayItems,
+            steps: store.activeSteps,
+            isSending: store.isSendingActiveMessage,
+            isCascadeStreaming: store.isCascadeStreaming,
+            isOfflineReconnecting: isHeaderOffline,
+            isTurnStopped: isTurnStopped,
+            hasPendingWaitingStep: store.pendingWaitingStep != nil,
+            trailingEvidenceHeaderRendersLiveLine: trailingEvidenceHeaderRendersLiveLine,
+            hasFailedSend: store.activeFailedSend != nil,
+            hasQueuedOutbox: hasQueuedOutbox
+        ) else {
+            return nil
+        }
+        let isZh = (lang == .zhHans)
+        let workspacePath = store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri
+        let sentence: String = {
+            switch liveStatus.kind {
+            case .sending:
+                return lang.t("Sending…", "正在发送…")
+            case .working:
+                return lang.t("Working…", "处理中…")
+            case .thinking:
+                return lang.t("Thinking…", "思考中…")
+            case .focus:
+                if let rawFocus = liveStatus.focusText {
+                    let sanitized = StepDisplayPathFormatter.sanitizeDisplayText(
+                        rawFocus,
+                        workspacePath: workspacePath,
+                        isChinese: isZh
+                    )
+                    if !sanitized.isEmpty {
+                        return sanitized
+                    }
+                }
+                return lang.t("Working…", "处理中…")
+            }
+        }()
+        return .trailingLiveRunning(
+            sentence: sentence,
+            startedAt: liveStatus.showsClock ? store.activeTurnStartedAt : nil,
+            showClock: liveStatus.showsClock
+        )
+    }
     private var latestAssistantReplyStepId: String? {
         store.activeSteps.last {
             ($0.type == .plannerResponse || $0.type == .notifyUser)
@@ -1926,6 +1985,12 @@ public struct CascadeChatViewController: View {
                                             entries.append(.subagentWaiting(subStep))
                                         }
                                     }
+                                    if let trailingLiveEntry = resolvedTrailingLiveRunningEntry(
+                                        renderedRows: renderedRows,
+                                        isHeaderOffline: isHeaderOffline
+                                    ) {
+                                        entries.append(trailingLiveEntry)
+                                    }
                                     let queuedInlineSlots = mappedQueuedInlineSlots()
                                     if !queuedInlineSlots.isEmpty && !isStaticESDDFixtureView {
                                         let captionState: QueuedInlineCaptionState = {
@@ -1970,6 +2035,9 @@ public struct CascadeChatViewController: View {
                                     hasher.combine(activeEarlierHistoryFailure?.message)
                                     hasher.combine(renderedRows.count)
                                     hasher.combine(store.isCascadeStreaming)
+                                    hasher.combine(store.isSendingActiveMessage)
+                                    hasher.combine(store.activeTurnLatestFocus)
+                                    hasher.combine(store.activeFailedSend != nil)
                                     hasher.combine(isTurnStopped)
                                     hasher.combine(isCurrentTargetHostOnline)
                                     hasher.combine(isHeaderOffline)
@@ -1998,6 +2066,9 @@ public struct CascadeChatViewController: View {
                                     ) = entry {
                                         return isTrailing && isActivelyStreamingTrailing && !isExpanded && currentStep != nil
                                     }
+                                    if case .trailingLiveRunning = entry {
+                                        return true
+                                    }
                                     return false
                                 })?.id
                                 ChatTimelineCollectionView(
@@ -2016,6 +2087,9 @@ public struct CascadeChatViewController: View {
                                     scrollToBottomNonce: store.userScrollToBottomNonce,
                                     hasSettledInitialScroll: hasSettledInitialScroll,
                                     onAttachController: { controller in
+                                        controller?.onFirstVisibleContent = { [weak store] id in
+                                            store?.kmpEngine?.recordChatOpenStage(cascadeId: id, stage: "visible")
+                                        }
                                         scrollBookkeeping.timelineController = controller
                                     },
                                     onPullToRefresh: {
@@ -2583,6 +2657,11 @@ public struct CascadeChatViewController: View {
         content
             .onChange(of: store.isCascadeStreaming) { _, streaming in
                 if streaming {
+                    isTurnStopped = false
+                }
+            }
+            .onChange(of: store.isSendingActiveMessage) { _, sending in
+                if sending {
                     isTurnStopped = false
                 }
             }
@@ -5251,7 +5330,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
     )
     case subagentBlockedHeader(count: Int)
     case subagentWaiting(CascadeStep)
-    case trailingLiveRunning(startedAt: Date?)
+    case trailingLiveRunning(sentence: String, startedAt: Date?, showClock: Bool)
     case offlineReconnecting(
         isNoInternet: Bool,
         hostName: String,
@@ -5378,6 +5457,8 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     private var entriesById: [String: ChatTimelineEntry] = [:]
     private var currentItemIds: [String] = []
     private var lastCascadeId: String = ""
+    private var reportedVisibleContent = false
+    var onFirstVisibleContent: (@MainActor (String) -> Void)?
     private var lastRenderFingerprint: Int = 0
     private var lastScrollToBottomNonce: Int = 0
     private var lastExpandedEvidenceGroupCount: Int = 0
@@ -5641,6 +5722,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
 
         self.entriesById = newEntriesById
         self.currentItemIds = newIds
+        if didSwitchCascade { reportedVisibleContent = false }
         self.lastCascadeId = cascadeId
         self.lastRenderFingerprint = renderFingerprint
 
@@ -5936,7 +6018,28 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         }
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        reportVisibleContentIfNeeded()
+    }
+
+    private func reportVisibleContentIfNeeded() {
+        guard !reportedVisibleContent, !lastCascadeId.isEmpty, let onFirstVisibleContent,
+              let collectionView, collectionView.window != nil, !collectionView.isHidden else { return }
+        for path in collectionView.indexPathsForVisibleItems {
+            guard let id = dataSource.itemIdentifier(for: path), let entry = entriesById[id] else { continue }
+            switch entry {
+            case .singleStep, .evidenceStepRow, .evidenceGroupHeader:
+                reportedVisibleContent = true
+                onFirstVisibleContent(lastCascadeId)
+                return
+            default: continue
+            }
+        }
+    }
+
     private func reportOcclusionIfNeeded(deferCallback: Bool = false) {
+        reportVisibleContentIfNeeded()
         guard let collectionView else { return }
         let occluded = AntigravityScrollOcclusionMetrics.isContentOccludedBelow(
             contentOffsetY: collectionView.contentOffset.y,
@@ -6232,6 +6335,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
     }
 
     static func dismantleUIViewController(_ uiViewController: ChatTimelineViewController, coordinator: ()) {
+        uiViewController.onFirstVisibleContent = nil
         uiViewController.onPullToRefresh = nil
         uiViewController.onOcclusionChanged = nil
         uiViewController.onLiveLineVisibilityChanged = nil

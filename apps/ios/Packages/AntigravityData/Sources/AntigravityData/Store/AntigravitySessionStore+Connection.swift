@@ -1821,6 +1821,7 @@ extension AntigravitySessionStore {
         inFlightSendTailByChainKey.removeAll()
         sendChainAliasByCascadeId.removeAll()
         inFlightSendCountByChainKey.removeAll()
+        syncObservedInFlightSendCascadeIds()
         displayItemsCacheByCascadeId.removeAll()
         stepsStreamingDigestCacheByCascadeId.removeAll()
         migratedCascadeIdByDraftId.removeAll()

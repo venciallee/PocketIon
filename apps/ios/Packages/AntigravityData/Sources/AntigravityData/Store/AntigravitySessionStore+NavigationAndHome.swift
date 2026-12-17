@@ -1104,6 +1104,12 @@ extension AntigravitySessionStore {
         return pendingWaitingStep
     }
 
+    public var isSendingActiveMessage: Bool {
+        let cid = activeCascadeId
+        guard !cid.isEmpty else { return false }
+        return inFlightSendCascadeIds.contains(cid) || hasInFlightSend(for: cid)
+    }
+
     public var isCascadeStreaming: Bool {
         let cid = activeCascadeId
         let steps = stepsByCascadeId[cid] ?? []
@@ -2458,6 +2464,7 @@ extension AntigravitySessionStore {
         let matchedIdx = summaries.firstIndex(where: { $0.cascadeId == rawCascadeId })
             ?? summaries.firstIndex(where: { AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, rawCascadeId) })
         let cascadeId = matchedIdx.map { summaries[$0].cascadeId } ?? rawCascadeId
+        kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: "select")
         discardUnsentEmptyLocalDrafts(excluding: cascadeId)
         let resolvedIdx = summaries.firstIndex(where: { $0.cascadeId == cascadeId })
         if cascadeId != rawCascadeId,
