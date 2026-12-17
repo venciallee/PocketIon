@@ -773,3 +773,72 @@ internal fun formatAnonymizedChatDiagnosticSummary(
         "caughtUp=${completeness.isRemoteCaughtUp} processOnly=${completeness.isLegitimateProcessOnlySession} " +
         "procOnlyMs=$procOnlyMs hidden=$hiddenPrefixCount trimmed=$trimmedSuffixCount pinned=$isPinnedToBottom src=$src"
 }
+
+// -----------------------------------------------------------------------------
+// P0 Top Loading Feedback: Strict Separation of Initial Load, Latest Sync & Earlier Paging
+// -----------------------------------------------------------------------------
+
+internal enum class AndroidChatFloatingPillKind {
+    NONE,
+    CONNECTING,
+    SYNCING_LATEST,
+    LOADING_INITIAL_CONVERSATION,
+    AWAITING_HISTORICAL_PREFIX,
+}
+
+/**
+ * Resolves the floating top-level status pill for initial chat open and latest-message sync.
+ *
+ * Intentionally takes ZERO earlier-history pagination flags so earlier paging can NEVER suppress
+ * or masquerade as initial load (`isLoadingInitialChat`) or latest sync (`isSyncingLatestSteps`),
+ * and vice versa.
+ */
+internal fun resolveAndroidChatFloatingPillKind(
+    isPullRefreshing: Boolean,
+    isOfflineReconnectingTopLevel: Boolean,
+    hasPendingDraft: Boolean,
+    isVerificationMode: Boolean,
+    isUnsentLocalDraft: Boolean,
+    hasPairedOrConnectedBackend: Boolean,
+    isConnected: Boolean,
+    isConnecting: Boolean,
+    isLoadingInitialChat: Boolean,
+    isSyncingLatestSteps: Boolean,
+    isCascadeStreaming: Boolean,
+    hasPendingWaitingStep: Boolean,
+    hasDisplayItems: Boolean,
+    hasUnansweredLatestUserTurn: Boolean,
+    isAwaitingHistoricalPrefix: Boolean,
+): AndroidChatFloatingPillKind {
+    if (isPullRefreshing ||
+        isOfflineReconnectingTopLevel ||
+        hasPendingDraft ||
+        isVerificationMode ||
+        isUnsentLocalDraft
+    ) {
+        return AndroidChatFloatingPillKind.NONE
+    }
+    val isActivelyConnecting = hasPairedOrConnectedBackend && !isConnected && isConnecting
+    if (isActivelyConnecting) {
+        return AndroidChatFloatingPillKind.CONNECTING
+    }
+    if (hasPairedOrConnectedBackend && isSyncingLatestSteps) {
+        return AndroidChatFloatingPillKind.SYNCING_LATEST
+    }
+    if (isCascadeStreaming || hasPendingWaitingStep) {
+        return AndroidChatFloatingPillKind.NONE
+    }
+    if (!hasDisplayItems && (isConnecting || isLoadingInitialChat)) {
+        return AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION
+    }
+    if (isLoadingInitialChat && hasUnansweredLatestUserTurn) {
+        return AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION
+    }
+    if (hasDisplayItems && isLoadingInitialChat && isAwaitingHistoricalPrefix) {
+        return AndroidChatFloatingPillKind.AWAITING_HISTORICAL_PREFIX
+    }
+    if (hasDisplayItems && isLoadingInitialChat) {
+        return AndroidChatFloatingPillKind.SYNCING_LATEST
+    }
+    return AndroidChatFloatingPillKind.NONE
+}

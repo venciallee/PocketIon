@@ -464,4 +464,69 @@ class ChatTailWindowPolicyTest {
         assertEquals("item-198", resolved.nextAnchoredTopItemId)
         assertFalse(resolved.didBackfillHistoryPrepend)
     }
+
+    @Test
+    fun continuousMultiPageUpwardScrollAndPromotedRevealPreserveLatestReplyAtTail() {
+        // Tail hydrated at steps 198..217 (step 217 is latest confirmed assistant reply).
+        val tailIds = (198..217).map { "step-$it" }
+        val page1 = (148..197).map { "step-$it" }
+        val page2 = (98..147).map { "step-$it" }
+        val page3 = (0..97).map { "step-$it" }
+
+        // 1. Silent prefetch promoted to explicit reveal at top -> reveals page1 cleanly without bottom snap.
+        val afterPage1 = resolveChatTailWindow(
+            itemIds = page1 + tailIds,
+            anchoredTopItemId = "step-198",
+            anchoredHiddenPrefixCount = 0,
+            previousTotalCount = tailIds.size,
+            pageSize = 60,
+            disableWindowing = false,
+            revealPrependedPrefix = true,
+            isAutoScrollPinnedToBottom = false,
+        )
+        assertEquals(0, afterPage1.hiddenPrefixCount)
+        assertEquals("step-148", afterPage1.nextAnchoredTopItemId)
+        assertFalse(afterPage1.didBackfillHistoryPrepend)
+        assertEquals("step-217", (page1 + tailIds).last())
+
+        // 2. Rapid continuous upward scroll loads page2 & page3 without dropping or overwriting step-217.
+        val afterPage2 = resolveChatTailWindow(
+            itemIds = page2 + page1 + tailIds,
+            anchoredTopItemId = afterPage1.nextAnchoredTopItemId,
+            anchoredHiddenPrefixCount = afterPage1.nextAnchoredHiddenPrefixCount,
+            previousTotalCount = (page1 + tailIds).size,
+            pageSize = 60,
+            disableWindowing = false,
+            revealPrependedPrefix = true,
+            isAutoScrollPinnedToBottom = false,
+        )
+        assertEquals(0, afterPage2.hiddenPrefixCount)
+        assertEquals("step-98", afterPage2.nextAnchoredTopItemId)
+        assertFalse(afterPage2.didBackfillHistoryPrepend)
+
+        val fullIds = page3 + page2 + page1 + tailIds
+        val afterPage3 = resolveChatTailWindow(
+            itemIds = fullIds,
+            anchoredTopItemId = afterPage2.nextAnchoredTopItemId,
+            anchoredHiddenPrefixCount = afterPage2.nextAnchoredHiddenPrefixCount,
+            previousTotalCount = (page2 + page1 + tailIds).size,
+            pageSize = 60,
+            disableWindowing = false,
+            revealPrependedPrefix = true,
+            isAutoScrollPinnedToBottom = false,
+        )
+        // Page3 has 98 items (> 60 pageSize), so 38 remain cleanly folded locally while step-217 stays intact.
+        assertEquals(38, afterPage3.hiddenPrefixCount)
+        assertEquals("step-38", afterPage3.nextAnchoredTopItemId)
+        assertFalse(afterPage3.didBackfillHistoryPrepend)
+
+        val (finalHidden, finalAnchor) = expandOlderChatTailWindow(
+            itemIds = fullIds,
+            currentHiddenPrefixCount = afterPage3.hiddenPrefixCount,
+            pageSize = 60,
+        )
+        assertEquals(0, finalHidden)
+        assertEquals("step-0", finalAnchor)
+        assertEquals("step-217", fullIds.last())
+    }
 }

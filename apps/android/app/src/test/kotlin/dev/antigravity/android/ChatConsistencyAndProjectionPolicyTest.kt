@@ -1,5 +1,6 @@
 package dev.antigravity.android
 
+import dev.antigravity.android.ui.chat.AndroidChatFloatingPillKind
 import dev.antigravity.android.ui.chat.AndroidChatOpenStages
 import dev.antigravity.android.ui.chat.AndroidChatSyncDeduplicator
 import dev.antigravity.android.ui.chat.AndroidChatSyncKey
@@ -24,12 +25,15 @@ import dev.antigravity.android.ui.chat.evaluateUnifiedRemoteHistoryPaging
 import dev.antigravity.android.ui.chat.formatAnonymizedChatDiagnosticSummary
 import dev.antigravity.android.ui.chat.isReadableBodyRow
 import dev.antigravity.android.ui.chat.isReadableBodyStep
+import dev.antigravity.android.ui.chat.resolveAndroidChatFloatingPillKind
 import dev.antigravity.android.ui.chat.resolveBoundedRenderWindow
 import dev.antigravity.android.ui.chat.resolveChatTailWindow
 import dev.antigravity.android.ui.chat.resolveContiguousFloorAfterEarlierPage
 import dev.antigravity.android.ui.chat.resolveEffectiveDisplayItems
+import dev.antigravity.android.ui.chat.resolveHistoryPaginationTopState
 import dev.antigravity.android.ui.chat.resolveNextAutoScrollPinnedState
 import dev.antigravity.android.ui.chat.shouldSnapListToBottomOnTailFollow
+import dev.antigravity.shared.domain.HistoryPaginationPhase
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeTimelineRow
@@ -816,5 +820,148 @@ class ChatConsistencyAndProjectionPolicyTest {
         assertTrue(summary.contains("lastConfirmed=1"))
         assertTrue(summary.contains("procOnlyMs=unobserved"))
         assertTrue(summary.contains("src=OPEN_CHAT"))
+    }
+
+    // -------------------------------------------------------------------------
+    // P0 Top Loading Feedback: Independent Initial / Latest / Earlier Paging States & Step 217 Safety
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun initialLoadLatestSyncAndEarlierHistoryPaginationRemainStrictlyIndependent() {
+        // 1. Initial chat open loading -> floating LOADING_INITIAL_CONVERSATION pill only;
+        //    top earlier-pagination state stays IDLE (never masquerades as earlier paging!).
+        val initialPill = resolveAndroidChatFloatingPillKind(
+            isPullRefreshing = false,
+            isOfflineReconnectingTopLevel = false,
+            hasPendingDraft = false,
+            isVerificationMode = false,
+            isUnsentLocalDraft = false,
+            hasPairedOrConnectedBackend = true,
+            isConnected = true,
+            isConnecting = false,
+            isLoadingInitialChat = true,
+            isSyncingLatestSteps = false,
+            isCascadeStreaming = false,
+            hasPendingWaitingStep = false,
+            hasDisplayItems = false,
+            hasUnansweredLatestUserTurn = false,
+            isAwaitingHistoricalPrefix = false,
+        )
+        assertEquals(AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION, initialPill)
+        val topDuringInitial = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = false,
+            isAtTopBoundary = false,
+            isExplicitRemoteLoadInFlight = false,
+            isSilentPrefetchInFlight = false,
+        )
+        assertEquals(HistoryPaginationPhase.IDLE, topDuringInitial.phase)
+
+        // 2. Latest message sync + concurrent earlier history pagination -> BOTH channels report
+        //    their own independent state without clobbering or suppressing each other!
+        val latestSyncPill = resolveAndroidChatFloatingPillKind(
+            isPullRefreshing = false,
+            isOfflineReconnectingTopLevel = false,
+            hasPendingDraft = false,
+            isVerificationMode = false,
+            isUnsentLocalDraft = false,
+            hasPairedOrConnectedBackend = true,
+            isConnected = true,
+            isConnecting = false,
+            isLoadingInitialChat = false,
+            isSyncingLatestSteps = true,
+            isCascadeStreaming = false,
+            hasPendingWaitingStep = false,
+            hasDisplayItems = true,
+            hasUnansweredLatestUserTurn = false,
+            isAwaitingHistoricalPrefix = false,
+        )
+        assertEquals(AndroidChatFloatingPillKind.SYNCING_LATEST, latestSyncPill)
+
+        val topDuringEarlierRemote = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = true,
+            isAtTopBoundary = true,
+            isExplicitRemoteLoadInFlight = true,
+            oldestLoadedStepIndex = 198,
+            knownTotalStepCount = 218,
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = 20,
+            hasExploredHistory = true,
+        )
+        assertEquals(HistoryPaginationPhase.LOADING_REMOTE, topDuringEarlierRemote.phase)
+
+        // 3. Earlier history pagination alone (when initial load & latest sync are false) ->
+        //    floating pill MUST remain NONE while top slot shows LOADING_REMOTE!
+        val pillDuringEarlierOnly = resolveAndroidChatFloatingPillKind(
+            isPullRefreshing = false,
+            isOfflineReconnectingTopLevel = false,
+            hasPendingDraft = false,
+            isVerificationMode = false,
+            isUnsentLocalDraft = false,
+            hasPairedOrConnectedBackend = true,
+            isConnected = true,
+            isConnecting = false,
+            isLoadingInitialChat = false,
+            isSyncingLatestSteps = false,
+            isCascadeStreaming = false,
+            hasPendingWaitingStep = false,
+            hasDisplayItems = true,
+            hasUnansweredLatestUserTurn = false,
+            isAwaitingHistoricalPrefix = false,
+        )
+        assertEquals(AndroidChatFloatingPillKind.NONE, pillDuringEarlierOnly)
+    }
+
+    @Test
+    fun promotedSilentPrefetchAndTopLoadingTransitionsPreserveLatestConfirmedReplyStep217() {
+        // Initial hydrated tail [198, 218) with latest confirmed reply at step 217.
+        val tail = build218TailSteps(endExclusive = 218)
+        val earlierPage = (148 until 198).map { idx ->
+            if (idx % 2 == 0) userStep(idx, "Prompt $idx") else assistantReplyStep(idx, "Reply $idx")
+        }
+        val mergedAfterPromotedPrefetch = earlierPage + tail
+        val mergedDisplay = CascadeDisplayItem.buildDisplayItems(mergedAfterPromotedPrefetch)
+
+        assertEquals(
+            148,
+            resolveContiguousFloorAfterEarlierPage(
+                stepsAfterLoad = mergedAfterPromotedPrefetch,
+                beforeStepIndex = 198,
+            ),
+        )
+        val completeness = evaluateAndroidChatBodyCompleteness(
+            steps = mergedAfterPromotedPrefetch,
+            displayItems = mergedDisplay,
+            summaryStatus = CortexStepStatus.DONE,
+            knownStepCount = 218,
+            pendingWaitingSteps = emptyList(),
+            isLoadingSteps = false,
+            isSyncingLatestSteps = false,
+            isForegroundSyncInFlight = false,
+            isAwaitingHistoricalPrefix = false,
+            isCascadeStreaming = false,
+        )
+        // Step 217 latest confirmed reply MUST survive promoted silent prefetch intact!
+        assertEquals(217, completeness.lastConfirmedStepIndex)
+        assertEquals(217, completeness.latestReadableBodyStepIndex)
+        assertTrue(completeness.hasCurrentTurnAgentReply)
+        assertEquals("Final confirmed answer at step 217", mergedAfterPromotedPrefetch.last().plannerResponse?.response)
+        // Gap [0, 148) still exists -> top state MUST NOT emit EXHAUSTED_EARLIEST!
+        assertEquals(listOf(StepInterval(0, 148)), completeness.missingGaps)
+        val topStateWithGap = resolveHistoryPaginationTopState(
+            hiddenPrefixCount = 0,
+            hasUnloadedServerHistoryPrefix = true,
+            isAtTopBoundary = true,
+            oldestLoadedStepIndex = 148,
+            knownTotalStepCount = 218,
+            hasConfirmedBeginningOfHistory = false,
+            missingGaps = completeness.missingGaps,
+            loadedStepsNotEmpty = true,
+            totalDisplayItemCount = mergedDisplay.size,
+            hasExploredHistory = true,
+        )
+        assertEquals(HistoryPaginationPhase.IDLE, topStateWithGap.phase)
+        assertFalse(topStateWithGap.shouldShowExhaustedEarliest)
     }
 }
