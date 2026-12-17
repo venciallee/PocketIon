@@ -27,6 +27,7 @@ jobs:
 
       - name: Reject PR commits rooted outside origin/main (same check as .githooks/pre-push)
         env:
+          PI_SKIP_TEST_GAP: "1" # test gaps have their own check (test-gap-guard.yml)
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |

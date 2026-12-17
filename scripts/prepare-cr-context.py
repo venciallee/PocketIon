@@ -192,6 +192,33 @@ def prepare_gemini_context(
     }
 
 
+def run_test_gap_audit(repo_root: Path, base: str, head: str) -> dict[str, Any]:
+    """Deterministic test-gap facts for the reviewer (same script as pre-push and the PR check)."""
+    script = repo_root / "scripts" / "test-gap-guard.py"
+    if not script.exists():
+        return {}
+    out = repo_root / ".gemini" / "test-gap.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(
+        [sys.executable, str(script), "--mode", "report", "--base", base, "--head", head, "--json-out", str(out)],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0 or not out.exists():
+        return {"error": (proc.stderr or proc.stdout)[-400:]}
+    data = json.loads(out.read_text(encoding="utf-8"))
+    return {
+        "stale_test_ids": data.get("staleTestIds", []),
+        "must_review": data.get("mustReview", []),
+        "signals": data.get("signals", []),
+        "classifier_must_review": data.get("classifierMustReview", []),
+        "waiver_reason": data.get("waiverReason", ""),
+        "ui_smoke": data.get("uiSmoke", False),
+    }
+
+
 def run_self_test(repo_root: Path) -> int:
     errs = validate_configs(repo_root)
     assert not errs, f"Config validation failed: {errs}"
@@ -283,6 +310,7 @@ def main() -> int:
             compat_status=args.compat_status,
             additional_context=args.additional_context,
         )
+        ctx["test_gap_audit"] = run_test_gap_audit(REPO_ROOT, args.base, args.head)
         out_p = Path(args.out)
         out_p.parent.mkdir(parents=True, exist_ok=True)
         out_p.write_text(json.dumps(ctx, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -299,6 +327,11 @@ def main() -> int:
                 f"- **Matched rule groups**: {', '.join(ctx['matched_rules']) or 'None'}",
                 f"- **Layer 1 Semgrep findings**: {len(ctx['layer1_static_findings'])} | **Compat Guardrails**: `{ctx['compat_guardrails_status']}`",
             ]
+            gap = ctx.get("test_gap_audit") or {}
+            md.append(
+                f"- **Test gap audit**: stale UI-test IDs `{len(gap.get('stale_test_ids', []))}`, "
+                f"need-test-review `{len(gap.get('must_review', []))}`"
+            )
             if hr:
                 md.append("- **🚨 High-Risk Security/Architecture Paths Touched**:")
                 md.extend(f"  - `{p}`" for p in hr)

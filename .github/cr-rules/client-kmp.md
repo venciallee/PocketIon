@@ -46,5 +46,19 @@ You are reviewing Kotlin Multiplatform (`shared/`), Swift-KMP bridge (`apps/ios/
 ### `CLI-AND-007` — R8 / ProGuard Obfuscation Safety (`P1`)
 - Flag new reflection/JNI/`kotlinx-serialization` models missing `@Keep` or consumer ProGuard keep rules when needed for R8 release builds.
 
+## Test Gap Review (`TEST-GAP-*`)
+
+Input: `test_gap_audit` in `context.json` (deterministic, from `scripts/test-gap-guard.py`; the `Test Gap Guard` PR check enforces it). Report these in the review summary's **Test Gap Review** section, not as inline defect comments.
+
+### `TEST-GAP-101` — Shared core / protocol / sync logic without tests (`P1`)
+- For `kmp-core`, `rpc-relay`, `sync-store`, or `auth` signals, name the changed function or state transition and the `shared/<module>/src/commonTest/` (or `AntigravityData/Tests/`) case that should lock it: inputs, expected state, and the failure it guards against (stale response, retry, eviction, timeout, ordering).
+- Prefer `commonTest` over `jvmTest` so the case also runs as `iosSimulatorArm64Test`; Kotlin/Native behaves differently from the JVM (e.g. mutating a `HashMap` while iterating its live `entries` throws on iOS only).
+
+### `TEST-GAP-102` — Timing-sensitive assertions (`P2`)
+- Flag new tests that assert exact call counts or durations across real time (TTLs, debounce, backoff) without tying the bound to the policy constant; these pass on fast Linux runners and flake on macOS/iOS runners.
+
+### `TEST-GAP-103` — Cross-platform parity (`P2`)
+- When a `cross-platform` signal or a dual-platform classifier item is present, name the platform whose tests did not change and the test that should.
+
 ## Do-Not-Report List
 Omit pure style/naming nitpicks, pre-existing untouched code, speculative issues without concrete failure paths, and praise/summaries.

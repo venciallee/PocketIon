@@ -4,7 +4,14 @@
 # that rewrite (`--allow-unrelated-histories`) re-uploads the purged commits, and GitHub keeps
 # every PR head ref forever. Fix: branch from origin/main and cherry-pick your own commits.
 # Also run by .github/workflows/history-guard.yml. Install with: bash scripts/sync-xcode.sh --install-hooks
+#
+# Second check: scripts/test-gap-guard.py --mode pre-push on each pushed branch (vs origin/main).
+# Blocks only when an app accessibility identifier / testTag was removed while UI tests still use
+# it; changes that need tests are printed as advice (the PR check enforces them).
+# Skip once with PI_SKIP_TEST_GAP=1 git push ...
 set -euo pipefail
+
+refs="$(cat)"
 
 ZERO_SHA=0000000000000000000000000000000000000000
 allowed_roots="$(git rev-list --max-parents=0 refs/remotes/origin/main 2>/dev/null || true)"
@@ -20,5 +27,18 @@ while read -r local_ref local_sha _remote_ref _remote_sha; do
     echo "[pre-push] This is pre-rewrite (purged) history. Start a fresh branch from origin/main and cherry-pick only your own commits; never use --allow-unrelated-histories." >&2
     status=1
   fi
-done
+done <<<"$refs"
+
+if [[ "${PI_SKIP_TEST_GAP:-0}" != "1" ]] && command -v python3 >/dev/null 2>&1 \
+  && [[ -f scripts/test-gap-guard.py ]]; then
+  while read -r local_ref local_sha _remote_ref _remote_sha; do
+    [[ -n "${local_sha:-}" && "$local_sha" != "$ZERO_SHA" && "$local_ref" == refs/heads/* ]] || continue
+    [[ "$local_ref" != refs/heads/main ]] || continue
+    echo "[pre-push] test-gap guard for ${local_ref#refs/heads/} (vs origin/main):" >&2
+    if ! python3 scripts/test-gap-guard.py --mode pre-push --base refs/remotes/origin/main --head "$local_sha" >&2; then
+      echo "[pre-push] Removed accessibility IDs are still used by UI tests (list above). Update the tests, or skip once with PI_SKIP_TEST_GAP=1." >&2
+      status=1
+    fi
+  done <<<"$refs"
+fi
 exit "$status"

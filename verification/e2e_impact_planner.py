@@ -43,6 +43,15 @@ ALL_XCUITESTS: list[str] = [
     "testExpandedComposerModelChipShowsFullNameWithoutClipping",
 ]
 
+# PR smoke subset for large UI/UE PRs (`--ui-smoke`, set by scripts/test-gap-guard.py):
+# one test per main surface (home, sidebar, chat/composer, settings), ~10 min incl. build-for-testing.
+SMOKE_XCUITESTS: list[str] = [
+    "testHomeCloudLocalBadgesAndChatRealtimeSyncAndApprovalGate",
+    "testSidebarProjectCollapseAndConversationNavigationBack",
+    "testComposeFABStartCascadeAndStreamedReply",
+    "testOfflineHostRecoveryAndSettingsAttribution",
+]
+
 ALL_UE_STATES: list[str] = [
     "UE01_AGENTS_HOME",
     "UE02_DISPLAY_OPTIONS",
@@ -170,6 +179,8 @@ def classify_file(path: str) -> dict[str, Any]:
         "verification/e2e_impact_planner.py",
         "verification/adaptive_batch_gatekeeper.py",
         "scripts/audit-release-e2e-gaps.py",
+        "scripts/test-gap-guard.py",
+        ".github/workflows/test-gap-guard.yml",
         ".github/workflows/macos-xcode-verify.yml",
         ".github/workflows/batch-e2e.yml",
         ".github/workflows/ios-duo-e2e.yml",
@@ -856,6 +867,7 @@ def build_verification_plan(
     changed_files: list[str],
     force_mode: str = "auto",
     pr_fast: bool = False,
+    ui_smoke: bool = False,
     event_name: str = "",
     ref: str = "",
     head_ref: str = "",
@@ -1009,11 +1021,19 @@ def build_verification_plan(
         android_release_and_visual = False
         android_emulator_e2e = False
         run_kmp_ios_xcframework = False
+        if ui_smoke:
+            # Large UI/UE PR: run the XCUITest smoke subset instead of compile-only.
+            gate1 = True
+            gate3_ios_build = True
+            ordered_xcuitests = list(SMOKE_XCUITESTS)
+            escalation_reasons.append(
+                f"UI smoke: large UI change -> {len(SMOKE_XCUITESTS)} XCUITest smoke case(s) on the PR"
+            )
 
     if not gate3_ios_build:
         ios_simulator_mode = "skip"
     elif effective_pr_fast:
-        ios_simulator_mode = "build-only"
+        ios_simulator_mode = "scoped" if ordered_xcuitests else "build-only"
     elif mode in ("release", "full"):
         ios_simulator_mode = "full"
     elif not ordered_xcuitests and not run_live_app_rpc and not ordered_sim_screens:
@@ -1030,6 +1050,7 @@ def build_verification_plan(
         "mode": mode,
         "isRelease": is_release,
         "prFast": effective_pr_fast,
+        "uiSmoke": bool(effective_pr_fast and ui_smoke),
         "escalationReasons": escalation_reasons,
         "changedFiles": clean_files,
         "impactedDomains": sorted(domains),
@@ -1625,7 +1646,21 @@ def run_self_tests() -> None:
     assert p23["gates"]["gate1SwiftDataTests"]
     assert p23["gates"]["iosSimulatorMode"] == "build-only"
 
-    print("✓ e2e_impact_planner self-test PASSED (23/23 scenarios + PR-fast lane + Watch/Android scoping + 8/8 release triggers + compat-guardrails scoping + XCUITest parity verified)")
+    # 24. Large UI PR on the fast lane runs the XCUITest smoke subset (scoped), nothing else heavy
+    p24 = build_verification_plan(
+        changed_files=["apps/ios/App/Views/Chat/ChatView.swift"],
+        pr_fast=True,
+        ui_smoke=True,
+    )
+    assert p24["mode"] == "pr-fast" and p24["uiSmoke"] is True
+    assert p24["gates"]["iosSimulatorMode"] == "scoped"
+    assert p24["xcuitests"] == SMOKE_XCUITESTS
+    assert set(SMOKE_XCUITESTS) <= set(ALL_XCUITESTS)
+    assert p24["gates"]["runIOSDeviceBuild"] is False and p24["gates"]["runLiveAppRPC"] is False
+    p24b = build_verification_plan(changed_files=["docs/README.md"], pr_fast=True, ui_smoke=True)
+    assert p24b["gates"]["needsMacOS"] and p24b["gates"]["iosSimulatorMode"] == "scoped"
+
+    print("✓ e2e_impact_planner self-test PASSED (24/24 scenarios + PR-fast lane + Watch/Android scoping + 8/8 release triggers + compat-guardrails scoping + XCUITest parity verified)")
 
 
 def main() -> int:
@@ -1639,6 +1674,12 @@ def main() -> int:
         action="store_true",
         default=os.environ.get("ANTIGRAVITY_PR_FAST", "").strip().lower() in ("1", "true", "yes"),
         help="PR Fast Lane: compile + unit/JVM tests + static guardrails only (defers heavy simulators/R8/Chrome E2E unless release/full-e2e triggered)",
+    )
+    parser.add_argument(
+        "--ui-smoke",
+        action="store_true",
+        default=os.environ.get("ANTIGRAVITY_UI_SMOKE", "").strip().lower() in ("1", "true", "yes"),
+        help="PR Fast Lane only: run the XCUITest smoke subset (large UI/UE PRs, decided by scripts/test-gap-guard.py)",
     )
     parser.add_argument("--base", default=None, help="Git base ref/SHA for diff")
     parser.add_argument("--head", default=None, help="Git head ref/SHA for diff")
@@ -1705,6 +1746,7 @@ def main() -> int:
         changed_files=changed_files,
         force_mode=force_mode,
         pr_fast=args.pr_fast,
+        ui_smoke=args.ui_smoke,
         event_name=gh["event_name"],
         ref=gh["ref"],
         head_ref=gh["head_ref"],
