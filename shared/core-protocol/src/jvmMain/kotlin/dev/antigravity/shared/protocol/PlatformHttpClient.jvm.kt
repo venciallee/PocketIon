@@ -72,6 +72,9 @@ internal actual fun createManagedPlatformHttpClient(
                     }
                 )
                 cookieJar(CookieJar.NO_COOKIES)
+                // Disable OkHttp silent connection-failure retries so mutating writes are never
+                // replayed underneath the single-owner domain retry layer.
+                retryOnConnectionFailure(false)
                 connectTimeout(config.connectTimeoutMs, TimeUnit.MILLISECONDS)
                 // Keep HTTP/2 sockets alive across aggressive 5G/5GA CG-NAT timers and detect silent dead flows.
                 pingInterval(30_000L, TimeUnit.MILLISECONDS)

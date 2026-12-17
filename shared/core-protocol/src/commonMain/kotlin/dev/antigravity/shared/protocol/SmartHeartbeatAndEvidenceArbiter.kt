@@ -289,7 +289,10 @@ public class SmartHeartbeatCoordinator(
     )
 
     private val state = MutableStateFlow(InternalState())
-    private val coalescerScope = probeScope ?: CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val ownsCoalescerScope = probeScope == null
+    private val coalescerScope = probeScope ?: CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> },
+    )
     private val coalescerMutex = Mutex()
     private val inFlightProbes = linkedMapOf<ProbeCoalesceKey, InFlightProbeEntry<*>>()
 
@@ -351,7 +354,43 @@ public class SmartHeartbeatCoordinator(
                 isAuthExpired = if (clearAuthExpired) false else prev.isAuthExpired,
             )
         }
+        // Cancel orphaned probes from superseded generations asynchronously.
+        coalescerScope.launch {
+            coalescerMutex.withLock {
+                val iter = inFlightProbes.entries.iterator()
+                while (iter.hasNext()) {
+                    val (key, entry) = iter.next()
+                    if (key.generation < nextGen) {
+                        entry.job?.cancel()
+                        iter.remove()
+                    }
+                }
+            }
+        }
         return nextGen
+    }
+
+    public fun close() {
+        if (ownsCoalescerScope) {
+            coalescerScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
+    }
+
+    public fun markTargetOffline(hostId: String, nowMs: Long = clockMs(), generation: Long = currentGeneration) {
+        val cleanId = normalizeHostId(hostId) ?: return
+        state.update { prev ->
+            if (generation < prev.generation) {
+                return@update prev.copy(staleRejectedCount = prev.staleRejectedCount + 1)
+            }
+            val current = prev.hostsById[cleanId] ?: newHostEntry(cleanId)
+            val updated = current.copy(
+                healthState = DeviceHealthState.OFFLINE,
+                consecutiveTransientE2eFailures = max(current.consecutiveTransientE2eFailures, 2),
+                confirmedOfflineAtMs = max(current.confirmedOfflineAtMs, nowMs),
+                lastAnomalyAtMs = max(current.lastAnomalyAtMs, nowMs),
+            )
+            prev.copy(hostsById = prev.hostsById + (cleanId to updated))
+        }
     }
 
     public fun setHostPickerOpen(isOpen: Boolean) {
@@ -1525,6 +1564,27 @@ public class SmartHeartbeatCoordinator(
                     probeSource = ProbeSource.ACTIVE,
                     generation = snap.generation,
                     shouldProbeTargetLiveness = true,
+                ),
+            )
+        }
+
+        // Respect server-mandated Retry-After deadlines (429/503) before dispatching active probes.
+        val activeRetryAfterUntilMs = maxOf(
+            hostSnap.retryAfterUntilMs,
+            if (channel == RemoteConnectionChannel.CLOUD_RELAY) snap.relayControlRetryAfterUntilMs else 0L,
+        )
+        if (activeRetryAfterUntilMs > nowMs) {
+            val remainingRetryAfterMs = (activeRetryAfterUntilMs - nowMs).coerceAtLeast(1_000L)
+            return recordDecision(
+                cleanId = cleanId,
+                decision = SmartHeartbeatDecision(
+                    kind = HeartbeatDecisionKind.SKIP_PASSIVE_FRESH,
+                    nextDelayMs = remainingRetryAfterMs,
+                    learnedIntervalSec = bucket.learnedIntervalSec,
+                    effectiveIntervalSec = (remainingRetryAfterMs / 1_000L).toInt().coerceAtLeast(1),
+                    triggerReason = "retry-after-cooldown",
+                    probeSource = ProbeSource.SKIPPED,
+                    generation = snap.generation,
                 ),
             )
         }

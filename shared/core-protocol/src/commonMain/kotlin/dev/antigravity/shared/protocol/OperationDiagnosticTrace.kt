@@ -302,6 +302,15 @@ public data class OperationDiagnosticCounters(
     public val wastedCancelBytes: Long = 0L,
     public val duplicateDecodeCount: Long = 0L,
     public val poolResetsByReason: Map<String, Long> = emptyMap(),
+    public val poolResetTriggeredCount: Long = 0L,
+    public val poolResetSuppressedCount: Long = 0L,
+    public val poolResetActualReplacedCount: Long = 0L,
+    public val poolResetPostFirstSuccessCount: Long = 0L,
+    public val poolResetPostFirstFailureCount: Long = 0L,
+    public val workspaceInfosBySource: Map<String, Long> = emptyMap(),
+    public val physicalHttpAttemptCount: Long = 0L,
+    public val schedulerExecutedRpcCount: Long = 0L,
+    public val schedulerBypassByReason: Map<String, Long> = emptyMap(),
     public val evictionsByReason: Map<String, Long> = emptyMap(),
     public val failuresByCategory: Map<DiagnosticFailureCategory, Long> = emptyMap(),
 )
@@ -599,6 +608,7 @@ public class OperationDiagnosticTrace(
         reason: String,
         includeStreaming: Boolean,
         includeUnary: Boolean = true,
+        outcome: PoolResetEvaluationOutcome = PoolResetEvaluationOutcome.ALLOWED_EVICTED,
     ) {
         val base = sanitizeToken(reason, fallback = "reset")
         val scopeLabel = when {
@@ -609,10 +619,68 @@ public class OperationDiagnosticTrace(
         }
         val key = "$base($scopeLabel)"
         state.update { prev ->
-            val existing = prev.counters.poolResetsByReason[key] ?: 0L
+            val c = prev.counters
+            val isSuppressed = outcome == PoolResetEvaluationOutcome.SUPPRESSED_NON_TRANSPORT ||
+                outcome == PoolResetEvaluationOutcome.SUPPRESSED_RATE_LIMITED ||
+                outcome == PoolResetEvaluationOutcome.SUPPRESSED_COALESCED
+            val nextMap = if (isSuppressed) {
+                c.poolResetsByReason
+            } else {
+                val existing = c.poolResetsByReason[key] ?: 0L
+                c.poolResetsByReason + (key to (existing + 1L))
+            }
+            prev.copy(
+                counters = c.copy(
+                    poolResetsByReason = nextMap,
+                    poolResetTriggeredCount = c.poolResetTriggeredCount + 1L,
+                    poolResetSuppressedCount = c.poolResetSuppressedCount + if (isSuppressed) 1L else 0L,
+                    poolResetActualReplacedCount = c.poolResetActualReplacedCount +
+                        if (outcome == PoolResetEvaluationOutcome.ALLOWED_REPLACED) 1L else 0L,
+                ),
+            )
+        }
+    }
+
+    public fun recordPoolResetPostOutcome(succeeded: Boolean) {
+        state.update { prev ->
+            val c = prev.counters
+            prev.copy(
+                counters = if (succeeded) {
+                    c.copy(poolResetPostFirstSuccessCount = c.poolResetPostFirstSuccessCount + 1L)
+                } else {
+                    c.copy(poolResetPostFirstFailureCount = c.poolResetPostFirstFailureCount + 1L)
+                },
+            )
+        }
+    }
+
+    public fun recordWorkspaceInfosAttempt(source: WorkspaceProbeSource) {
+        val key = source.label
+        state.update { prev ->
+            val existing = prev.counters.workspaceInfosBySource[key] ?: 0L
             prev.copy(
                 counters = prev.counters.copy(
-                    poolResetsByReason = prev.counters.poolResetsByReason + (key to (existing + 1L)),
+                    workspaceInfosBySource = prev.counters.workspaceInfosBySource + (key to (existing + 1L)),
+                ),
+            )
+        }
+    }
+
+    public fun recordPhysicalHttpAttempt(scheduledViaScheduler: Boolean, bypassReason: String? = null) {
+        state.update { prev ->
+            val c = prev.counters
+            val nextBypass = if (!scheduledViaScheduler) {
+                val key = sanitizeToken(bypassReason ?: "unwired", fallback = "unwired")
+                val existing = c.schedulerBypassByReason[key] ?: 0L
+                c.schedulerBypassByReason + (key to (existing + 1L))
+            } else {
+                c.schedulerBypassByReason
+            }
+            prev.copy(
+                counters = c.copy(
+                    physicalHttpAttemptCount = c.physicalHttpAttemptCount + 1L,
+                    schedulerExecutedRpcCount = c.schedulerExecutedRpcCount + if (scheduledViaScheduler) 1L else 0L,
+                    schedulerBypassByReason = nextBypass,
                 ),
             )
         }
@@ -703,6 +771,9 @@ public class OperationDiagnosticTrace(
             c.wastedCancelBytes > 0L ||
             c.duplicateDecodeCount > 0L ||
             c.poolResetsByReason.isNotEmpty() ||
+            c.poolResetTriggeredCount > 0L ||
+            c.workspaceInfosBySource.isNotEmpty() ||
+            c.physicalHttpAttemptCount > 0L ||
             c.failuresByCategory.isNotEmpty()
         if (snap.records.isEmpty() && snap.activeOperations.isEmpty() && snap.targetSelectionRecords.isEmpty() && !hasAnyCounter) return emptyList()
 
@@ -747,12 +818,32 @@ public class OperationDiagnosticTrace(
                     .joinToString(" ") { "${it.key.label}=${it.value}" }
                 add("Failure Taxonomy: $summary")
             }
-            if (c.poolResetsByReason.isNotEmpty()) {
+            if (c.poolResetsByReason.isNotEmpty() || c.poolResetTriggeredCount > 0L) {
                 val summary = c.poolResetsByReason.entries
                     .sortedByDescending { it.value }
                     .take(8)
                     .joinToString(" ") { "${it.key}=${it.value}" }
-                add("Pool Resets By Reason: $summary")
+                val governance = "triggered=${c.poolResetTriggeredCount} suppressed=${c.poolResetSuppressedCount} " +
+                    "replaced=${c.poolResetActualReplacedCount} postOk=${c.poolResetPostFirstSuccessCount} " +
+                    "postFail=${c.poolResetPostFirstFailureCount}"
+                add(if (summary.isNotEmpty()) "Pool Resets By Reason: $summary | $governance" else "Pool Reset Governance: $governance")
+            }
+            if (c.workspaceInfosBySource.isNotEmpty()) {
+                val breakdown = c.workspaceInfosBySource.entries
+                    .sortedByDescending { it.value }
+                    .joinToString(" ") { "${it.key}=${it.value}" }
+                add("GetWorkspaceInfos Sources (global): $breakdown")
+            }
+            if (c.physicalHttpAttemptCount > 0L) {
+                val bypassSummary = if (c.schedulerBypassByReason.isEmpty()) {
+                    "none"
+                } else {
+                    c.schedulerBypassByReason.entries.sortedByDescending { it.value }.joinToString(" ") { "${it.key}=${it.value}" }
+                }
+                add(
+                    "HTTP vs Scheduler Parity: physicalHttp=${c.physicalHttpAttemptCount} " +
+                        "scheduled=${c.schedulerExecutedRpcCount} bypass=[$bypassSummary]",
+                )
             }
             if (c.evictionsByReason.isNotEmpty()) {
                 val summary = c.evictionsByReason.entries

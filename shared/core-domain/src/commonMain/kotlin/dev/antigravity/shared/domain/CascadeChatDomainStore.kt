@@ -80,12 +80,23 @@ public object OutboxRetryPolicy {
     public const val MAX_AUTO_RETRIES: Int = 4
     public const val STALE_OUTBOX_TTL_MS: Long = 120_000L
 
+    /** Injectable RNG unit provider `[0.0, 1.0]` for deterministic backoff jitter tests. */
+    @kotlin.concurrent.Volatile
+    public var jitterRandomUnitProvider: () -> Double = { Random.nextDouble() }
+
     /** Returns backoff delay with ±15% randomized jitter to avoid thundering-herd storms on reconnect. */
-    public fun jitteredBackoffDelayMs(attemptIndex: Int): Long {
-        val base = BACKOFF_DELAYS_MS.getOrElse(attemptIndex.coerceAtLeast(0)) { BACKOFF_DELAYS_MS.last() }
+    public fun jitteredBackoffDelayMs(
+        attemptIndex: Int,
+        delays: List<Long> = BACKOFF_DELAYS_MS,
+        randomUnit: () -> Double = jitterRandomUnitProvider,
+    ): Long {
+        val effective = delays.ifEmpty { BACKOFF_DELAYS_MS }
+        val base = effective.getOrElse(attemptIndex.coerceAtLeast(0)) { effective.last() }
         val spread = (base * 15L) / 100L
         if (spread <= 0L) return base
-        return (base - spread + Random.nextLong(0L, spread * 2L + 1L)).coerceAtLeast(250L)
+        val unit = randomUnit().coerceIn(0.0, 1.0)
+        val floor = minOf(base, 250L).coerceAtLeast(1L)
+        return (base - spread + (spread * 2L * unit).toLong()).coerceAtLeast(floor)
     }
 }
 
@@ -415,6 +426,7 @@ public class CascadeChatDomainStore(
     private val onActiveCascadeChanged: ((String) -> Unit)? = null,
     private val workDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
+    internal var outboxBackoffDelaysMs: List<Long> = OutboxRetryPolicy.BACKOFF_DELAYS_MS
     private val _state: MutableStateFlow<CascadeChatState> = run {
         val (persistedHome, persistedConversations) = loadPersistedDrafts(preferencesStore)
         MutableStateFlow(
@@ -2904,15 +2916,16 @@ public class CascadeChatDomainStore(
             }
         }
         val baselineSteps = inMemory.ifEmpty { diskSteps }
+        val effectiveKnownStepCount = maxOf(knownStepCount, CascadeStep.coveredStepExtent(baselineSteps))
         val hostKey = instanceUuidOverride?.takeIf { it.isNotBlank() } ?: client.host.instanceId
         val preloadKnowledge = when {
-            knownStepCount > 0 || baselineSteps.isNotEmpty() -> StepCountKnowledge.KNOWN_POSITIVE
+            effectiveKnownStepCount > 0 || baselineSteps.isNotEmpty() -> StepCountKnowledge.KNOWN_POSITIVE
             else -> StepCountKnowledge.UNKNOWN
         }
         val remoteSteps = executeCoalescedStepFetch(
             cascadeId = cascadeId,
             hostKey = hostKey,
-            targetKnownStepCount = knownStepCount,
+            targetKnownStepCount = effectiveKnownStepCount,
             preferTailOnly = true,
             allowFullHistory = false,
             isBackgroundPreload = true,
@@ -2920,7 +2933,7 @@ public class CascadeChatDomainStore(
         ) { _, _, emitPartial ->
             client.fetchAllTrajectorySteps(
                 cascadeId = cascadeId,
-                knownStepCount = knownStepCount,
+                knownStepCount = effectiveKnownStepCount,
                 isCloud = isCloud,
                 instanceUuidOverride = instanceUuidOverride,
                 existingSteps = if (requireRemoteRefresh) emptyList() else baselineSteps,
@@ -4027,6 +4040,12 @@ public class CascadeChatDomainStore(
             // Run the network fetch, decode and merge off the caller thread, but only after the
             // in-flight marker above is set synchronously so UI de-dupe guards observe it immediately.
             withContext(workDispatcher) {
+                // P0-E Hard Invariant: even when `forceRefresh = true` clears `existingSteps` to bypass
+                // delta-only merging, preserve the known high-water mark from L1/L2 cache so `knownStepCount == 0`
+                // on a sparse cached conversation NEVER drops to `actualStepOffset = 0`.
+                val cachedConfirmed = confirmedServerSteps(cascadeId)
+                val floorSteps = cachedConfirmed.ifEmpty { projectionStorage.loadSteps(cascadeId) }
+                val diskExtentFloor = CascadeStep.coveredStepExtent(floorSteps)
                 val syncHostKey = instanceUuidOverride?.takeIf { it.isNotBlank() } ?: activeClient.host.instanceId
                 val handlePartial: suspend (List<CascadeStep>) -> Unit = { partial ->
                     if (partial.isNotEmpty()) {
@@ -4071,6 +4090,7 @@ public class CascadeChatDomainStore(
                     val effectiveKnownForFetch = maxOf(
                         knownStepCount,
                         confirmedExtent,
+                        diskExtentFloor,
                         CascadeStep.coveredStepExtent(baselineOverride.orEmpty()),
                     )
                     activeClient.fetchAllTrajectorySteps(
@@ -4711,7 +4731,7 @@ public class CascadeChatDomainStore(
                 agentPersona = agentPersona,
                 deliveryStrategy = deliveryStrategy,
                 retryCount = 0,
-                nextRetryAtEpochMs = nowMs + OutboxRetryPolicy.BACKOFF_DELAYS_MS.first(),
+                nextRetryAtEpochMs = nowMs + OutboxRetryPolicy.jitteredBackoffDelayMs(0, delays = outboxBackoffDelaysMs),
                 modelId = modelId,
                 effort = effort,
                 mode = mode,
@@ -5119,7 +5139,19 @@ public class CascadeChatDomainStore(
                 return@coroutineScope SendMessageOutcome(targetCascadeId, dispatchedLive = true, queuedInOutbox = false)
             }
             val isInstanceUnregistered = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
-            val isOffline = if (isCloud && effectiveNetworkReachable) {
+            val isConfirmedLocalPreExecutionOffline = isInstanceUnregistered ||
+                (e is AntigravityRpcError.HttpError && e.statusCode == 503 &&
+                    e.body.contains("Selected Antigravity Desktop host is offline", ignoreCase = true))
+            // P0-D: If the phone transitioned offline AFTER the request was already dispatched online
+            // (`attemptingOnlineNow == true`), current offline status CANNOT prove the remote host
+            // did not receive/execute the write. Treat post-dispatch network loss as Unknown rather
+            // than silently auto-queuing a blind resend.
+            val wasDispatchedAndLostNetworkMidFlight = attemptingOnlineNow &&
+                !isConfirmedLocalPreExecutionOffline &&
+                !effectiveNetworkReachable
+            val isOffline = if (wasDispatchedAndLostNetworkMidFlight) {
+                false
+            } else if (isCloud && effectiveNetworkReachable) {
                 false
             } else if (didCallStartCascade && !didAllocateServerCascade) {
                 shouldQueueOptimisticDraftStartFailureInOutbox(
@@ -5131,7 +5163,7 @@ public class CascadeChatDomainStore(
             }
             val formattedError = ProtocolCompatibilityEngine.formatUserFacingSendError(e)
             if (isOffline) {
-                val nextRetryMs = currentTimeMillis() + OutboxRetryPolicy.BACKOFF_DELAYS_MS.first()
+                val nextRetryMs = currentTimeMillis() + OutboxRetryPolicy.jitteredBackoffDelayMs(0, delays = outboxBackoffDelaysMs)
                 currentOutboxEntry = currentOutboxEntry.copy(
                     cascadeId = targetCascadeId,
                     isOptimisticDraft = (effectiveIsOptimisticDraft || isOptimisticLocalDraftId(targetCascadeId)) && !didAllocateServerCascade,
@@ -5161,8 +5193,9 @@ public class CascadeChatDomainStore(
                 )
             } else {
                 projectionStorage.removeOutbox(currentOutboxEntry.id)
-                val deliveryOutcomeUnknown = (!didCallStartCascade || didAllocateServerCascade || isCloud) &&
-                    isAmbiguousMidFlightSendError(e, isDeviceNetworkReachable = effectiveNetworkReachable)
+                val deliveryOutcomeUnknown = wasDispatchedAndLostNetworkMidFlight ||
+                    (attemptingOnlineNow && !isConfirmedLocalPreExecutionOffline &&
+                        isAmbiguousMidFlightSendError(e, isDeviceNetworkReachable = effectiveNetworkReachable))
                 val deliveryState = if (deliveryOutcomeUnknown) {
                     SendDeliveryState.UNKNOWN_PENDING_RECONCILIATION
                 } else {
@@ -5908,7 +5941,10 @@ public class CascadeChatDomainStore(
                             attempts = nextAttempt,
                         )
                     } else {
-                        val nextDelayMs = effectiveDelays.getOrElse(nextAttempt) { effectiveDelays.last() }
+                        val nextDelayMs = OutboxRetryPolicy.jitteredBackoffDelayMs(
+                            attemptIndex = entry.retryCount,
+                            delays = effectiveDelays,
+                        )
                         val nextRetryAt = currentTimeMillis() + nextDelayMs
                         val updatedEntry = entry.copy(
                             cascadeId = targetCascadeId,
@@ -6161,6 +6197,9 @@ public class CascadeChatDomainStore(
                             }
                         }
                         if (serverProbeSucceeded) {
+                            // P0-D: Never match solely by prompt text without a baseline index
+                            // (that could collapse two independent consecutive identical messages like
+                            // "continue" into one). Require `stepIndex > entryBaseline`.
                             val matchedServerTurn = if (entryBaseline != null) {
                                 probeSteps.any { step ->
                                     step.stepIndex > entryBaseline &&
@@ -6168,10 +6207,7 @@ public class CascadeChatDomainStore(
                                         optimisticPromptMatchesRemote(step.userInput, entryPromptNorm)
                                 }
                             } else {
-                                probeSteps
-                                    .filter { it.type == CortexStepType.USER_INPUT }
-                                    .takeLast(6)
-                                    .any { step -> optimisticPromptMatchesRemote(step.userInput, entryPromptNorm) }
+                                false
                             }
                             if (matchedServerTurn) {
                                 alreadyCommittedOnServer = true
@@ -6241,7 +6277,10 @@ public class CascadeChatDomainStore(
                     if (replayChainKey.isNotEmpty()) blockedCascadeKeys.add(replayChainKey)
                     if (entry.cascadeId.isNotEmpty()) blockedCascadeKeys.add(entry.cascadeId)
                     if (targetCascadeId.isNotEmpty()) blockedCascadeKeys.add(targetCascadeId)
-                    val nextDelayMs = effectiveDelays.getOrElse(nextAttempt) { effectiveDelays.last() }
+                    val nextDelayMs = OutboxRetryPolicy.jitteredBackoffDelayMs(
+                        attemptIndex = entry.retryCount,
+                        delays = effectiveDelays,
+                    )
                     val nextRetryAt = currentTimeMillis() + nextDelayMs
                     val updatedEntry = persistedEntry.copy(
                         cascadeId = targetCascadeId,
@@ -6887,14 +6926,32 @@ public class CascadeChatDomainStore(
     ): Boolean {
         if (!isDeviceNetworkReachable) return false
         if (isAmbiguousMidFlightTunnelDrop(e)) return true
+        if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)) return false
         return when (e) {
-            is AntigravityRpcError.HttpError ->
-                e.statusCode == 408 ||
-                    e.statusCode == 504 ||
-                    isOnlineRequestTimeoutMessage(e.body)
+            is AntigravityRpcError.HttpError -> {
+                if (e.statusCode == 503 && e.body.contains("Selected Antigravity Desktop host is offline", ignoreCase = true)) {
+                    false
+                } else {
+                    e.statusCode == 408 ||
+                        e.statusCode == 500 ||
+                        e.statusCode == 502 ||
+                        e.statusCode == 503 ||
+                        e.statusCode == 504 ||
+                        isOnlineRequestTimeoutMessage(e.body)
+                }
+            }
             is AntigravityRpcError.Unauthorized -> false
             is AntigravityRpcError -> false
-            else -> isOnlineRequestTimeoutMessage(e.message.orEmpty())
+            else -> {
+                val msg = e.message.orEmpty().lowercase()
+                isOnlineRequestTimeoutMessage(msg) ||
+                    msg.contains("connection reset") ||
+                    msg.contains("connection lost") ||
+                    msg.contains("broken pipe") ||
+                    msg.contains("eof") ||
+                    msg.contains("socket") ||
+                    msg.contains("ioexception")
+            }
         }
     }
 

@@ -408,8 +408,8 @@ class CircuitBreakerAndIosBudgetWiringTest {
                 clientA.close()
             }
 
-            // Part B: Repeated (>= 2) stream failures reset ONLY the streaming pool (still NEVER unary pool).
-            val engineB = MockEngine { req ->
+            // Part B1: Repeated ordinary HTTP 504 (GatewayTimeout) must NOT reset either pool (P0-C).
+            val engineBHttp = MockEngine { req ->
                 val url = req.url.toString()
                 when {
                     url.contains("ApiService/ListInstances") -> respond(
@@ -418,6 +418,51 @@ class CircuitBreakerAndIosBudgetWiringTest {
                         headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
                     )
                     else -> respond("Gateway Timeout", HttpStatusCode.GatewayTimeout)
+                }
+            }
+            val clientBHttp = AntigravityKmpRpcClient(
+                host = host,
+                sessionCookie = "SAPISID=test_sap; SID=test_sid",
+                authUser = "0",
+                resolvedInstanceUuid = hostUuid,
+                relayApiKey = validKey,
+                httpClientOverride = HttpClient(engineBHttp),
+            )
+            val scopeBHttp = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val storeBHttp = ConversationSyncStore(scope = scopeBHttp, projectionStorage = InMemoryProjectionStorage()).apply {
+                singleSubscriptionRebuildDelayMs = 25L
+                summaryStreamRetryDelaysMs = longArrayOf(25L, 25L)
+            }
+            try {
+                storeBHttp.startSummarySubscriptionStream(
+                    client = clientBHttp,
+                    host = host,
+                    relayTargets = listOf(hostUuid to "demo-mac"),
+                )
+                val deadline = dev.antigravity.shared.protocol.currentTimeMillis() + 3_000L
+                while (dev.antigravity.shared.protocol.currentTimeMillis() < deadline && clientBHttp.suppressedPoolResetCount == 0) {
+                    delay(20L)
+                }
+                assertTrue(storeBHttp.summaryStreamSingleRebuildCount >= 1)
+                assertTrue(clientBHttp.suppressedPoolResetCount >= 1, "HTTP 504 stream error must be suppressed by P0-C pool reset gate")
+                assertEquals(0, clientBHttp.streamingPoolResetCount, "HTTP 504 must NOT reset streaming pool")
+                assertEquals(0, clientBHttp.unaryPoolResetCount, "HTTP 504 must NEVER reset unary pool")
+            } finally {
+                storeBHttp.stopSummarySubscriptionStream()
+                scopeBHttp.cancel()
+                clientBHttp.close()
+            }
+
+            // Part B2: Repeated (>= 2) genuine transport/socket failures reset ONLY the streaming pool (still NEVER unary pool).
+            val engineB = MockEngine { req ->
+                val url = req.url.toString()
+                when {
+                    url.contains("ApiService/ListInstances") -> respond(
+                        content = listBody,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    else -> throw RuntimeException("Connection reset by peer")
                 }
             }
             val clientB = AntigravityKmpRpcClient(
@@ -440,13 +485,15 @@ class CircuitBreakerAndIosBudgetWiringTest {
                     relayTargets = listOf(hostUuid to "demo-mac"),
                 )
                 val deadline = dev.antigravity.shared.protocol.currentTimeMillis() + 3_000L
-                while (dev.antigravity.shared.protocol.currentTimeMillis() < deadline && clientB.streamingPoolResetCount == 0) {
+                while (dev.antigravity.shared.protocol.currentTimeMillis() < deadline &&
+                    (clientB.streamingPoolResetCount == 0 || storeB.summaryStreamPoolResetCount == 0)
+                ) {
                     delay(20L)
                 }
                 assertTrue(storeB.summaryStreamSingleRebuildCount >= 1)
                 assertTrue(storeB.summaryStreamPoolResetCount >= 1)
-                assertTrue(clientB.streamingPoolResetCount >= 1, "Repeated stream failures must reset streaming pool")
-                assertEquals(0, clientB.unaryPoolResetCount, "Repeated stream failures must STILL never reset unary pool")
+                assertTrue(clientB.streamingPoolResetCount >= 1, "Repeated genuine socket failures must reset streaming pool")
+                assertEquals(0, clientB.unaryPoolResetCount, "Repeated socket failures must STILL never reset unary pool")
             } finally {
                 storeB.stopSummarySubscriptionStream()
                 scopeB.cancel()

@@ -5303,32 +5303,34 @@ class AdaptiveTrajectorySyncTest {
             client.directCloudRetryBaseDelayMs = 35L
             client.resolveCloudRelayInstance()
 
-            // 1. Atomic Cloud send recovers on attempt 3 (`503 -> 503 -> 200`) with exponential backoff
-            val createdId = client.tryStartAndSendDirectCloudCascade(
-                workspaceUri = "cloud://venciallee/PocketAntigravity",
-                message = "Hello Cloud",
-                cloudProjectId = "proj-1",
-            )
-            assertEquals(cloudCid, createdId)
-            assertEquals(3, lock.withLock { startCalls })
+            // 1. P0-D single-owner write safety: non-idempotent Direct Cloud `StartCascade` and
+            //    `SendUserCascadeMessage` MUST NOT blindly auto-retry on ambiguous HTTP 503/502 inside
+            //    the RPC transport layer, and must never fall back to Desktop Relay by default.
+            val startErr = kotlin.test.assertFailsWith<AntigravityRpcError.HttpError> {
+                client.tryStartAndSendDirectCloudCascade(
+                    workspaceUri = "cloud://venciallee/PocketAntigravity",
+                    message = "Hello Cloud",
+                    cloudProjectId = "proj-1",
+                )
+            }
+            assertEquals(502, startErr.statusCode)
+            assertEquals(1, lock.withLock { startCalls }, "Non-idempotent StartCascade must not blind-retry on 503")
 
-            // 2. Follow-up Cloud send recovers on attempt 3 (`502 -> 502 -> 200`), and when all 4 attempts fail,
-            //    waits exponential backoff (`35 + 70 + 140 = 245ms`) and throws without touching Desktop Relay!
-            client.sendUserCascadeMessage(cascadeId = cloudCid, message = "Turn 2", isCloud = true)
-            assertEquals(3, lock.withLock { sendCalls })
+            val sendErr = kotlin.test.assertFailsWith<AntigravityRpcError.HttpError> {
+                client.sendUserCascadeMessage(cascadeId = cloudCid, message = "Turn 2", isCloud = true)
+            }
+            assertEquals(502, sendErr.statusCode)
+            assertEquals(1, lock.withLock { sendCalls }, "Mutating SendUserCascadeMessage must not blind-retry on 502")
 
             lock.withLock {
                 sendCalls = 0
                 forceSendExhaustion = true
             }
-            val backoffStartMs = currentTimeMillis()
             val exhaustedSendErr = kotlin.test.assertFailsWith<AntigravityRpcError.HttpError> {
                 client.sendUserCascadeMessage(cascadeId = cloudCid, message = "Turn 3 fails", isCloud = true)
             }
-            val backoffElapsedMs = currentTimeMillis() - backoffStartMs
             assertEquals(502, exhaustedSendErr.statusCode)
-            assertEquals(4, lock.withLock { sendCalls }, "Exhausted Cloud send must run 1 initial + 3 retries = 4 attempts")
-            assertTrue(backoffElapsedMs >= 210L, "3 retries with 35ms base exponential backoff (35+70+140=245ms) took only ${backoffElapsedMs}ms")
+            assertEquals(1, lock.withLock { sendCalls }, "Ambiguous Cloud send must execute once and delegate recovery to domain reconciliation")
 
             // 3. Cloud pull (`fetchAllTrajectorySteps`) recovers on attempt 4 (`504 -> 504 -> 504 -> 200`)
             val pulled = client.fetchAllTrajectorySteps(cascadeId = cloudCid, knownStepCount = 2, isCloud = true)

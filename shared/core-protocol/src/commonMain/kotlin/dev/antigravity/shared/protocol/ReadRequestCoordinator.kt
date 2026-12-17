@@ -124,7 +124,9 @@ public object ReadTtlPolicy {
     ): Long = when (method) {
         "ListInstances" -> RELAY_LIST_MS
         "GetAllCascadeTrajectories" -> SUMMARIES_MS
-        "GetWorkspaceInfos", "GetWorkingDirectories", "GetRepoInfos", "GetStandaloneDir" -> WORKSPACES_MS
+        "GetWorkspaceInfos", "GetWorkingDirectories", "GetStandaloneDir" -> WORKSPACES_MS
+        "GetRepoInfos" -> PROJECTS_DETAIL_MS
+        "GetSidecars", "GetSidecarEvents" -> PROJECTS_LIST_MS
         "GetSwarmOverview",
         "ListSwarmMembers",
         "ListSwarmMessages",
@@ -167,6 +169,12 @@ public object ReadRequestPolicy {
         "GetAllCascadeTrajectories",
         "GetCascadeTrajectorySteps",
         "GetCascadeTrajectory",
+        "GetConversation",
+        "ListConversations",
+        "GetConversationMetadata",
+        "ListAvailableResources",
+        "GetLocalUserInfo",
+        "StatUri",
         "GetWorkspaceInfos",
         "GetWorkingDirectories",
         "GetRepoInfos",
@@ -190,6 +198,7 @@ public object ReadRequestPolicy {
         "GetAllWorkflows",
         "ListMcpPrompts",
         "GetSidecars",
+        "GetSidecarEvents",
         "ListTriggers",
         "GetTriggerOptions",
         "SearchFiles",
@@ -848,11 +857,22 @@ public class ReadRequestCoordinator(
     private val stepRangeCache = linkedMapOf<StepRangeScopeKey.CompletedScopeKey, StepRangeBucket>()
     private val inFlightStepRanges = mutableMapOf<StepRangeScopeKey, MutableList<InFlightStepRangeTask>>()
 
+    @kotlin.concurrent.Volatile
     private var stats = ReadCoordinatorStats()
 
     /** Returns an immutable snapshot of coordinator counters for diagnostics and assertions. */
     @Throws(Throwable::class)
     public suspend fun statsSnapshot(): ReadCoordinatorStats = mutex.withLock { stats }
+
+    /** Lock-free snapshot of immutable [ReadCoordinatorStats] for synchronous diagnostics formatting. */
+    public fun statsSnapshotUnsafe(): ReadCoordinatorStats = stats
+
+    public fun formatCompactLineUnsafe(): String {
+        val s = stats
+        return "ReadCoordinator: dispatched=${s.totalDispatchedReads} sharedHits=${s.sharedReadHits} " +
+            "coalesced=${s.inFlightCoalescedHits} cacheHits=${s.completedCacheHits} " +
+            "graceRejoin=${s.graceRejoinHits} staleBlocked=${s.staleWritePreventedCount}"
+    }
 
     /** Updates global severe-congestion state (causes immediate cancel when last waiter leaves). */
     @Throws(Throwable::class)
@@ -1058,11 +1078,20 @@ public class ReadRequestCoordinator(
         )
     }
 
+    private suspend fun inheritedReadContext(): kotlin.coroutines.CoroutineContext {
+        val ctx = kotlin.coroutines.coroutineContext
+        var inherited: kotlin.coroutines.CoroutineContext = kotlin.coroutines.EmptyCoroutineContext
+        ctx[NetworkOperationContext]?.let { inherited += it }
+        ctx[ActiveSchedulerPermitElement]?.let { inherited += it }
+        return inherited
+    }
+
     private suspend fun <T> launchInFlightTask(
         task: InFlightTask,
         executor: suspend (ReadRequestPriority) -> T,
     ) {
-        val job = coordinatorScope.launch(start = CoroutineStart.LAZY) {
+        val inherited = inheritedReadContext()
+        val job = coordinatorScope.launch(context = inherited, start = CoroutineStart.LAZY) {
             try {
                 val result = executor(task.effectivePriority)
                 completeTaskSuccess(task, result)
@@ -1538,7 +1567,8 @@ public class ReadRequestCoordinator(
         stepIndexOf: (T) -> Int,
         fetchDelta: suspend (StepInterval, ReadRequestPriority) -> List<T>,
     ) {
-        val job = coordinatorScope.launch(start = CoroutineStart.LAZY) {
+        val inherited = inheritedReadContext()
+        val job = coordinatorScope.launch(context = inherited, start = CoroutineStart.LAZY) {
             try {
                 val fetched = fetchDelta(task.interval, task.effectivePriority)
                 completeStepRangeTaskSuccess(task, fetched, stepIndexOf)

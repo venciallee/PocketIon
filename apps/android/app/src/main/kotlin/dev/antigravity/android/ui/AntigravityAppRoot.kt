@@ -540,6 +540,7 @@ fun AntigravityAppRoot(
         }
     }
     var lastHandledStepRetryNonce by remember { mutableStateOf(0) }
+    var lastInitialSyncedRouteId by remember { mutableStateOf<String?>(null) }
     var wasActiveChatHostOnline by remember(activeChatRouteId) { mutableStateOf(isActiveChatHostOnline) }
     LaunchedEffect(
         activeChatRouteId,
@@ -595,6 +596,7 @@ fun AntigravityAppRoot(
             return@LaunchedEffect
         }
         val resolvedIsCloud = isCloudConversation(cid, summary)
+        lastInitialSyncedRouteId = cid
         try {
             if (isManualRetry) {
                 if (!resolvedIsCloud &&
@@ -640,6 +642,8 @@ fun AntigravityAppRoot(
             // Surfaced via chatStore.stepLoadErrorText
         }
     }
+    // P0-B: Uncoordinated 10s UI offline polling loop removed; KMP's unified SmartHeartbeat /
+    // offline backoff loop is the single owner for host recovery probes.
     LaunchedEffect(
         activeChatRouteId,
         activeChatSummary?.stepCount,
@@ -651,6 +655,11 @@ fun AntigravityAppRoot(
         val cid = activeChatRouteId ?: return@LaunchedEffect
         val chatSnapshot = coordinator.chatState.value
         val summary = activeChatSummary
+        val loadedSteps = chatSnapshot.stepsByCascadeId[cid].orEmpty()
+        // Deduplicate initial route-open sync: the primary LaunchedEffect above owns initial load.
+        if (loadedSteps.isEmpty() && lastInitialSyncedRouteId == cid) {
+            return@LaunchedEffect
+        }
         val decision = evaluateAndroidChatSyncTrigger(
             source = AndroidChatSyncTriggerSource.SUMMARY_ADVANCE,
             cascadeId = cid,
@@ -660,7 +669,7 @@ fun AntigravityAppRoot(
             canReachBackend = connectionState.isConnected || hasAnyReachableRelayHost || canSyncCloudDirectly,
             isForegroundSyncInFlight = cid in chatSnapshot.inFlightForegroundSyncCascadeIds,
             isLoadingSteps = chatSnapshot.isLoadingSteps,
-            loadedSteps = chatSnapshot.stepsByCascadeId[cid].orEmpty(),
+            loadedSteps = loadedSteps,
             summaryStepCount = summary?.stepCount,
             summaryStatus = summary?.status,
         )

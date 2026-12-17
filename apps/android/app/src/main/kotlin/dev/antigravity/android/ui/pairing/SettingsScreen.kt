@@ -62,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -215,11 +216,24 @@ fun SettingsAndCustomizationsScreen(
     val isConnectingHero = !coordinator.isVerificationMode &&
         connectionState.isDeviceNetworkReachable &&
         (connectionState.isConnecting || connectionState.lifecyclePhase is ConnectionLifecyclePhase.Connecting)
+    val isSelectedCloudScope = connectionState.selectedHostScope is AgentsHostFilterScope.AntigravityCloud
     val isOnlineConnected = (coordinator.isVerificationMode && !isDemoMode) ||
-        (!isDemoMode && connectionState.isDeviceNetworkReachable && connectionState.isConnected && (activeHost?.isOnline == true))
+        (!isDemoMode && connectionState.isDeviceNetworkReachable && (
+            (isSelectedCloudScope && connectionState.isCloudOnline) ||
+                (connectionState.isConnected && (activeHost?.isOnline == true))
+            ))
     val isCloudOnlyOnline = !coordinator.isVerificationMode &&
         !isOnlineConnected &&
         connectionState.isCloudOnlyOnline
+    DisposableEffect(activeSubpage) {
+        val isHostsOpen = activeSubpage == AndroidSettingsSubpage.HOSTS
+        coordinator.setHostPickerVisible(isHostsOpen)
+        onDispose {
+            if (isHostsOpen) {
+                coordinator.setHostPickerVisible(false)
+            }
+        }
+    }
     val isGoogleAuthExpired = !coordinator.isVerificationMode &&
         !isConnectingHero &&
         activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
@@ -1108,7 +1122,15 @@ fun SettingsAndCustomizationsScreen(
                                     reducedMotion = style.reducedMotion,
                                 ),
                             ) {
+                                var diagnosticsRefreshTick by remember { mutableStateOf(0) }
+                                LaunchedEffect(diagnosticsExpanded) {
+                                    while (diagnosticsExpanded) {
+                                        delay(2_000L)
+                                        diagnosticsRefreshTick += 1
+                                    }
+                                }
                                 val report = remember(
+                                    diagnosticsRefreshTick,
                                     connectionState.recentDiagnosticEvents,
                                     connectionState.lifecyclePhase,
                                     connectionState.statusText,

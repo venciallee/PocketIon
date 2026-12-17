@@ -1548,6 +1548,8 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var preloadPersistDebounceTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var pendingPersistHostKeys: Set<String> = []
     @ObservationIgnored internal var hostSwitchTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var pendingTargetRecheckTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var networkPathReconnectTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var deferredMenuHostSwitchTask: Task<Void, Never>? = nil
     @ObservationIgnored public internal(set) var hostSwitchGeneration: UInt64 = 0
     @ObservationIgnored internal var refreshJournal = DrawerRefreshJournal.shared
@@ -1602,6 +1604,75 @@ public final class AntigravitySessionStore {
         return false
     }
     internal var consecutiveSyncFailures: Int = 0
+    internal var consecutiveSyncFailuresByHostId: [String: Int] = [:]
+    internal var scheduledTargetRecheckCount: Int = 0
+
+    internal func syncFailureCount(for hostId: String) -> Int {
+        consecutiveSyncFailuresByHostId[hostId] ?? 0
+    }
+
+    internal func incrementSyncFailureCount(for hostId: String) -> Int {
+        let next = (consecutiveSyncFailuresByHostId[hostId] ?? 0) + 1
+        consecutiveSyncFailuresByHostId[hostId] = next
+        if hostId == activeHost.instanceId {
+            consecutiveSyncFailures = next
+        }
+        return next
+    }
+
+    internal func resetSyncFailureCount(for hostId: String) {
+        consecutiveSyncFailuresByHostId[hostId] = 0
+        if hostId == activeHost.instanceId {
+            consecutiveSyncFailures = 0
+        }
+    }
+
+    internal func cancelPendingTargetRecheck() {
+        pendingTargetRecheckTask?.cancel()
+        pendingTargetRecheckTask = nil
+    }
+
+    /// Single-owner, coalesced, generation-scoped target verification recheck (P0-B).
+    /// Concurrent empty-sync / transient errors share at most ONE pending recheck task;
+    /// cancels cleanly on background suspend, host switch, reconnect, or logout; NEVER triggers
+    /// recursive workspace syncs.
+    internal func scheduleBoundedTargetRecheck(
+        delaySeconds: TimeInterval = 1.0,
+        generation: UInt64,
+        reason: String
+    ) {
+        guard !isNetworkingSuspended, isDeviceNetworkReachable, hostSwitchGeneration == generation else { return }
+        if pendingTargetRecheckTask != nil {
+            return
+        }
+        scheduledTargetRecheckCount += 1
+        recordConnectionDiagnostic(code: "target-recheck-scheduled", detail: reason)
+        pendingTargetRecheckTask = Task { [weak self] in
+            defer {
+                if let self {
+                    self.pendingTargetRecheckTask = nil
+                }
+            }
+            if delaySeconds > 0 {
+                do {
+                    try await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
+                } catch {
+                    return
+                }
+            }
+            guard let self,
+                  !Task.isCancelled,
+                  self.hostSwitchGeneration == generation,
+                  !self.isNetworkingSuspended,
+                  self.isDeviceNetworkReachable else {
+                return
+            }
+            await self.performLightweightHeartbeatTick(
+                allowFullReconciliation: false,
+                intent: .targetVerifyOnly
+            )
+        }
+    }
     /// Monotonic online-confirmation watermark per host UUID/name used to reject stale
     /// `sync-local-host-offline` / `scoped-sync-local-host-offline` transitions from older
     /// slow RPCs after a newer probe already confirmed the host online.
@@ -2583,14 +2654,17 @@ public final class AntigravitySessionStore {
         return !localSummaryStreamTasks.isEmpty && hasReceivedLocalStreamEvent
     }
 
-    internal func cancelAllSummaryStreams() {
+    internal func cancelAllSummaryStreams(includeLiveChat: Bool = true) {
         summaryStreamGeneration &+= 1
         activeSummaryStreamTargetKey = nil
         kmpSummaryStreamTask?.cancel()
         kmpSummaryStreamTask = nil
-        kmpLiveChatStreamTask?.cancel()
-        kmpLiveChatStreamTask = nil
-        kmpEngine?.stopLiveChatStream()
+        kmpEngine?.stopSummaryStream()
+        if includeLiveChat {
+            kmpLiveChatStreamTask?.cancel()
+            kmpLiveChatStreamTask = nil
+            kmpEngine?.stopLiveChatStream()
+        }
         flushPendingStepsPersistence()
         for task in localSummaryStreamTasks.values {
             task.cancel()
@@ -3008,9 +3082,11 @@ public final class AntigravitySessionStore {
                 if case .localHost = selectedHostScope { return true }
                 return false
             }()
-            let shouldMarkLocalOffline = (!snapshot.isCloudRelay
+            let snapshotMatchesActiveHost = !snapshot.isCloudRelay
                 || snapshot.activeHostInstanceId == activeHost.instanceId
-                || !snapshot.availableRelayInstances.contains(where: \.status.isReachable))
+            let hasAuthoritativeAllOffline = !snapshot.availableRelayInstances.isEmpty
+                && !snapshot.availableRelayInstances.contains(where: \.status.isReachable)
+            let shouldMarkLocalOffline = (snapshotMatchesActiveHost || hasAuthoritativeAllOffline)
                 && (!wasOffline || isLiveBackendConnected || activeHost.isOnline || !connectionLifecyclePhase.isOfflineBackoff)
             if shouldMarkLocalOffline {
                 isLiveBackendConnected = false

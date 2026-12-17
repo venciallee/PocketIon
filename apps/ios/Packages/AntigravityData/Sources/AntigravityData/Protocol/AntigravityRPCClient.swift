@@ -1032,6 +1032,19 @@ public actor AntigravityRPCClient {
     internal var shedMetadataRpcCount: Int = 0
     internal var ewmaRttSeconds: TimeInterval? = nil
     internal var consecutiveFastCoreSuccesses: Int = 0
+    private struct TargetFastRecoveryState {
+        var fastSuccessSeq: Int = 0
+        var consecutiveFastSuccesses: Int = 0
+        var lastFastSuccessAt: Date = .distantPast
+        var lastStreamFailureAt: Date = .distantPast
+        var lastConsumedSeq: Int = 0
+    }
+    private var fastRecoveryByTarget: [String: TargetFastRecoveryState] = [:]
+    private var lastUnaryPoolResetAt: Date = .distantPast
+    private var lastStreamingPoolResetAt: Date = .distantPast
+    private var lastInteractiveStreamPoolResetAt: Date = .distantPast
+    internal var autoPoolResetMinIntervalSeconds: TimeInterval = 60.0
+    internal var suppressedPoolResetCount: Int = 0
     internal var lastObservedRetryAfterSeconds: TimeInterval? = nil
     internal var enablePostResetPreWarm: Bool = false
     internal var postResetPreWarmWaitCapSeconds: TimeInterval = ConnectionPowerPolicy.postResetPreWarmWaitCapSeconds
@@ -1081,20 +1094,56 @@ public actor AntigravityRPCClient {
         }
     }
 
-    internal func recordCoreRelayTransportSuccess(elapsedSeconds: TimeInterval? = nil) {
+    internal func recordCoreRelayTransportSuccess(elapsedSeconds: TimeInterval? = nil, targetUuid: String? = nil) {
         consecutiveCoreRelayTransportFailures = 0
         metadataSheddingUntil = nil
+        let targetKey = targetUuid?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? targetUuid!.trimmingCharacters(in: .whitespacesAndNewlines)
+            : (resolvedInstanceUuid ?? targetInstanceIdentifier ?? endpointURL.absoluteString)
+        let now = Date()
         if let elapsedSeconds, elapsedSeconds >= 0 {
             ewmaRttSeconds = ConnectionPowerPolicy.updateEwmaRttSeconds(
                 previousEwmaSeconds: ewmaRttSeconds,
                 sampleRttSeconds: elapsedSeconds
             )
+            var state = fastRecoveryByTarget[targetKey] ?? TargetFastRecoveryState()
             if elapsedSeconds < ConnectionPowerPolicy.streamFastRecoveryMaxRttSeconds {
                 consecutiveFastCoreSuccesses += 1
+                state.fastSuccessSeq += 1
+                state.consecutiveFastSuccesses += 1
+                state.lastFastSuccessAt = now
             } else {
                 consecutiveFastCoreSuccesses = 0
+                state.consecutiveFastSuccesses = 0
             }
+            fastRecoveryByTarget[targetKey] = state
         }
+    }
+
+    internal func recordSummaryStreamFailure(targetUuid: String? = nil, at date: Date = Date()) {
+        let targetKey = targetUuid?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? targetUuid!.trimmingCharacters(in: .whitespacesAndNewlines)
+            : (resolvedInstanceUuid ?? targetInstanceIdentifier ?? endpointURL.absoluteString)
+        var state = fastRecoveryByTarget[targetKey] ?? TargetFastRecoveryState()
+        state.consecutiveFastSuccesses = 0
+        state.lastStreamFailureAt = max(state.lastStreamFailureAt, date)
+        fastRecoveryByTarget[targetKey] = state
+    }
+
+    internal func tryConsumeFastRecoveryEvidence(targetUuid: String? = nil, now: Date = Date()) -> Bool {
+        guard !isMetadataSheddingActive(now: now) else { return false }
+        let targetKey = targetUuid?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? targetUuid!.trimmingCharacters(in: .whitespacesAndNewlines)
+            : (resolvedInstanceUuid ?? targetInstanceIdentifier ?? endpointURL.absoluteString)
+        guard var state = fastRecoveryByTarget[targetKey] else { return false }
+        let qualified = state.consecutiveFastSuccesses >= ConnectionPowerPolicy.streamFastRecoverySuccessThreshold
+            && state.lastFastSuccessAt > state.lastStreamFailureAt
+            && state.fastSuccessSeq > state.lastConsumedSeq
+        guard qualified else { return false }
+        state.lastConsumedSeq = state.fastSuccessSeq
+        state.consecutiveFastSuccesses = 0
+        fastRecoveryByTarget[targetKey] = state
+        return true
     }
 
     internal func recordCoreRelayTransportFailure(now: Date = Date()) {
@@ -1143,13 +1192,19 @@ public actor AntigravityRPCClient {
         return false
     }
 
-    internal func hasFastHealthyLinkForStreamRecovery(now: Date = Date()) -> Bool {
-        !isMetadataSheddingActive(now: now)
-            && consecutiveFastCoreSuccesses >= ConnectionPowerPolicy.streamFastRecoverySuccessThreshold
+    internal func hasFastHealthyLinkForStreamRecovery(targetUuid: String? = nil, now: Date = Date()) -> Bool {
+        guard !isMetadataSheddingActive(now: now) else { return false }
+        let targetKey = targetUuid?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? targetUuid!.trimmingCharacters(in: .whitespacesAndNewlines)
+            : (resolvedInstanceUuid ?? targetInstanceIdentifier ?? endpointURL.absoluteString)
+        guard let state = fastRecoveryByTarget[targetKey] else { return false }
+        return state.consecutiveFastSuccesses >= ConnectionPowerPolicy.streamFastRecoverySuccessThreshold
+            && state.lastFastSuccessAt > state.lastStreamFailureAt
+            && state.fastSuccessSeq > state.lastConsumedSeq
     }
 
-    internal func recordTestEwmaSampleSeconds(_ seconds: TimeInterval) {
-        recordCoreRelayTransportSuccess(elapsedSeconds: seconds)
+    internal func recordTestEwmaSampleSeconds(_ seconds: TimeInterval, targetUuid: String? = nil) {
+        recordCoreRelayTransportSuccess(elapsedSeconds: seconds, targetUuid: targetUuid)
     }
 
     internal func acquirePostResetPreWarmLeader() async -> Bool {
@@ -1583,28 +1638,73 @@ public actor AntigravityRPCClient {
     ///
     /// Pass `includeStreaming: false` on unary RPC timeouts/retries so draining a stalled unary
     /// socket never tears down an active long-lived `JetboxSubscribeToSummaries` stream.
+    private static func isExplicitLifecyclePoolResetReason(_ reason: String) -> Bool {
+        let lower = reason.lowercased()
+        return lower == "user_reconnect" || lower == "reconnect" || lower == "network_handoff" ||
+            lower == "foreground" || lower == "live-activity-action" || lower.hasPrefix("explicit_")
+    }
+
+    private static func isProvenTransportSocketError(_ error: Error) -> Bool {
+        if error is CancellationError { return false }
+        if case AntigravityRPCError.unauthorized = error { return false }
+        if case AntigravityRPCError.httpError = error { return false }
+        if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) { return false }
+        let nsErr = error as NSError
+        if nsErr.domain == NSURLErrorDomain {
+            return nsErr.code == NSURLErrorNetworkConnectionLost ||
+                nsErr.code == NSURLErrorCannotConnectToHost ||
+                nsErr.code == NSURLErrorCannotFindHost ||
+                nsErr.code == NSURLErrorDNSLookupFailed ||
+                nsErr.code == NSURLErrorSecureConnectionFailed
+        }
+        let msg = error.localizedDescription.lowercased()
+        return msg.contains("connection reset") || msg.contains("broken pipe") || msg.contains("socket")
+    }
+
     public func resetTransportConnectionPool(
         reason: String = "reconnect",
         force: Bool = false,
         includeStreaming: Bool = true,
-        includeUnary: Bool = true
+        includeUnary: Bool = true,
+        triggeringError: Error? = nil,
+        includeInteractiveStreaming: Bool = false
     ) {
-        guard includeUnary || includeStreaming else { return }
-        let now = Date()
-        if !force && now.timeIntervalSince(lastTransportPoolResetAt) < 3.0 {
+        guard includeUnary || includeStreaming || includeInteractiveStreaming else { return }
+        let isExplicitLifecycle = Self.isExplicitLifecyclePoolResetReason(reason)
+        let effectiveIncludeInteractive = includeInteractiveStreaming || (includeUnary && includeStreaming && isExplicitLifecycle)
+        if !force && !isExplicitLifecycle, let triggeringError, !Self.isProvenTransportSocketError(triggeringError) {
+            suppressedPoolResetCount += 1
             return
+        }
+        let now = Date()
+        if !force && !isExplicitLifecycle {
+            let unaryBlocked = includeUnary && now.timeIntervalSince(lastUnaryPoolResetAt) < autoPoolResetMinIntervalSeconds
+            let streamBlocked = includeStreaming && now.timeIntervalSince(lastStreamingPoolResetAt) < autoPoolResetMinIntervalSeconds
+            let interactiveBlocked = effectiveIncludeInteractive && now.timeIntervalSince(lastInteractiveStreamPoolResetAt) < autoPoolResetMinIntervalSeconds
+            if (!includeUnary || unaryBlocked) && (!includeStreaming || streamBlocked) && (!effectiveIncludeInteractive || interactiveBlocked) {
+                suppressedPoolResetCount += 1
+                return
+            }
         }
         lastTransportPoolResetAt = now
         transportPoolResetCount += 1
         if includeUnary {
+            lastUnaryPoolResetAt = now
             unaryPoolResetCount += 1
         }
         if includeStreaming {
+            lastStreamingPoolResetAt = now
             streamingPoolResetCount += 1
+        }
+        if effectiveIncludeInteractive {
+            lastInteractiveStreamPoolResetAt = now
         }
         if includeUnary && includeStreaming {
             consecutiveCoreRelayTransportFailures = 0
             consecutiveFastCoreSuccesses = 0
+            for key in fastRecoveryByTarget.keys {
+                fastRecoveryByTarget[key]?.consecutiveFastSuccesses = 0
+            }
             metadataSheddingUntil = nil
             readMicroCache.removeAll(keepingCapacity: true)
             if enablePostResetPreWarm {
@@ -1615,12 +1715,13 @@ public actor AntigravityRPCClient {
             }
         }
         Self.logStepSyncDiagnostic(
-            "Transport pool reset reason=\(reason) includeUnary=\(includeUnary) includeStreaming=\(includeStreaming) custom=\(hasCustomURLSessionOverride) count=\(transportPoolResetCount)"
+            "Transport pool reset reason=\(reason) includeUnary=\(includeUnary) includeStreaming=\(includeStreaming) interactive=\(effectiveIncludeInteractive) custom=\(hasCustomURLSessionOverride) count=\(transportPoolResetCount)"
         )
         guard !hasCustomURLSessionOverride else { return }
 
         let oldUnary = urlSession
         let oldStreaming = streamingURLSession
+        let oldInteractive = interactiveStreamURLSession
         if includeUnary {
             let freshUnary = Self.makeDefaultURLSession(
                 for: endpointURL,
@@ -1644,9 +1745,23 @@ public actor AntigravityRPCClient {
                 maxConnectionsPerHost: 12
             )
             self.streamingURLSession = freshStreaming
-            self.interactiveStreamURLSession = freshStreaming
-            if oldStreaming !== oldUnary {
+            if oldStreaming !== oldUnary && oldStreaming !== oldInteractive {
                 oldStreaming.finishTasksAndInvalidate()
+            }
+        }
+
+        if effectiveIncludeInteractive {
+            let freshInteractive = Self.makeDefaultURLSession(
+                for: endpointURL,
+                pinnedFingerprintSHA256: pinnedFingerprintSHA256,
+                allowLocalSelfSignedTOFU: allowLocalSelfSignedTOFU,
+                requestTimeout: 180,
+                resourceTimeout: 3600,
+                maxConnectionsPerHost: 12
+            )
+            self.interactiveStreamURLSession = freshInteractive
+            if oldInteractive !== oldUnary && oldInteractive !== oldStreaming {
+                oldInteractive.finishTasksAndInvalidate()
             }
         }
     }

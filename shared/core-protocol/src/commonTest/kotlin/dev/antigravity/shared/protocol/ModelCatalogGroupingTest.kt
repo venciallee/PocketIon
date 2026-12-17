@@ -10,6 +10,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -508,11 +509,12 @@ class ModelCatalogGroupingTest {
 
     @Test
     fun fetchModelCatalogQueriesGetUserStatusAndMarksOfflineFallbackAsNonLive() = runTest {
+        val lock = kotlinx.coroutines.sync.Mutex()
         val requestedMethods = mutableListOf<String>()
         var failAll = false
         val mockEngine = MockEngine { request ->
             val method = request.url.encodedPath.substringAfterLast('/')
-            requestedMethods.add(method)
+            lock.withLock { requestedMethods.add(method) }
             if (failAll) {
                 respond(
                     content = "host offline",

@@ -899,6 +899,14 @@ fun AgentsHomeScreen(
                 ) {
                     Box {
                         var lastPassiveRecoveryAtMs by remember { mutableStateOf(0L) }
+                        DisposableEffect(hostMenuExpanded) {
+                            coordinator.setHostPickerVisible(hostMenuExpanded)
+                            onDispose {
+                                if (hostMenuExpanded) {
+                                    coordinator.setHostPickerVisible(false)
+                                }
+                            }
+                        }
                         Box(
                             modifier = Modifier
                                 .defaultMinSize(minHeight = AntigravityDesignTokens.MinTouchTarget)

@@ -2831,6 +2831,7 @@ extension AntigravitySessionStore {
         manuallyCancelledCascadeIds.insert(cascadeId)
         lastNotifiedAlertSignatureByCascadeId.removeValue(forKey: cascadeId)
         clearUnsentQueuedMessages(for: cascadeId)
+        let previousSteps = stepsByCascadeId[cascadeId]
         if var currentSteps = stepsByCascadeId[cascadeId] {
             for i in currentSteps.indices where currentSteps[i].status == .inProgress || currentSteps[i].status == .pending || currentSteps[i].status == .waiting {
                 currentSteps[i].status = .cancelled
@@ -2864,6 +2865,10 @@ extension AntigravitySessionStore {
                 }
             } catch {
                 guard let self, isLive else { return }
+                self.manuallyCancelledCascadeIds.remove(cid)
+                if let previousSteps {
+                    self.stepsByCascadeId[cid] = previousSteps
+                }
                 if let previousSummary,
                    let rIdx = self.summaries.firstIndex(where: { $0.cascadeId == cid }) {
                     self.summaries[rIdx] = previousSummary
@@ -3799,10 +3804,11 @@ extension AntigravitySessionStore {
         guard !submittingApprovalKeys.contains(approvalKey) else { return }
 
         let previousSummary = summaries.first(where: { $0.cascadeId == cid })
+        let effectiveWorkspaceUri = previousSummary?.workspaceUri ?? selectedWorkspaceUri
         let payload = InteractionBuilder.buildPayload(
             step: targetStep,
             decision: decision,
-            workspaceUri: selectedWorkspaceUri,
+            workspaceUri: effectiveWorkspaceUri,
             summaryTrajectoryId: isSubagentTarget ? nil : previousSummary?.trajectoryId
         )
         if payload == nil,
@@ -3831,7 +3837,7 @@ extension AntigravitySessionStore {
             let storeRef = projectionStore
             let clientRef = rpcClient
             let engineRef = kmpEngine
-            let workspaceUriRef = selectedWorkspaceUri
+            let workspaceUriRef = effectiveWorkspaceUri
             let originUuid = previousSummary?.originInstanceUuid
             let approvalHostId = originUuid?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                 ? originUuid!

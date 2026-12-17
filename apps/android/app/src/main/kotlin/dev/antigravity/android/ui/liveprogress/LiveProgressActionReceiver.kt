@@ -66,18 +66,20 @@ class LiveProgressActionReceiver : BroadcastReceiver() {
                 val coordinator = AppGraph.coordinator(context)
                 AppGraph.appScope.launch {
                     try {
-                        // Mark dismissed and cancel turn silently without emitting a "Task completed" alert.
-                        AppGraph.dismissTracker.markUserDismissed(cascadeId, stepIndex)
                         val summary = coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == cascadeId }
-                        runCatching {
+                        val stopResult = runCatching {
                             coordinator.cancelActiveTurn(
                                 cascadeId = cascadeId,
                                 instanceUuidOverride = summary?.originInstanceUuid,
                             )
                         }
-                        context.getSystemService(NotificationManager::class.java)
-                            ?.cancel(AndroidLiveUpdateBuilder.alertNotificationId(cascadeId))
-                        AgentProgressForegroundService.stop(context)
+                        if (stopResult.isSuccess) {
+                            // Mark dismissed and cancel turn silently without emitting a "Task completed" alert.
+                            AppGraph.dismissTracker.markUserDismissed(cascadeId, stepIndex)
+                            context.getSystemService(NotificationManager::class.java)
+                                ?.cancel(AndroidLiveUpdateBuilder.alertNotificationId(cascadeId))
+                            AgentProgressForegroundService.stop(context)
+                        }
                         runCatching { AntigravityAgentsGlanceWidget.updateAllWidgets(context.applicationContext) }
                     } finally {
                         pendingResult.finish()
