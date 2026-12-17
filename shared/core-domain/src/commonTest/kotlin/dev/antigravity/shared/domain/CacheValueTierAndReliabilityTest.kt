@@ -934,4 +934,118 @@ class CacheValueTierAndReliabilityTest {
             }
         }
     }
+
+    @Test
+    fun syncStepsTailRevertTruncatesStaleTailAndRangeCacheViaMergeServerPrefix() = runTest {
+        withContext(Dispatchers.Default) {
+            val cid = "cas-sync-tail-revert"
+            val storage = InMemoryProjectionStorage()
+            val store = CascadeChatDomainStore(projectionStorage = storage)
+            // Pre-seed tail cache [3601..3700]
+            val existingTail = makeTailSteps(cid, 3601, 3700)
+            val revertedTail = makeTailSteps(cid, 3610, 3649)
+
+            // 1. Direct unit check of mergeServerPrefix with totalLengthHint = 3650
+            val mergedDirect = store.mergeServerPrefix(
+                existingConfirmed = existingTail,
+                incoming = revertedTail,
+                totalLengthHint = 3650,
+            )
+            assertEquals(3601, mergedDirect.first().stepIndex)
+            assertEquals(3649, mergedDirect.last().stepIndex)
+            assertTrue(mergedDirect.none { it.stepIndex >= 3650 })
+
+            // 2. End-to-end syncSteps over bounded StreamAgentStateUpdates returning reverted tail [3610..3649]
+            store.applyLiveSteps(cid, existingTail)
+            assertEquals(3700, store.state.value.stepsByCascadeId[cid]?.last()?.stepIndex)
+            assertEquals(3700, store.cachedRangeSteps(cid).last().stepIndex)
+
+            val indicesJson = (3610..3649).joinToString(",")
+            val stepsJson = (3610..3649).joinToString(",") { idx ->
+                """{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"Reverted step $idx"}}"""
+            }
+            val streamFrame = dev.antigravity.shared.protocol.ConnectEnvelope.encode(
+                """{"update":{"status":"CASCADE_RUN_STATUS_IDLE","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[$indicesJson],"totalLength":3650,"steps":[$stepsJson]}}}}""".encodeToByteArray(),
+            )
+            val endFrame = dev.antigravity.shared.protocol.ConnectEnvelope.encode(
+                "{}".encodeToByteArray(),
+                flags = dev.antigravity.shared.protocol.ConnectEnvelopeFlags.END_STREAM,
+            )
+            val engine = MockEngine { req ->
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/StreamAgentStateUpdates") -> respond(
+                        content = streamFrame + endFrame,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/connect+json"),
+                    )
+                    path.endsWith("/GetCascadeTrajectorySteps") -> respond("", HttpStatusCode.NotFound)
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+            val client = makeTestClient(engine)
+            try {
+                val synced = store.syncSteps(
+                    client = client,
+                    cascadeId = cid,
+                    knownStepCount = 3650,
+                    forceRefresh = false,
+                    bypassIdleCache = true,
+                    preferTailOnly = true,
+                )
+                assertTrue(synced.isNotEmpty(), "syncSteps must return reverted tail [3601..3649]")
+                assertEquals(3601, synced.first().stepIndex)
+                assertEquals(3649, synced.last().stepIndex)
+                assertTrue(
+                    synced.none { it.stepIndex >= 3650 },
+                    "syncSteps with reverted knownStepCount=3650 must truncate stale [3650..3700]",
+                )
+                assertTrue(
+                    store.state.value.stepsByCascadeId[cid].orEmpty().none { it.stepIndex >= 3650 },
+                    "Visible state must not retain reverted tail steps >= 3650",
+                )
+                assertTrue(
+                    store.cachedRangeSteps(cid).none { it.stepIndex >= 3650 },
+                    "Range cache must trim reverted tail steps >= 3650",
+                )
+            } finally {
+                client.close()
+                store.clear()
+            }
+        }
+    }
+
+    @Test
+    fun step1OversizedTrimAndStep3OffscreenRenderDropDoNotDoubleCountRenderBytes() {
+        val now = 300_000_000L
+        val twoHoursAgo = now - 2L * 3600L * 1_000L
+        // Oversized read chat: 100 steps, 1_000_000 total bytes (600_000 stepObj + 400_000 rendered).
+        // Step 1 trims 100 -> 50 steps (50% reclaimed -> remaining 500_000 bytes, of which only 200_000 are rendered).
+        // If Step 3 erroneously subtracted 400_000 (100% of original renderedMarkdownBytes), remainingBytes would drop
+        // to 100_000 (<= 250_000 budget) and skip Step 4 trimming.
+        // With proportional scaling (200_000 reclaimed), remainingBytes is 300_000 (> 250_000 budget), so Step 4
+        // MUST still fire and trim further (50 -> 20) to satisfy the 250_000 hard cap!
+        val oversizedRead = ConversationCacheSignals(
+            cascadeId = "cas-oversized-read",
+            lastRealUserAccessEpochMs = twoHoursAgo,
+            userVisitCount = 1,
+            stepCount = 100,
+            stepsObjectBytes = 600_000L,
+            renderedMarkdownBytes = 400_000L,
+        )
+        val budget = CacheBudgetConfig(
+            maxConversations = 10,
+            maxTotalEstimatedBytes = 250_000L,
+            maxSingleSessionBytes = 800_000L,
+            readSessionTrimSteps = 50,
+            protectedSessionTrimSteps = 80,
+        )
+        val plan = CacheValueTierPolicy.planEviction(listOf(oversizedRead), budget, now)
+        assertTrue(plan.dropOffscreenRenderedCaches)
+        assertTrue(
+            "ordinary_read_older_pages" in plan.evictionStagesApplied,
+            "Scaled render deduction must leave remainingBytes > 250_000 so Step 4 still shrinks 50 -> 20",
+        )
+        assertEquals(20, plan.cascadeStepTrimTargets["cas-oversized-read"])
+    }
 }

@@ -557,6 +557,49 @@ final class CacheValueTierAndReliabilityTests: XCTestCase {
         XCTAssertEqual(swiftOutbox.count, 0, "Swift LocalProjectionStore must NOT hold a shadow approval outbox entry when KMP owns durable outbox")
         XCTAssertEqual(approvalCalls, 1)
     }
+
+    func testStep1OversizedTrimAndStep3OffscreenRenderDropDoNotDoubleCountRenderBytes() {
+        let now: Int64 = 300_000_000
+        let twoHoursAgo = now - 2 * 3600 * 1_000
+        let oversizedRead = ConversationCacheSignals(
+            cascadeId: "cas-oversized-read",
+            lastRealUserAccessEpochMs: twoHoursAgo,
+            userVisitCount: 1,
+            stepCount: 100,
+            stepsObjectBytes: 600_000,
+            renderedMarkdownBytes: 400_000
+        )
+        let budget = CacheBudgetConfig(
+            maxConversations: 10,
+            maxTotalEstimatedBytes: 250_000,
+            maxSingleSessionBytes: 800_000,
+            readSessionTrimSteps: 50,
+            protectedSessionTrimSteps: 80
+        )
+        let plan = CacheValueTierPolicy.planEviction(entries: [oversizedRead], budget: budget, nowEpochMs: now)
+        XCTAssertTrue(plan.dropOffscreenRenderedCaches)
+        XCTAssertTrue(plan.evictionStagesApplied.contains("ordinary_read_older_pages"))
+        XCTAssertEqual(plan.cascadeStepTrimTargets["cas-oversized-read"], 20)
+    }
+
+    func testSaveProjectedStepsWithRevertTotalLengthHintTruncatesStaleTailOnDisk() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pocketion-disk-revert-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = LocalProjectionStore(storageDirectory: tempDir)
+        let cid = "cas-disk-revert-3650"
+        await store.saveProjectedSteps(makeTailSteps(cascadeId: cid, startIndex: 3601, endIndexInclusive: 3700), for: cid)
+        await store.saveProjectedSteps(
+            makeTailSteps(cascadeId: cid, startIndex: 3610, endIndexInclusive: 3649),
+            for: cid,
+            totalLengthHint: 3650
+        )
+        let loaded = await store.loadProjectedSteps(cascadeId: cid)
+        XCTAssertEqual(loaded.first?.stepIndex, 3601)
+        XCTAssertEqual(loaded.last?.stepIndex, 3649)
+        XCTAssertFalse(loaded.contains(where: { $0.stepIndex >= 3650 }))
+    }
 }
 
 private actor NativeOutboxAuditMockKmpEngine: AntigravityKmpEnginePort {

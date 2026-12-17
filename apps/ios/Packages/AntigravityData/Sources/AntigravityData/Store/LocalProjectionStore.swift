@@ -923,16 +923,16 @@ public actor LocalProjectionStore {
         return sanitized
     }
 
-    public func saveProjectedSteps(_ steps: [CascadeStep], for cascadeId: String, isPreload: Bool = false) {
+    public func saveProjectedSteps(_ steps: [CascadeStep], for cascadeId: String, isPreload: Bool = false, totalLengthHint: Int? = nil) {
         // Tail-index-safe merge: preserve contiguous earlier prefixes when persisting a tail slice
         // AND preserve existing tails when persisting an earlier loaded history page, without
-        // silently stitching across unpageable middle gaps.
+        // silently stitching across unpageable middle gaps or retaining reverted tail steps.
         let effectiveSteps: [CascadeStep]
-        if let incomingFirstIdx = steps.first?.stepIndex, incomingFirstIdx > 0 || (cachedStepsByCascade[cascadeId]?.first?.stepIndex ?? 0) > 0 {
+        if let incomingFirstIdx = steps.first?.stepIndex, incomingFirstIdx > 0 || (cachedStepsByCascade[cascadeId]?.first?.stepIndex ?? 0) > 0 || totalLengthHint != nil {
             let existing = cachedStepsByCascade[cascadeId] ?? loadProjectedSteps(cascadeId: cascadeId)
             effectiveSteps = existing.isEmpty
-                ? steps
-                : CacheValueTierPolicy.mergeTailAwareStepSlices(existing: existing, incoming: steps)
+                ? (totalLengthHint.map { limit in steps.filter { $0.stepIndex < limit } } ?? steps)
+                : CacheValueTierPolicy.mergeTailAwareStepSlices(existing: existing, incoming: steps, totalLengthHint: totalLengthHint)
         } else {
             effectiveSteps = steps
         }

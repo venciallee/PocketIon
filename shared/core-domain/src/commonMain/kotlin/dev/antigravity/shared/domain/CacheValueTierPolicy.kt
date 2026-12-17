@@ -456,10 +456,21 @@ public object CacheValueTierPolicy {
 
         // Step 3: Under byte pressure, drop offscreen rebuildable renders (markdown/display caches)
         // before trimming ordinary read pages or evicting higher-value tiers.
+        // Scale per-entry render bytes by `(trimTargets[id] / stepCount)` when Step 1 already trimmed
+        // an oversized session so render bytes reclaimed in Step 1 are never double-counted.
         if (remainingBytes > budget.maxTotalEstimatedBytes) {
             val reclaimableRenderBytes = entries.sumOf { entry ->
-                if (entry.cascadeId in reasons || entry.isActiveVisible) 0L
-                else entry.renderedMarkdownBytes.coerceAtLeast(0L)
+                if (entry.cascadeId in reasons || entry.isActiveVisible) {
+                    0L
+                } else {
+                    val rawRender = entry.renderedMarkdownBytes.coerceAtLeast(0L).coerceAtMost(entry.effectiveMemoryBytes)
+                    val trimmedCap = trimTargets[entry.cascadeId]
+                    if (trimmedCap != null && entry.stepCount > 0 && trimmedCap < entry.stepCount) {
+                        (rawRender * trimmedCap) / entry.stepCount
+                    } else {
+                        rawRender
+                    }
+                }
             }
             if (reclaimableRenderBytes > 0L) {
                 dropOffscreenRendered = true

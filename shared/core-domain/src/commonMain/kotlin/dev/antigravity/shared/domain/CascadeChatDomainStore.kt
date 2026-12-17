@@ -765,7 +765,13 @@ public class CascadeChatDomainStore(
             if (snapshotsToPersist.isNotEmpty()) {
                 draftPersistenceScope.launch {
                     for ((cid, fullSteps) in snapshotsToPersist) {
-                        runCatching { saveStepsToDisk(cid, fullSteps) }
+                        try {
+                            saveStepsToDisk(cid, fullSteps)
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            // Best-effort async persistence of recoverable snapshot before trim/evict.
+                        }
                     }
                 }
             }
@@ -2352,24 +2358,37 @@ public class CascadeChatDomainStore(
         }
     }
 
-    private fun mergeServerPrefix(
+    internal fun mergeServerPrefix(
         existingConfirmed: List<CascadeStep>,
         incoming: List<CascadeStep>,
+        totalLengthHint: Int? = null,
     ): List<CascadeStep> {
-        if (incoming.isEmpty()) return existingConfirmed
+        if (incoming.isEmpty()) {
+            return if (totalLengthHint != null && totalLengthHint >= 0) {
+                existingConfirmed.filter { it.stepIndex < totalLengthHint }
+            } else {
+                existingConfirmed
+            }
+        }
         if (existingConfirmed.isEmpty()) return incoming
         val firstIncomingIdx = incoming.first().stepIndex
         val lastIncomingIdx = incoming.last().stepIndex
         val firstExistingIdx = existingConfirmed.first().stepIndex
         val lastExistingIdx = existingConfirmed.last().stepIndex
+        val effectiveUpperBound = if (totalLengthHint != null && totalLengthHint >= 0) {
+            maxOf(totalLengthHint, lastIncomingIdx + 1)
+        } else {
+            null
+        }
         // Case A: Incoming tail or mid-slice update touches/overlaps existing prefix (`firstExistingIdx <= firstIncomingIdx <= lastExistingIdx + 1`).
-        // Stitch earlier prefix (and preserve trailing steps for mid-slice single-step/sub-range updates) while letting newer incoming steps win.
+        // Stitch earlier prefix (and preserve trailing steps for mid-slice single-step/sub-range updates unless truncated by totalLengthHint) while letting newer incoming steps win.
         if (firstIncomingIdx > 0 &&
             firstExistingIdx <= firstIncomingIdx &&
             firstIncomingIdx <= lastExistingIdx + 1
         ) {
             val byIndex = LinkedHashMap<Int, CascadeStep>(existingConfirmed.size + incoming.size)
             for (step in existingConfirmed) {
+                if (effectiveUpperBound != null && step.stepIndex >= effectiveUpperBound) continue
                 if (step.stepIndex < firstIncomingIdx || (lastIncomingIdx < lastExistingIdx && step.stepIndex > lastIncomingIdx)) {
                     byIndex[step.stepIndex] = step
                 }
@@ -2383,10 +2402,12 @@ public class CascadeChatDomainStore(
         // Stitch the earlier page ahead of the existing tail without wiping out `[3601..3700]`.
         if (firstIncomingIdx < firstExistingIdx &&
             lastIncomingIdx + 1 >= firstExistingIdx &&
-            lastIncomingIdx < lastExistingIdx
+            lastIncomingIdx < lastExistingIdx &&
+            (effectiveUpperBound == null || effectiveUpperBound > lastIncomingIdx + 1)
         ) {
             val byIndex = LinkedHashMap<Int, CascadeStep>(existingConfirmed.size + incoming.size)
             for (step in existingConfirmed) {
+                if (effectiveUpperBound != null && step.stepIndex >= effectiveUpperBound) continue
                 byIndex[step.stepIndex] = step
             }
             for (step in incoming) {
@@ -2494,10 +2515,10 @@ public class CascadeChatDomainStore(
     internal suspend fun flushResolvedFailedSendDiskCleanup(cascadeId: String) {
         if (cascadeId.isBlank()) return
         if (cascadeId !in failedSendsPendingDiskCleanup.value) return
-        failedSendsPendingDiskCleanup.update { it - cascadeId }
         if (_state.value.lastFailedSendByCascadeId[cascadeId] == null) {
             projectionStorage.removeFailedSend(cascadeId)
         }
+        failedSendsPendingDiskCleanup.update { it - cascadeId }
     }
 
     public fun applyLiveSteps(
@@ -2554,9 +2575,6 @@ public class CascadeChatDomainStore(
         val shouldClearFailed = existingFailed != null && liveAdvanced
         if (shouldClearFailed) {
             failedSendsPendingDiskCleanup.update { it + cascadeId }
-            draftPersistenceScope.launch {
-                flushResolvedFailedSendDiskCleanup(cascadeId)
-            }
         }
         val existingTimestampByIdx = if (existing.isNotEmpty()) {
             existing.associate { it.stepIndex to it.createdAtEpochMs }
@@ -2607,6 +2625,11 @@ public class CascadeChatDomainStore(
                 it.copy(lastFailedSendByCascadeId = nextFailedMap)
             } else {
                 it
+            }
+        }
+        if (shouldClearFailed) {
+            draftPersistenceScope.launch {
+                flushResolvedFailedSendDiskCleanup(cascadeId)
             }
         }
     }
@@ -2934,7 +2957,20 @@ public class CascadeChatDomainStore(
                         recordConfirmedStepsInRangeCache(cascadeId, confirmedBase)
                     }
                     recordConfirmedStepsInRangeCache(cascadeId, remoteSteps)
-                    val confirmedMerged = mergeServerPrefix(confirmedBase, remoteSteps)
+                    val syncTotalLengthHint = knownStepCount.takeIf { it > 0 }
+                    if (syncTotalLengthHint != null) {
+                        val upperBound = maxOf(syncTotalLengthHint, CascadeStep.coveredStepExtent(remoteSteps))
+                        stepRangeCacheByCascadeId.update { prev ->
+                            val cur = prev[cascadeId] ?: return@update prev
+                            val trimmed = cur.filterKeys { idx -> idx < upperBound }
+                            if (trimmed.size == cur.size) prev else prev + (cascadeId to trimmed)
+                        }
+                    }
+                    val confirmedMerged = mergeServerPrefix(
+                        existingConfirmed = confirmedBase,
+                        incoming = remoteSteps,
+                        totalLengthHint = syncTotalLengthHint,
+                    )
                     confirmedServerStepsByCascadeId.update { it + (cascadeId to confirmedMerged) }
                     if (existingFailedBeforeMerge != null &&
                         isFailedSendResolvedByServerSteps(existingFailedBeforeMerge, confirmedMerged)
@@ -2946,6 +2982,7 @@ public class CascadeChatDomainStore(
                         existing = confirmedBase,
                         incoming = confirmedMerged,
                         preserveUnmatchedRecentSteers = !hasPendingOptimisticUserTurn(cascadeId),
+                        totalLengthHint = syncTotalLengthHint,
                         steerSourceSteps = latestStored,
                     )
                     mergeRemoteStepsPreservingOptimisticTurn(cascadeId, prefixMerged)

@@ -522,10 +522,16 @@ public enum CacheValueTierPolicy {
         }
 
         // Step 3: Drop offscreen rebuildable renders under byte pressure.
+        // Scale per-entry render bytes by `(trimTargets[id] / stepCount)` when Step 1 already trimmed
+        // an oversized session so render bytes reclaimed in Step 1 are never double-counted.
         if remainingBytes > budget.maxTotalEstimatedBytes {
             let reclaimableRenderBytes: Int64 = entries.reduce(0) { acc, entry in
                 guard reasons[entry.cascadeId] == nil, !entry.isActiveVisible else { return acc }
-                return acc + max(0, entry.renderedMarkdownBytes)
+                let rawRender = min(entry.effectiveMemoryBytes, max(0, entry.renderedMarkdownBytes))
+                if let trimmedCap = trimTargets[entry.cascadeId], entry.stepCount > 0, trimmedCap < entry.stepCount {
+                    return acc + (rawRender * Int64(trimmedCap)) / Int64(entry.stepCount)
+                }
+                return acc + rawRender
             }
             if reclaimableRenderBytes > 0 {
                 dropOffscreenRendered = true
