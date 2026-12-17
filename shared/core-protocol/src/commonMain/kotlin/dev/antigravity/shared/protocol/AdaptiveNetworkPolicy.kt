@@ -257,6 +257,9 @@ public data class CongestionDecision(
 public class AdaptiveNetworkQualityTracker(
     private val clockMs: () -> Long = { currentTimeMillis() },
 ) {
+    // Classification and budgeting call other protected accessors on the same thread.
+    private val lock = TrackerLock()
+
     private data class PreloadByteSample(val timestampMs: Long, val bytes: Long)
 
     private class TargetQualityState {
@@ -292,7 +295,7 @@ public class AdaptiveNetworkQualityTracker(
     }
 
     /** Records RTT of a lightweight control-plane RPC (e.g. ListInstances / GetWorkspaceInfos / Heartbeat). */
-    public fun recordControlRttSample(rttMs: Long, targetId: String? = null) {
+    public fun recordControlRttSample(rttMs: Long, targetId: String? = null): Unit = lock.withLock {
         if (rttMs <= 0L) return
         val clamped = rttMs.coerceIn(1L, 30_000L).toDouble()
         controlEwmaRttMs = if (controlEwmaRttMs <= 0.0) {
@@ -316,7 +319,7 @@ public class AdaptiveNetworkQualityTracker(
     }
 
     /** Records time-to-first-byte (TTFB) for response/stream latency tracking. */
-    public fun recordTtfbSample(ttfbMs: Long) {
+    public fun recordTtfbSample(ttfbMs: Long): Unit = lock.withLock {
         if (ttfbMs <= 0L) return
         val clamped = ttfbMs.coerceIn(1L, 30_000L).toDouble()
         ewmaTtfbMs = if (ewmaTtfbMs <= 0.0) {
@@ -330,7 +333,7 @@ public class AdaptiveNetworkQualityTracker(
      * Records throughput (bytes/sec) from a bulk trajectory/attachment transfer WITHOUT
      * feeding download duration into lightweight [controlEwmaRttMs].
      */
-    public fun recordBulkTransferSample(bytes: Long, elapsedMs: Long) {
+    public fun recordBulkTransferSample(bytes: Long, elapsedMs: Long): Unit = lock.withLock {
         if (bytes <= 0L || elapsedMs <= 0L) return
         val bytesPerSec = ((bytes.toDouble() * 1_000.0) / elapsedMs.toDouble())
             .coerceIn(1_024.0, 200_000_000.0)
@@ -343,7 +346,7 @@ public class AdaptiveNetworkQualityTracker(
     }
 
     /** Records whether a request suffered a client/gateway timeout or completed without timeout. */
-    public fun recordRequestOutcome(timedOut: Boolean, targetId: String? = null) {
+    public fun recordRequestOutcome(timedOut: Boolean, targetId: String? = null): Unit = lock.withLock {
         val cleanTarget = normalizeTargetId(targetId)
         if (cleanTarget != null) {
             val target = getOrCreateTargetState(cleanTarget)
@@ -354,7 +357,7 @@ public class AdaptiveNetworkQualityTracker(
     }
 
     /** Marks a recent Relay tunnel-unavailable blip (e.g. HTTP 400 TUNNEL_UNAVAILABLE / 503). */
-    public fun recordTunnelDegraded(nowMs: Long = clockMs(), targetId: String? = null) {
+    public fun recordTunnelDegraded(nowMs: Long = clockMs(), targetId: String? = null): Unit = lock.withLock {
         val cleanTarget = normalizeTargetId(targetId)
         if (cleanTarget != null) {
             getOrCreateTargetState(cleanTarget).lastTunnelDegradedAtMs = nowMs
@@ -364,12 +367,12 @@ public class AdaptiveNetworkQualityTracker(
     }
 
     /** Marks or clears a per-target `TEMPORARILY_UNREACHABLE` (cache-only) state until half-open probe succeeds. */
-    public fun setTargetTemporarilyUnreachable(targetId: String, unreachable: Boolean) {
+    public fun setTargetTemporarilyUnreachable(targetId: String, unreachable: Boolean): Unit = lock.withLock {
         val cleanTarget = normalizeTargetId(targetId) ?: return
         getOrCreateTargetState(cleanTarget).isTemporarilyUnreachable = unreachable
     }
 
-    public fun isTargetTemporarilyUnreachable(targetId: String?): Boolean {
+    public fun isTargetTemporarilyUnreachable(targetId: String?): Boolean = lock.withLock {
         val cleanTarget = normalizeTargetId(targetId) ?: return false
         return targetStates[cleanTarget]?.isTemporarilyUnreachable == true
     }
@@ -390,7 +393,7 @@ public class AdaptiveNetworkQualityTracker(
         payloadBytes: Long,
         stepCount: Int,
         cascadeId: String? = null,
-    ) {
+    ): Unit = lock.withLock {
         if (payloadBytes <= 0L || stepCount <= 0) return
         val sample = (payloadBytes.toDouble() / stepCount.toDouble()).coerceIn(256.0, 512_000.0)
         ewmaBytesPerStep = BYTES_PER_STEP_ALPHA * sample + (1.0 - BYTES_PER_STEP_ALPHA) * ewmaBytesPerStep
@@ -411,13 +414,13 @@ public class AdaptiveNetworkQualityTracker(
     }
 
     /** Records bytes consumed by a background preload transfer for the rolling 1-minute budget. */
-    public fun recordPreloadBytes(bytes: Long, nowMs: Long = clockMs()) {
+    public fun recordPreloadBytes(bytes: Long, nowMs: Long = clockMs()): Unit = lock.withLock {
         if (bytes <= 0L) return
         pruneExpiredPreloadBytes(nowMs)
         preloadByteHistory.addLast(PreloadByteSample(nowMs, bytes))
     }
 
-    public fun preloadBytesInLastMinute(nowMs: Long = clockMs()): Long {
+    public fun preloadBytesInLastMinute(nowMs: Long = clockMs()): Long = lock.withLock {
         pruneExpiredPreloadBytes(nowMs)
         var total = 0L
         for (sample in preloadByteHistory) {
@@ -426,7 +429,7 @@ public class AdaptiveNetworkQualityTracker(
         return total
     }
 
-    public fun currentControlEwmaRttMs(targetId: String? = null): Long {
+    public fun currentControlEwmaRttMs(targetId: String? = null): Long = lock.withLock {
         val cleanTarget = normalizeTargetId(targetId)
         val target = cleanTarget?.let { targetStates[it] }
         return if (target != null && target.controlRttSampleCount > 0) {
@@ -436,7 +439,7 @@ public class AdaptiveNetworkQualityTracker(
         }
     }
 
-    public fun controlRttSampleCount(targetId: String? = null): Int {
+    public fun controlRttSampleCount(targetId: String? = null): Int = lock.withLock {
         val cleanTarget = normalizeTargetId(targetId)
         val target = cleanTarget?.let { targetStates[it] }
         return if (target != null && target.controlRttSampleCount > 0) {
@@ -446,11 +449,11 @@ public class AdaptiveNetworkQualityTracker(
         }
     }
 
-    public fun currentTtfbEwmaMs(): Long = ewmaTtfbMs.roundToLong()
+    public fun currentTtfbEwmaMs(): Long = lock.withLock { ewmaTtfbMs.roundToLong() }
 
-    public fun currentThroughputBytesPerSec(): Long = ewmaThroughputBytesPerSec.roundToLong()
+    public fun currentThroughputBytesPerSec(): Long = lock.withLock { ewmaThroughputBytesPerSec.roundToLong() }
 
-    public fun currentEwmaBytesPerStep(cascadeId: String? = null): Long {
+    public fun currentEwmaBytesPerStep(cascadeId: String? = null): Long = lock.withLock {
         val sessionKey = cascadeId?.trim()?.takeIf { it.isNotEmpty() }
         val raw = if (sessionKey != null) {
             ewmaBytesPerStepBySession[sessionKey] ?: ewmaBytesPerStep
@@ -460,7 +463,7 @@ public class AdaptiveNetworkQualityTracker(
         return raw.roundToLong().coerceAtLeast(256L)
     }
 
-    public fun currentTimeoutRate(targetId: String? = null): Double {
+    public fun currentTimeoutRate(targetId: String? = null): Double = lock.withLock {
         val cleanTarget = normalizeTargetId(targetId)
         val targetQueue = cleanTarget?.let { targetStates[it]?.recentOutcomeTimedOut }
         val queue = if (targetQueue != null && targetQueue.isNotEmpty()) targetQueue else recentOutcomeTimedOut
@@ -476,7 +479,7 @@ public class AdaptiveNetworkQualityTracker(
         return queue.count { it }
     }
 
-    public fun isTunnelRecentlyDegraded(nowMs: Long = clockMs(), targetId: String? = null): Boolean {
+    public fun isTunnelRecentlyDegraded(nowMs: Long = clockMs(), targetId: String? = null): Boolean = lock.withLock {
         val cleanTarget = normalizeTargetId(targetId)
         if (cleanTarget != null) {
             val targetTs = targetStates[cleanTarget]?.lastTunnelDegradedAtMs ?: 0L
@@ -525,7 +528,7 @@ public class AdaptiveNetworkQualityTracker(
         nowMs: Long = clockMs(),
         isLowPowerMode: Boolean = false,
         enableSpeculativePreload: Boolean = ConnectionPowerPolicy.enableSpeculativePreload,
-    ): NetworkQualityBudget {
+    ): NetworkQualityBudget = lock.withLock {
         val cleanTarget = normalizeTargetId(targetId)
         val targetState = cleanTarget?.let { targetStates[it] }
         if (isCircuitOpen || targetState?.isTemporarilyUnreachable == true) {
@@ -565,7 +568,7 @@ public class AdaptiveNetworkQualityTracker(
         budget: NetworkQualityBudget,
         isPreload: Boolean,
         cascadeId: String? = null,
-    ): Int {
+    ): Int = lock.withLock {
         if (requestedSteps <= 0) return 0
         val bytesPerStep = currentEwmaBytesPerStep(cascadeId)
         val maxBytes = if (isPreload) {
@@ -593,14 +596,14 @@ public class AdaptiveNetworkQualityTracker(
         budget: NetworkQualityBudget,
         nowMs: Long = clockMs(),
         cascadeId: String? = null,
-    ): Boolean {
+    ): Boolean = lock.withLock {
         if (!budget.allowBackgroundPreload || stepCount <= 0) return false
         val estimatedBytes = stepCount.toLong() * currentEwmaBytesPerStep(cascadeId)
         if (estimatedBytes > budget.perPreloadMaxBytes) return false
         return preloadBytesInLastMinute(nowMs) + estimatedBytes <= budget.perMinutePreloadMaxBytes
     }
 
-    public fun reset() {
+    public fun reset(): Unit = lock.withLock {
         controlEwmaRttMs = 0.0
         controlRttSampleCount = 0
         ewmaTtfbMs = 0.0
