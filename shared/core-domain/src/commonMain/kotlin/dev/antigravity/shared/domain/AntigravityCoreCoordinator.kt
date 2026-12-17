@@ -3186,6 +3186,10 @@ public class AntigravityCoreCoordinator(
             chatStore.setPrefetchingEarlierHistory(cascadeId, isPrefetching)
         }
 
+        override fun onHistoryPaginationTopStateChanged(cascadeId: String, topState: HistoryPaginationTopState) {
+            chatStore.setHistoryPaginationTopState(cascadeId, topState)
+        }
+
         override suspend fun fetchBoundedRange(
             scope: ChatPagingScopeKey,
             interval: dev.antigravity.shared.model.StepInterval,
@@ -3422,9 +3426,9 @@ public class AntigravityCoreCoordinator(
         buildHistoryPagingTransport()
     }
 
-    /**
-     * Evaluates a low-frequency quantized viewport scroll, post-entry idle, or explicit top/retry
-     * update using the shared monotonic-clock [ChatHistoryPagingPolicy].
+    /** Evaluates a low-frequency quantized viewport scroll, post-entry idle, or explicit top/retry
+     * update using the shared monotonic-clock [ChatHistoryPagingPolicy] and synchronizes the unified
+     * [HistoryPaginationTopState] into [chatStore].
      */
     public fun evaluateHistoryScrollPaging(
         scope: ChatPagingScopeKey,
@@ -3433,14 +3437,69 @@ public class AntigravityCoreCoordinator(
         localWindow: LocalDisplayWindowMetrics,
         env: ChatPagingEnvironmentState,
         triggerSource: ChatHistoryTriggerSource = ChatHistoryTriggerSource.SCROLL_PROGRESS,
-    ): ChatHistoryPagingDecision = historyPagingEngine.evaluateScrollUpdate(
-        scope = scope,
-        viewport = viewport,
-        steps = steps,
-        localWindow = localWindow,
-        env = env,
-        triggerSource = triggerSource,
-    )
+    ): ChatHistoryPagingDecision {
+        val decision = historyPagingEngine.evaluateScrollUpdate(
+            scope = scope,
+            viewport = viewport,
+            steps = steps,
+            localWindow = localWindow,
+            env = env,
+            triggerSource = triggerSource,
+        )
+        chatStore.setHistoryPaginationTopState(scope.cascadeId, decision.topState)
+        return decision
+    }
+
+    /**
+     * Promotes an already in-flight silent background prefetch for [cascadeId] to active user-waiting
+     * top loading (`LOADING_REMOTE`) with ZERO duplicate RPCs and immediate reveal upon arrival.
+     */
+    public fun promoteInFlightHistoryPrefetch(
+        cascadeId: String,
+        beforeStepIndex: Int? = null,
+        revealOnCompletion: Boolean = true,
+    ): HistoryPrefetchPromotionResult {
+        val result = historyPagingEngine.promoteInFlightPrefetchToUserWaiting(
+            cascadeId = cascadeId,
+            beforeStepIndex = beforeStepIndex,
+            revealOnCompletion = revealOnCompletion,
+        )
+        chatStore.setHistoryPaginationTopState(cascadeId, result.topState)
+        return result
+    }
+
+    /** Begins tracking a local history expansion (`<= 150ms` stays `IDLE`, `> 150ms` at top -> `LOADING_LOCAL_DELAYED`). */
+    public fun beginLocalHistoryExpand(
+        scope: ChatPagingScopeKey,
+        isAtTopBoundary: Boolean = true,
+    ): HistoryPaginationTopState {
+        val state = historyPagingEngine.beginLocalHistoryExpand(scope, isAtTopBoundary)
+        chatStore.setHistoryPaginationTopState(scope.cascadeId, state)
+        return state
+    }
+
+    /** Polls the 150ms delayed loading threshold for an in-progress local history expansion. */
+    public fun pollLocalHistoryExpandDelay(
+        scope: ChatPagingScopeKey,
+        isAtTopBoundary: Boolean = true,
+    ): HistoryPaginationTopState {
+        val state = historyPagingEngine.pollLocalHistoryExpandDelay(scope, isAtTopBoundary)
+        chatStore.setHistoryPaginationTopState(scope.cascadeId, state)
+        return state
+    }
+
+    /** Completes a local history expansion and clears any delayed loading indicator. */
+    public fun completeLocalHistoryExpand(
+        scope: ChatPagingScopeKey,
+    ): HistoryPaginationTopState {
+        val state = historyPagingEngine.completeLocalHistoryExpand(scope)
+        chatStore.setHistoryPaginationTopState(scope.cascadeId, state)
+        return state
+    }
+
+    /** Returns the current unified [HistoryPaginationTopState] for [cascadeId]. */
+    public fun currentHistoryPaginationTopState(cascadeId: String): HistoryPaginationTopState =
+        chatStore.state.value.historyPaginationTopStateFor(cascadeId)
 
     /**
      * Unified single entry point for all 3 history paging triggers (`POST_ENTRY_IDLE`,

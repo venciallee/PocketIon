@@ -265,7 +265,11 @@ public data class CascadeChatState(
     public val isLoadingEarlierHistoryByCascadeId: Map<String, Boolean> = emptyMap(),
     public val isPrefetchingEarlierHistoryByCascadeId: Map<String, Boolean> = emptyMap(),
     public val isRepairingStepDetailByCascadeId: Map<String, Boolean> = emptyMap(),
+    public val historyPaginationTopStateByCascadeId: Map<String, HistoryPaginationTopState> = emptyMap(),
 ) {
+    /** First-open initial chat loading (strictly isolated from earlier-history paging & latest sync). */
+    public val isLoadingInitialChat: Boolean
+        get() = isLoadingSteps
     public val activeTimelineRevision: Long
         get() = timelineRevisionByCascadeId[activeCascadeId] ?: 0L
     public val activeContentRevision: Long
@@ -276,6 +280,10 @@ public data class CascadeChatState(
         get() = isPrefetchingEarlierHistoryByCascadeId[activeCascadeId] == true
     public val isRepairingStepDetail: Boolean
         get() = isRepairingStepDetailByCascadeId[activeCascadeId] == true
+    public val activeHistoryPaginationTopState: HistoryPaginationTopState
+        get() = historyPaginationTopStateByCascadeId[activeCascadeId] ?: HistoryPaginationTopState.IDLE
+    public fun historyPaginationTopStateFor(cascadeId: String): HistoryPaginationTopState =
+        historyPaginationTopStateByCascadeId[cascadeId] ?: HistoryPaginationTopState.IDLE
     public fun isPendingOptimisticStep(cascadeId: String, stepIndex: Int): Boolean =
         pendingOptimisticStepIndicesByCascadeId[cascadeId]?.contains(stepIndex) == true
 
@@ -720,6 +728,27 @@ public class CascadeChatDomainStore(
         }
     }
 
+    /**
+     * Updates the unified top-of-history pagination UI state for [cascadeId].
+     * Strictly isolated: NEVER mutates `isLoadingSteps` (`isLoadingInitialChat`) or `isSyncingLatestSteps`.
+     */
+    public fun setHistoryPaginationTopState(cascadeId: String, topState: HistoryPaginationTopState) {
+        if (cascadeId.isBlank()) return
+        _state.update { prev ->
+            val current = prev.historyPaginationTopStateByCascadeId[cascadeId] ?: HistoryPaginationTopState.IDLE
+            if (current == topState) {
+                prev
+            } else {
+                val nextMap = if (topState == HistoryPaginationTopState.IDLE) {
+                    prev.historyPaginationTopStateByCascadeId - cascadeId
+                } else {
+                    prev.historyPaginationTopStateByCascadeId + (cascadeId to topState)
+                }
+                prev.copy(historyPaginationTopStateByCascadeId = nextMap)
+            }
+        }
+    }
+
     /** Isolated loading flag for single-step detail repair. */
     public fun setRepairingStepDetail(cascadeId: String, isRepairing: Boolean, reason: StepDetailRepairReason? = null) {
         if (cascadeId.isBlank()) return
@@ -936,6 +965,7 @@ public class CascadeChatDomainStore(
                 isLoadingEarlierHistoryByCascadeId = prev.isLoadingEarlierHistoryByCascadeId - cascadeId,
                 isPrefetchingEarlierHistoryByCascadeId = prev.isPrefetchingEarlierHistoryByCascadeId - cascadeId,
                 isRepairingStepDetailByCascadeId = prev.isRepairingStepDetailByCascadeId - cascadeId,
+                historyPaginationTopStateByCascadeId = prev.historyPaginationTopStateByCascadeId - cascadeId,
                 lastFailedSendByCascadeId = prev.lastFailedSendByCascadeId - cascadeId,
                 retryingOutboxByCascadeId = prev.retryingOutboxByCascadeId - cascadeId,
                 pendingOptimisticStepIndicesByCascadeId = prev.pendingOptimisticStepIndicesByCascadeId - cascadeId,
