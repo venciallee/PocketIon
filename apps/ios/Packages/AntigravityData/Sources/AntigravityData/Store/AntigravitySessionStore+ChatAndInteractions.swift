@@ -4637,6 +4637,7 @@ extension AntigravitySessionStore {
         let shouldMarkIdle = previousSummaryStatus == .inProgress || previousSummaryStatus == .pending
 
         syncedStepsMarkerByCascadeId.removeValue(forKey: cid)
+        invalidateHistoryPagingDataVersion(for: cid, reason: "revert-conversation")
         let removedStepIds = Set(previousSteps.filter { $0.stepIndex > stepIndex }.map(\.id))
         for removedId in removedStepIds {
             stepFeedbackByStepId.removeValue(forKey: removedId)

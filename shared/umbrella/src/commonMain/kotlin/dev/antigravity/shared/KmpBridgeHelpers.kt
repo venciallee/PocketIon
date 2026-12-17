@@ -1,5 +1,12 @@
 package dev.antigravity.shared
 
+import dev.antigravity.shared.domain.ChatHistoryPageRequest
+import dev.antigravity.shared.domain.ChatHistoryTriggerSource
+import dev.antigravity.shared.domain.ChatPagingEnvironmentState
+import dev.antigravity.shared.domain.ChatPagingScopeKey
+import dev.antigravity.shared.domain.LocalDisplayWindowMetrics
+import dev.antigravity.shared.domain.StepWindowMetrics
+import dev.antigravity.shared.domain.ViewportScrollSignals
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AskQuestionInteractionSpec
@@ -35,6 +42,7 @@ import dev.antigravity.shared.platform.SavedBackendCredentials
 import dev.antigravity.shared.platform.SecretStore
 import dev.antigravity.shared.platform.SilentCookieRenewalResult
 import dev.antigravity.shared.protocol.AntigravityRpcError
+import dev.antigravity.shared.protocol.NetworkQualityTier
 import dev.antigravity.shared.protocol.RelayInstanceInfo
 import dev.antigravity.shared.protocol.RelayInstanceStatus
 import kotlinx.coroutines.CancellationException
@@ -515,4 +523,135 @@ public object KmpBridgeHelpers {
         additions = additions,
         deletions = deletions,
     )
+
+    // MARK: - Phase 2 Shared History Paging Factories
+
+    public fun makeChatPagingScopeKey(
+        accountKey: String,
+        channel: String,
+        hostId: String,
+        cascadeId: String,
+        connectionGeneration: Long,
+        dataVersion: Long,
+    ): ChatPagingScopeKey = ChatPagingScopeKey(
+        accountKey = accountKey,
+        channel = channel,
+        hostId = hostId,
+        cascadeId = cascadeId,
+        connectionGeneration = connectionGeneration,
+        dataVersion = dataVersion,
+    )
+
+    public fun makeStepWindowMetrics(
+        oldestLoadedStepIndex: Int,
+        oldestContiguousCachedStepIndex: Int,
+        knownTotalStepCount: Int,
+        hasUnloadedServerHistoryPrefix: Boolean,
+    ): StepWindowMetrics = StepWindowMetrics(
+        oldestLoadedStepIndex = oldestLoadedStepIndex,
+        oldestContiguousCachedStepIndex = oldestContiguousCachedStepIndex,
+        knownTotalStepCount = knownTotalStepCount,
+        hasUnloadedServerHistoryPrefix = hasUnloadedServerHistoryPrefix,
+    )
+
+    public fun makeLocalDisplayWindowMetrics(
+        totalLocalDisplayItemCount: Int,
+        hiddenLocalPrefixItemCount: Int,
+        estimatedHiddenPrefixHeightPts: Double,
+    ): LocalDisplayWindowMetrics = LocalDisplayWindowMetrics(
+        totalLocalDisplayItemCount = totalLocalDisplayItemCount,
+        hiddenLocalPrefixItemCount = hiddenLocalPrefixItemCount,
+        estimatedHiddenPrefixHeightPts = estimatedHiddenPrefixHeightPts,
+    )
+
+    public fun makeViewportScrollSignals(
+        viewportHeightPts: Double,
+        distanceToLocalTopPts: Double,
+        upwardVelocityPtsPerSec: Double,
+        isDragging: Boolean,
+        isDecelerating: Boolean,
+        isProgrammaticOrBottomSnap: Boolean,
+        isPullToRefreshActive: Boolean,
+        isOverscrollBouncing: Boolean,
+        isPinnedToBottom: Boolean,
+        hasSettledInitialScroll: Boolean,
+    ): ViewportScrollSignals = ViewportScrollSignals(
+        viewportHeightPts = viewportHeightPts,
+        distanceToLocalTopPts = distanceToLocalTopPts,
+        upwardVelocityPtsPerSec = upwardVelocityPtsPerSec,
+        isDragging = isDragging,
+        isDecelerating = isDecelerating,
+        isProgrammaticOrBottomSnap = isProgrammaticOrBottomSnap,
+        isPullToRefreshActive = isPullToRefreshActive,
+        isOverscrollBouncing = isOverscrollBouncing,
+        isPinnedToBottom = isPinnedToBottom,
+        hasSettledInitialScroll = hasSettledInitialScroll,
+    )
+
+    public fun makeChatPagingEnvironmentState(
+        networkTierName: String,
+        adjacentPagePrefetchDepth: Int,
+        recommendedRemotePageSteps: Int,
+        isNetworkReachable: Boolean,
+        isLowPowerMode: Boolean,
+        isThermalThrottled: Boolean,
+        isMemoryUnderPressure: Boolean,
+        isCircuitBreakerOpen: Boolean,
+        enableSpeculativePreload: Boolean,
+        isCascadeStreaming: Boolean,
+        isCloudSession: Boolean,
+        isVerificationMode: Boolean,
+        isAppInForeground: Boolean,
+        isInitialStepsLoading: Boolean,
+        isAwaitingHistoricalPrefix: Boolean,
+        isPullRefreshing: Boolean,
+    ): ChatPagingEnvironmentState = ChatPagingEnvironmentState(
+        networkTier = NetworkQualityTier.entries.firstOrNull {
+            it.name.equals(networkTierName.trim(), ignoreCase = true)
+        } ?: NetworkQualityTier.NORMAL_WIFI,
+        adjacentPagePrefetchDepth = adjacentPagePrefetchDepth,
+        recommendedRemotePageSteps = recommendedRemotePageSteps,
+        isNetworkReachable = isNetworkReachable,
+        isLowPowerMode = isLowPowerMode,
+        isThermalThrottled = isThermalThrottled,
+        isMemoryUnderPressure = isMemoryUnderPressure,
+        isCircuitBreakerOpen = isCircuitBreakerOpen,
+        enableSpeculativePreload = enableSpeculativePreload,
+        isCascadeStreaming = isCascadeStreaming,
+        isCloudSession = isCloudSession,
+        isVerificationMode = isVerificationMode,
+        isAppInForeground = isAppInForeground,
+        isInitialStepsLoading = isInitialStepsLoading,
+        isAwaitingHistoricalPrefix = isAwaitingHistoricalPrefix,
+        isPullRefreshing = isPullRefreshing,
+    )
+
+    public fun makeChatHistoryPageRequest(
+        cascadeId: String,
+        beforeStepIndex: Int,
+        pageSize: Int,
+        knownStepCount: Int,
+        isCloud: Boolean,
+        instanceUuidOverride: String?,
+        triggerSourceName: String,
+        applyToVisibleTimeline: Boolean,
+        expectedConnectionGeneration: Long?,
+        expectedDataVersion: Long?,
+    ): ChatHistoryPageRequest {
+        val trigger = ChatHistoryTriggerSource.entries.firstOrNull {
+            it.name.equals(triggerSourceName.trim(), ignoreCase = true)
+        } ?: ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY
+        return ChatHistoryPageRequest(
+            cascadeId = cascadeId,
+            beforeStepIndex = beforeStepIndex,
+            pageSize = pageSize,
+            knownStepCount = knownStepCount,
+            isCloud = isCloud,
+            instanceUuidOverride = instanceUuidOverride,
+            triggerSource = trigger,
+            applyToVisibleTimeline = applyToVisibleTimeline,
+            expectedConnectionGeneration = expectedConnectionGeneration,
+            expectedDataVersion = expectedDataVersion,
+        )
+    }
 }

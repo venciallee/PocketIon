@@ -1782,6 +1782,27 @@ public data class CascadeStep(
         }
 
         /**
+         * Returns the oldest absolute server step index contiguously covered by [steps] walking
+         * backward from [beforeStepIndex], stopping immediately at the first uncached gap.
+         *
+         * Example: if [steps] covers `[3500, 3574)` and `[3601, 3701)`, then:
+         * - `contiguousFloorBefore(steps, 3651) == 3601` (stops at gap `[3574, 3601)`)
+         * - `contiguousFloorBefore(steps, 3601) == 3601` (gap immediately before `3601`)
+         */
+        public fun contiguousFloorBefore(
+            steps: List<CascadeStep>,
+            beforeStepIndex: Int,
+        ): Int {
+            val safeBefore = beforeStepIndex.coerceAtLeast(0)
+            if (safeBefore <= 0) return 0
+            val covered = coveredStepIntervals(steps)
+            val containing = covered.lastOrNull {
+                it.startIndex < safeBefore && it.endIndexExclusive >= safeBefore
+            } ?: return safeBefore
+            return containing.startIndex.coerceAtLeast(0)
+        }
+
+        /**
          * Computes the highest missing `[startIndex, endIndexExclusive)` interval within the
          * requested window `[max(0, beforeStepIndex - pageSize), beforeStepIndex)`.
          * Returns `null` when that entire window is already covered by [steps] (0-RTT cache hit).

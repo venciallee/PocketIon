@@ -2092,6 +2092,8 @@ extension AntigravitySessionStore {
         guard !isVerificationMode else { return }
         guard !isNetworkingSuspended else { return }
         lastBackgroundedAt = Date()
+        isAppInForegroundForPaging = false
+        cancelSpeculativeHistoryPrefetch(cascadeId: nil, reason: "app-background")
         flushPendingStepsPersistence()
         flushPendingComposerDraftPersistence(force: true)
         isNetworkingSuspended = true
@@ -2149,6 +2151,7 @@ extension AntigravitySessionStore {
         requireStrongVerify: Bool = false,
         trigger: LaunchResumeTrigger = .foregroundResume
     ) async {
+        isAppInForegroundForPaging = true
         cancelPendingBackgroundSuspension()
         guard !isVerificationMode else { return }
         let requestedStrength = requireStrongVerify ? 2 : 1
