@@ -30,6 +30,7 @@ targets:
       - path: apps/ios/App
         excludes:
           - "**/Info.plist"
+      - path: apps/ios/SharedUI/AccessibilityIDs
       - path: apps/ios/SharedUI/Brand
       - path: apps/ios/SharedUI/DesignSystem
       - path: apps/ios/SharedUI/LiveActivity
@@ -270,6 +271,8 @@ targets:
     platform: iOS
     sources:
       - path: tests/ios-ui
+      # Shared with the app target so views and UI tests use the same identifiers.
+      - path: apps/ios/SharedUI/AccessibilityIDs
     dependencies:
       - target: PocketIon
     settings:

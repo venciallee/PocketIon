@@ -1009,18 +1009,18 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
 
         // 1. Open Sidebar Drawer (`UE01B`) and verify live Desktop + Cloud sessions load, running indicator is present, and synthetic probe / 0-step placeholder are filtered out
-        let sidebarButton = app.buttons["btn-sidebar"]
+        let sidebarButton = app.buttons[PocketIonAccessibilityID.Home.sidebarButton]
         XCTAssertTrue(
             sidebarButton.waitForExistence(timeout: 8),
             "New Conversation Home must render left sidebar trigger btn-sidebar"
         )
-        let heroGreeting = app.descendants(matching: .any)["home-hero-greeting"].firstMatch
+        let heroGreeting = app.descendants(matching: .any)[PocketIonAccessibilityID.Home.heroGreeting].firstMatch
         XCTAssertTrue(
             heroGreeting.waitForExistence(timeout: 5),
             "New Conversation Home must render hero greeting"
         )
         // v3 hero: the signed-in name moved to the eyebrow above the greeting ("Welcome back, <name>").
-        let heroSubtitle = app.descendants(matching: .any)["home-hero-subtitle"].firstMatch
+        let heroSubtitle = app.descendants(matching: .any)[PocketIonAccessibilityID.Home.heroSubtitle].firstMatch
         XCTAssertTrue(heroSubtitle.waitForExistence(timeout: 5), "New Conversation Home must render hero eyebrow")
         let resolvedNamePredicate = NSPredicate(format: "label CONTAINS[c] %@", "Vencial")
         let resolvedNameExpectation = XCTNSPredicateExpectation(predicate: resolvedNamePredicate, object: heroSubtitle)
@@ -1084,9 +1084,9 @@ final class AntigravityInteractiveUITests: XCTestCase {
         displayOptionsButton.tap()
         // v3 Display Options: `row-group-by` is an inline segmented control (Project / Host / None);
         // `Host` groups the drawer into Local (per device) and Cloud runtime sections.
-        let groupByRow = app.descendants(matching: .any)["row-group-by"].firstMatch
+        let groupByRow = app.descendants(matching: .any)[PocketIonAccessibilityID.DisplayOptions.groupByRow].firstMatch
         XCTAssertTrue(groupByRow.waitForExistence(timeout: 5), "Display Options must present inline Group by control")
-        let groupByHostOption = app.buttons["group-opt-host"]
+        let groupByHostOption = app.buttons[PocketIonAccessibilityID.DisplayOptions.groupOption("host")]
         XCTAssertTrue(groupByHostOption.waitForExistence(timeout: 4), "Group by control must expose group-opt-host")
         groupByHostOption.tap()
         let doneButton = app.buttons["sheet-done-btn"]
@@ -1201,7 +1201,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "CascadeChatViewController must render top-left back button (btn-back-sessions)"
         )
         XCTAssertFalse(
-            app.buttons["btn-sidebar"].exists,
+            app.buttons[PocketIonAccessibilityID.Home.sidebarButton].exists,
             "CascadeChatViewController must not render sidebar drawer button (btn-sidebar)"
         )
 
@@ -1319,7 +1319,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
 
         // Also reproduce scrolling up + tapping btn-scroll-to-bottom AND sending a message while scrolled up in history
-        let composerInput = app.descendants(matching: .any)["composer-text-input"].firstMatch
+        let composerInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         if composerInput.waitForExistence(timeout: 3) {
             composerInput.tap()
             RunLoop.current.run(until: Date().addingTimeInterval(0.35))
@@ -1352,7 +1352,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             composerInput.tap()
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
             composerInput.typeText("历史会话追问自动滚底验证")
-            let chatSendBtn = app.buttons["composer-btn-send"]
+            let chatSendBtn = app.buttons[PocketIonAccessibilityID.Composer.send]
             if chatSendBtn.waitForExistence(timeout: 3), chatSendBtn.isEnabled {
                 chatSendBtn.tap()
                 XCTAssertTrue(
@@ -1533,13 +1533,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
             hostName: "devstation-mac-mini-local-swift-vapor"
         )
 
-        let sidebarButton = app.buttons["btn-sidebar"]
+        let sidebarButton = app.buttons[PocketIonAccessibilityID.Home.sidebarButton]
         XCTAssertTrue(sidebarButton.waitForExistence(timeout: 10))
         let hostPill = app.buttons["host-switcher-pill"]
         XCTAssertTrue(hostPill.waitForExistence(timeout: 6))
         let searchButton = app.buttons["btn-global-search"]
         XCTAssertTrue(searchButton.waitForExistence(timeout: 6))
-        let heroGreeting = app.descendants(matching: .any)["home-hero-greeting"].firstMatch
+        let heroGreeting = app.descendants(matching: .any)[PocketIonAccessibilityID.Home.heroGreeting].firstMatch
         XCTAssertTrue(heroGreeting.waitForExistence(timeout: 6))
 
         // Verify a very long device hostname truncates inside the pill and never overlaps the top-left/top-right buttons
@@ -1720,18 +1720,18 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         // UE v3 Simple: the overflow button is `btn-chat-more-menu` and opens the custom
         // `chat-more-menu-popover`; each row carries a stable `chat-menu-*` identifier.
-        let chatMoreButton = app.buttons["btn-chat-more-menu"]
+        let chatMoreButton = app.buttons[PocketIonAccessibilityID.ChatMenu.moreButton]
         XCTAssertTrue(
             chatMoreButton.waitForExistence(timeout: 5),
             "Chat header must expose top-right overflow menu button"
         )
         chatMoreButton.tap()
-        let chatMenuPopover = app.descendants(matching: .any)["chat-more-menu-popover"].firstMatch
+        let chatMenuPopover = app.descendants(matching: .any)[PocketIonAccessibilityID.ChatMenu.popover].firstMatch
         XCTAssertTrue(chatMenuPopover.waitForExistence(timeout: 4), "Tapping ••• must open the chat overflow popover")
-        let renameMenuItem = app.buttons["chat-menu-rename"]
-        let pinMenuItem = app.buttons["chat-menu-pin"]
-        let archiveMenuItem = app.buttons["chat-menu-archive"]
-        let copyIdMenuItem = app.buttons["chat-menu-copy-id"]
+        let renameMenuItem = app.buttons[PocketIonAccessibilityID.ChatMenu.rename]
+        let pinMenuItem = app.buttons[PocketIonAccessibilityID.ChatMenu.pin]
+        let archiveMenuItem = app.buttons[PocketIonAccessibilityID.ChatMenu.archive]
+        let copyIdMenuItem = app.buttons[PocketIonAccessibilityID.ChatMenu.copyId]
         XCTAssertTrue(
             renameMenuItem.waitForExistence(timeout: 4),
             "Chat overflow menu must include Rename"
@@ -1768,7 +1768,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
                 "Tapping Pin in chat overflow menu must flip the action to Unpin (saw: \(pinMenuItem.label))"
             )
         }
-        let artifactsMenuItem = app.buttons["chat-menu-artifacts"]
+        let artifactsMenuItem = app.buttons[PocketIonAccessibilityID.ChatMenu.artifacts]
         XCTAssertTrue(
             artifactsMenuItem.waitForExistence(timeout: 4),
             "Artifacts entry must be the first row of the chat overflow menu"
@@ -1948,9 +1948,9 @@ final class AntigravityInteractiveUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.35))
 
         // 2. Open Sidebar -> Settings (`UE15`) -> verify Copyright / Trademark attribution & Language switcher
-        let sidebarButton = app.buttons["btn-sidebar"]
+        let sidebarButton = app.buttons[PocketIonAccessibilityID.Home.sidebarButton]
         XCTAssertTrue(sidebarButton.waitForExistence(timeout: 5))
-        let settingsNav = app.buttons["drawer-nav-settings"]
+        let settingsNav = app.buttons[PocketIonAccessibilityID.Home.drawerNavSettings]
         for _ in 0..<2 {
             sidebarButton.tap()
             if settingsNav.waitForExistence(timeout: 4) { break }
@@ -2062,7 +2062,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         let app = launchLiveApp(serverPort: server.port)
 
-        let sidebarButton = app.buttons["btn-sidebar"]
+        let sidebarButton = app.buttons[PocketIonAccessibilityID.Home.sidebarButton]
         XCTAssertTrue(sidebarButton.waitForExistence(timeout: 12))
         sidebarButton.tap()
 
@@ -2147,7 +2147,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         let app = launchLiveApp(serverPort: server.port)
 
-        let heroGreeting = app.descendants(matching: .any)["home-hero-greeting"].firstMatch
+        let heroGreeting = app.descendants(matching: .any)[PocketIonAccessibilityID.Home.heroGreeting].firstMatch
         XCTAssertTrue(heroGreeting.waitForExistence(timeout: 12))
 
         // 1. Verify legacy Planning/Fast pill & /btw clutter are completely absent from the unified composer
@@ -2156,22 +2156,22 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["composer-btn-attach-file"].firstMatch.exists, "Legacy Attach pill must not appear above input")
 
         // 2. Verify unified v2 3-part glass composer (`+`, input pill, `mic`/`↑`) with Model & Permission inside `+`
-        let addContextButton = app.descendants(matching: .any)["composer-btn-add-context"].firstMatch
+        let addContextButton = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.addContext].firstMatch
         XCTAssertTrue(addContextButton.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["composer-pill-model"].exists, "v2 3-part composer keeps Model inside '+' AddContextSheetView")
         XCTAssertFalse(app.buttons["composer-pill-permissions"].exists, "v2 3-part composer keeps Permission inside '+' AddContextSheetView")
         // Tap `+` to verify AddContextSheetView presents Model & Permission rows and dismisses cleanly
         addContextButton.tap()
-        let closeAddContextButton = app.buttons["btn-close-add-context"].firstMatch
+        let closeAddContextButton = app.buttons[PocketIonAccessibilityID.AddContext.close].firstMatch
         XCTAssertTrue(
             closeAddContextButton.waitForExistence(timeout: 5),
             "Tapping composer '+' button must present AddContextSheetView responsively without freezing"
         )
-        XCTAssertTrue(app.buttons["ctx-menu-permission"].waitForExistence(timeout: 5), "AddContextSheetView must expose ctx-menu-permission")
+        XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.permission].waitForExistence(timeout: 5), "AddContextSheetView must expose ctx-menu-permission")
         // #517 moved Model out of `+` into the expanded composer's inline chip (`composer-btn-model`, checked below once typing expands it).
         XCTAssertFalse(app.buttons["ctx-menu-model"].exists, "Model now lives in the inline composer-btn-model chip, not in AddContextSheetView")
         closeAddContextButton.tap()
-        let micButton = app.buttons["composer-btn-mic"]
+        let micButton = app.buttons[PocketIonAccessibilityID.Composer.mic]
         XCTAssertTrue(micButton.waitForExistence(timeout: 5))
         // Tap composer mic button to exercise real VoiceInputManager (Speech/Mic TCC + AVAudioSession/AVAudioEngine)
         // and verify Swift 6 isolation & audio-format guards never crash on tap.
@@ -2182,8 +2182,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         dismissSpringboardAlerts(maxRounds: 2, firstAlertTimeout: 1.5, subsequentTimeout: 1.0)
         RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         XCTAssertEqual(app.state, .runningForeground, "Tapping composer mic button must never crash PocketIon")
-        let voiceStopButton = app.buttons["composer-btn-voice-stop"]
-        let voiceCancelButton = app.buttons["composer-btn-voice-cancel"]
+        let voiceStopButton = app.buttons[PocketIonAccessibilityID.Composer.voiceStop]
+        let voiceCancelButton = app.buttons[PocketIonAccessibilityID.Composer.voiceCancel]
         XCTAssertTrue(
             micButton.waitForExistence(timeout: 5) || voiceStopButton.exists || voiceCancelButton.exists,
             "Composer voice controls must stay responsive after tapping voice"
@@ -2210,7 +2210,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             voiceErrorBanner.tap()
         }
         // Two-state composer (#517): an empty draft shows Mic in the trailing slot, and Send only appears once there is something to send.
-        let sendButton = app.buttons["composer-btn-send"]
+        let sendButton = app.buttons[PocketIonAccessibilityID.Composer.send]
         XCTAssertTrue(micButton.waitForExistence(timeout: 5), "Empty Home draft must show composer-btn-mic in the trailing slot")
         XCTAssertFalse(sendButton.exists, "Send must not be offered while the draft is empty")
         XCTAssertFalse(
@@ -2220,7 +2220,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         // Initial cloud project (`venciallee/iOSAntigravity`) must open Remote Permissions via `+` -> Permission without local-only Auto mode
         addContextButton.tap()
-        let homePermRow = app.buttons["ctx-menu-permission"]
+        let homePermRow = app.buttons[PocketIonAccessibilityID.AddContext.permission]
         XCTAssertTrue(homePermRow.waitForExistence(timeout: 5))
         XCTAssertTrue(
             homePermRow.label.localizedCaseInsensitiveContains("Turbo"),
@@ -2288,14 +2288,14 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         // 2b. Verify v2 native Model bottom sheet & in-sheet Usage sub-page drill-down.
         // Since #517 the sheet opens from the expanded composer's inline model chip, not from `+`.
-        let closeAddContextForModel = app.buttons["btn-close-add-context"].firstMatch
+        let closeAddContextForModel = app.buttons[PocketIonAccessibilityID.AddContext.close].firstMatch
         if closeAddContextForModel.waitForExistence(timeout: 3) {
             closeAddContextForModel.tap()
         }
-        let modelChipInput = app.descendants(matching: .any)["composer-text-input"].firstMatch
+        let modelChipInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(modelChipInput.waitForExistence(timeout: 5))
         focusComposerInput(modelChipInput, in: app)
-        let modelRow = app.buttons["composer-btn-model"].firstMatch
+        let modelRow = app.buttons[PocketIonAccessibilityID.Composer.model].firstMatch
         XCTAssertTrue(modelRow.waitForExistence(timeout: 5), "Focused Home composer must expand and show composer-btn-model")
         modelRow.tap()
         let modelSheet = app.descendants(matching: .any)["model-picker-sheet"].firstMatch
@@ -2345,7 +2345,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         attachScreenshot(named: "04a_Live_Composer_Idle_Claude_Style")
 
         // 3. Typing `@` on Home must float Mention Context ABOVE the project/branch header without pushing branch info upward
-        let composerInput = app.descendants(matching: .any)["composer-text-input"].firstMatch
+        let composerInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(composerInput.waitForExistence(timeout: 5))
         let branchSelector = app.descendants(matching: .any)["home-branch-selector"].firstMatch
         let hostSwitcherPill = app.descendants(matching: .any)["host-switcher-pill"].firstMatch
@@ -2401,7 +2401,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Typing into the composer must enable the Send button"
         )
         XCTAssertTrue(
-            app.buttons["composer-btn-model"].firstMatch.waitForExistence(timeout: 5),
+            app.buttons[PocketIonAccessibilityID.Composer.model].firstMatch.waitForExistence(timeout: 5),
             "Expanded composer (holding a draft) must expose the inline composer-btn-model chip"
         )
         attachScreenshot(named: "04b_Live_Composer_Typing_Send_Morph")
@@ -2524,12 +2524,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         let app = launchLiveApp(serverPort: server.port)
 
-        let sidebarButton = app.buttons["btn-sidebar"]
+        let sidebarButton = app.buttons[PocketIonAccessibilityID.Home.sidebarButton]
         XCTAssertTrue(sidebarButton.waitForExistence(timeout: 12))
 
         // 1. Open Sidebar -> Settings (`UE15`) and verify Appearance Mode controls exist
         sidebarButton.tap()
-        let settingsNav = app.buttons["drawer-nav-settings"]
+        let settingsNav = app.buttons[PocketIonAccessibilityID.Home.drawerNavSettings]
         XCTAssertTrue(settingsNav.waitForExistence(timeout: 5))
         settingsNav.tap()
 
@@ -2538,15 +2538,15 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(appearanceRow.waitForExistence(timeout: 6), "Settings must render row-settings-appearance")
         appearanceRow.tap()
 
-        let appearanceCard = app.descendants(matching: .any)["card-appearance-mode"].firstMatch
+        let appearanceCard = app.descendants(matching: .any)[PocketIonAccessibilityID.Settings.appearanceCard].firstMatch
         XCTAssertTrue(
             appearanceCard.waitForExistence(timeout: 6),
             "Appearance subpage must render card-appearance-mode"
         )
 
-        let systemButton = app.buttons["appearance-mode-system"]
-        let darkButton = app.buttons["appearance-mode-dark"]
-        let lightButton = app.buttons["appearance-mode-light"]
+        let systemButton = app.buttons[PocketIonAccessibilityID.Settings.appearanceSystem]
+        let darkButton = app.buttons[PocketIonAccessibilityID.Settings.appearanceDark]
+        let lightButton = app.buttons[PocketIonAccessibilityID.Settings.appearanceLight]
         XCTAssertTrue(systemButton.waitForExistence(timeout: 5), "appearance-mode-system must exist in Appearance")
         XCTAssertTrue(darkButton.waitForExistence(timeout: 5), "appearance-mode-dark must exist in Appearance")
         XCTAssertTrue(lightButton.waitForExistence(timeout: 5), "appearance-mode-light must exist in Appearance")
@@ -2587,7 +2587,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let permissionsRow = app.buttons["row-settings-permissions"].firstMatch
         XCTAssertTrue(permissionsRow.waitForExistence(timeout: 5), "Settings must render row-settings-permissions")
         permissionsRow.tap()
-        let permissionsAutoButton = app.buttons["settings-permission-auto"]
+        let permissionsAutoButton = app.buttons[PocketIonAccessibilityID.Settings.permissionPreset("auto")]
         scrollUntilHittable(permissionsAutoButton, in: app, maxSwipes: 4, avoidBottomInset: 40)
         XCTAssertTrue(
             permissionsAutoButton.waitForExistence(timeout: 5),
@@ -2650,10 +2650,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         attachScreenshot(named: "06e_CascadeChat_Light_Mode")
 
         // 7. Open Permissions sheet from composer '+' -> Permission and verify Auto synced from Settings, then switch to Turbo
-        let chatAddContextBtn = app.descendants(matching: .any)["composer-btn-add-context"].firstMatch
+        let chatAddContextBtn = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.addContext].firstMatch
         XCTAssertTrue(chatAddContextBtn.waitForExistence(timeout: 5), "Cascade Chat must render composer-btn-add-context")
         chatAddContextBtn.tap()
-        let chatPermRow = app.buttons["ctx-menu-permission"]
+        let chatPermRow = app.buttons[PocketIonAccessibilityID.AddContext.permission]
         XCTAssertTrue(chatPermRow.waitForExistence(timeout: 5), "Cascade Chat '+' sheet must render ctx-menu-permission")
         XCTAssertTrue(
             chatPermRow.label.localizedCaseInsensitiveContains("Auto"),
@@ -2686,7 +2686,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             chatPermRow.label.localizedCaseInsensitiveContains("Turbo"),
             "Changing permissions to Turbo in Chat must immediately update AddContext Permission row (got '\(chatPermRow.label)')"
         )
-        let chatCloseAddContextBtn = app.buttons["btn-close-add-context"].firstMatch
+        let chatCloseAddContextBtn = app.buttons[PocketIonAccessibilityID.AddContext.close].firstMatch
         if chatCloseAddContextBtn.waitForExistence(timeout: 3) {
             chatCloseAddContextBtn.tap()
         }
@@ -2704,7 +2704,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         app.buttons["row-settings-permissions"].tap()
         // v2/v3 UE: the local "Default" preset is Request Review (`AgentPermissionPreset.defaultPreset(isRemote: false)`);
         // the old `default` row no longer renders on the This Mac/PC tab.
-        let permissionsDefaultButton = app.buttons["settings-permission-request_review"]
+        let permissionsDefaultButton = app.buttons[PocketIonAccessibilityID.Settings.permissionPreset("request_review")]
         scrollUntilHittable(permissionsDefaultButton, in: app, maxSwipes: 4, avoidBottomInset: 40)
         XCTAssertTrue(permissionsDefaultButton.waitForExistence(timeout: 5))
         permissionsDefaultButton.tap()
@@ -2800,7 +2800,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         defer { server.stop() }
 
         let app = launchLiveApp(serverPort: server.port)
-        let sidebarButton = app.buttons["btn-sidebar"]
+        let sidebarButton = app.buttons[PocketIonAccessibilityID.Home.sidebarButton]
         XCTAssertTrue(
             sidebarButton.waitForExistence(timeout: 12),
             "Live Agents Home must finish loading before opening Sidebar Drawer"
@@ -2823,7 +2823,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
 
         // 2. Tap 'Title' directly in the inline Sort segmented control -> updates store.displayOptions immediately
-        let titleOption = app.buttons["sort-opt-title"]
+        let titleOption = app.buttons[PocketIonAccessibilityID.DisplayOptions.sortOption("title")]
         XCTAssertTrue(
             titleOption.waitForExistence(timeout: 4),
             "Display Options inline Sort control must expose sort-opt-title"
@@ -2901,9 +2901,9 @@ final class AntigravityInteractiveUITests: XCTestCase {
             }
         }
 
-        let composerInput = app.descendants(matching: .any)["composer-text-input"].firstMatch
+        let composerInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         let branchSelector = app.descendants(matching: .any)["home-branch-selector"].firstMatch
-        let sendButton = app.buttons["composer-btn-send"].firstMatch
+        let sendButton = app.buttons[PocketIonAccessibilityID.Composer.send].firstMatch
         let slashPopup = app.descendants(matching: .any)["composer-slash-popup"].firstMatch
         let mentionPopup = app.descendants(matching: .any)["composer-mention-popup"].firstMatch
         XCTAssertTrue(composerInput.waitForExistence(timeout: 6))
@@ -2949,7 +2949,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
                 "Home composer text input must stay visible above the software keyboard"
             )
             // Two-state composer (#517): with an empty draft the trailing slot is Mic, not Send.
-            let trailingAction = app.buttons["composer-btn-mic"].firstMatch
+            let trailingAction = app.buttons[PocketIonAccessibilityID.Composer.mic].firstMatch
             XCTAssertTrue(trailingAction.waitForExistence(timeout: 3), "Focused empty Home composer must show composer-btn-mic")
             XCTAssertLessThanOrEqual(
                 trailingAction.frame.maxY,
@@ -3120,7 +3120,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         attachScreenshot(named: "07c_Live_Chat_Sent_Slash_And_Mentions")
 
         // 4. Active Chat `/` & `@` E2E: `/compact`, `/clear` alias, email non-trigger, attachment-only send, and `/new`
-        let chatInput = app.descendants(matching: .any)["composer-text-input"].firstMatch
+        let chatInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(chatInput.waitForExistence(timeout: 6))
         chatInput.tap()
         chatInput.typeText("/co")
@@ -3236,7 +3236,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let backToHome = app.buttons["btn-back-sessions"].firstMatch
         XCTAssertTrue(backToHome.waitForExistence(timeout: 5), "Chat screen must render btn-back-sessions")
         backToHome.tap()
-        let sidebarBtn = app.buttons["btn-sidebar"].firstMatch
+        let sidebarBtn = app.buttons[PocketIonAccessibilityID.Home.sidebarButton].firstMatch
         XCTAssertTrue(sidebarBtn.waitForExistence(timeout: 6))
         XCTAssertTrue(
             waitForNonExistence(app.keyboards.firstMatch, timeout: 4),
@@ -3305,7 +3305,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
             RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         }
-        let captionSendNowBtn = app.buttons["btn-queued-inline-send-now"].firstMatch
+        let captionSendNowBtn = app.buttons[PocketIonAccessibilityID.Queued.inlineSendNow].firstMatch
         let sendNowFallbackBtn = app.buttons["Send now"].firstMatch
         if captionSendNowBtn.waitForExistence(timeout: 3) {
             captionSendNowBtn.tap()
@@ -3401,11 +3401,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
         defer { server.stop() }
 
         let app = launchLiveApp(serverPort: server.port)
-        let sidebarButton = app.buttons["btn-sidebar"]
+        let sidebarButton = app.buttons[PocketIonAccessibilityID.Home.sidebarButton]
         XCTAssertTrue(sidebarButton.waitForExistence(timeout: 8), "Initial live launch must reach Agents Home")
 
         // 1. Disconnect cleanly to enter the unpaired Welcome screen deterministically
-        let settingsNav = app.buttons["drawer-nav-settings"]
+        let settingsNav = app.buttons[PocketIonAccessibilityID.Home.drawerNavSettings]
         for _ in 0..<2 {
             sidebarButton.tap()
             if settingsNav.waitForExistence(timeout: 4) { break }
@@ -3571,7 +3571,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         }
 
         // 1. Home: focus composer, then single-tap blank hero area above composer -> focus/keyboard dismisses immediately
-        let homeInput = app.descendants(matching: .any)["composer-text-input"].firstMatch
+        let homeInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(homeInput.waitForExistence(timeout: 6), "Home composer input must exist")
         homeInput.tap()
         XCTAssertTrue(
@@ -3590,14 +3590,14 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
 
         // 2. Open a live conversation via Sidebar and verify single-tap dismissal in Chat
-        let sidebarBtn = app.buttons["btn-sidebar"].firstMatch
+        let sidebarBtn = app.buttons[PocketIonAccessibilityID.Home.sidebarButton].firstMatch
         XCTAssertTrue(sidebarBtn.waitForExistence(timeout: 5))
         sidebarBtn.tap()
         let convRow = app.buttons["drawer-conv-cid-arch-research"].firstMatch
         XCTAssertTrue(convRow.waitForExistence(timeout: 6), "Sidebar must list conversation row")
         convRow.tap()
 
-        let chatInput = app.descendants(matching: .any)["composer-text-input"].firstMatch
+        let chatInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(chatInput.waitForExistence(timeout: 6), "Chat composer input must exist")
         chatInput.tap()
         XCTAssertTrue(
@@ -3667,7 +3667,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
     /// after a host or project switch is sometimes dropped (Batch #40), so it retries a few times.
     @discardableResult
     private func openAddContextMenu(_ button: XCUIElement, in app: XCUIApplication) -> Bool {
-        let menu = app.descendants(matching: .any)["add-context-live-menu"].firstMatch
+        let menu = app.descendants(matching: .any)[PocketIonAccessibilityID.AddContext.liveMenu].firstMatch
         for _ in 0..<3 {
             button.tap()
             if menu.waitForExistence(timeout: 3) { return true }
@@ -3799,7 +3799,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         defer { server.stop() }
 
         let app = launchLiveApp(serverPort: server.port)
-        let heroGreeting = app.descendants(matching: .any)["home-hero-greeting"].firstMatch
+        let heroGreeting = app.descendants(matching: .any)[PocketIonAccessibilityID.Home.heroGreeting].firstMatch
         XCTAssertTrue(heroGreeting.waitForExistence(timeout: 12))
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
 
@@ -3810,22 +3810,22 @@ final class AntigravityInteractiveUITests: XCTestCase {
             toMenuItemTitle: "Antigravity (Cloud)",
             expectedProjectScopeValue: "cloud"
         )
-        let addContextButton = app.descendants(matching: .any)["composer-btn-add-context"].firstMatch
+        let addContextButton = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.addContext].firstMatch
         XCTAssertTrue(addContextButton.waitForExistence(timeout: 5))
         XCTAssertTrue(openAddContextMenu(addContextButton, in: app), "Tapping + must open the Add Context menu")
-        XCTAssertTrue(app.buttons["ctx-row-pick-photos"].exists)
-        XCTAssertTrue(app.buttons["ctx-row-attach-device-file"].exists)
-        XCTAssertTrue(app.buttons["ctx-menu-mentions"].exists)
+        XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.pickPhotos].exists)
+        XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.attachDeviceFile].exists)
+        XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.mentions].exists)
         // v2 UE board `v2-ios-sheet-context` (#482) dropped the Actions row from the iOS `+` menu; `/` is typed in the composer.
-        XCTAssertFalse(app.buttons["ctx-menu-actions"].exists, "iOS Add Context menu no longer has an Actions row")
-        XCTAssertTrue(app.buttons["ctx-menu-browser"].exists)
-        XCTAssertFalse(app.buttons["ctx-menu-files"].exists, "Cloud Add Context must hide Desktop Files")
-        XCTAssertFalse(app.buttons["ctx-menu-folder"].exists, "Cloud Add Context must hide Desktop Folder")
-        XCTAssertFalse(app.buttons["ctx-menu-drive"].exists, "Cloud Add Context must hide Desktop Drive")
-        let closeAddContext = app.buttons["btn-close-add-context"].firstMatch
+        XCTAssertFalse(app.buttons[PocketIonAccessibilityID.AddContext.actions].exists, "iOS Add Context menu no longer has an Actions row")
+        XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.browser].exists)
+        XCTAssertFalse(app.buttons[PocketIonAccessibilityID.AddContext.files].exists, "Cloud Add Context must hide Desktop Files")
+        XCTAssertFalse(app.buttons[PocketIonAccessibilityID.AddContext.folder].exists, "Cloud Add Context must hide Desktop Folder")
+        XCTAssertFalse(app.buttons[PocketIonAccessibilityID.AddContext.drive].exists, "Cloud Add Context must hide Desktop Drive")
+        let closeAddContext = app.buttons[PocketIonAccessibilityID.AddContext.close].firstMatch
         XCTAssertTrue(closeAddContext.waitForExistence(timeout: 4))
         closeAddContext.tap()
-        XCTAssertTrue(waitForNonExistence(app.descendants(matching: .any)["add-context-live-menu"].firstMatch, timeout: 4))
+        XCTAssertTrue(waitForNonExistence(app.descendants(matching: .any)[PocketIonAccessibilityID.AddContext.liveMenu].firstMatch, timeout: 4))
 
         // Switch Home back to All Hosts and select local Desktop project `sample_app_ai`
         switchHomeHostScope(in: app, toMenuItemTitle: "All Hosts (Cloud & Local)")
@@ -3836,21 +3836,21 @@ final class AntigravityInteractiveUITests: XCTestCase {
         // 1. Open '+' Add Context live menu on Desktop and verify all Remote Control Web-parity items
         //    (Drive stays hidden while the Google Drive plugin is unconfigured on the host; PR #337)
         XCTAssertTrue(openAddContextMenu(addContextButton, in: app), "Tapping + must open the Add Context menu")
-        XCTAssertTrue(app.buttons["ctx-row-pick-photos"].exists)
-        XCTAssertTrue(app.buttons["ctx-row-attach-device-file"].exists)
-        XCTAssertTrue(app.buttons["ctx-menu-files"].exists)
-        XCTAssertTrue(app.buttons["ctx-menu-folder"].exists)
-        XCTAssertTrue(app.buttons["ctx-menu-mentions"].exists)
+        XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.pickPhotos].exists)
+        XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.attachDeviceFile].exists)
+        XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.files].exists)
+        XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.folder].exists)
+        XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.mentions].exists)
         // v2 UE board `v2-ios-sheet-context` (#482) dropped the Actions row from the iOS `+` menu; `/` is typed in the composer.
-        XCTAssertFalse(app.buttons["ctx-menu-actions"].exists, "iOS Add Context menu no longer has an Actions row")
-        XCTAssertTrue(app.buttons["ctx-menu-browser"].exists)
+        XCTAssertFalse(app.buttons[PocketIonAccessibilityID.AddContext.actions].exists, "iOS Add Context menu no longer has an Actions row")
+        XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.browser].exists)
         XCTAssertFalse(
-            app.buttons["ctx-menu-drive"].exists,
+            app.buttons[PocketIonAccessibilityID.AddContext.drive].exists,
             "Desktop Add Context must hide unconfigured Google Drive row when plugin is not enabled"
         )
 
         // 2. Drill into Files -> live SearchWorkspaceFiles -> select manager.go -> Add to message
-        app.buttons["ctx-menu-files"].tap()
+        app.buttons[PocketIonAccessibilityID.AddContext.files].tap()
         XCTAssertTrue(app.descendants(matching: .any)["add-context-workspace-picker"].waitForExistence(timeout: 5))
         let fileRow = app.buttons["ctx-row-file:internal/tag/manager.go"].firstMatch
         XCTAssertTrue(fileRow.waitForExistence(timeout: 6), "Live SearchWorkspaceFiles file row must appear in Files picker")
@@ -3861,8 +3861,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         // 3. Drill into Folder -> select internal/tag/ -> Add to message
         XCTAssertTrue(openAddContextMenu(addContextButton, in: app))
-        XCTAssertTrue(app.buttons["ctx-menu-folder"].waitForExistence(timeout: 5))
-        app.buttons["ctx-menu-folder"].tap()
+        XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.folder].waitForExistence(timeout: 5))
+        app.buttons[PocketIonAccessibilityID.AddContext.folder].tap()
         let folderRow = app.buttons["ctx-row-file:internal/tag/"].firstMatch
         XCTAssertTrue(folderRow.waitForExistence(timeout: 6), "Live SearchWorkspaceFiles directory row must appear in Folder picker")
         folderRow.tap()
@@ -3871,8 +3871,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         // 4. Tap Mentions -> closes sheet & opens floating composer-mention-popup with Google Drive row -> select Conversation
         XCTAssertTrue(openAddContextMenu(addContextButton, in: app))
-        XCTAssertTrue(app.buttons["ctx-menu-mentions"].waitForExistence(timeout: 5))
-        app.buttons["ctx-menu-mentions"].tap()
+        XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.mentions].waitForExistence(timeout: 5))
+        app.buttons[PocketIonAccessibilityID.AddContext.mentions].tap()
         let mentionPopup = app.descendants(matching: .any)["composer-mention-popup"].firstMatch
         XCTAssertTrue(mentionPopup.waitForExistence(timeout: 6), "Tapping Mentions must open live floating @ mention popup")
         app.buttons["mention-filter-plugins"].firstMatch.tap()
@@ -3889,7 +3889,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         // 4b. Type `/` in the (still empty) composer -> floating composer-slash-popup -> select /plan.
         // This is what the old `+` -> Actions row did for an empty draft before #482 removed that row on iOS.
-        let liveComposerInput = app.descendants(matching: .any)["composer-text-input"].firstMatch
+        let liveComposerInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(liveComposerInput.waitForExistence(timeout: 5))
         focusComposerInput(liveComposerInput, in: app)
         liveComposerInput.typeText("/")
@@ -3902,12 +3902,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         // 5. Tap Browser -> attaches removable /browser workflow pill
         XCTAssertTrue(openAddContextMenu(addContextButton, in: app))
-        XCTAssertTrue(app.buttons["ctx-menu-browser"].waitForExistence(timeout: 5))
-        app.buttons["ctx-menu-browser"].tap()
+        XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.browser].waitForExistence(timeout: 5))
+        app.buttons[PocketIonAccessibilityID.AddContext.browser].tap()
         XCTAssertTrue(app.buttons["composer-workflow-chip"].waitForExistence(timeout: 5), "Tapping Browser must attach /browser workflow pill")
 
         // 6. Send message -> assert real SendUserCascadeMessage RPC received /browser + /plan + file + folder + conversation mention
-        let sendButton = app.buttons["composer-btn-send"].firstMatch
+        let sendButton = app.buttons[PocketIonAccessibilityID.Composer.send].firstMatch
         XCTAssertTrue(sendButton.waitForExistence(timeout: 5))
         sendButton.tap()
 
@@ -3929,21 +3929,21 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
 
         // 7. Inside Chat: Add Context live menu opens cleanly and keeps Drive hidden while unconfigured (PR #337)
-        let chatAddContext = app.descendants(matching: .any)["composer-btn-add-context"].firstMatch
+        let chatAddContext = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.addContext].firstMatch
         XCTAssertTrue(chatAddContext.waitForExistence(timeout: 6))
         chatAddContext.tap()
         XCTAssertTrue(
-            app.descendants(matching: .any)["add-context-live-menu"].waitForExistence(timeout: 5),
+            app.descendants(matching: .any)[PocketIonAccessibilityID.AddContext.liveMenu].waitForExistence(timeout: 5),
             "Tapping '+' in Chat must open Add Context live menu"
         )
         XCTAssertFalse(
-            app.buttons["ctx-menu-drive"].exists,
+            app.buttons[PocketIonAccessibilityID.AddContext.drive].exists,
             "Chat Add Context must keep Drive hidden while Google Drive plugin is unconfigured"
         )
-        let closeChatAddContext = app.buttons["btn-close-add-context"].firstMatch
+        let closeChatAddContext = app.buttons[PocketIonAccessibilityID.AddContext.close].firstMatch
         XCTAssertTrue(closeChatAddContext.waitForExistence(timeout: 4))
         closeChatAddContext.tap()
-        XCTAssertTrue(waitForNonExistence(app.descendants(matching: .any)["add-context-live-menu"].firstMatch, timeout: 4))
+        XCTAssertTrue(waitForNonExistence(app.descendants(matching: .any)[PocketIonAccessibilityID.AddContext.liveMenu].firstMatch, timeout: 4))
     }
 
     /// End-to-end iOS UI test for UE v3 Simple inline queued messages:
@@ -3955,19 +3955,19 @@ final class AntigravityInteractiveUITests: XCTestCase {
         defer { server.stop() }
 
         let app = launchLiveApp(serverPort: server.port)
-        let heroGreeting = app.descendants(matching: .any)["home-hero-greeting"].firstMatch
+        let heroGreeting = app.descendants(matching: .any)[PocketIonAccessibilityID.Home.heroGreeting].firstMatch
         XCTAssertTrue(heroGreeting.waitForExistence(timeout: 12))
 
         // Open streaming conversation `cid-arch-research`
-        let sidebarBtn = app.buttons["btn-sidebar"].firstMatch
+        let sidebarBtn = app.buttons[PocketIonAccessibilityID.Home.sidebarButton].firstMatch
         XCTAssertTrue(sidebarBtn.waitForExistence(timeout: 6))
         sidebarBtn.tap()
         let streamingRow = app.buttons["drawer-conv-cid-arch-research"].firstMatch
         XCTAssertTrue(streamingRow.waitForExistence(timeout: 6))
         streamingRow.tap()
 
-        let chatInput = app.descendants(matching: .any)["composer-text-input"].firstMatch
-        let sendButton = app.buttons["composer-btn-send"].firstMatch
+        let chatInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
+        let sendButton = app.buttons[PocketIonAccessibilityID.Composer.send].firstMatch
         XCTAssertTrue(chatInput.waitForExistence(timeout: 6))
 
         // 1. Enqueue 1st & 2nd messages while running -> both appear inline in order without any queue sheet
@@ -4011,7 +4011,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         // 2. Tap caption "Send now" and confirm queued messages dispatch in FIFO order
         // UE v3 inline queue caption (`queued-inline-caption`) exposes `btn-queued-inline-send-now`.
-        let captionSendNow = app.buttons["btn-queued-inline-send-now"].firstMatch
+        let captionSendNow = app.buttons[PocketIonAccessibilityID.Queued.inlineSendNow].firstMatch
         XCTAssertTrue(captionSendNow.waitForExistence(timeout: 5), "Queued caption must expose btn-queued-inline-send-now")
         captionSendNow.tap()
 
@@ -4038,12 +4038,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
         app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
         app.launch()
 
-        let composerInput = app.descendants(matching: .any)["composer-text-input"].firstMatch
+        let composerInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(composerInput.waitForExistence(timeout: 8), "Home composer input must exist")
         focusComposerInput(composerInput, in: app)
 
-        let modelChip = app.buttons["composer-btn-model"].firstMatch
-        let addContextBtn = app.buttons["composer-btn-add-context"].firstMatch
+        let modelChip = app.buttons[PocketIonAccessibilityID.Composer.model].firstMatch
+        let addContextBtn = app.buttons[PocketIonAccessibilityID.Composer.addContext].firstMatch
         XCTAssertTrue(modelChip.waitForExistence(timeout: 5), "Expanded composer must show model chip")
         XCTAssertTrue(addContextBtn.waitForExistence(timeout: 5), "Expanded composer must show + button")
 

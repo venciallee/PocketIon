@@ -677,7 +677,7 @@ public struct AgentsHomeViewController: View {
                         iconWeight: .medium,
                         iconTint: AntigravityTheme.inkReading,
                         accessibilityLabel: lang.t("Open sidebar", "打开侧边栏"),
-                        accessibilityIdentifier: "btn-sidebar"
+                        accessibilityIdentifier: PocketIonAccessibilityID.Home.sidebarButton
                     ) {
                         if let onOpenSidebar {
                             onOpenSidebar()
@@ -782,7 +782,7 @@ public struct AgentsHomeViewController: View {
                     .pocketIonFont(.subhead, maxPointSize: 18)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .multilineTextAlignment(.center)
-                    .accessibilityIdentifier("home-hero-subtitle")
+                    .accessibilityIdentifier(PocketIonAccessibilityID.Home.heroSubtitle)
 
                 Text(lang.t("I’m PocketIon, your Personal Dev Agent.", "我是 PocketIon，你的个人助理。"))
                     .font(.system(size: 27, weight: .bold))
@@ -791,7 +791,7 @@ public struct AgentsHomeViewController: View {
                     .multilineTextAlignment(.center)
                     .minimumScaleFactor(0.76)
                     .foregroundStyle(AntigravityTheme.inkReading)
-                    .accessibilityIdentifier("home-hero-greeting")
+                    .accessibilityIdentifier(PocketIonAccessibilityID.Home.heroGreeting)
             }
             .padding(.horizontal, PocketIonSpacing.s12)
         }
@@ -807,11 +807,11 @@ public struct AgentsHomeViewController: View {
                 Text(homeGreetingEyebrow)
                     .font(.footnote)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .accessibilityIdentifier("home-hero-subtitle")
+                    .accessibilityIdentifier(PocketIonAccessibilityID.Home.heroSubtitle)
                 Text(waiting + lang.t(" · \(runningCount) running", " · \(runningCount) 项运行中"))
                     .font(.headline)
                     .minimumScaleFactor(0.8)
-                    .accessibilityIdentifier("home-hero-greeting")
+                    .accessibilityIdentifier(PocketIonAccessibilityID.Home.heroGreeting)
             }
             .lineLimit(1)
         }
@@ -3742,7 +3742,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
-            .accessibilityIdentifier("drawer-nav-settings")
+            .accessibilityIdentifier(PocketIonAccessibilityID.Home.drawerNavSettings)
         }
         .background(AntigravityTheme.surfaceSheet.ignoresSafeArea())
         .overlay(alignment: .trailing) {

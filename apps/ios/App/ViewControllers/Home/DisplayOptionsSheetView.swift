@@ -214,11 +214,11 @@ public struct DisplayOptionsSheetView: View {
                     options: GroupByOption.allCases,
                     selected: store.displayOptions.groupBy,
                     label: { compactGroupByLabel($0) },
-                    accessibilityId: { "group-opt-\($0.rawValue.lowercased())" }
+                    accessibilityId: { PocketIonAccessibilityID.DisplayOptions.groupOption($0.rawValue) }
                 ) { next in
                     store.updateDisplayOptions { $0.groupBy = next }
                 }
-                .accessibilityIdentifier("row-group-by")
+                .accessibilityIdentifier(PocketIonAccessibilityID.DisplayOptions.groupByRow)
             }
 
             VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
@@ -247,7 +247,7 @@ public struct DisplayOptionsSheetView: View {
                     options: ConversationSortField.allCases,
                     selected: store.displayOptions.sortBy,
                     label: { compactSortFieldLabel($0) },
-                    accessibilityId: { "sort-opt-\($0.rawValue.lowercased().replacingOccurrences(of: " ", with: "-"))" }
+                    accessibilityId: { PocketIonAccessibilityID.DisplayOptions.sortOption($0.rawValue) }
                 ) { next in
                     store.updateDisplayOptions { $0.sortBy = next }
                 }

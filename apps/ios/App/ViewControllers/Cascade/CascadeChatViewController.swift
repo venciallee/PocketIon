@@ -4133,7 +4133,7 @@ public struct CascadeChatViewController: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(lang.t("Session menu", "会话菜单"))
-                    .accessibilityIdentifier("btn-chat-more-menu")
+                    .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.moreButton)
                     .popover(
                         isPresented: $isChatMenuPopoverPresented,
                         attachmentAnchor: .rect(.bounds),
@@ -4252,7 +4252,7 @@ public struct CascadeChatViewController: View {
                     ? lang.t("Artifacts, +\(diffCounts.additions) -\(diffCounts.deletions)", "产物，+\(diffCounts.additions) -\(diffCounts.deletions)")
                     : lang.t("Artifacts", "产物")
             )
-            .accessibilityIdentifier("chat-menu-artifacts")
+            .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.artifacts)
 
             PocketIonInsetDivider(leadingInset: 0)
 
@@ -4261,7 +4261,7 @@ public struct CascadeChatViewController: View {
                 chatMenuPopoverRow(
                     title: lang.t("Rename", "重命名"),
                     systemImage: "pencil",
-                    accessibilityIdentifier: "chat-menu-rename"
+                    accessibilityIdentifier: PocketIonAccessibilityID.ChatMenu.rename
                 ) {
                     isChatMenuPopoverPresented = false
                     Task { @MainActor in
@@ -4313,13 +4313,13 @@ public struct CascadeChatViewController: View {
                         .frame(maxWidth: .infinity, minHeight: PocketIonMetrics.minTouchTargetPt)
                         .contentShape(Rectangle())
                     }
-                    .accessibilityIdentifier("chat-menu-fork")
+                    .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.fork)
                 }
 
                 chatMenuPopoverRow(
                     title: isPinned ? lang.t("Unpin", "取消置顶") : lang.t("Pin", "置顶"),
                     systemImage: isPinned ? "pin.slash" : "pin",
-                    accessibilityIdentifier: "chat-menu-pin"
+                    accessibilityIdentifier: PocketIonAccessibilityID.ChatMenu.pin
                 ) {
                     AntigravityHaptics.selection()
                     isChatMenuPopoverPresented = false
@@ -4332,7 +4332,7 @@ public struct CascadeChatViewController: View {
                 chatMenuPopoverRow(
                     title: isArchived ? lang.t("Unarchive", "取消归档") : lang.t("Archive", "归档"),
                     systemImage: isArchived ? "tray.and.arrow.up" : "archivebox",
-                    accessibilityIdentifier: "chat-menu-archive"
+                    accessibilityIdentifier: PocketIonAccessibilityID.ChatMenu.archive
                 ) {
                     AntigravityHaptics.selection()
                     isChatMenuPopoverPresented = false
@@ -4348,7 +4348,7 @@ public struct CascadeChatViewController: View {
                 chatMenuPopoverRow(
                     title: lang.t("Sync latest messages", "同步最新消息"),
                     systemImage: "arrow.clockwise",
-                    accessibilityIdentifier: "chat-menu-sync-latest"
+                    accessibilityIdentifier: PocketIonAccessibilityID.ChatMenu.syncLatest
                 ) {
                     AntigravityHaptics.selection()
                     isChatMenuPopoverPresented = false
@@ -4361,7 +4361,7 @@ public struct CascadeChatViewController: View {
                 chatMenuPopoverRow(
                     title: lang.t("Background Tasks & Swarm", "后台任务与协作"),
                     systemImage: "terminal",
-                    accessibilityIdentifier: "chat-menu-activity"
+                    accessibilityIdentifier: PocketIonAccessibilityID.ChatMenu.activity
                 ) {
                     isChatMenuPopoverPresented = false
                     Task { @MainActor in
@@ -4373,7 +4373,7 @@ public struct CascadeChatViewController: View {
                 chatMenuPopoverRow(
                     title: lang.t("Copy ID", "复制 ID"),
                     systemImage: "doc.on.doc",
-                    accessibilityIdentifier: "chat-menu-copy-id"
+                    accessibilityIdentifier: PocketIonAccessibilityID.ChatMenu.copyId
                 ) {
                     #if canImport(UIKit)
                     UIPasteboard.general.string = targetCascadeId
@@ -4385,7 +4385,7 @@ public struct CascadeChatViewController: View {
                 chatMenuPopoverRow(
                     title: lang.t("Background Tasks & Swarm", "后台任务与协作"),
                     systemImage: "terminal",
-                    accessibilityIdentifier: "chat-menu-activity"
+                    accessibilityIdentifier: PocketIonAccessibilityID.ChatMenu.activity
                 ) {
                     isChatMenuPopoverPresented = false
                     Task { @MainActor in
@@ -4398,7 +4398,7 @@ public struct CascadeChatViewController: View {
         .padding(.vertical, PocketIonSpacing.s4)
         .frame(minWidth: 248, idealWidth: 264, maxWidth: 288, alignment: .leading)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("chat-more-menu-popover")
+        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.popover)
     }
 
     private func chatMenuPopoverRow(
@@ -4464,7 +4464,7 @@ public struct CascadeChatViewController: View {
         } label: {
             Label(artifactsTitle, systemImage: "plus.forwardslash.minus")
         }
-        .accessibilityIdentifier("chat-menu-artifacts")
+        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.artifacts)
 
         Divider()
 
@@ -4475,7 +4475,7 @@ public struct CascadeChatViewController: View {
         } label: {
             Label(lang.t("Rename", "重命名"), systemImage: "pencil")
         }
-        .accessibilityIdentifier("chat-menu-rename")
+        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.rename)
 
         if let forkStep = latestForkableStepForMenu {
             Menu {
@@ -4498,7 +4498,7 @@ public struct CascadeChatViewController: View {
             } label: {
                 Label(lang.t("Fork", "分叉对话"), systemImage: "arrow.triangle.branch")
             }
-            .accessibilityIdentifier("chat-menu-fork")
+            .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.fork)
         }
 
         Button {
@@ -4513,7 +4513,7 @@ public struct CascadeChatViewController: View {
                 systemImage: isPinned ? "pin.slash" : "pin"
             )
         }
-        .accessibilityIdentifier("chat-menu-pin")
+        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.pin)
 
         Button {
             AntigravityHaptics.selection()
@@ -4527,7 +4527,7 @@ public struct CascadeChatViewController: View {
                 systemImage: isArchived ? "tray.and.arrow.up" : "archivebox"
             )
         }
-        .accessibilityIdentifier("chat-menu-archive")
+        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.archive)
 
         Divider()
 
@@ -4541,7 +4541,7 @@ public struct CascadeChatViewController: View {
         } label: {
             Label(lang.t("Sync latest messages", "同步最新消息"), systemImage: "arrow.clockwise")
         }
-        .accessibilityIdentifier("chat-menu-sync-latest")
+        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.syncLatest)
 
         Button {
             Task { @MainActor in
@@ -4551,7 +4551,7 @@ public struct CascadeChatViewController: View {
         } label: {
             Label(lang.t("Background Tasks & Swarm", "后台任务与协作"), systemImage: "terminal")
         }
-        .accessibilityIdentifier("chat-menu-activity")
+        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.activity)
 
         Button {
             #if canImport(UIKit)
@@ -4561,7 +4561,7 @@ public struct CascadeChatViewController: View {
         } label: {
             Label(lang.t("Copy ID", "复制 ID"), systemImage: "doc.on.doc")
         }
-        .accessibilityIdentifier("chat-menu-copy-id")
+        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.copyId)
     }
 
     // MARK: - Above-Composer Status Strip
