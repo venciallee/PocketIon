@@ -3712,8 +3712,7 @@ public class AntigravityKmpRpcClient(
                     currentRelayApiKey,
                     !currentRelayApiKey.isNullOrEmpty() &&
                         !activeSessionCookie.isNullOrBlank() &&
-                        !directOnePlatformCloudUnsupported &&
-                        !suppressSilentRenewalForHandshake,
+                        !directOnePlatformCloudUnsupported,
                 )
             }
             var prewarmProjectsDeferred = if (canPrewarmDirectCloud) {

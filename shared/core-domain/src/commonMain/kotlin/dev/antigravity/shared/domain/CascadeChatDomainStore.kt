@@ -1802,7 +1802,9 @@ public class CascadeChatDomainStore(
         if (matchedSubagent != null) {
             val remaining = currentSubagentWaitings.filterNot { it.waitingInteractionKey == matchedSubagent.waitingInteractionKey }
             applySubagentWaitingSteps(targetCascadeId, remaining)
-            return
+            if (matchedSubagent.isSubagentWaitingStep) {
+                return
+            }
         }
         val currentSteps = _state.value.stepsByCascadeId[targetCascadeId].orEmpty()
         if (currentSteps.isEmpty()) return
