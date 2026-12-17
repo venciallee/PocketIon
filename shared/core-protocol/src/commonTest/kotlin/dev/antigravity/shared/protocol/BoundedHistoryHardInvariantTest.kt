@@ -259,28 +259,32 @@ class BoundedHistoryHardInvariantTest {
 
     @Test
     fun relayStepTimingIncludesPostDecodeWorkAndFailureWithoutLeakingContent() = runTest {
-        val trace = OperationDiagnosticTrace()
-        val calls = mutableListOf<RecordedWireCall>()
-        val client = createRelayClient("demo-instance", calls, trace) { call ->
-            if (call.protoStepOffset == 3) {
-                HttpStatusCode.GatewayTimeout to """[5,"private error"]"""
-            } else {
-                val data = buildBinaryChatSteps(0..2).toByteString().base64()
-                HttpStatusCode.OK to """["$data",[["content-type","application/proto"]]]"""
+        // The shared read producer runs on Dispatchers.Default. Use its real clock for waiter
+        // deadlines too, otherwise runTest advances the entire timeout before the producer runs.
+        withContext(Dispatchers.Default) {
+            val trace = OperationDiagnosticTrace()
+            val calls = mutableListOf<RecordedWireCall>()
+            val client = createRelayClient("demo-instance", calls, trace) { call ->
+                if (call.protoStepOffset == 3) {
+                    HttpStatusCode.GatewayTimeout to """[5,"private error"]"""
+                } else {
+                    val data = buildBinaryChatSteps(0..2).toByteString().base64()
+                    HttpStatusCode.OK to """["$data",[["content-type","application/proto"]]]"""
+                }
             }
+            client.resolveCloudRelayInstance()
+            client.fetchAllTrajectorySteps("private-conversation", knownStepCount = 3, isBackgroundPreload = true)
+            assertFailsWith<AntigravityRpcError.HttpError> {
+                client.fetchTrajectoryStepsProtobuf("private-conversation", startIndex = 3)
+            }
+            val lines = trace.formatReportLines(nowMs = 0L).filter { "stages (+ms)" in it }
+            assertEquals(2, lines.size)
+            val success = lines.single { "status200@" in it }
+            assertTrue("preload@" in success && "queue@" in success && "permit@" in success)
+            assertTrue("decoded@" in success && "repair@" in success && "end@" in success)
+            assertTrue(lines.any { "status504@" in it && "end@" in it })
+            assertTrue(lines.none { "private" in it || "demo-instance" in it })
         }
-        client.resolveCloudRelayInstance()
-        client.fetchAllTrajectorySteps("private-conversation", knownStepCount = 3, isBackgroundPreload = true)
-        assertFailsWith<AntigravityRpcError.HttpError> {
-            client.fetchTrajectoryStepsProtobuf("private-conversation", startIndex = 3)
-        }
-        val lines = trace.formatReportLines(nowMs = 0L).filter { "stages (+ms)" in it }
-        assertEquals(2, lines.size)
-        val success = lines.single { "status200@" in it }
-        assertTrue("preload@" in success && "queue@" in success && "permit@" in success)
-        assertTrue("decoded@" in success && "repair@" in success && "end@" in success)
-        assertTrue(lines.any { "status504@" in it && "end@" in it })
-        assertTrue(lines.none { "private" in it || "demo-instance" in it })
     }
 
     @Test

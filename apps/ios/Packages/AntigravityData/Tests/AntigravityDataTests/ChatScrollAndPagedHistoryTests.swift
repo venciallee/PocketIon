@@ -1450,6 +1450,53 @@ struct ChatScrollAndPagedHistoryTests {
         #expect(store.historyPagingEngine.instrumentation.snapshot().remotePrefetchHitCount == 1)
     }
 
+    @Test("Three explicit loads: timeout, empty page, then bounded recovery on the same cursor")
+    @MainActor
+    func threeLoadsRetryWithoutLosingTailOrHidingDiagnostic() async {
+        let host = RemoteHostInstance(instanceId: "sample-private-host", hostname: "Demo",
+            channel: .cloudRelay, endpointURL: URL(string: "https://example.org")!, isOnline: true)
+        let engine = PagedHistoryMockKmpEngine()
+        let store = AntigravitySessionStore(activeHost: host, kmpEngine: engine, createInitialRPCClient: false)
+        let trace = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: trace) }
+        store.refreshJournal = DrawerRefreshJournal(file: trace)
+        store.isVerificationMode = true
+        store.isLiveBackendConnected = true
+        let cid = "sample-private-cascade"
+        let tail = [CascadeStep(cascadeId: cid, stepIndex: 3700, type: .plannerResponse, status: .done)]
+        store.activeCascadeId = cid
+        store.stepsByCascadeId[cid] = tail
+        store.confirmedServerStepsByCascadeId[cid] = tail
+        func load() async {
+            let task = store.requestEarlierHistoryPage(cascadeId: cid, triggerSource: .explicitTopOrRetry,
+                                                       beforeStepIndex: 3700, pageSize: 5)
+            await task?.value
+        }
+        engine.earlierPageHandler = { _, _, _ in
+            throw AntigravityRPCError.httpError(statusCode: 504, body: "private-payload")
+        }
+        await load()
+        #expect(store.earlierHistoryLoadFailureByCascadeId[cid] != nil)
+        engine.earlierPageHandler = { _, _, _ in [] }
+        await load()
+        #expect(store.earlierHistoryLoadFailureByCascadeId[cid] != nil)
+        engine.earlierPageHandler = { cid, before, count in
+            ((before-count)..<before).map { CascadeStep(cascadeId: cid, stepIndex: $0, type: .plannerResponse, status: .done) }
+        }
+        await load()
+        let calls = await engine.recorder.loadEarlierCalls
+        #expect(calls.count == 3)
+        #expect(calls.allSatisfy { $0.beforeStepIndex == 3700 && $0.pageSize == 5 })
+        #expect(store.stepsByCascadeId[cid]?.map(\.stepIndex) == Array(3695...3700))
+        #expect(store.earlierHistoryLoadFailureByCascadeId[cid] == nil)
+        let report = store.refreshJournal.recentHistory() ?? ""
+        #expect(report.contains("failed=rpc-504"))
+        #expect(report.contains("rows=0"))
+        #expect(report.contains("merge first=3695"))
+        #expect(!report.contains("private"))
+        await store.refreshJournal.drain()
+    }
+
     @Test("Concurrent idle + scroll + explicit requests coalesce into a single RPC and discard stale responses after revert")
     @MainActor
     func concurrentTriggersCoalesceAndRevertInvalidatesStaleResponse() async {

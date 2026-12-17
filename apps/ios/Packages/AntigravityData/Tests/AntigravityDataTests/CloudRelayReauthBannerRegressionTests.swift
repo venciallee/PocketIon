@@ -747,6 +747,18 @@ final class CloudRelayReauthBannerRegressionTests: XCTestCase {
         store.beginInteractiveCloudSignInPresentation()
     }
 
+    @MainActor
+    func testDiscoveryDeadlineIsNotDesktopOfflineEvidence() {
+        for code in [503, 504, -1] {
+            let discovery = AntigravityRPCError.httpError(statusCode: code, body: "ListInstances client timeout")
+            XCTAssertFalse(AntigravitySessionStore.isBackendOfflineError(discovery))
+        }
+        XCTAssertTrue(AntigravitySessionStore.isBackendOfflineError(
+            AntigravityRPCError.httpError(statusCode: 400, body: "TUNNEL_UNAVAILABLE")))
+        XCTAssertTrue(AntigravitySessionStore.isBackendOfflineError(
+            AntigravityRPCError.httpError(statusCode: 504, body: "ProxyCommand/GetWorkspaceInfos timed out")))
+    }
+
     func testSwift400ApiKeyRecoveryAndTransient500RetryDuringLogin() async throws {
         // 1. Validate Google API key filter & Boq <link rel="preload" as="script"> script extraction
         XCTAssertTrue(SAPISIDHashGenerator.isPlausibleGoogleApiKey("AI" + "zaSyVALIDSWIFTKEY00000000000000000000"))
@@ -800,6 +812,8 @@ final class CloudRelayReauthBannerRegressionTests: XCTestCase {
         let instances = try await retryClient.listRelayInstances(authUserOverride: "0")
         XCTAssertEqual(instances.first?.name, "dev-swift-500ok")
         XCTAssertEqual(attemptsBox.value, 3)
+        let resets = await retryClient.unaryPoolResetCount
+        XCTAssertEqual(resets, 0, "HTTP 503 must not retire the messaging pool")
 
         // 3. 400 API_KEY_INVALID during fresh handshake triggers 1-shot silent key recovery even with suppression set
         let recoveredKey = "AI" + "zaSySWIFT400RECOVERY00000000000000000"

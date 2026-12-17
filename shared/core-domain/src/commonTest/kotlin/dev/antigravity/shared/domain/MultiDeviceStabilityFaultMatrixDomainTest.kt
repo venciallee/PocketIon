@@ -161,7 +161,7 @@ class MultiDeviceStabilityFaultMatrixDomainTest {
     }
 
     @Test
-    fun p0_1_coalescedProbeFailureVotesOnlyOnceAcrossConcurrentWaiters() = runTest {
+    fun p0_1_listFailureDoesNotVoteAgainstDesktopAcrossConcurrentWaiters() = runTest {
         withContext(Dispatchers.Default) {
             val hostAUuid = "host-coalesce-a"
             val hostBUuid = "host-coalesce-b"
@@ -224,16 +224,21 @@ class MultiDeviceStabilityFaultMatrixDomainTest {
 
                 val snapA = coordinator.connectionStore.heartbeatArbiter.hostSnapshot(hostAUuid)
                 assertEquals(1, failCalls, "3 concurrent compatible probes must coalesce to 1 underlying call")
-                assertEquals(
-                    1,
-                    snapA.consecutiveTransientE2eFailures,
-                    "1 underlying failure shared by 3 waiters must record exactly 1 failure vote, NOT 3 (got ${snapA.consecutiveTransientE2eFailures}, state=${snapA.healthState})",
-                )
-                assertEquals(
-                    DeviceHealthState.NOT_RESPONDING,
-                    snapA.healthState,
-                    "Single transient failure shared by 3 waiters must stay NOT_RESPONDING, not jump straight to OFFLINE",
-                )
+                assertEquals(0, snapA.consecutiveTransientE2eFailures, "A failed device list did not contact Desktop")
+                assertEquals(DeviceHealthState.ONLINE, snapA.healthState)
+                assertEquals("discovery-backoff", coordinator.evaluateSmartHeartbeatDecision().triggerReason)
+                repeat(2) {
+                    val outcome = runCatching {
+                        coordinator.probeHostReachability(allowCrossHostFallback = false, verifyEndToEnd = true)
+                    }
+                    assertTrue(outcome.isFailure, "Do not hide an unsuccessful discovery as a healthy probe")
+                }
+                val after = coordinator.connectionStore.heartbeatArbiter.hostSnapshot(hostAUuid)
+                assertEquals(0, after.consecutiveIndependentE2eFailures)
+                assertEquals(DeviceHealthState.ONLINE, after.healthState)
+                failList = false
+                assertTrue(coordinator.probeHostReachability(allowCrossHostFallback = false, verifyEndToEnd = true).isSelectedHostOnline)
+                assertFalse(coordinator.evaluateSmartHeartbeatDecision().triggerReason == "discovery-backoff")
             } finally {
                 coordinator.close()
             }

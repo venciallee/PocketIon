@@ -10,27 +10,35 @@ extension AntigravityRPCClient {
         timeoutInterval: TimeInterval? = nil
     ) async throws -> [RelayInstanceInfo] {
         let activeAuthUser = authUserOverride ?? authUser
-        let coalescingKey = "list|\(activeAuthUser)"
-        if let existing = inFlightListRelayInstancesTasks[coalescingKey] {
-            coalescedReadHitCount += 1
-            return try await existing.task.value
-        }
-        let taskId = UUID()
-        let sharedTask = Task<[RelayInstanceInfo], Error> {
-            do {
-                let result = try await self.listRelayInstancesUncoalesced(
-                    activeAuthUser: activeAuthUser,
-                    timeoutInterval: timeoutInterval
+        let timeout = max(0.05, timeoutInterval ?? 8.5)
+        let key = ReadRequestKey(
+            accountContextHash: ReadRequestKey.hashAccountContext(
+                accountId: relayOriginURL.absoluteString, authUser: activeAuthUser,
+                credentialFingerprintSeed: sessionCookie
+            ),
+            channel: "relay", targetHostId: "relay-control",
+            method: ReadRequestPolicy.relayListInstancesMethod,
+            connectionGeneration: Int64(unaryPoolResetCount)
+        )
+        do {
+            let result = try await relayDiscoveryReads.executeWithOutcome(
+                key: key,
+                options: ReadExecutionOptions(
+                    priority: .p2EssentialSync, waiterDeadlineMs: Int64(timeout * 1000), graceMs: 0
                 )
-                self.clearInFlightListRelayInstancesTask(key: coalescingKey, id: taskId)
-                return result
-            } catch {
-                self.clearInFlightListRelayInstancesTask(key: coalescingKey, id: taskId)
-                throw error
+            ) { _ in
+                try await self.listRelayInstancesUncoalesced(
+                    activeAuthUser: activeAuthUser, timeoutInterval: max(8.5, timeout)
+                )
             }
+            if result.hitKind == .inFlightCoalesced { coalescedReadHitCount += 1 }
+            return result.value
+        } catch is ReadWaiterTimeoutError {
+            throw AntigravityRPCError.httpError(statusCode: 504, body: "ListInstances client timeout after \(Int(timeout * 1000))ms")
+        } catch let error as URLError where error.code != .cancelled {
+            let code = error.code == .timedOut ? 504 : -1
+            throw AntigravityRPCError.httpError(statusCode: code, body: "ListInstances transport failure (\(error.errorCode))")
         }
-        inFlightListRelayInstancesTasks[coalescingKey] = (id: taskId, task: sharedTask)
-        return try await sharedTask.value
     }
 
     private func listRelayInstancesUncoalesced(
@@ -70,6 +78,7 @@ extension AntigravityRPCClient {
             guard let http = response as? HTTPURLResponse else {
                 throw AntigravityRPCError.invalidEndpoint
             }
+            self.recordPhoneToGoogleHttpResponse()
             await self.recordResponseSetCookies(from: http, originURL: self.relayOriginURL)
             return (data, http)
         }
@@ -84,23 +93,23 @@ extension AntigravityRPCClient {
         } catch is CancellationError {
             throw CancellationError()
         } catch let urlErr as URLError where urlErr.code != .cancelled {
-            // Self-heal half-open 5G/CG-NAT sockets on client-side transport drop/timeout by
-            // resetting ONLY the unary pool and retrying once on a fresh TCP connection,
-            // bounded by the shared handshake deadline so retries never blow past the hard watchdog.
-            guard hasHandshakeBudgetAtLeast(2.5) else {
+            // Timeouts and valid HTTP responses are not proof of a broken shared socket.
+            guard urlErr.code != .timedOut, hasHandshakeBudgetAtLeast(2.5) else {
                 handshakeDiagBox.record("list(u=\(activeAuthUser)):err_noBudget(\(urlErr.code.rawValue))")
                 self.recordCoreRelayTransportFailure()
                 throw urlErr
             }
             let retryTimeout = remainingHandshakeBudget(min: 1.5, max: primaryTimeout)
             handshakeDiagBox.record("list(u=\(activeAuthUser)):err_retry(\(urlErr.code.rawValue))")
-            self.resetTransportConnectionPool(
-                reason: "list_instances_transport_retry",
-                force: true,
-                includeStreaming: false
-            )
+            if !isPhoneToGoogleHttpSocketRecentlyHealthy() {
+                resetTransportConnectionPool(
+                    reason: "list_instances_transport_retry",
+                    includeStreaming: false,
+                    triggeringError: urlErr
+                )
+            }
             if !hasCustomURLSessionOverride {
-                try? await Task.sleep(nanoseconds: 250_000_000)
+                try await Task.sleep(nanoseconds: 250_000_000)
             }
             do {
                 (data, http) = try await performRequest(apiKey: activeApiKey, attemptTimeout: retryTimeout)
@@ -128,13 +137,6 @@ extension AntigravityRPCClient {
               hasHandshakeBudgetAtLeast(2.5) {
             transientRetry += 1
             handshakeDiagBox.record("list(u=\(activeAuthUser)):srv\(http.statusCode)_retry\(transientRetry)")
-            if http.statusCode == 502 || http.statusCode == 503 {
-                self.resetTransportConnectionPool(
-                    reason: "list_instances_http_\(http.statusCode)_retry",
-                    force: true,
-                    includeStreaming: false
-                )
-            }
             let retryAfterSec: TimeInterval? = (http.statusCode == 429 || http.statusCode == 503)
                 ? Self.extractRetryAfterDelaySeconds(from: http)
                 : nil
@@ -149,7 +151,7 @@ extension AntigravityRPCClient {
                     }
                     return defaultSec
                 }()
-                try? await Task.sleep(nanoseconds: UInt64(sleepSec * 1_000_000_000))
+                try await Task.sleep(nanoseconds: UInt64(sleepSec * 1_000_000_000))
             }
             let retryTimeout = remainingHandshakeBudget(min: 1.5, max: min(primaryTimeout, 5.5))
             (data, http) = try await performRequest(apiKey: activeApiKey, attemptTimeout: retryTimeout)
@@ -269,6 +271,9 @@ extension AntigravityRPCClient {
             }
             if http.statusCode == 429 || http.statusCode == 502 || http.statusCode == 503 || http.statusCode == 504 {
                 self.recordCoreRelayTransportFailure()
+            }
+            if http.statusCode == 408 || (500...599).contains(http.statusCode) {
+                throw AntigravityRPCError.httpError(statusCode: http.statusCode, body: "ListInstances server HTTP \(http.statusCode)")
             }
             let text = String(data: data, encoding: .utf8) ?? ""
             throw AntigravityRPCError.httpError(statusCode: http.statusCode, body: text)
@@ -1497,7 +1502,7 @@ extension AntigravityRPCClient {
             }) else {
                 throw AntigravityRPCError.httpError(
                     statusCode: 504,
-                    body: "Cloud Relay ListInstances probe timed out within \(totalBudgetSeconds)s budget"
+                    body: "ListInstances client timeout after \(Int(listStageTimeout * 1000))ms (probe budget \(totalBudgetSeconds)s)"
                 )
             }
             let reachableNowIds = Set(instances.filter(\.status.isReachable).map(\.uuid))

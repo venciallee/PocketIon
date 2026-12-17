@@ -268,6 +268,8 @@ public class SmartHeartbeatCoordinator(
         val lastResumedAtMs: Long = 0L,
         val isHostPickerOpen: Boolean = false,
         val lastRelayListSuccessMs: Long = 0L,
+        val discoveryFailures: Int = 0,
+        val discoveryRetryAtMs: Long = 0L,
         val relayControlRetryAfterUntilMs: Long = 0L,
         val directCloudHealthy: Boolean = false,
         val lastDirectCloudSuccessMs: Long = 0L,
@@ -351,6 +353,8 @@ public class SmartHeartbeatCoordinator(
             prev.copy(
                 generation = nextGen,
                 lastGenerationReason = reason,
+                discoveryFailures = 0,
+                discoveryRetryAtMs = 0L,
                 isAuthExpired = if (clearAuthExpired) false else prev.isAuthExpired,
             )
         }
@@ -419,6 +423,19 @@ public class SmartHeartbeatCoordinator(
     // 4 Strictly Separated Evidence Classes
     // -------------------------------------------------------------------------
 
+    /** A failed roster query has no Desktop evidence. Only pace automatic discovery.
+     * Overlapping probe leaders may share the same failed list request; count one backoff window.
+     */
+    public fun recordDiscoveryFailure(generation: Long, startedAtMs: Long, nowMs: Long = clockMs()) {
+        state.update { prev ->
+            if (generation != prev.generation || prev.lastRelayListSuccessMs > startedAtMs ||
+                prev.discoveryRetryAtMs > nowMs
+            ) return@update prev
+            val strikes = (prev.discoveryFailures + 1).coerceAtMost(3)
+            prev.copy(discoveryFailures = strikes, discoveryRetryAtMs = nowMs + (3_000L shl (strikes - 1)))
+        }
+    }
+
     /** Evidence Class 1: Device OS network path only (never proves Google or Desktop). */
     public fun recordNetworkPath(
         isReachable: Boolean,
@@ -450,6 +467,8 @@ public class SmartHeartbeatCoordinator(
             prev.copy(
                 generation = gen,
                 lastGenerationReason = if (shouldAdvance) "network-handoff" else prev.lastGenerationReason,
+                discoveryFailures = if (shouldAdvance) 0 else prev.discoveryFailures,
+                discoveryRetryAtMs = if (shouldAdvance) 0L else prev.discoveryRetryAtMs,
                 isDeviceNetworkReachable = isReachable,
                 lastResumedAtMs = if (shouldAdvance) nowMs else prev.lastResumedAtMs,
                 hostsById = nextHosts,
@@ -495,6 +514,8 @@ public class SmartHeartbeatCoordinator(
             }
             prev.copy(
                 lastRelayListSuccessMs = nowMs,
+                discoveryFailures = 0,
+                discoveryRetryAtMs = 0L,
                 hostsById = updatedHosts,
             )
         }
@@ -1547,6 +1568,20 @@ public class SmartHeartbeatCoordinator(
                 ),
             )
         }
+        if (channel == RemoteConnectionChannel.CLOUD_RELAY && snap.discoveryRetryAtMs > nowMs) {
+            return recordDecision(
+                cleanId = cleanId,
+                decision = SmartHeartbeatDecision(
+                    kind = HeartbeatDecisionKind.SKIP_PASSIVE_FRESH,
+                    nextDelayMs = (snap.discoveryRetryAtMs - nowMs).coerceAtLeast(1_000L),
+                    learnedIntervalSec = bucket.learnedIntervalSec,
+                    effectiveIntervalSec = effectiveTargetSec,
+                    triggerReason = "discovery-backoff",
+                    probeSource = ProbeSource.SKIPPED,
+                    generation = snap.generation,
+                ),
+            )
+        }
         if (hostSnap.healthState == DeviceHealthState.OFFLINE) {
             val backoffSec = ConnectionPowerPolicy.offlineBackoffDelaySeconds(
                 attempt = hostSnap.offlineBackoffAttempt,
@@ -1850,6 +1885,7 @@ public class SmartHeartbeatCoordinator(
             add(
                 "SmartHeartbeatGlobal: net=${if (snap.isDeviceNetworkReachable) "up" else "down"} " +
                     "authExpired=${snap.isAuthExpired} suspended=${snap.isSuspended} " +
+                    "discoveryFailures=${snap.discoveryFailures} discoveryWaitMs=${(snap.discoveryRetryAtMs - nowMs).coerceAtLeast(0L)} " +
                     "directCloud=${if (snap.directCloudHealthy) "ok" else "unknown"}@$directCloudAge " +
                     "coalesced=${snap.coalescedProbeCount} skipped=${snap.skippedPassiveCount} " +
                     "staleRej=${snap.staleRejectedCount} reset=${snap.lastPoolResetReason}(${snap.lastPoolResetScope})",

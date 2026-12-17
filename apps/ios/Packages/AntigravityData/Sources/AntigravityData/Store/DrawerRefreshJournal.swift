@@ -61,6 +61,14 @@ final class DrawerRefreshJournal: Sendable {
         }
     }
 
+    func recentHistory() -> String? {
+        state.withLock { state in
+            let events = state.current.filter { $0.contains(" history ") }.suffix(20)
+            guard !events.isEmpty else { return nil }
+            return "History loads (epochMs, run, attempt):\n" + events.joined(separator: "\n")
+        }
+    }
+
     func report() -> String {
         state.withLock {
             let status = !$0.loaded ? "loading" : ($0.writeFailed ? "write-failed" : "loaded")

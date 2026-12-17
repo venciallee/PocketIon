@@ -2401,6 +2401,71 @@ class CloudRelayAuthAndSyncRegressionTest {
     }
 
     @Test
+    fun testDiscoveryBackoffExpiresAndSkipsStaleFailures() {
+        val arbiter = SmartHeartbeatCoordinator()
+        fun decision(now: Long) = arbiter.evaluateNextSchedule(
+            "host", RemoteConnectionChannel.CLOUD_RELAY, HeartbeatNetworkProfile.NORMAL_WIFI,
+            isMeteredOrConstrained = false, isLowPowerMode = false, isStreamHealthy = false, nowMs = now,
+        )
+        val gen = arbiter.currentGeneration
+        arbiter.recordDiscoveryFailure(gen, 100L, 200L)
+        arbiter.recordDiscoveryFailure(gen, 100L, 201L)
+        assertEquals(3_000L, decision(200L).nextDelayMs)
+        assertEquals("discovery-backoff", decision(3_199L).triggerReason)
+        assertFalse(decision(3_200L).triggerReason == "discovery-backoff")
+        arbiter.recordDiscoveryFailure(gen, 3_300L, 3_400L)
+        assertEquals(6_000L, decision(3_400L).nextDelayMs)
+        arbiter.recordRelayListEvidence(generation = gen, nowMs = 3_500L)
+        arbiter.recordDiscoveryFailure(gen, 3_300L, 3_600L)
+        assertFalse(decision(3_600L).triggerReason == "discovery-backoff")
+        arbiter.recordDiscoveryFailure(gen, 3_700L, 3_800L)
+        arbiter.recordNetworkPath(isReachable = true, interfaceChanged = true, nowMs = 3_900L)
+        arbiter.recordDiscoveryFailure(gen, 3_700L, 4_000L)
+        assertFalse(decision(4_000L).triggerReason == "discovery-backoff")
+    }
+
+    @Test
+    fun testDiscoveryDeadlinesShareWireWithoutResettingMessaging() = runTest {
+        withContext(Dispatchers.Default) {
+            val entered = CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<Unit>()
+            val calls = kotlinx.coroutines.flow.MutableStateFlow(0)
+            val engine = MockEngine {
+                calls.update { it + 1 }
+                entered.complete(Unit)
+                gate.await()
+                respond("""[[["demo-host",["demo","2.36.0",true],1,[1740000000,0]]],5]""",
+                    HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json+protobuf"))
+            }
+            val client = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(instanceId = "demo-host", hostname = "demo",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY, endpointUrl = "https://antigravity.google.com/r/demo-host"),
+                sessionCookie = "SAPISID=test; SID=test",
+                relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
+                httpClientOverride = HttpClient(engine),
+            )
+            try {
+                val refresh = async { client.listRelayInstances() }
+                entered.await()
+                val probes = List(4) {
+                    async {
+                        assertFailsWith<AntigravityRpcError.HttpError> { client.listRelayInstances(timeoutMs = 180L) }
+                    }
+                }
+                assertTrue(probes.awaitAll().all { it.statusCode == 504 })
+                gate.complete(Unit)
+                assertEquals("demo-host", refresh.await().single().uuid)
+                assertEquals(1, calls.value, "Short probes must join the active wire read without replay")
+                assertEquals(0, client.unaryPoolResetCount)
+                assertEquals(0, client.streamingPoolResetCount)
+            } finally {
+                gate.complete(Unit)
+                client.close()
+            }
+        }
+    }
+
+    @Test
     fun testListRelayInstancesSelfHealsHalfOpenSocketAndUnaryPoolResetPreservesStream() = runTest {
         withContext(Dispatchers.Default) {
             val hostUuid = "uuid-half-open-retry-1"
@@ -3154,7 +3219,7 @@ class CloudRelayAuthAndSyncRegressionTest {
             assertEquals(1, recoveredInstances.size)
             assertEquals("dev-workstation-500ok", recoveredInstances.first().name)
             assertEquals(3, srvMutex.withLock { srvAttempts }, "ListInstances must retry transient 500 and 503 up to 2 times")
-            assertEquals(1, transientClient.unaryPoolResetCount, "503 retry must reset unary pool once")
+            assertEquals(0, transientClient.unaryPoolResetCount, "An HTTP response is not proof of a broken socket")
             transientClient.close()
 
             // 4. Shared origin API key cache reuses proven key across clients without re-fetching HTML/JS,

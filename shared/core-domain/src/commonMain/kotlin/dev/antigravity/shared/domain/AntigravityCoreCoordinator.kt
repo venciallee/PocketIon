@@ -12684,6 +12684,7 @@ public class AntigravityCoreCoordinator(
                         val decision = evaluateSmartHeartbeatDecision(
                             isReadingActiveChat = chatStore.state.value.activeCascadeId.isNotBlank(),
                         )
+                        if (decision.triggerReason == "discovery-backoff") continue
                         if (decision.kind == HeartbeatDecisionKind.SKIP_PASSIVE_FRESH &&
                             !needsFullSync &&
                             !needsCloudOnlyActiveSync
@@ -12843,6 +12844,7 @@ public class AntigravityCoreCoordinator(
                                     elapsedSinceLastRealEvidenceMs = decision.elapsedSinceLastRealEvidenceMs,
                                     requiredIdleWindowMs = decision.requiredIdleWindowMs,
                                     isExcludedSample = e is AntigravityRpcError.Unauthorized ||
+                                        (e is AntigravityRpcError.HttpError && e.isDiscoveryFailure) ||
                                         (e is AntigravityRpcError.HttpError && e.statusCode == 429),
                                 )
                             }

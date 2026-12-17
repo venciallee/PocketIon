@@ -1835,7 +1835,11 @@ public class ConnectionDomainStore(
                 allowCrossHostFallback = allowCrossHostFallback,
                 preserveLiveCacheOnOffline = shouldPreserveLiveCache,
                 channel = stateAtStart.activeHost?.channel?.name.orEmpty(),
-                onLeaderFailure = { e ->
+                onLeaderFailure = leader@{ e ->
+                    if (e is AntigravityRpcError.HttpError && e.isDiscoveryFailure) {
+                        heartbeatArbiter.recordDiscoveryFailure(probeGen, probeStartedAtMs)
+                        return@leader
+                    }
                     val isAuthError = e is AntigravityRpcError.Unauthorized
                     val isStrongAnomaly = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
                     val isRateLimit429 = e is AntigravityRpcError.HttpError && e.statusCode == 429
@@ -1865,6 +1869,10 @@ public class ConnectionDomainStore(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
+            if (e is AntigravityRpcError.HttpError && e.isDiscoveryFailure) {
+                recordDiagnosticEvent("relay-discovery-failed", e.body)
+                throw e
+            }
             recordDiagnosticEvent("probe-error", e.message ?: e::class.simpleName ?: "probe failed")
             val isAuthError = e is AntigravityRpcError.Unauthorized
             val isStrongAnomaly = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
@@ -3485,6 +3493,7 @@ public class ConnectionDomainStore(
 
         internal fun isBackendOfflineError(error: Throwable): Boolean {
             if (error is CancellationException) return false
+            if (error is AntigravityRpcError.HttpError && error.isDiscoveryFailure) return false
             if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error)) return true
             return when (error) {
                 is AntigravityRpcError.Unauthorized,
