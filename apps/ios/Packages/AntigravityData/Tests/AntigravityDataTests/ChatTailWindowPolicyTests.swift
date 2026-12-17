@@ -436,4 +436,87 @@ struct ChatTailWindowPolicyTests {
         #expect(pendingOrSkipped.overallStatus == .pending)
         #expect(!pendingOrSkipped.isAllDone)
     }
+
+    @Test
+    func topPrependAnchorFallsBackToNearestSurvivingVisibleRowWhenTopRowDisappears() {
+        let before = ["temp-top", "row-a", "row-b", "row-c"]
+        // `temp-top` was replaced/re-grouped while older rows were prepended above `row-a`
+        let after = ["older-1", "older-2", "row-a", "row-b", "row-c"]
+
+        #expect(
+            ChatTailWindowPolicy.resolveTopPrependAnchorId(
+                previousContentIds: before,
+                newContentIds: after,
+                visibleOrderedContentIds: ["temp-top", "row-a", "row-b"],
+                isAutoScrollPinnedToBottom: false
+            ) == "row-a"
+        )
+
+        // If `temp-top` disappeared WITHOUT a top prepend (indices did not shift down), return nil (never jump).
+        let afterNoPrepend = ["row-a", "row-b", "row-c"]
+        #expect(
+            ChatTailWindowPolicy.resolveTopPrependAnchorId(
+                previousContentIds: before,
+                newContentIds: afterNoPrepend,
+                visibleOrderedContentIds: ["temp-top", "row-a", "row-b"],
+                isAutoScrollPinnedToBottom: false
+            ) == nil
+        )
+    }
+
+    @Test
+    func boundedHiddenSuffixTrimsFarTailUnderLargeHistoryAndRestoresOnScrollDown() {
+        // 400 items total, user expanded all the way to hiddenPrefix = 0, reading far above bottom (distance = 4H)
+        let trimmedNormal = ChatTailWindowPolicy.boundedHiddenSuffixCount(
+            totalItemCount: 400,
+            hiddenPrefixCount: 0,
+            currentHiddenSuffixCount: 0,
+            maxRenderedItems: 240,
+            isPinnedToBottom: false,
+            distanceFromBottomPts: 3_200,
+            viewportHeightPts: 800
+        )
+        #expect(trimmedNormal == 160) // 400 - 160 = 240 rendered ceiling
+
+        // Under memory pressure (maxRenderedItems = 120), trims more aggressively
+        let trimmedPressured = ChatTailWindowPolicy.boundedHiddenSuffixCount(
+            totalItemCount: 400,
+            hiddenPrefixCount: 0,
+            currentHiddenSuffixCount: 0,
+            maxRenderedItems: 120,
+            isPinnedToBottom: false,
+            distanceFromBottomPts: 3_200,
+            viewportHeightPts: 800
+        )
+        #expect(trimmedPressured == 280) // 400 - 280 = 120 rendered ceiling
+
+        // When close to bottom (< 3H), do not trim yet
+        let noTrimNearBottom = ChatTailWindowPolicy.boundedHiddenSuffixCount(
+            totalItemCount: 400,
+            hiddenPrefixCount: 0,
+            currentHiddenSuffixCount: 0,
+            maxRenderedItems: 240,
+            isPinnedToBottom: false,
+            distanceFromBottomPts: 1_200,
+            viewportHeightPts: 800
+        )
+        #expect(noTrimNearBottom == 0)
+
+        // When pinned to bottom, suffix is always 0
+        #expect(
+            ChatTailWindowPolicy.boundedHiddenSuffixCount(
+                totalItemCount: 400,
+                hiddenPrefixCount: 0,
+                currentHiddenSuffixCount: 160,
+                maxRenderedItems: 240,
+                isPinnedToBottom: true,
+                distanceFromBottomPts: 0,
+                viewportHeightPts: 800
+            ) == 0
+        )
+
+        // Scrolling back down smoothly expands newer pages
+        #expect(ChatTailWindowPolicy.expandNewerPage(currentHiddenSuffixCount: 160, pageSize: 60) == 100)
+        #expect(ChatTailWindowPolicy.expandNewerPage(currentHiddenSuffixCount: 40, pageSize: 60) == 0)
+    }
 }

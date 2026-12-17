@@ -265,36 +265,41 @@ public struct UserPromptContextBubbleView: View {
         return VStack(alignment: .trailing, spacing: PocketIonSpacing.s6) {
                 // Board 078 Attachment Chips ABOVE User Bubble (`28pt`, `r=14`, MIT file icon + mono filename)
                 if !nonImageMedia.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: PocketIonSpacing.s6) {
-                            ForEach(nonImageMedia) { media in
-                                Button {
-                                    if let uri = media.uri, !uri.isEmpty {
-                                        AntigravityHaptics.selection()
-                                        openArtifactURI(uri)
-                                    }
-                                } label: {
-                                    HStack(spacing: 5) {
-                                        AntigravityFileIconView(
-                                            path: media.uri ?? media.label,
-                                            size: 14,
-                                            style: .bare
-                                        )
-                                        Text(media.label)
-                                            .font(.system(size: 12, weight: .medium, design: .monospaced))
-                                            .foregroundStyle(AntigravityTheme.inkReading)
-                                            .lineLimit(1)
-                                    }
-                                    .padding(.horizontal, PocketIonSpacing.s10)
-                                    .frame(height: 28)
-                                    .background(AntigravityTheme.attachmentChipFill, in: Capsule())
-                                    .overlay(
-                                        Capsule()
-                                            .strokeBorder(AntigravityTheme.attachmentChipBorder, lineWidth: 1)
-                                    )
+                    let chipsRow = HStack(spacing: PocketIonSpacing.s6) {
+                        ForEach(nonImageMedia) { media in
+                            Button {
+                                if let uri = media.uri, !uri.isEmpty {
+                                    AntigravityHaptics.selection()
+                                    openArtifactURI(uri)
                                 }
-                                .buttonStyle(.plain)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    AntigravityFileIconView(
+                                        path: media.uri ?? media.label,
+                                        size: 14,
+                                        style: .bare
+                                    )
+                                    Text(media.label)
+                                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                        .foregroundStyle(AntigravityTheme.inkReading)
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, PocketIonSpacing.s10)
+                                .frame(height: 28)
+                                .background(AntigravityTheme.attachmentChipFill, in: Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(AntigravityTheme.attachmentChipBorder, lineWidth: 1)
+                                )
+                                .fixedSize(horizontal: true, vertical: false)
                             }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    ViewThatFits(in: .horizontal) {
+                        chipsRow
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            chipsRow
                         }
                     }
                 }
@@ -316,14 +321,17 @@ public struct UserPromptContextBubbleView: View {
                             )
                         }
                     } else {
+                        let thumbnailSide: CGFloat = 88
+                        let stripWidth = CGFloat(imageMedia.count) * thumbnailSide
+                            + CGFloat(max(0, imageMedia.count - 1)) * PocketIonSpacing.s8
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: PocketIonSpacing.s8) {
                                 ForEach(Array(imageMedia.enumerated()), id: \.element.id) { idx, media in
                                     StepMediaThumbnailView(
                                         media: media,
                                         store: store,
-                                        width: 88,
-                                        height: 88,
+                                        width: thumbnailSide,
+                                        height: thumbnailSide,
                                         cornerRadius: 14
                                     ) {
                                         openImagePreview(
@@ -336,6 +344,8 @@ public struct UserPromptContextBubbleView: View {
                                 }
                             }
                         }
+                        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                        .frame(maxWidth: stripWidth)
                     }
                 }
 
@@ -350,11 +360,15 @@ public struct UserPromptContextBubbleView: View {
                         }
 
                         if !parsedPrompt.remainingChips.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: PocketIonSpacing.s6) {
-                                    ForEach(parsedPrompt.remainingChips, id: \.self) { chip in
-                                        PromptCapsulePillView(capsule: chip)
-                                    }
+                            let chipsRow = HStack(spacing: PocketIonSpacing.s6) {
+                                ForEach(parsedPrompt.remainingChips, id: \.self) { chip in
+                                    PromptCapsulePillView(capsule: chip)
+                                }
+                            }
+                            ViewThatFits(in: .horizontal) {
+                                chipsRow
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    chipsRow
                                 }
                             }
                         }

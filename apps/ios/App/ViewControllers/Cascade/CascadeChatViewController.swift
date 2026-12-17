@@ -47,6 +47,29 @@ public struct CascadeChatViewController: View {
         var hasSettledInitialScrollSnapshot: Bool = false
         var lastExplicitScrollToBottomUptime: TimeInterval = 0
         var deferredOlderLoadAction: (@MainActor () -> Void)? = nil
+        var isLocalPagePrepInFlight: Bool = false
+        var localPagePrepTask: Task<Void, Never>? = nil
+        var localPagePrepToken: UInt64 = 0
+        var isAwaitingTopReveal: Bool = false
+        var topRevealToken: UInt64 = 0
+        var topRevealWatcherTask: Task<Void, Never>? = nil
+        var lastViewportHeightPts: Double = 800.0
+        var lastDistanceFromBottomPts: Double = 0.0
+
+        func beginTopRevealWindow() -> UInt64 {
+            topRevealWatcherTask?.cancel()
+            topRevealWatcherTask = nil
+            topRevealToken &+= 1
+            isAwaitingTopReveal = true
+            return topRevealToken
+        }
+
+        func endTopRevealWindow(token: UInt64) {
+            if topRevealToken == token {
+                isAwaitingTopReveal = false
+                topRevealWatcherTask = nil
+            }
+        }
 
         func cancelAutoScrollSettle() {
             autoScrollSettleTask?.cancel()
@@ -59,6 +82,14 @@ public struct CascadeChatViewController: View {
         func cancelAllTasks() {
             olderMessagesLoadTask?.cancel()
             olderMessagesLoadTask = nil
+            localPagePrepTask?.cancel()
+            localPagePrepTask = nil
+            localPagePrepToken &+= 1
+            isLocalPagePrepInFlight = false
+            topRevealWatcherTask?.cancel()
+            topRevealWatcherTask = nil
+            topRevealToken &+= 1
+            isAwaitingTopReveal = false
             isTopPaginationSentinelVisible = false
             deferredOlderLoadAction = nil
             cancelAutoScrollSettle()
@@ -82,6 +113,7 @@ public struct CascadeChatViewController: View {
     @State private var isTurnStopped: Bool = false
     @State private var anchoredTopItemId: String? = nil
     @State private var anchoredHiddenPrefixCount: Int = 0
+    @State private var hiddenSuffixCount: Int = 0
     @State private var lastTotalDisplayItemCount: Int = 0
     @State private var windowStateCascadeId: String = ""
     @State private var isLoadingOlderMessages: Bool = false
@@ -370,17 +402,11 @@ public struct CascadeChatViewController: View {
         if isPullRefreshing {
             return nil
         }
-        if isLoadingOlderMessages {
-            return (
-                lang.t("Loading older messages...", "正在加载更早消息..."),
-                "chat-loading-older-pill"
-            )
-        }
-        if isLoadingEarlierServerHistoryForActiveCascade {
-            return (
-                lang.t("Loading earlier messages...", "正在加载更早消息..."),
-                "chat-loading-earlier-pill"
-            )
+        // Local immediate expansion never flashes a floating loading pill (zero flicker).
+        // Remote earlier-history catch-up renders in the stable-layout top feedback row
+        // (`.loadEarlierServerHistory`) to avoid duplicate banners.
+        if isLoadingEarlierServerHistoryForActiveCascade && hasUnloadedServerHistoryPrefix {
+            return nil
         }
         guard isShowingHistoryLoadPill else { return nil }
         if isActivelyConnectingForChat {
@@ -573,11 +599,23 @@ public struct CascadeChatViewController: View {
         scrollProxy: ScrollViewProxy,
         allItemIds: [String],
         currentHiddenPrefixCount: Int,
-        anchorItemId: String?
+        anchorItemId: String?,
+        pageSize: Int = ChatTailWindowPolicy.defaultPageSize,
+        triggerDistanceFromTopPts: Double? = nil
     ) {
-        guard !isLoadingOlderMessages, !isPullRefreshing else { return }
+        guard !isPullRefreshing else { return }
+        guard !scrollBookkeeping.isLocalPagePrepInFlight else { return }
         guard currentHiddenPrefixCount > 0 else { return }
 
+        let prepStartNs = DispatchTime.now().uptimeNanoseconds
+        if let triggerDistanceFromTopPts {
+            store.historyPagingEngine.instrumentation.recordLocalExpandTriggered(
+                distanceFromTopPts: triggerDistanceFromTopPts
+            )
+        }
+        scrollBookkeeping.localPagePrepToken &+= 1
+        let prepToken = scrollBookkeeping.localPagePrepToken
+        scrollBookkeeping.isLocalPagePrepInFlight = true
         isLoadingOlderMessages = true
         scrollBookkeeping.autoScrollSettleTask?.cancel()
         scrollBookkeeping.autoScrollSettleTask = nil
@@ -587,41 +625,332 @@ public struct CascadeChatViewController: View {
         scrollBookkeeping.isAutoScrollPinnedSnapshot = false
         store.isAutoScrollPinnedToBottom = false
         scrollBookkeeping.olderMessagesLoadTask?.cancel()
+        scrollBookkeeping.localPagePrepTask?.cancel()
 
-        // Expand immediately without an artificial sleep so `anchorItemId` cannot go stale
-        // while the user is still flinging upward or live updates mutate the list.
+        // Separate prepare from commit: compute expanded prefix & bounded tail trim deterministically.
+        // Never blocked by unrelated remote `store.isLoadingSteps`, dragging, or deceleration.
+        let targetCascadeId = store.activeCascadeId
         let expanded = ChatTailWindowPolicy.expandOlderPage(
             itemIds: allItemIds,
             currentHiddenPrefixCount: currentHiddenPrefixCount,
-            pageSize: ChatTailWindowPolicy.defaultPageSize
+            pageSize: pageSize
         )
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            anchoredTopItemId = expanded.anchoredTopItemId
-            anchoredHiddenPrefixCount = expanded.hiddenPrefixCount
-            lastTotalDisplayItemCount = allItemIds.count
-        }
-        scrollBookkeeping.olderMessagesLoadTask = Task { @MainActor in
-            await Task.yield()
-            guard !Task.isCancelled else {
-                isLoadingOlderMessages = false
-                return
+        let env = store.currentPagingEnvironmentState(
+            for: targetCascadeId,
+            isPullRefreshing: isPullRefreshing,
+            isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix
+        )
+        let nextHiddenSuffix = ChatTailWindowPolicy.boundedHiddenSuffixCount(
+            totalItemCount: allItemIds.count,
+            hiddenPrefixCount: expanded.hiddenPrefixCount,
+            currentHiddenSuffixCount: hiddenSuffixCount,
+            maxRenderedItems: env.maxRenderedDisplayItems,
+            isPinnedToBottom: false,
+            distanceFromBottomPts: scrollBookkeeping.lastDistanceFromBottomPts,
+            viewportHeightPts: scrollBookkeeping.lastViewportHeightPts
+        )
+
+        let newlyRevealedCount = max(0, currentHiddenPrefixCount - expanded.hiddenPrefixCount)
+        let shouldPrepOffMain = !store.isVerificationMode && newlyRevealedCount > 40
+        let commitExpandedWindow: @MainActor () -> Void = {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                anchoredTopItemId = expanded.anchoredTopItemId
+                anchoredHiddenPrefixCount = expanded.hiddenPrefixCount
+                hiddenSuffixCount = nextHiddenSuffix
+                lastTotalDisplayItemCount = allItemIds.count
             }
-            #if canImport(UIKit)
-            let usesCollectionView = !isStaticESDDFixtureView && scrollBookkeeping.timelineController != nil
-            #else
-            let usesCollectionView = false
-            #endif
-            if !usesCollectionView, let anchorItemId {
-                var snapTx = Transaction()
-                snapTx.disablesAnimations = true
-                withTransaction(snapTx) {
-                    scrollProxy.scrollTo(anchorItemId, anchor: .top)
+            let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds &- prepStartNs) / 1_000_000.0
+            store.historyPagingEngine.instrumentation.recordLocalPrepLatency(ms: elapsedMs)
+
+            scrollBookkeeping.olderMessagesLoadTask = Task { @MainActor in
+                await Task.yield()
+                defer {
+                    if scrollBookkeeping.localPagePrepToken == prepToken {
+                        isLoadingOlderMessages = false
+                        scrollBookkeeping.isLocalPagePrepInFlight = false
+                    }
+                }
+                guard !Task.isCancelled,
+                      scrollBookkeeping.localPagePrepToken == prepToken,
+                      store.activeCascadeId == targetCascadeId else { return }
+                #if canImport(UIKit)
+                let usesCollectionView = !isStaticESDDFixtureView && scrollBookkeeping.timelineController != nil
+                #else
+                let usesCollectionView = false
+                #endif
+                if !usesCollectionView, let anchorItemId {
+                    var snapTx = Transaction()
+                    snapTx.disablesAnimations = true
+                    withTransaction(snapTx) {
+                        scrollProxy.scrollTo(anchorItemId, anchor: .top)
+                    }
                 }
             }
-            isLoadingOlderMessages = false
         }
+
+        if shouldPrepOffMain {
+            let itemsSlice = Array(store.displayItems[expanded.hiddenPrefixCount..<min(currentHiddenPrefixCount, store.displayItems.count)])
+            let expandedGroups = store.expandedEvidenceGroupIds
+            let revealedFullGroups = store.revealedFullEvidenceGroupIds
+            let trailingId = allItemIds.last
+            scrollBookkeeping.localPagePrepTask = Task { @MainActor in
+                // Pre-warm flattened row metadata off-main before committing window expansion.
+                _ = await Task.detached(priority: .userInitiated) {
+                    CascadeTimelineRow.flatten(
+                        items: itemsSlice,
+                        expandedEvidenceGroupIds: expandedGroups,
+                        trailingDisplayItemId: trailingId,
+                        revealedFullEvidenceGroupIds: revealedFullGroups,
+                        initialExpandedStepLimit: CascadeTimelineRow.defaultInitialExpandedStepLimit
+                    )
+                }.value
+                guard !Task.isCancelled,
+                      scrollBookkeeping.localPagePrepToken == prepToken,
+                      store.activeCascadeId == targetCascadeId else {
+                    if scrollBookkeeping.localPagePrepToken == prepToken {
+                        isLoadingOlderMessages = false
+                        scrollBookkeeping.isLocalPagePrepInFlight = false
+                    }
+                    return
+                }
+                commitExpandedWindow()
+            }
+        } else {
+            commitExpandedWindow()
+        }
+    }
+
+    @MainActor
+    private func dispatchExplicitEarlierHistoryReveal(
+        cascadeId: String,
+        beforeStepIndex: Int? = nil,
+        pageSize: Int? = nil
+    ) {
+        let revealToken = scrollBookkeeping.beginTopRevealWindow()
+        let loadTask = store.requestEarlierHistoryPage(
+            cascadeId: cascadeId,
+            triggerSource: .explicitTopOrRetry,
+            beforeStepIndex: beforeStepIndex,
+            pageSize: pageSize,
+            applyToVisibleTimeline: true
+        )
+        guard let loadTask else {
+            scrollBookkeeping.endTopRevealWindow(token: revealToken)
+            return
+        }
+        scrollBookkeeping.topRevealWatcherTask = Task { @MainActor in
+            await loadTask.value
+            // Yield once so SwiftUI resolves any newly prepended prefix before disarming reveal,
+            // and always clear on failure/cancellation/no-progress so speculative prefetches never leak.
+            await Task.yield()
+            scrollBookkeeping.endTopRevealWindow(token: revealToken)
+        }
+    }
+
+    @MainActor
+    private func handleQuantizedScrollViewport(
+        signals: ViewportScrollSignals,
+        topContentRowId: String?,
+        distanceFromBottomPts: Double,
+        scrollProxy: ScrollViewProxy,
+        allDisplayItems: [CascadeDisplayItem],
+        allItemIds: [String],
+        hiddenPrefixCount: Int,
+        hasUnloadedServerHistoryPrefix: Bool
+    ) {
+        let targetCid = store.activeCascadeId
+        guard !targetCid.isEmpty, !isStaticESDDFixtureView else { return }
+
+        scrollBookkeeping.lastViewportHeightPts = signals.viewportHeightPts
+        scrollBookkeeping.lastDistanceFromBottomPts = distanceFromBottomPts
+
+        // Re-expand trimmed bottom suffix smoothly when scrolling downward toward latest messages.
+        if hiddenSuffixCount > 0 && distanceFromBottomPts <= signals.viewportHeightPts * 1.5 {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                hiddenSuffixCount = ChatTailWindowPolicy.expandNewerPage(
+                    currentHiddenSuffixCount: hiddenSuffixCount,
+                    pageSize: ChatTailWindowPolicy.defaultPageSize
+                )
+            }
+        }
+
+        let oldestLoadedStepIdx = store.activeSteps.first?.stepIndex ?? 0
+        let contiguousCacheFloor = store.cachedContiguousFloorBefore(
+            cascadeId: targetCid,
+            beforeStepIndex: oldestLoadedStepIdx
+        )
+        let knownTotalSteps = max(0, store.activeSummary?.stepCount ?? 0)
+        let stepMetrics = StepWindowMetrics(
+            oldestLoadedStepIndex: oldestLoadedStepIdx,
+            oldestContiguousCachedStepIndex: contiguousCacheFloor,
+            knownTotalStepCount: knownTotalSteps,
+            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
+        )
+        let bufferedSteps = stepMetrics.bufferedCachedStepsAboveLoaded
+        let estimatedHiddenHeight = Double(hiddenPrefixCount + bufferedSteps)
+            * ChatHistoryPagingConstants.defaultEstimatedDisplayItemHeightPts
+        let localMetrics = LocalDisplayWindowMetrics(
+            totalLocalDisplayItemCount: allDisplayItems.count,
+            hiddenLocalPrefixItemCount: hiddenPrefixCount,
+            estimatedHiddenPrefixHeightPts: estimatedHiddenHeight
+        )
+        let scope = store.currentPagingScopeKey(for: targetCid)
+        let env = store.currentPagingEnvironmentState(
+            for: targetCid,
+            isPullRefreshing: isPullRefreshing,
+            isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix
+        )
+
+        let decision = store.historyPagingEngine.evaluate(
+            scope: scope,
+            viewport: signals,
+            steps: stepMetrics,
+            localWindow: localMetrics,
+            env: env,
+            triggerSource: .scrollProgress,
+            localPageSize: ChatTailWindowPolicy.defaultPageSize
+        )
+
+        if decision.cancelSpeculativePrefetch {
+            store.cancelSpeculativeHistoryPrefetch(
+                cascadeId: targetCid,
+                reason: decision.cancelReason ?? "fast-downward-reversal"
+            )
+            scrollBookkeeping.isAwaitingTopReveal = false
+        }
+
+        // 1. Pure-local expansion (never blocked by `store.isLoadingSteps`, drag, or deceleration).
+        if decision.localExpandPlan.shouldExpand {
+            loadOlderMessages(
+                scrollProxy: scrollProxy,
+                allItemIds: allItemIds,
+                currentHiddenPrefixCount: hiddenPrefixCount,
+                anchorItemId: topContentRowId,
+                pageSize: decision.localExpandPlan.pageSize,
+                triggerDistanceFromTopPts: signals.distanceToLocalTopPts
+            )
+        } else if hiddenPrefixCount == 0
+                    && bufferedSteps > 0
+                    && signals.hasSettledInitialScroll
+                    && !signals.isProgrammaticOrBottomSnap
+                    && !signals.isPinnedToBottom
+                    && signals.distanceToLocalTopPts <= decision.localExpandPlan.localThresholdPts
+                    && !scrollBookkeeping.isLocalPagePrepInFlight {
+            // Seamlessly reveal already-prefetched contiguous range cache into active timeline (zero network wait!).
+            scrollBookkeeping.localPagePrepToken &+= 1
+            let prepToken = scrollBookkeeping.localPagePrepToken
+            let revealToken = scrollBookkeeping.beginTopRevealWindow()
+            scrollBookkeeping.isLocalPagePrepInFlight = true
+            scrollBookkeeping.localPagePrepTask?.cancel()
+            scrollBookkeeping.localPagePrepTask = Task { @MainActor in
+                defer {
+                    if scrollBookkeeping.localPagePrepToken == prepToken {
+                        scrollBookkeeping.isLocalPagePrepInFlight = false
+                    }
+                    scrollBookkeeping.endTopRevealWindow(token: revealToken)
+                }
+                _ = await store.revealCachedEarlierHistoryPage(
+                    cascadeId: targetCid,
+                    maxSteps: env.recommendedRemotePageSteps
+                )
+                await Task.yield()
+            }
+        }
+
+        // 2. Unified remote relay dispatch (prefetch-to-cache even when hiddenPrefixCount > 0, or explicit pull-past-top).
+        switch decision.remotePrefetchPlan.action {
+        case .prefetchToCache:
+            if let range = decision.remotePrefetchPlan.targetRange {
+                store.requestEarlierHistoryPage(
+                    cascadeId: targetCid,
+                    triggerSource: decision.remotePrefetchPlan.triggerSource,
+                    beforeStepIndex: range.endExclusive,
+                    pageSize: range.length,
+                    applyToVisibleTimeline: false
+                )
+            }
+        case .explicitLoad:
+            scrollBookkeeping.isAutoScrollPinnedSnapshot = false
+            store.isAutoScrollPinnedToBottom = false
+            if let range = decision.remotePrefetchPlan.targetRange {
+                dispatchExplicitEarlierHistoryReveal(
+                    cascadeId: targetCid,
+                    beforeStepIndex: range.endExclusive,
+                    pageSize: range.length
+                )
+            }
+        case .cancelSpeculative:
+            store.cancelSpeculativeHistoryPrefetch(
+                cascadeId: targetCid,
+                reason: decision.remotePrefetchPlan.reason
+            )
+        case .none:
+            break
+        }
+    }
+
+    @MainActor
+    private func runUnifiedIdleEarlierHistoryPrefetch(
+        hiddenPrefixCount: Int,
+        hasUnloadedServerHistoryPrefix: Bool
+    ) async {
+        let targetCid = store.activeCascadeId
+        guard !targetCid.isEmpty, hasSettledInitialScroll, hasUnloadedServerHistoryPrefix else { return }
+        guard idlePreloadedCascadeId != targetCid else { return }
+
+        let evaluateIdle: @MainActor () -> RemotePrefetchPlan = {
+            let oldestLoaded = store.activeSteps.first?.stepIndex ?? 0
+            let contiguousFloor = store.cachedContiguousFloorBefore(cascadeId: targetCid, beforeStepIndex: oldestLoaded)
+            let knownTotal = max(0, store.activeSummary?.stepCount ?? 0)
+            let stepsMetrics = StepWindowMetrics(
+                oldestLoadedStepIndex: oldestLoaded,
+                oldestContiguousCachedStepIndex: contiguousFloor,
+                knownTotalStepCount: knownTotal,
+                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
+            )
+            let localMetrics = LocalDisplayWindowMetrics(
+                totalLocalDisplayItemCount: store.displayItems.count,
+                hiddenLocalPrefixItemCount: hiddenPrefixCount,
+                estimatedHiddenPrefixHeightPts: Double(hiddenPrefixCount) * ChatHistoryPagingConstants.defaultEstimatedDisplayItemHeightPts
+            )
+            let viewport = ViewportScrollSignals(
+                viewportHeightPts: scrollBookkeeping.lastViewportHeightPts,
+                distanceToLocalTopPts: scrollBookkeeping.lastViewportHeightPts * 2.0,
+                upwardVelocityPtsPerSec: 0.0,
+                isPinnedToBottom: store.isAutoScrollPinnedToBottom,
+                hasSettledInitialScroll: hasSettledInitialScroll
+            )
+            return store.historyPagingEngine.evaluate(
+                scope: store.currentPagingScopeKey(for: targetCid),
+                viewport: viewport,
+                steps: stepsMetrics,
+                localWindow: localMetrics,
+                env: store.currentPagingEnvironmentState(
+                    for: targetCid,
+                    isPullRefreshing: isPullRefreshing,
+                    isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix
+                ),
+                triggerSource: .postEntryIdle
+            ).remotePrefetchPlan
+        }
+
+        guard evaluateIdle().action == .prefetchToCache else { return }
+        try? await Task.sleep(nanoseconds: ChatHistoryPagingConstants.idlePrefetchDelayNanoseconds)
+        guard !Task.isCancelled, store.activeCascadeId == targetCid else { return }
+        let settledPlan = evaluateIdle()
+        guard settledPlan.action == .prefetchToCache, let range = settledPlan.targetRange else { return }
+        idlePreloadedCascadeId = targetCid
+        store.requestEarlierHistoryPage(
+            cascadeId: targetCid,
+            triggerSource: .postEntryIdle,
+            beforeStepIndex: range.endExclusive,
+            pageSize: range.length,
+            applyToVisibleTimeline: false
+        )
     }
 
     @MainActor
@@ -646,7 +975,19 @@ public struct CascadeChatViewController: View {
         if forceSettle {
             scrollBookkeeping.olderMessagesLoadTask?.cancel()
             scrollBookkeeping.olderMessagesLoadTask = nil
+            scrollBookkeeping.localPagePrepTask?.cancel()
+            scrollBookkeeping.localPagePrepTask = nil
+            scrollBookkeeping.localPagePrepToken &+= 1
+            scrollBookkeeping.isLocalPagePrepInFlight = false
+            scrollBookkeeping.topRevealWatcherTask?.cancel()
+            scrollBookkeeping.topRevealWatcherTask = nil
+            scrollBookkeeping.topRevealToken &+= 1
+            scrollBookkeeping.isAwaitingTopReveal = false
             isLoadingOlderMessages = false
+            if hiddenSuffixCount != 0 {
+                hiddenSuffixCount = 0
+            }
+            store.cancelSpeculativeHistoryPrefetch(cascadeId: store.activeCascadeId, reason: "scroll-to-bottom")
             scrollBookkeeping.isAutoScrollPinnedSnapshot = true
             store.isAutoScrollPinnedToBottom = true
         } else if scrollBookkeeping.isForceSettlingAutoScroll {
@@ -716,12 +1057,18 @@ public struct CascadeChatViewController: View {
         switch entry {
         case .loadEarlier:
             Button {
-                loadOlderMessages(
-                    scrollProxy: scrollProxy,
-                    allItemIds: allItemIds,
-                    currentHiddenPrefixCount: hiddenPrefixCount,
-                    anchorItemId: firstRenderedItemId
-                )
+                if hiddenPrefixCount > 0 {
+                    loadOlderMessages(
+                        scrollProxy: scrollProxy,
+                        allItemIds: allItemIds,
+                        currentHiddenPrefixCount: hiddenPrefixCount,
+                        anchorItemId: firstRenderedItemId
+                    )
+                } else {
+                    scrollBookkeeping.isAutoScrollPinnedSnapshot = false
+                    store.isAutoScrollPinnedToBottom = false
+                    dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
+                }
             } label: {
                 Color.clear
                     .frame(maxWidth: .infinity)
@@ -731,63 +1078,103 @@ public struct CascadeChatViewController: View {
             .buttonStyle(.plain)
             .accessibilityLabel(lang.t("Load earlier messages", "加载更早消息"))
             .accessibilityIdentifier("btn-load-earlier-messages")
-        case .loadEarlierServerHistory(_, let isLoading, let errorMessage):
-            let hasError = errorMessage != nil && !isLoading
-            HStack {
-                Spacer(minLength: 0)
-                Button {
-                    guard !isLoading else { return }
-                    scrollBookkeeping.isAutoScrollPinnedSnapshot = false
-                    store.isAutoScrollPinnedToBottom = false
-                    store.loadFullHistoryForCascade(store.activeCascadeId)
-                } label: {
-                    HStack(spacing: 6) {
-                        if isLoading {
-                            ProgressView()
-                                .controlSize(.mini)
-                                .tint(AntigravityTheme.textSecondary)
-                        } else if hasError {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 12, weight: .medium))
-                        } else {
-                            Image(systemName: "clock.arrow.circlepath")
-                                .font(.system(size: 12, weight: .medium))
+        case .loadEarlierServerHistory(_, let isLoading, let errorMessage, let feedbackKind):
+            if feedbackKind == .endOfHistory {
+                HStack(spacing: 8) {
+                    Rectangle()
+                        .fill(AntigravityTheme.glassHairline.opacity(0.6))
+                        .frame(height: 0.5)
+                    Text(lang.t("Beginning of conversation", "已到对话开头"))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(AntigravityTheme.inkMuted)
+                        .fixedSize()
+                    Rectangle()
+                        .fill(AntigravityTheme.glassHairline.opacity(0.6))
+                        .frame(height: 0.5)
+                }
+                .frame(minHeight: 34)
+                .padding(.horizontal, 12)
+                .padding(.top, 4)
+                .padding(.bottom, 8)
+                .accessibilityIdentifier("chat-beginning-of-conversation")
+            } else {
+                let hasError = (feedbackKind == .retryableError || errorMessage != nil) && !isLoading
+                let isOfflineNotice = (feedbackKind == .offlineCachedOnly) && !isLoading && !hasError
+                HStack {
+                    Spacer(minLength: 0)
+                    Button {
+                        guard !isLoading, !isOfflineNotice else { return }
+                        scrollBookkeeping.isAutoScrollPinnedSnapshot = false
+                        store.isAutoScrollPinnedToBottom = false
+                        store.clearHistoryPagingFailureBoundary(for: store.activeCascadeId)
+                        dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isLoading {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .tint(AntigravityTheme.textSecondary)
+                            } else if hasError {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 12, weight: .medium))
+                            } else if isOfflineNotice {
+                                Image(systemName: "wifi.slash")
+                                    .font(.system(size: 12, weight: .medium))
+                            } else {
+                                Image(systemName: "clock.arrow.circlepath")
+                                    .font(.system(size: 12, weight: .medium))
+                            }
+                            Text(
+                                isLoading
+                                    ? lang.t("Loading earlier messages...", "正在加载更早消息...")
+                                    : (
+                                        hasError
+                                            ? lang.t("Retry loading earlier messages", "加载失败，点击重试")
+                                            : (
+                                                isOfflineNotice
+                                                    ? lang.t("Offline · showing cached messages", "离线 · 仅显示已缓存消息")
+                                                    : lang.t("Load earlier messages", "加载更早消息")
+                                            )
+                                    )
+                            )
+                            .font(.system(size: 12.5, weight: .medium))
+                            .lineLimit(1)
                         }
-                        Text(
-                            isLoading
-                                ? lang.t("Loading earlier messages...", "正在加载更早消息...")
-                                : (
-                                    hasError
-                                        ? lang.t("Retry loading earlier messages", "加载失败，点击重试")
-                                        : lang.t("Load earlier messages", "加载更早消息")
+                        .foregroundStyle(
+                            hasError
+                                ? AntigravityTheme.statusError
+                                : (isOfflineNotice ? AntigravityTheme.inkMuted : AntigravityTheme.textSecondary)
+                        )
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .frame(minHeight: 32)
+                        .background(AntigravityTheme.surfaceElevated.opacity(0.9), in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .stroke(
+                                    (hasError ? AntigravityTheme.statusError.opacity(0.45) : AntigravityTheme.glassHairline.opacity(0.65)),
+                                    lineWidth: 0.75
                                 )
                         )
-                        .font(.system(size: 12.5, weight: .medium))
                     }
-                    .foregroundStyle(hasError ? AntigravityTheme.statusError : AntigravityTheme.textSecondary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(AntigravityTheme.surfaceElevated.opacity(0.9), in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .stroke(
-                                (hasError ? AntigravityTheme.statusError.opacity(0.45) : AntigravityTheme.glassHairline.opacity(0.65)),
-                                lineWidth: 0.75
+                    .buttonStyle(.plain)
+                    .disabled(isLoading || isOfflineNotice)
+                    .accessibilityLabel(
+                        hasError
+                            ? lang.t("Retry loading earlier messages", "加载失败，点击重试")
+                            : (
+                                isOfflineNotice
+                                    ? lang.t("Offline · showing cached messages", "离线 · 仅显示已缓存消息")
+                                    : lang.t("Load earlier messages", "加载更早消息")
                             )
                     )
+                    .accessibilityIdentifier("btn-load-earlier-server-history")
+                    Spacer(minLength: 0)
                 }
-                .buttonStyle(.plain)
-                .disabled(isLoading)
-                .accessibilityLabel(
-                    hasError
-                        ? lang.t("Retry loading earlier messages", "加载失败，点击重试")
-                        : lang.t("Load earlier messages", "加载更早消息")
-                )
-                .accessibilityIdentifier("btn-load-earlier-server-history")
-                Spacer(minLength: 0)
+                .frame(minHeight: 44)
+                .padding(.top, 4)
+                .padding(.bottom, 8)
             }
-            .padding(.top, 4)
-            .padding(.bottom, 8)
         case .singleStep(
             let step,
             let isTrailingItem,
@@ -1188,144 +1575,6 @@ public struct CascadeChatViewController: View {
             showClock: liveStatus.showsClock
         )
     }
-
-    private func buildTimelineEntries(
-        renderedRows: [CascadeTimelineRow],
-        firstRenderedRowId: String?,
-        hiddenPrefixCount: Int,
-        hasUnloadedServerHistoryPrefix: Bool,
-        isCurrentTargetHostOnline: Bool,
-        latestConversationalStepIndex: Int,
-        lastUserStepIndex: Int?,
-        assistantFooterEligibleStepIds: Set<String>,
-        subagentWaitings: [CascadeStep],
-        inlineSubagentWaitings: [CascadeStep]
-    ) -> [ChatTimelineEntry] {
-        var entries: [ChatTimelineEntry] = []
-        entries.reserveCapacity(renderedRows.count + inlineSubagentWaitings.count + 3)
-        let earlierHistoryFailure = activeEarlierHistoryFailure
-        let isLoadingEarlierServer = isLoadingEarlierServerHistoryForActiveCascade || store.isLoadingSteps
-        if hiddenPrefixCount > 0 {
-            entries.append(.loadEarlier(hiddenCount: hiddenPrefixCount))
-        } else if hasUnloadedServerHistoryPrefix,
-                  let firstStepIdx = store.activeSteps.first?.stepIndex,
-                  firstStepIdx > 0 {
-            entries.append(
-                .loadEarlierServerHistory(
-                    earlierCount: firstStepIdx,
-                    isLoading: isLoadingEarlierServer,
-                    errorMessage: earlierHistoryFailure?.message
-                )
-            )
-        }
-        for row in renderedRows {
-            let isFirstRow = (row.id == firstRenderedRowId)
-            switch row {
-            case .singleStep(let step, let isTrailingItem):
-                entries.append(
-                    .singleStep(
-                        step: step,
-                        isTrailingItem: isTrailingItem,
-                        isFirstRow: isFirstRow,
-                        feedback: store.feedbackKind(for: step),
-                        isTargetHostOnline: isCurrentTargetHostOnline,
-                        isCloudConversation: isActiveSessionCloud,
-                        hasWorkspace: activeWorkspaceHasUri,
-                        latestConversationalStepIndex: latestConversationalStepIndex,
-                        lastUserStepIndex: lastUserStepIndex,
-                        isForkingConversation: store.isForkingConversation,
-                        showAssistantFooter: assistantFooterEligibleStepIds.contains(step.id),
-                        isLatestAssistantReply: step.id == latestAssistantReplyStepId
-                    )
-                )
-            case .evidenceGroupHeader(
-                let groupId,
-                let stepCount,
-                let hasActiveStep,
-                let metadata,
-                let currentStep,
-                let isExpanded,
-                let isTrailingItem
-            ):
-                let isActivelyStreamingTrailing = isTrailingItem && store.isCascadeStreaming
-                entries.append(
-                    .evidenceGroupHeader(
-                        groupId: groupId,
-                        stepCount: stepCount,
-                        hasActiveStep: hasActiveStep,
-                        metadata: metadata,
-                        currentStep: currentStep,
-                        resolvedOutcome: resolvedEvidenceOutcome(
-                            metadata: metadata,
-                            isTrailingItem: isTrailingItem
-                        ),
-                        isExpanded: isExpanded,
-                        isTrailingItem: isTrailingItem,
-                        isFirstRow: isFirstRow,
-                        isPlanExpanded: store.expandedStepPlanGroupIds.contains(groupId),
-                        isActivelyStreamingTrailing: isActivelyStreamingTrailing
-                    )
-                )
-            case .evidenceStepRow(let groupId, let step, let position):
-                entries.append(
-                    .evidenceStepRow(
-                        groupId: groupId,
-                        step: step,
-                        position: position,
-                        isTerminalExpanded: store.isTerminalOutputExpanded(for: step)
-                    )
-                )
-            case .evidenceShowMoreRow(let groupId, let remainingCount):
-                entries.append(
-                    .evidenceShowMoreRow(
-                        groupId: groupId,
-                        remainingCount: remainingCount
-                    )
-                )
-            }
-        }
-        if !subagentWaitings.isEmpty {
-            entries.append(.subagentBlockedHeader(count: subagentWaitings.count))
-            for subStep in inlineSubagentWaitings {
-                entries.append(.subagentWaiting(subStep))
-            }
-        }
-        let isHeaderOffline = store.hasPairedBackend && (!store.isDeviceNetworkReachable || !isActiveSessionHostOnline)
-        if let trailingLiveEntry = resolvedTrailingLiveRunningEntry(
-            renderedRows: renderedRows,
-            isHeaderOffline: isHeaderOffline
-        ) {
-            entries.append(trailingLiveEntry)
-        }
-        let queuedInlineSlots = mappedQueuedInlineSlots()
-        if !queuedInlineSlots.isEmpty && !isStaticESDDFixtureView {
-            let captionState: QueuedInlineCaptionState = {
-                if store.isEditingQueuedMessage { return .editingInPlace }
-                if isHeaderOffline { return .offline(hostName: activeHostDisplayName) }
-                return .online
-            }()
-            entries.append(
-                .queuedInlineSection(
-                    slots: queuedInlineSlots,
-                    editingItemId: store.editingQueuedMessageId,
-                    captionState: captionState
-                )
-            )
-        }
-        if isHeaderOffline && activePendingDraft == nil && !isStaticESDDFixtureView {
-            entries.append(
-                .offlineReconnecting(
-                    isNoInternet: store.hasPairedBackend && !store.isDeviceNetworkReachable,
-                    hostName: activeHostDisplayName,
-                    lastUpdatedAt: resolvedOfflineLastUpdatedAt,
-                    pendingOutboxCount: store.pendingOutboxCount,
-                    isUncachedEmpty: !store.isBrandNewEmptyCascade(store.activeCascadeId) && store.activeSteps.isEmpty
-                )
-            )
-        }
-        return entries
-    }
-
     private var latestAssistantReplyStepId: String? {
         store.activeSteps.last {
             ($0.type == .plannerResponse || $0.type == .notifyUser)
@@ -1352,640 +1601,7 @@ public struct CascadeChatViewController: View {
         }
     }
 
-    private func computeTimelineRenderFingerprint(
-        allDisplayItemsCount: Int,
-        hiddenPrefixCount: Int,
-        hasUnloadedServerHistoryPrefix: Bool,
-        renderedRowsCount: Int,
-        isCurrentTargetHostOnline: Bool,
-        latestConversationalStepIndex: Int,
-        lastUserStepIndex: Int?,
-        assistantFooterEligibleCount: Int,
-        inlineSubagentWaitingsCount: Int
-    ) -> Int {
-        var hasher = Hasher()
-        hasher.combine(store.displayItemsRevisionByCascadeId[store.activeCascadeId] ?? 0)
-        hasher.combine(store.timelineInteractionRevision)
-        hasher.combine(allDisplayItemsCount)
-        hasher.combine(hiddenPrefixCount)
-        hasher.combine(hasUnloadedServerHistoryPrefix)
-        hasher.combine(hasUnloadedServerHistoryPrefix && (isLoadingEarlierServerHistoryForActiveCascade || store.isLoadingSteps))
-        hasher.combine(activeEarlierHistoryFailure?.message)
-        hasher.combine(renderedRowsCount)
-        hasher.combine(store.isCascadeStreaming)
-        hasher.combine(store.isSendingActiveMessage)
-        hasher.combine(store.activeTurnLatestFocus)
-        hasher.combine(store.activeFailedSend != nil)
-        hasher.combine(isTurnStopped)
-        hasher.combine(isCurrentTargetHostOnline)
-        hasher.combine(isActiveSessionCloud)
-        hasher.combine(activeWorkspaceHasUri)
-        hasher.combine(latestConversationalStepIndex)
-        hasher.combine(lastUserStepIndex)
-        hasher.combine(store.isForkingConversation)
-        hasher.combine(assistantFooterEligibleCount)
-        hasher.combine(store.expandedEvidenceGroupIds.count)
-        hasher.combine(store.revealedFullEvidenceGroupIds.count)
-        hasher.combine(store.expandedStepPlanGroupIds.count)
-        hasher.combine(store.expandedTerminalStepIds.count)
-        hasher.combine(store.collapsedFailedTerminalStepIds.count)
-        hasher.combine(store.stepFeedbackByStepId.count)
-        hasher.combine(inlineSubagentWaitingsCount)
-        return hasher.finalize()
-    }
-
-    private func liveTimelineCollectionSection(
-        scrollProxy: ScrollViewProxy,
-        allDisplayItems: [CascadeDisplayItem],
-        allItemIds: [String],
-        renderedItems: [CascadeDisplayItem],
-        renderedRows: [CascadeTimelineRow],
-        firstRenderedRowId: String?,
-        trailingDisplayItemId: String?,
-        hiddenPrefixCount: Int,
-        hasUnloadedServerHistoryPrefix: Bool,
-        isCurrentTargetHostOnline: Bool,
-        latestConversationalStepIndex: Int,
-        lastUserStepIndex: Int?,
-        assistantFooterEligibleStepIds: Set<String>,
-        isPullToRefreshEnabled: Bool
-    ) -> some View {
-        let subagentWaitings = store.activeSubagentWaitingSteps
-        let dockedWaitingKey: String? = {
-            guard !isTurnStopped,
-                  let docked = store.pendingWaitingStep,
-                  docked.effectiveRequestedInteraction != nil else { return nil }
-            return docked.waitingInteractionKey
-        }()
-        let inlineSubagentWaitings = subagentWaitings.filter {
-            $0.waitingInteractionKey != dockedWaitingKey && $0.effectiveRequestedInteraction != nil
-        }
-        let timelineEntries = buildTimelineEntries(
-            renderedRows: renderedRows,
-            firstRenderedRowId: firstRenderedRowId,
-            hiddenPrefixCount: hiddenPrefixCount,
-            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
-            isCurrentTargetHostOnline: isCurrentTargetHostOnline,
-            latestConversationalStepIndex: latestConversationalStepIndex,
-            lastUserStepIndex: lastUserStepIndex,
-            assistantFooterEligibleStepIds: assistantFooterEligibleStepIds,
-            subagentWaitings: subagentWaitings,
-            inlineSubagentWaitings: inlineSubagentWaitings
-        )
-        let timelineRenderFingerprint = computeTimelineRenderFingerprint(
-            allDisplayItemsCount: allDisplayItems.count,
-            hiddenPrefixCount: hiddenPrefixCount,
-            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
-            renderedRowsCount: renderedRows.count,
-            isCurrentTargetHostOnline: isCurrentTargetHostOnline,
-            latestConversationalStepIndex: latestConversationalStepIndex,
-            lastUserStepIndex: lastUserStepIndex,
-            assistantFooterEligibleCount: assistantFooterEligibleStepIds.count,
-            inlineSubagentWaitingsCount: inlineSubagentWaitings.count
-        )
-        let liveLineEntryId: String? = timelineEntries.last(where: { entry in
-            if case .evidenceGroupHeader(
-                _, _, _, _, let currentStep, _, let isExpanded, let isTrailing, _, _, let isActivelyStreamingTrailing
-            ) = entry {
-                return isTrailing && isActivelyStreamingTrailing && !isExpanded && currentStep != nil
-            }
-            if case .trailingLiveRunning = entry {
-                return true
-            }
-            return false
-        })?.id
-        return ChatTimelineCollectionView(
-            cascadeId: store.activeCascadeId,
-            entries: timelineEntries,
-            renderFingerprint: timelineRenderFingerprint,
-            expandedEvidenceGroupCount: store.expandedEvidenceGroupIds.count,
-            topContentInset: max(56, topFloatingChromeHeight),
-            isPullToRefreshEnabled: isPullToRefreshEnabled,
-            hiddenPrefixCount: hiddenPrefixCount,
-            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
-            firstRenderedItemId: renderedItems.first?.id,
-            liveLineItemId: liveLineEntryId,
-            isAutoScrollPinnedToBottom: store.isAutoScrollPinnedToBottom,
-            scrollToBottomNonce: store.userScrollToBottomNonce,
-            onAttachController: { controller in
-                scrollBookkeeping.timelineController = controller
-            },
-            onPullToRefresh: {
-                await performPullToRefresh(hiddenPrefixCount: hiddenPrefixCount)
-            },
-            onOcclusionChanged: { occluded in
-                scrollBookkeeping.latestScrollLayoutSnapshot = ChatScrollLayoutSnapshot(
-                    contentHeight: scrollBookkeeping.latestScrollLayoutSnapshot.contentHeight,
-                    containerHeight: max(1, scrollBookkeeping.latestScrollLayoutSnapshot.containerHeight),
-                    isOccluded: occluded
-                )
-                if scrollOverlayState.isContentOccludedBelowComposer != occluded {
-                    scrollOverlayState.isContentOccludedBelowComposer = occluded
-                }
-            },
-            onLiveLineVisibilityChanged: { isVisible in
-                if scrollOverlayState.isLiveLineVisible != isVisible {
-                    scrollOverlayState.isLiveLineVisible = isVisible
-                }
-            },
-            onUserScrollingChanged: { userDriving in
-                scrollBookkeeping.isUserScrolling = userDriving
-                if userDriving {
-                    scrollBookkeeping.cancelAutoScrollSettle()
-                }
-            },
-            onAutoScrollPinnedChanged: { isPinned in
-                scrollBookkeeping.isAutoScrollPinnedSnapshot = isPinned
-                if store.isAutoScrollPinnedToBottom != isPinned {
-                    store.isAutoScrollPinnedToBottom = isPinned
-                }
-                if scrollOverlayState.isPinnedToBottom != isPinned {
-                    scrollOverlayState.isPinnedToBottom = isPinned
-                }
-            },
-            onTriggerLoadOlder: { anchorId in
-                if hasSettledInitialScroll
-                    && !isLoadingOlderMessages
-                    && !isPullRefreshing
-                    && !scrollBookkeeping.isSettlingAutoScroll
-                    && !store.isLoadingSteps
-                    && !isAwaitingHistoricalPrefix
-                    && !store.isAutoScrollPinnedToBottom {
-                    loadOlderMessages(
-                        scrollProxy: scrollProxy,
-                        allItemIds: allItemIds,
-                        currentHiddenPrefixCount: hiddenPrefixCount,
-                        anchorItemId: anchorId
-                    )
-                }
-            },
-            onTriggerLoadEarlierServerHistory: { isPullingPastTopEdge in
-                let firstStepIdx = store.activeSteps.first?.stepIndex ?? 0
-                let shouldLoad = ChatEarlierServerHistoryAutoLoadPolicy.shouldAutoLoad(
-                    hasSettledInitialScroll: hasSettledInitialScroll,
-                    hiddenPrefixCount: hiddenPrefixCount,
-                    hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
-                    firstStepIndex: firstStepIdx,
-                    isAutoScrollPinnedToBottom: store.isAutoScrollPinnedToBottom,
-                    isPullingPastTopEdge: isPullingPastTopEdge,
-                    isWithinPreloadThreshold: true,
-                    isLoadingSteps: store.isLoadingSteps,
-                    isLoadingEarlierServerHistory: isLoadingEarlierServerHistoryForActiveCascade,
-                    isLoadingOlderMessages: isLoadingOlderMessages,
-                    isPullRefreshing: isPullRefreshing,
-                    isSettlingAutoScroll: scrollBookkeeping.isSettlingAutoScroll,
-                    isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
-                    isNetworkReachable: store.isDeviceNetworkReachable && !store.isNetworkingSuspended,
-                    failedBeforeStepIndex: activeEarlierHistoryFailure?.beforeStepIndex
-                )
-                guard shouldLoad else { return }
-                scrollBookkeeping.isAutoScrollPinnedSnapshot = false
-                store.isAutoScrollPinnedToBottom = false
-                store.loadFullHistoryForCascade(store.activeCascadeId)
-            },
-            cellContent: { entry in
-                timelineCellView(
-                    for: entry,
-                    scrollProxy: scrollProxy,
-                    allItemIds: allItemIds,
-                    hiddenPrefixCount: hiddenPrefixCount,
-                    firstRenderedItemId: renderedItems.first?.id
-                )
-                .environment(\.antigravityInspectArtifact) { uri in
-                    inspectedArtifactURI = uri
-                }
-                .environment(\.antigravityOpenImagePreview) { presentation in
-                    imagePreviewPresentation = presentation
-                }
-                .environment(\.antigravityShowDesktopOnlyLinkNotice) { kind in
-                    desktopOnlyLinkNotice = kind
-                }
-                // `UIHostingConfiguration` cells don't inherit custom SwiftUI
-                // environment, so forward the Duo profile for the 720pt readable measure.
-                .antigravityReadableContentWidth()
-                .environment(\.antigravityDuoLayoutProfile, duoLayout)
-            }
-        )
-    }
-
-    private var staticEsddShowcaseScrollView: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 9) {
-                staticRateLimiterShowcaseBody
-                Color.clear
-                    .frame(height: 1)
-                    .id("chat-bottom-anchor")
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .antigravityReadableContentWidth()
-        }
-        .id("chat-scroll-esdd")
-        .scrollBounceBehavior(.always, axes: .vertical)
-        .scrollDismissesKeyboard(.interactively)
-        .antigravityTrackBottomOcclusion(
-            isOccluded: Binding(
-                get: { scrollOverlayState.isContentOccludedBelowComposer },
-                set: { scrollOverlayState.isContentOccludedBelowComposer = $0 }
-            ),
-            isUserScrolling: Binding(
-                get: { scrollBookkeeping.isUserScrolling },
-                set: { scrollBookkeeping.isUserScrolling = $0 }
-            )
-        ) { isPinned in
-            scrollBookkeeping.isAutoScrollPinnedSnapshot = isPinned
-            if store.isAutoScrollPinnedToBottom != isPinned {
-                store.isAutoScrollPinnedToBottom = isPinned
-            }
-            if scrollOverlayState.isPinnedToBottom != isPinned {
-                scrollOverlayState.isPinnedToBottom = isPinned
-            }
-        }
-    }
     #endif
-
-    @ViewBuilder
-    private func chatStatusBannersSection(
-        scrollProxy: ScrollViewProxy,
-        hasDisplayItems: Bool,
-        lastUserStepIndex: Int?
-    ) -> some View {
-        let hasInlineFailed = hasInlineFailedBubble(lastUserStepIndex: lastUserStepIndex)
-        if store.isForkingConversation {
-            let progressText: String = {
-                switch store.forkProgressTarget {
-                case .newWorktree:
-                    return lang.t(
-                        "Creating git worktree for the forked conversation...",
-                        "正在为分叉对话创建 Git Worktree…"
-                    )
-                case .newWorkspace:
-                    return lang.t(
-                        "Creating workspace for the forked conversation...",
-                        "正在为分叉对话创建工作区…"
-                    )
-                default:
-                    return lang.t(
-                        "Creating the forked conversation...",
-                        "正在创建分叉对话…"
-                    )
-                }
-            }()
-            HStack(alignment: .center, spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                    .tint(AntigravityTheme.accentPeriwinkle)
-                Text(progressText)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(2)
-                Spacer(minLength: 4)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(AntigravityTheme.surfaceCard)
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .padding(.horizontal, 14)
-            .padding(.bottom, 6)
-            .accessibilityIdentifier("chat-fork-progress-banner")
-        }
-
-        if let forkWarning = store.forkWarningBannerText, !forkWarning.isEmpty {
-            HStack(alignment: .center, spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.statusWaiting)
-                Text(forkWarning)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(4)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-                Button(lang.t("Dismiss", "关闭")) {
-                    store.dismissForkWarning()
-                }
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(AntigravityTheme.textSecondary)
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("chat-fork-warning-dismiss")
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(AntigravityTheme.surfaceCard)
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(AntigravityTheme.statusWaiting.opacity(0.4), lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .padding(.horizontal, 14)
-            .padding(.bottom, 6)
-            .accessibilityIdentifier("chat-fork-warning-banner")
-        }
-
-        let hasInlineDockedApprovalFailure = !isStaticESDDFixtureView
-            && store.pendingWaitingStep.flatMap { store.approvalFailureMessage(for: $0) } != nil
-        let shouldHideDuplicateApprovalBanner = hasInlineDockedApprovalFailure
-            && (store.stepLoadErrorText?.hasPrefix("Approval failed:") == true)
-        if hasDisplayItems, !hasInlineFailed, !shouldHideDuplicateApprovalBanner, let errText = store.stepLoadErrorText {
-            chatInlineErrorBanner(errText: errText)
-        }
-
-        let activeLiveApprovalTakeover: (step: CascadeStep, req: RequestedInteraction)? = {
-            guard !isStaticESDDFixtureView,
-                  activePendingDraft == nil,
-                  !isTurnStopped,
-                  let waitingStep = store.pendingWaitingStep,
-                  let waitingReq = waitingStep.effectiveRequestedInteraction,
-                  waitingReq.kind != .askQuestion,
-                  waitingReq.kind != .elicitation else { return nil }
-            return (waitingStep, waitingReq)
-        }()
-
-        if !isStaticESDDFixtureView,
-           activePendingDraft == nil,
-           !isTurnStopped,
-           activeLiveApprovalTakeover == nil,
-           let waitingStep = store.pendingWaitingStep,
-           let waitingReq = waitingStep.effectiveRequestedInteraction,
-           (waitingReq.kind == .askQuestion || waitingReq.kind == .elicitation) {
-            dockedQuestionPromptCard(for: waitingStep, requested: waitingReq)
-                .padding(.horizontal, 14)
-                .padding(.top, 6)
-                .padding(.bottom, 2)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-        }
-    }
-
-    private func chatTranscriptScrollReader(
-        allDisplayItems: [CascadeDisplayItem],
-        allItemIds: [String],
-        tailWindow: ChatTailWindowResolution,
-        renderedItems: [CascadeDisplayItem],
-        renderedRows: [CascadeTimelineRow],
-        firstRenderedRowId: String?,
-        trailingDisplayItemId: String?,
-        hiddenPrefixCount: Int,
-        hasUnloadedServerHistoryPrefix: Bool,
-        isCurrentTargetHostOnline: Bool,
-        latestConversationalStepIndex: Int,
-        lastUserStepIndex: Int?,
-        assistantFooterEligibleStepIds: Set<String>,
-        isPullToRefreshEnabled: Bool,
-        floatingPill: (title: String, accessibilityId: String)?
-    ) -> some View {
-        ScrollViewReader { scrollProxy in
-            ZStack(alignment: .top) {
-                if !isStaticESDDFixtureView && allDisplayItems.isEmpty {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 9) {
-                            emptyOrLoadingSessionCard
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .antigravityReadableContentWidth()
-                        .background(
-                            ChatScrollViewPullToRefreshBridge(
-                                isEnabled: isPullToRefreshEnabled
-                            ) {
-                                await performPullToRefresh(hiddenPrefixCount: hiddenPrefixCount)
-                            }
-                        )
-                    }
-                    .scrollBounceBehavior(.always, axes: .vertical)
-                    .scrollDismissesKeyboard(.interactively)
-                } else {
-                    Group {
-                        #if canImport(UIKit)
-                        if !isStaticESDDFixtureView {
-                            liveTimelineCollectionSection(
-                                scrollProxy: scrollProxy,
-                                allDisplayItems: allDisplayItems,
-                                allItemIds: allItemIds,
-                                renderedItems: renderedItems,
-                                renderedRows: renderedRows,
-                                firstRenderedRowId: firstRenderedRowId,
-                                trailingDisplayItemId: trailingDisplayItemId,
-                                hiddenPrefixCount: hiddenPrefixCount,
-                                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
-                                isCurrentTargetHostOnline: isCurrentTargetHostOnline,
-                                latestConversationalStepIndex: latestConversationalStepIndex,
-                                lastUserStepIndex: lastUserStepIndex,
-                                assistantFooterEligibleStepIds: assistantFooterEligibleStepIds,
-                                isPullToRefreshEnabled: isPullToRefreshEnabled
-                            )
-                        } else {
-                            staticEsddShowcaseScrollView
-                        }
-                        #else
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 9) {
-                                staticRateLimiterShowcaseBody
-                                Color.clear
-                                    .frame(height: 1)
-                                    .id("chat-bottom-anchor")
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .antigravityReadableContentWidth()
-                        }
-                        .id(isStaticESDDFixtureView ? "chat-scroll-esdd" : "chat-scroll-\(store.activeCascadeId)")
-                        #endif
-                    }
-                    .onAppear {
-                        windowStateCascadeId = store.activeCascadeId
-                        anchoredTopItemId = tailWindow.nextAnchoredTopItemId
-                        anchoredHiddenPrefixCount = tailWindow.nextAnchoredHiddenPrefixCount
-                        lastTotalDisplayItemCount = allDisplayItems.count
-                        if isStaticESDDFixtureView {
-                            scrollProxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
-                            DispatchQueue.main.async {
-                                scrollProxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
-                            }
-                        }
-                    }
-                    .task(id: store.activeCascadeId) {
-                        guard !isStaticESDDFixtureView else { return }
-                        let targetCascadeId = store.activeCascadeId
-                        guard anchoredCascadeId != targetCascadeId else {
-                            if !hasSettledInitialScroll {
-                                hasSettledInitialScroll = true
-                                scrollBookkeeping.hasSettledInitialScrollSnapshot = true
-                            }
-                            return
-                        }
-                        await settleInitialScrollToBottom(
-                            scrollProxy: scrollProxy,
-                            cascadeId: targetCascadeId
-                        )
-                    }
-                    .onChange(of: store.userScrollToBottomNonce) { _, _ in
-                        guard !isStaticESDDFixtureView else { return }
-                        windowStateCascadeId = store.activeCascadeId
-                        anchoredTopItemId = tailWindow.nextAnchoredTopItemId
-                        anchoredHiddenPrefixCount = tailWindow.nextAnchoredHiddenPrefixCount
-                        lastTotalDisplayItemCount = allDisplayItems.count
-                        scrollToBottom(
-                            scrollProxy: scrollProxy,
-                            forceSettle: true
-                        )
-                    }
-                    .onChange(of: streamingFollowSignature) { _, _ in
-                        handleStreamingFollowChange(
-                            scrollProxy: scrollProxy,
-                            tailWindow: tailWindow,
-                            allDisplayItemsCount: allDisplayItems.count
-                        )
-                    }
-                    .onDisappear {
-                        scrollBookkeeping.cancelAutoScrollSettle()
-                    }
-                    .onChange(of: store.isCascadeStreaming) { wasStreaming, nowStreaming in
-                        if wasStreaming && !nowStreaming {
-                            store.flushNextQueuedMessageIfIdle()
-                        }
-                    }
-                    .onChange(of: store.isLiveBackendConnected) { _, connected in
-                        if connected && !store.isCascadeStreaming {
-                            store.flushNextQueuedMessageIfIdle()
-                        }
-                    }
-                    .onAppear {
-                        if !store.isCascadeStreaming {
-                            store.flushNextQueuedMessageIfIdle()
-                        }
-                    }
-                    .task(
-                        id: idleEarlierHistoryTaskKey(
-                            hiddenPrefixCount: hiddenPrefixCount,
-                            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
-                        )
-                    ) {
-                        await runIdleEarlierHistoryPreload(
-                            hiddenPrefixCount: hiddenPrefixCount,
-                            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
-                        )
-                    }
-                }
-            }
-            .overlay(alignment: .top) {
-                ZStack(alignment: .top) {
-                    if let floatingPill {
-                        AntigravityFloatingLoadingPill(
-                            title: floatingPill.title,
-                            isAnimated: shouldAnimateLive
-                        )
-                        .padding(.top, 10)
-                        .allowsHitTesting(false)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                        .accessibilityIdentifier(floatingPill.accessibilityId)
-                    }
-                }
-                .animation(.easeOut(duration: 0.2), value: floatingPill?.title)
-            }
-            .antigravityDismissKeyboardOnTap(
-                isEnabled: !draftState.isAutocompletePopupVisible
-            )
-            .modifier(
-                CascadeScrollToBottomOverlayHost(
-                    overlayState: scrollOverlayState,
-                    isBaseEligible: isStaticESDDFixtureView || hasSettledInitialScroll,
-                    hasItems: isStaticESDDFixtureView || !allDisplayItems.isEmpty,
-                    accessibilityLabel: lang.t("Scroll to bottom", "滚动到底部"),
-                    isAnimated: shouldAnimateLive
-                ) {
-                    scrollBookkeeping.deferredOlderLoadAction = nil
-                    if isStaticESDDFixtureView {
-                        scrollProxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
-                    } else {
-                        scrollToBottom(
-                            scrollProxy: scrollProxy,
-                            forceSettle: true,
-                            preferTrailingAnchor: true
-                        )
-                    }
-                }
-            )
-            .environment(\.antigravityInspectArtifact) { uri in
-                inspectedArtifactURI = uri
-            }
-            .environment(\.antigravityOpenImagePreview) { presentation in
-                imagePreviewPresentation = presentation
-            }
-            .environment(\.antigravityShowDesktopOnlyLinkNotice) { kind in
-                desktopOnlyLinkNotice = kind
-            }
-
-            chatStatusBannersSection(
-                scrollProxy: scrollProxy,
-                hasDisplayItems: !allDisplayItems.isEmpty,
-                lastUserStepIndex: lastUserStepIndex
-            )
-        }
-    }
-
-    private func handleStreamingFollowChange(
-        scrollProxy: ScrollViewProxy,
-        tailWindow: ChatTailWindowResolution,
-        allDisplayItemsCount: Int
-    ) {
-        let didBackfillHistoryPrepend = tailWindow.didBackfillHistoryPrepend
-        let didGrowTotalCount = allDisplayItemsCount > lastTotalDisplayItemCount
-        windowStateCascadeId = store.activeCascadeId
-        anchoredTopItemId = tailWindow.nextAnchoredTopItemId
-        anchoredHiddenPrefixCount = tailWindow.nextAnchoredHiddenPrefixCount
-        lastTotalDisplayItemCount = allDisplayItemsCount
-
-        guard !isStaticESDDFixtureView,
-              !scrollBookkeeping.isUserScrolling,
-              store.isAutoScrollPinnedToBottom else { return }
-
-        if didBackfillHistoryPrepend {
-            scrollBookkeeping.olderMessagesLoadTask?.cancel()
-            scrollBookkeeping.olderMessagesLoadTask = nil
-            isLoadingOlderMessages = false
-            scrollToBottom(
-                scrollProxy: scrollProxy,
-                forceSettle: true
-            )
-            if !isAwaitingHistoricalPrefix {
-                anchoredCascadeId = store.activeCascadeId
-                hasSettledInitialScroll = true
-                scrollBookkeeping.hasSettledInitialScrollSnapshot = true
-            }
-            return
-        }
-
-        guard !isLoadingOlderMessages else { return }
-        if !hasSettledInitialScroll {
-            if didGrowTotalCount
-                || store.isCascadeStreaming
-                || scrollOverlayState.isContentOccludedBelowComposer
-                || scrollBookkeeping.latestScrollLayoutSnapshot.isOccluded {
-                snapToBottomEdge(scrollProxy: scrollProxy)
-            }
-            if !isAwaitingHistoricalPrefix && !store.isLoadingSteps {
-                anchoredCascadeId = store.activeCascadeId
-                hasSettledInitialScroll = true
-                scrollBookkeeping.hasSettledInitialScrollSnapshot = true
-            }
-            return
-        }
-        if !store.isCascadeStreaming
-            && !didGrowTotalCount
-            && !scrollOverlayState.isContentOccludedBelowComposer
-            && !scrollBookkeeping.latestScrollLayoutSnapshot.isOccluded {
-            return
-        }
-        scrollToBottom(
-            scrollProxy: scrollProxy,
-            forceSettle: false
-        )
-    }
 
     private func runOfflineReconnectWatch() async {
         guard !store.isVerificationMode,
@@ -2014,65 +1630,6 @@ public struct CascadeChatViewController: View {
             }
             try? await Task.sleep(nanoseconds: intervalNs)
         }
-    }
-
-    private func runIdleEarlierHistoryPreload(
-        hiddenPrefixCount: Int,
-        hasUnloadedServerHistoryPrefix: Bool
-    ) async {
-        let targetCid = store.activeCascadeId
-        guard !targetCid.isEmpty else { return }
-        let firstStepIdx = store.activeSteps.first?.stepIndex ?? 0
-        let eligibleNow = ChatEarlierServerHistoryAutoLoadPolicy.shouldIdlePreload(
-            hasSettledInitialScroll: hasSettledInitialScroll,
-            hiddenPrefixCount: hiddenPrefixCount,
-            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
-            firstStepIndex: firstStepIdx,
-            isCascadeStreaming: store.isCascadeStreaming,
-            isLoadingSteps: store.isLoadingSteps,
-            isLoadingEarlierServerHistory: isLoadingEarlierServerHistoryForActiveCascade,
-            isLoadingOlderMessages: isLoadingOlderMessages,
-            isPullRefreshing: isPullRefreshing,
-            isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
-            isNetworkReachable: store.isDeviceNetworkReachable && !store.isNetworkingSuspended,
-            isLowPowerMode: store.isLowPowerModeEnabled,
-            isVerificationMode: store.isVerificationMode,
-            isCloudSession: isActiveSessionCloud,
-            hasAlreadyIdlePreloaded: idlePreloadedCascadeId == targetCid,
-            failedBeforeStepIndex: activeEarlierHistoryFailure?.beforeStepIndex
-        )
-        guard eligibleNow else { return }
-        try? await Task.sleep(nanoseconds: ChatEarlierServerHistoryAutoLoadPolicy.idlePreloadDelayNanoseconds)
-        guard !Task.isCancelled, store.activeCascadeId == targetCid else { return }
-        let settledFirstIdx = store.activeSteps.first?.stepIndex ?? 0
-        let stillEligible = ChatEarlierServerHistoryAutoLoadPolicy.shouldIdlePreload(
-            hasSettledInitialScroll: hasSettledInitialScroll,
-            hiddenPrefixCount: hiddenPrefixCount,
-            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
-            firstStepIndex: settledFirstIdx,
-            isCascadeStreaming: store.isCascadeStreaming,
-            isLoadingSteps: store.isLoadingSteps,
-            isLoadingEarlierServerHistory: isLoadingEarlierServerHistoryForActiveCascade,
-            isLoadingOlderMessages: isLoadingOlderMessages,
-            isPullRefreshing: isPullRefreshing,
-            isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
-            isNetworkReachable: store.isDeviceNetworkReachable && !store.isNetworkingSuspended,
-            isLowPowerMode: store.isLowPowerModeEnabled,
-            isVerificationMode: store.isVerificationMode,
-            isCloudSession: isActiveSessionCloud,
-            hasAlreadyIdlePreloaded: idlePreloadedCascadeId == targetCid,
-            failedBeforeStepIndex: activeEarlierHistoryFailure?.beforeStepIndex
-        )
-        guard stillEligible else { return }
-        idlePreloadedCascadeId = targetCid
-        store.loadFullHistoryForCascade(targetCid, silentBackgroundPreload: true)
-    }
-
-    private func idleEarlierHistoryTaskKey(
-        hiddenPrefixCount: Int,
-        hasUnloadedServerHistoryPrefix: Bool
-    ) -> String {
-        "\(store.activeCascadeId)|\(hasSettledInitialScroll)|\(hasUnloadedServerHistoryPrefix)|\(hiddenPrefixCount)|\(store.isCascadeStreaming)"
     }
 
     private var activeWorkspaceHasUri: Bool {
@@ -2223,12 +1780,22 @@ public struct CascadeChatViewController: View {
             previousTotalCount: isSameWindowCascade ? lastTotalDisplayItemCount : 0,
             pageSize: ChatTailWindowPolicy.defaultPageSize,
             disableWindowing: store.isVerificationMode && !store.isLiveBackendConnected,
-            revealPrependedPrefix: !store.isAutoScrollPinnedToBottom
+            revealPrependedPrefix: !store.isAutoScrollPinnedToBottom && scrollBookkeeping.isAwaitingTopReveal
         )
         let hiddenPrefixCount = tailWindow.hiddenPrefixCount
-        let renderedItems = hiddenPrefixCount > 0
-            ? Array(allDisplayItems.dropFirst(hiddenPrefixCount))
-            : allDisplayItems
+        let effectiveHiddenSuffixCount: Int = {
+            guard isSameWindowCascade, !store.isAutoScrollPinnedToBottom, hiddenSuffixCount > 0 else { return 0 }
+            let availableAfterPrefix = max(0, allDisplayItems.count - hiddenPrefixCount)
+            return min(hiddenSuffixCount, max(0, availableAfterPrefix - ChatTailWindowPolicy.defaultPageSize))
+        }()
+        let renderedItems: [CascadeDisplayItem] = {
+            if hiddenPrefixCount == 0 && effectiveHiddenSuffixCount == 0 {
+                return allDisplayItems
+            }
+            let start = min(hiddenPrefixCount, allDisplayItems.count)
+            let end = max(start, allDisplayItems.count - effectiveHiddenSuffixCount)
+            return Array(allDisplayItems[start..<end])
+        }()
         let trailingDisplayItemId = allDisplayItems.last?.id
         let renderedRows = CascadeTimelineRow.flatten(
             items: renderedItems,
@@ -2309,17 +1876,40 @@ public struct CascadeChatViewController: View {
                                     var entries: [ChatTimelineEntry] = []
                                     entries.reserveCapacity(renderedRows.count + inlineSubagentWaitings.count + 3)
                                     let earlierHistoryFailure = activeEarlierHistoryFailure
-                                    let isLoadingEarlierServer = isLoadingEarlierServerHistoryForActiveCascade || store.isLoadingSteps
+                                    let isLoadingEarlierServer = isLoadingEarlierServerHistoryForActiveCascade
+                                    let bufferedCachedSteps = store.bufferedCachedStepsAboveLoaded(for: store.activeCascadeId)
+                                    let firstStepIdx = store.activeSteps.first?.stepIndex ?? 0
                                     if hiddenPrefixCount > 0 {
                                         entries.append(.loadEarlier(hiddenCount: hiddenPrefixCount))
-                                    } else if hasUnloadedServerHistoryPrefix,
-                                              let firstStepIdx = store.activeSteps.first?.stepIndex,
-                                              firstStepIdx > 0 {
+                                    } else if bufferedCachedSteps > 0 {
+                                        entries.append(.loadEarlier(hiddenCount: bufferedCachedSteps))
+                                    } else if hasUnloadedServerHistoryPrefix, firstStepIdx > 0 {
+                                        let feedbackKind: ChatHistoryTopFeedbackKind = {
+                                            if isLoadingEarlierServer { return .loadingRemote }
+                                            if earlierHistoryFailure != nil { return .retryableError }
+                                            if !store.isDeviceNetworkReachable || store.isNetworkingSuspended {
+                                                return .offlineCachedOnly
+                                            }
+                                            return .none
+                                        }()
                                         entries.append(
                                             .loadEarlierServerHistory(
                                                 earlierCount: firstStepIdx,
                                                 isLoading: isLoadingEarlierServer,
-                                                errorMessage: earlierHistoryFailure?.message
+                                                errorMessage: earlierHistoryFailure?.message,
+                                                feedbackKind: feedbackKind
+                                            )
+                                        )
+                                    } else if !hasUnloadedServerHistoryPrefix
+                                                && firstStepIdx == 0
+                                                && allDisplayItems.count > ChatTailWindowPolicy.defaultPageSize
+                                                && !store.isAutoScrollPinnedToBottom {
+                                        entries.append(
+                                            .loadEarlierServerHistory(
+                                                earlierCount: 0,
+                                                isLoading: false,
+                                                errorMessage: nil,
+                                                feedbackKind: .endOfHistory
                                             )
                                         )
                                     }
@@ -2439,8 +2029,9 @@ public struct CascadeChatViewController: View {
                                     hasher.combine(latestAssistantReplyStepId)
                                     hasher.combine(allDisplayItems.count)
                                     hasher.combine(hiddenPrefixCount)
+                                    hasher.combine(effectiveHiddenSuffixCount)
                                     hasher.combine(hasUnloadedServerHistoryPrefix)
-                                    hasher.combine(hasUnloadedServerHistoryPrefix && (isLoadingEarlierServerHistoryForActiveCascade || store.isLoadingSteps))
+                                    hasher.combine(hasUnloadedServerHistoryPrefix && isLoadingEarlierServerHistoryForActiveCascade)
                                     hasher.combine(activeEarlierHistoryFailure?.message)
                                     hasher.combine(renderedRows.count)
                                     hasher.combine(store.isCascadeStreaming)
@@ -2489,10 +2080,12 @@ public struct CascadeChatViewController: View {
                                     isPullToRefreshEnabled: pullToRefreshPolicy.isRefreshControlEnabled,
                                     hiddenPrefixCount: hiddenPrefixCount,
                                     hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+                                    oldestLoadedStepIndex: store.activeSteps.first?.stepIndex ?? 0,
                                     firstRenderedItemId: renderedItems.first?.id,
                                     liveLineItemId: liveLineEntryId,
                                     isAutoScrollPinnedToBottom: store.isAutoScrollPinnedToBottom,
                                     scrollToBottomNonce: store.userScrollToBottomNonce,
+                                    hasSettledInitialScroll: hasSettledInitialScroll,
                                     onAttachController: { controller in
                                         controller?.onFirstVisibleContent = { [weak store] id in
                                             store?.kmpEngine?.recordChatOpenStage(cascadeId: id, stage: "visible")
@@ -2525,6 +2118,12 @@ public struct CascadeChatViewController: View {
                                     },
                                     onAutoScrollPinnedChanged: { isPinned in
                                         scrollBookkeeping.isAutoScrollPinnedSnapshot = isPinned
+                                        if isPinned {
+                                            scrollBookkeeping.isAwaitingTopReveal = false
+                                            if hiddenSuffixCount != 0 {
+                                                hiddenSuffixCount = 0
+                                            }
+                                        }
                                         if store.isAutoScrollPinnedToBottom != isPinned {
                                             store.isAutoScrollPinnedToBottom = isPinned
                                         }
@@ -2532,45 +2131,28 @@ public struct CascadeChatViewController: View {
                                             scrollOverlayState.isPinnedToBottom = isPinned
                                         }
                                     },
-                                    onTriggerLoadOlder: { anchorId in
-                                        if hasSettledInitialScroll
-                                            && !isLoadingOlderMessages
-                                            && !isPullRefreshing
-                                            && !scrollBookkeeping.isSettlingAutoScroll
-                                            && !store.isLoadingSteps
-                                            && !isAwaitingHistoricalPrefix
-                                            && !store.isAutoScrollPinnedToBottom {
-                                            loadOlderMessages(
-                                                scrollProxy: scrollProxy,
-                                                allItemIds: allItemIds,
-                                                currentHiddenPrefixCount: hiddenPrefixCount,
-                                                anchorItemId: anchorId
-                                            )
-                                        }
-                                    },
-                                    onTriggerLoadEarlierServerHistory: { isPullingPastTopEdge in
-                                        let firstStepIdx = store.activeSteps.first?.stepIndex ?? 0
-                                        let shouldLoad = ChatEarlierServerHistoryAutoLoadPolicy.shouldAutoLoad(
-                                            hasSettledInitialScroll: hasSettledInitialScroll,
+                                    onScrollViewportChanged: { signals, topContentRowId, distanceFromBottomPts in
+                                        handleQuantizedScrollViewport(
+                                            signals: signals,
+                                            topContentRowId: topContentRowId,
+                                            distanceFromBottomPts: distanceFromBottomPts,
+                                            scrollProxy: scrollProxy,
+                                            allDisplayItems: allDisplayItems,
+                                            allItemIds: allItemIds,
                                             hiddenPrefixCount: hiddenPrefixCount,
-                                            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
-                                            firstStepIndex: firstStepIdx,
-                                            isAutoScrollPinnedToBottom: store.isAutoScrollPinnedToBottom,
-                                            isPullingPastTopEdge: isPullingPastTopEdge,
-                                            isWithinPreloadThreshold: true,
-                                            isLoadingSteps: store.isLoadingSteps,
-                                            isLoadingEarlierServerHistory: isLoadingEarlierServerHistoryForActiveCascade,
-                                            isLoadingOlderMessages: isLoadingOlderMessages,
-                                            isPullRefreshing: isPullRefreshing,
-                                            isSettlingAutoScroll: scrollBookkeeping.isSettlingAutoScroll,
-                                            isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
-                                            isNetworkReachable: store.isDeviceNetworkReachable && !store.isNetworkingSuspended,
-                                            failedBeforeStepIndex: activeEarlierHistoryFailure?.beforeStepIndex
+                                            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
                                         )
-                                        guard shouldLoad else { return }
-                                        scrollBookkeeping.isAutoScrollPinnedSnapshot = false
-                                        store.isAutoScrollPinnedToBottom = false
-                                        store.loadFullHistoryForCascade(store.activeCascadeId)
+                                    },
+                                    onRecordAnchorDrift: { driftPts in
+                                        store.historyPagingEngine.instrumentation.recordAnchorDrift(pts: driftPts)
+                                    },
+                                    onTopStallStateChanged: { isStalled in
+                                        let nowMs = store.historyPagingEngine.nowMonotonicMs()
+                                        if isStalled {
+                                            store.historyPagingEngine.instrumentation.beginTopStallIfNeeded(nowMs: nowMs)
+                                        } else {
+                                            store.historyPagingEngine.instrumentation.endTopStallIfActive(nowMs: nowMs)
+                                        }
                                     },
                                     cellContent: { entry in
                                         timelineCellView(
@@ -2765,53 +2347,11 @@ public struct CascadeChatViewController: View {
                                 store.flushNextQueuedMessageIfIdle()
                             }
                         }
-                        .task(id: "\(store.activeCascadeId)|\(hasSettledInitialScroll)|\(hasUnloadedServerHistoryPrefix)|\(hiddenPrefixCount)|\(store.isCascadeStreaming)") {
-                            let targetCid = store.activeCascadeId
-                            guard !targetCid.isEmpty else { return }
-                            let firstStepIdx = store.activeSteps.first?.stepIndex ?? 0
-                            let eligibleNow = ChatEarlierServerHistoryAutoLoadPolicy.shouldIdlePreload(
-                                hasSettledInitialScroll: hasSettledInitialScroll,
+                        .task(id: "\(store.activeCascadeId)|\(hasSettledInitialScroll)|\(hasUnloadedServerHistoryPrefix)|\(store.isCascadeStreaming)") {
+                            await runUnifiedIdleEarlierHistoryPrefetch(
                                 hiddenPrefixCount: hiddenPrefixCount,
-                                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
-                                firstStepIndex: firstStepIdx,
-                                isCascadeStreaming: store.isCascadeStreaming,
-                                isLoadingSteps: store.isLoadingSteps,
-                                isLoadingEarlierServerHistory: isLoadingEarlierServerHistoryForActiveCascade,
-                                isLoadingOlderMessages: isLoadingOlderMessages,
-                                isPullRefreshing: isPullRefreshing,
-                                isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
-                                isNetworkReachable: store.isDeviceNetworkReachable && !store.isNetworkingSuspended,
-                                isLowPowerMode: store.isLowPowerModeEnabled,
-                                isVerificationMode: store.isVerificationMode,
-                                isCloudSession: isActiveSessionCloud,
-                                hasAlreadyIdlePreloaded: idlePreloadedCascadeId == targetCid,
-                                failedBeforeStepIndex: activeEarlierHistoryFailure?.beforeStepIndex
+                                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
                             )
-                            guard eligibleNow else { return }
-                            try? await Task.sleep(nanoseconds: ChatEarlierServerHistoryAutoLoadPolicy.idlePreloadDelayNanoseconds)
-                            guard !Task.isCancelled, store.activeCascadeId == targetCid else { return }
-                            let settledFirstIdx = store.activeSteps.first?.stepIndex ?? 0
-                            let stillEligible = ChatEarlierServerHistoryAutoLoadPolicy.shouldIdlePreload(
-                                hasSettledInitialScroll: hasSettledInitialScroll,
-                                hiddenPrefixCount: hiddenPrefixCount,
-                                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
-                                firstStepIndex: settledFirstIdx,
-                                isCascadeStreaming: store.isCascadeStreaming,
-                                isLoadingSteps: store.isLoadingSteps,
-                                isLoadingEarlierServerHistory: isLoadingEarlierServerHistoryForActiveCascade,
-                                isLoadingOlderMessages: isLoadingOlderMessages,
-                                isPullRefreshing: isPullRefreshing,
-                                isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
-                                isNetworkReachable: store.isDeviceNetworkReachable && !store.isNetworkingSuspended,
-                                isLowPowerMode: store.isLowPowerModeEnabled,
-                                isVerificationMode: store.isVerificationMode,
-                                isCloudSession: isActiveSessionCloud,
-                                hasAlreadyIdlePreloaded: idlePreloadedCascadeId == targetCid,
-                                failedBeforeStepIndex: activeEarlierHistoryFailure?.beforeStepIndex
-                            )
-                            guard stillEligible else { return }
-                            idlePreloadedCascadeId = targetCid
-                            store.loadFullHistoryForCascade(targetCid, silentBackgroundPreload: true)
                         }
                     }
 
@@ -3169,9 +2709,6 @@ public struct CascadeChatViewController: View {
             .task(id: store.activeCascadeId) {
                 await handleActiveCascadeTask()
             }
-            .task(id: offlineReconnectWatchKey) {
-                await runOfflineReconnectWatch()
-            }
             .onDisappear {
                 handleChatDisappear()
             }
@@ -3200,6 +2737,7 @@ public struct CascadeChatViewController: View {
             windowStateCascadeId = store.activeCascadeId
             anchoredTopItemId = nil
             anchoredHiddenPrefixCount = 0
+            hiddenSuffixCount = 0
             lastTotalDisplayItemCount = 0
         }
         if anchoredCascadeId != store.activeCascadeId {
@@ -3244,6 +2782,7 @@ public struct CascadeChatViewController: View {
         pendingRevertStep = nil
         isRenameAlertPresented = false
         scrollBookkeeping.cancelAllTasks()
+        store.cancelSpeculativeHistoryPrefetch(cascadeId: store.activeCascadeId, reason: "chat-disappear")
         isLoadingOlderMessages = false
         isPullRefreshing = false
         if case .cascadeChat = store.activeRoute {
@@ -3254,6 +2793,7 @@ public struct CascadeChatViewController: View {
         windowStateCascadeId = ""
         anchoredTopItemId = nil
         anchoredHiddenPrefixCount = 0
+        hiddenSuffixCount = 0
         lastTotalDisplayItemCount = 0
         hasSettledInitialScroll = false
         scrollBookkeeping.hasSettledInitialScrollSnapshot = false
@@ -5742,7 +5282,12 @@ private struct ChatScrollViewPullToRefreshBridge: UIViewRepresentable {
 /// fields prevents expanded historical tool-call cards from reconfiguring on every streaming tick.
 private enum ChatTimelineEntry: Identifiable, Equatable {
     case loadEarlier(hiddenCount: Int)
-    case loadEarlierServerHistory(earlierCount: Int, isLoading: Bool, errorMessage: String?)
+    case loadEarlierServerHistory(
+        earlierCount: Int,
+        isLoading: Bool,
+        errorMessage: String?,
+        feedbackKind: ChatHistoryTopFeedbackKind
+    )
     case singleStep(
         step: CascadeStep,
         isTrailingItem: Bool,
@@ -5800,8 +5345,10 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         switch self {
         case .loadEarlier:
             return "btn-load-earlier-messages"
-        case .loadEarlierServerHistory:
-            return "btn-load-earlier-server-history"
+        case .loadEarlierServerHistory(_, _, _, let feedbackKind):
+            return feedbackKind == .endOfHistory
+                ? "chat-beginning-of-conversation"
+                : "btn-load-earlier-server-history"
         case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _):
             return "\(step.id)-\(step.type.rawValue)"
         case .evidenceGroupHeader(let groupId, _, _, _, _, _, _, _, _, _, _):
@@ -5915,18 +5462,23 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     private var isPullToRefreshEnabled: Bool = false
     private var hiddenPrefixCount: Int = 0
     private var hasUnloadedServerHistoryPrefix: Bool = false
+    private var oldestLoadedStepIndex: Int = 0
     private var firstRenderedItemId: String?
     private var liveLineItemId: String?
     private var isAutoScrollPinnedToBottom: Bool = true
+    private var hasSettledInitialScroll: Bool = false
     private var shouldPinToBottomOnLayout: Bool = false
     private var isAdjustingContentOffset: Bool = false
+    private var isInLayoutCallback: Bool = false
     private var isUserDragging: Bool = false
     private var lastReportedOccluded: Bool?
     private var lastReportedLiveLineVisible: Bool?
     private var lastBoundsHeight: CGFloat = 0
     private var isPerformingRefresh: Bool = false
-    private var pendingTopLoadAfterDeceleration: Bool = false
     private var isUpdatingFromSwiftUI: Bool = false
+    private var isTopStallActive: Bool = false
+    private var velocitySmoother = ChatScrollVelocitySmoother()
+    private var lastQuantizedScrollKey: ChatScrollQuantizedKey?
     private var activeApplyConfiguredIds: ((String) -> Void)?
 
     var onPullToRefresh: (@MainActor () async -> Void)?
@@ -5934,8 +5486,9 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     var onLiveLineVisibilityChanged: (@MainActor (Bool) -> Void)?
     var onUserScrollingChanged: (@MainActor (Bool) -> Void)?
     var onAutoScrollPinnedChanged: (@MainActor (Bool) -> Void)?
-    var onTriggerLoadOlder: (@MainActor (String?) -> Void)?
-    var onTriggerLoadEarlierServerHistory: (@MainActor (_ isPullingPastTopEdge: Bool) -> Void)?
+    var onScrollViewportChanged: (@MainActor (_ signals: ViewportScrollSignals, _ topContentRowId: String?, _ distanceFromBottomPts: Double) -> Void)?
+    var onRecordAnchorDrift: (@MainActor (_ driftPts: Double) -> Void)?
+    var onTopStallStateChanged: (@MainActor (_ isStalled: Bool) -> Void)?
     var configureCell: (@MainActor (UICollectionViewCell, ChatTimelineEntry) -> Void)?
 
     override func viewDidLoad() {
@@ -6054,7 +5607,9 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     }
 
     private func handleLayoutMetricsChanged(contentSizeChanged: Bool, boundsSizeChanged: Bool) {
-        guard let collectionView else { return }
+        guard let collectionView, !isInLayoutCallback else { return }
+        isInLayoutCallback = true
+        defer { isInLayoutCallback = false }
         if !isAdjustingContentOffset
             && !isUserDragging
             && !currentItemIds.isEmpty
@@ -6093,10 +5648,12 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         isPullToRefreshEnabled: Bool,
         hiddenPrefixCount: Int,
         hasUnloadedServerHistoryPrefix: Bool,
+        oldestLoadedStepIndex: Int,
         firstRenderedItemId: String?,
         liveLineItemId: String?,
         isAutoScrollPinnedToBottom: Bool,
-        scrollToBottomNonce: Int
+        scrollToBottomNonce: Int,
+        hasSettledInitialScroll: Bool
     ) {
         isUpdatingFromSwiftUI = true
         defer { isUpdatingFromSwiftUI = false }
@@ -6104,17 +5661,33 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             collectionView.contentInset.top = topContentInset
             collectionView.verticalScrollIndicatorInsets.top = topContentInset
         }
+        let boundaryChanged = (self.hiddenPrefixCount != hiddenPrefixCount)
+            || (self.oldestLoadedStepIndex != oldestLoadedStepIndex)
+            || (self.hasSettledInitialScroll != hasSettledInitialScroll)
         self.hiddenPrefixCount = hiddenPrefixCount
         self.hasUnloadedServerHistoryPrefix = hasUnloadedServerHistoryPrefix
+        self.oldestLoadedStepIndex = oldestLoadedStepIndex
         self.firstRenderedItemId = firstRenderedItemId
         self.liveLineItemId = liveLineItemId
         self.isAutoScrollPinnedToBottom = isAutoScrollPinnedToBottom
+        self.hasSettledInitialScroll = hasSettledInitialScroll
+        if boundaryChanged {
+            lastQuantizedScrollKey = nil
+        }
         syncRefreshControl(isEnabled: isPullToRefreshEnabled)
 
         let isFirstUpdate = lastCascadeId.isEmpty
         let didSwitchCascade = (cascadeId != lastCascadeId)
         let didRequestExplicitScroll = !isFirstUpdate && (scrollToBottomNonce != lastScrollToBottomNonce)
         self.lastScrollToBottomNonce = scrollToBottomNonce
+        if didSwitchCascade {
+            velocitySmoother.reset()
+            lastQuantizedScrollKey = nil
+            if isTopStallActive {
+                isTopStallActive = false
+                onTopStallStateChanged?(false)
+            }
+        }
 
         if !isAutoScrollPinnedToBottom && !didRequestExplicitScroll {
             shouldPinToBottomOnLayout = false
@@ -6283,10 +5856,48 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                         collectionView.contentSize.height + collectionView.adjustedContentInset.bottom - collectionView.bounds.height
                     )
                     let targetY = min(maxOffsetY, max(minOffsetY, newAttrs.frame.minY - anchor.topOffset))
-                    let wasAdjusting = isAdjustingContentOffset
-                    isAdjustingContentOffset = true
-                    defer { isAdjustingContentOffset = wasAdjusting }
-                    collectionView.setContentOffset(CGPoint(x: 0, y: targetY), animated: false)
+                    let deltaY = targetY - collectionView.contentOffset.y
+                    if abs(deltaY) > 0.5 {
+                        let wasAdjusting = isAdjustingContentOffset
+                        isAdjustingContentOffset = true
+                        defer { isAdjustingContentOffset = wasAdjusting }
+                        if collectionView.isDecelerating {
+                            // Preserve active fling inertia using UIKit's layout invalidation
+                            // `contentOffsetAdjustment` instead of `setContentOffset(_, animated: false)`,
+                            // which would cancel deceleration and stall continuous scrolling.
+                            let ctx = collectionView.collectionViewLayout.invalidationContext(forBoundsChange: collectionView.bounds)
+                            ctx.contentOffsetAdjustment = CGPoint(x: 0, y: deltaY)
+                            collectionView.collectionViewLayout.invalidateLayout(with: ctx)
+                            collectionView.layoutIfNeeded()
+                            if let postAttrs = collectionView.layoutAttributesForItem(at: newIndexPath) {
+                                let residual = (postAttrs.frame.minY - anchor.topOffset) - collectionView.contentOffset.y
+                                if abs(residual) > 2.0 {
+                                    let clampedOriginY = min(maxOffsetY, max(minOffsetY, collectionView.bounds.origin.y + residual))
+                                    collectionView.bounds.origin.y = clampedOriginY
+                                }
+                            }
+                        } else {
+                            // During active finger drag or rest, direct offset adjustment shifts content
+                            // atomically without killing pan gesture tracking or triggering loops.
+                            collectionView.contentOffset = CGPoint(x: collectionView.contentOffset.x, y: targetY)
+                        }
+                        let compensatedTop = max(0.0, Double(collectionView.contentOffset.y + collectionView.adjustedContentInset.top))
+                        _ = velocitySmoother.recordSample(
+                            distanceFromTopPts: compensatedTop,
+                            timestampSeconds: ProcessInfo.processInfo.systemUptime,
+                            isProgrammaticOrCompensating: true,
+                            isPullToRefreshActive: false,
+                            isOverscrollBouncing: false
+                        )
+                    }
+                    if let finalAttrs = collectionView.layoutAttributesForItem(at: newIndexPath) {
+                        let driftPts = abs(Double((finalAttrs.frame.minY - collectionView.contentOffset.y) - anchor.topOffset))
+                        if let onRecordAnchorDrift {
+                            Task { @MainActor in
+                                onRecordAnchorDrift(driftPts)
+                            }
+                        }
+                    }
                 }
             } else if shouldSnapToBottomAfterApply {
                 collectionView.layoutIfNeeded()
@@ -6493,48 +6104,115 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
 
     // MARK: - UIScrollViewDelegate
 
+    private func topmostVisibleContentRowId() -> String? {
+        guard let collectionView else { return firstRenderedItemId }
+        let visibleIndexPaths = collectionView.indexPathsForVisibleItems.sorted()
+        for indexPath in visibleIndexPaths {
+            if let itemId = dataSource?.itemIdentifier(for: indexPath),
+               let entry = entriesById[itemId],
+               entry.isContentRow {
+                return itemId
+            }
+        }
+        return firstRenderedItemId
+    }
+
+    private func emitQuantizedScrollSignalsIfNeeded(_ scrollView: UIScrollView, forceEmit: Bool = false) {
+        guard !isAdjustingContentOffset, !isUpdatingFromSwiftUI, !isInLayoutCallback else {
+            return
+        }
+        let visibleHeight = max(
+            1.0,
+            Double(scrollView.bounds.height - scrollView.adjustedContentInset.top - scrollView.adjustedContentInset.bottom)
+        )
+        let rawDistanceFromTop = Double(scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
+        let minOffsetY = -scrollView.adjustedContentInset.top
+        let maxOffsetY = max(
+            minOffsetY,
+            scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height
+        )
+        let distanceFromBottom = max(0.0, Double(maxOffsetY - scrollView.contentOffset.y))
+        let isOverscrollBouncing = (scrollView.contentOffset.y < minOffsetY - 1.0)
+            || (scrollView.contentOffset.y > maxOffsetY + 1.0)
+        let isPullToRefreshActive = isPerformingRefresh || (refreshControlInstance?.isRefreshing == true)
+        let isProgrammaticOrBottomSnap = (!scrollView.isDragging && !scrollView.isDecelerating && !forceEmit)
+            || shouldPinToBottomOnLayout
+
+        let smoothedVelocity = velocitySmoother.recordSample(
+            distanceFromTopPts: max(0.0, rawDistanceFromTop),
+            timestampSeconds: ProcessInfo.processInfo.systemUptime,
+            isProgrammaticOrCompensating: isProgrammaticOrBottomSnap,
+            isPullToRefreshActive: isPullToRefreshActive,
+            isOverscrollBouncing: isOverscrollBouncing
+        )
+        let isPullingPastTop = scrollView.isDragging && rawDistanceFromTop <= -16.0
+
+        let stalledNow = rawDistanceFromTop <= 4.0
+            && !isAutoScrollPinnedToBottom
+            && hasSettledInitialScroll
+            && (hiddenPrefixCount > 0 || hasUnloadedServerHistoryPrefix)
+        if stalledNow != isTopStallActive {
+            isTopStallActive = stalledNow
+            onTopStallStateChanged?(stalledNow)
+        }
+
+        let signals = ViewportScrollSignals(
+            viewportHeightPts: visibleHeight,
+            distanceToLocalTopPts: max(0.0, rawDistanceFromTop),
+            upwardVelocityPtsPerSec: smoothedVelocity,
+            isDragging: scrollView.isDragging,
+            isDecelerating: scrollView.isDecelerating,
+            isProgrammaticOrBottomSnap: isProgrammaticOrBottomSnap,
+            isPullToRefreshActive: isPullToRefreshActive,
+            isOverscrollBouncing: isOverscrollBouncing,
+            isPinnedToBottom: isAutoScrollPinnedToBottom,
+            hasSettledInitialScroll: hasSettledInitialScroll,
+            isPullingPastTopEdge: isPullingPastTop
+        )
+
+        let quantized = ChatScrollQuantizedKey.quantize(
+            signals: signals,
+            hiddenPrefixCount: hiddenPrefixCount,
+            oldestLoadedStepIndex: oldestLoadedStepIndex
+        )
+        guard forceEmit || quantized != lastQuantizedScrollKey else {
+            return
+        }
+        lastQuantizedScrollKey = quantized
+        onScrollViewportChanged?(signals, topmostVisibleContentRowId(), distanceFromBottom)
+    }
+
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         isUserDragging = true
         shouldPinToBottomOnLayout = false
-        pendingTopLoadAfterDeceleration = false
+        let currentTop = max(0.0, Double(scrollView.contentOffset.y + scrollView.adjustedContentInset.top))
+        _ = velocitySmoother.recordSample(
+            distanceFromTopPts: currentTop,
+            timestampSeconds: ProcessInfo.processInfo.systemUptime,
+            isProgrammaticOrCompensating: true,
+            isPullToRefreshActive: false,
+            isOverscrollBouncing: false
+        )
         onUserScrollingChanged?(true)
     }
 
-    private func maybeTriggerEarlierServerHistoryPreload(_ scrollView: UIScrollView) {
-        guard !isAdjustingContentOffset,
-              !isUpdatingFromSwiftUI,
-              hiddenPrefixCount == 0,
-              hasUnloadedServerHistoryPrefix else {
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if isAdjustingContentOffset || isUpdatingFromSwiftUI {
+            let currentTop = max(0.0, Double(scrollView.contentOffset.y + scrollView.adjustedContentInset.top))
+            _ = velocitySmoother.recordSample(
+                distanceFromTopPts: currentTop,
+                timestampSeconds: ProcessInfo.processInfo.systemUptime,
+                isProgrammaticOrCompensating: true,
+                isPullToRefreshActive: false,
+                isOverscrollBouncing: false
+            )
             return
         }
-        let distanceFromTop = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
-        let preloadThreshold = CGFloat(
-            ChatEarlierServerHistoryAutoLoadPolicy.preloadThreshold(viewportHeight: Double(scrollView.bounds.height))
-        )
-        let isPullingPastTopEdge = scrollView.isDragging && distanceFromTop <= -16
-        if isPullingPastTopEdge || (!isAutoScrollPinnedToBottom && distanceFromTop <= preloadThreshold) {
-            onTriggerLoadEarlierServerHistory?(isPullingPastTopEdge)
-        }
-    }
-
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if !isAdjustingContentOffset {
-            reportOcclusionIfNeeded()
-        }
+        reportOcclusionIfNeeded()
         if scrollView.isDragging || scrollView.isDecelerating {
             updatePinnedFromCurrentOffset()
         }
-        if hiddenPrefixCount > 0
-            && !isAutoScrollPinnedToBottom
-            && scrollView.contentOffset.y <= -scrollView.adjustedContentInset.top + 60 {
-            if scrollView.isDecelerating || scrollView.isDragging {
-                pendingTopLoadAfterDeceleration = true
-            } else {
-                onTriggerLoadOlder?(firstRenderedItemId)
-            }
-        } else if scrollView.isDragging || scrollView.isDecelerating {
-            maybeTriggerEarlierServerHistoryPreload(scrollView)
-        }
+        emitQuantizedScrollSignalsIfNeeded(scrollView, forceEmit: false)
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
@@ -6542,14 +6220,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             isUserDragging = false
             onUserScrollingChanged?(false)
             updatePinnedFromCurrentOffset()
-            if pendingTopLoadAfterDeceleration {
-                pendingTopLoadAfterDeceleration = false
-                if hiddenPrefixCount > 0 && !isAutoScrollPinnedToBottom {
-                    onTriggerLoadOlder?(firstRenderedItemId)
-                }
-            } else {
-                maybeTriggerEarlierServerHistoryPreload(scrollView)
-            }
+            emitQuantizedScrollSignalsIfNeeded(scrollView, forceEmit: true)
         }
     }
 
@@ -6557,14 +6228,8 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         isUserDragging = false
         onUserScrollingChanged?(false)
         updatePinnedFromCurrentOffset()
-        if pendingTopLoadAfterDeceleration {
-            pendingTopLoadAfterDeceleration = false
-            if hiddenPrefixCount > 0 && !isAutoScrollPinnedToBottom {
-                onTriggerLoadOlder?(firstRenderedItemId)
-            }
-        } else {
-            maybeTriggerEarlierServerHistoryPreload(scrollView)
-        }
+        velocitySmoother.reset()
+        emitQuantizedScrollSignalsIfNeeded(scrollView, forceEmit: true)
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
@@ -6581,18 +6246,21 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
     let isPullToRefreshEnabled: Bool
     let hiddenPrefixCount: Int
     let hasUnloadedServerHistoryPrefix: Bool
+    let oldestLoadedStepIndex: Int
     let firstRenderedItemId: String?
     let liveLineItemId: String?
     let isAutoScrollPinnedToBottom: Bool
     let scrollToBottomNonce: Int
+    let hasSettledInitialScroll: Bool
     let onAttachController: @MainActor (ChatTimelineViewController?) -> Void
     let onPullToRefresh: @MainActor () async -> Void
     let onOcclusionChanged: @MainActor (Bool) -> Void
     let onLiveLineVisibilityChanged: @MainActor (Bool) -> Void
     let onUserScrollingChanged: @MainActor (Bool) -> Void
     let onAutoScrollPinnedChanged: @MainActor (Bool) -> Void
-    let onTriggerLoadOlder: @MainActor (String?) -> Void
-    let onTriggerLoadEarlierServerHistory: @MainActor (_ isPullingPastTopEdge: Bool) -> Void
+    let onScrollViewportChanged: @MainActor (_ signals: ViewportScrollSignals, _ topContentRowId: String?, _ distanceFromBottomPts: Double) -> Void
+    let onRecordAnchorDrift: @MainActor (_ driftPts: Double) -> Void
+    let onTopStallStateChanged: @MainActor (_ isStalled: Bool) -> Void
     @ViewBuilder let cellContent: @MainActor (ChatTimelineEntry) -> CellContent
 
     private func makeCellConfigurator() -> @MainActor (UICollectionViewCell, ChatTimelineEntry) -> Void {
@@ -6626,8 +6294,9 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
         controller.onLiveLineVisibilityChanged = onLiveLineVisibilityChanged
         controller.onUserScrollingChanged = onUserScrollingChanged
         controller.onAutoScrollPinnedChanged = onAutoScrollPinnedChanged
-        controller.onTriggerLoadOlder = onTriggerLoadOlder
-        controller.onTriggerLoadEarlierServerHistory = onTriggerLoadEarlierServerHistory
+        controller.onScrollViewportChanged = onScrollViewportChanged
+        controller.onRecordAnchorDrift = onRecordAnchorDrift
+        controller.onTopStallStateChanged = onTopStallStateChanged
         controller.configureCell = makeCellConfigurator()
         onAttachController(controller)
         return controller
@@ -6639,8 +6308,9 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
         uiViewController.onLiveLineVisibilityChanged = onLiveLineVisibilityChanged
         uiViewController.onUserScrollingChanged = onUserScrollingChanged
         uiViewController.onAutoScrollPinnedChanged = onAutoScrollPinnedChanged
-        uiViewController.onTriggerLoadOlder = onTriggerLoadOlder
-        uiViewController.onTriggerLoadEarlierServerHistory = onTriggerLoadEarlierServerHistory
+        uiViewController.onScrollViewportChanged = onScrollViewportChanged
+        uiViewController.onRecordAnchorDrift = onRecordAnchorDrift
+        uiViewController.onTopStallStateChanged = onTopStallStateChanged
         uiViewController.configureCell = makeCellConfigurator()
         onAttachController(uiViewController)
         uiViewController.update(
@@ -6652,10 +6322,12 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
             isPullToRefreshEnabled: isPullToRefreshEnabled,
             hiddenPrefixCount: hiddenPrefixCount,
             hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+            oldestLoadedStepIndex: oldestLoadedStepIndex,
             firstRenderedItemId: firstRenderedItemId,
             liveLineItemId: liveLineItemId,
             isAutoScrollPinnedToBottom: isAutoScrollPinnedToBottom,
-            scrollToBottomNonce: scrollToBottomNonce
+            scrollToBottomNonce: scrollToBottomNonce,
+            hasSettledInitialScroll: hasSettledInitialScroll
         )
     }
 
@@ -6666,8 +6338,9 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
         uiViewController.onLiveLineVisibilityChanged = nil
         uiViewController.onUserScrollingChanged = nil
         uiViewController.onAutoScrollPinnedChanged = nil
-        uiViewController.onTriggerLoadOlder = nil
-        uiViewController.onTriggerLoadEarlierServerHistory = nil
+        uiViewController.onScrollViewportChanged = nil
+        uiViewController.onRecordAnchorDrift = nil
+        uiViewController.onTopStallStateChanged = nil
         uiViewController.configureCell = nil
     }
 }

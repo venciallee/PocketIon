@@ -392,6 +392,24 @@ public protocol AntigravityKmpEnginePort: Sendable {
         instanceUuidOverride: String?
     ) async throws -> [CascadeStep]
 
+    /// Cache-only speculative earlier-history prefetch into KMP's range cache without mutating
+    /// KMP's visible timeline state. Returns the newly prefetched steps for the requested window.
+    func prefetchEarlierHistoryPageToCache(
+        cascadeId: String,
+        beforeStepIndex: Int,
+        pageSize: Int,
+        knownStepCount: Int,
+        isCloud: Bool,
+        instanceUuidOverride: String?,
+        isPostEntryIdle: Bool
+    ) async throws -> [CascadeStep]
+
+    /// Cancels speculative prefetch waiters in KMP without cancelling shared explicit P1 waiters.
+    func cancelSpeculativeHistoryPrefetch(
+        cascadeId: String,
+        reason: String
+    )
+
     func fetchBinaryStepDelta(
         cascadeId: String,
         startIndex: Int,
@@ -819,6 +837,34 @@ public extension AntigravityKmpEnginePort {
             isCloud: isCloud,
             instanceUuidOverride: instanceUuidOverride
         )
+    }
+
+    func prefetchEarlierHistoryPageToCache(
+        cascadeId: String,
+        beforeStepIndex: Int,
+        pageSize: Int,
+        knownStepCount: Int,
+        isCloud: Bool,
+        instanceUuidOverride: String?,
+        isPostEntryIdle: Bool
+    ) async throws -> [CascadeStep] {
+        _ = isPostEntryIdle
+        return try await loadEarlierHistoryPage(
+            cascadeId: cascadeId,
+            beforeStepIndex: beforeStepIndex,
+            pageSize: pageSize,
+            knownStepCount: knownStepCount,
+            isCloud: isCloud,
+            instanceUuidOverride: instanceUuidOverride
+        )
+    }
+
+    func cancelSpeculativeHistoryPrefetch(
+        cascadeId: String,
+        reason: String
+    ) {
+        _ = cascadeId
+        _ = reason
     }
     var lastHandshakeDiagnostic: String { "" }
     func cancelPendingConnectionAttempt() {}
