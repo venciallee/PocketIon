@@ -485,7 +485,9 @@ class CircuitBreakerAndIosBudgetWiringTest {
                     relayTargets = listOf(hostUuid to "demo-mac"),
                 )
                 val deadline = dev.antigravity.shared.protocol.currentTimeMillis() + 3_000L
-                while (dev.antigravity.shared.protocol.currentTimeMillis() < deadline && clientB.streamingPoolResetCount == 0) {
+                while (dev.antigravity.shared.protocol.currentTimeMillis() < deadline &&
+                    (clientB.streamingPoolResetCount == 0 || storeB.summaryStreamPoolResetCount == 0)
+                ) {
                     delay(20L)
                 }
                 assertTrue(storeB.summaryStreamSingleRebuildCount >= 1)

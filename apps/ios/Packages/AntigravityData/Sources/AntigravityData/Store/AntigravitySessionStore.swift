@@ -738,6 +738,9 @@ public final class AntigravitySessionStore {
         PermissionRuleEntry(list: .deny, action: .readFile, target: "~/.ssh/**")
     ]
     public var conversationOverview: ConversationOverviewSnapshot = ConversationOverviewSnapshot()
+    public var liveSwarmBoardByCascadeId: [String: SwarmBoardPayload] = [:]
+    public var isRefreshingSwarmBoard: Bool = false
+    public var lastSwarmBoardError: String? = nil
     public var resolvedPullRequestsByKey: [String: GitHubPullRequestInfo] = [:]
     internal var externallyOpenedPullRequestKeys: Set<String> = []
     public var latestAppUpdateResult: AppUpdateCheckResult? = nil

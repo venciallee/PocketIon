@@ -1603,6 +1603,14 @@ public struct CascadeChatViewController: View {
 
     #endif
 
+    private func handleDesktopOnlyLink(_ kind: MarkdownDesktopOnlyLinkKind) {
+        if kind == .swarmUI {
+            store.presentedSheet = .activityCenter(initialTab: .swarm, initialTaskId: nil)
+        } else {
+            desktopOnlyLinkNotice = kind
+        }
+    }
+
     private func runOfflineReconnectWatch() async {
         guard !store.isVerificationMode,
               !isActiveSessionCloud,
@@ -2169,7 +2177,7 @@ public struct CascadeChatViewController: View {
                                             imagePreviewPresentation = presentation
                                         }
                                         .environment(\.antigravityShowDesktopOnlyLinkNotice) { kind in
-                                            desktopOnlyLinkNotice = kind
+                                            handleDesktopOnlyLink(kind)
                                         }
                                         // `UIHostingConfiguration` cells don't inherit custom SwiftUI
                                         // environment, so forward the Duo profile for the 720pt readable measure.
@@ -2386,7 +2394,7 @@ public struct CascadeChatViewController: View {
                     imagePreviewPresentation = presentation
                 }
                 .environment(\.antigravityShowDesktopOnlyLinkNotice) { kind in
-                    desktopOnlyLinkNotice = kind
+                    handleDesktopOnlyLink(kind)
                 }
 
                 let hasInlineFailedBubble: Bool = {

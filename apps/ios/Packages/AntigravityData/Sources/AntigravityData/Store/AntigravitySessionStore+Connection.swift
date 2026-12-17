@@ -4460,6 +4460,9 @@ extension AntigravitySessionStore {
         selectedArtifactPath = ""
         planComments = []
         conversationOverview = ConversationOverviewSnapshot()
+        liveSwarmBoardByCascadeId = [:]
+        isRefreshingSwarmBoard = false
+        lastSwarmBoardError = nil
         activeTurnDiffs = []
         turnDiffLoadFailure = nil
         if !isEditingPendingDraft {
