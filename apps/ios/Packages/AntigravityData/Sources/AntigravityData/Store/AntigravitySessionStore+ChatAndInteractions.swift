@@ -4655,11 +4655,17 @@ extension AntigravitySessionStore {
             summaries[idx].status = .done
         }
 
+        let revertRev = stepContentRevisionByCascadeId[cid]
         let clientRef = rpcClient
         let storeRef = projectionStore
         let isLive = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
         Task { [weak self] in
-            await storeRef.saveProjectedSteps(steps, for: cid)
+            await storeRef.saveProjectedSteps(
+                steps,
+                for: cid,
+                contentRevision: revertRev,
+                allowAuthoritativeShrink: true
+            )
             guard let clientRef else { return }
             do {
                 try await clientRef.revertConversationToStep(
@@ -4690,7 +4696,11 @@ extension AntigravitySessionStore {
                    }) {
                     self.summaries[idx].status = prevStatus
                 }
-                await storeRef.saveProjectedSteps(previousSteps, for: cid)
+                await storeRef.saveProjectedSteps(
+                    previousSteps,
+                    for: cid,
+                    contentRevision: self.stepContentRevisionByCascadeId[cid]
+                )
                 await self.handleLiveCapabilityWriteError(
                     error,
                     capability: .revertToStep,

@@ -746,14 +746,16 @@ public enum CacheValueTierPolicy {
     }
 
     /// Tail-index-safe step slice merger supporting:
-    /// - Same-step content updates inside `[3601..3700]`
+    /// - Same-step content updates inside `[3601..3700]` (preferring richer content)
     /// - Contiguous earlier page backfill `[3551..3600]` + `[3601..3700]`
-    /// - Revert / regeneration truncation when `totalLengthHint` shrinks
+    /// - Stale merged snapshot `[193..218)` arriving after step `218` was already persisted
+    /// - Revert / regeneration truncation ONLY when `allowAuthoritativeShrink` or explicit `totalLengthHint` shrinks
     /// - Avoiding silent stitching across unpageable middle gaps
     public static func mergeTailAwareStepSlices(
         existing: [CascadeStep],
         incoming: [CascadeStep],
-        totalLengthHint: Int? = nil
+        totalLengthHint: Int? = nil,
+        allowAuthoritativeShrink: Bool = false
     ) -> [CascadeStep] {
         let canonicalIncoming = CascadeStep.canonicalizeSteps(incoming)
         let canonicalExisting = CascadeStep.canonicalizeSteps(existing)
@@ -769,37 +771,65 @@ public enum CacheValueTierPolicy {
             }
             return canonicalExisting
         }
+        if allowAuthoritativeShrink {
+            let result = StepHistoryMergePolicy.merge(
+                existing: canonicalExisting,
+                incoming: canonicalIncoming,
+                semantics: .authoritativeSnapshot(totalLengthHint: totalLengthHint, historyGeneration: 0)
+            )
+            return result.steps
+        }
         let firstExisting = canonicalExisting.first!.stepIndex
         let lastExisting = canonicalExisting.last!.stepIndex
         let firstIncoming = canonicalIncoming.first!.stepIndex
         let lastIncoming = canonicalIncoming.last!.stepIndex
-        let effectiveUpperBound: Int? = totalLengthHint.flatMap { $0 >= 0 ? max($0, lastIncoming + 1) : nil }
 
-        let touchesOrOverlapsFromExisting = firstIncoming > 0 &&
-            firstExisting <= firstIncoming &&
-            firstIncoming <= lastExisting + 1
-        let isEarlierContiguousPage = firstIncoming < firstExisting &&
-            lastIncoming + 1 >= firstExisting &&
-            lastIncoming < lastExisting &&
-            (totalLengthHint == nil || totalLengthHint! > lastIncoming + 1)
+        // Explicit totalLengthHint shrink (e.g. revert/regeneration) when caller provides an
+        // authoritative totalLengthHint matching the incoming slice's upper bound:
+        if let limit = totalLengthHint, limit >= 0, limit <= lastExisting,
+           (firstIncoming == 0 || limit == lastIncoming + 1) {
+            let trimmedExisting = canonicalExisting.filter { $0.stepIndex < limit }
+            let trimmedIncoming = canonicalIncoming.filter { $0.stepIndex < limit }
+            if trimmedExisting.isEmpty {
+                return trimmedIncoming
+            }
+            let result = StepHistoryMergePolicy.merge(
+                existing: trimmedExisting,
+                incoming: trimmedIncoming,
+                semantics: .tailRefresh(
+                    totalLengthHint: limit,
+                    isSnapshotComplete: false,
+                    allowDisjointFreshTailAdoption: false
+                )
+            )
+            return result.steps
+        }
 
-        guard touchesOrOverlapsFromExisting || isEarlierContiguousPage else {
-            if let upper = effectiveUpperBound {
-                return canonicalIncoming.filter { $0.stepIndex < upper }
+        // Disjoint fresh tail strictly ahead of stale cache (e.g. stale [0,16) -> fresh [272,320)):
+        if firstIncoming > lastExisting + 1 {
+            if let limit = totalLengthHint, limit >= 0 {
+                return canonicalIncoming.filter { $0.stepIndex < limit }
             }
             return canonicalIncoming
         }
 
-        var byIndex: [Int: CascadeStep] = Dictionary(minimumCapacity: canonicalExisting.count + canonicalIncoming.count)
-        for step in canonicalExisting {
-            if effectiveUpperBound == nil || step.stepIndex < effectiveUpperBound! {
-                byIndex[step.stepIndex] = step
-            }
+        // Non-adjacent strictly older slice (e.g. [183,188) when existing is [198,218)):
+        // Never overwrite current tail window on disk with an isolated old page!
+        if lastIncoming + 1 < firstExisting {
+            return canonicalExisting
         }
-        for step in canonicalIncoming {
-            if effectiveUpperBound != nil && step.stepIndex >= effectiveUpperBound! { continue }
-            byIndex[step.stepIndex] = step
-        }
-        return CascadeStep.canonicalizeSteps(byIndex.values.sorted { $0.stepIndex < $1.stepIndex })
+
+        // Contiguous or overlapping merge (earlier page, stale merged snapshot, or tail update):
+        // Preserve existing tail steps beyond `lastIncoming` and never downgrade richer steps.
+        let result = StepHistoryMergePolicy.merge(
+            existing: canonicalExisting,
+            incoming: canonicalIncoming,
+            semantics: .tailRefresh(
+                totalLengthHint: totalLengthHint,
+                isSnapshotComplete: false,
+                allowDisjointFreshTailAdoption: false
+            )
+        )
+        return result.steps
     }
 }

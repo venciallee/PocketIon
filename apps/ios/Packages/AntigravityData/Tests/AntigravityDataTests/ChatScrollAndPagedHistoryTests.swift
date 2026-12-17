@@ -255,7 +255,7 @@ struct ChatScrollAndPagedHistoryTests {
         store.confirmedServerStepsByCascadeId[cid] = tailSteps
 
         store.loadFullHistoryForCascade(cid)
-        await store.stepPollingTask?.value
+        await store.earlierHistoryPageTask?.value
 
         let earlierCalls = await engine.recorder.loadEarlierCalls
         let forceCalls = await engine.recorder.forceSyncCalls
@@ -744,7 +744,7 @@ struct ChatScrollAndPagedHistoryTests {
 
         // First attempt fails -> records retryable failure scoped to step 252 without spamming stepLoadErrorText.
         store.loadFullHistoryForCascade(cid)
-        await store.stepPollingTask?.value
+        await store.earlierHistoryPageTask?.value
         #expect(store.earlierHistoryLoadFailureByCascadeId[cid]?.beforeStepIndex == 252)
         #expect(store.loadingEarlierHistoryCascadeId == nil)
         #expect(!store.isLoadingSteps)
@@ -765,7 +765,7 @@ struct ChatScrollAndPagedHistoryTests {
             }
         }
         store.loadFullHistoryForCascade(cid)
-        await store.stepPollingTask?.value
+        await store.earlierHistoryPageTask?.value
         #expect(store.earlierHistoryLoadFailureByCascadeId[cid] == nil)
         #expect(store.loadingEarlierHistoryCascadeId == nil)
         #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 202)
@@ -914,7 +914,7 @@ struct ChatScrollAndPagedHistoryTests {
         // Transient failure during silent preload must not flash `isLoadingSteps` or record a red retry pill.
         store.loadFullHistoryForCascade(cid, silentBackgroundPreload: true)
         #expect(!store.isLoadingSteps)
-        await store.stepPollingTask?.value
+        await store.speculativeHistoryPrefetchTask?.value
         #expect(store.earlierHistoryLoadFailureByCascadeId[cid] == nil)
         #expect(!store.isLoadingSteps)
 
@@ -934,7 +934,7 @@ struct ChatScrollAndPagedHistoryTests {
         }
         store.loadFullHistoryForCascade(cid, silentBackgroundPreload: true)
         #expect(!store.isLoadingSteps)
-        await store.stepPollingTask?.value
+        await store.speculativeHistoryPrefetchTask?.value
         #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 202)
     }
 

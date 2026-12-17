@@ -2087,8 +2087,8 @@ public struct CascadeChatViewController: View {
                                     scrollToBottomNonce: store.userScrollToBottomNonce,
                                     hasSettledInitialScroll: hasSettledInitialScroll,
                                     onAttachController: { controller in
-                                        controller?.onFirstVisibleContent = { [weak store] id in
-                                            store?.kmpEngine?.recordChatOpenStage(cascadeId: id, stage: "visible")
+                                        controller?.onVisibilityMilestone = { [weak store] id, stage in
+                                            store?.recordChatOpenStage(stage, for: id)
                                         }
                                         scrollBookkeeping.timelineController = controller
                                     },
@@ -5454,8 +5454,11 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     private var entriesById: [String: ChatTimelineEntry] = [:]
     private var currentItemIds: [String] = []
     private var lastCascadeId: String = ""
-    private var reportedVisibleContent = false
-    var onFirstVisibleContent: (@MainActor (String) -> Void)?
+    private var reportedFirstRowVisible = false
+    private var reportedReadableBodyVisible = false
+    private var reportedLatestReplyVisible = false
+    private var reportedTerminalOutcomeVisible = false
+    var onVisibilityMilestone: (@MainActor (String, String) -> Void)?
     private var lastRenderFingerprint: Int = 0
     private var lastScrollToBottomNonce: Int = 0
     private var lastExpandedEvidenceGroupCount: Int = 0
@@ -5719,7 +5722,15 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
 
         self.entriesById = newEntriesById
         self.currentItemIds = newIds
-        if didSwitchCascade { reportedVisibleContent = false }
+        if didSwitchCascade {
+            if !lastCascadeId.isEmpty {
+                onVisibilityMilestone?(lastCascadeId, "leave")
+            }
+            reportedFirstRowVisible = false
+            reportedReadableBodyVisible = false
+            reportedLatestReplyVisible = false
+            reportedTerminalOutcomeVisible = false
+        }
         self.lastCascadeId = cascadeId
         self.lastRenderFingerprint = renderFingerprint
 
@@ -5826,6 +5837,8 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             shouldPinToBottomOnLayout = false
         } else if shouldSnapToBottomAfterApply {
             shouldPinToBottomOnLayout = true
+        } else if !isAutoScrollPinnedToBottom {
+            shouldPinToBottomOnLayout = false
         }
 
         var configuredIdsInApply: Set<String> = []
@@ -6020,17 +6033,62 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         reportVisibleContentIfNeeded()
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if !lastCascadeId.isEmpty {
+            onVisibilityMilestone?(lastCascadeId, "leave")
+        }
+    }
+
     private func reportVisibleContentIfNeeded() {
-        guard !reportedVisibleContent, !lastCascadeId.isEmpty, let onFirstVisibleContent,
+        guard !lastCascadeId.isEmpty, let onVisibilityMilestone,
               let collectionView, collectionView.window != nil, !collectionView.isHidden else { return }
+        if reportedFirstRowVisible && reportedReadableBodyVisible && reportedLatestReplyVisible && reportedTerminalOutcomeVisible {
+            return
+        }
         for path in collectionView.indexPathsForVisibleItems {
             guard let id = dataSource.itemIdentifier(for: path), let entry = entriesById[id] else { continue }
             switch entry {
-            case .singleStep, .evidenceStepRow, .evidenceGroupHeader:
-                reportedVisibleContent = true
-                onFirstVisibleContent(lastCascadeId)
-                return
-            default: continue
+            case .evidenceGroupHeader(_, _, let hasActiveStep, _, _, let resolvedOutcome, _, let isTrailingItem, _, _, _):
+                if !reportedFirstRowVisible {
+                    reportedFirstRowVisible = true
+                    // Emit legacy "visible" AND "firstRowVisible" WITHOUT closing timeline on process-only headers!
+                    onVisibilityMilestone(lastCascadeId, "visible")
+                    onVisibilityMilestone(lastCascadeId, "firstRowVisible")
+                }
+                if isTrailingItem && !hasActiveStep && (resolvedOutcome == .failed || resolvedOutcome == .stopped) && !reportedTerminalOutcomeVisible {
+                    reportedTerminalOutcomeVisible = true
+                    onVisibilityMilestone(lastCascadeId, "terminalOutcomeVisible")
+                }
+            case .evidenceStepRow:
+                if !reportedFirstRowVisible {
+                    reportedFirstRowVisible = true
+                    onVisibilityMilestone(lastCascadeId, "visible")
+                    onVisibilityMilestone(lastCascadeId, "firstRowVisible")
+                }
+            case .singleStep(let step, _, _, _, _, _, _, _, let lastUserStepIndex, _, _, let isLatestAssistantReply):
+                if !reportedFirstRowVisible {
+                    reportedFirstRowVisible = true
+                    onVisibilityMilestone(lastCascadeId, "visible")
+                    onVisibilityMilestone(lastCascadeId, "firstRowVisible")
+                }
+                if !reportedReadableBodyVisible && CascadeTimelineCompleteness.hasReadableBodyStep(step) {
+                    reportedReadableBodyVisible = true
+                    onVisibilityMilestone(lastCascadeId, "firstReadableBodyVisible")
+                }
+                if !reportedLatestReplyVisible && CascadeTimelineCompleteness.isAgentReplyBodyStep(step) {
+                    let isInCurrentTurn = isLatestAssistantReply || lastUserStepIndex == nil || step.stepIndex > lastUserStepIndex!
+                    if isInCurrentTurn {
+                        reportedLatestReplyVisible = true
+                        onVisibilityMilestone(lastCascadeId, "latestReplyVisible")
+                    }
+                }
+                if !reportedTerminalOutcomeVisible && (step.isErrorMessageStep || step.status == .error || step.status == .cancelled) {
+                    reportedTerminalOutcomeVisible = true
+                    onVisibilityMilestone(lastCascadeId, "terminalOutcomeVisible")
+                }
+            default:
+                continue
             }
         }
     }
@@ -6332,7 +6390,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
     }
 
     static func dismantleUIViewController(_ uiViewController: ChatTimelineViewController, coordinator: ()) {
-        uiViewController.onFirstVisibleContent = nil
+        uiViewController.onVisibilityMilestone = nil
         uiViewController.onPullToRefresh = nil
         uiViewController.onOcclusionChanged = nil
         uiViewController.onLiveLineVisibilityChanged = nil
