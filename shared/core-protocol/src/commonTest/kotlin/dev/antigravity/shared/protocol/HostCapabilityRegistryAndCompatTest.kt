@@ -52,7 +52,8 @@ class HostCapabilityRegistryAndCompatTest {
 
     @Test
     fun hostCapabilityRegistryCoversCoreAndOptionalMethods() {
-        assertEquals(23, HostCapability.entries.size)
+        assertEquals(24, HostCapability.entries.size)
+        assertEquals(HostCapability.BACKGROUND_TASK_LIST, HostCapability.capabilityForMethod("ListBackgroundTasks"))
         assertEquals(HostCapability.TURN_DIFF, HostCapability.capabilityForMethod("GetTurnDiff"))
         assertEquals(HostCapability.GIT_VCS, HostCapability.capabilityForMethod("GitCommit"))
         assertEquals(HostCapability.GIT_VCS, HostCapability.capabilityForMethod("GitStage"))

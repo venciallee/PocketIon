@@ -3820,12 +3820,23 @@ fun CascadeChatScreen(
                     }
                 }
                 val lastActiveStep = chatState.activeSteps.lastOrNull()
+                val liveTail = isCascadeStreaming || (coordinator.isVerificationMode &&
+                    (displayItems.lastOrNull() as? CascadeDisplayItem.EvidenceGroup)?.isRunningWork == true)
+                val effectiveExpandedIds = remember(chatState.expandedEvidenceGroupIds, liveTail, displayItems.lastOrNull()?.id) {
+                    val ids = chatState.expandedEvidenceGroupIds
+                    val tail = displayItems.lastOrNull()?.id
+                    when {
+                        !liveTail || tail == null -> ids
+                        "closed-$tail" in ids -> ids - tail
+                        else -> ids + tail
+                    }
+                }
                 val trailingDisplayItemId = displayItems.lastOrNull()?.id
                 val shouldOffloadRowFlatten = !coordinator.isVerificationMode && renderedItems.size > 120
                 val syncFlattenedRows = remember(
                     shouldOffloadRowFlatten,
                     renderedItems,
-                    chatState.expandedEvidenceGroupIds,
+                    effectiveExpandedIds,
                     chatState.revealedFullEvidenceGroupIds,
                     trailingDisplayItemId,
                 ) {
@@ -3834,7 +3845,7 @@ fun CascadeChatScreen(
                     } else {
                         CascadeTimelineRow.flatten(
                             items = renderedItems,
-                            expandedEvidenceGroupIds = chatState.expandedEvidenceGroupIds,
+                            expandedEvidenceGroupIds = effectiveExpandedIds,
                             trailingDisplayItemId = trailingDisplayItemId,
                             revealedFullEvidenceGroupIds = chatState.revealedFullEvidenceGroupIds,
                             initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
@@ -3845,13 +3856,13 @@ fun CascadeChatScreen(
                     initialValue = syncFlattenedRows.orEmpty(),
                     key1 = shouldOffloadRowFlatten,
                     key2 = renderedItems,
-                    key3 = chatState.expandedEvidenceGroupIds to chatState.revealedFullEvidenceGroupIds,
+                    key3 = effectiveExpandedIds to chatState.revealedFullEvidenceGroupIds,
                 ) {
                     if (!shouldOffloadRowFlatten) {
                         value = syncFlattenedRows.orEmpty()
                         return@produceState
                     }
-                    val expandedIds = chatState.expandedEvidenceGroupIds
+                    val expandedIds = effectiveExpandedIds
                     val revealedIds = chatState.revealedFullEvidenceGroupIds
                     val trailingId = trailingDisplayItemId
                     val itemsSnapshot = renderedItems
@@ -4140,7 +4151,7 @@ fun CascadeChatScreen(
                 val latestHiddenPrefixCount by rememberUpdatedState(hiddenPrefixCount)
                 val latestAllItemIds by rememberUpdatedState(allItemIds)
                 val latestDisplayItems by rememberUpdatedState(displayItems)
-                val latestExpandedEvidenceIds by rememberUpdatedState(chatState.expandedEvidenceGroupIds)
+                val latestExpandedEvidenceIds by rememberUpdatedState(effectiveExpandedIds)
                 val latestRevealedFullEvidenceIds by rememberUpdatedState(chatState.revealedFullEvidenceGroupIds)
                 val latestTrailingDisplayItemId by rememberUpdatedState(trailingDisplayItemId)
                 val latestIsVerificationMode by rememberUpdatedState(coordinator.isVerificationMode)
@@ -4850,7 +4861,9 @@ fun CascadeChatScreen(
                                             // do not yank the viewport away if expanded rows overflow below.
                                             isAutoScrollPinnedToBottom = false
                                         }
-                                        coordinator.chatStore.toggleEvidenceGroupExpanded(group.id)
+                                        coordinator.chatStore.toggleEvidenceGroupExpanded(
+                                            if (row.isTrailingItem && liveTail) "closed-${group.id}" else group.id
+                                        )
                                     },
                                     onTogglePlan = { coordinator.chatStore.toggleStepPlanExpanded(group.id) },
                                     onOpenPlanReview = onOpenPlanReview,
@@ -4861,7 +4874,7 @@ fun CascadeChatScreen(
                             is CascadeTimelineRow.ToolGroup -> {
                                 val label = if (row.commands) tr("${row.count} commands", "${row.count} 条命令")
                                     else tr("${row.count} operations", "${row.count} 项操作")
-                                androidx.compose.material3.TextButton(onClick = {
+                                androidx.compose.material3.TextButton(modifier = Modifier.testTag(row.id), onClick = {
                                     coordinator.chatStore.toggleEvidenceGroupExpanded(if (row.live) "closed-${row.id}" else row.id)
                                 }) {
                                     Text(label + if (row.expanded) " ⌄" else " ›")
