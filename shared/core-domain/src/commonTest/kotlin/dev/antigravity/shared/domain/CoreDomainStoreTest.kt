@@ -12102,6 +12102,58 @@ class CoreDomainStoreTest {
             }
         }
     }
+
+    @Test
+    fun testMainFallbackWaitingStepFromSummaryDoesNotReportSubagentBlockedAndDeduplicatesOnSync() {
+        val chatStore = CascadeChatDomainStore(projectionStorage = InMemoryProjectionStorage())
+        val cid = "cas-main-fallback"
+        chatStore.setActiveCascade(cid)
+
+        val summaryMainWaiting = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 9,
+            type = CortexStepType.RUN_COMMAND,
+            status = CortexStepStatus.WAITING,
+            sourceTrajectoryId = "traj-main-9",
+            runCommand = RunCommandPayload(
+                commandId = "cmd-9",
+                commandLine = "git fetch origin main",
+                cwd = "/Users/dev/demo-app",
+            ),
+        )
+        val summary = CascadeSummary(
+            cascadeId = cid,
+            title = "Main sync test",
+            workspaceUri = "file:///Users/dev/demo-app",
+            status = CortexStepStatus.WAITING,
+            stepCount = 10,
+            trajectoryId = "traj-main-9",
+            pendingWaitingSteps = listOf(summaryMainWaiting),
+        )
+
+        // Before main steps finish syncing, summary fallback keeps approval docked without mislabeling as subagent
+        chatStore.syncSubagentWaitingStepsFromSummaries(listOf(summary))
+        assertTrue(
+            chatStore.state.value.activeSubagentWaitingSteps.isEmpty(),
+            "Main-agent fallback approval must never appear in activeSubagentWaitingSteps",
+        )
+        assertEquals(
+            1,
+            chatStore.state.value.pendingWaitingStepsFor(cid, summary).size,
+            "Main-agent fallback approval must remain available in pendingWaitingStepsFor",
+        )
+
+        // Once main steps sync with sourceTrajectoryId = null, keys normalize and deduplicate to 1
+        val syncedMainStep = summaryMainWaiting.copy(sourceTrajectoryId = null)
+        chatStore.applyLiveSteps(cascadeId = cid, steps = listOf(syncedMainStep), totalLengthHint = 10, isSnapshotComplete = true)
+        chatStore.syncSubagentWaitingStepsFromSummaries(listOf(summary))
+        assertTrue(chatStore.state.value.activeSubagentWaitingSteps.isEmpty())
+        assertEquals(
+            1,
+            chatStore.state.value.pendingWaitingStepsFor(cid, summary).size,
+            "Synced main step and summary waiting step must deduplicate to a single approval",
+        )
+    }
 }
 
 

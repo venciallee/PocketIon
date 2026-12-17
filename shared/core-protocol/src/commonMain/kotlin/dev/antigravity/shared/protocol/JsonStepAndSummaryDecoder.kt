@@ -1067,6 +1067,8 @@ public object JsonStepAndSummaryDecoder {
                     ?: nonEmpty(subMeta?.str("rootConversationId"))
                     ?: nonEmpty(subMeta?.str("root_conversation_id"))
                 val subTargetCascadeId = if (subParentId != null) subKey else null
+                val effectiveSubTypeName = subTypeName
+                    ?: if (subRole == null && subTargetCascadeId == null) "subagent" else null
                 val subStatusRaw = nonEmpty(subObj.str("status"))
                 val subStatus = subStatusRaw?.let { CortexStepStatus.fromJsonName(it) }
                 val subKilledOrIdle = subObj.bool("killed") == true ||
@@ -1085,7 +1087,7 @@ public object JsonStepAndSummaryDecoder {
                     targetCascadeId = subTargetCascadeId,
                     defaultTrajectoryId = subKey,
                     subagentRole = subRole,
-                    subagentTypeName = subTypeName,
+                    subagentTypeName = effectiveSubTypeName,
                     nowEpochMs = nowEpochMs,
                 )
                 if (explicitSubWaiting.isNotEmpty()) {
@@ -1114,7 +1116,7 @@ public object JsonStepAndSummaryDecoder {
                                     sourceTrajectoryId = s.sourceTrajectoryId ?: subKey,
                                     sourceStepIndex = s.sourceStepIndex ?: targetIdx,
                                     subagentRole = s.subagentRole ?: subRole,
-                                    subagentTypeName = s.subagentTypeName ?: subTypeName,
+                                    subagentTypeName = s.subagentTypeName ?: effectiveSubTypeName,
                                 )
                             )
                         }

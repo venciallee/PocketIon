@@ -908,7 +908,10 @@ public data class CascadeStep(
         get() = sourceCascadeId?.trim()?.takeIf { it.isNotEmpty() } ?: cascadeId
 
     public val waitingInteractionKey: String
-        get() = "$effectiveApprovalTargetCascadeId|${sourceTrajectoryId?.trim().orEmpty()}|${sourceStepIndex ?: stepIndex}"
+        get() {
+            val tid = if (isSubagentWaitingStep) sourceTrajectoryId?.trim().orEmpty() else ""
+            return "$effectiveApprovalTargetCascadeId|$tid|${sourceStepIndex ?: stepIndex}"
+        }
 
     public val isSubagentWaitingStep: Boolean
         get() = !subagentRole.isNullOrBlank() ||

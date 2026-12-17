@@ -2681,6 +2681,33 @@ private fun StepPlanCard(
 private const val APPROVAL_CODE_MAX_LINES = 8
 
 @Composable
+private fun ApprovalSubagentSourceRow(step: CascadeStep) {
+    if (!step.isSubagentWaitingStep) return
+    val colors = LocalPocketIonStyle.current.colors
+    val subagentSourceLabel = step.subagentRole?.trim()?.takeIf { it.isNotEmpty() }
+        ?: tr("Subagent", "子代理")
+    Row(
+        modifier = Modifier.testTag("label-approval-subagent-source"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(colors.statusWaiting),
+        )
+        Text(
+            text = subagentSourceLabel,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.inkSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 private fun ApprovalPanelHeaderRow(
     title: String,
     titleColor: Color,
@@ -2819,6 +2846,8 @@ private fun CommandApprovalCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            ApprovalSubagentSourceRow(step = step)
+
             ApprovalPanelHeaderRow(
                 title = titleText,
                 titleColor = if (isApproved) colors.statusDone else colors.inkReading,
@@ -3066,6 +3095,8 @@ internal fun GenericFallbackInteractionCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            ApprovalSubagentSourceRow(step = step)
+
             ApprovalPanelHeaderRow(
                 title = title,
                 titleColor = colors.inkReading,

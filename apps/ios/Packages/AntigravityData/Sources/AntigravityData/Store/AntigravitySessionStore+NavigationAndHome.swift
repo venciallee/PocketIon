@@ -1161,7 +1161,7 @@ extension AntigravitySessionStore {
         }
     }
 
-    public func pendingSubagentWaitingSteps(for cascadeId: String) -> [CascadeStep] {
+    internal func pendingExtraWaitingSteps(for cascadeId: String) -> [CascadeStep] {
         guard !cascadeId.isEmpty else { return [] }
         let mainKeys = Set((stepsByCascadeId[cascadeId] ?? []).filter(\.isWaitingForUser).map(\.waitingInteractionKey))
         var out: [CascadeStep] = []
@@ -1182,6 +1182,10 @@ extension AntigravitySessionStore {
             }
         }
         return out
+    }
+
+    public func pendingSubagentWaitingSteps(for cascadeId: String) -> [CascadeStep] {
+        pendingExtraWaitingSteps(for: cascadeId).filter(\.isSubagentWaitingStep)
     }
 
     public var activeSubagentWaitingSteps: [CascadeStep] {
@@ -1222,7 +1226,7 @@ extension AntigravitySessionStore {
                 out.append(step)
             }
         }
-        for step in pendingSubagentWaitingSteps(for: cascadeId) {
+        for step in pendingExtraWaitingSteps(for: cascadeId) {
             if !Self.isWaitingStepSuperseded(step, by: summary),
                seen.insert(step.waitingInteractionKey).inserted {
                 out.append(step)
@@ -1247,8 +1251,8 @@ extension AntigravitySessionStore {
             if let matched = activeSteps.first(where: { $0.stepIndex == stepIndex && $0.isWaitingForUser }) {
                 return matched
             }
-            if let matchedSub = activeSubagentWaitingSteps.first(where: { $0.stepIndex == stepIndex && $0.isWaitingForUser }) {
-                return matchedSub
+            if let matchedExtra = pendingExtraWaitingSteps(for: activeCascadeId).first(where: { $0.stepIndex == stepIndex && $0.isWaitingForUser }) {
+                return matchedExtra
             }
         }
         return pendingWaitingStep
