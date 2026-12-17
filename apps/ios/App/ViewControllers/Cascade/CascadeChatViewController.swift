@@ -1335,7 +1335,7 @@ public struct CascadeChatViewController: View {
                 turnStartedAt: isTrailingItem ? store.activeTurnStartedAt : nil,
                 lang: lang,
                 onToggleExpanded: {
-                    store.toggleEvidenceGroupExpanded(groupId: isActivelyStreamingTrailing ? "closed-" + groupId : groupId)
+                    store.toggleEvidenceGroupExpanded(groupId: isActivelyStreamingTrailing && stepCount > 1 ? "closed-" + groupId : groupId)
                 },
                 onTogglePlanExpanded: {
                     store.toggleStepPlanExpanded(groupId: groupId)
@@ -1840,7 +1840,8 @@ public struct CascadeChatViewController: View {
         }()
         let trailingDisplayItemId = allDisplayItems.last?.id
         var effectiveExpandedIds = store.expandedEvidenceGroupIds
-        if store.isCascadeStreaming, let id = trailingDisplayItemId {
+        if store.isCascadeStreaming, case .evidenceGroup(let id, let groupSteps, _)? = allDisplayItems.last,
+           groupSteps.lazy.filter(\.hasVisibleEvidenceRowContent).prefix(2).count > 1 {
             if effectiveExpandedIds.contains("closed-" + id) {
                 effectiveExpandedIds.remove(id)
             } else {

@@ -1989,7 +1989,9 @@ internal fun EvidenceGroupHeaderRow(
                             isChinese = isChinese,
                         )
                         LiveTurnRunningLine(
-                            title = liveDisplay.title,
+                            title = if (expanded && trimmedFocus == null && activePlanTitle == null && earlierStepCount > 0) {
+                                tr("Running · ${item.steps.size} steps", "正在执行 · ${item.steps.size} 步")
+                            } else liveDisplay.title,
                             turnStartedAtEpochMs = effectiveTurnStartedAtEpochMs,
                             staticElapsedFallback = staticElapsedFallback,
                             showClock = true,

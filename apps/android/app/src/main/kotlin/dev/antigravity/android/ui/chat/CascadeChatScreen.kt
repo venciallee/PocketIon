@@ -3843,8 +3843,9 @@ fun CascadeChatScreen(
                     }
                 }
                 val lastActiveStep = chatState.activeSteps.lastOrNull()
-                val liveTail = isCascadeStreaming || (coordinator.isVerificationMode &&
-                    (displayItems.lastOrNull() as? CascadeDisplayItem.EvidenceGroup)?.isRunningWork == true)
+                val tailEvidence = displayItems.lastOrNull() as? CascadeDisplayItem.EvidenceGroup
+                val liveTail = tailEvidence != null && tailEvidence.steps.size > 1 &&
+                    (isCascadeStreaming || (coordinator.isVerificationMode && tailEvidence.isRunningWork))
                 val effectiveExpandedIds = remember(chatState.expandedEvidenceGroupIds, liveTail, displayItems.lastOrNull()?.id) {
                     val ids = chatState.expandedEvidenceGroupIds
                     val tail = displayItems.lastOrNull()?.id

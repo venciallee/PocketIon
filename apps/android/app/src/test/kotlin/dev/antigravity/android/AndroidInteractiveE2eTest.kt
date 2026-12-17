@@ -2900,6 +2900,9 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("Diagnose conflict", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Preview.kt", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("file://", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("./gradlew test", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Ran command").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("./gradlew test", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Internal reasoning", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
@@ -7152,8 +7155,8 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("CORTEX_STEP_TYPE_GENERIC", substring = true, useUnmergedTree = true).assertDoesNotExist()
         // Historical 94m-old zombie IN_PROGRESS thought step before trailing evidence must NEVER render stuck Thinking timer
         composeRule.onNodeWithText("Thinking ·", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        // Collapsed by default: individual summaries stay hidden until user taps the Working evidence row
-        composeRule.onNodeWithText("Kotlin multiplatform coroutine cancellation guide", useUnmergedTree = true).assertDoesNotExist()
+        // Live groups open automatically. Manual collapse must still hide the underlying steps.
+        composeRule.onNodeWithText("Kotlin multiplatform coroutine cancellation guide", useUnmergedTree = true).assertIsDisplayed()
 
         val listExists = composeRule.onAllNodesWithTag("chat-steps-list").fetchSemanticsNodes().isNotEmpty()
         val header = "row-running-step-cas-rate-limiter-group-199"
