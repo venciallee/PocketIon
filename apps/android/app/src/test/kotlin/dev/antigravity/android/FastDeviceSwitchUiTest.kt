@@ -15,6 +15,7 @@ import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.platform.InMemoryPreferencesStore
 import dev.antigravity.shared.protocol.RelayInstanceInfo
 import dev.antigravity.shared.protocol.RelayInstanceStatus
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -24,7 +25,7 @@ import org.junit.Test
 class FastDeviceSwitchUiTest {
 
     @Test
-    fun switchScopeUpdatesSelectionAndIsolatesHostProjectsSummariesAndApprovalsImmediately() {
+    fun switchScopeUpdatesSelectionAndIsolatesHostProjectsSummariesAndApprovalsImmediately() = runBlocking {
         val coordinator = AntigravityCoreCoordinator(
             preferencesStore = InMemoryPreferencesStore(),
             projectionStorage = InMemoryProjectionStorage(),
