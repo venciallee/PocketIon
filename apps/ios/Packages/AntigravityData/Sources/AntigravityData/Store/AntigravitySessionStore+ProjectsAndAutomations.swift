@@ -1492,10 +1492,7 @@ extension AntigravitySessionStore {
                 }
             }
             if !refreshedHostKeys.isEmpty {
-                let keysSnapshot = refreshedHostKeys
-                Task { [weak self] in
-                    await self?.persistHostProjections(refreshedHostKeys: keysSnapshot)
-                }
+                await persistHostProjections(refreshedHostKeys: refreshedHostKeys)
             }
             invalidatePreloadCooldowns(forHostKeys: refreshedHostKeys)
             scheduleConversationPreload()
