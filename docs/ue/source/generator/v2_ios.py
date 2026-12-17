@@ -102,7 +102,7 @@ def home(th):
 
   <div style="position: absolute; left: 12px; right: 12px; bottom: 90px; display: flex; gap: 8px">
     {gpill(th, ic('folder', 15, t['sec']) + 'ledger-svc' + ic('chev_d', 13, t['sec'], 2.4), 'Project: ledger-svc', h=32, pad='0 10px', fs=13)}
-    {gpill(th, ic('branch', 15, t['sec']) + 'main' + ic('chev_d', 13, t['sec'], 2.4), 'Branch: main', h=32, pad='0 10px', fs=13)}
+    {gpill(th, ic('branch', 15, t['sec']) + 'main' + ic('chev_d', 13, t['sec'], 2.4), 'Branch: main', 'v2-ios-branch-picker.dc.html', h=32, pad='0 10px', fs=13)}
   </div>
   <div style="position: absolute; left: 12px; right: 12px; bottom: 28px; height: 50px; border-radius: 25px; display: flex; align-items: center; gap: 2px; padding: 0 5px 0 4px; box-sizing: border-box; {glass(th)}">
     <a href="v2-ios-sheet-context.dc.html" aria-label="Add context and permissions" style="width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; color: {t['ink']}">{ic('plus', 22, sw=2)}</a>

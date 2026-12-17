@@ -132,7 +132,7 @@ def home():
   </div>
   <div style="position: absolute; left: 12px; right: 12px; bottom: 92px; display: flex; gap: 8px">
     {m3chip(ic('folder', 18, t['sec']) + 'ledger-svc' + ic('chev_d', 16, t['sec'], 2.2), label='Project')}
-    {m3chip(ic('branch', 18, t['sec']) + 'main' + ic('chev_d', 16, t['sec'], 2.2), label='Branch')}
+    {m3chip(ic('branch', 18, t['sec']) + 'main' + ic('chev_d', 16, t['sec'], 2.2), href='v2-and-branch-picker.dc.html', label='Branch: main')}
   </div>''' + input_bar('Ask anything, @ files, / actions', running=False)
     page('v2-and-home', 'PocketIon v2 · Android home', body, W, H, th, family=ROBOTO, font_size=16)
 

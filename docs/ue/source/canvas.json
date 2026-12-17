@@ -2410,6 +2410,62 @@
       "w": 412,
       "x": 24074,
       "y": 1940
+    },
+    "v2-ds-branch.dc.html": {
+      "h": 1300,
+      "page": "v2",
+      "title": "v3 · 分支选择：搜索 + 分页（参考桌面端）",
+      "w": 1720,
+      "x": 23320,
+      "y": 0
+    },
+    "v2-ios-branch-picker.dc.html": {
+      "h": 844,
+      "page": "v2",
+      "title": "iOS · 分支选择（第 1 页）",
+      "w": 390,
+      "x": 24566,
+      "y": 1940
+    },
+    "v2-ios-branch-more.dc.html": {
+      "h": 844,
+      "page": "v2",
+      "title": "iOS · 分支选择 · 滚到底自动加载下一页",
+      "w": 390,
+      "x": 25036,
+      "y": 1940
+    },
+    "v2-ios-branch-search.dc.html": {
+      "h": 844,
+      "page": "v2",
+      "title": "iOS · 分支选择 · 搜索（服务端分页）",
+      "w": 390,
+      "x": 25506,
+      "y": 1940
+    },
+    "v2-and-branch-picker.dc.html": {
+      "h": 915,
+      "page": "v2",
+      "title": "Android · 分支选择（第 1 页）",
+      "w": 412,
+      "x": 25976,
+      "y": 1940
+    },
+    "v2-and-branch-more.dc.html": {
+      "h": 915,
+      "page": "v2",
+      "title": "Android · 分支选择 · 滚到底自动加载下一页",
+      "w": 412,
+      "x": 26468,
+      "y": 1940
+    },
+    "v2-and-branch-search.dc.html": {
+      "h": 915,
+      "page": "v2",
+      "title": "Android · 分支选择 · 搜索（服务端分页）",
+      "w": 412,
+      "x": 26960,
+      "y": 1940
     }
   },
   "createdOnFiles": {
@@ -2970,7 +3026,14 @@
     "v2-ios-queued-unsent.dc.html",
     "v2-and-queued-menu.dc.html",
     "v2-and-queued-edit.dc.html",
-    "v2-and-queued-unsent.dc.html"
+    "v2-and-queued-unsent.dc.html",
+    "v2-ds-branch.dc.html",
+    "v2-ios-branch-picker.dc.html",
+    "v2-ios-branch-more.dc.html",
+    "v2-ios-branch-search.dc.html",
+    "v2-and-branch-picker.dc.html",
+    "v2-and-branch-more.dc.html",
+    "v2-and-branch-search.dc.html"
   ],
   "pages": [
     {
