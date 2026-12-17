@@ -8439,6 +8439,43 @@ class CoreDomainStoreTest {
     }
 
     @Test
+    fun testLostApprovalResponseDoesNotResurrectSettledStepOrReplay() = runTest {
+        val cid = "demo-approval-timeout"
+        val store = CascadeChatDomainStore(projectionStorage = InMemoryProjectionStorage())
+        val gate = CascadeStep(
+            cascadeId = cid, stepIndex = 3, type = CortexStepType.RUN_COMMAND, status = CortexStepStatus.WAITING,
+            runCommand = dev.antigravity.shared.model.RunCommandPayload("cmd-a", "git status", cwd = "/Users/dev/demo"),
+        )
+        store.setActiveCascade(cid)
+        store.applyLiveSteps(cid, listOf(gate))
+        var writes = 0
+        val engine = MockEngine { req ->
+            if (req.url.toString().contains("HandleCascadeUserInteraction")) {
+                writes++
+                store.applyLiveSteps(cid, listOf(gate.copy(status = CortexStepStatus.DONE)))
+                respond("gateway timeout", HttpStatusCode.GatewayTimeout)
+            } else respond("{}", HttpStatusCode.OK)
+        }
+        val client = AntigravityKmpRpcClient(
+            host = RemoteHostInstance(instanceId = "demo-host", hostname = "desktop",
+                channel = RemoteConnectionChannel.DIRECT_HOST, endpointUrl = "http://127.0.0.1:42101", isOnline = true),
+            csrfToken = "fixture", httpClientOverride = HttpClient(engine),
+        )
+        val error = runCatching {
+            store.resolveWaitingInteraction(client, cid, gate.stepIndex, InteractionDecision.AllowOnce, stepOverride = gate)
+        }.exceptionOrNull()
+        assertTrue(error?.isUncertainApproval() == true)
+        assertEquals(1, writes)
+        assertEquals(CortexStepStatus.DONE, store.state.value.stepsByCascadeId[cid]?.first()?.status)
+        assertTrue(store.state.value.approvalFailureByKey.isEmpty())
+        assertTrue(store.state.value.submittingApprovalKeys.isEmpty())
+        assertTrue(gate.samePendingAction(gate))
+        assertFalse(gate.samePendingAction(gate.copy(stepIndex = 5)))
+        assertFalse(gate.samePendingAction(gate.copy(runCommand = gate.runCommand?.copy(commandLine = "git diff"))))
+        assertFalse(gate.samePendingAction(gate.copy(status = CortexStepStatus.DONE)))
+    }
+
+    @Test
     fun testApprovalFailureRollsBackWaitingStepAndPreservesErrorBanner() = runTest {
         withContext(Dispatchers.Default) {
             val cid = "cas-approval-rollback"

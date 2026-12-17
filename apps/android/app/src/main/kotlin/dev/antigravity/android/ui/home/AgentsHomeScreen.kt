@@ -333,6 +333,7 @@ fun AgentsHomeScreen(
     val hostScope = connectionState.selectedHostScope
     var isBatchApproving by remember(hostScope) { mutableStateOf(false) }
     var approvingCascadeIds by remember(hostScope) { mutableStateOf<Set<String>>(emptySet()) }
+    val pendingChecks by coordinator.pendingApprovalChecks.collectAsStateWithLifecycle()
     val failedApprovalReasons = remember(hostScope) { mutableStateMapOf<String, String>() }
     val collapsingApprovedRows = remember(hostScope) { mutableStateMapOf<String, CascadeSummary>() }
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -1498,7 +1499,7 @@ fun AgentsHomeScreen(
                                 if (!isCurrentHostOnline) return
                                 if (!isSingleRetry && isBatchApproving) return
                                 val items = coordinator.buildBatchApprovalItems(targetSummaries)
-                                    .filter { !it.isQuestionOnly }
+                                    .filter { !it.isQuestionOnly && it.cascadeId !in pendingChecks }
                                 val targets = items.map { it.toTarget() }
                                 if (targets.isEmpty()) return
 
@@ -1539,6 +1540,9 @@ fun AgentsHomeScreen(
                                                 BatchApprovalItemOutcome.Changed -> {
                                                     failedCount += 1
                                                     failedApprovalReasons[cid] = if (isZh) "内容已变化" else "action changed"
+                                                }
+                                                BatchApprovalItemOutcome.Checking -> {
+                                                    failedApprovalReasons.remove(cid)
                                                 }
                                                 BatchApprovalItemOutcome.SkippedQuestion -> Unit
                                             }
@@ -1582,7 +1586,7 @@ fun AgentsHomeScreen(
                                     verticalArrangement = Arrangement.spacedBy(spacing.s8),
                                 ) {
                                     val approvableCount = waitingApprovalSummaries.count {
-                                        !coordinator.isWaitingConversationQuestionOnly(it)
+                                        !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks
                                     }
                                     val showApproveAll = (approvableCount >= 2 && isCurrentHostOnline) || isBatchApproving
                                     if (totalWaitingRows > 0 || showApproveAll || collapsingVisibleRows.isNotEmpty()) {
@@ -1669,6 +1673,7 @@ fun AgentsHomeScreen(
                                                     val failureReason = failedApprovalReasons[summary.cascadeId]
                                                     val subtitleText = when {
                                                         !isCurrentHostOnline -> tr("Host offline", "主机离线")
+                                                        summary.cascadeId in pendingChecks -> tr("Approval unconfirmed", "审批结果待核对")
                                                         failureReason != null -> tr("Failed · $failureReason", "失败 · $failureReason")
                                                         relTime.isNotBlank() -> "$waitingReason · $relTime"
                                                         else -> waitingReason
@@ -1682,6 +1687,9 @@ fun AgentsHomeScreen(
                                                         segmentPosition = pos,
                                                         isOffline = !isCurrentHostOnline,
                                                         isApproving = summary.cascadeId in approvingCascadeIds,
+                                                        onCheckClick = if (summary.cascadeId in pendingChecks) {
+                                                            { coordinator.requestApprovalCheck(summary.cascadeId) }
+                                                        } else null,
                                                         failureReason = failureReason,
                                                         onRetryClick = if (failureReason != null && isCurrentHostOnline) {
                                                             {
@@ -1862,6 +1870,7 @@ fun AgentsHomeScreen(
                                                         }
                                                     when {
                                                         !isCurrentHostOnline -> tr("Host offline", "主机离线")
+                                                        summary.cascadeId in pendingChecks -> tr("Approval unconfirmed", "审批结果待核对")
                                                         failureReason != null -> tr("Failed · $failureReason", "失败 · $failureReason")
                                                         relTime.isNotBlank() -> "$waitingReason · $relTime"
                                                         else -> waitingReason
@@ -1886,6 +1895,9 @@ fun AgentsHomeScreen(
                                                     segmentPosition = pos,
                                                     isOffline = isWaiting && !isCurrentHostOnline,
                                                     isApproving = isWaiting && summary.cascadeId in approvingCascadeIds,
+                                                    onCheckClick = if (summary.cascadeId in pendingChecks) {
+                                                        { coordinator.requestApprovalCheck(summary.cascadeId) }
+                                                    } else null,
                                                     failureReason = failureReason,
                                                     onRetryClick = if (isWaiting && failureReason != null && isCurrentHostOnline) {
                                                         {
@@ -3055,6 +3067,7 @@ private fun HomeNeedsYouSegmentedRow(
     isApproving: Boolean = false,
     failureReason: String? = null,
     onRetryClick: (() -> Unit)? = null,
+    onCheckClick: (() -> Unit)? = null,
     cascadeIdForTags: String? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -3136,6 +3149,11 @@ private fun HomeNeedsYouSegmentedRow(
                             Modifier
                         },
                     )
+                }
+                onCheckClick != null -> {
+                    TextButton(onClick = onCheckClick, enabled = !isOffline) {
+                        Text(tr("Check status", "核对状态"))
+                    }
                 }
                 failureReason != null && onRetryClick != null && !isOffline -> {
                     TextButton(

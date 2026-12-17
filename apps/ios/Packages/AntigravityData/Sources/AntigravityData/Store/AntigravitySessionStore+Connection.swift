@@ -1769,6 +1769,7 @@ extension AntigravitySessionStore {
     }
 
     public func disconnectBackendAndClearKeychain() async {
+        pendingApprovalChecks.removeAll()
         let prevOrigin = RemoteHostInstance.parseRemoteControlTarget(activeHost.endpointURL.absoluteString)?.relayOrigin
             ?? SAPISIDHashGenerator.defaultOrigin
         let prevAuth = activeAuthUser
@@ -2228,6 +2229,9 @@ extension AntigravitySessionStore {
         requireStrongVerify: Bool = false,
         trigger: LaunchResumeTrigger = .foregroundResume
     ) async {
+        defer {
+            if !isAnyCloudSignInSheetPresented { recheckPendingApprovals() }
+        }
         let wasSuspended = isNetworkingSuspended
         let backgroundElapsed = lastBackgroundedAt.map { Date().timeIntervalSince($0) } ?? .infinity
         lastBackgroundedAt = nil
@@ -3285,6 +3289,7 @@ extension AntigravitySessionStore {
     }
 
     internal func markBackendReconnected(forceReconnectedActions: Bool = false) {
+        recheckPendingApprovals()
         let wasOffline = forceReconnectedActions || !isLiveBackendConnected || !activeHost.isOnline
         consecutiveSyncFailures = 0
         reconnectAttemptCount = 0

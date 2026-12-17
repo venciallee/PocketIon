@@ -4395,6 +4395,9 @@ public class CascadeChatDomainStore(
 
         val approvalKey = CascadeChatState.approvalStateKey(targetCascadeId, targetStep)
         _state.update {
+            if (approvalKey in it.submittingApprovalKeys) {
+                throw AntigravityRpcError.InteractionRejected("Approval already in progress")
+            }
             it.copy(
                 lastDispatchedInteraction = payload,
                 submittingApprovalKeys = it.submittingApprovalKeys + approvalKey,
@@ -4413,10 +4416,9 @@ public class CascadeChatDomainStore(
             kind = OutboxPayloadKind.INTERACTION_APPROVAL,
             stepIndex = stepIndex,
         )
-        projectionStorage.enqueueOutbox(outboxEntry)
-        refreshOutboxCount()
-
         try {
+            projectionStorage.enqueueOutbox(outboxEntry)
+            refreshOutboxCount()
             if (client != null) {
                 withContext(workDispatcher) {
                     client.handleCascadeUserInteraction(
@@ -4437,8 +4439,8 @@ public class CascadeChatDomainStore(
                     .filterNot { it.waitingInteractionKey == targetStep.waitingInteractionKey }
                 applySubagentWaitingSteps(targetCascadeId, remaining)
             } else if (currentSteps.isNotEmpty()) {
-                val updated = currentSteps.map { step ->
-                    if (step.stepIndex == stepIndex) step.copy(status = nextStatus) else step
+                val updated = _state.value.stepsByCascadeId[targetCascadeId].orEmpty().map { step ->
+                    if (step.stepIndex == stepIndex && targetStep.samePendingAction(step)) step.copy(status = nextStatus) else step
                 }
                 syncConfirmedServerStepsFromLocalMutation(targetCascadeId, updated)
                 putSteps(targetCascadeId, updated)
@@ -4480,6 +4482,8 @@ public class CascadeChatDomainStore(
                 }
                 return payload
             }
+            // A missing reply does not establish failure. Never resurrect a gate advanced by a stream.
+            if (e.isUncertainApproval()) throw e
             // Explicit rollback: restore waiting status and surface transparent error banner
             val rollbackStep = (originalStep ?: targetStep).copy(status = CortexStepStatus.WAITING)
             if (isSubagentTarget) {
@@ -4491,7 +4495,7 @@ public class CascadeChatDomainStore(
                 val latestSteps = _state.value.stepsByCascadeId[targetCascadeId].orEmpty()
                 if (latestSteps.isNotEmpty()) {
                     val rolledBack = latestSteps.map { step ->
-                        if (step.stepIndex == stepIndex) rollbackStep else step
+                        if (step.stepIndex == stepIndex && step == originalStep) rollbackStep else step
                     }
                     syncConfirmedServerStepsFromLocalMutation(targetCascadeId, rolledBack)
                     putSteps(targetCascadeId, rolledBack)

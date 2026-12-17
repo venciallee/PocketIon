@@ -657,6 +657,7 @@ public struct BatchApprovalTarget: Sendable, Equatable {
 
 /// Per-item resolution outcome for a batch approval run.
 public enum BatchApprovalItemOutcome: Sendable, Equatable {
+    case checking
     case approved
     case changed
     case skippedQuestion
