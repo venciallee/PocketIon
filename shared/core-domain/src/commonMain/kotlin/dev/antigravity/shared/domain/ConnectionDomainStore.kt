@@ -26,8 +26,11 @@ import dev.antigravity.shared.protocol.HostCircuitState
 import dev.antigravity.shared.protocol.HostReachabilityProbeResult
 import dev.antigravity.shared.protocol.NetworkQualityBudget
 import dev.antigravity.shared.protocol.NetworkQualityTier
+import dev.antigravity.shared.protocol.HostSyncHealthTracker
+import dev.antigravity.shared.protocol.HostTransportState
 import dev.antigravity.shared.protocol.OperationDeadlineBudget
 import dev.antigravity.shared.protocol.OperationDiagnosticTrace
+import dev.antigravity.shared.protocol.UnifiedTaskNetworkScheduler
 import dev.antigravity.shared.protocol.ProbeStrength
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import dev.antigravity.shared.protocol.RelayInstanceInfo
@@ -472,6 +475,9 @@ public class ConnectionDomainStore(
     private val clientMutex = Mutex()
     @kotlin.concurrent.Volatile
     private var currentClient: AntigravityKmpRpcClient? = null
+
+    /** Non-suspending best-effort snapshot of the active RPC client for synchronous diagnostics formatting. */
+    public fun activeClientSnapshotForDiagnostics(): AntigravityKmpRpcClient? = currentClient
     @kotlin.concurrent.Volatile
     private var hasActiveClientFlag: Boolean = false
     private var reconnectAttempt: Int = 0
@@ -584,6 +590,12 @@ public class ConnectionDomainStore(
             perDesktopBulkConcurrency = effectiveBudget.perDesktopBulkConcurrency,
         )
     }
+
+    /** Per-host business sync health tracker strictly separating transport from verified data freshness. */
+    public val hostSyncHealthTracker: HostSyncHealthTracker = HostSyncHealthTracker()
+
+    /** Optional provider supplying the shared [UnifiedTaskNetworkScheduler] to attach to every active RPC client. */
+    public var taskSchedulerProvider: (() -> UnifiedTaskNetworkScheduler)? = null
 
     @kotlin.concurrent.Volatile
     private var lastProbeTargetHostId: String? = null
@@ -724,9 +736,9 @@ public class ConnectionDomainStore(
                 selectedHostId = selectedTargetId,
                 activeHostId = snapshot.activeHost?.instanceId,
                 originHostId = activeConversationOriginHostId,
-                resolvedHostId = client?.host?.instanceId,
+                resolvedHostId = client?.currentResolvedInstanceUuidSnapshot() ?: client?.host?.instanceId,
                 probeHostId = lastProbeTargetHostId,
-                streamHostId = activeSummaryStreamTargetHostId ?: snapshot.activeHost?.instanceId,
+                streamHostId = activeSummaryStreamTargetHostId,
                 additionalHostIds = extraHostIds,
                 selectionMode = selectionMode,
                 nowMs = nowMs,
@@ -1423,11 +1435,19 @@ public class ConnectionDomainStore(
             }
             if (verifiedHost.isOnline && handshake.targetVerified) {
                 recordConfirmedHostOnline(verifiedHost.instanceId, handshakeConfirmedAtMs)
+                hostSyncHealthTracker.recordTransportState(verifiedHost.instanceId, HostTransportState.ONLINE)
                 heartbeatArbiter.recordTargetBusinessEvidence(
                     hostId = verifiedHost.instanceId,
                     kind = ConnectionEvidenceKind.TARGET_BUSINESS_RPC,
                     nowMs = handshakeConfirmedAtMs,
                 )
+                val targetRttForQuality = measuredTargetLatencyMs ?: handshake.latencyMs
+                if (targetRttForQuality > 0) {
+                    candidate.networkQualityTracker.recordControlRttSample(
+                        rttMs = targetRttForQuality.toLong(),
+                        targetId = verifiedHost.instanceId,
+                    )
+                }
                 val connectedLatencySource = when {
                     measuredTargetLatencyMs != null -> "target_rpc_rtt"
                     handshake.targetVerificationSource == "fresh_evidence" -> "fresh_evidence"
@@ -1448,17 +1468,30 @@ public class ConnectionDomainStore(
                     connectGeneration = generation,
                 )
             } else {
+                hostSyncHealthTracker.recordTransportState(verifiedHost.instanceId, HostTransportState.OFFLINE)
                 launchResumeTimeline.recordHandshakeTrace(
                     trace = handshake.handshakeTraceSummary ?: candidate.currentHandshakeDiagnostic(),
                     blockingDependency = handshake.targetVerificationSource,
                 )
             }
+            val e2eVerifiedIds = handshake.succeededInstanceUuids.toSet()
             for (inst in handshake.availableRelayInstances) {
-                if (inst.status.isReachable && inst.uuid != verifiedHost.instanceId) {
-                    // Only record confirmed online for peers that were actually verified in this handshake.
-                    if (inst.uuid in handshake.succeededInstanceUuids) {
-                        recordConfirmedHostOnline(inst.uuid, handshakeConfirmedAtMs)
+                if (inst.uuid == verifiedHost.instanceId) {
+                    if (inst.status.isReachable && !(verifiedHost.isOnline && handshake.targetVerified)) {
+                        // Selected host is reported reachable in ListInstances, but target E2E verify did not pass yet.
+                        hostSyncHealthTracker.recordHostListOnlineHint(inst.uuid)
                     }
+                } else if (inst.status.isReachable) {
+                    // Only record confirmed online for peers that were actually verified in this handshake.
+                    if (inst.uuid in e2eVerifiedIds) {
+                        recordConfirmedHostOnline(inst.uuid, handshakeConfirmedAtMs)
+                        hostSyncHealthTracker.recordTransportState(inst.uuid, HostTransportState.ONLINE)
+                    } else {
+                        // Weak list-online signal only — do NOT stamp E2E confirmed online or FRESH sync!
+                        hostSyncHealthTracker.recordHostListOnlineHint(inst.uuid)
+                    }
+                } else {
+                    hostSyncHealthTracker.recordTransportState(inst.uuid, HostTransportState.OFFLINE)
                 }
             }
             startNetworkMonitoring()
@@ -3113,6 +3146,8 @@ public class ConnectionDomainStore(
 
     private suspend fun replaceClient(next: AntigravityKmpRpcClient?) {
         next?.heartbeatArbiter = heartbeatArbiter
+        next?.hostSyncHealthTracker = hostSyncHealthTracker
+        taskSchedulerProvider?.invoke()?.let { next?.taskScheduler = it }
         val previous = clientMutex.withLock {
             val prev = currentClient
             currentClient = next
@@ -3314,6 +3349,8 @@ public class ConnectionDomainStore(
 
     private suspend fun attachPersistedCapabilities(client: AntigravityKmpRpcClient) {
         client.heartbeatArbiter = heartbeatArbiter
+        client.hostSyncHealthTracker = hostSyncHealthTracker
+        taskSchedulerProvider?.invoke()?.let { client.taskScheduler = it }
         val persisted = loadPersistedStrippedFieldsByHost()
         if (persisted.isNotEmpty()) {
             client.seedStrippedFieldsByHost(persisted)

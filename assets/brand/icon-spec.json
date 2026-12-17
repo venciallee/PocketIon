@@ -94,10 +94,6 @@
     "androidForegroundHaloOuterAlpha": 0.0,
     "androidForegroundHaloInnerColor": "#000000",
     "androidForegroundHaloInnerAlpha": 0.0,
-    "vectorBadgeAccentColor": "#8EB4FF",
-    "launchLogoRimColor": "#FFFFFF",
-    "launchLogoRimAlpha": 0.12,
-    "launchLogoTopRimColor": "#FFFFFF",
-    "launchLogoTopRimAlpha": 0.0
+    "vectorBadgeAccentColor": "#8EB4FF"
   }
 }

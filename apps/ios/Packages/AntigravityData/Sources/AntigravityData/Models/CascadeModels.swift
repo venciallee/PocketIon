@@ -1083,6 +1083,8 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
     public var viewFile: ViewFilePayload?
     public var search: SearchPayload?
     public var errorMessage: ErrorMessagePayload?
+    public var errorIsBenign: Bool
+    public var showsStepError: Bool { status == .error && !errorIsBenign }
     public var requestedInteraction: RequestedInteraction?
     public var recordedExecutionMode: CascadeExecutionMode?
     public var recordedModelId: String?
@@ -1136,6 +1138,7 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         viewFile: ViewFilePayload? = nil,
         search: SearchPayload? = nil,
         errorMessage: ErrorMessagePayload? = nil,
+        errorIsBenign: Bool = false,
         requestedInteraction: RequestedInteraction? = nil,
         recordedExecutionMode: CascadeExecutionMode? = nil,
         recordedModelId: String? = nil,
@@ -1175,6 +1178,7 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         self.viewFile = viewFile
         self.search = search
         self.errorMessage = errorMessage
+        self.errorIsBenign = errorIsBenign
         self.requestedInteraction = requestedInteraction
         self.recordedExecutionMode = recordedExecutionMode
         self.recordedModelId = recordedModelId
@@ -1200,7 +1204,7 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case cascadeId, stepIndex, type, status, createdAt, userInput, attachedMentions, attachedMedia, isQueuedInOutbox, deliveryStrategy
-        case plannerResponse, taskBoundary, runCommand, codeAction, viewFile, search, errorMessage, requestedInteraction
+        case plannerResponse, taskBoundary, runCommand, codeAction, viewFile, search, errorMessage, errorIsBenign, requestedInteraction
         case recordedExecutionMode, recordedModelId, subagent, dynamicWorkflow, swarmBoard, mcpToolCall
         case voiceSummary, rawTypeName, fallbackSummary, sourceTrajectoryId, sourceStepIndex
         case sourceCascadeId, subagentRole, subagentTypeName
@@ -1226,6 +1230,7 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         self.codeAction = try c.decodeIfPresent(CodeActionPayload.self, forKey: .codeAction)
         self.viewFile = try c.decodeIfPresent(ViewFilePayload.self, forKey: .viewFile)
         self.search = try c.decodeIfPresent(SearchPayload.self, forKey: .search)
+        self.errorIsBenign = try c.decodeIfPresent(Bool.self, forKey: .errorIsBenign) ?? false
         self.errorMessage = try c.decodeIfPresent(ErrorMessagePayload.self, forKey: .errorMessage)
         self.requestedInteraction = try c.decodeIfPresent(RequestedInteraction.self, forKey: .requestedInteraction)
         self.recordedExecutionMode = try c.decodeIfPresent(CascadeExecutionMode.self, forKey: .recordedExecutionMode)
@@ -2453,7 +2458,7 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
                 lastMeaningfulIdx -= 1
             }
             guard lastMeaningfulIdx >= turnStart else { return nil }
-            if buf[lastMeaningfulIdx].isErrorMessageStep || buf[lastMeaningfulIdx].status == .error {
+            if buf[lastMeaningfulIdx].isErrorMessageStep || buf[lastMeaningfulIdx].showsStepError {
                 return .error
             }
             if buf[lastMeaningfulIdx].status == .cancelled {
@@ -2765,7 +2770,7 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
             }
             let groupOutcome: CascadeEvidenceGroupOutcome = {
                 if let next = followingStandaloneStep {
-                    if next.isErrorMessageStep || next.status == .error {
+                    if next.isErrorMessageStep || next.showsStepError {
                         return .failed
                     }
                     if next.status == .cancelled {
@@ -2776,7 +2781,7 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
                 if bufferHasActiveWork {
                     return .completed
                 }
-                if bufferSteps.last?.status == .error {
+                if bufferSteps.last?.showsStepError == true {
                     return .failed
                 }
                 if bufferSteps.last?.status == .cancelled {

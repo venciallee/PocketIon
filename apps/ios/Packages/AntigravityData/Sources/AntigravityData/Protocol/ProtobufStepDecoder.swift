@@ -832,6 +832,7 @@ public enum ProtobufStepCodec {
         var codeActionPayload: CodeActionPayload?
         var viewFilePayload: ViewFilePayload?
         var searchPayload: SearchPayload?
+        var errorIsBenign = false
         var errorMessagePayload: ErrorMessagePayload?
         var requestedInteraction: RequestedInteraction?
         var subagentPayload: SubagentPayload?
@@ -860,6 +861,10 @@ public enum ProtobufStepCodec {
             case (4, 0): // CortexStepStatus
                 if let raw = readVarint(from: data, offset: &offset) {
                     stepStatus = decodeStepStatus(Int(raw))
+                }
+            case (31, 2): // Step.error -> CortexErrorDetails.is_benign
+                if let details = readLengthDelimited(from: data, offset: &offset) {
+                    errorIsBenign = extractVarintField(details, targetField: 4) == 1
                 }
             case (5, 2): // CortexStepMetadata (field 1 = created_at Timestamp, field 20 = SourceTrajectoryStepInfo)
                 if let nested = readLengthDelimited(from: data, offset: &offset) {
@@ -1213,6 +1218,7 @@ public enum ProtobufStepCodec {
             viewFile: viewFilePayload,
             search: searchPayload,
             errorMessage: errorMessagePayload,
+            errorIsBenign: errorIsBenign,
             requestedInteraction: requestedInteraction,
             recordedExecutionMode: recordedMode,
             recordedModelId: recordedModelId,

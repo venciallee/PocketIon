@@ -763,7 +763,10 @@ public enum ProtocolCompatibilityEngine: Sendable {
     /// `[2,"input not registered for step 4 (error ID: ...)"]`) because the turn already advanced,
     /// timed out, or was resolved on another client.
     public static func isInteractionInputNotRegisteredResponse(body: String) -> Bool {
-        body.lowercased().contains("input not registered")
+        let lower = body.lowercased()
+        return lower.contains("input not registered")
+            || lower.contains("already resolved on desktop")
+            || lower.contains("already resolved")
     }
 
     public static func isInteractionInputNotRegisteredError(_ error: Error) -> Bool {

@@ -21,6 +21,7 @@ import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.BackendHandshakeResult
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import dev.antigravity.shared.protocol.FederatedWorkspaceSyncResult
+import dev.antigravity.shared.protocol.HostSyncHealthTracker
 import dev.antigravity.shared.protocol.JsonStepAndSummaryDecoder
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import dev.antigravity.shared.protocol.currentTimeMillis
@@ -664,6 +665,12 @@ public class ConversationSyncStore(
         }
     }
 
+    /** Shared approval coordinator wired by `AntigravityCoreCoordinator` to prevent summary/page overwrite. */
+    public var approvalSyncCoordinator: ApprovalSyncCoordinator? = null
+
+    /** Shared per-host business sync health tracker wired by `AntigravityCoreCoordinator`. */
+    public var hostSyncHealthTracker: HostSyncHealthTracker? = null
+
     /**
      * Starts or reuses the managed summary subscription stream for [relayTargets].
      *
@@ -689,6 +696,7 @@ public class ConversationSyncStore(
         } else {
             listOf((if (isRelay) host.instanceId.takeIf { it.isNotBlank() && it != "unpaired" } else null) to host.hostname)
         }
+        val primaryTargetKey = effectiveTargets.firstOrNull()?.first ?: "direct"
         val requestedTargetKey = buildString {
             append(host.channel.name)
             append('|')
@@ -715,7 +723,8 @@ public class ConversationSyncStore(
                 coroutineScope {
                     for ((targetUuid, targetHostName) in effectiveTargets) {
                         val targetKey = targetUuid ?: "direct"
-                        val isPrimaryTarget = targetUuid == null || targetUuid == host.instanceId
+                        val isPrimaryTarget = targetKey == primaryTargetKey
+                        val healthHostId = targetUuid ?: host.instanceId
                         launch {
                             var consecutiveErrors = 0
                             var consecutiveEmptyEofs = 0
@@ -728,6 +737,7 @@ public class ConversationSyncStore(
                                 var recycledByWatchdog = false
                                 var firstFrameTimedOut = false
                                 var collectorFailure: Throwable? = null
+                                hostSyncHealthTracker?.recordStreamConnected(healthHostId)
                                 try {
                                     coroutineScope {
                                         val collectorJob = launch {
@@ -745,21 +755,25 @@ public class ConversationSyncStore(
                                                     lastFrameAtMs = currentTimeMillis()
                                                     consecutiveErrors = 0
                                                     consecutiveEmptyEofs = 0
-                                                    client.recordEffectiveDesktopStreamActivity(targetUuid ?: host.instanceId)
-                                                    client.heartbeatArbiter?.recordSummaryProgress(lastFrameAtMs)
-                                                    onStreamActivity?.invoke()
+                                                    client.recordEffectiveDesktopStreamActivity(healthHostId)
+                                                    if (isPrimaryTarget) {
+                                                        client.heartbeatArbiter?.recordSummaryProgress(lastFrameAtMs)
+                                                        onStreamActivity?.invoke()
+                                                    }
                                                     onTargetStreamActivity?.invoke(targetUuid)
                                                     if (isFirstFrameOfAttempt && needsReconnectCatchUp) {
                                                         needsReconnectCatchUp = false
                                                         summaryStreamReconnectCatchUpCount += 1
                                                         onStreamReconnected?.invoke(targetUuid)
                                                     }
-                                                    val (anyHealthy, anyDegraded, exitedFallback) = healthMutex.withLock {
+                                                    val (primaryHealthy, primaryDegraded, exitedFallback) = healthMutex.withLock {
                                                         healthyTargetKeys.add(targetKey)
                                                         val removed = degradedTargetKeys.remove(targetKey)
+                                                        val pHealthy = primaryTargetKey in healthyTargetKeys
+                                                        val pDegraded = primaryTargetKey in degradedTargetKeys && !pHealthy
                                                         Triple(
-                                                            healthyTargetKeys.isNotEmpty(),
-                                                            degradedTargetKeys.isNotEmpty() && healthyTargetKeys.isEmpty(),
+                                                            pHealthy,
+                                                            pDegraded,
                                                             removed && wasDegraded,
                                                         )
                                                     }
@@ -771,13 +785,13 @@ public class ConversationSyncStore(
                                                     }
                                                     val rawEvent = JsonStepAndSummaryDecoder.decodeJetboxSummariesEvent(
                                                         obj = jsonObj,
-                                                        originInstanceUuid = targetUuid ?: host.instanceId,
+                                                        originInstanceUuid = healthHostId,
                                                         originHostName = targetHostName,
                                                     )
                                                     val enrichedSummaries = if (rawEvent.summaries.isNotEmpty()) {
                                                         client.enrichLocalSummariesFromCache(
                                                             summaries = rawEvent.summaries,
-                                                            defaultInstanceUuid = targetUuid ?: host.instanceId,
+                                                            defaultInstanceUuid = healthHostId,
                                                         )
                                                     } else {
                                                         emptyList()
@@ -790,24 +804,38 @@ public class ConversationSyncStore(
                                                     if (summaryStreamGeneration.value != capturedStreamGeneration) {
                                                         return@collect
                                                     }
-                                                    if (event.summaries.isNotEmpty() ||
+                                                    val hasBusinessPayload = event.summaries.isNotEmpty() ||
                                                         event.removedCascadeIds.isNotEmpty() ||
                                                         event.childWaitingUpdates.isNotEmpty()
-                                                    ) {
+                                                    hostSyncHealthTracker?.recordStreamFrame(
+                                                        hostId = healthHostId,
+                                                        hasBusinessPayload = hasBusinessPayload,
+                                                        nowMs = lastFrameAtMs,
+                                                    )
+                                                    if (hasBusinessPayload) {
+                                                        if (event.summaries.isNotEmpty()) {
+                                                            approvalSyncCoordinator?.onSummaryBatchReceived(
+                                                                hostId = healthHostId,
+                                                                summaries = event.summaries,
+                                                                generation = hostSyncHealthTracker?.currentGeneration(healthHostId) ?: 0L,
+                                                                source = ApprovalDiscoverySource.SUMMARY_STREAM,
+                                                                nowMs = lastFrameAtMs,
+                                                            )
+                                                        }
                                                         applyStreamEvent(event)
                                                         if (summaryStreamGeneration.value == capturedStreamGeneration) {
                                                             _state.update { prev ->
                                                                 prev.copy(
-                                                                    isStreamHealthy = anyHealthy,
-                                                                    isUsingShortPollingFallback = anyDegraded,
+                                                                    isStreamHealthy = primaryHealthy,
+                                                                    isUsingShortPollingFallback = primaryDegraded,
                                                                 )
                                                             }
                                                         }
                                                     } else if (summaryStreamGeneration.value == capturedStreamGeneration) {
                                                         _state.update { prev ->
                                                             prev.copy(
-                                                                isStreamHealthy = anyHealthy,
-                                                                isUsingShortPollingFallback = anyDegraded,
+                                                                isStreamHealthy = primaryHealthy,
+                                                                isUsingShortPollingFallback = primaryDegraded,
                                                             )
                                                         }
                                                     }
@@ -927,14 +955,18 @@ public class ConversationSyncStore(
                                     if (!isActive) break
                                     if (recycledByWatchdog) {
                                         needsReconnectCatchUp = true
-                                        val (anyHealthy, anyDegraded) = healthMutex.withLock {
+                                        hostSyncHealthTracker?.recordStreamDisconnected(healthHostId, reason = "watchdog-recycle")
+                                        approvalSyncCoordinator?.markHostCatchUpDebt(healthHostId, reason = "stream-watchdog-recycle")
+                                        val (primaryHealthy, primaryDegraded) = healthMutex.withLock {
                                             healthyTargetKeys.remove(targetKey)
-                                            healthyTargetKeys.isNotEmpty() to (degradedTargetKeys.isNotEmpty() && healthyTargetKeys.isEmpty())
+                                            val pHealthy = primaryTargetKey in healthyTargetKeys
+                                            val pDegraded = primaryTargetKey in degradedTargetKeys && !pHealthy
+                                            pHealthy to pDegraded
                                         }
                                         _state.update { prev ->
                                             prev.copy(
-                                                isStreamHealthy = anyHealthy,
-                                                isUsingShortPollingFallback = anyDegraded,
+                                                isStreamHealthy = primaryHealthy,
+                                                isUsingShortPollingFallback = primaryDegraded,
                                             )
                                         }
                                         delay(minOf(cleanEofDelayMs, 500L))
@@ -943,14 +975,18 @@ public class ConversationSyncStore(
                                     if (!receivedFrame) {
                                         needsReconnectCatchUp = true
                                         consecutiveEmptyEofs += 1
-                                        val (anyHealthy, anyDegraded) = healthMutex.withLock {
+                                        hostSyncHealthTracker?.recordStreamDisconnected(healthHostId, reason = "empty-eof")
+                                        approvalSyncCoordinator?.markHostCatchUpDebt(healthHostId, reason = "stream-empty-eof")
+                                        val (primaryHealthy, primaryDegraded) = healthMutex.withLock {
                                             healthyTargetKeys.remove(targetKey)
-                                            healthyTargetKeys.isNotEmpty() to (degradedTargetKeys.isNotEmpty() && healthyTargetKeys.isEmpty())
+                                            val pHealthy = primaryTargetKey in healthyTargetKeys
+                                            val pDegraded = primaryTargetKey in degradedTargetKeys && !pHealthy
+                                            pHealthy to pDegraded
                                         }
                                         _state.update { prev ->
                                             prev.copy(
-                                                isStreamHealthy = anyHealthy,
-                                                isUsingShortPollingFallback = anyDegraded,
+                                                isStreamHealthy = primaryHealthy,
+                                                isUsingShortPollingFallback = primaryDegraded,
                                             )
                                         }
                                         // First empty EOF rebuilds ONLY this single subscription without
@@ -983,7 +1019,15 @@ public class ConversationSyncStore(
                                     consecutiveErrors += 1
                                     val enterShortPollingFallback = !isDefiniteFatal &&
                                         consecutiveErrors >= ConnectionPowerPolicy.STREAM_SHORT_POLL_DEGRADATION_THRESHOLD
-                                    val (anyHealthy, anyDegraded, enteredNow) = healthMutex.withLock {
+                                    hostSyncHealthTracker?.recordStreamDisconnected(
+                                        hostId = healthHostId,
+                                        reason = if (isDefiniteFatal) "stream-fatal" else "stream-error",
+                                    )
+                                    approvalSyncCoordinator?.markHostCatchUpDebt(
+                                        hostId = healthHostId,
+                                        reason = "stream-error",
+                                    )
+                                    val (primaryHealthy, primaryDegraded, enteredNow) = healthMutex.withLock {
                                         healthyTargetKeys.remove(targetKey)
                                         var newlyDegraded = false
                                         if (enterShortPollingFallback) {
@@ -993,16 +1037,18 @@ public class ConversationSyncStore(
                                                 newlyDegraded = true
                                             }
                                         }
+                                        val pHealthy = primaryTargetKey in healthyTargetKeys
+                                        val pDegraded = primaryTargetKey in degradedTargetKeys && !pHealthy
                                         Triple(
-                                            healthyTargetKeys.isNotEmpty(),
-                                            degradedTargetKeys.isNotEmpty() && healthyTargetKeys.isEmpty(),
+                                            pHealthy,
+                                            pDegraded,
                                             newlyDegraded,
                                         )
                                     }
                                     _state.update { prev ->
                                         prev.copy(
-                                            isStreamHealthy = anyHealthy,
-                                            isUsingShortPollingFallback = anyDegraded,
+                                            isStreamHealthy = primaryHealthy,
+                                            isUsingShortPollingFallback = primaryDegraded,
                                         )
                                     }
                                     if (enteredNow && isPrimaryTarget) {
@@ -1456,15 +1502,28 @@ public class ConversationSyncStore(
         val hasNewActivity = incoming.stepCount > existing.stepCount ||
             (incoming.updatedAtEpochMs - existing.updatedAtEpochMs) > 500L
         val latestViewed = listOfNotNull(existing.lastUserViewTimeEpochMs, incoming.lastUserViewTimeEpochMs).maxOrNull()
-        val isWaitingConfirmedBySteps = (existing.status == CortexStepStatus.WAITING || existing.status == CortexStepStatus.BLOCKED) &&
-            incoming.status == CortexStepStatus.UNSPECIFIED &&
-            !hasNewActivity &&
-            (existing.cascadeId in stepConfirmedWaitingCascadeIds.value ||
-                incoming.cascadeId in stepConfirmedWaitingCascadeIds.value)
-        val resolvedStatus = if (isWaitingConfirmedBySteps) existing.status else incoming.status
-        if (!isWaitingConfirmedBySteps &&
-            (hasNewActivity || resolvedStatus != CortexStepStatus.WAITING && resolvedStatus != CortexStepStatus.BLOCKED)
-        ) {
+        val trackedByCoordinator = approvalSyncCoordinator?.hasPendingApproval(
+            cascadeId = incoming.cascadeId,
+            hostId = incoming.originInstanceUuid?.takeIf { it.isNotBlank() }
+                ?: existing.originInstanceUuid?.takeIf { it.isNotBlank() }
+                ?: if (incoming.isCloud || existing.isCloud) "cloud" else null,
+        ) == true
+        val incomingIsNonTerminalRunningOrUnspecified = incoming.status == CortexStepStatus.UNSPECIFIED ||
+            incoming.status == CortexStepStatus.IN_PROGRESS ||
+            incoming.status == CortexStepStatus.PENDING
+        val isStepConfirmedWaiting = existing.cascadeId in stepConfirmedWaitingCascadeIds.value ||
+            incoming.cascadeId in stepConfirmedWaitingCascadeIds.value
+        val preserveExistingWaiting = (trackedByCoordinator || isStepConfirmedWaiting) &&
+            (existing.status == CortexStepStatus.WAITING || existing.status == CortexStepStatus.BLOCKED || trackedByCoordinator) &&
+            incomingIsNonTerminalRunningOrUnspecified
+        val resolvedStatus = when {
+            preserveExistingWaiting -> if (existing.status == CortexStepStatus.BLOCKED) CortexStepStatus.BLOCKED else CortexStepStatus.WAITING
+            else -> incoming.status
+        }
+        val isAuthoritativeTerminal = incoming.status == CortexStepStatus.DONE ||
+            incoming.status == CortexStepStatus.ERROR ||
+            incoming.status == CortexStepStatus.CANCELLED
+        if (!preserveExistingWaiting && isAuthoritativeTerminal) {
             clearStepConfirmedWaiting(existing.cascadeId)
             clearStepConfirmedWaiting(incoming.cascadeId)
         }
@@ -1584,18 +1643,23 @@ public class ConversationSyncStore(
             trajectoryId = incoming.trajectoryId ?: existing.trajectoryId,
             pendingWaitingSteps = when {
                 incoming.pendingWaitingSteps.isNotEmpty() -> incoming.pendingWaitingSteps
-                incoming.status == CortexStepStatus.WAITING || incoming.status == CortexStepStatus.BLOCKED ->
+                resolvedStatus == CortexStepStatus.WAITING || resolvedStatus == CortexStepStatus.BLOCKED ->
                     existing.pendingWaitingSteps
                 else -> emptyList()
             },
             blockedSubagentCount = when {
                 incoming.pendingWaitingSteps.isNotEmpty() -> incoming.blockedSubagentCount
-                incoming.status == CortexStepStatus.WAITING || incoming.status == CortexStepStatus.BLOCKED ->
+                resolvedStatus == CortexStepStatus.WAITING || resolvedStatus == CortexStepStatus.BLOCKED ->
                     maxOf(incoming.blockedSubagentCount, existing.blockedSubagentCount)
                 else -> 0
             },
             hasAuthoritativeAnnotations = existing.hasAuthoritativeAnnotations || incoming.hasAuthoritativeAnnotations,
-        )
+        ).let { merged ->
+            approvalSyncCoordinator?.projectSummaryWithTrackedApprovals(
+                summary = merged,
+                hostId = resolvedOriginUuid,
+            ) ?: merged
+        }
     }
 
     public fun markHydrating(cascadeId: String) {
@@ -1651,6 +1715,9 @@ public class ConversationSyncStore(
         isCloudHint: Boolean = false,
         defaultProjectSlug: String = "",
         defaultWorkspaceUri: String = "",
+        coveredStartIndex: Int? = null,
+        coveredEndExclusive: Int? = null,
+        isSnapshotComplete: Boolean = false,
     ): Boolean {
         if (cascadeId.isEmpty()) return false
         val derivedTitle = if ((steps.firstOrNull()?.stepIndex ?: 0) == 0) {
@@ -1659,6 +1726,27 @@ public class ConversationSyncStore(
             null
         }
         val coveredStepCount = CascadeStep.coveredStepExtent(steps)
+        val effectiveStart = coveredStartIndex ?: (steps.minOfOrNull { it.stepIndex } ?: 0)
+        val effectiveEnd = maxOf(coveredEndExclusive ?: 0, coveredStepCount)
+        val existingSummaryBefore = _state.value.summaries.firstOrNull {
+            it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+        }
+        val effectiveHostId = existingSummaryBefore?.originInstanceUuid?.takeIf { it.isNotBlank() }
+            ?: if (isCloudHint || existingSummaryBefore?.isCloud == true) "cloud" else host?.instanceId?.takeIf { it.isNotBlank() } ?: "default-host"
+        val totalStepHint = maxOf(existingSummaryBefore?.stepCount ?: 0, effectiveEnd)
+        if (steps.isNotEmpty()) {
+            approvalSyncCoordinator?.onStepPageReceived(
+                hostId = effectiveHostId,
+                cascadeId = cascadeId,
+                steps = steps,
+                coveredStartIndex = effectiveStart,
+                coveredEndExclusive = effectiveEnd,
+                totalStepCount = totalStepHint,
+                isSnapshotComplete = isSnapshotComplete,
+                generation = hostSyncHealthTracker?.currentGeneration(effectiveHostId) ?: 0L,
+                source = ApprovalDiscoverySource.BOUNDED_CATCHUP,
+            )
+        }
         val terminalTurnStatus = CascadeStep.latestTurnTerminalStatus(steps)
         val lastUserIdx = steps.indexOfLast { it.type == CortexStepType.USER_INPUT }
         val turnTail = if (lastUserIdx >= 0) steps.subList(lastUserIdx + 1, steps.size) else steps
@@ -1681,9 +1769,11 @@ public class ConversationSyncStore(
                 ?: req?.rawSummary?.takeIf { it.isNotBlank() }
                 ?: step.runCommand?.commandLine?.takeIf { it.isNotBlank() }
         }
+        val coversKnownTail = isSnapshotComplete || (totalStepHint > 0 && effectiveEnd >= totalStepHint)
+        val stillTrackedWaiting = approvalSyncCoordinator?.hasPendingApproval(cascadeId = cascadeId, hostId = effectiveHostId) == true
         if (waitingStep != null) {
             stepConfirmedWaitingCascadeIds.update { it + cascadeId }
-        } else if (steps.isNotEmpty()) {
+        } else if (steps.isNotEmpty() && coversKnownTail && !stillTrackedWaiting) {
             clearStepConfirmedWaiting(cascadeId)
         }
         var changed = false
@@ -1734,9 +1824,11 @@ public class ConversationSyncStore(
             val nextStepCount = maxOf(current.stepCount, coveredStepCount)
             val shouldUpdateTitle = current.needsTitleHydration && !derivedTitle.isNullOrBlank()
             val nextStatus = when {
-                waitingStep != null -> CortexStepStatus.WAITING
+                waitingStep != null || stillTrackedWaiting -> CortexStepStatus.WAITING
                 (current.status == CortexStepStatus.WAITING || current.status == CortexStepStatus.BLOCKED) &&
                     steps.isNotEmpty() &&
+                    coversKnownTail &&
+                    !stillTrackedWaiting &&
                     (terminalTurnStatus == CortexStepStatus.DONE ||
                         terminalTurnStatus == CortexStepStatus.ERROR ||
                         terminalTurnStatus == CortexStepStatus.CANCELLED) -> terminalTurnStatus
@@ -2456,10 +2548,15 @@ public class ConversationSyncStore(
                 activeHost = activeHost,
             )
             if (!matchesScope) return@mapNotNull null
+            val isWaitingApproval = approvalSyncCoordinator?.isSummaryWaitingForApproval(s)
+                ?: (s.status == CortexStepStatus.WAITING ||
+                    s.status == CortexStepStatus.BLOCKED ||
+                    !s.pendingInteractionTitle.isNullOrBlank() ||
+                    s.pendingWaitingSteps.any { it.isWaitingForUser })
             val matchesFilter = when (quickFilter) {
                 AgentsQuickFilter.ALL -> true
-                AgentsQuickFilter.RUNNING -> s.status == CortexStepStatus.IN_PROGRESS || s.status == CortexStepStatus.PENDING
-                AgentsQuickFilter.NEEDS_YOU -> s.status == CortexStepStatus.WAITING || s.status == CortexStepStatus.BLOCKED
+                AgentsQuickFilter.RUNNING -> !isWaitingApproval && (s.status == CortexStepStatus.IN_PROGRESS || s.status == CortexStepStatus.PENDING)
+                AgentsQuickFilter.NEEDS_YOU -> isWaitingApproval
                 AgentsQuickFilter.UNREAD -> s.isUnread
             }
             if (!matchesFilter) return@mapNotNull null

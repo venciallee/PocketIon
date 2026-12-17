@@ -83,6 +83,7 @@ fun StructuredQuestionScreen(
 
     var freeformReply by remember { mutableStateOf("") }
     var submittedBanner by remember { mutableStateOf<String?>(null) }
+    var isSubmitting by remember { mutableStateOf(false) }
     val voiceController = rememberVoiceDictationController()
 
     Scaffold(
@@ -213,7 +214,7 @@ fun StructuredQuestionScreen(
                                 onClick = {
                                     if (!isLastStep) {
                                         coordinator.chatStore.setActiveQuestionStepIndex(activeIdx + 1)
-                                    } else {
+                                    } else if (!isSubmitting) {
                                         val waiting = chatState.activePendingWaitingStep
                                         val combinedOptions = questions.flatMap { q ->
                                             q.options.filter { it in q.selectedOptions }.ifEmpty { q.selectedOptions.sorted() }
@@ -223,24 +224,29 @@ fun StructuredQuestionScreen(
                                             .filter { it.isNotEmpty() }
                                             .joinToString("; ")
                                             .takeIf { it.isNotEmpty() }
+                                        isSubmitting = true
                                         scope.launch {
-                                            if (!coordinator.isVerificationMode && waiting != null) {
-                                                runCatching {
-                                                    coordinator.resolveWaitingInteraction(
-                                                        cascadeId = chatState.activeCascadeId,
-                                                        stepIndex = waiting.stepIndex,
-                                                        decision = InteractionDecision.AnswerQuestion(
-                                                            selectedOptions = combinedOptions,
-                                                            customWriteIn = combinedWriteIn,
-                                                        ),
-                                                        stepOverride = waiting,
-                                                    )
+                                            try {
+                                                if (!coordinator.isVerificationMode && waiting != null) {
+                                                    runCatching {
+                                                        coordinator.resolveWaitingInteraction(
+                                                            cascadeId = chatState.activeCascadeId,
+                                                            stepIndex = waiting.stepIndex,
+                                                            decision = InteractionDecision.AnswerQuestion(
+                                                                selectedOptions = combinedOptions,
+                                                                customWriteIn = combinedWriteIn,
+                                                            ),
+                                                            stepOverride = waiting,
+                                                        )
+                                                    }
                                                 }
+                                                submittedBanner = lang.t(
+                                                    "Decisions submitted to Gemini 4 Neon",
+                                                    "已将选择提交给 Gemini 4 Neon",
+                                                )
+                                            } finally {
+                                                isSubmitting = false
                                             }
-                                            submittedBanner = lang.t(
-                                                "Decisions submitted to Gemini 4 Neon",
-                                                "已将选择提交给 Gemini 4 Neon",
-                                            )
                                         }
                                         onBack()
                                     }

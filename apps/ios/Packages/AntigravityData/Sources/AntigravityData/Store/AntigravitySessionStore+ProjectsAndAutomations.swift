@@ -1299,17 +1299,15 @@ extension AntigravitySessionStore {
                         copy.originInstanceUuid = existing.originInstanceUuid
                         copy.originHostName = copy.originHostName ?? existing.originHostName
                     }
-                    let isWaitingConfirmedBySteps = (existing.status == .waiting || existing.status == .blocked)
-                        && copy.status == .unspecified
-                        && !hasNewActivity
-                        && (stepConfirmedWaitingCascadeIds.contains(copy.cascadeId)
-                            || stepConfirmedWaitingCascadeIds.contains(existing.cascadeId))
-                    if isWaitingConfirmedBySteps {
-                        copy.status = existing.status
-                    } else if hasNewActivity || (copy.status != .waiting && copy.status != .blocked) {
-                        stepConfirmedWaitingCascadeIds.remove(copy.cascadeId)
-                        stepConfirmedWaitingCascadeIds.remove(existing.cascadeId)
-                    }
+                    let stepCountAdvanced = copy.stepCount > existing.stepCount
+                    let timestampAdvanced = remote.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5
+                    applyApprovalPreservingSummaryMerge(
+                        existing: existing,
+                        merged: &copy,
+                        incoming: remote,
+                        stepCountAdvanced: stepCountAdvanced,
+                        timestampAdvanced: timestampAdvanced
+                    )
                     if let optimisticExpiry = optimisticActiveUntilByCascadeId[copy.cascadeId],
                        optimisticExpiry > now,
                        copy.status != .waiting && copy.status != .blocked && copy.status != .error {
@@ -1328,8 +1326,14 @@ extension AntigravitySessionStore {
                     } else if remote.lastUserViewTime == nil && existing.isUnread {
                         copy.isUnread = true
                     }
+                    copy = approvalSyncCoordinator.projectSummaryWithTrackedApprovals(
+                        copy,
+                        hostId: copy.originInstanceUuid ?? (copy.isCloud ? "cloud" : activeHost.instanceId)
+                    )
                     if copy.status == .waiting || copy.status == .blocked {
-                        copy.pendingInteractionTitle = remote.pendingInteractionTitle ?? existing.pendingInteractionTitle
+                        copy.pendingInteractionTitle = copy.pendingInteractionTitle
+                            ?? remote.pendingInteractionTitle
+                            ?? existing.pendingInteractionTitle
                     } else {
                         copy.pendingInteractionTitle = nil
                     }

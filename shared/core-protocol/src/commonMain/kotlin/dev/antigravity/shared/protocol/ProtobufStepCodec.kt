@@ -973,6 +973,7 @@ public object ProtobufStepCodec {
         var codeActionPayload: CodeActionPayload? = null
         var viewFilePayload: ViewFilePayload? = null
         var searchPayload: SearchPayload? = null
+        var errorIsBenign = false
         var errorMessagePayload: ErrorMessagePayload? = null
         var requestedInteraction: RequestedInteraction? = null
         var subagentPayload: SubagentPayload? = null
@@ -1005,6 +1006,10 @@ public object ProtobufStepCodec {
                     readVarint(data, cursor)?.let { raw ->
                         stepStatus = decodeStepStatus(raw.toInt())
                     }
+                }
+                // Step.error (31) -> CortexErrorDetails.is_benign (4).
+                fieldNumber == 31 && wireType == 2 -> {
+                    readLengthDelimited(data, cursor)?.let { errorIsBenign = extractVarintField(it, 4) == 1uL }
                 }
                 fieldNumber == 5 && wireType == 2 -> {
                     readLengthDelimited(data, cursor)?.let { nested ->
@@ -1409,6 +1414,7 @@ public object ProtobufStepCodec {
             viewFile = viewFilePayload,
             search = searchPayload,
             errorMessage = errorMessagePayload,
+            errorIsBenign = errorIsBenign,
             requestedInteraction = requestedInteraction,
             recordedExecutionMode = recordedMode,
             recordedModelId = recordedModelId,
