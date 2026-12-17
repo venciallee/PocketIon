@@ -1460,12 +1460,19 @@ extension AntigravitySessionStore {
         skipRelayListRefresh: Bool = false,
         expectedGeneration: UInt64? = nil,
         activeSwitchId: String? = nil,
-        persistProjectionsAsync: Bool = false
+        persistProjectionsAsync: Bool = false,
+        gesture: String? = nil
     ) -> Task<Bool, Never> {
         let key = scope.id
+        let now = ProcessInfo.processInfo.systemUptime
+        let caller = gesture ?? "auto"
+        let journal = refreshJournal
         if let existingTask = inFlightHostRefreshTasks[key] {
             let existingForceFull = inFlightHostRefreshForceFullByKey[key] ?? false
-            if !forceFullSync || existingForceFull {
+            let reuse = !forceFullSync || existingForceFull
+            let age = Int((now - (hostRefreshStartedByKey[key] ?? now)) * 1000)
+            journal.record("\(caller) \(reuse ? "join" : "replace") task=\(inFlightHostRefreshTokenByKey[key] ?? 0) ageMs=\(age) forced=\(existingForceFull) requested=\(forceFullSync) cancelled=\(existingTask.isCancelled)")
+            if reuse {
                 if let activeSwitchId {
                     deviceSwitchTelemetry.incrementCounters(activeSwitchId, coalescedHits: 1)
                 }
@@ -1479,17 +1486,25 @@ extension AntigravitySessionStore {
         nextHostRefreshToken &+= 1
         let refreshToken = nextHostRefreshToken
         inFlightHostRefreshTokenByKey[key] = refreshToken
+        hostRefreshStartedByKey[key] = now
+        journal.record("\(caller) start task=\(refreshToken) forced=\(forceFullSync) skipList=\(skipRelayListRefresh) \(refreshEvidence(scope))")
         let task = Task<Bool, Never> { [weak self] in
             guard let self else { return false }
-            let ok = await self.executeScopedHostRefresh(
-                scope,
-                forceFullSync: forceFullSync,
-                skipRelayListRefresh: skipRelayListRefresh,
-                expectedGeneration: expectedGeneration,
-                activeSwitchId: activeSwitchId,
-                persistProjectionsAsync: persistProjectionsAsync
-            )
-            if self.inFlightHostRefreshTokenByKey[key] == refreshToken {
+            let observer: @Sendable (String) -> Void = { journal.record("\(refreshToken) \($0)") }
+            let ok = await DrawerRefreshContext.$stage.withValue(observer) {
+                await self.executeScopedHostRefresh(
+                    scope,
+                    forceFullSync: forceFullSync,
+                    skipRelayListRefresh: skipRelayListRefresh,
+                    expectedGeneration: expectedGeneration,
+                    activeSwitchId: activeSwitchId,
+                    persistProjectionsAsync: persistProjectionsAsync
+                )
+            }
+            let owner = self.inFlightHostRefreshTokenByKey[key] == refreshToken
+            journal.record("\(refreshToken) end reachable=\(ok) owner=\(owner) cancelled=\(Task.isCancelled) \(self.refreshEvidence(scope))")
+            if owner {
+                self.hostRefreshStartedByKey.removeValue(forKey: key)
                 self.inFlightHostRefreshTasks.removeValue(forKey: key)
                 self.inFlightHostRefreshForceFullByKey.removeValue(forKey: key)
                 self.inFlightHostRefreshTokenByKey.removeValue(forKey: key)
@@ -1553,8 +1568,9 @@ extension AntigravitySessionStore {
         activeSwitchId: String? = nil,
         persistProjectionsAsync: Bool = false
     ) async -> Bool {
-        guard !isNetworkingSuspended else { return false }
-        guard hostRefreshExecutorOverrideForTesting != nil || isDeviceNetworkReachable else { return false }
+        let stage = DrawerRefreshContext.stage
+        guard !isNetworkingSuspended else { stage?("skip=suspended"); return false }
+        guard hostRefreshExecutorOverrideForTesting != nil || isDeviceNetworkReachable else { stage?("skip=no-network"); return false }
 
         let scopeSyncStartedAt = Date()
         let syncStartMono = deviceSwitchTelemetry.nowMs()
@@ -1564,6 +1580,7 @@ extension AntigravitySessionStore {
             if let override = hostRefreshExecutorOverrideForTesting {
                 result = try await override(scope)
             } else if let kmpEngine {
+                stage?("dispatch=kmp")
                 let kmpSync = try await kmpEngine.refreshWorkspacesAndSummaries(
                     hostScope: scope,
                     skipRelayListRefresh: skipRelayListRefresh
@@ -1646,7 +1663,8 @@ extension AntigravitySessionStore {
                     authoritativeWorkspaceLocalHostNames: authoritativeWorkspaceNames
                 )
             } else {
-                guard let client = rpcClient else { return false }
+                guard let client = rpcClient else { stage?("skip=no-client"); return false }
+                stage?("dispatch=swift")
                 let isRelay = (activeHost.channel == .cloudRelay)
                 let syncTimeout: TimeInterval = isRelay ? 14.0 : 4.0
                 result = try await client.fetchScopedWorkspacesAndSummaries(
@@ -1657,7 +1675,10 @@ extension AntigravitySessionStore {
                 )
             }
 
-            guard !isNetworkingSuspended else { return false }
+            let tags = result.effectiveAuthoritativeSummaryLocalHostUuids.map(DrawerRefreshJournal.tag).sorted().prefix(5).joined(separator: ",")
+            stage?("result reachable=\(result.targetReachable) authoritative=\(tags) cloud=\(result.refreshedCloud) summaries=\(result.summaries.count) workspaces=\(result.workspaces.count)")
+            guard !isNetworkingSuspended else { stage?("skip=suspended-after-return"); return false }
+            let before = sidebarSnapshotRevision
             let generationStillCurrent = (hostSwitchGeneration == capturedGeneration)
             if let activeSwitchId {
                 deviceSwitchTelemetry.recordSpan(
@@ -1691,8 +1712,10 @@ extension AntigravitySessionStore {
                 isCurrentSwitchGeneration: generationStillCurrent,
                 persistProjectionsAsync: persistProjectionsAsync
             )
+            stage?("store revision=\(before)->\(sidebarSnapshotRevision) summaries=\(summaries.count) current=\(generationStillCurrent)")
             return result.targetReachable
         } catch {
+            stage?("error=\(DrawerRefreshJournal.failure(error)) stale=\(hostSwitchGeneration != capturedGeneration)")
             if hostSwitchGeneration != capturedGeneration {
                 if let activeSwitchId {
                     deviceSwitchTelemetry.incrementCounters(activeSwitchId, staleDrops: 1)

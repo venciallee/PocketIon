@@ -480,7 +480,11 @@ enum KmpModelConverters {
             subagentRole: native(kmp.subagentRole),
             subagentTypeName: native(kmp.subagentTypeName),
             focusUpdate: native(kmp.focusUpdate),
-            stepPlan: stepPlan
+            stepPlan: stepPlan,
+            clientMessageId: native(kmp.clientMessageId),
+            serverMessageId: native(kmp.serverMessageId),
+            localDisplayId: native(kmp.localDisplayId),
+            isOptimisticLocal: kmp.isOptimisticLocal
         )
     }
 

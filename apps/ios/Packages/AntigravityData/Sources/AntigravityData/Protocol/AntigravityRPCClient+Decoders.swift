@@ -613,8 +613,24 @@ extension AntigravityRPCClient {
         }
         var recordedMode: CascadeExecutionMode?
         var recordedModelId: String?
+        var decodedClientMessageId: String? = nonEmptyString(obj["clientMessageId"]?.stringValue)
+            ?? nonEmptyString(obj["client_message_id"]?.stringValue)
+        var decodedServerMessageId: String? = nonEmptyString(obj["serverMessageId"]?.stringValue)
+            ?? nonEmptyString(obj["server_message_id"]?.stringValue)
+            ?? nonEmptyString(obj["messageId"]?.stringValue)
+            ?? nonEmptyString(obj["message_id"]?.stringValue)
 
         if let uiObj = (obj["userInput"] ?? obj["user_input"])?.objectValue {
+            if decodedClientMessageId == nil {
+                decodedClientMessageId = nonEmptyString(uiObj["clientMessageId"]?.stringValue)
+                    ?? nonEmptyString(uiObj["client_message_id"]?.stringValue)
+            }
+            if decodedServerMessageId == nil {
+                decodedServerMessageId = nonEmptyString(uiObj["serverMessageId"]?.stringValue)
+                    ?? nonEmptyString(uiObj["server_message_id"]?.stringValue)
+                    ?? nonEmptyString(uiObj["messageId"]?.stringValue)
+                    ?? nonEmptyString(uiObj["message_id"]?.stringValue)
+            }
             let itemsJoined = uiObj["items"]?.arrayValue?
                 .compactMap { el -> String? in
                     guard let itemObj = el.objectValue else { return nil }
@@ -1465,7 +1481,9 @@ extension AntigravityRPCClient {
             sourceStepIndex: sourceStepIndex,
             sourceCascadeId: sourceCascadeId,
             focusUpdate: focusUpdateText,
-            stepPlan: stepPlanPayload
+            stepPlan: stepPlanPayload,
+            clientMessageId: decodedClientMessageId,
+            serverMessageId: decodedServerMessageId
         )
     }
 

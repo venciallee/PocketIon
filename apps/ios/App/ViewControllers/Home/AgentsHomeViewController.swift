@@ -3556,15 +3556,16 @@ public struct AgentsSidebarDrawerPanelView: View {
                 .coordinateSpace(name: Self.drawerContentCoordinateSpace)
                 .antigravityPullToRefreshStyle(isEnabled: usesLiveData && store.hasPairedBackend)
             }
+            .onChange(of: liveSnapshotTaskKey, initial: true) { _, _ in
+                guard isVisible, usesLiveData, !store.isVerificationMode, !shouldDeferLiveSnapshot else { return }
+                store.recordDrawerSnapshot(pinned: sections.pinned.count, projects: sections.projects.count,
+                                           recent: sections.recents.count, flat: sections.flat.count)
+            }
             .antigravityRefreshable(isEnabled: usesLiveData && store.hasPairedBackend) {
                 guard usesLiveData, store.hasPairedBackend else { return }
                 isPullRefreshing = true
                 defer { isPullRefreshing = false }
-                if store.isLiveBackendConnected || store.isCloudOnline {
-                    _ = await store.refreshConversationsForHostScope(store.selectedHostScope, forceFullSync: true)
-                } else {
-                    await store.reconnectNow(userInitiated: true)
-                }
+                await store.refreshFromDrawerPull()
             }
             .onScrollGeometryChange(for: Double.self) { geometry in
                 Double(geometry.contentOffset.y + geometry.contentInsets.top)
@@ -3817,6 +3818,12 @@ public struct AgentsSidebarDrawerPanelView: View {
         }
         .task(id: liveSnapshotTaskKey) { @MainActor in
             guard shouldDeferLiveSnapshot, liveSnapshotTaskKey != 0 else { return }
+            defer {
+                if !Task.isCancelled, let snapshot = sideEffectState.lastRenderedSnapshot {
+                    store.recordDrawerSnapshot(pinned: snapshot.pinned.count, projects: snapshot.projects.count,
+                                               recent: snapshot.recents.count, flat: snapshot.flat.count)
+                }
+            }
             if let cached = cachedLiveSnapshot, cachedLiveSnapshotKey == liveSnapshotTaskKey {
                 sideEffectState.lastRenderedSnapshot = cached
                 sideEffectState.lastComputedSnapshotKey = liveSnapshotTaskKey

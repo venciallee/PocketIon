@@ -93,6 +93,7 @@ import dev.antigravity.shared.protocol.HeartbeatDecisionKind
 import dev.antigravity.shared.protocol.HeartbeatNetworkProfile
 import dev.antigravity.shared.protocol.NetworkQualityBudget
 import dev.antigravity.shared.protocol.NetworkQualityTier
+import dev.antigravity.shared.protocol.ScopedRefreshTrace
 import dev.antigravity.shared.protocol.SmartHeartbeatDecision
 import dev.antigravity.shared.protocol.DirectOnePlatformCodec
 import dev.antigravity.shared.protocol.FederatedWorkspaceSyncResult
@@ -2594,6 +2595,16 @@ public class AntigravityCoreCoordinator(
         )
     }
 
+    /** Attach one local observer to this refresh and its children, never to unrelated requests. */
+    @Throws(Throwable::class)
+    public suspend fun traceScopedRefresh(
+        hostScope: AgentsHostFilterScope,
+        skipRelayListRefresh: Boolean,
+        onStage: (String) -> Unit,
+    ): FederatedWorkspaceSyncResult = withContext(workDispatcher + ScopedRefreshTrace(onStage)) {
+        refreshWorkspacesAndSummariesInternal(hostScope, skipRelayListRefresh = skipRelayListRefresh)
+    }
+
     private suspend fun refreshWorkspacesAndSummariesInternal(
         hostScope: AgentsHostFilterScope? = null,
         skipRelayListRefresh: Boolean = false,
@@ -3145,7 +3156,8 @@ public class AntigravityCoreCoordinator(
                 steps = mergedSteps,
                 keepLoadingWhileBackfillingOlder = false,
                 totalLengthHint = totalHint,
-                isSnapshotComplete = CascadeStep.missingStepIntervals(mergedSteps, totalHint).isEmpty(),
+                isSnapshotComplete = false,
+                source = dev.antigravity.shared.model.StepMergeSource.HISTORY_PAGE,
             )
             return chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { mergedSteps }
         }
@@ -6676,6 +6688,7 @@ public class AntigravityCoreCoordinator(
             isOptimisticDraft = false,
             deliveryStrategy = MessageDeliveryStrategy.UNSPECIFIED,
             preserveDraftInput = true,
+            clientMessageId = "msg-queued-${next.id}",
         )
     }
 

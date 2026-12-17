@@ -1843,9 +1843,9 @@ final class AntigravityV233Tests: XCTestCase {
         XCTAssertEqual(directSteeredStep?.deliveryStrategy, .nextInvocation)
 
         // Optimistic steered step stays visible during mid-tool step sync before server catches up
-        let mergedDuringTool = AntigravitySessionStore.mergeIncomingStepsPreservingCachedPrefix(
-            existing: store.stepsByCascadeId[cid] ?? [],
-            incoming: [
+        let mergedDuringTool = store.mergeRemoteStepsPreservingOptimisticTurn(
+            cascadeId: cid,
+            remoteSteps: [
                 CascadeStep(cascadeId: cid, stepIndex: 0, type: .userInput, status: .done, userInput: "Start task"),
                 CascadeStep(cascadeId: cid, stepIndex: 1, type: .runCommand, status: .inProgress)
             ]

@@ -17,6 +17,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import okio.ByteString
@@ -1810,12 +1811,20 @@ class CloudRelayAuthAndSyncRegressionTest {
             // 2. Desktop tunnel re-registers with a NEWER updatedAt timestamp -> federated sync must NOT suppress it!
             instanceUpdatedSec = 1740000120L
             proxyAlive = true
-            val synced = client.fetchFederatedWorkspacesAndSummaries(
-                skipRelayListRefresh = false,
-                targetInstanceUuid = null,
-                includeLocal = true,
-                includeCloud = false,
-            )
+            val events = kotlinx.coroutines.flow.MutableStateFlow(emptyList<String>())
+            val trace = ScopedRefreshTrace { event -> events.update { it + event } }
+            val synced = kotlinx.coroutines.withContext(trace) {
+                client.fetchFederatedWorkspacesAndSummaries(
+                    skipRelayListRefresh = false,
+                    targetInstanceUuid = null,
+                    includeLocal = true,
+                    includeCloud = false,
+                )
+            }
+            val tag = SmartHeartbeatCoordinator.anonymizeHostTag(hostUuid)
+            assertTrue(events.value.contains("summaries $tag post-start"), events.value.toString())
+            assertTrue(events.value.contains("summaries $tag http=200"), events.value.toString())
+            assertTrue(events.value.none { hostUuid in it })
             assertTrue(
                 synced.succeededInstanceUuids.contains(hostUuid),
                 "Newer ListInstances updatedAt must bypass stale dead cooldown immediately; succeeded=${synced.succeededInstanceUuids}",

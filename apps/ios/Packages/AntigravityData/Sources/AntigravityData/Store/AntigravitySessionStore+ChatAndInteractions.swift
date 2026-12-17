@@ -305,17 +305,14 @@ extension AntigravitySessionStore {
             return confirmedSteps.allSatisfy { $0.type == .userInput } && knownStepCountBeforeSend <= confirmedSteps.count
         }()
         let confirmedMaxIndex = confirmedSteps.map(\.stepIndex).max() ?? -1
+        let preExistingUserStepIndices = Set(confirmedSteps.filter { $0.type == .userInput }.map(\.stepIndex))
         let baselineMaxStepIndex: Int = {
+            // Strictly derive baseline from confirmed server steps when available so a stale or inflated
+            // summary `stepCount` can never push `baselineMaxStepIndex` past the server's real user stepIndex.
             if !confirmedSteps.isEmpty {
-                if knownStepCountBeforeSend > currentSteps.count {
-                    return max(confirmedMaxIndex, knownStepCountBeforeSend - 1)
-                }
                 return confirmedMaxIndex
             }
-            return max(
-                currentSteps.map(\.stepIndex).max() ?? -1,
-                knownStepCountBeforeSend - 1
-            )
+            return max(-1, knownStepCountBeforeSend - 1)
         }()
         let nextIndex = max(
             baselineMaxStepIndex + 1,
@@ -328,15 +325,41 @@ extension AntigravitySessionStore {
             }
             return "msg-\(UUID().uuidString.lowercased())"
         }()
+        if (hasPairedBackend || isLiveBackendConnected) && !activeCascadeId.isEmpty {
+            if inFlightClientMessageIds.contains(clientMessageId) {
+                messageDeliveryDiagnostics.recordRetrySuppressed(
+                    clientMessageId: clientMessageId,
+                    cascadeId: activeCascadeId,
+                    reason: "already_in_flight"
+                )
+                messageDeliveryDiagnostics.recordAnomaly(
+                    kind: .concurrentSendSameId,
+                    cascadeId: activeCascadeId,
+                    clientMessageId: clientMessageId,
+                    detail: "send_current_draft"
+                )
+                return false
+            }
+            if isClientMessageConfirmed(clientMessageId, for: activeCascadeId) {
+                messageDeliveryDiagnostics.recordRetrySuppressed(
+                    clientMessageId: clientMessageId,
+                    cascadeId: activeCascadeId,
+                    reason: "already_confirmed"
+                )
+                return true
+            }
+        }
         let normalizedPrompt = Self.normalizeOptimisticPrompt(messageBody)
         stepLoadErrorText = nil
         lastFailedSendByCascadeId.removeValue(forKey: activeCascadeId)
 
         let now = Date()
+        let nowMs = Int64(now.timeIntervalSince1970 * 1000.0)
         let optimisticMedia = composerAttachments.enumerated().compactMap { idx, chip in
             StepMediaAttachment.fromComposerChip(chip, index: idx)
         }
         let sendModelConfig = effectiveModelConfig(for: activeCascadeId)
+        let isLiveOptimistic = (hasPairedBackend || isLiveBackendConnected) && !activeCascadeId.isEmpty
         let userStep = CascadeStep(
             cascadeId: activeCascadeId,
             stepIndex: nextIndex,
@@ -349,19 +372,56 @@ extension AntigravitySessionStore {
             isQueuedInOutbox: false,
             deliveryStrategy: resolvedDeliveryStrategy,
             recordedExecutionMode: sendModelConfig.mode,
-            recordedModelId: sendModelConfig.modelId
+            recordedModelId: sendModelConfig.modelId,
+            clientMessageId: clientMessageId,
+            localDisplayId: clientMessageId,
+            isOptimisticLocal: isLiveOptimistic
         )
-        if (hasPairedBackend || isLiveBackendConnected) && !activeCascadeId.isEmpty {
+        if isLiveOptimistic {
             let expiryInterval: TimeInterval = resolvedDeliveryStrategy.isSteer ? 300 : 90
-            let pendingTurn = PendingOptimisticUserTurn(
-                id: UUID().uuidString,
+            let sendSeq = allocateSendSequence()
+            let identity = MessageIdentity(
+                clientMessageId: clientMessageId,
+                hostId: activeMessageHostScope(for: activeCascadeId),
+                cascadeId: activeCascadeId,
+                createdAtMs: nowMs,
+                sendSequence: sendSeq,
+                localDisplayId: clientMessageId
+            )
+            let pendingTurn = PendingMessageRecord(
+                identity: identity,
                 baselineMaxStepIndex: baselineMaxStepIndex,
+                preExistingUserStepIndices: preExistingUserStepIndices,
                 normalizedPrompt: normalizedPrompt,
+                attachmentSignature: AttachmentMatchSignature.fromStep(userStep),
                 isBrandNewSession: isBrandNewOptimisticSession,
+                deliveryState: .sending,
                 step: userStep,
                 expiresAt: now.addingTimeInterval(expiryInterval)
             )
-            pendingOptimisticTurnsByCascadeId[activeCascadeId, default: []].append(pendingTurn)
+            if pendingOptimisticTurnsByCascadeId[activeCascadeId]?.contains(where: { $0.clientMessageId == clientMessageId }) == true {
+                messageDeliveryDiagnostics.recordAnomaly(
+                    kind: .duplicateClientMessageId,
+                    cascadeId: activeCascadeId,
+                    clientMessageId: clientMessageId,
+                    detail: "send_current_draft_pending"
+                )
+            } else {
+                pendingOptimisticTurnsByCascadeId[activeCascadeId, default: []].append(pendingTurn)
+            }
+            messageDeliveryDiagnostics.recordCreate(
+                clientMessageId: clientMessageId,
+                cascadeId: activeCascadeId,
+                attachmentsCount: composerAttachments.count,
+                baselineStepIndex: baselineMaxStepIndex,
+                nowMs: nowMs
+            )
+            messageDeliveryDiagnostics.recordOptimisticInsert(
+                clientMessageId: clientMessageId,
+                cascadeId: activeCascadeId,
+                displayId: clientMessageId,
+                nowMs: nowMs
+            )
         }
         currentSteps.append(userStep)
         if !activeCascadeId.isEmpty {
@@ -425,7 +485,11 @@ extension AntigravitySessionStore {
         let previousPinned = (materializedDirectly || isOptimisticCid) ? false : (currentSummary?.isPinned ?? false)
 
         if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == activeCascadeId }) {
-            summaries[sumIdx].stepCount = max(summaries[sumIdx].stepCount, max(currentSteps.count, nextIndex + 1))
+            // Never inflate `summaries[sumIdx].stepCount` with unconfirmed optimistic local indices
+            // in live mode (prevents server paging bounds and next-send baselines from drifting).
+            if !hasPairedBackend && !isLiveBackendConnected {
+                summaries[sumIdx].stepCount = max(summaries[sumIdx].stepCount, max(currentSteps.count, nextIndex + 1))
+            }
             summaries[sumIdx].status = .inProgress
             summaries[sumIdx].lastMessagePreview = messageBody
             summaries[sumIdx].relativeTimeLabel = "now"
@@ -547,19 +611,32 @@ extension AntigravitySessionStore {
             inFlightSendCountByChainKey[sendChainKey, default: 0] += 1
             syncObservedInFlightSendCascadeIds()
         }
+        if shouldSendLive {
+            inFlightClientMessageIds.insert(clientMessageId)
+            messageDeliveryDiagnostics.recordSendStart(
+                clientMessageId: clientMessageId,
+                cascadeId: cid,
+                attempt: 1
+            )
+        }
         let sendTask = Task { [weak self] in
             defer {
-                if let self, !sendChainKey.isEmpty {
-                    let nextCount = max(0, (self.inFlightSendCountByChainKey[sendChainKey] ?? 1) - 1)
-                    if nextCount == 0 {
-                        self.inFlightSendCountByChainKey.removeValue(forKey: sendChainKey)
-                    } else {
-                        self.inFlightSendCountByChainKey[sendChainKey] = nextCount
+                if let self {
+                    if shouldSendLive {
+                        self.inFlightClientMessageIds.remove(clientMessageId)
                     }
-                    if self.inFlightSendTailByChainKey[sendChainKey]?.token == sendTaskToken {
-                        self.inFlightSendTailByChainKey.removeValue(forKey: sendChainKey)
+                    if !sendChainKey.isEmpty {
+                        let nextCount = max(0, (self.inFlightSendCountByChainKey[sendChainKey] ?? 1) - 1)
+                        if nextCount == 0 {
+                            self.inFlightSendCountByChainKey.removeValue(forKey: sendChainKey)
+                        } else {
+                            self.inFlightSendCountByChainKey[sendChainKey] = nextCount
+                        }
+                        if self.inFlightSendTailByChainKey[sendChainKey]?.token == sendTaskToken {
+                            self.inFlightSendTailByChainKey.removeValue(forKey: sendChainKey)
+                        }
+                        self.syncObservedInFlightSendCascadeIds()
                     }
-                    self.syncObservedInFlightSendCascadeIds()
                 }
             }
 
@@ -808,7 +885,6 @@ extension AntigravitySessionStore {
                             self.optimisticActiveUntilByCascadeId.removeValue(forKey: targetCascadeId)
                             let rawDetail = (outcome.errorMessage ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                             let formatted = rawDetail.isEmpty ? "Message dispatch failed" : rawDetail
-                            self.stepLoadErrorText = Self.formatSendBannerMessage(formatted)
                             let failedRecord = FailedSendSnapshot(
                                 cascadeId: targetCascadeId,
                                 stepIndex: nextIndex,
@@ -820,8 +896,10 @@ extension AntigravitySessionStore {
                                 failedAt: Date(),
                                 clientMessageId: clientMessageId
                             )
-                            self.lastFailedSendByCascadeId[targetCascadeId] = failedRecord
                             await storeRef.saveFailedSend(failedRecord)
+                            self.inFlightClientMessageIds.remove(clientMessageId)
+                            self.lastFailedSendByCascadeId[targetCascadeId] = failedRecord
+                            self.stepLoadErrorText = Self.formatSendBannerMessage(formatted)
                             if let sumIdx = self.summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
                                 self.summaries[sumIdx].status = .error
                                 self.summaries[sumIdx].statusSubtitle = "Send failed · Tap to retry"
@@ -1079,6 +1157,10 @@ extension AntigravitySessionStore {
                 // Kick off step streaming / incremental delta immediately without blocking behind
                 // disk outbox removal or auto-pin summary persistence.
                 if let self {
+                    self.messageDeliveryDiagnostics.recordSendAccepted(
+                        clientMessageId: clientMessageId,
+                        cascadeId: targetCascadeId
+                    )
                     self.lastBackendActivityAt = Date()
                     self.lastFailedSendByCascadeId.removeValue(forKey: targetCascadeId)
                     if self.activeCascadeId == targetCascadeId {
@@ -1133,8 +1215,10 @@ extension AntigravitySessionStore {
                         && self.hasConfirmedMatchingUserInput(
                             cascadeId: targetCascadeId,
                             baselineMaxStepIndex: baselineMaxStepIndex,
-                            normalizedPrompt: normalizedPrompt
+                            normalizedPrompt: normalizedPrompt,
+                            clientMessageId: clientMessageId
                         )
+                    let alreadyConfirmedByEcho = self.isClientMessageConfirmed(clientMessageId, for: targetCascadeId)
                     let shouldQueueThisFailure: Bool = (didCallStartCascade && !didAllocateServerCascade)
                         ? Self.shouldQueueOptimisticDraftStartFailureInOutbox(
                             error,
@@ -1144,7 +1228,11 @@ extension AntigravitySessionStore {
                             error,
                             isDeviceNetworkReachable: self.isDeviceNetworkReachable
                         )
-                    if (stepsAdvanced || confirmedMatchingUser) && !targetCascadeId.isEmpty {
+                    if (alreadyConfirmedByEcho || stepsAdvanced || confirmedMatchingUser) && !targetCascadeId.isEmpty {
+                        self.messageDeliveryDiagnostics.recordSendAccepted(
+                            clientMessageId: clientMessageId,
+                            cascadeId: targetCascadeId
+                        )
                         if usesSwiftOutboxForInFlightSend {
                             await storeRef.removeOutboxEntry(id: outboxEntry.id)
                         }
@@ -1218,12 +1306,22 @@ extension AntigravitySessionStore {
                         self.pendingOutboxCount = max(swiftCount, self.kmpPendingOutboxCount)
                         self.optimisticActiveUntilByCascadeId.removeValue(forKey: targetCascadeId)
                         let formatted = ProtocolCompatibilityEngine.formatUserFacingSendError(error)
-                        self.stepLoadErrorText = Self.formatSendBannerMessage(formatted)
                         let deliveryUnknown = (!didCallStartCascade || didAllocateServerCascade || summaryIsCloud)
                             && Self.isAmbiguousMidFlightSendFailure(
                                 error,
                                 isDeviceNetworkReachable: self.isDeviceNetworkReachable
                             )
+                        self.messageDeliveryDiagnostics.recordSendOutcome(
+                            clientMessageId: clientMessageId,
+                            cascadeId: targetCascadeId,
+                            outcome: deliveryUnknown ? "unknown" : "failed"
+                        )
+                        if var turns = self.pendingOptimisticTurnsByCascadeId[targetCascadeId] {
+                            for idx in turns.indices where turns[idx].clientMessageId == clientMessageId {
+                                turns[idx].deliveryState = deliveryUnknown ? .unknownPendingReconciliation : .failed
+                            }
+                            self.pendingOptimisticTurnsByCascadeId[targetCascadeId] = turns
+                        }
                         let failedRecord = FailedSendSnapshot(
                             cascadeId: targetCascadeId,
                             stepIndex: nextIndex,
@@ -1238,8 +1336,10 @@ extension AntigravitySessionStore {
                                 ? SendDeliveryState.unknownPendingReconciliation.rawValue
                                 : SendDeliveryState.failed.rawValue
                         )
-                        self.lastFailedSendByCascadeId[targetCascadeId] = failedRecord
                         await storeRef.saveFailedSend(failedRecord)
+                        self.inFlightClientMessageIds.remove(clientMessageId)
+                        self.lastFailedSendByCascadeId[targetCascadeId] = failedRecord
+                        self.stepLoadErrorText = Self.formatSendBannerMessage(formatted)
                         if let sumIdx = self.summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
                             self.summaries[sumIdx].status = .error
                             self.summaries[sumIdx].statusSubtitle = "Send failed · Tap to retry"
@@ -1590,10 +1690,24 @@ extension AntigravitySessionStore {
             let updatedTurns = migratedTurns.map { turn in
                 var copy = turn
                 copy.isBrandNewSession = true
+                copy.identity.cascadeId = newId
                 copy.step.cascadeId = newId
                 return copy
             }
-            pendingOptimisticTurnsByCascadeId[newId, default: []].append(contentsOf: updatedTurns)
+            var existingNewTurns = pendingOptimisticTurnsByCascadeId[newId] ?? []
+            for turn in updatedTurns where !existingNewTurns.contains(where: { $0.clientMessageId == turn.clientMessageId }) {
+                existingNewTurns.append(turn)
+            }
+            pendingOptimisticTurnsByCascadeId[newId] = existingNewTurns
+        }
+        if let migratedMappings = confirmedMessageMappingsByCascadeId.removeValue(forKey: oldId), !migratedMappings.isEmpty {
+            var targetMappings = confirmedMessageMappingsByCascadeId[newId] ?? [:]
+            for (cmid, mapping) in migratedMappings {
+                var moved = mapping
+                moved.cascadeId = newId
+                targetMappings[cmid] = moved
+            }
+            confirmedMessageMappingsByCascadeId[newId] = targetMappings
         }
         if knownCloudCascadeIds.remove(oldId) != nil {
             knownCloudCascadeIds.insert(newId)
@@ -2126,6 +2240,25 @@ extension AntigravitySessionStore {
                 }
                 return "msg-\(entry.id.uuidString.lowercased())"
             }()
+            if inFlightClientMessageIds.contains(stableReplayClientMessageId) {
+                messageDeliveryDiagnostics.recordRetrySuppressed(
+                    clientMessageId: stableReplayClientMessageId,
+                    cascadeId: targetCascadeId,
+                    reason: "replay_already_in_flight"
+                )
+                continue
+            }
+            if isClientMessageConfirmed(stableReplayClientMessageId, for: targetCascadeId) {
+                messageDeliveryDiagnostics.recordRetrySuppressed(
+                    clientMessageId: stableReplayClientMessageId,
+                    cascadeId: targetCascadeId,
+                    reason: "replay_already_confirmed"
+                )
+                await projectionStore.removeOutboxEntry(id: entry.id)
+                continue
+            }
+            inFlightClientMessageIds.insert(stableReplayClientMessageId)
+            defer { inFlightClientMessageIds.remove(stableReplayClientMessageId) }
             let isOptimistic = persistedEntry.isOptimisticDraft
                 || targetCascadeId.isEmpty
                 || (targetCascadeId.hasPrefix("cas-") && !Self.esddFixtureCascadeIds.contains(targetCascadeId))
@@ -2620,14 +2753,41 @@ extension AntigravitySessionStore {
                     stepsByCascadeId[cid] = steps
                     await projectionStore.saveProjectedSteps(steps, for: cid)
                 }
-                if !(pendingOptimisticTurnsByCascadeId[cid]?.contains(where: { $0.step.stepIndex == preservedStep.stepIndex }) ?? false) {
+                let failedClientId: String = {
+                    if let explicit = failed.clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !explicit.isEmpty {
+                        return explicit
+                    }
+                    return "hydrated-fail-\(cid)-\(preservedStep.stepIndex)"
+                }()
+                if !isClientMessageConfirmed(failedClientId, for: cid),
+                   !(pendingOptimisticTurnsByCascadeId[cid]?.contains(where: {
+                       $0.clientMessageId == failedClientId || $0.step.stepIndex == preservedStep.stepIndex
+                   }) ?? false) {
+                    var protectedStep = preservedStep
+                    protectedStep.clientMessageId = failedClientId
+                    protectedStep.localDisplayId = protectedStep.localDisplayId ?? failedClientId
+                    protectedStep.isOptimisticLocal = true
+                    let confirmed = confirmedServerSteps(for: cid)
+                    let preExisting = Set(confirmed.filter { $0.type == .userInput }.map(\.stepIndex))
+                    let identity = MessageIdentity(
+                        clientMessageId: failedClientId,
+                        hostId: activeMessageHostScope(for: cid),
+                        cascadeId: cid,
+                        createdAtMs: Int64(failed.failedAt.timeIntervalSince1970 * 1000.0),
+                        sendSequence: allocateSendSequence(),
+                        localDisplayId: protectedStep.localDisplayId
+                    )
                     pendingOptimisticTurnsByCascadeId[cid, default: []].append(
-                        PendingOptimisticUserTurn(
-                            id: "hydrated-fail-\(cid)-\(preservedStep.stepIndex)",
-                            baselineMaxStepIndex: max(-1, preservedStep.stepIndex - 1),
+                        PendingMessageRecord(
+                            identity: identity,
+                            baselineMaxStepIndex: confirmed.map(\.stepIndex).max() ?? max(-1, preservedStep.stepIndex - 1),
+                            preExistingUserStepIndices: preExisting,
                             normalizedPrompt: Self.normalizeOptimisticPrompt(failed.message),
+                            attachmentSignature: AttachmentMatchSignature.fromStep(protectedStep),
                             isBrandNewSession: Self.isOptimisticLocalDraftId(cid),
-                            step: preservedStep,
+                            deliveryState: failed.deliveryState,
+                            step: protectedStep,
                             expiresAt: now.addingTimeInterval(60)
                         )
                     )
@@ -3225,6 +3385,7 @@ extension AntigravitySessionStore {
                let idx = steps.firstIndex(where: { $0.stepIndex == step.stepIndex }) {
                 steps[idx].status = allow ? .done : .cancelled
                 stepsByCascadeId[resolvedCid] = steps
+                confirmedServerStepsByCascadeId[resolvedCid] = MessageEchoReconciler.extractConfirmedServerSteps(steps)
             }
             pendingSubagentWaitingStepsByCascadeId.removeValue(forKey: resolvedCid)
             if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == resolvedCid }) {
@@ -4552,7 +4713,8 @@ extension AntigravitySessionStore {
             sendCurrentDraft(
                 bypassStreamingQueue: true,
                 skipUpgradeWait: true,
-                deliveryStrategyOverride: strategy
+                deliveryStrategyOverride: strategy,
+                clientMessageIdOverride: "msg-queued-\(next.id)"
             )
             composerDraftText = preservedDraft
             composerAttachments = preservedAttachments
@@ -4603,7 +4765,11 @@ extension AntigravitySessionStore {
             composerWorkflowCommand = nil
             composerDraftText = next.text
             composerAttachments = next.attachments
-            sendCurrentDraft(bypassStreamingQueue: true, skipUpgradeWait: true)
+            sendCurrentDraft(
+                bypassStreamingQueue: true,
+                skipUpgradeWait: true,
+                clientMessageIdOverride: "msg-queued-\(next.id)"
+            )
             composerDraftText = preservedDraft
             composerAttachments = preservedAttachments
             composerWorkflowCommand = preservedWorkflow
@@ -4676,6 +4842,15 @@ extension AntigravitySessionStore {
         let cid = activeCascadeId
         let previousPending = pendingOptimisticTurnsByCascadeId.removeValue(forKey: cid)
         let previousConfirmed = confirmedServerStepsByCascadeId[cid]
+        let previousMappings = confirmedMessageMappingsByCascadeId[cid]
+        if let existingMappings = previousMappings {
+            let keptMappings = existingMappings.filter { $0.value.serverStepIndex <= stepIndex }
+            if keptMappings.isEmpty {
+                confirmedMessageMappingsByCascadeId.removeValue(forKey: cid)
+            } else {
+                confirmedMessageMappingsByCascadeId[cid] = keptMappings
+            }
+        }
         let previousFeedback = stepFeedbackByStepId
         let previousDraft = composerDraftText
         let summaryIdx = summaries.firstIndex(where: {
@@ -4728,6 +4903,9 @@ extension AntigravitySessionStore {
                 }
                 if let previousConfirmed {
                     self.confirmedServerStepsByCascadeId[cid] = previousConfirmed
+                }
+                if let previousMappings {
+                    self.confirmedMessageMappingsByCascadeId[cid] = previousMappings
                 }
                 self.stepFeedbackByStepId = previousFeedback
                 self.stepsByCascadeId[cid] = previousSteps
