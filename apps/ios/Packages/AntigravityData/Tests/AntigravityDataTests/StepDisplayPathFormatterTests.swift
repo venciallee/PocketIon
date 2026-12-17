@@ -40,11 +40,11 @@ final class StepDisplayPathFormatterTests: XCTestCase {
 
         XCTAssertEqual(
             StepDisplayPathFormatter.formatAgentStepFileLabel(uri, isChinese: false),
-            "Read output.txt · step 52"
+            "Read an earlier command’s output"
         )
         XCTAssertEqual(
             StepDisplayPathFormatter.formatAgentStepFileLabel(uri, isChinese: true),
-            "读取 output.txt · 第 52 步"
+            "读取之前命令的输出"
         )
 
         let parts = StepDisplayPathFormatter.formatReadStepParts(
@@ -54,8 +54,8 @@ final class StepDisplayPathFormatterTests: XCTestCase {
             isChinese: false
         )
         XCTAssertEqual(parts.verb, "Read")
-        XCTAssertEqual(parts.object, "output.txt")
-        XCTAssertEqual(parts.metaSuffix, "step 52")
+        XCTAssertEqual(parts.object, "an earlier command’s output")
+        XCTAssertNil(parts.metaSuffix)
         XCTAssertTrue(parts.isAgentStepFile)
     }
 
@@ -70,7 +70,7 @@ final class StepDisplayPathFormatterTests: XCTestCase {
         let rawUriSummary = "file:///Users/dev/.gemini/antigravity/brain/abc-123/steps/52/output.txt"
         XCTAssertEqual(
             StepDisplayPathFormatter.sanitizeDisplayText(rawUriSummary, workspacePath: workspace),
-            "Read output.txt · step 52"
+            "Read an earlier command’s output"
         )
 
         let mixed = "Opened file:///Users/dev/code/sample-svc/src/main.swift for inspection"
@@ -115,8 +115,8 @@ final class StepDisplayPathFormatterTests: XCTestCase {
             )
         )
         let fallbackSentence = cmdNoSummary.stepSentence(workspacePath: workspace, isChinese: false)
-        XCTAssertEqual(fallbackSentence.text, "Ran command")
-        XCTAssertNil(fallbackSentence.monoCommandFallback)
+        XCTAssertEqual(fallbackSentence.text, "Ran ls -la ~/.traces/out.log")
+        XCTAssertEqual(fallbackSentence.monoCommandFallback, "ls -la ~/.traces/out.log")
 
         let editStep = CascadeStep(
             cascadeId: "cas-1",
@@ -142,8 +142,8 @@ final class StepDisplayPathFormatterTests: XCTestCase {
                 fileUri: "file:///Users/dev/.gemini/antigravity/brain/abc-123/.system_generated/steps/52/output.txt"
             )
         )
-        XCTAssertEqual(brainReadStep.stepSentence(workspacePath: workspace).text, "Read output.txt · step 52")
-        XCTAssertEqual(brainReadStep.stepSentence(workspacePath: workspace, isChinese: true).text, "读取 output.txt · 第 52 步")
+        XCTAssertEqual(brainReadStep.stepSentence(workspacePath: workspace).text, "Read an earlier command’s output")
+        XCTAssertEqual(brainReadStep.stepSentence(workspacePath: workspace, isChinese: true).text, "读取之前命令的输出")
 
         let listDirStep = CascadeStep(
             cascadeId: "cas-1",

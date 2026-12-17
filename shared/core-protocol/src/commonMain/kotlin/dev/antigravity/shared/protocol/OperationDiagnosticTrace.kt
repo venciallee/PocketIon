@@ -913,6 +913,11 @@ public class OperationDiagnosticTrace(
                     val code = error.statusCode
                     val lower = error.body.lowercase()
                     return when {
+                        code == 503 && (lower.startsWith("circuit_open:") ||
+                            lower == "selected antigravity desktop host is offline") ->
+                            DiagnosticFailureCategory.LOCAL_OFFLINE_BLOCKED to null
+                        code == 504 && lower.startsWith("proxycommand/") && lower.endsWith(" timed out") ->
+                            DiagnosticFailureCategory.CLIENT_TIMEOUT to null
                         code == 401 || code == 403 -> DiagnosticFailureCategory.AUTH_ERROR to code
                         ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) ||
                             lower.contains("tunnel session closed") ||

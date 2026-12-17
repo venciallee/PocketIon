@@ -1991,6 +1991,7 @@ extension AntigravitySessionStore {
         } else {
             lines.append("Runtime Engine: swift-only (KMP unavailable)")
         }
+        if let history = refreshJournal.recentHistory() { lines.append(history) }
         lines.append(refreshJournal.report())
         if let kmpReport = kmpEngine?.connectionDiagnosticsReport,
            !kmpReport.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -2829,7 +2830,14 @@ extension AntigravitySessionStore {
         startSummarySubscriptionStream()
     }
 
+    // Matches KMP HttpError.isDiscoveryFailure. List discovery has no target RPC evidence.
+    internal static func isRelayDiscoveryFailure(_ error: Error) -> Bool {
+        guard case let AntigravityRPCError.httpError(code, body) = error else { return false }
+        return (code == -1 || code == 408 || (500...599).contains(code)) && body.hasPrefix("ListInstances ")
+    }
+
     internal static func isBackendOfflineError(_ error: Error) -> Bool {
+        if isRelayDiscoveryFailure(error) { return false }
         if error is CancellationError {
             return false
         }

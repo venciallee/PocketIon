@@ -389,7 +389,13 @@ private final class DeadlineSyncRuntimeBox {
     var lastHistoryPageDeadlineTelemetry: OperationDeadlineTelemetrySnapshot? = nil
     var historyPageUxHintCascadeIds: Set<String> = []
     var latestDataWaitHintCascadeIds: Set<String> = []
-    var inFlightHistoryPageKey: String? = nil
+    struct PageKey: Equatable {
+        let scope: ChatPagingScopeKey
+        let before: Int
+        let count: Int
+        let visible: Bool
+    }
+    var inFlightHistoryPageKey: PageKey? = nil
     var consecutiveLightTimeoutsByHostKey: [String: Int] = [:]
     var peerSummaryPublishTasksByKey: [String: Task<Void, Never>] = [:]
 
@@ -1454,6 +1460,7 @@ extension AntigravitySessionStore {
                         isReadingActiveChat: !self.activeCascadeId.isEmpty
                     )
                     if let smartDecision {
+                        if smartDecision.triggerReason == "discovery-backoff" { continue }
                         if smartDecision.isSkipPassiveFresh && !needsFullSync && !needsCloudOnlySync {
                             self.lastBackendActivityAt = Date()
                             continue
@@ -4254,6 +4261,7 @@ extension AntigravitySessionStore {
                     }
                     let remoteAdvanced = effectiveRemoteSteps.count > existingStepsSnapshot.count
                         || (hadPendingOptimistic && !self.hasPendingOptimisticUserTurn(for: cascadeId))
+                    if self.stepReadTimeoutCascadeId == cascadeId { self.stepReadTimeoutSince = nil }
                     if remoteAdvanced {
                         if self.lastFailedSendByCascadeId[cascadeId] != nil {
                             self.clearResolvedFailedSend(for: cascadeId)
@@ -4538,11 +4546,15 @@ extension AntigravitySessionStore {
                                 let lower = error.localizedDescription.lowercased()
                                 return lower.contains("timed out") || lower.contains("timeout")
                             }()
-                            let suppressPassiveTimeout = hasServerSteps
-                                && !forceRefresh
-                                && !showLatestSyncIndicator
-                                && self.isSummaryStreamHealthy
-                                && isTransientTimeout
+                            let suppressPassiveTimeout = hasServerSteps && isTransientTimeout
+                            if suppressPassiveTimeout {
+                                if self.stepReadTimeoutSince == nil || self.stepReadTimeoutCascadeId != cascadeId {
+                                    self.stepReadTimeoutCascadeId = cascadeId
+                                    self.stepReadTimeoutSince = Date()
+                                }
+                            } else if self.stepReadTimeoutCascadeId == cascadeId {
+                                self.stepReadTimeoutSince = nil
+                            }
                             let shouldSurfaceLoadError = !suppressPassiveTimeout && (
                                 forceRefresh
                                     || showLatestSyncIndicator
@@ -5189,12 +5201,24 @@ extension AntigravitySessionStore {
         })
         let isCloud = resolveEffectiveCloudRuntime(for: cascadeId, summary: summary)
 
+        let scope = currentPagingScopeKey(for: cascadeId)
+        let journal = refreshJournal
+        let attempt = String(UUID().uuidString.prefix(8))
+        let historyEvent: @Sendable (String) -> Void = { detail in
+            if isExplicit { journal.record("history \(attempt) \(detail)") }
+        }
+        if isExplicit {
+            let tag = DrawerRefreshJournal.tag(cascadeId).dropFirst(2)
+            historyEvent("start c#\(tag) host=\(DrawerRefreshJournal.tag(scope.hostId)) active=\(DrawerRefreshJournal.tag(activeHost.instanceId)) gen=\(scope.connectionGeneration) before=\(targetBeforeIndex) total=\(summary?.stepCount ?? 0)")
+        }
+
         // If explicit demand can already be satisfied from contiguous local range cache, reveal immediately!
         if isExplicit && applyToVisibleTimeline && contiguousCacheFloor < oldestLoadedIndex {
             let revealTask = Task { @MainActor [weak self] in
                 guard let self else { return }
                 let pageSize = explicitPageSize ?? self.recommendedHistoryPageSize()
-                _ = await self.revealCachedEarlierHistoryPage(cascadeId: cascadeId, maxSteps: pageSize)
+                let revealed = await self.revealCachedEarlierHistoryPage(cascadeId: cascadeId, maxSteps: pageSize)
+                historyEvent("cache revealed=\(revealed)")
             }
             earlierHistoryPageTask = revealTask
             return revealTask
@@ -5220,6 +5244,7 @@ extension AntigravitySessionStore {
               !isCloud,
               !isNetworkingSuspended,
               isDeviceNetworkReachable else {
+            historyEvent("skip cloud=\(isCloud) suspended=\(isNetworkingSuspended) network=\(isDeviceNetworkReachable)")
             if isExplicit && targetBeforeIndex > 0 && !isCloud && (!isDeviceNetworkReachable || isNetworkingSuspended) {
                 setHistoryPaginationTopState(
                     HistoryPaginationTopState(
@@ -5228,6 +5253,10 @@ extension AntigravitySessionStore {
                     ),
                     for: cascadeId
                 )
+                earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
+                    beforeStepIndex: targetBeforeIndex,
+                    message: "Offline. Reconnect to load earlier messages."
+                )
             }
             return nil
         }
@@ -5235,6 +5264,7 @@ extension AntigravitySessionStore {
         let engine = kmpEngine
         let fallbackRpcClient = engine == nil ? rpcClient : nil
         guard engine != nil || fallbackRpcClient != nil else {
+            historyEvent("skip=no-client")
             if isExplicit {
                 earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
                     beforeStepIndex: targetBeforeIndex,
@@ -5253,14 +5283,16 @@ extension AntigravitySessionStore {
             return nil
         }
         let runtime = DeadlineSyncRuntimeRegistry.state(for: self)
-        let pageKey = "\(cascadeId)|\(targetBeforeIndex)"
+        let adaptivePageSize = max(1, explicitPageSize ?? recommendedHistoryPageSize())
+        let pageKey = DeadlineSyncRuntimeBox.PageKey(scope: scope, before: targetBeforeIndex, count: adaptivePageSize, visible: applyToVisibleTimeline)
         // Coalesce compatible in-flight explicit paging requests for the same `(cascadeId, targetBeforeIndex)`
         // instead of cancelling and re-sending; once finished/failed, an explicit user retry starts
         // a fresh `OperationDeadlineBudget`.
         if isExplicit,
            loadingEarlierHistoryCascadeId == cascadeId,
-           earlierHistoryPageTask != nil,
+           earlierHistoryPageTask?.isCancelled == false,
            runtime.inFlightHistoryPageKey == pageKey {
+            historyEvent("join task=\(earlierHistoryExplicitTaskToken)")
             return earlierHistoryPageTask
         }
 
@@ -5270,12 +5302,10 @@ extension AntigravitySessionStore {
                 return speculativeHistoryPrefetchTask
             }
         }
-        let adaptivePageSize = max(1, explicitPageSize ?? recommendedHistoryPageSize())
         let rangeStart = max(0, targetBeforeIndex - adaptivePageSize)
         guard targetBeforeIndex > rangeStart else { return nil }
         let requestedInterval = StepInterval(startInclusive: rangeStart, endExclusive: targetBeforeIndex)
 
-        let scope = currentPagingScopeKey(for: cascadeId)
         let budget = currentNetworkBudget()
         let networkTier = budget.tier
         // Strictly authoritative total from summary metadata — NEVER fabricate from `coveredStepExtent`,
@@ -5324,6 +5354,7 @@ extension AntigravitySessionStore {
             loadingEarlierHistoryCascadeId = cascadeId
             runtime.inFlightHistoryPageKey = pageKey
             speculativeBox = nil
+            historyEvent("task=\(taskToken) range=[\(rangeStart),\(targetBeforeIndex)) circuit=\(engine?.hostCircuitStateLabel(hostId: hostKey) ?? "unknown")")
         } else {
             speculativeHistoryPrefetchTaskToken &+= 1
             taskToken = speculativeHistoryPrefetchTaskToken
@@ -5369,11 +5400,11 @@ extension AntigravitySessionStore {
                             self.earlierHistoryPageTask = nil
                         }
                     }
-                    let box = DeadlineSyncRuntimeRegistry.state(for: self)
-                    if box.inFlightHistoryPageKey == pageKey {
-                        box.inFlightHistoryPageKey = nil
+                    if isExplicit && self.earlierHistoryExplicitTaskToken == taskToken {
+                        let box = DeadlineSyncRuntimeRegistry.state(for: self)
+                        if box.inFlightHistoryPageKey == pageKey { box.inFlightHistoryPageKey = nil }
+                        box.historyPageUxHintCascadeIds.remove(cascadeId)
                     }
-                    box.historyPageUxHintCascadeIds.remove(cascadeId)
                 }
             }
             guard let self else { return }
@@ -5406,6 +5437,7 @@ extension AntigravitySessionStore {
                     options: options,
                     stepIndexOf: { $0.stepIndex },
                     fetchDelta: { deltaInterval, _ in
+                        historyEvent("dispatch=\(engine == nil ? "swift" : "kmp") [\(deltaInterval.startInclusive),\(deltaInterval.endExclusive))")
                         if let engine {
                             // Route speculative prefetches through cache-only `prefetchEarlierHistoryPageToCache`
                             // so KMP writes strictly to its range cache without mutating visible timeline state;
@@ -5478,7 +5510,9 @@ extension AntigravitySessionStore {
 
                 guard !Task.isCancelled,
                       self.hostSwitchGeneration == capturedHostGen,
+                      self.currentPagingScopeKey(for: cascadeId) == scope,
                       (self.historyDataVersionByCascadeId[cascadeId] ?? 0) == capturedDataVersion else {
+                    historyEvent("dropped=cancelled-or-stale")
                     self.messageDeliveryDiagnostics.recordMerge(
                         cascadeId: cascadeId,
                         source: StepMergeSource.historyPage.rawValue,
@@ -5504,6 +5538,7 @@ extension AntigravitySessionStore {
                 }
                 let networkMs = max(1, pagingEngine.nowMonotonicMs() - startedMs)
                 let fetchedPage = outcome.steps
+                historyEvent("rows=\(fetchedPage.count) sent=\(outcome.dispatchedDeltas.count) joined=\(outcome.inFlightIntervalsJoined.count) cached=\(outcome.cachedIntervalsUsed.count) ms=\(networkMs)")
                 if fetchedPage.isEmpty || isExplicit {
                     self.recordConnectionDiagnostic(
                         code: "history-page",
@@ -5656,6 +5691,7 @@ extension AntigravitySessionStore {
                     code: "history-merge",
                     detail: "before=\(targetBeforeIndex) first=\(effective.first?.stepIndex ?? -1)"
                 )
+                historyEvent("merge first=\(effective.first?.stepIndex ?? -1) tailPreserved=\(!commitResult.didRejectLossyCommit)")
                 let newRangeCacheCount = self.prefetchedHistoryStepsByCascadeId[cascadeId]?.count ?? 0
                 let storedNonAdjacentPage = newRangeCacheCount > previousRangeCacheCount
                     || commitResult.nonAdjacentCachedPages.keys.contains(where: {
@@ -5722,6 +5758,7 @@ extension AntigravitySessionStore {
                     : pagingEngine.topStateFor(cascadeId: cascadeId)
                 self.setHistoryPaginationTopState(postTopState, for: cascadeId)
             } catch is CancellationError {
+                historyEvent("cancelled")
                 if !isExplicit {
                     pagingEngine.markRemoteRequestCancelled(scope: scope, range: requestedInterval, networkTier: networkTier)
                     self.setHistoryPaginationTopState(pagingEngine.topStateFor(cascadeId: cascadeId), for: cascadeId)
@@ -5731,7 +5768,9 @@ extension AntigravitySessionStore {
                 // Deadline exhaustion or UX hint expiry NEVER flips the host offline; preserve cached steps.
                 guard !Task.isCancelled,
                       self.hostSwitchGeneration == capturedHostGen,
+                      self.currentPagingScopeKey(for: cascadeId) == scope,
                       (self.historyDataVersionByCascadeId[cascadeId] ?? 0) == capturedDataVersion else {
+                    historyEvent("dropped=cancelled-or-stale")
                     return
                 }
                 let wasPromoted = speculativeBox?.promotedToReveal == true
@@ -5742,6 +5781,10 @@ extension AntigravitySessionStore {
                         detail: "before=\(targetBeforeIndex) type=\(String(describing: type(of: error)))"
                     )
                 }
+                let reason = OperationDeadlineBudget.isCircuitOpenError(error) ? "local-circuit" :
+                    OperationDeadlineBudget.isTunnelUnavailableError(error) ? "tunnel-unavailable" :
+                    error is ReadWaiterTimeoutError ? "waiter-timeout" : DrawerRefreshJournal.failure(error)
+                historyEvent("failed=\(reason) ms=\(pagingEngine.nowMonotonicMs() - startedMs)")
                 let formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
                 pagingEngine.markRemoteRequestFailed(
                     scope: scope,

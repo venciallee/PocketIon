@@ -1409,8 +1409,7 @@ fun AgentsHomeScreen(
             ) {
                     Column(modifier = Modifier.fillMaxSize()) {
                         val approvalCount = waitingApprovalSummaries.size
-                        val hasHomeLists = showNeedsApprovalBanner &&
-                            (approvalCount > 0 || runningSummaries.isNotEmpty())
+                        val hasBothHomeLists = showNeedsApprovalBanner && approvalCount > 0 && runningSummaries.isNotEmpty()
 
                         // Board 027 (Calm) & Board 033 (Many Waiting) Hero Canvas
                         Box(
@@ -1420,9 +1419,9 @@ fun AgentsHomeScreen(
                                 .antigravityDismissKeyboardOnTap(
                                     enabled = homeSlashMatches.isEmpty() && homeMentionContext == null,
                                 )
-                                .padding(horizontal = if (hasHomeLists) spacing.s20 else spacing.s24)
+                                .padding(horizontal = if (hasBothHomeLists) spacing.s20 else spacing.s24)
                                 .testTag("home-hero-canvas"),
-                            contentAlignment = if (hasHomeLists) Alignment.TopStart else Alignment.CenterStart,
+                            contentAlignment = if (hasBothHomeLists) Alignment.TopStart else Alignment.CenterStart,
                         ) {
                             if (showGreeting) {
                                 val greetingDisplayName = if (coordinator.isVerificationMode) {
@@ -1437,20 +1436,37 @@ fun AgentsHomeScreen(
                                     "I’m PocketIon, your Personal Dev Agent.",
                                     "我是 PocketIon，你的个人助理。",
                                 )
-                                val busyHeadlineText = tr(
-                                    (if (approvalCount == 1) "1 needs you" else "$approvalCount need you") +
-                                        " · ${runningSummaries.size} running",
-                                    "$approvalCount 项待处理 · ${runningSummaries.size} 项运行中",
-                                )
-                                if (hasHomeLists) {
-                                    Text(
-                                        text = busyHeadlineText,
-                                        style = style.typography.titleMedium,
-                                        color = colors.inkReading,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(vertical = spacing.s8).testTag("home-greeting"),
+                                if (hasBothHomeLists) {
+                                    val busyHeadlineText = tr(
+                                        (if (approvalCount == 1) "1 needs you" else "$approvalCount need you") +
+                                            " · ${runningSummaries.size} running",
+                                        "$approvalCount 项待处理 · ${runningSummaries.size} 项运行中",
                                     )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(spacing.s12),
+                                        modifier = Modifier.padding(vertical = spacing.s8),
+                                    ) {
+                                        PocketIonBrandMark(size = 40.dp, tint = colors.inkReading)
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                text = heroGreetingText,
+                                                style = style.typography.bodyMedium,
+                                                color = colors.inkSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.testTag("home-greeting"),
+                                            )
+                                            Text(
+                                                text = busyHeadlineText,
+                                                style = style.typography.titleMedium,
+                                                color = colors.inkReading,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.testTag("home-greeting-subtitle"),
+                                            )
+                                        }
+                                    }
                                 } else {
                                     Column(
                                         modifier = Modifier.fillMaxWidth(),

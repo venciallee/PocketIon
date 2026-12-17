@@ -2957,9 +2957,8 @@ extension AntigravitySessionStore {
         timelineInteractionRevision &+= 1
     }
 
-    public func revealAllEvidenceSteps(groupId: String) {
-        guard !revealedFullEvidenceGroupIds.contains(groupId) else { return }
-        revealedFullEvidenceGroupIds.insert(groupId)
+    public func revealEarlierEvidenceSteps(groupId: String) {
+        additionalEvidenceStepsByGroup[groupId, default: 0] += 30
         timelineInteractionRevision &+= 1
     }
 

@@ -1152,7 +1152,7 @@ private fun stepSentenceAnnotatedString(
     mutedColor: Color = MaterialTheme.colorScheme.outline,
     errorColor: Color = LocalPocketIonStyle.current.colors.statusError,
 ): AnnotatedString {
-    val ranPrefix = tr("Ran ", "运行 ")
+    val ranPrefix = sentence.monoCommandFallback?.let { sentence.text.removeSuffix(it) }.orEmpty()
     val failedText = failedExitCode?.let { code ->
         tr("Exited with code $code", "退出码 $code")
     }
@@ -2001,8 +2001,8 @@ internal fun EvidenceGroupHeaderRow(
                             isChinese = isChinese,
                         )
                         LiveTurnRunningLine(
-                            title = if (expanded && trimmedFocus == null && activePlanTitle == null && earlierStepCount > 0) {
-                                tr("Running · ${item.steps.size} steps", "正在执行 · ${item.steps.size} 步")
+                            title = if (expanded && trimmedFocus == null && activePlanTitle == null) {
+                                tr("Working…", "执行中…")
                             } else liveDisplay.title,
                             turnStartedAtEpochMs = effectiveTurnStartedAtEpochMs,
                             staticElapsedFallback = staticElapsedFallback,
@@ -2139,7 +2139,7 @@ internal fun EvidenceShowMoreVirtualizedRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = tr("Show $remainingCount more", "展开其余 $remainingCount 步"),
+                text = tr("$remainingCount earlier steps ›", "前面还有 $remainingCount 步 ›"),
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
@@ -2181,6 +2181,7 @@ private fun runningStepTitle(
 @Composable
 internal fun EvidenceStepVirtualizedRow(
     step: CascadeStep,
+    outputSource: String? = null,
     position: EvidenceRowPosition,
     onOpenFileDiff: (filePath: String, stepIndex: Int?) -> Unit,
     onOpenPlanReview: () -> Unit,
@@ -2199,8 +2200,9 @@ internal fun EvidenceStepVirtualizedRow(
     val uriHandler = LocalUriHandler.current
     val isLast = position == EvidenceRowPosition.LAST || position == EvidenceRowPosition.ONLY
     val ev = step
-    val sentence = remember(ev, workspacePath, isChinese) {
-        ev.stepSentence(workspacePath = workspacePath, isChinese = isChinese)
+    val sentence = remember(ev, workspacePath, isChinese, outputSource) {
+        if (outputSource != null) StepSentence(text = if (isChinese) "读取 $outputSource 的输出" else "Read the output of $outputSource")
+        else ev.stepSentence(workspacePath = workspacePath, isChinese = isChinese)
     }
     val stepLabel = stepSentenceAnnotatedString(
         sentence = sentence,

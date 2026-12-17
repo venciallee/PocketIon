@@ -272,7 +272,7 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
         XCTAssertEqual(store.pendingWaitingStep?.stepIndex, 4)
     }
 
-    func testFailedSyncOnUnfinishedCachedConversationSurfacesRetryBannerWithoutForceRefresh() async throws {
+    func testCachedReadTimeoutPreservesStepsAndStartsReconnectGracePeriod() async throws {
         let cid = "11111111-2222-4333-8444-555555555511"
         let tempDir = makeTempDir()
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -346,17 +346,16 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
             showLatestSyncIndicator: true
         )
 
-        for _ in 0..<40 where store.stepLoadErrorText == nil {
+        for _ in 0..<40 where store.stepReadTimeoutSince == nil {
             try await Task.sleep(nanoseconds: 25_000_000)
         }
 
         XCTAssertFalse(store.isLoadingSteps)
         XCTAssertFalse(store.isSyncingLatestSteps)
-        let errText = try XCTUnwrap(
-            store.stepLoadErrorText,
-            "Transient 504 sync failure over cached unfinished/waiting chat must surface Retry banner"
-        )
-        XCTAssertTrue(errText.contains("504"), "Expected 504 error details, got: \(errText)")
+        XCTAssertNil(store.stepLoadErrorText)
+        XCTAssertEqual(store.stepReadTimeoutCascadeId, cid)
+        XCTAssertNotNil(store.stepReadTimeoutSince)
+        XCTAssertEqual(store.stepsByCascadeId[cid]?.count, 2)
     }
 
     func testPrioritizedNotificationRefreshSurvivesSuspendedNetworkingUntilForegroundResume() async throws {

@@ -3073,19 +3073,35 @@ public class AntigravityKmpRpcClient(
         )
         val isStrongBoundedProbe = timeoutMs != 8_500L
         val ttlMs = if (enableReadMicroCache && !isStrongBoundedProbe) ReadTtlPolicy.RELAY_LIST_MS else 0L
-        val outcome = readRequestCoordinator.executeWithOutcome(
-            key = key,
-            options = ReadExecutionOptions(
-                ttlMs = ttlMs,
-                priority = ReadRequestPriority.P2_ESSENTIAL_SYNC,
-                strength = if (isStrongBoundedProbe) ReadRequestStrength.STRONG_PROBE else ReadRequestStrength.STANDARD,
-                graceMs = LastConsumerGracePolicy.SHORT_300MS.graceMs,
-            ),
-        ) {
-            performListRelayInstancesUncoalesced(
-                activeAuthUser = activeAuthUser,
-                timeoutMs = timeoutMs,
-            )
+        // Every ListInstances wire request has identical semantics. A bounded probe may join a
+        // running refresh, but ttlMs=0 prevents it from accepting a previously completed response.
+        // The last waiter cancels the producer immediately, including any pending retry.
+        val budget = minOf(timeoutMs, currentNetworkOperationContext()?.remainingDeadlineMs() ?: Long.MAX_VALUE)
+        if (budget <= 0L) throw relayListDeadline(0L)
+        val outcome = try {
+            readRequestCoordinator.executeWithOutcome(
+                key = key,
+                options = ReadExecutionOptions(
+                    ttlMs = ttlMs,
+                    priority = ReadRequestPriority.P2_ESSENTIAL_SYNC,
+                    strength = ReadRequestStrength.STANDARD,
+                    waiterDeadlineMs = budget,
+                    graceMs = LastConsumerGracePolicy.IMMEDIATE_CANCEL.graceMs,
+                ),
+            ) {
+                performListRelayInstancesUncoalesced(
+                    activeAuthUser = activeAuthUser,
+                    timeoutMs = maxOf(timeoutMs, 8_500L),
+                )
+            }
+        } catch (e: ReadWaiterTimeoutException) {
+            throw relayListDeadline(budget)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AntigravityRpcError) {
+            throw e
+        } catch (e: Throwable) {
+            throw AntigravityRpcError.HttpError(-1, "ListInstances transport failure (${e::class.simpleName})")
         }
         when (outcome.hitKind) {
             ReadHitKind.IN_FLIGHT_COALESCED,
@@ -3097,6 +3113,10 @@ public class AntigravityKmpRpcClient(
             -> Unit
         }
         return outcome.value
+    }
+
+    private fun relayListDeadline(budgetMs: Long): AntigravityRpcError.HttpError {
+        return AntigravityRpcError.HttpError(504, "ListInstances client timeout after ${budgetMs}ms")
     }
 
     private suspend fun performListRelayInstancesUncoalesced(
@@ -3159,7 +3179,7 @@ public class AntigravityKmpRpcClient(
                 recordHandshakeTrace("list(u=$activeAuthUser):timeout(${attemptTimeoutMs}ms)")
                 throw AntigravityRpcError.HttpError(
                     504,
-                    "ListInstances timed out after ${attemptTimeoutMs}ms (u=$activeAuthUser) [${currentHandshakeDiagnostic()}]",
+                    "ListInstances client timeout after ${attemptTimeoutMs}ms",
                 )
             }
         }
@@ -3170,33 +3190,10 @@ public class AntigravityKmpRpcClient(
 
         val effectivePrimaryTimeoutMs = remainingHandshakeBudgetMs(minMs = 1_500L, maxMs = timeoutMs)
         recordHandshakeTrace("list(u=$activeAuthUser):req")
-        // Self-heal half-open 5G/CG-NAT HTTP/2 sockets on client-side transport drop or client
-        // timeout by resetting ONLY the unary pool and retrying once on a fresh TCP connection,
-        // bounded by the shared handshake deadline budget so retries never blow past the hard timeout.
-        // Real server HTTP responses (including server-returned 504) are returned directly by
-        // `performRaw` without throwing and never trigger this retry.
+        // Only a proven broken socket may retire the shared unary pool. A deadline, a
+        // scheduler rejection and a valid HTTP response say nothing about the other connections.
         var (response, rawBytes) = try {
-            val firstAttempt = performRaw(activeApiKey, effectivePrimaryTimeoutMs)
-            if (firstAttempt != null) {
-                firstAttempt
-            } else {
-                if (!hasHandshakeBudgetAtLeast(2_500L)) {
-                    recordHandshakeTrace("list(u=$activeAuthUser):timeout_noBudget(${effectivePrimaryTimeoutMs}ms)")
-                    throw AntigravityRpcError.HttpError(
-                        504,
-                        "ListInstances timed out after ${effectivePrimaryTimeoutMs}ms (u=$activeAuthUser) [${currentHandshakeDiagnostic()}]",
-                    )
-                }
-                val retryTimeoutMs = remainingHandshakeBudgetMs(minMs = 1_500L, maxMs = timeoutMs)
-                recordHandshakeTrace("list(u=$activeAuthUser):timeout_retry(${retryTimeoutMs}ms)")
-                resetTransportConnectionPool(
-                    reason = "list_instances_timeout_retry",
-                    force = false,
-                    includeStreaming = false,
-                )
-                if (transportRetryDelayMs > 0L) delay(transportRetryDelayMs)
-                perform(activeApiKey, retryTimeoutMs)
-            }
+            perform(activeApiKey, effectivePrimaryTimeoutMs)
         } catch (e: CancellationException) {
             throw e
         } catch (e: AntigravityRpcError) {
@@ -3205,18 +3202,20 @@ public class AntigravityKmpRpcClient(
             }
             throw e
         } catch (e: Throwable) {
-            if (!hasHandshakeBudgetAtLeast(2_500L)) {
+            if (!OperationBudgetPolicy.isProvenTransportSocketFailure(e) || !hasHandshakeBudgetAtLeast(2_500L)) {
                 recordHandshakeTrace("list(u=$activeAuthUser):err_noBudget(${e::class.simpleName})")
                 recordRelayControlPlaneFailure()
                 throw e
             }
             val retryTimeoutMs = remainingHandshakeBudgetMs(minMs = 1_500L, maxMs = timeoutMs)
             recordHandshakeTrace("list(u=$activeAuthUser):err_retry(${e::class.simpleName})")
-            resetTransportConnectionPool(
-                reason = "list_instances_transport_retry",
-                force = true,
-                includeStreaming = false,
-            )
+            if (!isPhoneToGoogleHttpSocketRecentlyHealthy()) {
+                resetTransportConnectionPool(
+                    reason = "list_instances_transport_retry",
+                    includeStreaming = false,
+                    error = e,
+                )
+            }
             if (transportRetryDelayMs > 0L) delay(transportRetryDelayMs)
             try {
                 perform(activeApiKey, retryTimeoutMs)
@@ -3249,13 +3248,6 @@ public class AntigravityKmpRpcClient(
         ) {
             transientRetry += 1
             recordHandshakeTrace("list(u=$activeAuthUser):srv${statusCode}_retry$transientRetry")
-            if (statusCode == 502 || statusCode == 503) {
-                resetTransportConnectionPool(
-                    reason = "list_instances_http_${statusCode}_retry",
-                    force = true,
-                    includeStreaming = false,
-                )
-            }
             val retryAfterMs = if (statusCode == 429 || statusCode == 503) {
                 extractRetryAfterDelayMs(respHeaders)
             } else {
@@ -3398,6 +3390,9 @@ public class AntigravityKmpRpcClient(
             }
             if (statusCode in setOf(429, 502, 503, 504)) {
                 recordRelayControlPlaneFailure()
+            }
+            if (statusCode == 408 || statusCode in 500..599) {
+                throw AntigravityRpcError.HttpError(statusCode, "ListInstances server HTTP $statusCode")
             }
             throw AntigravityRpcError.HttpError(statusCode, unwrapErrorBodyText(rawBytes, respHeaders))
         }
@@ -4828,7 +4823,7 @@ public class AntigravityKmpRpcClient(
                     )
                 } ?: throw AntigravityRpcError.HttpError(
                     504,
-                    "Cloud Relay ListInstances probe timed out within ${effectiveTotalBudgetMs}ms budget",
+                    "ListInstances client timeout after ${listStageTimeoutMs}ms (probe budget ${effectiveTotalBudgetMs}ms)",
                 )
             } catch (e: AntigravityRpcError.HttpError) {
                 if (e.statusCode == 404 && e.body.contains("no online Antigravity Desktop instances", ignoreCase = true)) {
@@ -5798,6 +5793,8 @@ public class AntigravityKmpRpcClient(
             method !in EXPLICIT_USER_INTERACTIVE_WRITE_METHODS &&
             isHostCircuitOpenCheck?.invoke(sheddingCheckTarget) == true
         ) {
+            timing?.mark("localCircuitOpen")
+            observe?.invoke(sheddingCheckTarget.orEmpty(), "blocked=circuit")
             throw AntigravityRpcError.HttpError(
                 503,
                 "CIRCUIT_OPEN: target host circuit breaker is open [$method]",
@@ -5860,6 +5857,7 @@ public class AntigravityKmpRpcClient(
                     throw AntigravityRpcError.HttpError(503, "Selected Antigravity Desktop host is offline")
                 }
             } else {
+                timing?.mark("localOffline")
                 observe?.invoke(sheddingCheckTarget.orEmpty(), "blocked=offline")
                 throw AntigravityRpcError.HttpError(503, "Selected Antigravity Desktop host is offline")
             }

@@ -1327,7 +1327,7 @@ private enum EvidenceCardMetrics {
 /// `.footnote` in `inkSecondary`, switching the trailing command fallback to monospaced when present.
 private func stepSentenceText(_ sentence: StepSentence, lang: AppLanguage) -> Text {
     if let monoCommand = sentence.monoCommandFallback, !monoCommand.isEmpty {
-        return Text(lang.t("Ran ", "运行 "))
+        return Text(String(sentence.text.dropLast(monoCommand.count)))
             .font(.footnote)
             .foregroundStyle(AntigravityTheme.inkSecondary)
             + Text(monoCommand)
@@ -1950,10 +1950,6 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         let plan = metadata.stepPlan.flatMap { $0.steps.isEmpty ? nil : $0 }
         VStack(alignment: .leading, spacing: 6) {
             if isActivelyRunning {
-                // Active turn (UE v3 Simple — `v2-ds-turn-states` & `v2_process.live`):
-                // 1. Optional Plan checklist sitting right above the live line.
-                // 2. Muted 12pt "N earlier steps ›" disclosure row when earlier steps exist.
-                // 3. One plain grey live line: 12pt spinner + agent's sentence + muted host turn clock.
                 if let plan {
                     StepPlanCardView(
                         plan: plan,
@@ -2002,8 +1998,8 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
 
     @ViewBuilder
     private func runningCurrentStepRow(for step: CascadeStep?) -> some View {
-        let sentence = isExpanded && trimmedActiveFocus == nil && earlierStepCount > 0
-            ? lang.t("Running · \(stepCount) steps", "正在执行 · \(stepCount) 步")
+        let sentence = isExpanded && trimmedActiveFocus == nil
+            ? lang.t("Working…", "执行中…")
             : runningStepSentence(for: step)
         let rowContent = HStack(alignment: .center, spacing: 8) {
             Group {
@@ -2104,7 +2100,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
     }
 }
 
-/// Footer row shown when an expanded evidence group has more than 30 steps (`Show N more`).
+/// Reveal the preceding slice above the current steps.
 public struct CascadeEvidenceShowMoreRowView: View, Equatable {
     public let groupId: String
     public let remainingCount: Int
@@ -2137,8 +2133,8 @@ public struct CascadeEvidenceShowMoreRowView: View, Equatable {
             HStack(spacing: PocketIonSpacing.s6) {
                 Text(
                     lang.t(
-                        "Show \(remainingCount) more",
-                        "显示其余 \(remainingCount) 个"
+                        "\(remainingCount) earlier steps ›",
+                        "前面还有 \(remainingCount) 步 ›"
                     )
                 )
                 .font(.footnote.weight(.medium))
@@ -2160,6 +2156,7 @@ public struct CascadeEvidenceShowMoreRowView: View, Equatable {
 /// Individual virtualized row inside an expanded evidence group — one borderless sentence per step
 /// indented 16pt under the summary line (zero card fill, zero border, zero rail, zero leading icons).
 public struct CascadeEvidenceStepRowView: View, Equatable {
+    public let outputSource: String?
     public let step: CascadeStep
     public let position: EvidenceRowPosition
     public let isTerminalExpanded: Bool
@@ -2177,6 +2174,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
     nonisolated public static func == (lhs: CascadeEvidenceStepRowView, rhs: CascadeEvidenceStepRowView) -> Bool {
         lhs.step == rhs.step
             && lhs.position == rhs.position
+            && lhs.outputSource == rhs.outputSource
             && lhs.isTerminalExpanded == rhs.isTerminalExpanded
             && lhs.workspacePath == rhs.workspacePath
             && lhs.lang == rhs.lang
@@ -2184,6 +2182,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
 
     public init(
         step: CascadeStep,
+        outputSource: String? = nil,
         position: EvidenceRowPosition,
         isTerminalExpanded: Bool,
         workspacePath: String? = nil,
@@ -2194,6 +2193,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
         onOpenFullScreenCommand: ((RunCommandPayload, Bool) -> Void)? = nil
     ) {
         self.step = step
+        self.outputSource = outputSource
         self.position = position
         self.isTerminalExpanded = isTerminalExpanded
         self.workspacePath = workspacePath
@@ -2232,7 +2232,8 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
     @ViewBuilder
     private var rowContent: some View {
         let isZh = (lang == .zhHans)
-        let sentence = step.stepSentence(workspacePath: workspacePath, isChinese: isZh)
+        let sentence = outputSource.map { StepSentence(text: lang.t("Read the output of \($0)", "读取 \($0) 的输出")) }
+            ?? step.stepSentence(workspacePath: workspacePath, isChinese: isZh)
 
         if let ca = step.codeAction {
             Button {

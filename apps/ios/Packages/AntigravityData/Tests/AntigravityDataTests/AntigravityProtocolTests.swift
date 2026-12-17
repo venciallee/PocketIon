@@ -2981,13 +2981,7 @@ final class AntigravityProtocolTests: XCTestCase {
         let collapsedRows = CascadeTimelineRow.flatten(items: streamedItems, expandedEvidenceGroupIds: [])
         XCTAssertEqual(collapsedRows.count, 1)
         let summaryRows = CascadeTimelineRow.flatten(items: streamedItems, expandedEvidenceGroupIds: ["cid-demo-group-81"])
-        guard summaryRows.count == 3, case .toolGroup(let key, 2, true, false, false) = summaryRows[1] else {
-            return XCTFail("Two completed commands should collapse above the current file read")
-        }
-        let expandedRows = CascadeTimelineRow.flatten(items: streamedItems, expandedEvidenceGroupIds: ["cid-demo-group-81", key]).filter {
-            if case .toolGroup = $0 { return false }
-            return true
-        }
+        let expandedRows = summaryRows
         XCTAssertEqual(expandedRows.count, 4)
         if case .evidenceStepRow(let gId, let s0, let pos0) = expandedRows[1],
            case .evidenceStepRow(_, let s1, let pos1) = expandedRows[2],
@@ -10880,7 +10874,7 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         store.toggleTerminalOutputExpanded(for: okCmd)
         XCTAssertTrue(store.isTerminalOutputExpanded(for: okCmd))
 
-        // Groups with > 30 steps cap at 30 + Show N more until revealed.
+        // Open at the tail and reveal one preceding page per tap.
         let fortyTwoSteps = (1...42).map { i in
             CascadeStep(
                 cascadeId: cid,
@@ -10893,39 +10887,29 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         let mixed = CascadeDisplayItem.buildDisplayItems(from: Array(fortyTwoSteps.prefix(2)) + [okCmd])
         let outer = mixed.first?.id ?? ""
         let groups = CascadeTimelineRow.flatten(items: mixed, expandedEvidenceGroupIds: [outer])
-        guard groups.count == 3, case .toolGroup(let key, 2, false, false, false) = groups[1] else {
+        guard groups.count == 3, case .toolGroup(let key, 2, 0, false) = groups[1] else {
             return XCTFail("Adjacent reads should collapse without hiding the standalone command")
         }
         let opened = CascadeTimelineRow.flatten(items: mixed, expandedEvidenceGroupIds: [outer, key])
         XCTAssertEqual(opened.count, 5)
         let cappedItems = CascadeDisplayItem.buildDisplayItems(from: fortyTwoSteps)
         let groupId = cappedItems[0].id
-        let cappedRows = CascadeTimelineRow.flatten(
-            items: cappedItems,
-            expandedEvidenceGroupIds: [groupId],
-            revealedFullEvidenceGroupIds: [],
-            initialExpandedStepLimit: 30
-        )
-        XCTAssertEqual(cappedRows.count, 1 + 30 + 1)
-        if case .evidenceStepRow(_, _, let pos30) = cappedRows[30] {
-            XCTAssertEqual(pos30, .middle)
-        } else {
-            XCTFail("Expected 30th step row to be middle before show-more footer")
+        for (extra, hidden) in [(0, 34), (30, 4), (60, 0)] {
+            let rows = CascadeTimelineRow.flatten(
+                items: cappedItems, expandedEvidenceGroupIds: [groupId],
+                additionalEvidenceStepsByGroup: [groupId: extra],
+                initialExpandedStepLimit: CascadeTimelineRow.defaultInitialExpandedStepLimit
+            )
+            if hidden > 0 {
+                guard case .evidenceShowMoreRow(_, let count) = rows[1] else { return XCTFail("Earlier control must precede steps") }
+                XCTAssertEqual(count, hidden)
+            }
+            let indexes = rows.compactMap { row -> Int? in
+                if case .evidenceStepRow(_, let step, _) = row { return step.stepIndex }
+                return nil
+            }
+            XCTAssertEqual(indexes, Array((hidden + 1)...42))
         }
-        if case .evidenceShowMoreRow(let showMoreGroupId, let remaining) = cappedRows[31] {
-            XCTAssertEqual(showMoreGroupId, groupId)
-            XCTAssertEqual(remaining, 12)
-        } else {
-            XCTFail("Expected trailing .evidenceShowMoreRow")
-        }
-
-        let revealedRows = CascadeTimelineRow.flatten(
-            items: cappedItems,
-            expandedEvidenceGroupIds: [groupId],
-            revealedFullEvidenceGroupIds: [groupId],
-            initialExpandedStepLimit: 30
-        )
-        XCTAssertEqual(revealedRows.count, 1 + 42)
     }
 
     @MainActor
@@ -10999,5 +10983,43 @@ final class StepErrorPresentationTests: XCTestCase {
         let parsed = try XCTUnwrap(ProtobufStepCodec.decodeStepsResponse(data, cascadeId: "demo").first)
         XCTAssertTrue(parsed.errorIsBenign)
         XCTAssertFalse(parsed.showsStepError)
+    }
+}
+
+final class FoldedProcessTests: XCTestCase {
+    func testRunningAndFinishedTurnsStayFoldedUntilTapped() throws {
+        let cid = "demo-fold"
+        for count in [84, 85] {
+            for state in [CortexStepStatus.inProgress, .done] {
+                let steps = (1...count).map { index in
+                    CascadeStep(cascadeId: cid, stepIndex: index, type: .runCommand,
+                                status: index == count ? state : .done,
+                                runCommand: RunCommandPayload(commandId: "cmd-\\(index)", commandLine: "go test", cwd: "."))
+                }
+                let items = CascadeDisplayItem.buildDisplayItems(from: steps)
+                let key = try XCTUnwrap(items.first?.id)
+                let folded = CascadeTimelineRow.flatten(items: items, expandedEvidenceGroupIds: [])
+                XCTAssertEqual(folded.count, 1)
+                for extra in [0, 30, 60, 90] {
+                    let rows = CascadeTimelineRow.flatten(items: items, expandedEvidenceGroupIds: [key],
+                                                         additionalEvidenceStepsByGroup: [key: extra],
+                                                         initialExpandedStepLimit: CascadeTimelineRow.defaultInitialExpandedStepLimit)
+                    let indices = rows.compactMap { row -> Int? in
+                        if case .evidenceStepRow(_, let step, _) = row { return step.stepIndex }
+                        return nil
+                    }
+                    XCTAssertEqual(indices, Array(max(1, count - 7 - extra)...count))
+                }
+            }
+        }
+    }
+
+    func testNoticesNeverHideUserInput() {
+        for text in ["[quota] low", "[board] changed", "[message] internal"] {
+            let notice = CascadeStep(cascadeId: "demo", stepIndex: 1, type: .generic, status: .done, fallbackSummary: text)
+            XCTAssertFalse(notice.hasRenderableChatContent)
+            let user = CascadeStep(cascadeId: "demo", stepIndex: 2, type: .userInput, status: .done, userInput: text)
+            XCTAssertTrue(user.hasRenderableChatContent)
+        }
     }
 }

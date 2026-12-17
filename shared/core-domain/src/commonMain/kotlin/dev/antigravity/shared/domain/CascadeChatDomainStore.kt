@@ -247,13 +247,14 @@ public data class CascadeChatState(
     public val isLoadingSteps: Boolean = false,
     public val isSyncingLatestSteps: Boolean = false,
     public val stepLoadErrorText: String? = null,
+    public val stepReadTimeoutSinceMs: Long? = null,
     public val pendingOutboxCount: Int = 0,
     public val lastDispatchedInteraction: CascadeUserInteractionPayload? = null,
     public val structuredQuestions: List<StructuredQuestionStepItem> = emptyList(),
     public val activeQuestionStepIndex: Int = 1,
     public val expandedThinkingStepIds: Set<String> = emptySet(),
     public val expandedEvidenceGroupIds: Set<String> = emptySet(),
-    public val revealedFullEvidenceGroupIds: Set<String> = emptySet(),
+    public val additionalEvidenceStepsByGroup: Map<String, Int> = emptyMap(),
     public val expandedStepPlanGroupIds: Set<String> = emptySet(),
     public val draftInputText: String = "",
     public val homeDraftInputText: String = "",
@@ -1452,6 +1453,7 @@ public class CascadeChatDomainStore(
             }
             prev.copy(
                 activeCascadeId = cascadeId,
+                stepReadTimeoutSinceMs = prev.stepReadTimeoutSinceMs.takeIf { prev.activeCascadeId == cascadeId },
                 stepsByCascadeId = hydratedStepsMap,
                 displayItemsByCascadeId = hydratedDisplayMap,
                 timelineRevisionByCascadeId = hydratedRevisionMap,
@@ -1975,13 +1977,10 @@ public class CascadeChatDomainStore(
         }
     }
 
-    public fun revealAllEvidenceSteps(groupId: String) {
+    public fun revealEarlierEvidenceSteps(groupId: String) {
         _state.update { prev ->
-            if (groupId in prev.revealedFullEvidenceGroupIds) {
-                prev
-            } else {
-                prev.copy(revealedFullEvidenceGroupIds = prev.revealedFullEvidenceGroupIds + groupId)
-            }
+            val counts = prev.additionalEvidenceStepsByGroup
+            prev.copy(additionalEvidenceStepsByGroup = counts + (groupId to ((counts[groupId] ?: 0) + 30)))
         }
     }
 
@@ -3562,7 +3561,7 @@ public class CascadeChatDomainStore(
                 val nextErrorText = if (keepFailedBanner || keepFailedApprovalBanner) it.stepLoadErrorText else null
                 if (it.isLoadingSteps == nextLoading &&
                     it.isSyncingLatestSteps == nextSyncingLatest &&
-                    it.stepLoadErrorText == nextErrorText &&
+                    it.stepReadTimeoutSinceMs == null && it.stepLoadErrorText == nextErrorText &&
                     it.lastFailedSendByCascadeId == nextFailedMap
                 ) {
                     it
@@ -3571,6 +3570,7 @@ public class CascadeChatDomainStore(
                         isLoadingSteps = nextLoading,
                         isSyncingLatestSteps = nextSyncingLatest,
                         stepLoadErrorText = nextErrorText,
+                        stepReadTimeoutSinceMs = null,
                         lastFailedSendByCascadeId = nextFailedMap,
                     )
                 }
@@ -4259,6 +4259,7 @@ public class CascadeChatDomainStore(
                             isLoadingSteps = stillWaitingForFirstVisibleStep,
                             isSyncingLatestSteps = false,
                             stepLoadErrorText = fallbackError,
+                            stepReadTimeoutSinceMs = null,
                             lastFailedSendByCascadeId = nextFailedMap,
                         )
                     } else if (shouldClearFailed && it.lastFailedSendByCascadeId != nextFailedMap) {
@@ -4298,11 +4299,7 @@ public class CascadeChatDomainStore(
                     val stepsExpectUpdates = CascadeStep.hasUnansweredLatestUserTurn(existingForChat) ||
                         CascadeStep.hasActiveTrailingStep(existingForChat) ||
                         it.pendingWaitingStepsFor(cascadeId).isNotEmpty()
-                    val suppressPassiveTimeout = hasServerSteps &&
-                        !forceRefresh &&
-                        !showLatestSyncIndicator &&
-                        suppressTransientTimeoutBanner &&
-                        isTransientTimeout
+                    val suppressPassiveTimeout = hasServerSteps && isTransientTimeout
                     val shouldSurfaceLoadError = !suppressPassiveTimeout && (
                         forceRefresh ||
                             showLatestSyncIndicator ||
@@ -4311,7 +4308,8 @@ public class CascadeChatDomainStore(
                             stepsExpectUpdates
                         )
                     val nextErrorText = when {
-                        keepFailedSendError -> it.stepLoadErrorText
+                        keepFailedSendError || it.stepLoadErrorText?.startsWith("Approval failed:") == true -> it.stepLoadErrorText
+                        suppressPassiveTimeout -> it.stepLoadErrorText
                         hasServerSteps && isLocalHostOfflineError -> null
                         shouldSurfaceLoadError -> formatted
                         else -> it.stepLoadErrorText
@@ -4320,6 +4318,7 @@ public class CascadeChatDomainStore(
                         isLoadingSteps = false,
                         isSyncingLatestSteps = false,
                         stepLoadErrorText = nextErrorText,
+                        stepReadTimeoutSinceMs = if (suppressPassiveTimeout) it.stepReadTimeoutSinceMs ?: currentTimeMillis() else null,
                     )
                 } else {
                     it

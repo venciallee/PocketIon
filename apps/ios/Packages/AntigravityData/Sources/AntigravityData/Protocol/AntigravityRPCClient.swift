@@ -1023,7 +1023,7 @@ public actor AntigravityRPCClient {
         "GetWorkspaceInfos",
         "GetAllCascadeTrajectories",
     ]
-    internal var inFlightListRelayInstancesTasks: [String: (id: UUID, task: Task<[RelayInstanceInfo], Error>)] = [:]
+    internal let relayDiscoveryReads = ReadRequestCoordinator()
     internal var inFlightCoalescedProxyTasks: [String: (id: UUID, task: Task<(payload: Data, headers: [String: String], targetUuid: String), Error>)] = [:]
     internal var consecutiveCoreRelayTransportFailures: Int = 0
     internal var metadataSheddingUntil: Date? = nil
@@ -1272,12 +1272,6 @@ public actor AntigravityRPCClient {
 
     internal func setMetadataSheddingCooldownForTesting(_ seconds: TimeInterval) {
         metadataSheddingCooldownSeconds = seconds
-    }
-
-    internal func clearInFlightListRelayInstancesTask(key: String, id: UUID) {
-        if inFlightListRelayInstancesTasks[key]?.id == id {
-            inFlightListRelayInstancesTasks.removeValue(forKey: key)
-        }
     }
 
     internal func clearInFlightCoalescedProxyTask(key: String, id: UUID) {

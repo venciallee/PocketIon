@@ -726,6 +726,10 @@ extension AntigravitySessionStore {
                 return
             } catch let authErr as AntigravityRPCError {
                 guard self.hostSwitchGeneration == generation, !self.isNetworkingSuspended else { return }
+                if Self.isRelayDiscoveryFailure(authErr) {
+                    recordConnectionDiagnostic(code: "relay-discovery-failed", detail: authErr.localizedDescription)
+                    return
+                }
                 recordSwiftTransportFailureSample(error: authErr, targetHostId: activeHost.instanceId)
                 if case .unauthorized = authErr {
                     isCloudReauthRequired = true
