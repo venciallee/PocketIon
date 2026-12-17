@@ -32,6 +32,7 @@ extension AntigravitySessionStore {
             trajectory: step.isSubagentWaitingStep ? step.sourceTrajectoryId : (step.sourceTrajectoryId ?? summary?.trajectoryId)
         )
         pendingApprovalChecks[cid] = check
+        syncHealthRevision &+= 1
         recordConnectionDiagnostic(code: "approval-unknown", detail: "host=\(DrawerRefreshJournal.tag(check.owner ?? "")) step=\(step.stepIndex)")
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
@@ -95,6 +96,16 @@ extension AntigravitySessionStore {
                let current = summaries[sum].trajectoryId, tid != current { return }
         }
         // Never replace the conversation with a one-step page or turn DONE into approval success.
+        let hostId = check.owner ?? (check.cloud ? "cloud" : activeHost.instanceId)
+        if !step.isSubagentWaitingStep {
+            approvalSyncCoordinator.onStepPageReceived(
+                hostId: hostId, cascadeId: cid, steps: [live],
+                coveredStartIndex: index, coveredEndExclusive: index + 1,
+                generation: hostSyncHealthTracker.currentGeneration(hostId: hostId),
+                accountId: activeAuthUser.isEmpty ? "default" : activeAuthUser,
+                trajectoryRevision: check.trajectory
+            )
+        }
         let key = step.waitingInteractionKey
         var replacement = live
         if step.isSubagentWaitingStep {
@@ -133,6 +144,7 @@ extension AntigravitySessionStore {
             }
         }
         pendingApprovalChecks.removeValue(forKey: cid)
+        syncHealthRevision &+= 1
         recordConnectionDiagnostic(code: "approval-check", detail: "step=\(index) waiting=\(live.isWaitingForUser)")
     }
 }

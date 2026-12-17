@@ -590,16 +590,150 @@ extension AntigravitySessionStore {
         return !streamHealthy || reachableLocalCount > 2
     }
 
+    /// Unified waiting-approval summaries shared by Home cards, Home count, Sidebar badges, and Activity views.
+    public func waitingApprovalSummaries(
+        for scope: AgentsHostFilterScope,
+        applyHostScope: Bool = true
+    ) -> [CascadeSummary] {
+        summaries
+            .filter { summary in
+                !summary.isArchived
+                    && !isUnsentLocalNewConversation(summary.cascadeId)
+                    && approvalSyncCoordinator.isSummaryWaitingForApproval(summary)
+                    && (!applyHostScope || summaryMatchesHostScope(summary, scope: scope))
+            }
+            .sorted { $0.updatedAt < $1.updatedAt }
+    }
+
+    /// Unified Running summaries for Home & counters, strictly excluding any conversation currently
+    /// awaiting user approval so a conversation never appears simultaneously in Needs You and Running.
+    public func runningHomeSummaries(
+        for scope: AgentsHostFilterScope,
+        applyHostScope: Bool = true
+    ) -> [CascadeSummary] {
+        let waitingIds = Set(waitingApprovalSummaries(for: scope, applyHostScope: applyHostScope).map(\.cascadeId))
+        return summaries
+            .filter { summary in
+                !summary.isArchived
+                    && !waitingIds.contains(summary.cascadeId)
+                    && !isUnsentLocalNewConversation(summary.cascadeId)
+                    && (summary.status == .inProgress || summary.status == .pending)
+                    && (!applyHostScope || summaryMatchesHostScope(summary, scope: scope))
+            }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
     public func runningCount(for scope: AgentsHostFilterScope) -> Int {
-        summaries.filter {
-            !$0.isArchived && summaryMatchesHostScope($0, scope: scope) && ($0.status == .inProgress || $0.status == .pending)
-        }.count
+        runningHomeSummaries(for: scope).count
     }
 
     public func needsYouCount(for scope: AgentsHostFilterScope) -> Int {
-        summaries.filter {
-            !$0.isArchived && summaryMatchesHostScope($0, scope: scope) && ($0.status == .waiting || $0.status == .blocked)
-        }.count
+        waitingApprovalSummaries(for: scope).count
+    }
+
+    /// Evaluates live business-sync health for the active/selected host scope.
+    public var currentTargetHostSyncHealth: HostSyncHealth {
+        _ = syncHealthRevision
+        let targetHostId: String
+        switch selectedHostScope {
+        case .localHost(let id, _):
+            targetHostId = id.isEmpty ? activeHost.instanceId : id
+        case .antigravityCloud:
+            targetHostId = "cloud"
+        case .allHosts:
+            targetHostId = activeHost.instanceId.isEmpty ? "default-host" : activeHost.instanceId
+        }
+        let hasRunning = !runningHomeSummaries(for: selectedHostScope).isEmpty
+        return hostSyncHealthTracker.evaluateStaleness(
+            hostId: targetHostId,
+            hasRunningConversations: hasRunning
+        )
+    }
+
+    /// Returns true when a Running conversation's steps/approvals have not been verified recently
+    /// or its host's business sync state is stale/degraded.
+    public func isRunningConversationStale(_ summary: CascadeSummary, now: Date = Date()) -> Bool {
+        guard summary.status == .inProgress || summary.status == .pending else { return false }
+        let hostId = summary.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveHost = (hostId?.isEmpty == false) ? hostId! : (summary.isCloud ? "cloud" : activeHost.instanceId)
+        let health = hostSyncHealthTracker.snapshot(hostId: effectiveHost)
+        if health.syncState == .stale || health.syncState == .degraded {
+            return true
+        }
+        if let conv = approvalSyncCoordinator.conversationSyncRecord(hostId: effectiveHost, cascadeId: summary.cascadeId) {
+            if conv.homePresentation == "stale-running" { return true }
+            if let lastVerified = conv.lastStepVerifiedAt,
+               now.timeIntervalSince(lastVerified) > ApprovalSyncCoordinator.defaultRunningPriorityVerifyStaleSeconds {
+                return true
+            }
+        }
+        return false
+    }
+
+    public func recordHomeRenderedApprovals(_ renderedCascadeIds: Set<String>) {
+        let targetHostId: String
+        switch selectedHostScope {
+        case .localHost(let id, _):
+            targetHostId = id.isEmpty ? activeHost.instanceId : id
+        case .antigravityCloud:
+            targetHostId = "cloud"
+        case .allHosts:
+            targetHostId = activeHost.instanceId.isEmpty ? "default-host" : activeHost.instanceId
+        }
+        approvalSyncCoordinator.recordHomeRenderedApprovals(
+            hostId: targetHostId,
+            renderedCascadeIds: renderedCascadeIds
+        )
+    }
+
+    /// Single source of truth for merging incoming summaries without allowing `RUNNING` or incomplete
+    /// delta summaries to wipe confirmed `WAITING` approvals, `pendingInteractionTitle`, or `pendingWaitingSteps`.
+    internal func applyApprovalPreservingSummaryMerge(
+        existing: CascadeSummary,
+        merged: inout CascadeSummary,
+        incoming: CascadeSummary,
+        stepCountAdvanced: Bool,
+        timestampAdvanced: Bool
+    ) {
+        let cid = merged.cascadeId
+        let effectiveHost = merged.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? existing.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? (merged.isCloud || existing.isCloud ? "cloud" : activeHost.instanceId)
+        let isTrackedByCoordinator = approvalSyncCoordinator.hasPendingApproval(cascadeId: cid, hostId: effectiveHost)
+            || approvalSyncCoordinator.hasPendingApproval(cascadeId: existing.cascadeId, hostId: effectiveHost)
+        let isStepConfirmedWaiting = stepConfirmedWaitingCascadeIds.contains(cid)
+            || stepConfirmedWaitingCascadeIds.contains(existing.cascadeId)
+        let existingHadWaiting = existing.status == .waiting
+            || existing.status == .blocked
+            || !existing.pendingWaitingSteps.isEmpty
+            || isTrackedByCoordinator
+        let incomingIsNonTerminalRunningOrUnspecified = incoming.status == .unspecified
+            || incoming.status == .inProgress
+            || incoming.status == .pending
+        let isAuthoritativeTerminal = incoming.status == .done
+            || incoming.status == .error
+            || incoming.status == .cancelled
+
+        let preserveWaiting = existingHadWaiting
+            && (isTrackedByCoordinator || isStepConfirmedWaiting || !existing.pendingWaitingSteps.isEmpty)
+            && incomingIsNonTerminalRunningOrUnspecified
+
+        if preserveWaiting {
+            merged.status = existing.status == .blocked ? .blocked : .waiting
+        } else if isAuthoritativeTerminal && !isTrackedByCoordinator {
+            stepConfirmedWaitingCascadeIds.remove(cid)
+            stepConfirmedWaitingCascadeIds.remove(existing.cascadeId)
+        }
+
+        if merged.pendingWaitingSteps.isEmpty && (merged.status == .waiting || merged.status == .blocked) {
+            merged.pendingWaitingSteps = existing.pendingWaitingSteps
+            merged.blockedSubagentCount = max(merged.blockedSubagentCount, existing.blockedSubagentCount)
+        }
+        if merged.status == .waiting || merged.status == .blocked {
+            merged.pendingInteractionTitle = incoming.pendingInteractionTitle
+                ?? merged.pendingInteractionTitle
+                ?? existing.pendingInteractionTitle
+        }
     }
 
     public func unreadCount(for scope: AgentsHostFilterScope) -> Int {
@@ -768,13 +902,14 @@ extension AntigravitySessionStore {
             if let branch = selectedWorktreeFilter, !branch.isEmpty, summary.branchName != branch {
                 return nil
             }
+            let isWaitingApproval = approvalSyncCoordinator.isSummaryWaitingForApproval(summary)
             switch quickFilter {
             case .all:
                 break
             case .running:
-                if summary.status != .inProgress && summary.status != .pending { return nil }
+                if isWaitingApproval || (summary.status != .inProgress && summary.status != .pending) { return nil }
             case .needsYou:
-                if summary.status != .waiting && summary.status != .blocked { return nil }
+                if !isWaitingApproval { return nil }
             case .unread:
                 if !summary.isUnread { return nil }
             }
@@ -782,9 +917,9 @@ extension AntigravitySessionStore {
             case .all:
                 break
             case .waitingApproval:
-                if summary.status != .waiting && summary.status != .blocked { return nil }
+                if !isWaitingApproval { return nil }
             case .running:
-                if summary.status != .inProgress && summary.status != .pending { return nil }
+                if isWaitingApproval || (summary.status != .inProgress && summary.status != .pending) { return nil }
             case .pinned:
                 if !summary.isPinned { return nil }
             case .done:
@@ -1009,9 +1144,16 @@ extension AntigravitySessionStore {
                     next[cid] = deduped
                     changed = true
                 }
-            } else if !existing.isEmpty && summary.status != .waiting && summary.status != .blocked {
-                next.removeValue(forKey: cid)
-                changed = true
+            } else if !existing.isEmpty {
+                let isAuthoritativeTerminal = summary.status == .done || summary.status == .error || summary.status == .cancelled
+                let trackedByCoordinator = approvalSyncCoordinator.hasPendingApproval(
+                    cascadeId: cid,
+                    hostId: summary.originInstanceUuid ?? (summary.isCloud ? "cloud" : activeHost.instanceId)
+                )
+                if isAuthoritativeTerminal && !trackedByCoordinator {
+                    next.removeValue(forKey: cid)
+                    changed = true
+                }
             }
         }
         if changed {
@@ -2085,11 +2227,22 @@ extension AntigravitySessionStore {
                     copy.originInstanceUuid = existing.originInstanceUuid
                     copy.originHostName = copy.originHostName ?? existing.originHostName
                 }
+                applyApprovalPreservingSummaryMerge(
+                    existing: existing,
+                    merged: &copy,
+                    incoming: remote,
+                    stepCountAdvanced: remote.stepCount > existing.stepCount,
+                    timestampAdvanced: remote.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5
+                )
                 if let optimisticExpiry = optimisticActiveUntilByCascadeId[copy.cascadeId],
                    optimisticExpiry > now,
                    copy.status != .waiting && copy.status != .blocked && copy.status != .error {
                     copy.status = .inProgress
                 }
+                copy = approvalSyncCoordinator.projectSummaryWithTrackedApprovals(
+                    copy,
+                    hostId: copy.originInstanceUuid ?? (copy.isCloud ? "cloud" : activeHost.instanceId)
+                )
                 if hasNewActivity {
                     if activeRoute != .cascadeChat(copy.cascadeId) {
                         copy.isUnread = (copy.status != .inProgress && copy.status != .pending)
@@ -2752,6 +2905,9 @@ extension AntigravitySessionStore {
         }
 
         if host.channel == .cloudRelay {
+            hostSyncHealthTracker.advanceGeneration(hostId: host.instanceId, markSyncing: true)
+            approvalSyncCoordinator.markHostCatchUpDebt(hostId: host.instanceId, reason: "host-switched")
+            syncHealthRevision &+= 1
             if let client = existingRelayClient {
                 let bindStartMono = deviceSwitchTelemetry.nowMs()
                 await client.setTargetRelayInstance(uuid: host.instanceId, name: host.hostname)
@@ -2828,6 +2984,10 @@ extension AntigravitySessionStore {
                     persistProjectionsAsync: !awaitRemoteVerification
                 )
                 guard self.hostSwitchGeneration == generation else { return false }
+                scheduleBoundedRunningApprovalCatchUp(
+                    reason: .foregroundRecovery,
+                    targetHostId: host.instanceId
+                )
 
                 if activeHost.instanceId != host.instanceId {
                     persistActiveRelayHostCredentialsAsync(host: activeHost)

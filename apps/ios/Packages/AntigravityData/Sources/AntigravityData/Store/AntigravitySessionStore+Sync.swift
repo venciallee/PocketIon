@@ -2528,16 +2528,13 @@ extension AntigravitySessionStore {
 
                     let stepCountAdvanced = merged.stepCount > prevStepCount
                     let timestampAdvanced = decoded.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5
-                    let isWaitingConfirmedBySteps = (existing.status == .waiting || existing.status == .blocked)
-                        && merged.status == .unspecified
-                        && !stepCountAdvanced
-                        && !timestampAdvanced
-                        && stepConfirmedWaitingCascadeIds.contains(cid)
-                    if isWaitingConfirmedBySteps {
-                        merged.status = existing.status
-                    } else if stepCountAdvanced || timestampAdvanced || (merged.status != .waiting && merged.status != .blocked) {
-                        stepConfirmedWaitingCascadeIds.remove(cid)
-                    }
+                    applyApprovalPreservingSummaryMerge(
+                        existing: existing,
+                        merged: &merged,
+                        incoming: decoded,
+                        stepCountAdvanced: stepCountAdvanced,
+                        timestampAdvanced: timestampAdvanced
+                    )
 
                     let rawDecodedStatus = merged.status
                     if let optimisticExpiry = optimisticActiveUntilByCascadeId[cid],
@@ -2589,8 +2586,14 @@ extension AntigravitySessionStore {
                         now: now
                     )
 
+                    merged = approvalSyncCoordinator.projectSummaryWithTrackedApprovals(
+                        merged,
+                        hostId: merged.originInstanceUuid ?? (merged.isCloud ? "cloud" : activeHost.instanceId)
+                    )
                     if merged.status == .waiting || merged.status == .blocked {
-                        merged.pendingInteractionTitle = decoded.pendingInteractionTitle ?? existing.pendingInteractionTitle
+                        merged.pendingInteractionTitle = merged.pendingInteractionTitle
+                            ?? decoded.pendingInteractionTitle
+                            ?? existing.pendingInteractionTitle
                     } else {
                         merged.pendingInteractionTitle = nil
                     }
@@ -2610,6 +2613,11 @@ extension AntigravitySessionStore {
                     let hasUnfetchedSteps = merged.stepCount > existingLoadedExtent
                     if cid == activeCascadeId && (stepCountAdvanced || hasUnfetchedSteps || statusChanged || (timestampAdvanced && isActivelyRunningOrWaiting)) {
                         activeChatNeedsStepSync = true
+                    } else if cid != activeCascadeId && isActivelyRunningOrWaiting && (stepCountAdvanced || hasUnfetchedSteps) {
+                        scheduleBoundedRunningApprovalCatchUp(
+                            reason: .runningStepDelta,
+                            targetHostId: merged.originInstanceUuid
+                        )
                     }
                 } else {
                     var fresh = decoded
@@ -2863,6 +2871,11 @@ extension AntigravitySessionStore {
               isLiveBackendConnected else {
             return
         }
+        // Always schedule bounded Running/Waiting approval catch-up for non-open conversations on this host too.
+        scheduleBoundedRunningApprovalCatchUp(
+            reason: .streamReconnect,
+            targetHostId: targetUuid
+        )
         let activeId = activeCascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !activeId.isEmpty, !activeId.hasPrefix("cas-") else { return }
         guard !hasActiveStepSync(for: activeId) else { return }
@@ -2889,6 +2902,203 @@ extension AntigravitySessionStore {
             cancelInFlight: false,
             showLatestSyncIndicator: false
         )
+    }
+
+    @MainActor
+    public func scheduleBoundedRunningApprovalCatchUp(
+        reason: CatchUpReason = .runningStaleCheck,
+        targetHostId: String? = nil,
+        maxItems: Int = 4
+    ) {
+        guard !isVerificationMode, !isNetworkingSuspended, isDeviceNetworkReachable else { return }
+        guard boundedApprovalCatchUpTask == nil else { return }
+        boundedApprovalCatchUpTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.boundedApprovalCatchUpTask = nil }
+            _ = await self.runBoundedRunningApprovalCatchUp(
+                reason: reason,
+                targetHostId: targetHostId,
+                maxItems: maxItems
+            )
+        }
+    }
+
+    /// Runs prioritized, strictly bounded delta/tail verification for non-open Running and stale Waiting
+    /// conversations so Home discovers Desktop approvals without opening the chat and without full `offset = 0` reads.
+    @MainActor
+    @discardableResult
+    public func runBoundedRunningApprovalCatchUp(
+        reason: CatchUpReason = .runningStaleCheck,
+        targetHostId: String? = nil,
+        maxItems: Int = 4,
+        stepFetcherOverride: (@Sendable (_ cascadeId: String, _ startIndex: Int, _ endIndex: Int, _ hostId: String) async throws -> [CascadeStep])? = nil
+    ) async -> Int {
+        guard !isNetworkingSuspended, isDeviceNetworkReachable else { return 0 }
+        let resolvedHostId: String = {
+            if let explicit = targetHostId?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+                return explicit
+            }
+            if case .localHost(let id, _) = selectedHostScope, !id.isEmpty {
+                return id
+            }
+            return activeHost.instanceId.isEmpty ? "default-host" : activeHost.instanceId
+        }()
+
+        let generation = hostSyncHealthTracker.currentGeneration(hostId: resolvedHostId)
+        let plan = approvalSyncCoordinator.planBoundedCatchUp(
+            hostId: resolvedHostId,
+            activeCascadeId: activeCascadeId.isEmpty ? nil : activeCascadeId,
+            summaries: summaries,
+            reason: reason,
+            maxItems: maxItems
+        )
+        guard !plan.isEmpty else { return 0 }
+
+        hostSyncHealthTracker.recordSyncStarted(hostId: resolvedHostId, generation: generation)
+        syncHealthRevision &+= 1
+        var verifiedCount = 0
+
+        for item in plan {
+            guard !Task.isCancelled else { break }
+            let summary = summaries.first(where: {
+                $0.cascadeId == item.cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, item.cascadeId)
+            })
+            if summary?.isCloud == true { continue }
+            let itemHost = summary?.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let effectiveHost = (itemHost?.isEmpty == false) ? itemHost! : item.hostId
+            let endIndex = item.fetchStartIndex + item.fetchCount
+            let attemptStart = Date()
+
+            do {
+                let fetchedSteps: [CascadeStep]
+                if let stepFetcherOverride {
+                    fetchedSteps = try await stepFetcherOverride(item.cascadeId, item.fetchStartIndex, endIndex, effectiveHost)
+                } else if let clientRef = rpcClient {
+                    fetchedSteps = try await clientRef.fetchTrajectoryStepsProtobuf(
+                        cascadeId: item.cascadeId,
+                        startIndex: item.fetchStartIndex,
+                        endIndex: endIndex,
+                        instanceUuidOverride: effectiveHost == "default-host" ? nil : effectiveHost,
+                        allowCrossHostFailover: false,
+                        allowNonCriticalRepair: false,
+                        repairUnknownSteps: false,
+                        timeoutInterval: 8.0
+                    )
+                } else {
+                    continue
+                }
+                let elapsedMs = Int64(max(0, Date().timeIntervalSince(attemptStart) * 1000))
+                let liveGen = hostSyncHealthTracker.currentGeneration(hostId: effectiveHost)
+                if liveGen > generation { continue }
+
+                let targetCtx = TargetContext(
+                    accountId: activeAuthUser.isEmpty ? "default" : activeAuthUser,
+                    hostId: effectiveHost,
+                    generation: generation,
+                    cascadeId: item.cascadeId,
+                    requestPurpose: .approvalDiscovery
+                )
+                hostSyncHealthTracker.recordTargetRpcSuccess(context: targetCtx)
+
+                let coveredEnd = max(endIndex, CascadeStep.coveredStepExtent(in: fetchedSteps))
+                let totalHint = max(summary?.stepCount ?? 0, coveredEnd)
+                let isComplete = item.fetchStartIndex == 0 && coveredEnd >= totalHint
+                approvalSyncCoordinator.onStepPageReceived(
+                    hostId: effectiveHost,
+                    cascadeId: item.cascadeId,
+                    steps: fetchedSteps,
+                    coveredStartIndex: item.fetchStartIndex,
+                    coveredEndExclusive: coveredEnd,
+                    totalStepCount: totalHint,
+                    isSnapshotComplete: isComplete,
+                    generation: generation,
+                    source: .boundedCatchUp
+                )
+
+                // Merge fetched slice into local step cache without dropping existing prefix/tail.
+                if !fetchedSteps.isEmpty {
+                    let existingSteps = stepsByCascadeId[item.cascadeId] ?? []
+                    let merged = Self.mergeIncomingStepsPreservingCachedPrefix(
+                        existing: existingSteps,
+                        incoming: fetchedSteps,
+                        preserveUnmatchedRecentSteers: true,
+                        totalLengthHint: totalHint,
+                        isSnapshotComplete: isComplete
+                    )
+                    stepsByCascadeId[item.cascadeId] = merged
+                }
+
+                // Project discovered approvals directly onto summaries so Home cards appear immediately!
+                if let sumIdx = summaries.firstIndex(where: {
+                    $0.cascadeId == item.cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, item.cascadeId)
+                }) {
+                    var updated = summaries[sumIdx]
+                    updated.stepCount = max(updated.stepCount, totalHint)
+                    updated = approvalSyncCoordinator.projectSummaryWithTrackedApprovals(
+                        updated,
+                        hostId: effectiveHost
+                    )
+                    if approvalSyncCoordinator.hasPendingApproval(cascadeId: updated.cascadeId, hostId: effectiveHost) {
+                        stepConfirmedWaitingCascadeIds.insert(updated.cascadeId)
+                        updated.status = .waiting
+                        updated.statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
+                            status: updated.status,
+                            stepCount: updated.stepCount,
+                            isUnread: true
+                        )
+                    }
+                    if updated != summaries[sumIdx] {
+                        summaries[sumIdx] = updated
+                    }
+                }
+
+                approvalSyncCoordinator.recordCatchUpOutcome(
+                    hostId: effectiveHost,
+                    cascadeId: item.cascadeId,
+                    succeeded: true,
+                    queueWaitMs: elapsedMs
+                )
+                verifiedCount += 1
+            } catch {
+                let isAuth: Bool = {
+                    if case AntigravityRPCError.unauthorized = error { return true }
+                    if case let AntigravityRPCError.httpError(code, _) = error, code == 401 || code == 403 { return true }
+                    return false
+                }()
+                let isTunnel = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error)
+                let failLabel: String = {
+                    if isAuth { return "auth-invalid" }
+                    if isTunnel { return "tunnel-unavailable" }
+                    if case let AntigravityRPCError.httpError(code, _) = error { return "http-\(code)" }
+                    return "rpc-error"
+                }()
+                approvalSyncCoordinator.recordCatchUpOutcome(
+                    hostId: effectiveHost,
+                    cascadeId: item.cascadeId,
+                    succeeded: false,
+                    failureReason: failLabel
+                )
+                hostSyncHealthTracker.recordSyncFailure(
+                    hostId: effectiveHost,
+                    reason: failLabel,
+                    isTunnelUnavailable: isTunnel,
+                    isAuthInvalidated: isAuth,
+                    generation: generation
+                )
+            }
+        }
+
+        if verifiedCount > 0 {
+            hostSyncHealthTracker.recordApprovalVerified(
+                hostId: resolvedHostId,
+                fromCache: false,
+                pendingCatchUpCount: 0,
+                staleConversationCount: 0,
+                generation: generation
+            )
+        }
+        syncHealthRevision &+= 1
+        return verifiedCount
     }
 
     /// Runs a single forced step synchronization pass for `cascadeId` and awaits its completion.
@@ -2927,9 +3137,17 @@ extension AntigravitySessionStore {
     ) -> [CascadeStep] {
         _ = preserveUnmatchedRecentSteers
         _ = steerSourceSteps
-        let source: StepMergeSource = isSnapshotComplete && (incoming.first?.stepIndex ?? 0) == 0
-            ? .fullSnapshot
-            : .tailPage
+        let firstIncomingIdx = incoming.map(\.stepIndex).min() ?? 0
+        let lastIncomingIdx = incoming.map(\.stepIndex).max() ?? -1
+        let lastExistingIdx = existing.map(\.stepIndex).max() ?? -1
+        let source: StepMergeSource
+        if isSnapshotComplete && firstIncomingIdx == 0 {
+            source = .fullSnapshot
+        } else if !isSnapshotComplete && firstIncomingIdx == 0 && lastExistingIdx > lastIncomingIdx {
+            source = .historyPage
+        } else {
+            source = .tailPage
+        }
         return MessageEchoReconciler.mergeServerSteps(
             existingConfirmed: existing,
             incomingSteps: incoming,
@@ -3878,8 +4096,28 @@ extension AntigravitySessionStore {
                                     self.settledEmptyTitleCascadeIds.insert(cascadeId)
                                 }
                             }
-                            self.summaries[sumIdx].status = reconciled.status
-                            if reconciled.status == .waiting || reconciled.status == .blocked {
+                            let stepSyncHostId = self.summaries[sumIdx].originInstanceUuid
+                                ?? (self.summaries[sumIdx].isCloud ? "cloud" : self.activeHost.instanceId)
+                            let minStepIdx = effectiveRemoteSteps.map(\.stepIndex).min() ?? 0
+                            let maxStepEnd = CascadeStep.coveredStepExtent(in: effectiveRemoteSteps)
+                            let totalKnown = max(self.summaries[sumIdx].stepCount, maxStepEnd)
+                            self.approvalSyncCoordinator.onStepPageReceived(
+                                hostId: stepSyncHostId,
+                                cascadeId: cascadeId,
+                                steps: effectiveRemoteSteps,
+                                coveredStartIndex: minStepIdx,
+                                coveredEndExclusive: maxStepEnd,
+                                totalStepCount: totalKnown,
+                                isSnapshotComplete: minStepIdx == 0 && maxStepEnd >= totalKnown,
+                                generation: self.hostSyncHealthTracker.currentGeneration(hostId: stepSyncHostId),
+                                source: .boundedCatchUp
+                            )
+                            let stillTrackedApproval = self.approvalSyncCoordinator.hasPendingApproval(
+                                cascadeId: cascadeId,
+                                hostId: stepSyncHostId
+                            )
+                            self.summaries[sumIdx].status = stillTrackedApproval ? .waiting : reconciled.status
+                            if self.summaries[sumIdx].status == .waiting || self.summaries[sumIdx].status == .blocked {
                                 self.stepConfirmedWaitingCascadeIds.insert(cascadeId)
                                 if let waitingStep = Self.latestWaitingStepInLatestTurn(
                                     in: effectiveRemoteSteps,
@@ -3888,7 +4126,7 @@ extension AntigravitySessionStore {
                                    let title = Self.extractPendingInteractionTitle(from: waitingStep) {
                                     self.summaries[sumIdx].pendingInteractionTitle = title
                                 }
-                            } else {
+                            } else if !stillTrackedApproval {
                                 self.stepConfirmedWaitingCascadeIds.remove(cascadeId)
                             }
                             stillActive = reconciled.stillActive

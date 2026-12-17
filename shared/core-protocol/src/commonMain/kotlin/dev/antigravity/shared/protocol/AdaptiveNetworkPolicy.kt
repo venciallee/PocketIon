@@ -455,6 +455,13 @@ public class AdaptiveNetworkQualityTracker(
         return timeouts.toDouble() / queue.size.toDouble()
     }
 
+    private fun recentTimeoutCount(targetId: String? = null): Int {
+        val cleanTarget = normalizeTargetId(targetId)
+        val targetQueue = cleanTarget?.let { targetStates[it]?.recentOutcomeTimedOut }
+        val queue = if (targetQueue != null && targetQueue.isNotEmpty()) targetQueue else recentOutcomeTimedOut
+        return queue.count { it }
+    }
+
     public fun isTunnelRecentlyDegraded(nowMs: Long = clockMs(), targetId: String? = null): Boolean {
         val cleanTarget = normalizeTargetId(targetId)
         if (cleanTarget != null) {
@@ -514,12 +521,13 @@ public class AdaptiveNetworkQualityTracker(
             return NetworkQualityBudget.forTier(NetworkQualityTier.VERY_WEAK)
         }
         val timeoutRate = currentTimeoutRate(cleanTarget)
+        val timeoutCount = recentTimeoutCount(cleanTarget)
         val sampleCount = controlRttSampleCount(cleanTarget)
         val rttMs = currentControlEwmaRttMs(cleanTarget)
         val tunnelBad = isTunnelDegraded || isTunnelRecentlyDegraded(nowMs, cleanTarget)
 
         val tier = when {
-            timeoutRate >= 0.40 || rttMs >= 2_500L || tunnelBad -> NetworkQualityTier.VERY_WEAK
+            (timeoutRate >= 0.40 && timeoutCount >= 2) || rttMs >= 2_500L || tunnelBad -> NetworkQualityTier.VERY_WEAK
             isConstrainedLowData || timeoutRate >= 0.20 || rttMs >= 1_200L -> NetworkQualityTier.WEAK
             isExpensiveOrCellular -> NetworkQualityTier.CELLULAR_5G
             sampleCount > 0 && rttMs in 1L..350L && timeoutRate < 0.05 -> NetworkQualityTier.EXCELLENT_WIFI

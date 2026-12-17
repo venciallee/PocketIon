@@ -3376,7 +3376,6 @@ extension AntigravitySessionStore {
             decision = .allowOnce
         }
         lastNotifiedAlertSignatureByCascadeId.removeValue(forKey: resolvedCid)
-        stepConfirmedWaitingCascadeIds.remove(resolvedCid)
 
         let isSubagentTarget = targetStep?.isSubagentWaitingStep == true
 
@@ -3415,6 +3414,19 @@ extension AntigravitySessionStore {
         lastDispatchedInteraction = payload
 
         let originUuid = summary?.originInstanceUuid
+        let approvalHostId = originUuid?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? originUuid!
+            : (summary?.isCloud == true ? "cloud" : activeHost.instanceId)
+        let approvalIdentity = ApprovalIdentity(
+            accountId: activeAuthUser.isEmpty ? "default" : activeAuthUser,
+            hostId: approvalHostId,
+            cascadeId: resolvedCid,
+            stepIndex: step.stepIndex,
+            interactionKey: step.waitingInteractionKey,
+            trajectoryRevision: summary?.trajectoryId ?? step.sourceTrajectoryId,
+            isSubagent: isSubagentTarget,
+            subagentCascadeId: step.sourceCascadeId
+        )
         do {
             if let engineRef = kmpEngine {
                 var bridgedStep = step
@@ -3434,6 +3446,8 @@ extension AntigravitySessionStore {
             }
             submittingApprovalKeys.remove(approvalKey)
             approvalFailureByKey.removeValue(forKey: approvalKey)
+            stepConfirmedWaitingCascadeIds.remove(resolvedCid)
+            approvalSyncCoordinator.markSubmissionConfirmed(identity: approvalIdentity)
             applyResolvedWaitingStepLocally(
                 cascadeId: resolvedCid,
                 targetStep: step,
@@ -3450,6 +3464,8 @@ extension AntigravitySessionStore {
             submittingApprovalKeys.remove(approvalKey)
             if ProtocolCompatibilityEngine.isInteractionInputNotRegisteredError(error) {
                 approvalFailureByKey.removeValue(forKey: approvalKey)
+                stepConfirmedWaitingCascadeIds.remove(resolvedCid)
+                approvalSyncCoordinator.markSubmissionConfirmed(identity: approvalIdentity)
                 applyResolvedWaitingStepLocally(
                     cascadeId: resolvedCid,
                     targetStep: step,
@@ -3462,8 +3478,11 @@ extension AntigravitySessionStore {
                 return true
             }
             if Self.isUncertainApproval(error) {
+                approvalSyncCoordinator.markSubmissionResultUnknown(identity: approvalIdentity, reason: DrawerRefreshJournal.failure(error))
                 beginApprovalCheck(resolvedCid, step: step, summary: summary)
                 return false
+            } else {
+                approvalSyncCoordinator.markSubmissionFailedPreExecution(identity: approvalIdentity, reason: DrawerRefreshJournal.failure(error))
             }
             // The write never changed the step. A late error must not restore a stale summary.
             approvalFailureByKey[approvalKey] = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
@@ -3745,7 +3764,6 @@ extension AntigravitySessionStore {
         let cid = activeCascadeId
         guard !approvalNeedsCheck(cid) else { return }
         lastNotifiedAlertSignatureByCascadeId.removeValue(forKey: cid)
-        stepConfirmedWaitingCascadeIds.remove(cid)
         let currentSubagentWaitings = pendingSubagentWaitingSteps(for: cid)
         let matchedSubagentStep: CascadeStep? = {
             if let override = stepOverride, override.isSubagentWaitingStep {
@@ -3815,6 +3833,19 @@ extension AntigravitySessionStore {
             let engineRef = kmpEngine
             let workspaceUriRef = selectedWorkspaceUri
             let originUuid = previousSummary?.originInstanceUuid
+            let approvalHostId = originUuid?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                ? originUuid!
+                : (previousSummary?.isCloud == true ? "cloud" : activeHost.instanceId)
+            let approvalIdentity = ApprovalIdentity(
+                accountId: activeAuthUser.isEmpty ? "default" : activeAuthUser,
+                hostId: approvalHostId,
+                cascadeId: cid,
+                stepIndex: targetStep.stepIndex,
+                interactionKey: targetStep.waitingInteractionKey,
+                trajectoryRevision: previousSummary?.trajectoryId ?? targetStep.sourceTrajectoryId,
+                isSubagent: isSubagentTarget,
+                subagentCascadeId: targetStep.sourceCascadeId
+            )
             let isRejection = (decision == .reject)
             let usesSwiftApprovalOutbox = (engineRef?.supportsNativeDurableOutbox != true)
             let entry = OutboxEntry(cascadeId: cid, kind: .interactionApproval, messageText: "\(payload.stepIndex)")
@@ -3859,16 +3890,20 @@ extension AntigravitySessionStore {
                 self.submittingApprovalKeys.remove(approvalKey)
 
                 if uncertain {
+                    self.approvalSyncCoordinator.markSubmissionResultUnknown(identity: approvalIdentity, reason: "unconfirmed")
                     self.beginApprovalCheck(cid, step: targetStep, summary: previousSummary)
                     return
                 }
                 if let interactionError {
+                    self.approvalSyncCoordinator.markSubmissionFailedPreExecution(identity: approvalIdentity, reason: "rejected")
                     self.optimisticActiveUntilByCascadeId.removeValue(forKey: cid)
                     self.approvalFailureByKey[approvalKey] = interactionError
                     if self.activeCascadeId == cid {
                         self.stepLoadErrorText = "Approval failed: \(interactionError)"
                     }
                 } else {
+                    self.stepConfirmedWaitingCascadeIds.remove(cid)
+                    self.approvalSyncCoordinator.markSubmissionConfirmed(identity: approvalIdentity)
                     self.approvalFailureByKey.removeValue(forKey: approvalKey)
                     self.applyResolvedWaitingStepLocally(
                         cascadeId: cid,

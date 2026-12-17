@@ -202,6 +202,7 @@ class MainActivity : FragmentActivity() {
                             minIntervalMs = 5_000L,
                             verifyEndToEnd = false,
                         )
+                        coordinator.onForegroundLightweightCatchUp()
                     } else {
                         coordinator.onForeground(
                             requireStrongVerify = false,
