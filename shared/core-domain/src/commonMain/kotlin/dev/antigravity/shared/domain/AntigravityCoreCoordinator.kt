@@ -643,6 +643,12 @@ public class AntigravityCoreCoordinator(
         conversationSyncStore.stopSummarySubscriptionStream()
     }
 
+    private val chatOpenTimeline = ChatOpenTimeline()
+
+    public fun recordChatOpenStage(cascadeId: String, stage: String) {
+        chatOpenTimeline.mark(cascadeId, stage)
+    }
+
     public fun connectionDiagnosticsReport(): String {
         val base = connectionStore.formatDiagnosticsReport(
             isStreamHealthy = conversationSyncStore.state.value.isStreamHealthy,
@@ -654,6 +660,8 @@ public class AntigravityCoreCoordinator(
         return buildString {
             append(base)
             if (base.isNotEmpty() && !base.endsWith("\n")) append("\n")
+            val opens = chatOpenTimeline.report()
+            if (opens.isNotEmpty()) appendLine(opens)
             append(schedulerLine)
             append("\n")
             append(backpressureLine)
@@ -3902,6 +3910,7 @@ public class AntigravityCoreCoordinator(
             var latestPageRunStatus: String? = null
             var latestPageTotalLength: Int? = null
             var lastEmittedPartialSteps: List<CascadeStep>? = null
+            recordChatOpenStage(cascadeId, "sync")
             val steps = chatStore.syncSteps(
                 client = client,
                 cascadeId = cascadeId,
@@ -3919,6 +3928,7 @@ public class AntigravityCoreCoordinator(
                 suppressTransientTimeoutBanner = conversationSyncStore.state.value.isStreamHealthy,
                 onPartialSteps = { partial ->
                     if (partial.isNotEmpty() && partial != lastEmittedPartialSteps) {
+                        recordChatOpenStage(cascadeId, "partial")
                         lastEmittedPartialSteps = partial
                         val effectiveRun = derivedTerminalRunStatus(partial) ?: latestPageRunStatus
                         val effectiveTotal = maxOf(
@@ -3986,6 +3996,7 @@ public class AntigravityCoreCoordinator(
                     }
                 },
             )
+            recordChatOpenStage(cascadeId, "merged")
             lastBackendActivityAtMs = currentTimeMillis()
             if (steps.isNotEmpty() || latestPageRunStatus != null) {
                 reconcileLiveRunStatusAndOptimisticWindow(

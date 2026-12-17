@@ -212,6 +212,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -3681,6 +3682,17 @@ fun CascadeChatScreen(
                 }
 
                 val renderedRowIds = remember(renderedRows) { renderedRows.map { it.id } }
+                val latestRows = androidx.compose.runtime.rememberUpdatedState(renderedRows)
+                LaunchedEffect(activeCascadeId, listState) {
+                    snapshotFlow {
+                        val rows = latestRows.value
+                        listState.layoutInfo.visibleItemsInfo.any { visible ->
+                            rows.any { it.id == visible.key && (it is CascadeTimelineRow.SingleStep ||
+                                it is CascadeTimelineRow.EvidenceGroupHeader || it is CascadeTimelineRow.EvidenceStepRow) }
+                        }
+                    }.first { it }
+                    coordinator.recordChatOpenStage(activeCascadeId, "visible")
+                }
                 val previousRenderedRowIdsBox = remember(activeCascadeId) { arrayOf<List<String>>(emptyList()) }
                 val topPrependAnchorToRestore = remember(activeCascadeId, renderedRowIds) {
                     val previousIds = previousRenderedRowIdsBox[0]

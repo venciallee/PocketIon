@@ -499,6 +499,7 @@ public protocol AntigravityKmpEnginePort: Sendable {
 
     /// Secret-redacted connection stability diagnostic report from KMP.
     var connectionDiagnosticsReport: String { get }
+    func recordChatOpenStage(cascadeId: String, stage: String)
 
     /// Evaluates the shared 3-clock SmartHeartbeat decision from KMP's `SmartHeartbeatCoordinator`.
     func evaluateSmartHeartbeatDecision(isReadingActiveChat: Bool) -> SmartHeartbeatDecisionSnapshot?
@@ -1162,6 +1163,7 @@ public extension AntigravityKmpEnginePort {
     var isSummaryStreamHealthy: Bool { false }
     var isUsingShortPollingFallback: Bool { false }
     var connectionDiagnosticsReport: String { "" }
+    func recordChatOpenStage(cascadeId: String, stage: String) {}
     func evaluateSmartHeartbeatDecision(isReadingActiveChat: Bool) -> SmartHeartbeatDecisionSnapshot? { nil }
     func recordSmartHeartbeatIdleProbeOutcome(
         isSuccess: Bool,

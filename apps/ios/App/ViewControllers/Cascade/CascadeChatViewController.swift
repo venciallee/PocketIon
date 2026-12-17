@@ -2423,6 +2423,9 @@ public struct CascadeChatViewController: View {
                                     isAutoScrollPinnedToBottom: store.isAutoScrollPinnedToBottom,
                                     scrollToBottomNonce: store.userScrollToBottomNonce,
                                     onAttachController: { controller in
+                                        controller?.onFirstVisibleContent = { [weak store] id in
+                                            store?.kmpEngine?.recordChatOpenStage(cascadeId: id, stage: "visible")
+                                        }
                                         scrollBookkeeping.timelineController = controller
                                     },
                                     onPullToRefresh: {
@@ -5828,6 +5831,8 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     private var entriesById: [String: ChatTimelineEntry] = [:]
     private var currentItemIds: [String] = []
     private var lastCascadeId: String = ""
+    private var reportedVisibleContent = false
+    var onFirstVisibleContent: (@MainActor (String) -> Void)?
     private var lastRenderFingerprint: Int = 0
     private var lastScrollToBottomNonce: Int = 0
     private var lastExpandedEvidenceGroupCount: Int = 0
@@ -6065,6 +6070,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
 
         self.entriesById = newEntriesById
         self.currentItemIds = newIds
+        if didSwitchCascade { reportedVisibleContent = false }
         self.lastCascadeId = cascadeId
         self.lastRenderFingerprint = renderFingerprint
 
@@ -6322,7 +6328,28 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         }
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        reportVisibleContentIfNeeded()
+    }
+
+    private func reportVisibleContentIfNeeded() {
+        guard !reportedVisibleContent, !lastCascadeId.isEmpty, let onFirstVisibleContent,
+              let collectionView, collectionView.window != nil, !collectionView.isHidden else { return }
+        for path in collectionView.indexPathsForVisibleItems {
+            guard let id = dataSource.itemIdentifier(for: path), let entry = entriesById[id] else { continue }
+            switch entry {
+            case .singleStep, .evidenceStepRow, .evidenceGroupHeader:
+                reportedVisibleContent = true
+                onFirstVisibleContent(lastCascadeId)
+                return
+            default: continue
+            }
+        }
+    }
+
     private func reportOcclusionIfNeeded(deferCallback: Bool = false) {
+        reportVisibleContentIfNeeded()
         guard let collectionView else { return }
         let occluded = AntigravityScrollOcclusionMetrics.isContentOccludedBelow(
             contentOffsetY: collectionView.contentOffset.y,
@@ -6557,6 +6584,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
     }
 
     static func dismantleUIViewController(_ uiViewController: ChatTimelineViewController, coordinator: ()) {
+        uiViewController.onFirstVisibleContent = nil
         uiViewController.onPullToRefresh = nil
         uiViewController.onOcclusionChanged = nil
         uiViewController.onLiveLineVisibilityChanged = nil

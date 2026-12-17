@@ -817,6 +817,10 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         coordinator.isUsingShortPollingFallback()
     }
 
+    public func recordChatOpenStage(cascadeId: String, stage: String) {
+        coordinator.recordChatOpenStage(cascadeId: cascadeId, stage: stage)
+    }
+
     public var connectionDiagnosticsReport: String {
         coordinator.connectionDiagnosticsReport()
     }
