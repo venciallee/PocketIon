@@ -4365,7 +4365,9 @@ extension AntigravitySessionStore {
         let scope = currentPagingScopeKey(for: cascadeId)
         let budget = currentNetworkBudget()
         let networkTier = budget.tier
-        let knownCount = max(summary?.stepCount ?? 0, CascadeStep.coveredStepExtent(in: existingSteps))
+        // Strictly authoritative total from summary metadata — NEVER fabricate from `coveredStepExtent`,
+        // which would falsely report a small bounded total on a sparse slice and unlock legacy fallback.
+        let knownCount = max(0, summary?.stepCount ?? 0)
         let originUuid = resolveLiveRelayTargetUuid(
             rawUuid: summary?.originInstanceUuid,
             hintHostName: summary?.originHostName
@@ -4436,9 +4438,13 @@ extension AntigravitySessionStore {
                     options: options,
                     stepIndexOf: { $0.stepIndex },
                     fetchDelta: { deltaInterval, _ in
-                        let raw: [CascadeStep]
                         if let engine {
-                            raw = try await engine.loadEarlierHistoryPage(
+                            // KMP `loadEarlierHistoryPage` validates wire bounds inside
+                            // `AntigravityKmpRpcClient.fetchBoundedHistoryPage` and returns KMP's
+                            // merged timeline (which may legitimately include previously cached
+                            // prefix steps starting at 0 alongside the newly fetched page).
+                            // Slice strictly to `deltaInterval` without false wire-dump rejection.
+                            let merged = try await engine.loadEarlierHistoryPage(
                                 cascadeId: cascadeId,
                                 beforeStepIndex: deltaInterval.endExclusive,
                                 pageSize: deltaInterval.length,
@@ -4446,8 +4452,11 @@ extension AntigravitySessionStore {
                                 isCloud: false,
                                 instanceUuidOverride: originUuid
                             )
+                            return merged
+                                .filter { $0.stepIndex >= deltaInterval.startInclusive && $0.stepIndex < deltaInterval.endExclusive }
+                                .sorted { $0.stepIndex < $1.stepIndex }
                         } else if let fallbackRpcClient {
-                            raw = try await fallbackRpcClient.fetchBoundedHistoryPage(
+                            let raw = try await fallbackRpcClient.fetchBoundedHistoryPage(
                                 cascadeId: cascadeId,
                                 startIndex: deltaInterval.startInclusive,
                                 endIndexExclusive: deltaInterval.endExclusive,
@@ -4455,14 +4464,14 @@ extension AntigravitySessionStore {
                                 isCloud: false,
                                 instanceUuidOverride: originUuid
                             )
+                            return try AntigravityRPCClient.validateAndSliceBoundedHistoryPage(
+                                raw,
+                                requestedStart: deltaInterval.startInclusive,
+                                requestedEndExclusive: deltaInterval.endExclusive
+                            )
                         } else {
-                            raw = []
+                            return []
                         }
-                        return try AntigravityRPCClient.validateAndSliceBoundedHistoryPage(
-                            raw,
-                            requestedStart: deltaInterval.startInclusive,
-                            requestedEndExclusive: deltaInterval.endExclusive
-                        )
                     }
                 )
 

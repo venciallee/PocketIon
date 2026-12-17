@@ -4,13 +4,13 @@ import Testing
 @testable import AntigravityData
 
 private actor PagedHistoryMockEngineRecorder {
-    var loadEarlierCalls: [(cascadeId: String, beforeStepIndex: Int, pageSize: Int)] = []
+    var loadEarlierCalls: [(cascadeId: String, beforeStepIndex: Int, pageSize: Int, knownStepCount: Int)] = []
     var forceSyncCalls: [String] = []
     var binaryDeltaCalls: [(cascadeId: String, startIndex: Int)] = []
     var syncStepsCalls: [String] = []
 
-    func recordLoadEarlier(cascadeId: String, beforeStepIndex: Int, pageSize: Int) {
-        loadEarlierCalls.append((cascadeId, beforeStepIndex, pageSize))
+    func recordLoadEarlier(cascadeId: String, beforeStepIndex: Int, pageSize: Int, knownStepCount: Int) {
+        loadEarlierCalls.append((cascadeId, beforeStepIndex, pageSize, knownStepCount))
     }
 
     func recordForceSync(cascadeId: String) {
@@ -123,7 +123,12 @@ private final class PagedHistoryMockKmpEngine: AntigravityKmpEnginePort, @unchec
         isCloud: Bool,
         instanceUuidOverride: String?
     ) async throws -> [CascadeStep] {
-        await recorder.recordLoadEarlier(cascadeId: cascadeId, beforeStepIndex: beforeStepIndex, pageSize: pageSize)
+        await recorder.recordLoadEarlier(
+            cascadeId: cascadeId,
+            beforeStepIndex: beforeStepIndex,
+            pageSize: pageSize,
+            knownStepCount: knownStepCount
+        )
         return try earlierPageHandler?(cascadeId, beforeStepIndex, pageSize) ?? []
     }
 
@@ -1509,5 +1514,168 @@ struct ChatScrollAndPagedHistoryTests {
 
         // Stale response MUST NOT overwrite or prepend into stepsByCascadeId after invalidation
         #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 3601)
+    }
+
+    @Test("Merged KMP engine return containing cached [0..50) + [3601..3701) succeeds without false HTTP 501")
+    @MainActor
+    func mergedKmpEngineResponseWithStepZeroSucceedsWithoutFalse501() async {
+        let host = RemoteHostInstance(
+            instanceId: "host-kmp-merged-1",
+            hostname: "Demo Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/host-kmp-merged-1")!,
+            isOnline: true
+        )
+        let engine = PagedHistoryMockKmpEngine()
+        let cid = "cas-kmp-merged-3701"
+        let tailSteps = (3651..<3701).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .plannerResponse,
+                status: .done,
+                createdAt: Date(timeIntervalSince1970: 1_750_000_000 + Double(idx)),
+                plannerResponse: PlannerResponsePayload(response: "Tail #\(idx)")
+            )
+        }
+        // KMP returns merged cache: previously cached [0..<80) + newly fetched [3601..<3651) + tail [3651..<3701) (total 180 > 150, starting at 0!)
+        engine.earlierPageHandler = { cascadeId, _, _ in
+            let cachedPrefix = (0..<80).map { idx in
+                CascadeStep(cascadeId: cascadeId, stepIndex: idx, type: .plannerResponse, status: .done, plannerResponse: PlannerResponsePayload(response: "Early #\(idx)"))
+            }
+            let tailWithNewPage = (3601..<3701).map { idx in
+                CascadeStep(cascadeId: cascadeId, stepIndex: idx, type: .plannerResponse, status: .done, plannerResponse: PlannerResponsePayload(response: "Page #\(idx)"))
+            }
+            return cachedPrefix + tailWithNewPage
+        }
+
+        let store = AntigravitySessionStore(activeHost: host, kmpEngine: engine, createInitialRPCClient: false)
+        store.isVerificationMode = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Merged KMP Chat",
+                projectSlug: "demo",
+                workspaceUri: "file:///Users/dev/demo",
+                status: .done,
+                stepCount: 3701,
+                updatedAt: Date(timeIntervalSince1970: 1_750_000_500),
+                originInstanceUuid: host.instanceId,
+                originHostName: host.hostname
+            )
+        ]
+        store.activeCascadeId = cid
+        store.stepsByCascadeId[cid] = tailSteps
+        store.confirmedServerStepsByCascadeId[cid] = tailSteps
+
+        let task = store.requestEarlierHistoryPage(
+            cascadeId: cid,
+            triggerSource: .explicitTopOrRetry,
+            beforeStepIndex: 3651,
+            pageSize: 50,
+            applyToVisibleTimeline: true
+        )
+        await task?.value
+
+        #expect(store.earlierHistoryLoadFailureByCascadeId[cid] == nil)
+        #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 3601)
+        #expect(store.stepsByCascadeId[cid]?.count == 100)
+    }
+
+    @Test("Unknown summary.stepCount == 0 passes knownStepCount == 0 (never fabricated from coveredStepExtent) and refuses legacy fallback")
+    @MainActor
+    func unknownSummaryStepCountDoesNotFabricateKnownTotalOrAllowLegacyFallback() async {
+        let host = RemoteHostInstance(
+            instanceId: "host-unknown-total-1",
+            hostname: "Demo Mac",
+            channel: .directHost,
+            endpointURL: URL(string: "http://127.0.0.1:18999")!,
+            isOnline: true
+        )
+        let engine = PagedHistoryMockKmpEngine()
+        let cid = "cas-unknown-total-1"
+        // Sparse/non-tail slice [100..<150) while summary.stepCount == 0 (unknown total)
+        let sliceSteps = (100..<150).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .plannerResponse,
+                status: .done,
+                createdAt: Date(timeIntervalSince1970: 1_750_000_000 + Double(idx)),
+                plannerResponse: PlannerResponsePayload(response: "Slice #\(idx)")
+            )
+        }
+        engine.earlierPageHandler = { cascadeId, beforeIdx, pageSize in
+            let start = max(0, beforeIdx - pageSize)
+            return (start..<beforeIdx).map { idx in
+                CascadeStep(cascadeId: cascadeId, stepIndex: idx, type: .plannerResponse, status: .done)
+            }
+        }
+
+        let store = AntigravitySessionStore(activeHost: host, kmpEngine: engine, createInitialRPCClient: false)
+        store.isVerificationMode = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Unknown Total Chat",
+                projectSlug: "demo",
+                workspaceUri: "file:///Users/dev/demo",
+                status: .done,
+                stepCount: 0,
+                updatedAt: Date(timeIntervalSince1970: 1_750_000_500),
+                originInstanceUuid: host.instanceId,
+                originHostName: host.hostname
+            )
+        ]
+        store.activeCascadeId = cid
+        store.stepsByCascadeId[cid] = sliceSteps
+        store.confirmedServerStepsByCascadeId[cid] = sliceSteps
+
+        let task = store.requestEarlierHistoryPage(
+            cascadeId: cid,
+            triggerSource: .explicitTopOrRetry,
+            beforeStepIndex: 100,
+            pageSize: 50,
+            applyToVisibleTimeline: true
+        )
+        await task?.value
+
+        let calls = await engine.recorder.loadEarlierCalls
+        #expect(calls.count == 1)
+        #expect(calls.first?.knownStepCount == 0)
+
+        // Verify fallback RPC client with negative-cached StreamAgentStateUpdates refuses legacy fallback when knownStepCount == 0
+        await Self.verifyUnknownTotalRefusesLegacyFallback(host: host, cascadeId: cid)
+    }
+
+    private nonisolated static func verifyUnknownTotalRefusesLegacyFallback(
+        host: RemoteHostInstance,
+        cascadeId: String
+    ) async {
+        let rpcClient = AntigravityRPCClient(
+            host: host,
+            csrfToken: "test-csrf"
+        )
+        await rpcClient.mutateCapabilityProfile(for: nil) { profile in
+            profile.recordMethodUnsupported("StreamAgentStateUpdates")
+        }
+        do {
+            _ = try await rpcClient.fetchBoundedHistoryPage(
+                cascadeId: cascadeId,
+                startIndex: 50,
+                endIndexExclusive: 100,
+                knownStepCount: 0,
+                isCloud: false
+            )
+            Issue.record("Expected HTTP 501 refusing legacy fallback when knownStepCount == 0")
+        } catch let AntigravityRPCError.httpError(statusCode, _) {
+            #expect(statusCode == 501)
+        } catch {
+            Issue.record("Unexpected error type: \(error)")
+        }
     }
 }

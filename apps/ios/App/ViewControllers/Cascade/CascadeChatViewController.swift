@@ -783,10 +783,7 @@ public struct CascadeChatViewController: View {
             cascadeId: targetCid,
             beforeStepIndex: oldestLoadedStepIdx
         )
-        let knownTotalSteps = max(
-            store.activeSummary?.stepCount ?? 0,
-            CascadeStep.coveredStepExtent(in: store.activeSteps)
-        )
+        let knownTotalSteps = max(0, store.activeSummary?.stepCount ?? 0)
         let stepMetrics = StepWindowMetrics(
             oldestLoadedStepIndex: oldestLoadedStepIdx,
             oldestContiguousCachedStepIndex: contiguousCacheFloor,
@@ -908,7 +905,7 @@ public struct CascadeChatViewController: View {
         let evaluateIdle: @MainActor () -> RemotePrefetchPlan = {
             let oldestLoaded = store.activeSteps.first?.stepIndex ?? 0
             let contiguousFloor = store.cachedContiguousFloorBefore(cascadeId: targetCid, beforeStepIndex: oldestLoaded)
-            let knownTotal = max(store.activeSummary?.stepCount ?? 0, CascadeStep.coveredStepExtent(in: store.activeSteps))
+            let knownTotal = max(0, store.activeSummary?.stepCount ?? 0)
             let stepsMetrics = StepWindowMetrics(
                 oldestLoadedStepIndex: oldestLoaded,
                 oldestContiguousCachedStepIndex: contiguousFloor,
