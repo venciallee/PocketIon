@@ -2043,6 +2043,7 @@ public object JsonStepAndSummaryDecoder {
             viewFile = viewFilePayload,
             search = searchPayload,
             errorMessage = errorMessagePayload,
+            errorIsBenign = obj.obj("error")?.let { it.bool("isBenign") ?: it.bool("is_benign") } ?: false,
             requestedInteraction = interaction,
             recordedExecutionMode = recordedMode,
             recordedModelId = recordedModelId,

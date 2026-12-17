@@ -465,6 +465,7 @@ enum KmpModelConverters {
             viewFile: viewFile,
             search: search,
             errorMessage: errorMessage,
+            errorIsBenign: kmp.errorIsBenign,
             requestedInteraction: requestedInteraction,
             recordedExecutionMode: recordedMode,
             recordedModelId: native(kmp.recordedModelId),

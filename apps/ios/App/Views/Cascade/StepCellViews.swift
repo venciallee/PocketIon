@@ -1395,6 +1395,7 @@ internal struct LiveTurnClockSentenceView: View {
 
 /// Shared expandable command row implementing `v2-ds-process-weight` & `v2-ds-turn-expanded`.
 private struct ExecutedCommandExpandableView: View {
+    let showsStepError: Bool
     let command: RunCommandPayload
     let sentence: StepSentence
     let isRunning: Bool
@@ -1452,7 +1453,7 @@ private struct ExecutedCommandExpandableView: View {
                     .foregroundStyle(AntigravityTheme.inkMuted)
                 + Text(lang.t("Exited with code \(code)", "退出码 \(code)"))
                     .font(.footnote)
-                    .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                    .foregroundStyle(AntigravityTheme.inkMuted)
         }
         return combined
     }
@@ -1468,6 +1469,11 @@ private struct ExecutedCommandExpandableView: View {
                 }
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s6) {
+                    if showsStepError {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                            .accessibilityLabel(lang.t("Step error", "步骤出错"))
+                    }
                     if isRunning && shouldAnimateLive && command.exitCode == nil {
                         PocketIonRingSpinner(
                             size: 12,
@@ -1937,20 +1943,6 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
             .foregroundStyle(AntigravityTheme.inkMuted)
         }
 
-        if metadata.failedCommandCount > 0 {
-            combined = combined + Text(" · ")
-                .font(.footnote)
-                .foregroundStyle(AntigravityTheme.inkMuted)
-            combined = combined + Text(
-                lang.t(
-                    "\(metadata.failedCommandCount) failed",
-                    "\(metadata.failedCommandCount) 个失败"
-                )
-            )
-            .font(.footnote)
-            .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-        }
-
         return combined
     }
 
@@ -2225,6 +2217,15 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
     public var body: some View {
         rowContent
             .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .topLeading) {
+                if step.showsStepError && step.runCommand == nil {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.caption2)
+                        .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                        .accessibilityLabel(lang.t("Step error", "步骤出错"))
+                        .allowsHitTesting(false)
+                }
+            }
             .padding(.bottom, isLastRowInCard ? EvidenceCardMetrics.processBottomSpacing : 0)
     }
 
@@ -2342,6 +2343,7 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
         } else if let cmd = step.runCommand {
             let isCmdRunning = step.status == .inProgress || step.status == .pending
             ExecutedCommandExpandableView(
+                showsStepError: step.showsStepError,
                 command: cmd,
                 sentence: sentence,
                 isRunning: isCmdRunning,
@@ -2579,7 +2581,7 @@ public struct CascadeStepCellView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     if !prose.isEmpty {
-                        if step.status == .error {
+                        if step.showsStepError {
                             ErrorMessageStepCardView(step: step, store: store)
                         } else {
                             AntigravityMarkdownView(markdown: prose, variant: .assistant, store: store)
@@ -2691,6 +2693,7 @@ public struct CascadeStepCellView: View {
                     let workspacePath = store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri
                     let cmdSentence = step.stepSentence(workspacePath: workspacePath, isChinese: lang == .zhHans)
                     ExecutedCommandExpandableView(
+                        showsStepError: step.showsStepError,
                         command: cmd,
                         sentence: cmdSentence,
                         isRunning: isCmdRunning,

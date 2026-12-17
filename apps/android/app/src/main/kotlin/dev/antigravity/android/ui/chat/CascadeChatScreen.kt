@@ -5022,10 +5022,10 @@ fun CascadeChatScreen(
                                             )
                                         }
                                     },
-                                    isTerminalError = (step.isErrorMessageStep || step.status == CortexStepStatus.ERROR) &&
+                                    isTerminalError = (step.isErrorMessageStep || step.showsStepError) &&
                                         CascadeStep.isTerminalErrorStep(chatState.activeSteps, step.stepIndex),
                                     canRetryError = !isCascadeStreaming &&
-                                        (step.isErrorMessageStep || step.status == CortexStepStatus.ERROR) &&
+                                        (step.isErrorMessageStep || step.showsStepError) &&
                                         CascadeStep.canRetryErrorStep(chatState.activeSteps, step.stepIndex),
                                     isVerificationMode = coordinator.isVerificationMode,
                                     isSupersededWaiting = CascadeStep.isSupersededWaitingStep(

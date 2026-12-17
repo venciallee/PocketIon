@@ -296,6 +296,7 @@ internal fun CascadeStepItemView(
                 ) {
                     ExpandableCommandRowContent(
                         command = executedCmd,
+                        showsStepError = step.showsStepError,
                         sentence = cmdSentence,
                         isRunning = isCmdRunning,
                         isExpanded = effectiveExpanded,
@@ -1327,6 +1328,7 @@ internal fun LiveTurnRunningLine(
 
 @Composable
 private fun ExpandableCommandRowContent(
+    showsStepError: Boolean,
     command: RunCommandPayload,
     sentence: StepSentence,
     isRunning: Boolean,
@@ -1389,7 +1391,7 @@ private fun ExpandableCommandRowContent(
         monoFontFamily = style.typography.mono.fontFamily ?: FontFamily.Monospace,
         failedExitCode = if (command.isFailedExit) command.exitCode else null,
         mutedColor = outlineColor,
-        errorColor = colors.statusError,
+        errorColor = outlineColor,
     )
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -1404,6 +1406,9 @@ private fun ExpandableCommandRowContent(
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (showsStepError) {
+                Text(tr("Error", "出错"), color = colors.statusError, style = MaterialTheme.typography.labelSmall)
+            }
             if (isRunning && command.exitCode == null) {
                 Box(
                     modifier = Modifier.padding(top = 4.dp),
@@ -2020,12 +2025,6 @@ internal fun EvidenceGroupHeaderRow(
                             "计划 ${it.completedCount}/${it.totalCount}",
                         )
                     }
-                    val failedSuffix = if (item.failedCommandCount > 0) {
-                        tr("${item.failedCommandCount} failed", "${item.failedCommandCount} 个失败")
-                    } else {
-                        null
-                    }
-                    val coralText = PocketIonAccentSlot.CORAL.textColor(colors)
                     val summaryAnnotated = buildAnnotatedString {
                         withStyle(
                             SpanStyle(
@@ -2046,17 +2045,7 @@ internal fun EvidenceGroupHeaderRow(
                                 append(planMeta)
                             }
                         }
-                        if (failedSuffix != null) {
-                            withStyle(
-                                SpanStyle(
-                                    color = coralText,
-                                    fontWeight = FontWeight.Normal,
-                                ),
-                            ) {
-                                append(" · ")
-                                append(failedSuffix)
-                            }
-                        }
+
                     }
 
                     Row(
@@ -2206,10 +2195,16 @@ internal fun EvidenceStepVirtualizedRow(
     val sentence = remember(ev, workspacePath, isChinese) {
         ev.stepSentence(workspacePath = workspacePath, isChinese = isChinese)
     }
-    val sentenceAnnotated = stepSentenceAnnotatedString(
+    val stepLabel = stepSentenceAnnotatedString(
         sentence = sentence,
         monoFontFamily = style.typography.mono.fontFamily ?: FontFamily.Monospace,
     )
+    val sentenceAnnotated = if (ev.showsStepError && ev.runCommand == null) {
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = colors.statusError)) { append("● ") }
+            append(stepLabel)
+        }
+    } else stepLabel
 
     Column(
         modifier = Modifier
@@ -2401,6 +2396,7 @@ internal fun EvidenceStepVirtualizedRow(
                 val fallbackCommandTitle = tr("Command", "命令")
                 ExpandableCommandRowContent(
                     command = cmd,
+                    showsStepError = ev.showsStepError,
                     sentence = sentence,
                     isRunning = isCmdRunning,
                     isExpanded = effectiveExpanded,
