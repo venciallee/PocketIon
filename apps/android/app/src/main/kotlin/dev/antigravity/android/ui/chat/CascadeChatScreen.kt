@@ -187,6 +187,9 @@ import dev.antigravity.shared.domain.FailedSendRequest
 import dev.antigravity.shared.domain.OutboxRetryStatus
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.protocol.HostBusinessSyncState
+import dev.antigravity.android.ui.hostStatusSlot
+import dev.antigravity.android.ui.hostStatusText
 import dev.antigravity.shared.model.CascadeTimelineRow
 import dev.antigravity.shared.model.localizedTitle
 import dev.antigravity.shared.model.CascadeDisplayItem
@@ -2441,15 +2444,17 @@ fun CascadeChatScreen(
 
                 // Draft Project & Target Device Selector Bar (Automations "Create with Prompt")
                 if (activePendingDraft != null) {
+                    val health by coordinator.hostSyncHealthFlow.collectAsStateWithLifecycle()
                     DraftTargetSelectorBar(
                         draft = activePendingDraft,
                         selectableProjects = draftSelectableProjects,
                         pairedLocalHosts = pairedLocalHosts,
                         activeHostDisplayName = cleanHostLabel,
                         isTargetHostOnline = !isPendingDraftSendBlocked,
-                        isHostOnline = { host ->
-                            connectionState.isLocalHostOnline(host.instanceId, host.hostname)
+                        hostStatus = { id, name ->
+                            connectionState.displaySyncState(AgentsHostFilterScope.LocalHost(id, name), health, coordinator.isVerificationMode)
                         },
+                        fallbackId = connectionState.activeHost?.instanceId.orEmpty(),
                         onSelectProject = { slug -> coordinator.updatePendingDraftProject(slug) },
                         onSelectHost = { host -> coordinator.updatePendingDraftHost(host.instanceId, host.hostname) },
                         modifier = Modifier
@@ -5963,7 +5968,8 @@ private fun DraftTargetSelectorBar(
     pairedLocalHosts: List<RemoteHostInstance>,
     activeHostDisplayName: String,
     isTargetHostOnline: Boolean,
-    isHostOnline: (RemoteHostInstance) -> Boolean,
+    hostStatus: (String, String) -> HostBusinessSyncState,
+    fallbackId: String,
     onSelectProject: (String) -> Unit,
     onSelectHost: (RemoteHostInstance) -> Unit,
     modifier: Modifier = Modifier,
@@ -6054,7 +6060,7 @@ private fun DraftTargetSelectorBar(
         Spacer(modifier = Modifier.weight(1f))
 
         val canSwitchHosts = pairedLocalHosts.size > 1
-        val dotColor = if (isTargetHostOnline) colors.statusDone else colors.statusWaiting
+        val dotColor = hostStatus(draft.originInstanceUuid ?: fallbackId, activeHostDisplayName).hostStatusSlot().fillColor(colors)
         Box {
             Surface(
                 onClick = {
@@ -6115,7 +6121,8 @@ private fun DraftTargetSelectorBar(
                     pairedLocalHosts.forEach { host ->
                         val isSelected = draft.originInstanceUuid == host.instanceId ||
                             (draft.originInstanceUuid.isNullOrBlank() && host.hostname == activeHostDisplayName)
-                        val hostOnline = isHostOnline(host)
+                        val status = hostStatus(host.instanceId, host.hostname)
+                        val hostOnline = status != HostBusinessSyncState.UNAVAILABLE
                         DropdownMenuItem(
                             text = {
                                 Column {
@@ -6126,9 +6133,9 @@ private fun DraftTargetSelectorBar(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = if (hostOnline) tr("Online", "在线") else tr("Offline", "离线"),
+                                        text = status.hostStatusText(LocalAppLanguage.current),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (hostOnline) colors.statusDone else colors.statusWaiting,
+                                        color = status.hostStatusSlot().fillColor(colors),
                                     )
                                 }
                             },

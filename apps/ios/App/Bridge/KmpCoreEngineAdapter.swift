@@ -813,6 +813,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
               lhs.activeHostIsOnline == rhs.activeHostIsOnline,
               lhs.isCloudRelay == rhs.isCloudRelay,
               lhs.connectGeneration == rhs.connectGeneration,
+              lhs.statusByHost == rhs.statusByHost,
               lhs.availableRelayInstances.count == rhs.availableRelayInstances.count else {
             return false
         }
@@ -833,7 +834,8 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         return AsyncStream { continuation in
             let task = Task.detached(priority: .userInitiated) { [self] in
                 var lastYielded: AntigravityData.KmpConnectionStateSnapshot? = nil
-                for await connState in self.coordinator.connectionState {
+                for await update in self.coordinator.connectionPresentation {
+                    let connState = update.connection
                     if Task.isCancelled { break }
                     let activeHost = connState.activeHost
                     let isRelay = activeHost.map {
@@ -853,7 +855,8 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                         isCloudRelay: isRelay,
                         availableRelayInstances: connState.availableRelayInstances.map(KmpModelConverters.toSwiftRelayInstance),
                         lastPingLatencyMs: connState.lastPingLatencyMs.map { Int($0.int32Value) },
-                        connectGeneration: connState.connectGeneration
+                        connectGeneration: connState.connectGeneration,
+                        statusByHost: update.statusByHost.compactMapValues { AntigravityData.HostBusinessSyncState(rawValue: $0) }
                     )
                     if !Self.connectionSnapshotsSemanticallyEqual(snapshot, lastYielded) {
                         lastYielded = snapshot

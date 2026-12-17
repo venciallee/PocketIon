@@ -939,7 +939,7 @@ extension AntigravitySessionStore {
             }
 
             if isRelay, case .localHost(let targetId, let targetName) = effectiveScope {
-                let isTargetActiveHost = (targetId == activeHost.instanceId || targetName == activeHost.hostname)
+                let isTargetActiveHost = targetId.isEmpty ? targetName == activeHost.hostname : targetId == activeHost.instanceId
                 if federated.succeededInstanceUuids.isEmpty {
                     let listReportsReachable = federated.availableRelayInstances.contains { inst in
                         (inst.uuid == targetId || (!targetName.isEmpty && inst.matchesRotatedFamily(as: targetName)))
@@ -1020,7 +1020,8 @@ extension AntigravitySessionStore {
                 if isTargetActiveHost,
                    let liveUuid = federated.succeededInstanceUuids.first,
                    liveUuid != activeHost.instanceId,
-                   let liveInst = federated.availableRelayInstances.first(where: { $0.uuid == liveUuid }) {
+                   let liveInst = federated.availableRelayInstances.first(where: { $0.uuid == liveUuid }),
+                   liveInst.matchesRotatedFamily(as: targetName) {
                     let parsedTarget = RemoteHostInstance.parseRemoteControlTarget(activeHost.endpointURL.absoluteString)
                     let originPrefix = parsedTarget?.relayOrigin ?? SAPISIDHashGenerator.defaultOrigin
                     let nextURL = URL(string: "\(originPrefix)/r/\(liveInst.uuid)") ?? activeHost.endpointURL
@@ -1140,6 +1141,7 @@ extension AntigravitySessionStore {
                 return replacedLocalUuids.contains(activeHost.instanceId)
             }
 
+            recordVerifiedSummaries(federated.authoritativeSummaryInstanceUuids, cloud: federated.cloudSucceeded)
             var authoritativeSummaryLocalUuids = federated.authoritativeSummaryInstanceUuids
             if isRelay, case .localHost(let targetId, _) = effectiveScope, !federated.authoritativeSummaryInstanceUuids.isEmpty {
                 authoritativeSummaryLocalUuids.insert(targetId)

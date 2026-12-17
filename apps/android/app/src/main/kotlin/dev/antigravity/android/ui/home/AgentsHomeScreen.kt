@@ -182,6 +182,8 @@ import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.ui.hostStatusSlot
+import dev.antigravity.android.ui.hostStatusText
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.antigravityColors
@@ -451,23 +453,9 @@ fun AgentsHomeScreen(
     val hostSyncHealthMap by coordinator.hostSyncHealthFlow.collectAsStateWithLifecycle()
     val approvalSyncState by coordinator.approvalSyncCoordinator.state.collectAsStateWithLifecycle()
 
-    val isHostOnline = remember(hostScope, connectionState) {
-        connectionState.isHostScopeOnline(hostScope)
-    }
-    val isCurrentHostOnline = coordinator.isVerificationMode || !connectionState.hasPairedBackend || isHostOnline
-
-    val activeTargetSyncState = remember(hostScope, connectionState, hostSyncHealthMap, isHostOnline, isConnectingToHost, coordinator.isVerificationMode) {
-        if (coordinator.isVerificationMode || !connectionState.hasPairedBackend || !isHostOnline || isConnectingToHost) {
-            HostBusinessSyncState.FRESH
-        } else {
-            val targetHostKey = when (hostScope) {
-                is AgentsHostFilterScope.LocalHost -> hostScope.id.ifBlank { connectionState.activeHost?.instanceId.orEmpty() }
-                AgentsHostFilterScope.AntigravityCloud -> "cloud"
-                AgentsHostFilterScope.AllHosts -> connectionState.activeHost?.instanceId.orEmpty()
-            }.ifBlank { "default-host" }
-            hostSyncHealthMap[targetHostKey]?.syncState ?: HostBusinessSyncState.FRESH
-        }
-    }
+    val activeTargetSyncState = connectionState.displaySyncState(hostScope, hostSyncHealthMap, coordinator.isVerificationMode)
+    val isHostOnline = activeTargetSyncState != HostBusinessSyncState.UNAVAILABLE
+    val isCurrentHostOnline = coordinator.isVerificationMode || !connectionState.hasPairedBackend || connectionState.isHostScopeOnline(hostScope)
 
     fun appendSyncSuffix(base: String): String {
         if (coordinator.isVerificationMode || !connectionState.hasPairedBackend || !isHostOnline || isConnectingToHost) {
@@ -532,21 +520,10 @@ fun AgentsHomeScreen(
         }
     }
 
-    val hostDotColor = when {
-        !coordinator.isVerificationMode && connectionState.hasPairedBackend && isHostOnline &&
-            (activeTargetSyncState == HostBusinessSyncState.SYNCING ||
-                activeTargetSyncState == HostBusinessSyncState.STALE ||
-                activeTargetSyncState == HostBusinessSyncState.DEGRADED) -> colors.statusWaiting
-        !coordinator.isVerificationMode && connectionState.hasPairedBackend &&
-            activeTargetSyncState == HostBusinessSyncState.UNAVAILABLE -> colors.statusError
-        hostScope is AgentsHostFilterScope.AntigravityCloud -> if (isHostOnline) colors.accentPeriwinkle else colors.statusError
-        hostScope is AgentsHostFilterScope.AllHosts -> when {
-            isCloudOnlyOnline -> colors.accentPeriwinkle
-            isHostOnline -> colors.statusDone
-            else -> colors.statusError
-        }
-        else -> if (isHostOnline) colors.statusDone else colors.statusError
-    }
+    val hostDotColor = activeTargetSyncState.hostStatusSlot(
+        cloud = hostScope == AgentsHostFilterScope.AntigravityCloud ||
+            (hostScope == AgentsHostFilterScope.AllHosts && isCloudOnlyOnline),
+    ).fillColor(colors)
 
     var openList by remember(hostScope) { mutableStateOf<HomeList?>(null) }
     var selectedConversation by remember(hostScope) { mutableStateOf<String?>(null) }
@@ -950,7 +927,7 @@ fun AgentsHomeScreen(
                                         !coordinator.isVerificationMode &&
                                             connectionState.hasPairedBackend &&
                                             !isHostOnline -> lang.t("Offline", "离线")
-                                        else -> lang.t("Online", "在线")
+                                        else -> activeTargetSyncState.hostStatusText(lang)
                                     }
                                 }
                                 .testTag("host-switcher-pill"),
@@ -1163,8 +1140,12 @@ fun AgentsHomeScreen(
                             )
                             pairedLocalHosts.forEach { host ->
                                 val isSelectedHost = hostScope is AgentsHostFilterScope.LocalHost &&
-                                    (hostScope.id == host.instanceId || hostScope.name == host.hostname)
-                                val hostOnline = connectionState.isLocalHostOnline(host.instanceId, host.hostname)
+                                    (hostScope.id == host.instanceId || (hostScope.id.isBlank() && hostScope.name == host.hostname))
+                                val status = connectionState.displaySyncState(
+                                    AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname),
+                                    hostSyncHealthMap, coordinator.isVerificationMode,
+                                )
+                                val hostOnline = status != HostBusinessSyncState.UNAVAILABLE
                                 DropdownMenuItem(
                                     text = {
                                         Column {
@@ -1174,7 +1155,7 @@ fun AgentsHomeScreen(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
-                                            val stateLabel = if (hostOnline) tr("Online", "在线") else tr("Offline", "离线")
+                                            val stateLabel = status.hostStatusText(lang)
                                             val versionBadge = RemoteHostInstance.formatHostVersionBadge(host.version, lang)
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -1183,7 +1164,7 @@ fun AgentsHomeScreen(
                                                 Text(
                                                     text = stateLabel,
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = if (hostOnline) colors.statusDone else colors.statusError,
+                                                    color = status.hostStatusSlot().fillColor(colors),
                                                     maxLines = 1,
                                                 )
                                                 if (versionBadge != null) {
@@ -1218,6 +1199,7 @@ fun AgentsHomeScreen(
                                     leadingIcon = {
                                         HostDeviceMenuIcon(
                                             isOnline = hostOnline,
+                                            status = status,
                                             isSelected = isSelectedHost,
                                         )
                                     },
@@ -3644,6 +3626,7 @@ fun AgentsSidebarDrawerContent(
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
     val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
     val displayOptions = workspaceState.displayOptions
+    val drawerHealth by coordinator.hostSyncHealthFlow.collectAsStateWithLifecycle()
     val hostScope = connectionState.selectedHostScope
     // Narrow observation to only step-keys + sync summaries so live chat streaming ticks
     // never re-scan summaries or recompose the drawer list during scroll.
@@ -3994,9 +3977,8 @@ fun AgentsSidebarDrawerContent(
                             }
                             val resolvedHostName = matchedKnownHost?.hostname?.takeIf { it.isNotBlank() }
                                 ?: rep.hostName
-                            val isOnline = !connectionState.hasPairedBackend || connectionState.isLocalHostOnline(
-                                instanceId = rep.originInstanceUuid,
-                                hostname = resolvedHostName,
+                            val sectionScope = AgentsHostFilterScope.LocalHost(
+                                rep.originInstanceUuid ?: matchedKnownHost?.instanceId.orEmpty(), resolvedHostName,
                             )
                             val sanitizedKey = DeviceGroupingHelper.sanitizeTagSegment(hostKey)
                             add(
@@ -4008,7 +3990,7 @@ fun AgentsSidebarDrawerContent(
                                         language = lang,
                                     ),
                                     isCloud = false,
-                                    isOnline = isOnline,
+                                    scope = sectionScope,
                                     testTag = if (isSingleLocalDevice) {
                                         "sidebar-projects-section-local"
                                     } else {
@@ -4028,7 +4010,7 @@ fun AgentsSidebarDrawerContent(
                                         language = lang,
                                     ),
                                     isCloud = true,
-                                    isOnline = !connectionState.hasPairedBackend || connectionState.isCloudOnline,
+                                    scope = AgentsHostFilterScope.AntigravityCloud,
                                     testTag = "sidebar-projects-section-cloud",
                                     projectGroups = cloudProjectGroups,
                                 ),
@@ -4245,7 +4227,7 @@ fun AgentsSidebarDrawerContent(
                             sectionKey = deviceSection.sectionKey,
                             title = deviceSection.title,
                             isCloud = deviceSection.isCloud,
-                            isOnline = deviceSection.isOnline,
+                            scope = deviceSection.scope,
                             testTag = deviceSection.testTag,
                             isFirstSection = sectionIndex == 0,
                         )
@@ -4429,11 +4411,8 @@ fun AgentsSidebarDrawerContent(
                         }
 
                         is DrawerListEntry.RuntimeSectionHeader -> {
-                            val headerIconTint = when {
-                                entry.isCloud -> colors.accentPeriwinkle
-                                entry.isOnline -> colors.statusDone
-                                else -> colors.statusWaiting
-                            }
+                            val status = connectionState.displaySyncState(entry.scope, drawerHealth, coordinator.isVerificationMode)
+                            val headerIconTint = status.hostStatusSlot(entry.isCloud).fillColor(colors)
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -4472,14 +4451,14 @@ fun AgentsSidebarDrawerContent(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false),
                                     )
-                                    if (!entry.isCloud && !entry.isOnline) {
+                                    if (status != HostBusinessSyncState.FRESH) {
                                         Text(
-                                            text = tr("Offline", "离线"),
+                                            text = status.hostStatusText(lang),
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Medium,
                                             ),
-                                            color = colors.statusWaiting,
+                                            color = headerIconTint,
                                         )
                                     }
                                 }
@@ -4689,22 +4668,19 @@ fun AgentsSidebarDrawerContent(
             modifier = Modifier.padding(horizontal = spacing.s16),
             color = colors.subtleDivider,
         )
-        val drawerHostOnline = remember(hostScope, connectionState) {
-            connectionState.isHostScopeOnline(hostScope)
-        }
+        val drawerState = connectionState.displaySyncState(hostScope, drawerHealth, coordinator.isVerificationMode)
+        val drawerCloud = hostScope == AgentsHostFilterScope.AntigravityCloud ||
+            (hostScope == AgentsHostFilterScope.AllHosts && connectionState.isCloudOnlyOnline)
         val drawerHostTitle = when (hostScope) {
             AgentsHostFilterScope.AntigravityCloud -> tr("Cloud", "云端")
             is AgentsHostFilterScope.LocalHost -> hostScope.name.ifBlank { tr("Desktop", "桌面设备") }
-            AgentsHostFilterScope.AllHosts -> connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() }
-                ?: tr("Desktop", "桌面设备")
+            AgentsHostFilterScope.AllHosts -> if (drawerCloud) tr("Cloud Only", "仅云端") else tr("All Hosts", "全部主机")
         }
         val drawerHostStatusText = when {
-            !coordinator.isVerificationMode && connectionState.hasPairedBackend && !drawerHostOnline ->
-                tr("Offline", "离线")
-            hostScope is AgentsHostFilterScope.AntigravityCloud ->
-                tr("Online · Cloud", "在线 · 云端")
-            else ->
-                tr("Online · Desktop", "在线 · 桌面设备")
+            !connectionState.isDeviceNetworkReachable -> tr("No Network", "无网络")
+            drawerState != HostBusinessSyncState.FRESH -> drawerState.hostStatusText(lang)
+            drawerCloud -> tr("Online · Cloud", "在线 · 云端")
+            else -> tr("Online · Desktop", "在线 · 桌面设备")
         }
         Row(
             modifier = Modifier
@@ -4717,7 +4693,7 @@ fun AgentsSidebarDrawerContent(
             horizontalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
             StatusDot(
-                color = if (drawerHostOnline || coordinator.isVerificationMode) colors.slotEmerald else colors.slotCoral,
+                color = drawerState.hostStatusSlot(drawerCloud).fillColor(colors),
                 size = style.metrics.statusDotSize,
                 glow = false,
             )
@@ -4755,7 +4731,7 @@ private data class DrawerDeviceSection(
     val sectionKey: String,
     val title: String,
     val isCloud: Boolean,
-    val isOnline: Boolean,
+    val scope: AgentsHostFilterScope,
     val testTag: String,
     val projectGroups: List<Pair<ProjectWorkspace, List<CascadeSummary>>>,
 )
@@ -4895,7 +4871,7 @@ private sealed interface DrawerListEntry {
         val sectionKey: String,
         val title: String,
         val isCloud: Boolean,
-        val isOnline: Boolean,
+        val scope: AgentsHostFilterScope,
         val testTag: String,
         val isFirstSection: Boolean,
     ) : DrawerListEntry {
@@ -6074,6 +6050,7 @@ internal fun hostDeviceMenuGlyphColor(
 @Composable
 private fun HostDeviceMenuIcon(
     isOnline: Boolean,
+    status: HostBusinessSyncState,
     isSelected: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -6083,7 +6060,7 @@ private fun HostDeviceMenuIcon(
         isOnline = isOnline,
         isSelected = isSelected,
     )
-    val statusColor = if (isOnline) colors.statusDone else colors.statusError
+    val statusColor = status.hostStatusSlot().fillColor(colors)
 
     Canvas(
         modifier = modifier

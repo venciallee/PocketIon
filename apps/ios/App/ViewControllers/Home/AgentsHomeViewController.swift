@@ -4,6 +4,46 @@ import AntigravityData
 import UIKit
 #endif
 
+extension HostBusinessSyncState {
+    func hostStatusSlot(cloud: Bool = false) -> PocketIonAccentSlot {
+        switch self {
+        case .unavailable: return .coral
+        case .stale, .degraded, .syncing, .unknown: return .amber
+        case .fresh: return cloud ? .ionBlue : .emerald
+        }
+    }
+
+    func hostStatusText(_ lang: AppLanguage) -> String {
+        switch self {
+        case .unavailable: return lang.t("Offline", "离线")
+        case .stale, .degraded: return lang.t("Sync delayed", "同步延迟")
+        case .syncing, .unknown: return lang.t("Syncing", "正在同步")
+        case .fresh: return lang.t("Online", "在线")
+        }
+    }
+}
+
+@MainActor
+extension AntigravitySessionStore {
+    func selectedDeviceTitle(_ lang: AppLanguage) -> String {
+        switch selectedHostScope {
+        case .antigravityCloud: return lang.t("Cloud", "云端")
+        case .localHost(let id, let fallback):
+            return resolvedHostName(forInstanceUuid: id, fallback: fallback)
+        case .allHosts:
+            if isCloudOnlyConnected { return lang.t("Cloud Only", "仅云端") }
+            if hasPairedBackend && pairedLocalHosts.count > 1 { return lang.t("All Hosts", "全部主机") }
+            return activeHost.hostname.isEmpty ? lang.t("Desktop", "桌面设备") : activeHost.hostname
+        }
+    }
+
+    var selectedDeviceStatusSlot: PocketIonAccentSlot {
+        displaySyncState(for: selectedHostScope).hostStatusSlot(
+            cloud: selectedHostScope == .antigravityCloud || (selectedHostScope == .allHosts && isCloudOnlyConnected)
+        )
+    }
+}
+
 /// State `UE01_AGENTS_HOME`: Minimalist New Conversation Home (`docs/ue/ios/Main.png`).
 /// - Top bar: Left sidebar trigger (`btn-sidebar`), centered Host Switcher capsule (`host-switcher-pill`),
 ///   right Global Search trigger (`btn-global-search`).
@@ -1649,51 +1689,8 @@ private struct HomeHostSwitcherMenuView: View {
         store.pairedLocalHosts
     }
 
-    private func selectedLocalHostResolvedName(id: String, fallback: String) -> String {
-        store.resolvedHostName(forInstanceUuid: id, fallback: fallback)
-    }
-
-    private func isLocalHostOnline(_ host: RemoteHostInstance) -> Bool {
-        store.isLocalHostOnline(instanceId: host.instanceId, hostname: host.hostname)
-    }
-
-    private var isSelectedHostOnline: Bool {
-        switch selectedHost {
-        case .antigravityCloud:
-            guard store.isDeviceNetworkReachable else { return false }
-            if store.activeHost.channel == .cloudRelay {
-                return !store.hasPairedBackend || (store.isCloudOnline && !store.isCloudReauthRequired)
-            }
-            return !store.hasPairedBackend || (store.isLiveBackendConnected && store.activeHost.isOnline)
-        case .localHost(let id, let name):
-            if !store.hasPairedBackend { return true }
-            return store.isLocalHostOnline(instanceId: id, hostname: name)
-        case .allHosts:
-            if !store.hasPairedBackend { return true }
-            guard store.isDeviceNetworkReachable else { return false }
-            if store.hasAnyOnlineLocalHost {
-                return true
-            }
-            return store.isCloudOnlyConnected
-        }
-    }
-
-    private var selectedHostDisplayName: String {
-        switch selectedHost {
-        case .antigravityCloud:
-            return "Antigravity Cloud"
-        case .localHost(let id, let name):
-            return selectedLocalHostResolvedName(id: id, fallback: name)
-        case .allHosts:
-            if store.hasPairedBackend {
-                if store.isCloudOnlyConnected {
-                    return "Antigravity Cloud"
-                }
-                return pairedLocalHosts.count > 1 ? lang.t("All Hosts", "全部主机") : store.activeHost.hostname
-            }
-            return store.isVerificationMode ? store.activeHost.hostname : lang.t("Desktop", "桌面设备")
-        }
-    }
+    private var isSelectedHostOnline: Bool { activeTargetSyncState != .unavailable }
+    private var selectedHostDisplayName: String { store.selectedDeviceTitle(lang) }
 
     private var isConnectingToHost: Bool {
         if selectedHost == .antigravityCloud && store.activeHost.channel == .cloudRelay && store.isCloudOnline && !store.isCloudReauthRequired {
@@ -1706,114 +1703,21 @@ private struct HomeHostSwitcherMenuView: View {
             && (store.isConnectingToBackend || store.connectionLifecyclePhase == .connecting)
     }
 
-    private var activeTargetSyncState: HostBusinessSyncState {
-        guard !store.isVerificationMode, store.hasPairedBackend, isSelectedHostOnline else {
-            return .fresh
-        }
-        return store.currentTargetHostSyncHealth.syncState
-    }
+    private var activeTargetSyncState: HostBusinessSyncState { store.displaySyncState(for: selectedHost) }
 
-    private var hostSwitcherAccentSlot: PocketIonAccentSlot {
-        if !store.isVerificationMode && store.hasPairedBackend && isSelectedHostOnline {
-            switch activeTargetSyncState {
-            case .syncing, .stale, .degraded:
-                return .amber
-            case .unavailable:
-                return .coral
-            case .fresh, .unknown:
-                break
-            }
-        }
-        switch selectedHost {
-        case .antigravityCloud:
-            return isSelectedHostOnline ? .ionBlue : .coral
-        case .allHosts:
-            if store.hasPairedBackend {
-                if store.isCloudOnlyConnected {
-                    return .ionBlue
-                }
-                return isSelectedHostOnline ? .emerald : .coral
-            }
-            return .emerald
-        case .localHost:
-            if store.hasPairedBackend {
-                return isSelectedHostOnline ? .emerald : .coral
-            }
-            return .emerald
-        }
-    }
-
-    private func appendSyncStateSuffixIfNeeded(to baseLabel: String) -> String {
-        guard !store.isVerificationMode, store.hasPairedBackend, isSelectedHostOnline, !isConnectingToHost else {
-            return baseLabel
-        }
-        switch activeTargetSyncState {
-        case .syncing:
-            return lang.t("\(baseLabel) · Syncing", "\(baseLabel) · 正在同步")
-        case .stale, .degraded:
-            return lang.t("\(baseLabel) · Sync delayed", "\(baseLabel) · 同步延迟")
-        case .unavailable:
-            return lang.t("\(baseLabel) · Offline", "\(baseLabel) · 离线")
-        case .fresh, .unknown:
-            return baseLabel
-        }
-    }
+    private var hostSwitcherAccentSlot: PocketIonAccentSlot { store.selectedDeviceStatusSlot }
 
     private var hostSwitcherLabelText: String {
-        if store.hasPairedBackend && !store.isDeviceNetworkReachable {
-            return lang.t("No Network", "无网络")
-        }
-        switch selectedHost {
-        case .antigravityCloud:
-            if store.hasPairedBackend && !isConnectingToHost && !isSelectedHostOnline {
-                return lang.t("Antigravity · Offline", "Antigravity · 离线")
-            }
-            return appendSyncStateSuffixIfNeeded(to: "Antigravity")
-        case .localHost(let id, let fallbackName):
-            let resolved = selectedLocalHostResolvedName(id: id, fallback: fallbackName)
-            if store.hasPairedBackend && !isConnectingToHost {
-                return isSelectedHostOnline
-                    ? appendSyncStateSuffixIfNeeded(to: resolved)
-                    : lang.t("\(resolved) · Offline", "\(resolved) · 离线")
-            }
-            return resolved
-        case .allHosts:
-            if store.hasPairedBackend {
-                if !isConnectingToHost && store.isCloudOnlyConnected {
-                    return lang.t("Cloud Only", "仅云端")
-                }
-                if pairedLocalHosts.count > 1 {
-                    if isConnectingToHost { return lang.t("All Hosts", "全部主机") }
-                    return isSelectedHostOnline
-                        ? appendSyncStateSuffixIfNeeded(to: lang.t("All Hosts", "全部主机"))
-                        : lang.t("All Hosts · Offline", "全部主机 · 离线")
-                }
-                if isConnectingToHost { return store.activeHost.hostname }
-                return isSelectedHostOnline
-                    ? appendSyncStateSuffixIfNeeded(to: store.activeHost.hostname)
-                    : lang.t("\(store.activeHost.hostname) · Offline", "\(store.activeHost.hostname) · 离线")
-            }
-            return store.isVerificationMode ? store.activeHost.hostname : lang.t("Desktop", "桌面设备")
-        }
+        if store.hasPairedBackend && !store.isDeviceNetworkReachable { return lang.t("No Network", "无网络") }
+        let name = selectedHostDisplayName
+        if isConnectingToHost || activeTargetSyncState == .fresh { return name }
+        return "\(name) · \(activeTargetSyncState.hostStatusText(lang))"
     }
 
     private var hostSwitcherAccessibilityValue: String {
-        if isConnectingToHost {
-            return lang.t("Connecting", "连接中")
-        }
-        if store.isRefreshingSelectedHost || store.isSwitchingHost || activeTargetSyncState == .syncing {
-            return lang.t("Syncing", "同步中")
-        }
-        if store.hasPairedBackend && !store.isDeviceNetworkReachable {
-            return lang.t("No Network", "无网络")
-        }
-        if store.hasPairedBackend && !isSelectedHostOnline {
-            return lang.t("Offline", "离线")
-        }
-        if activeTargetSyncState == .stale || activeTargetSyncState == .degraded {
-            return lang.t("Sync delayed", "同步延迟")
-        }
-        return lang.t("Online", "在线")
+        if store.hasPairedBackend && !store.isDeviceNetworkReachable { return lang.t("No Network", "无网络") }
+        if isConnectingToHost { return lang.t("Connecting", "连接中") }
+        return activeTargetSyncState.hostStatusText(lang)
     }
 
     private var offlineMenuSummaryText: String? {
@@ -1887,12 +1791,13 @@ private struct HomeHostSwitcherMenuView: View {
     }
 
     @ViewBuilder
-    private func deviceStatusMenuIcon(isOnline: Bool, isSelected: Bool) -> some View {
+    private func deviceStatusMenuIcon(isOnline: Bool, isSelected: Bool, delayed: Bool = false) -> some View {
         #if canImport(UIKit)
         Image(
             uiImage: DeviceStatusMenuIconRenderer.image(
                 isOnline: isOnline,
                 isSelected: isSelected,
+                delayed: delayed,
                 isDark: colorScheme == .dark,
                 scale: displayScale
             )
@@ -1995,9 +1900,10 @@ private struct HomeHostSwitcherMenuView: View {
                 if store.hasPairedBackend {
                     ForEach(pairedLocalHosts, id: \.instanceId) { host in
                         let target = AgentsHostFilterScope.localHost(id: host.instanceId, name: host.hostname)
-                        let online = isLocalHostOnline(host)
+                        let state = store.displaySyncState(for: target)
+                        let online = state != .unavailable
                         let selected = isHostSelected(target)
-                        let statusLabel = online ? lang.t("Online", "在线") : lang.t("Offline", "离线")
+                        let statusLabel = state.hostStatusText(lang)
                         let versionBadge = RemoteHostInstance.formatHostVersionBadge(host.version, language: lang)
                         let versionA11y = RemoteHostInstance.formatHostVersionAccessibilityLabel(host.version, language: lang)
                         let subtitleText = versionBadge.map { "\(statusLabel) · \($0)" } ?? statusLabel
@@ -2008,7 +1914,7 @@ private struct HomeHostSwitcherMenuView: View {
                                 Text(host.hostname)
                                 Text(subtitleText)
                             } icon: {
-                                deviceStatusMenuIcon(isOnline: online, isSelected: selected)
+                                deviceStatusMenuIcon(isOnline: online, isSelected: selected, delayed: state != .fresh)
                             }
                         }
                         .accessibilityLabel(
@@ -2468,7 +2374,7 @@ public struct AgentsSidebarDrawerPanelView: View {
             sectionKey: String,
             title: String,
             isCloud: Bool,
-            isOnline: Bool,
+            scope: AgentsHostFilterScope,
             accessibilityId: String,
             topPadding: CGFloat
         )
@@ -2666,10 +2572,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                     hostName: resolvedHostName,
                     language: lang
                 )
-                let isOnline = !store.hasPairedBackend || store.isLocalHostOnline(
-                    instanceId: representative.originInstanceUuid,
-                    hostname: resolvedHostName
-                )
+                let hostScope = AgentsHostFilterScope.localHost(id: representative.originInstanceUuid ?? "", name: resolvedHostName)
                 let accessibilityId = isSingleLocalDevice
                     ? "sidebar-projects-section-local"
                     : "sidebar-projects-section-host-\(DeviceGroupingHelper.sanitizeTagSegment(hostKey))"
@@ -2678,7 +2581,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                         sectionKey: isSingleLocalDevice ? "local" : "host-\(DeviceGroupingHelper.sanitizeTagSegment(hostKey))",
                         title: title,
                         isCloud: false,
-                        isOnline: isOnline,
+                        scope: hostScope,
                         accessibilityId: accessibilityId,
                         topPadding: sectionIndex == 0 ? 6 : 12
                     )
@@ -2699,7 +2602,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                         sectionKey: "cloud",
                         title: DeviceGroupingHelper.deviceSectionTitle(isCloud: true, hostName: nil, language: lang),
                         isCloud: true,
-                        isOnline: !store.hasPairedBackend || store.isCloudOnline,
+                        scope: .antigravityCloud,
                         accessibilityId: "sidebar-projects-section-cloud",
                         topPadding: deviceOrder.isEmpty ? 6 : 12
                     )
@@ -4305,14 +4208,12 @@ public struct AgentsSidebarDrawerPanelView: View {
     private func drawerRuntimeSectionHeader(
         title: String,
         isCloud: Bool,
-        isOnline: Bool,
+        scope: AgentsHostFilterScope,
         accessibilityId: String,
         topPadding: CGFloat
     ) -> some View {
-        let iconTint: Color = {
-            if isCloud { return AntigravityTheme.accentPeriwinkle }
-            return isOnline ? AntigravityTheme.statusDone : AntigravityTheme.statusWaiting
-        }()
+        let state = store.displaySyncState(for: scope)
+        let iconTint = state.hostStatusSlot(cloud: isCloud).swatchColor
         let textTint = isCloud ? AntigravityTheme.accentPeriwinkle.opacity(0.92) : AntigravityTheme.textSecondary
         return HStack(spacing: 6) {
             Image(systemName: isCloud ? "cloud.fill" : "laptopcomputer")
@@ -4324,10 +4225,10 @@ public struct AgentsSidebarDrawerPanelView: View {
                 .foregroundStyle(textTint)
                 .lineLimit(1)
                 .truncationMode(.tail)
-            if !isCloud && !isOnline {
-                Text(lang.t("Offline", "离线"))
+            if state != .fresh {
+                Text(state.hostStatusText(lang))
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.statusWaiting)
+                    .foregroundStyle(iconTint)
                     .fixedSize()
             }
             Spacer(minLength: 4)
@@ -4399,11 +4300,11 @@ public struct AgentsSidebarDrawerPanelView: View {
                     )
                 )
 
-        case .runtimeSectionHeader(_, let title, let isCloud, let isOnline, let accessibilityId, let topPadding):
+        case .runtimeSectionHeader(_, let title, let isCloud, let scope, let accessibilityId, let topPadding):
             drawerRuntimeSectionHeader(
                 title: title,
                 isCloud: isCloud,
-                isOnline: isOnline,
+                scope: scope,
                 accessibilityId: accessibilityId,
                 topPadding: topPadding
             )
@@ -5065,40 +4966,9 @@ private struct DrawerFooterHostStatusView: View {
         store.appearancePreferences.language
     }
 
-    private var hostDisplayName: String {
-        switch store.selectedHostScope {
-        case .antigravityCloud:
-            return lang.t("Cloud", "云端")
-        case .localHost(let id, let name):
-            return store.resolvedHostName(forInstanceUuid: id, fallback: name)
-        case .allHosts:
-            if store.hasPairedBackend && store.isCloudOnlyConnected {
-                return lang.t("Cloud", "云端")
-            }
-            if !store.activeHost.hostname.isEmpty {
-                return store.activeHost.hostname
-            }
-            return lang.t("Desktop", "桌面设备")
-        }
-    }
+    private var hostDisplayName: String { store.selectedDeviceTitle(lang) }
 
-    private var statusSlot: PocketIonAccentSlot {
-        if store.hasPairedBackend && !store.isDeviceNetworkReachable {
-            return .coral
-        }
-        switch store.selectedHostScope {
-        case .antigravityCloud:
-            let online = !store.hasPairedBackend || (store.isCloudOnline && !store.isCloudReauthRequired)
-            return online ? .ionBlue : .coral
-        case .localHost(let id, let name):
-            let online = !store.hasPairedBackend || store.isLocalHostOnline(instanceId: id, hostname: name)
-            return online ? .emerald : .coral
-        case .allHosts:
-            if !store.hasPairedBackend { return .emerald }
-            if store.hasAnyOnlineLocalHost { return .emerald }
-            return store.isCloudOnlyConnected ? .ionBlue : .coral
-        }
-    }
+    private var statusSlot: PocketIonAccentSlot { store.selectedDeviceStatusSlot }
 
     var body: some View {
         HStack(spacing: PocketIonSpacing.s6) {
@@ -5110,6 +4980,7 @@ private struct DrawerFooterHostStatusView: View {
                 .truncationMode(.tail)
         }
         .accessibilityElement(children: .combine)
+        .accessibilityValue(store.displaySyncState(for: store.selectedHostScope).hostStatusText(lang))
         .accessibilityIdentifier("drawer-footer-host-status")
     }
 }
@@ -5501,9 +5372,9 @@ internal enum DeviceStatusMenuIconRenderer {
     /// `accentPeriwinkle` solid-filled silhouette when selected) with a top-right online (solid emerald dot) or offline
     /// (hollow coral ring) status indicator so iOS `UIMenu` preserves status color and brand selection accent
     /// without reserving a leading checkmark gutter.
-    static func image(isOnline: Bool, isSelected: Bool = false, isDark: Bool = true, scale: CGFloat) -> UIImage {
+    static func image(isOnline: Bool, isSelected: Bool = false, delayed: Bool = false, isDark: Bool = true, scale: CGFloat) -> UIImage {
         let clampedScale = max(scale, 2.0)
-        let cacheKey = "\(isOnline ? "online" : "offline")-\(isSelected ? "selected" : "unselected")-\(isDark ? "dark" : "light")-\(Int((clampedScale * 10).rounded()))"
+        let cacheKey = "\(isOnline ? (delayed ? "delayed" : "online") : "offline")-\(isSelected ? "selected" : "unselected")-\(isDark ? "dark" : "light")-\(Int((clampedScale * 10).rounded()))"
         if let cached = cache[cacheKey] {
             return cached
         }
@@ -5573,7 +5444,7 @@ internal enum DeviceStatusMenuIconRenderer {
                     width: dotRadius * 2,
                     height: dotRadius * 2
                 )
-                UIColor(AntigravityTheme.statusDone).resolvedColor(with: traits).setFill()
+                UIColor(delayed ? AntigravityTheme.statusWaiting : AntigravityTheme.statusDone).resolvedColor(with: traits).setFill()
                 cg.fillEllipse(in: dotRect)
             } else {
                 let lineWidth: CGFloat = 1.5

@@ -13,6 +13,10 @@ import dev.antigravity.shared.model.RunCommandInteractionSpec
 import dev.antigravity.shared.model.RunCommandPayload
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.DeviceHealthState
+import dev.antigravity.shared.protocol.HostBusinessSyncState
+import dev.antigravity.shared.protocol.HostSyncHealth
+import dev.antigravity.shared.protocol.RelayInstanceInfo
+import dev.antigravity.shared.protocol.RelayInstanceStatus
 import dev.antigravity.shared.protocol.SmartHeartbeatCoordinator
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -65,6 +69,24 @@ class MultiDeviceStabilityFaultMatrixDomainTest {
             )
         },
     )
+
+    @Test
+    fun displayStatusUsesSelectedHostAndWaitsForBusinessEvidence() {
+        val a = RemoteHostInstance(instanceId = "a", hostname = "Desktop", channel = RemoteConnectionChannel.CLOUD_RELAY,
+            endpointUrl = "https://example.invalid/r/a", isOnline = true)
+        val b = a.copy(instanceId = "b")
+        val scope = AgentsHostFilterScope.LocalHost("b", "Desktop")
+        val state = ConnectionState(hasPairedBackend = true, activeHost = a, isConnected = true,
+            knownHosts = listOf(a, b), selectedHostScope = scope, isCloudOnline = true)
+        val data = mapOf("a" to HostSyncHealth("a", syncState = HostBusinessSyncState.FRESH))
+        assertEquals(HostBusinessSyncState.SYNCING, state.displaySyncState(scope, data))
+        for (value in listOf(HostBusinessSyncState.FRESH, HostBusinessSyncState.STALE, HostBusinessSyncState.UNAVAILABLE)) {
+            val health = data + ("b" to HostSyncHealth("b", syncState = value, lastFailureReason = "test"))
+            assertEquals(value, state.displaySyncState(scope, health))
+            assertEquals(HostBusinessSyncState.FRESH, state.displaySyncState(AgentsHostFilterScope.LocalHost("a", "Desktop"), health))
+            assertEquals(HostBusinessSyncState.UNAVAILABLE, state.copy(isDeviceNetworkReachable = false).displaySyncState(scope, health))
+        }
+    }
 
     @Test
     fun p0_1_selectedHostAFailureNeverMarksHealthyActiveHostBOfflineAndReportsSelectedTargetFirst() = runTest {
@@ -154,6 +176,21 @@ class MultiDeviceStabilityFaultMatrixDomainTest {
                     idxSelected in 0 until idxActive,
                     "Diagnostics must list selected target ($selectedTag) BEFORE other devices ($activeTag):\n$report",
                 )
+
+                // A background all-host refresh must not persist the healthy sibling as the user's local choice.
+                coordinator.connectionStore.selectHostScope(AgentsHostFilterScope.LocalHost(hostBUuid, "Mac-B"))
+                coordinator.connectionStore.syncRelayInstances(
+                    instances = listOf(
+                        RelayInstanceInfo(hostBUuid, "Mac-B", status = RelayInstanceStatus.DISCONNECTED),
+                        RelayInstanceInfo(hostAUuid, "Mac-A", status = RelayInstanceStatus.CONNECTED),
+                    ),
+                    succeededInstanceUuids = listOf(hostAUuid),
+                    allowCrossHostPromotion = true,
+                )
+                val pinned = coordinator.connectionState.value
+                assertEquals(AgentsHostFilterScope.LocalHost(hostBUuid, "Mac-B"), pinned.selectedHostScope)
+                assertEquals(hostBUuid, pinned.activeHost?.instanceId)
+                assertFalse(pinned.isHostScopeOnline())
             } finally {
                 coordinator.close()
             }
