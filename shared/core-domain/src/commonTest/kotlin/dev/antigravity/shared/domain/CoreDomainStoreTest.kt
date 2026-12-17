@@ -478,7 +478,13 @@ class CoreDomainStoreTest {
                 }
                 delay(50L)
             }
-            assertTrue(hydrated, "Background hydration must populate summaries when initial handshake returned empty")
+            val (wsCalls, trajCalls) = countMutex.withLock { workspaceCalls to trajectoryCalls }
+            assertTrue(
+                hydrated,
+                "Background hydration must populate summaries when initial handshake returned empty " +
+                    "(workspaceCalls=$wsCalls, trajectoryCalls=$trajCalls, " +
+                    "summaries=${coordinator.syncState.value.summaries.map { it.cascadeId }})",
+            )
         }
     }
 
