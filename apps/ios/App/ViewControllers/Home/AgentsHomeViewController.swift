@@ -1089,26 +1089,31 @@ public struct AgentsHomeViewController: View {
             return selectedHost == .allHosts ? "\(envLabel) · \(action)" : action
         }()
 
-        let elapsed: String? = {
+        let start: Date? = {
             guard !store.isRunningConversationStale(summary),
                   let turn = store.stepsByCascadeId[summary.cascadeId]?.last(where: { $0.type == .userInput }),
                   !turn.isOptimisticLocal, !turn.isQueuedInOutbox,
                   turn.createdAt.timeIntervalSince1970 > 1_000_000_000, turn.createdAt <= Date.now else { return nil }
-            let minutes = Int(Date.now.timeIntervalSince(turn.createdAt) / 60)
-            return minutes == 0 ? lang.t("<1m", "不到 1 分钟") : lang.t("\(minutes)m", "\(minutes) 分钟")
+            return turn.createdAt
         }()
 
         return Button {
             AntigravityHaptics.selection()
             triggerOpenConversation(summary.cascadeId)
         } label: {
-            PocketIonListRow(
-                leading: .spinner(isAnimated: isAnimated),
-                title: store.displayTitle(for: summary),
-                subtitle: subtitle,
-                trailingValue: elapsed,
-                showsChevron: true
-            )
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                let elapsed = start.map { date in
+                    let minutes = Int(context.date.timeIntervalSince(date) / 60)
+                    return minutes < 1 ? lang.t("<1m", "不到 1 分钟") : lang.t("\(minutes)m", "\(minutes) 分钟")
+                }
+                PocketIonListRow(
+                    leading: .spinner(isAnimated: isAnimated),
+                    title: store.displayTitle(for: summary),
+                    subtitle: subtitle,
+                    trailingValue: elapsed,
+                    showsChevron: true
+                )
+            }
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
         .accessibilityIdentifier("home-running-\(summary.cascadeId)")

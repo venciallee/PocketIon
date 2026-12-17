@@ -557,10 +557,7 @@ fun AgentsHomeScreen(
         }
     }
     val workingLabel = tr("Working…", "正在处理…")
-    fun runningSubtitle(runtime: String, summary: CascadeSummary): String {
-        val focus = coordinator.chatState.value.stepsByCascadeId[summary.cascadeId]?.asReversed()
-            ?.asSequence()?.takeWhile { it.type != dev.antigravity.shared.model.CortexStepType.USER_INPUT }
-            ?.mapNotNull { it.focusUpdate }?.firstOrNull()
+    fun runningSubtitle(runtime: String, summary: CascadeSummary, focus: String?): String {
         val raw = (focus ?: summary.statusSubtitle).trim()
         val action = if (raw.isBlank() || raw.equals("Running", true) || raw == "运行中" ||
             raw.startsWith("Step ", true) || raw.contains(" · Step ", true)) workingLabel else raw
@@ -1641,6 +1638,15 @@ fun AgentsHomeScreen(
                                 )
                             }
                             val renderRunning: @Composable (CascadeSummary, PocketIonSegmentedPosition, Boolean) -> Unit = { summary, pos, inSheet ->
+                                val activity by remember(coordinator, summary.cascadeId) {
+                                    coordinator.chatState.map { state ->
+                                        val steps = state.stepsByCascadeId[summary.cascadeId].orEmpty()
+                                        val user = steps.lastOrNull { it.type == dev.antigravity.shared.model.CortexStepType.USER_INPUT }
+                                        val focus = steps.asReversed().asSequence().takeWhile { it !== user }
+                                            .mapNotNull { it.focusUpdate?.trim()?.takeIf(String::isNotEmpty) }.firstOrNull()
+                                        focus to user?.takeUnless { it.isQueuedInOutbox || it.isOptimisticLocal }?.createdAtEpochMs
+                                    }.distinctUntilChanged()
+                                }.collectAsStateWithLifecycle(initialValue = Pair<String?, Long?>(null, null))
                                 val runtimePrefix = if (summary.isCloud) {
                                     tr("Cloud", "云端")
                                 } else {
@@ -1657,15 +1663,12 @@ fun AgentsHomeScreen(
                                         tr("Syncing latest status", "正在恢复同步")
                                     }
                                 } else {
-                                    runningSubtitle(runtimePrefix, summary)
+                                    runningSubtitle(runtimePrefix, summary, activity.first)
                                 }
-                                val started = coordinator.chatState.value.stepsByCascadeId[summary.cascadeId]
-                                    ?.lastOrNull { it.type == dev.antigravity.shared.model.CortexStepType.USER_INPUT }
-                                    ?.takeUnless { it.isQueuedInOutbox || it.isOptimisticLocal }?.createdAtEpochMs
                                 HomeNeedsYouSegmentedRow(
                                     title = coordinator.displayTitleForSummary(summary),
                                     subtitle = runningRowSubtitle,
-                                    startedAt = started?.takeUnless { isStaleRunning },
+                                    startedAt = activity.second?.takeUnless { isStaleRunning },
                                     isWaiting = false,
                                     waitingIcon = Icons.Rounded.Terminal,
                                     animated = !coordinator.isVerificationMode,
@@ -3081,7 +3084,13 @@ private fun HomeNeedsYouSegmentedRow(
             }
 
             if (startedAt != null && startedAt > 1_000_000_000_000L && startedAt <= currentTimeMillis()) {
-                val minutes = (currentTimeMillis() - startedAt) / 60_000
+                val minutes by produceState((currentTimeMillis() - startedAt) / 60_000, startedAt) {
+                    while (true) {
+                        val elapsed = (currentTimeMillis() - startedAt).coerceAtLeast(0L)
+                        value = elapsed / 60_000
+                        delay(60_000 - elapsed % 60_000)
+                    }
+                }
                 Text(
                     if (minutes == 0L) tr("<1m", "不到 1 分钟") else tr("${minutes}m", "${minutes} 分钟"),
                     style = style.typography.bodySmall,
