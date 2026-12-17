@@ -69,6 +69,7 @@ class MainActivity : FragmentActivity() {
     private var pendingSharedPayload by mutableStateOf<SharedIncomingPayload?>(null)
     private var hasReportedFullyDrawn: Boolean = false
     private var pendingBackgroundSuspendJob: Job? = null
+    private var backgroundGraceGeneration: Long = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         AntigravityPerfTrace.begin(AntigravityPerfTrace.SECTION_APP_LAUNCH_ACTIVITY)
@@ -135,6 +136,7 @@ class MainActivity : FragmentActivity() {
         window?.decorView?.post {
             if (!hasReportedFullyDrawn) {
                 hasReportedFullyDrawn = true
+                activeCoordinator?.markLaunchResumeMilestone("firstFrame")
                 runCatching { reportFullyDrawn() }
             }
         }
@@ -177,6 +179,7 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         AppGraph.isAppInForeground = true
+        backgroundGraceGeneration += 1L
         val hadPendingShortGrace = pendingBackgroundSuspendJob?.isActive == true
         pendingBackgroundSuspendJob?.cancel()
         pendingBackgroundSuspendJob = null
@@ -186,9 +189,15 @@ class MainActivity : FragmentActivity() {
             // Once the user enters the app, clear any redundant background Live Update notification.
             AgentProgressForegroundService.stop(this)
             coordinator.markLiveTasksAcknowledged()
+            val triggerLabel = if (!deepLinkCascadeId.isNullOrBlank()) "deep_link" else "foreground_resume"
             lifecycleScope.launch {
                 try {
                     if (hadPendingShortGrace && !coordinator.connectionState.value.isNetworkingSuspended) {
+                        coordinator.beginLaunchOrResumeSession(
+                            triggerLabel = "brief_active",
+                            targetHostId = coordinator.connectionState.value.activeHost?.instanceId,
+                            cacheState = if (coordinator.syncState.value.summaries.isNotEmpty()) "hit" else "miss",
+                        )
                         coordinator.refreshAvailableRelayHostsIfStale(
                             minIntervalMs = 5_000L,
                             verifyEndToEnd = false,
@@ -197,7 +206,10 @@ class MainActivity : FragmentActivity() {
                             coordinator.replayPendingOutbox()
                         }
                     } else {
-                        coordinator.onForeground()
+                        coordinator.onForeground(
+                            requireStrongVerify = false,
+                            triggerLabel = triggerLabel,
+                        )
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -235,10 +247,14 @@ class MainActivity : FragmentActivity() {
             }
             if (!keepingLiveSyncInService) {
                 pendingBackgroundSuspendJob?.cancel()
+                val scheduledGraceGeneration = backgroundGraceGeneration
                 pendingBackgroundSuspendJob = lifecycleScope.launch {
                     try {
                         delay(ConnectionPowerPolicy.SHORT_BACKGROUND_GRACE_MS)
-                        if (!AppGraph.isAppInForeground && !coordinator.isVerificationMode) {
+                        if (backgroundGraceGeneration == scheduledGraceGeneration &&
+                            !AppGraph.isAppInForeground &&
+                            !coordinator.isVerificationMode
+                        ) {
                             coordinator.onBackground()
                         }
                     } catch (e: CancellationException) {

@@ -188,6 +188,16 @@ object AppGraph {
                     // Best-effort offline cache hydration.
                 }
                 if (!coordinator.isVerificationMode) {
+                    val hasCachedContent = coordinator.syncState.value.summaries.isNotEmpty() ||
+                        coordinator.connectionState.value.knownHosts.isNotEmpty()
+                    coordinator.beginLaunchOrResumeSession(
+                        triggerLabel = "cold_launch",
+                        targetHostId = coordinator.connectionState.value.activeHost?.instanceId,
+                        cacheState = if (hasCachedContent) "hit" else "miss",
+                    )
+                    if (hasCachedContent) {
+                        coordinator.markLaunchResumeMilestone("firstContent")
+                    }
                     try {
                         coordinator.restoreSavedSession()
                     } catch (ce: CancellationException) {

@@ -69,6 +69,7 @@ import dev.antigravity.shared.platform.StaticPowerStateProvider
 import dev.antigravity.shared.protocol.OperationDeadlineBudget
 import dev.antigravity.shared.protocol.OperationDeadlineKind
 import dev.antigravity.shared.protocol.OperationDeadlineTelemetrySnapshot
+import dev.antigravity.shared.protocol.DiagnosticFailureCategory
 import dev.antigravity.shared.protocol.OperationDiagnosticTrace
 import dev.antigravity.shared.protocol.AgentStateLiveUpdate
 import dev.antigravity.shared.model.AppDistributionChannel
@@ -699,7 +700,60 @@ public class AntigravityCoreCoordinator(
 
     public fun recordChatOpenStage(cascadeId: String, stage: String) {
         chatOpenTimeline.mark(cascadeId, stage)
+        if (stage == "visible") {
+            connectionStore.launchResumeTimeline.markMilestone(
+                stage = LaunchResumeTimeline.STAGE_CHAT_FIRST_CONTENT,
+                targetHostId = connectionStore.state.value.activeHost?.instanceId,
+            )
+        }
     }
+
+    /** Starts an anonymized launch (`cold_launch`) or resume (`foreground_resume`, `deep_link`, etc.) timeline session. */
+    public fun beginLaunchOrResumeSession(
+        triggerLabel: String,
+        targetHostId: String? = null,
+        cacheState: String = LaunchResumeTimeline.UNKNOWN,
+    ): String {
+        val trigger = LaunchResumeTrigger.fromLabel(triggerLabel)
+        val gen = connectionStore.state.value.connectGeneration
+        val resolvedTarget = targetHostId ?: connectionStore.state.value.activeHost?.instanceId
+        return connectionStore.launchResumeTimeline.beginSession(
+            trigger = trigger,
+            connectGeneration = gen,
+            targetHostId = resolvedTarget,
+            cacheState = cacheState,
+        )
+    }
+
+    /** Records a canonical launch/resume milestone, optionally carrying a platform-side relative monotonic offset. */
+    public fun markLaunchResumeMilestone(
+        stage: String,
+        targetHostId: String? = null,
+        platformRelativeOffsetMs: Long? = null,
+    ) {
+        connectionStore.launchResumeTimeline.markMilestone(
+            stage = stage,
+            connectGeneration = connectionStore.state.value.connectGeneration,
+            targetHostId = targetHostId ?: connectionStore.state.value.activeHost?.instanceId,
+            platformRelativeOffsetMs = platformRelativeOffsetMs,
+        )
+    }
+
+    /** Records auxiliary hydration completion (workspaces, projects, models, permissions, automations). */
+    public fun recordLaunchResumeHydration(
+        domain: String,
+        succeeded: Boolean,
+        errorTag: String? = null,
+    ) {
+        connectionStore.launchResumeTimeline.recordHydrationDone(
+            domain = domain,
+            succeeded = succeeded,
+            errorTag = errorTag,
+        )
+    }
+
+    public fun launchResumeTimelineSnapshot(): LaunchResumeSessionSnapshot? =
+        connectionStore.launchResumeTimeline.latestSnapshot()
 
     public fun connectionDiagnosticsReport(): String {
         val base = connectionStore.formatDiagnosticsReport(
@@ -1348,11 +1402,49 @@ public class AntigravityCoreCoordinator(
         handshake
     }
 
+    private val restoreCoalesceMutex = Mutex()
+    private var inFlightRestoreDeferred: kotlinx.coroutines.Deferred<BackendHandshakeResult?>? = null
+    private val foregroundRecoveryMutex = Mutex()
+    private var inFlightForegroundRecoveryDeferred: kotlinx.coroutines.Deferred<Unit>? = null
+    private var inFlightForegroundRecoveryStrength: Int = 0
+
     @Throws(Throwable::class)
     public suspend fun restoreSavedSession(startSummaryStream: Boolean = true): BackendHandshakeResult? =
         withContext(workDispatcher) {
-            restoreSavedSessionInternal(startSummaryStream = startSummaryStream, isBackgroundRecovery = false)
+            restoreSavedSessionCoalesced(startSummaryStream = startSummaryStream, isBackgroundRecovery = false)
         }
+
+    private suspend fun restoreSavedSessionCoalesced(
+        startSummaryStream: Boolean = true,
+        isBackgroundRecovery: Boolean = false,
+    ): BackendHandshakeResult? {
+        val (deferred, isOwner) = restoreCoalesceMutex.withLock {
+            val existing = inFlightRestoreDeferred
+            if (existing != null && existing.isActive) {
+                existing to false
+            } else {
+                val created = scope.async(workDispatcher) {
+                    restoreSavedSessionInternal(
+                        startSummaryStream = startSummaryStream,
+                        isBackgroundRecovery = isBackgroundRecovery,
+                    )
+                }
+                inFlightRestoreDeferred = created
+                created to true
+            }
+        }
+        return try {
+            deferred.await()
+        } finally {
+            if (isOwner) {
+                restoreCoalesceMutex.withLock {
+                    if (inFlightRestoreDeferred === deferred) {
+                        inFlightRestoreDeferred = null
+                    }
+                }
+            }
+        }
+    }
 
     private suspend fun restoreSavedSessionInternal(
         startSummaryStream: Boolean = true,
@@ -1361,6 +1453,23 @@ public class AntigravityCoreCoordinator(
         if (!isBackgroundRecovery) {
             conversationSyncStore.hydrateFromCache()
             hydratePersistedDeliveryState()
+            val cacheTag = if (conversationSyncStore.state.value.summaries.isNotEmpty() ||
+                connectionStore.state.value.knownHosts.isNotEmpty()
+            ) {
+                "hit"
+            } else {
+                "miss"
+            }
+            if (connectionStore.launchResumeTimeline.currentSessionId() == null) {
+                beginLaunchOrResumeSession(
+                    triggerLabel = LaunchResumeTrigger.COLD_LAUNCH.label,
+                    targetHostId = connectionStore.state.value.activeHost?.instanceId,
+                    cacheState = cacheTag,
+                )
+            }
+            if (cacheTag == "hit") {
+                markLaunchResumeMilestone(LaunchResumeTimeline.STAGE_FIRST_CONTENT)
+            }
         }
         val handshake = try {
             connectionStore.restoreSavedSessionInternal(
@@ -2074,6 +2183,8 @@ public class AntigravityCoreCoordinator(
         allowCrossHostFallback: Boolean = true,
         verifyEndToEnd: Boolean = false,
         deferOfflineTransition: Boolean = false,
+        deadlineBudget: OperationDeadlineBudget? = null,
+        prioritizeSelectedTargetOnly: Boolean = false,
     ): HostReachabilityProbeResult {
         val hadClientBefore = connectionStore.hasActiveBackendClient()
         val previousHostId = connectionStore.state.value.activeHost?.instanceId
@@ -2082,6 +2193,8 @@ public class AntigravityCoreCoordinator(
             allowCrossHostFallback = allowCrossHostFallback,
             verifyEndToEnd = verifyEndToEnd,
             deferOfflineTransition = deferOfflineTransition,
+            deadlineBudget = deadlineBudget,
+            prioritizeSelectedTargetOnly = prioritizeSelectedTargetOnly,
         )
         val nowMs = currentTimeMillis()
         if (result.availableRelayInstances.isNotEmpty()) {
@@ -10081,19 +10194,111 @@ public class AntigravityCoreCoordinator(
 
     @Throws(Throwable::class)
     public suspend fun onForeground() {
+        onForeground(requireStrongVerify = false, triggerLabel = LaunchResumeTrigger.FOREGROUND_RESUME.label)
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun onForeground(
+        requireStrongVerify: Boolean = false,
+        triggerLabel: String = LaunchResumeTrigger.FOREGROUND_RESUME.label,
+    ) {
         isAppInForegroundState.value = true
+        val wasSuspended = connectionStore.state.value.isNetworkingSuspended
         connectionStore.onForeground()
+        val requestedStrength = if (requireStrongVerify) 2 else 1
         withContext(workDispatcher) {
-            onForegroundInternal()
+            // Coalesce compatible concurrent foreground recoveries (e.g. cold-start prewarm + onStart
+            // or deep-link + scene activation). Weak recovery never satisfies a stronger caller.
+            var shouldRunStrongUpgrade = false
+            val existingToAwait = foregroundRecoveryMutex.withLock {
+                val active = inFlightForegroundRecoveryDeferred
+                if (active != null && active.isActive) {
+                    if (requestedStrength > inFlightForegroundRecoveryStrength) {
+                        shouldRunStrongUpgrade = true
+                    }
+                    active
+                } else {
+                    val created = scope.async(workDispatcher) {
+                        onForegroundInternal(
+                            wasSuspended = wasSuspended,
+                            requireStrongVerify = requireStrongVerify,
+                            triggerLabel = triggerLabel,
+                        )
+                    }
+                    inFlightForegroundRecoveryDeferred = created
+                    inFlightForegroundRecoveryStrength = requestedStrength
+                    created
+                }
+            }
+            try {
+                existingToAwait.await()
+            } finally {
+                foregroundRecoveryMutex.withLock {
+                    if (inFlightForegroundRecoveryDeferred === existingToAwait) {
+                        inFlightForegroundRecoveryDeferred = null
+                        inFlightForegroundRecoveryStrength = 0
+                    }
+                }
+            }
+            if (shouldRunStrongUpgrade) {
+                onForeground(requireStrongVerify = true, triggerLabel = triggerLabel)
+            }
         }
     }
 
-    private suspend fun onForegroundInternal() {
+    private suspend fun onForegroundInternal(
+        wasSuspended: Boolean = true,
+        requireStrongVerify: Boolean = false,
+        triggerLabel: String = LaunchResumeTrigger.FOREGROUND_RESUME.label,
+    ) {
         val backgroundedAt = lastBackgroundedAtMs
         lastBackgroundedAtMs = null
         val backgroundElapsedMs = backgroundedAt?.let { (currentTimeMillis() - it).coerceAtLeast(0L) } ?: Long.MAX_VALUE
         markLiveTasksAcknowledged()
         if (isVerificationMode) return
+
+        // If a cold-start `restoreSavedSession` is already running in-flight, share it instead of
+        // spawning a parallel handshake on `MainActivity.onStart()`.
+        val inFlightRestore = restoreCoalesceMutex.withLock { inFlightRestoreDeferred?.takeIf { it.isActive } }
+        if (inFlightRestore != null) {
+            runCatching { inFlightRestore.await() }
+            return
+        }
+
+        val conn = connectionStore.state.value
+        val client = connectionStore.activeClient()
+        val host = conn.activeHost
+        val isBriefOnlineResume = !requireStrongVerify &&
+            backgroundElapsedMs < briefBackgroundResumeWindowMs &&
+            conn.isConnected &&
+            host?.isOnline == true &&
+            conn.isDeviceNetworkReachable
+
+        val effectiveTrigger = if (isBriefOnlineResume && !wasSuspended) {
+            LaunchResumeTrigger.BRIEF_ACTIVE.label
+        } else {
+            triggerLabel
+        }
+        val cacheState = if (conversationSyncStore.state.value.summaries.isNotEmpty() || conn.knownHosts.isNotEmpty()) {
+            "hit"
+        } else {
+            "miss"
+        }
+        beginLaunchOrResumeSession(
+            triggerLabel = effectiveTrigger,
+            targetHostId = host?.instanceId,
+            cacheState = cacheState,
+        )
+        if (cacheState == "hit") {
+            markLaunchResumeMilestone(LaunchResumeTimeline.STAGE_FIRST_CONTENT)
+        }
+        if (client != null) {
+            connectionStore.launchResumeTimeline.recordClientReady(
+                origin = "reused",
+                connectGeneration = conn.connectGeneration,
+            )
+        }
+
         if (backgroundElapsedMs >= 15_000L) {
             chatStore.markAllFreshnessStaleForRevalidation()
         }
@@ -10120,13 +10325,6 @@ public class AntigravityCoreCoordinator(
             }
         }
 
-        val conn = connectionStore.state.value
-        val client = connectionStore.activeClient()
-        val host = conn.activeHost
-        val isBriefOnlineResume = backgroundElapsedMs < briefBackgroundResumeWindowMs &&
-            conn.isConnected &&
-            host?.isOnline == true &&
-            conn.isDeviceNetworkReachable
         val foregroundCascadeId = chatStore.state.value.activeCascadeId
             .ifBlank { suspendedLiveChatTarget?.first.orEmpty() }
         val shouldShowForegroundSync = foregroundCascadeId.isNotBlank() &&
@@ -10138,26 +10336,17 @@ public class AntigravityCoreCoordinator(
         }
 
         val nowForegroundMs = currentTimeMillis()
-        val recentActivityAgeMs = if (lastBackendActivityAtMs > 0L) {
-            (nowForegroundMs - lastBackendActivityAtMs).coerceAtLeast(0L)
-        } else {
-            Long.MAX_VALUE
-        }
-        val canReuseHealthyPool = isBriefOnlineResume ||
-            (conn.isConnected &&
-                host?.isOnline == true &&
-                conn.isDeviceNetworkReachable &&
-                backgroundElapsedMs < 60_000L &&
-                (conversationSyncStore.state.value.isStreamHealthy || recentActivityAgeMs < 30_000L))
         try {
+            // Never unconditionally tear down a healthy connection pool based solely on background
+            // duration or `wasSuspended`! Keep the existing client and verify target reachability
+            // first; reset only the affected pool if a genuine transport error occurs.
             if (client != null && conn.hasPairedBackend && conn.isDeviceNetworkReachable) {
-                if (!canReuseHealthyPool) {
-                    client.resetTransportConnectionPool(reason = "foreground", force = false)
-                    // Stage foreground recovery: defer speculative preload with randomized jitter
-                    // so pending sends, approvals, active stream, and summaries settle first.
+                if (wasSuspended) {
+                    // Defer speculative background preloads briefly while foreground verification &
+                    // active chat catch-up settle.
                     recoveryPreloadQuietUntilMs = maxOf(
                         recoveryPreloadQuietUntilMs,
-                        nowForegroundMs + kotlin.random.Random.nextLong(2_000L, 4_500L),
+                        nowForegroundMs + kotlin.random.Random.nextLong(2_000L, 4_000L),
                     )
                 }
                 scheduleProactiveCloudRenewalIfStale()
@@ -10168,15 +10357,31 @@ public class AntigravityCoreCoordinator(
                     if (!conversationSyncStore.hasActiveSummaryStream()) {
                         startManagedSummaryStream(client, host)
                     }
-                    replayPendingOutbox()
-                    scheduleConversationPreload()
                     if (activeForegroundSyncCount.value == 0) {
-                        resyncActiveConversationAfterRecovery(forceLiveStreamRestart = true)
+                        resyncActiveConversationAfterRecovery(forceLiveStreamRestart = wasSuspended || !conversationSyncStore.state.value.isStreamHealthy)
+                    }
+                    scope.launch(workDispatcher) {
+                        try {
+                            replayPendingOutbox()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    if (connectionStore.shouldAdmitHostRequest(host.instanceId, isInteractiveOrEssential = false)) {
+                        scheduleConversationPreload()
                     }
                 } else if (client != null && host != null && conn.isCloudOnline) {
-                    replayPendingOutbox()
                     if (activeForegroundSyncCount.value == 0) {
-                        resyncActiveConversationAfterRecovery(forceLiveStreamRestart = true)
+                        resyncActiveConversationAfterRecovery(forceLiveStreamRestart = wasSuspended)
+                    }
+                    scope.launch(workDispatcher) {
+                        try {
+                            replayPendingOutbox()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                        }
                     }
                 }
                 return
@@ -10191,7 +10396,7 @@ public class AntigravityCoreCoordinator(
                     (host == null || host.channel == RemoteConnectionChannel.CLOUD_RELAY)
                 if (conn.isDeviceNetworkReachable && !awaitingCloudSignIn) {
                     try {
-                        restoreSavedSession(startSummaryStream = true)
+                        restoreSavedSessionCoalesced(startSummaryStream = true)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Throwable) {
@@ -10205,21 +10410,79 @@ public class AntigravityCoreCoordinator(
                 return
             }
 
+            // Brief healthy active return (never suspended, live stream healthy, fresh target evidence):
+            // reuse existing healthy client & stream without re-handshaking or refreshing all resources.
+            val streamHealthy = conversationSyncStore.state.value.isStreamHealthy
+            if (isBriefOnlineResume && !wasSuspended && streamHealthy && host != null) {
+                connectionStore.launchResumeTimeline.recordTargetVerified(
+                    source = "fresh_evidence",
+                    targetHostId = host.instanceId,
+                    evidenceAgeMs = if (lastBackendActivityAtMs > 0L) (nowForegroundMs - lastBackendActivityAtMs).coerceAtLeast(0L) else null,
+                    connectedLatencySource = "fresh_evidence",
+                    connectGeneration = conn.connectGeneration,
+                )
+                connectionStore.launchResumeTimeline.recordOnlinePublished(
+                    connectedLatencySource = "fresh_evidence",
+                    targetHostId = host.instanceId,
+                    connectGeneration = conn.connectGeneration,
+                )
+                if (foregroundCascadeId.isNotBlank() && !isOptimisticLocalDraftId(foregroundCascadeId)) {
+                    resyncActiveConversationAfterRecovery(forceLiveStreamRestart = false)
+                }
+                startForegroundConnectivityLoopIfNeeded()
+                return
+            }
+
             val allowCrossHost = conn.selectedHostScope !is AgentsHostFilterScope.LocalHost
             val isRelayHost = host?.channel == RemoteConnectionChannel.CLOUD_RELAY
             val shouldDeferForegroundOffline = isRelayHost && conn.isConnected && host?.isOnline == true
+            val foregroundBudget = OperationDeadlineBudget(
+                kind = if (requireStrongVerify) {
+                    OperationDeadlineKind.USER_MANUAL_RECONNECT
+                } else {
+                    OperationDeadlineKind.FOREGROUND_LIGHTWEIGHT_VERIFY
+                },
+            )
             var probe = try {
                 probeHostReachabilityInternal(
                     allowCrossHostFallback = allowCrossHost,
-                    verifyEndToEnd = !isBriefOnlineResume && !isRelayHost,
+                    verifyEndToEnd = requireStrongVerify || wasSuspended || !isBriefOnlineResume,
                     deferOfflineTransition = shouldDeferForegroundOffline,
+                    deadlineBudget = foregroundBudget,
+                    prioritizeSelectedTargetOnly = true,
                 )
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Throwable) {
-                null
+            } catch (e: Throwable) {
+                // Only reset the unary pool when an actual transport/socket error occurred and budget remains.
+                val (cat, _) = OperationDiagnosticTrace.classifyThrowable(e)
+                if (cat == DiagnosticFailureCategory.TRANSPORT_ERROR && foregroundBudget.remainingMs() >= 1_500L) {
+                    client.resetTransportConnectionPool(
+                        reason = "foreground-transport-error",
+                        force = false,
+                        includeStreaming = false,
+                        includeUnary = true,
+                    )
+                    try {
+                        probeHostReachabilityInternal(
+                            allowCrossHostFallback = allowCrossHost,
+                            verifyEndToEnd = true,
+                            deferOfflineTransition = shouldDeferForegroundOffline,
+                            deadlineBudget = foregroundBudget,
+                            prioritizeSelectedTargetOnly = true,
+                        )
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        null
+                    }
+                } else {
+                    null
+                }
             }
-            if (probe != null && !probe.isSelectedHostOnline && shouldDeferForegroundOffline) {
+            if (probe != null && !probe.isSelectedHostOnline && shouldDeferForegroundOffline &&
+                foregroundBudget.remainingMs() > softOfflineConfirmDelayMs + 800L
+            ) {
                 if (softOfflineConfirmDelayMs > 0L) {
                     delay(softOfflineConfirmDelayMs)
                 }
@@ -10230,6 +10493,8 @@ public class AntigravityCoreCoordinator(
                             allowCrossHostFallback = allowCrossHost,
                             verifyEndToEnd = false,
                             deferOfflineTransition = false,
+                            deadlineBudget = foregroundBudget,
+                            prioritizeSelectedTargetOnly = true,
                         )
                     } catch (e: CancellationException) {
                         throw e
@@ -10249,6 +10514,10 @@ public class AntigravityCoreCoordinator(
             val activeHost = updatedConn.activeHost
             if (probe?.isSelectedHostOnline == true && activeHost != null && activeHost.isOnline) {
                 startManagedSummaryStream(client, activeHost)
+                // P0-4: Prioritize current open chat catch-up BEFORE full workspace/summary sync or outbox replay!
+                if (foregroundCascadeId.isNotBlank() && !isOptimisticLocalDraftId(foregroundCascadeId)) {
+                    resyncActiveConversationAfterRecovery(forceLiveStreamRestart = wasSuspended || !conversationSyncStore.state.value.isStreamHealthy)
+                }
                 val shouldSkipRedundantFullSync = isBriefOnlineResume &&
                     !conversationSyncStore.state.value.hasIncompleteSummarySync &&
                     lastFullSyncAtMs > 0L &&
@@ -10263,18 +10532,25 @@ public class AntigravityCoreCoordinator(
                         // Keep live connection state; periodic loop will reconcile.
                     }
                 }
-                try {
-                    replayPendingOutbox()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    // Best-effort outbox replay on foreground resume.
+                // Replay pending outbox off the critical path so it never blocks home/chat interactivity.
+                scope.launch(workDispatcher) {
+                    try {
+                        replayPendingOutbox()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        // Best-effort outbox replay on foreground resume.
+                    }
                 }
-                scheduleConversationPreload()
-                scheduleQuietBackgroundAutomationsRefresh()
-                resyncActiveConversationAfterRecovery(forceLiveStreamRestart = true)
+                if (connectionStore.shouldAdmitHostRequest(activeHost.instanceId, isInteractiveOrEssential = false)) {
+                    scheduleConversationPreload()
+                    scheduleQuietBackgroundAutomationsRefresh()
+                }
             } else if (probe?.isCloudReachable == true) {
                 conversationSyncStore.stopSummarySubscriptionStream()
+                if (foregroundCascadeId.isNotBlank() && !isOptimisticLocalDraftId(foregroundCascadeId)) {
+                    resyncActiveConversationAfterRecovery(forceLiveStreamRestart = wasSuspended)
+                }
                 try {
                     refreshWorkspacesAndSummaries(
                         hostScope = AgentsHostFilterScope.AntigravityCloud,
@@ -10285,14 +10561,15 @@ public class AntigravityCoreCoordinator(
                 } catch (_: Throwable) {
                     // Keep Cloud online state; periodic loop will reconcile.
                 }
-                try {
-                    replayPendingOutbox()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    // Best-effort Cloud outbox replay on foreground resume.
+                scope.launch(workDispatcher) {
+                    try {
+                        replayPendingOutbox()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        // Best-effort Cloud outbox replay on foreground resume.
+                    }
                 }
-                resyncActiveConversationAfterRecovery(forceLiveStreamRestart = true)
             } else {
                 conversationSyncStore.stopSummarySubscriptionStream()
             }
@@ -10335,6 +10612,8 @@ public class AntigravityCoreCoordinator(
                 instanceUuidOverride = targetUuid,
             )
             if (synced.isNotEmpty()) {
+                markLaunchResumeMilestone(LaunchResumeTimeline.STAGE_CHAT_FIRST_CONTENT, targetUuid)
+                markLaunchResumeMilestone(LaunchResumeTimeline.STAGE_LATEST_READY, targetUuid)
                 val derivedRun = derivedTerminalRunStatus(synced)
                 val syncedWaitings = synced.filter { it.isWaitingForUser }
                 _liveChatUpdates.tryEmit(
@@ -11980,6 +12259,12 @@ public class AntigravityCoreCoordinator(
             relayTopologyEpoch.update { it + 1L }
         }
         conversationSyncStore.applyHandshake(host, handshake)
+        if (handshake.summaries.isNotEmpty()) {
+            markLaunchResumeMilestone(LaunchResumeTimeline.STAGE_SUMMARY_FIRST_FRAME, host.instanceId)
+        }
+        if (handshake.workspaces.isNotEmpty()) {
+            recordLaunchResumeHydration("workspaces", succeeded = true)
+        }
         if (hasAnyReachableBackend) {
             lastBackendActivityAtMs = nowMs
             if (handshake.initialSyncCompleted && !conversationSyncStore.state.value.hasIncompleteSummarySync) {
@@ -12010,56 +12295,69 @@ public class AntigravityCoreCoordinator(
             }
             if (enablePostConnectHydration) {
                 val launchPostConnectMetadata: () -> Unit = {
-                    scheduleQuietBackgroundAutomationsRefresh(force = workspaceStore.state.value.automations.isEmpty())
+                    val admitAux = connectionStore.shouldAdmitHostRequest(host.instanceId, isInteractiveOrEssential = false)
+                    if (admitAux) {
+                        scheduleQuietBackgroundAutomationsRefresh(force = workspaceStore.state.value.automations.isEmpty())
+                    }
                     val hasLocalHostForMetadata =
                         host.channel != RemoteConnectionChannel.CLOUD_RELAY ||
                             handshake.isSelectedHostOnline ||
                             connectionStore.state.value.hasAnyOnlineLocalHost
-                    if (hasLocalHostForMetadata) {
+                    if (hasLocalHostForMetadata && admitAux) {
                         scope.launch {
                             try {
                                 refreshModelCatalog()
+                                recordLaunchResumeHydration("models", succeeded = true)
                             } catch (e: CancellationException) {
                                 throw e
-                            } catch (_: Throwable) {
-                                // Best-effort live model catalog hydration; sheet refreshes again on open.
+                            } catch (e: Throwable) {
+                                val (cat, _) = OperationDiagnosticTrace.classifyThrowable(e)
+                                recordLaunchResumeHydration("models", succeeded = false, errorTag = cat.label)
                             }
                         }
                         scope.launch {
                             try {
                                 refreshSlashCommands(force = true)
+                                recordLaunchResumeHydration("slashCommands", succeeded = true)
                             } catch (e: CancellationException) {
                                 throw e
-                            } catch (_: Throwable) {
-                                // Best-effort live slash commands hydration.
+                            } catch (e: Throwable) {
+                                val (cat, _) = OperationDiagnosticTrace.classifyThrowable(e)
+                                recordLaunchResumeHydration("slashCommands", succeeded = false, errorTag = cat.label)
                             }
                         }
                         scope.launch {
                             try {
                                 refreshUserProfile()
+                                recordLaunchResumeHydration("userProfile", succeeded = true)
                             } catch (e: CancellationException) {
                                 throw e
-                            } catch (_: Throwable) {
-                                // Best-effort signed-in user profile hydration; greeting falls back cleanly without blocking handshake.
+                            } catch (e: Throwable) {
+                                val (cat, _) = OperationDiagnosticTrace.classifyThrowable(e)
+                                recordLaunchResumeHydration("userProfile", succeeded = false, errorTag = cat.label)
                             }
                         }
                         scope.launch {
                             try {
                                 refreshPermissionSettings()
+                                recordLaunchResumeHydration("permissions", succeeded = true)
                             } catch (e: CancellationException) {
                                 throw e
-                            } catch (_: Throwable) {
-                                // Best-effort synced permission settings hydration; Settings refreshes again on open.
+                            } catch (e: Throwable) {
+                                val (cat, _) = OperationDiagnosticTrace.classifyThrowable(e)
+                                recordLaunchResumeHydration("permissions", succeeded = false, errorTag = cat.label)
                             }
                         }
                         if (host.channel != RemoteConnectionChannel.CLOUD_RELAY) {
                             scope.launch {
                                 try {
                                     refreshCustomizations()
+                                    recordLaunchResumeHydration("customizations", succeeded = true)
                                 } catch (e: CancellationException) {
                                     throw e
-                                } catch (_: Throwable) {
-                                    // Best-effort live skills/customizations hydration on direct hosts.
+                                } catch (e: Throwable) {
+                                    val (cat, _) = OperationDiagnosticTrace.classifyThrowable(e)
+                                    recordLaunchResumeHydration("customizations", succeeded = false, errorTag = cat.label)
                                 }
                             }
                         }
@@ -12070,10 +12368,12 @@ public class AntigravityCoreCoordinator(
                         scope.launch {
                             try {
                                 refreshModelCatalog()
+                                recordLaunchResumeHydration("models", succeeded = true)
                             } catch (e: CancellationException) {
                                 throw e
-                            } catch (_: Throwable) {
-                                // Best-effort Cloud-only model catalog hydration via ListAvailableModels.
+                            } catch (e: Throwable) {
+                                val (cat, _) = OperationDiagnosticTrace.classifyThrowable(e)
+                                recordLaunchResumeHydration("models", succeeded = false, errorTag = cat.label)
                             }
                         }
                     }
@@ -12120,6 +12420,12 @@ public class AntigravityCoreCoordinator(
                                 hostScope = activeScope,
                                 skipRelayListRefresh = true,
                             )
+                            if (synced.summaries.isNotEmpty()) {
+                                markLaunchResumeMilestone(LaunchResumeTimeline.STAGE_SUMMARY_FIRST_FRAME, host.instanceId)
+                            }
+                            if (synced.workspaces.isNotEmpty()) {
+                                recordLaunchResumeHydration("workspaces", succeeded = true)
+                            }
                             if (!isActive || hostSwitchGeneration != generation || relayOfflineEpoch.value != offlineEpoch) return@launch
                             val liveScope = connectionStore.state.value.selectedHostScope
                             val latestRelayInstances = client.currentCachedRelayInstances().ifEmpty { synced.availableRelayInstances }

@@ -2005,6 +2005,10 @@ extension AntigravitySessionStore {
                 }
             }
         }
+        let iosTimelineLines = launchResumeTimeline.formatReportLines()
+        if !iosTimelineLines.isEmpty {
+            lines.append(contentsOf: iosTimelineLines)
+        }
         if !recentConnectionDiagnostics.isEmpty {
             let now = Date()
             lines.append("iOS Session Events (\(recentConnectionDiagnostics.count)):")
@@ -2038,6 +2042,7 @@ extension AntigravitySessionStore {
 
     /// Cancels any pending short-background suspension timer (e.g. user switched back within 12s).
     public func cancelPendingBackgroundSuspension() {
+        backgroundGraceGeneration += 1
         pendingBackgroundSuspensionTask?.cancel()
         pendingBackgroundSuspensionTask = nil
     }
@@ -2061,11 +2066,16 @@ extension AntigravitySessionStore {
             onSuspended?()
             return
         }
+        let scheduledGeneration = backgroundGraceGeneration
         let wasBackgroundedAtSchedule = !isAppInForeground
         recordConnectionDiagnostic(code: "bg-grace-start", detail: "Holding warm connection for \(Int(grace))s")
         pendingBackgroundSuspensionTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(grace * 1_000_000_000))
             guard let self, !Task.isCancelled else { return }
+            guard self.backgroundGraceGeneration == scheduledGeneration else {
+                onSuspended?()
+                return
+            }
             self.pendingBackgroundSuspensionTask = nil
             guard !(wasBackgroundedAtSchedule && self.isAppInForeground) else {
                 onSuspended?()
@@ -2169,13 +2179,23 @@ extension AntigravitySessionStore {
     }
 
     /// Resumes connectivity cleanly when the screen unlocks or the app returns to `.active`:
-    /// performs a single fresh reconciliation pass and restarts push streams + low-power scheduler.
-    public func resumeNetworkingFromForeground() async {
+    /// performs a single coalesced reconciliation pass (upgrading when a stronger caller arrives)
+    /// without unconditionally tearing down healthy HTTP/2 pools.
+    public func resumeNetworkingFromForeground(
+        requireStrongVerify: Bool = false,
+        trigger: LaunchResumeTrigger = .foregroundResume
+    ) async {
         isAppInForegroundForPaging = true
         cancelPendingBackgroundSuspension()
         guard !isVerificationMode else { return }
+        let requestedStrength = requireStrongVerify ? 2 : 1
         if let existingTask = foregroundResumeTask {
+            let needsStrongUpgrade = requestedStrength > foregroundResumeStrength
             await existingTask.value
+            if needsStrongUpgrade {
+                await resumeNetworkingFromForeground(requireStrongVerify: true, trigger: trigger)
+                return
+            }
             if !isNetworkingSuspended,
                !isResettingTransportForForegroundResume,
                case .cascadeChat(let cid) = activeRoute,
@@ -2192,24 +2212,56 @@ extension AntigravitySessionStore {
             }
             return
         }
+        foregroundResumeStrength = requestedStrength
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.performResumeNetworkingFromForeground()
+            await self.performResumeNetworkingFromForeground(
+                requireStrongVerify: requireStrongVerify,
+                trigger: trigger
+            )
         }
         foregroundResumeTask = task
         await task.value
         if foregroundResumeTask == task {
             foregroundResumeTask = nil
+            foregroundResumeStrength = 0
         }
     }
 
-    private func performResumeNetworkingFromForeground() async {
+    private func performResumeNetworkingFromForeground(
+        requireStrongVerify: Bool = false,
+        trigger: LaunchResumeTrigger = .foregroundResume
+    ) async {
         let wasSuspended = isNetworkingSuspended
         let backgroundElapsed = lastBackgroundedAt.map { Date().timeIntervalSince($0) } ?? .infinity
         lastBackgroundedAt = nil
         isNetworkingSuspended = false
         if backgroundElapsed >= 15.0 {
             markAllStepCachesStaleForRevalidation()
+        }
+        let cacheState = (!summaries.isEmpty || !hosts.isEmpty) ? "hit" : "miss"
+        let effectiveTrigger: LaunchResumeTrigger = (!wasSuspended && !requireStrongVerify && isLiveBackendConnected)
+            ? .briefActive
+            : trigger
+        _ = launchResumeTimeline.beginSession(
+            trigger: effectiveTrigger,
+            connectGeneration: Int(hostSwitchGeneration),
+            targetHostId: activeHost.instanceId,
+            cacheState: cacheState
+        )
+        kmpEngine?.beginLaunchOrResumeSession(
+            triggerLabel: effectiveTrigger.rawValue,
+            targetHostId: activeHost.instanceId,
+            cacheState: cacheState
+        )
+        if cacheState == "hit" {
+            if let offset = launchResumeTimeline.markMilestone(LaunchResumeTimeline.stageFirstContent, targetHostId: activeHost.instanceId) {
+                kmpEngine?.markLaunchResumeMilestone(
+                    stage: LaunchResumeTimeline.stageFirstContent,
+                    targetHostId: activeHost.instanceId,
+                    platformRelativeOffsetMs: Int64(offset)
+                )
+            }
         }
         recordConnectionDiagnostic(code: "fg-resume", detail: "Resuming foreground networking (wasSuspended=\(wasSuspended))")
         startNetworkPathMonitoringIfNeeded()
@@ -2220,9 +2272,8 @@ extension AntigravitySessionStore {
         }
 
         // If user was actively viewing a conversation (or arrived via Dynamic Island / notification),
-        // show an immediate syncing indicator on Frame 0, reset any stale post-background HTTP/2
-        // transport pool first so the first RPC does not stall on a zombie socket, and kick off step
-        // sync in parallel without waiting behind full workspace/summary reconciliation.
+        // show an immediate syncing indicator while keeping cached content interactive and reusing
+        // healthy connections (no unconditional pool flush merely because `wasSuspended` or viewing chat).
         var foregroundChatCascadeId: String? = nil
         if case .cascadeChat(let cid) = activeRoute, !cid.isEmpty {
             if isUnsentLocalNewConversation(cid) {
@@ -2239,26 +2290,12 @@ extension AntigravitySessionStore {
             }
         }
 
-        // A brief (< 25s) resume that was still online reuses the warm healthy pool, unless resuming
-        // straight into a conversation via Dynamic Island/deep-link where the first step sync must
-        // not hang on a zombie background socket.
-        let keepsWarmPoolOnBriefResume = wasSuspended
-            && backgroundElapsed < briefBackgroundResumeWindowSeconds
-            && isLiveBackendConnected
-            && activeHost.isOnline
-            && foregroundChatCascadeId == nil
-        let didResetPoolEarly = wasSuspended && hasPairedBackend && isDeviceNetworkReachable
-            && !keepsWarmPoolOnBriefResume
-        if didResetPoolEarly {
-            isResettingTransportForForegroundResume = true
-            defer { isResettingTransportForForegroundResume = false }
+        if wasSuspended && hasPairedBackend && isDeviceNetworkReachable {
             markRecoveryPreloadQuietWindow()
-            await kmpEngine?.resetTransportConnectionPool(reason: "foreground", force: true)
-            await rpcClient?.resetTransportConnectionPool(reason: "foreground", force: true)
         }
 
-        // Re-check `activeRoute` and any chat open deferred during transport reset so tapping a
-        // conversation while the foreground pool is resetting never strands the screen empty.
+        // Re-check `activeRoute` and any chat open deferred during foreground transition so tapping a
+        // conversation never strands the screen empty.
         let deferredResetCid = pendingStepSyncAfterForegroundResetCascadeId
         pendingStepSyncAfterForegroundResetCascadeId = nil
         let resolvedForegroundChatCascadeId: String? = {
@@ -2277,6 +2314,9 @@ extension AntigravitySessionStore {
         let needsSessionRestore = hasPairedBackend
             && !isConnectingToBackend
             && (rpcClient == nil || (kmpEngine?.hasActiveBackendClient == false))
+        if !needsSessionRestore && (rpcClient != nil || kmpEngine?.hasActiveBackendClient == true) {
+            launchResumeTimeline.recordClientReady(origin: "reused", connectGeneration: Int(hostSwitchGeneration))
+        }
         if let cid = resolvedForegroundChatCascadeId, !needsSessionRestore {
             let isEmpty = (stepsByCascadeId[cid] ?? []).isEmpty
             syncStepsForCascade(
@@ -2330,17 +2370,33 @@ extension AntigravitySessionStore {
 
         reconnectAttemptCount = 0
         nextReconnectAt = nil
-        let isBriefOnlineResume = wasSuspended
+        let isBriefOnlineResume = !requireStrongVerify
             && backgroundElapsed < briefBackgroundResumeWindowSeconds
             && isLiveBackendConnected
             && activeHost.isOnline
             && isDeviceNetworkReachable
+
+        // Brief active return (never suspended, healthy stream): reuse existing client & stream
+        // without re-handshaking or refreshing all auxiliary resources.
+        if isBriefOnlineResume && !wasSuspended && isSummaryStreamHealthy {
+            let ageMs = Int(max(0, Date().timeIntervalSince(lastBackendActivityAt) * 1000.0))
+            launchResumeTimeline.recordTargetVerified(
+                source: "fresh_evidence",
+                targetHostId: activeHost.instanceId,
+                evidenceAgeMs: ageMs,
+                connectedLatencySource: "fresh_evidence",
+                connectGeneration: Int(hostSwitchGeneration)
+            )
+            launchResumeTimeline.recordOnlinePublished(
+                connectedLatencySource: "fresh_evidence",
+                targetHostId: activeHost.instanceId,
+                connectGeneration: Int(hostSwitchGeneration)
+            )
+            return
+        }
+
         if wasSuspended && !isBriefOnlineResume {
             connectionLifecyclePhase = .connecting
-        }
-        if !didResetPoolEarly && ((wasSuspended && !isBriefOnlineResume) || !isLiveBackendConnected) {
-            await rpcClient?.resetTransportConnectionPool(reason: "foreground", force: wasSuspended)
-            await kmpEngine?.resetTransportConnectionPool(reason: "foreground", force: wasSuspended)
         }
         if activeHost.channel == .cloudRelay && !isCloudReauthRequired {
             Task { [weak self] in
@@ -2348,8 +2404,13 @@ extension AntigravitySessionStore {
             }
         }
 
+        let admitAuxMetadata = !shouldShedAuxiliaryMetadata(
+            forTarget: activeHost.instanceId,
+            isScreenVisible: selectedTab == .automations
+        )
         let shouldBackgroundSyncAutomations: Bool = {
             if selectedTab == .automations { return true }
+            guard admitAuxMetadata else { return false }
             guard let lastSync = lastAutomationsSyncAt else { return true }
             return Date().timeIntervalSince(lastSync) >= 120.0
         }()
@@ -2361,16 +2422,16 @@ extension AntigravitySessionStore {
             await refreshWorkspacesAndSummaries(
                 forceFullSync: !isBriefOnlineResume,
                 includeAutomations: shouldBackgroundSyncAutomations,
-                verifyRelayEndToEnd: !isBriefOnlineResume && activeHost.channel != .cloudRelay
+                verifyRelayEndToEnd: requireStrongVerify || wasSuspended || !isBriefOnlineResume
             )
         }
-        if userDisplayName == nil &&
+        if admitAuxMetadata && userDisplayName == nil &&
             (activeHost.channel != .cloudRelay || isLiveBackendConnected || hasAnyOnlineLocalHost) {
             Task { [weak self] in
                 await self?.refreshUserProfile()
             }
         }
-        if !localPermissionSyncedFromHost &&
+        if admitAuxMetadata && !localPermissionSyncedFromHost &&
             (activeHost.channel != .cloudRelay || isLiveBackendConnected || hasAnyOnlineLocalHost) {
             Task { [weak self] in
                 await self?.refreshPermissionSettings()
@@ -4118,8 +4179,13 @@ extension AntigravitySessionStore {
         let cloudOnline = (host.channel == .cloudRelay)
             ? (handshake.isCloudReachable || hostOnline)
             : hostOnline
+        let measuredTargetLatencyMs: Int? = {
+            if let t = handshake.targetLatencyMs, t > 0 { return t }
+            if host.channel != .cloudRelay, handshake.latencyMs > 0 { return handshake.latencyMs }
+            return nil
+        }()
         var updatedHost = host
-        updatedHost.latencyMs = handshake.latencyMs
+        updatedHost.latencyMs = measuredTargetLatencyMs ?? 0
         updatedHost.isOnline = hostOnline
         if !handshake.serverVersion.isEmpty {
             updatedHost.version = handshake.serverVersion
@@ -4157,26 +4223,84 @@ extension AntigravitySessionStore {
         hasPairedBackend = true
         isLiveBackendConnected = hostOnline
         isCloudOnline = cloudOnline
-        lastPingLatencyMs = handshake.latencyMs
+        lastPingLatencyMs = hostOnline ? measuredTargetLatencyMs : nil
         connectionErrorText = nil
+        if launchResumeTimeline.currentSessionId == nil {
+            _ = launchResumeTimeline.beginSession(
+                trigger: .manualReconnect,
+                connectGeneration: Int(hostSwitchGeneration),
+                targetHostId: updatedHost.instanceId,
+                cacheState: (!summaries.isEmpty || !hosts.isEmpty) ? "hit" : "miss"
+            )
+        }
+        if let controlRttMs = handshake.controlPlaneRttMs, controlRttMs > 0 {
+            recordSwiftTransportLatencySample(latencyMs: controlRttMs, targetHostId: updatedHost.instanceId)
+            launchResumeTimeline.recordRelayListed(
+                source: "wire",
+                registrationStatus: hostOnline ? "connected" : (handshake.targetVerificationSource ?? "offline"),
+                controlRttMs: controlRttMs,
+                targetHostId: updatedHost.instanceId,
+                connectGeneration: Int(hostSwitchGeneration)
+            )
+        }
         if hostOnline {
             let confirmedNow = Date()
             recordConfirmedHostOnline(updatedHost.instanceId, at: confirmedNow)
             recordConfirmedHostOnline(updatedHost.hostname, at: confirmedNow)
             adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: updatedHost.instanceId, unreachable: false)
-            recordSwiftTransportLatencySample(latencyMs: handshake.latencyMs, targetHostId: updatedHost.instanceId)
+            if handshake.controlPlaneRttMs == nil, let measuredTargetLatencyMs {
+                recordSwiftTransportLatencySample(latencyMs: measuredTargetLatencyMs, targetHostId: updatedHost.instanceId)
+            }
+            let connectedLatencySource = measuredTargetLatencyMs != nil
+                ? "target_rpc_rtt"
+                : (handshake.targetVerificationSource == "fresh_evidence" ? "fresh_evidence" : "unknown")
+            launchResumeTimeline.recordTargetVerified(
+                source: handshake.targetVerificationSource ?? "target_rpc",
+                targetHostId: updatedHost.instanceId,
+                targetRpcLatencyMs: measuredTargetLatencyMs,
+                evidenceAgeMs: handshake.targetEvidenceAgeMs,
+                connectedLatencySource: connectedLatencySource,
+                connectGeneration: Int(hostSwitchGeneration)
+            )
+            launchResumeTimeline.recordOnlinePublished(
+                connectedLatencySource: connectedLatencySource,
+                handshakeTrace: handshake.handshakeTraceSummary,
+                targetHostId: updatedHost.instanceId,
+                connectGeneration: Int(hostSwitchGeneration)
+            )
             for inst in handshake.availableRelayInstances where inst.status.isReachable {
-                recordConfirmedHostOnline(inst.uuid, at: confirmedNow)
-                recordConfirmedHostOnline(inst.name, at: confirmedNow)
-                adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: inst.uuid, unreachable: false)
+                if inst.uuid == updatedHost.instanceId || handshake.succeededInstanceUuids.contains(inst.uuid) {
+                    recordConfirmedHostOnline(inst.uuid, at: confirmedNow)
+                    recordConfirmedHostOnline(inst.name, at: confirmedNow)
+                    adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: inst.uuid, unreachable: false)
+                }
             }
             if !repoBranchErrorByKey.isEmpty {
                 repoBranchErrorByKey.removeAll()
             }
         }
+        let isUnverifiedResponsiveTimeout = !hostOnline && handshake.targetVerificationSource == "unverified"
         if hostOnline {
-            connectionStatusText = "Connected · \(updatedHost.hostname) · \(handshake.latencyMs)ms"
+            if let measuredTargetLatencyMs {
+                connectionStatusText = "Connected · \(updatedHost.hostname) · \(measuredTargetLatencyMs)ms"
+            } else {
+                connectionStatusText = "Connected · \(updatedHost.hostname)"
+            }
             connectionLifecyclePhase = .onlineIdle
+        } else if isUnverifiedResponsiveTimeout && cloudOnline && updatedHost.channel == .cloudRelay {
+            connectionStatusText = "Cloud Online · \(updatedHost.hostname) not responding"
+            let nextDelay = ConnectionPowerPolicy.offlineBackoffBaseDelay(
+                attempt: 0,
+                isLowPowerMode: isLowPowerModeEnabled
+            )
+            connectionLifecyclePhase = .offlineBackoff(attempt: 0, nextRetrySeconds: nextDelay)
+        } else if isUnverifiedResponsiveTimeout {
+            connectionStatusText = "Waiting for \(updatedHost.hostname)..."
+            let nextDelay = ConnectionPowerPolicy.offlineBackoffBaseDelay(
+                attempt: 0,
+                isLowPowerMode: isLowPowerModeEnabled
+            )
+            connectionLifecyclePhase = .offlineBackoff(attempt: 0, nextRetrySeconds: nextDelay)
         } else if cloudOnline && updatedHost.channel == .cloudRelay {
             connectionStatusText = "Cloud Online · Local hosts offline"
             let nextDelay = ConnectionPowerPolicy.offlineBackoffBaseDelay(
@@ -4465,7 +4589,8 @@ extension AntigravitySessionStore {
         lastSwarmBoardError = nil
         activeTurnDiffs = []
         turnDiffLoadFailure = nil
-        if !isEditingPendingDraft {
+        let shouldPreserveActiveComposer = isEditingPendingDraft || (wasAlreadyPaired && isViewingActiveChat)
+        if !shouldPreserveActiveComposer {
             pendingDraftConversation = nil
             composerWorkflowCommand = nil
             composerAttachments = []
@@ -4476,6 +4601,15 @@ extension AntigravitySessionStore {
                     composerDraftText = savedDraft(forCascadeId: activeCascadeId)
                 }
             }
+        }
+        if !handshake.summaries.isEmpty {
+            _ = launchResumeTimeline.markMilestone(
+                LaunchResumeTimeline.stageSummaryFirstFrame,
+                targetHostId: updatedHost.instanceId
+            )
+        }
+        if !handshake.workspaces.isEmpty {
+            launchResumeTimeline.recordHydrationDone(domain: "workspaces", succeeded: true)
         }
         if lastFailedSendByCascadeId[activeCascadeId] == nil {
             stepLoadErrorText = nil

@@ -78,6 +78,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -113,6 +114,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import kotlin.Throws
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.math.max
 import kotlin.random.Random
 
@@ -136,6 +138,13 @@ public data class BackendHandshakeResult(
     public val authoritativeSummaryInstanceUuids: List<String>? = null,
     public val cloudSummariesSucceeded: Boolean? = null,
     public val authoritativeWorkspaceInstanceUuids: List<String>? = null,
+    public val controlPlaneRttMs: Int? = null,
+    public val targetLatencyMs: Int? = null,
+    public val handshakeTotalMs: Int = latencyMs,
+    public val targetVerified: Boolean = isSelectedHostOnline,
+    public val targetVerificationSource: String? = null,
+    public val targetEvidenceAgeMs: Long? = null,
+    public val handshakeTraceSummary: String? = null,
 ) {
     public fun effectiveAuthoritativeSummaryInstanceUuids(): List<String> =
         authoritativeSummaryInstanceUuids ?: succeededInstanceUuids
@@ -156,6 +165,11 @@ public data class HostReachabilityProbeResult(
     public val relayMetadataChanged: Boolean = false,
     public val isSelectedHostOnline: Boolean = true,
     public val isCloudReachable: Boolean = false,
+    public val controlPlaneRttMs: Int? = null,
+    public val targetLatencyMs: Int? = null,
+    public val targetVerified: Boolean = isSelectedHostOnline,
+    public val targetVerificationSource: String? = null,
+    public val targetEvidenceAgeMs: Long? = null,
 )
 
 @Serializable
@@ -1374,6 +1388,47 @@ public class AntigravityKmpRpcClient(
         },
     )
     internal var relaySegmentProbeScopeOverride: CoroutineScope? = null
+
+    /**
+     * Client-owned supervised background scope for decoupled handshake/sync tasks that continue
+     * after first credible target verification without blocking `verifyConnection()`.
+     * Cancelled cleanly on `close()`.
+     */
+    private val managedAsyncScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error ->
+            logProtocolDiagnostic("Managed async task failed: ${error.message ?: error::class.simpleName}")
+        },
+    )
+    internal var managedAsyncScopeOverride: CoroutineScope? = null
+
+    private fun effectiveManagedAsyncScope(): CoroutineScope =
+        managedAsyncScopeOverride ?: managedAsyncScope
+
+    private val primarySyncCoalesceMutex = Mutex()
+    private val inFlightPrimaryWsByUuid = linkedMapOf<String, Pair<Long, Deferred<Result<List<WorkspaceInfo>>>>>()
+    private val inFlightPrimaryTrajByUuid = linkedMapOf<String, Pair<Long, Deferred<Result<List<CascadeSummary>>>>>()
+    private val activeTargetStreamWaiters = linkedMapOf<String, MutableList<CompletableDeferred<Long>>>()
+
+    /**
+     * Notifies any in-flight target verification race that a real stream frame arrived from
+     * [instanceUuid], satisfying target reachability immediately without waiting for slow unary RPCs.
+     */
+    public suspend fun notifyTargetStreamFirstFrame(instanceUuid: String) {
+        val clean = instanceUuid.trim()
+        if (clean.isEmpty()) return
+        markRelayInstanceVerified(clean)
+        heartbeatArbiter?.recordTargetBusinessEvidence(
+            hostId = clean,
+            kind = ConnectionEvidenceKind.TARGET_STREAM_FRAME,
+        )
+        val nowMs = currentTimeMillis()
+        val waiters = primarySyncCoalesceMutex.withLock {
+            activeTargetStreamWaiters.remove(clean).orEmpty()
+        }
+        for (waiter in waiters) {
+            waiter.complete(nowMs)
+        }
+    }
 
     internal var enableReadMicroCache: Boolean = !hasCustomHttpClientOverride
     public var readRequestCoordinator: ReadRequestCoordinator = ReadRequestCoordinator(
@@ -3867,18 +3922,22 @@ public class AntigravityKmpRpcClient(
     public suspend fun verifyConnection(
         allowCrossHostFallback: Boolean = true,
         onRelayResolved: (suspend (RelayResolutionResult) -> Unit)? = null,
+        deadlineBudget: OperationDeadlineBudget? = null,
     ): BackendHandshakeResult {
         resetHandshakeTrace()
         recordHandshakeTrace("verify:start")
         val startMs = currentTimeMillis()
+        val effectiveBudgetMs = deadlineBudget?.totalBudgetMs?.coerceAtLeast(1_000L)
+            ?: handshakeBudgetMs.coerceAtLeast(1_000L)
         if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
-            activeHandshakeDeadlineMs = startMs + handshakeBudgetMs.coerceAtLeast(1_000L)
+            activeHandshakeDeadlineMs = startMs + minOf(effectiveBudgetMs, handshakeBudgetMs.coerceAtLeast(1_000L))
         }
         try {
             return verifyConnectionInternal(
                 startMs = startMs,
                 allowCrossHostFallback = allowCrossHostFallback,
                 onRelayResolved = onRelayResolved,
+                deadlineBudget = deadlineBudget,
             )
         } finally {
             activeHandshakeDeadlineMs = 0L
@@ -3886,10 +3945,23 @@ public class AntigravityKmpRpcClient(
         }
     }
 
+    private enum class PrimaryTargetVerifyKind(val sourceLabel: String) {
+        WORKSPACES("target_rpc:GetWorkspaceInfos"),
+        TRAJECTORIES("target_rpc:GetAllCascadeTrajectories"),
+        TARGET_STREAM("target_stream"),
+    }
+
+    private data class PrimaryTargetVerifySignal(
+        val kind: PrimaryTargetVerifyKind,
+        val targetLatencyMs: Int?,
+        val succeededAtMs: Long,
+    )
+
     private suspend fun verifyConnectionInternal(
         startMs: Long,
         allowCrossHostFallback: Boolean,
         onRelayResolved: (suspend (RelayResolutionResult) -> Unit)?,
+        deadlineBudget: OperationDeadlineBudget? = null,
     ): BackendHandshakeResult {
         var resolvedName: String? = null
         var selectedUuid: String? = currentResolvedInstanceUuid()
@@ -3897,247 +3969,640 @@ public class AntigravityKmpRpcClient(
         var serverVersion = "v2.33.0"
         var allRelayInstances = emptyList<RelayInstanceInfo>()
         var initialSyncCompleted = false
+        var controlPlaneRttMs: Int? = null
+        var targetLatencyMs: Int? = null
+        var targetVerified = false
+        var targetVerificationSource: String? = null
+        var targetEvidenceAgeMs: Long? = null
 
         val federated = if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
-            coroutineScope {
-                val (initialAuthUser, initialRelayApiKey, canPrewarmDirectCloud) = stateMutex.withLock {
-                    Triple(
-                        currentAuthUser,
-                        currentRelayApiKey,
-                        !currentRelayApiKey.isNullOrEmpty() &&
-                            !activeSessionCookie.isNullOrBlank() &&
-                            !directOnePlatformCloudUnsupported,
-                    )
-                }
-                var prewarmProjectsDeferred = if (canPrewarmDirectCloud) {
-                    async {
-                        withSafeTimeoutOrNull(4_500L) {
-                            fetchCloudProjectsInternalWithStatus(
-                                candidateInstances = emptyList(),
-                                allowApiKeyRefresh = false,
-                                perCallTimeoutMs = 4_000L,
-                                maxRetries = 0,
-                            )
-                        }
-                    }
-                } else {
-                    null
-                }
-                var prewarmSummariesDeferred = if (canPrewarmDirectCloud) {
-                    async {
-                        withSafeTimeoutOrNull(5_500L) {
-                            fetchCloudSummariesAcrossInstancesWithStatus(
-                                candidates = emptyList(),
-                                includeJetboxSnapshot = false,
-                                lightweightPoll = false,
-                                allowApiKeyRefresh = false,
-                                perCallTimeoutMs = 5_000L,
-                                maxRetries = 0,
-                            )
-                        }
-                    }
-                } else {
-                    null
-                }
-
-                try {
-                    val preferred = selectedUuid?.takeIf { it.isNotEmpty() } ?: stateMutex.withLock { targetInstanceIdentifier }
-                    val resolution = try {
-                        resolveCloudRelayInstance(
-                            preferredIdentifier = preferred,
-                            allowCrossHostFallback = allowCrossHostFallback,
+            val bgScope = effectiveManagedAsyncScope()
+            val callDispatcher = currentCoroutineContext()[ContinuationInterceptor] ?: Dispatchers.Default
+            val (initialAuthUser, initialRelayApiKey, canPrewarmDirectCloud) = stateMutex.withLock {
+                Triple(
+                    currentAuthUser,
+                    currentRelayApiKey,
+                    !currentRelayApiKey.isNullOrEmpty() &&
+                        !activeSessionCookie.isNullOrBlank() &&
+                        !directOnePlatformCloudUnsupported,
+                )
+            }
+            var prewarmProjectsDeferred = if (canPrewarmDirectCloud) {
+                bgScope.async(callDispatcher) {
+                    withSafeTimeoutOrNull(4_500L) {
+                        fetchCloudProjectsInternalWithStatus(
+                            candidateInstances = emptyList(),
+                            allowApiKeyRefresh = false,
+                            perCallTimeoutMs = 4_000L,
+                            maxRetries = 0,
                         )
-                    } catch (e: AntigravityRpcError.HttpError) {
-                        if (e.statusCode == 404 && e.body.contains("no online Antigravity Desktop instances", ignoreCase = true)) {
-                            val prewarmCloudOk = prewarmSummariesDeferred?.let { def ->
-                                runCatching { withSafeTimeoutOrNull(3_000L) { def.await() } }.getOrNull()?.second == true
-                            } == true || prewarmProjectsDeferred?.let { def ->
-                                runCatching { withSafeTimeoutOrNull(2_000L) { def.await() } }.getOrNull()?.second == true
-                            } == true
-                            val directCloudLive = prewarmCloudOk || probeDirectOnePlatformCloudLiveness(timeoutMs = 5_000L)
-                            if (directCloudLive) {
-                                recordHandshakeTrace("resolve:cloudOnly")
-                                RelayResolutionResult(
-                                    selected = RelayInstanceInfo(
-                                        uuid = "antigravity-cloud",
-                                        name = "Antigravity Cloud",
-                                        version = serverVersion,
-                                        status = RelayInstanceStatus.DISCONNECTED,
-                                    ),
-                                    allInstances = emptyList(),
-                                    matchedAuthUser = currentAuthUser(),
-                                )
-                            } else {
-                                throw e
-                            }
+                    }
+                }
+            } else {
+                null
+            }
+            var prewarmSummariesDeferred = if (canPrewarmDirectCloud) {
+                bgScope.async(callDispatcher) {
+                    withSafeTimeoutOrNull(5_500L) {
+                        fetchCloudSummariesAcrossInstancesWithStatus(
+                            candidates = emptyList(),
+                            includeJetboxSnapshot = false,
+                            lightweightPoll = false,
+                            allowApiKeyRefresh = false,
+                            perCallTimeoutMs = 5_000L,
+                            maxRetries = 0,
+                        )
+                    }
+                }
+            } else {
+                null
+            }
+
+            try {
+                val preferred = selectedUuid?.takeIf { it.isNotEmpty() } ?: stateMutex.withLock { targetInstanceIdentifier }
+                val resolveOpId = operationTrace.nextOperationId()
+                val resolveStartMs = currentTimeMillis()
+                val resolution = try {
+                    resolveCloudRelayInstance(
+                        preferredIdentifier = preferred,
+                        allowCrossHostFallback = allowCrossHostFallback,
+                    )
+                } catch (e: AntigravityRpcError.HttpError) {
+                    if (e.statusCode == 404 && e.body.contains("no online Antigravity Desktop instances", ignoreCase = true)) {
+                        val prewarmCloudOk = prewarmSummariesDeferred?.let { def ->
+                            runCatching { withSafeTimeoutOrNull(3_000L) { def.await() } }.getOrNull()?.second == true
+                        } == true || prewarmProjectsDeferred?.let { def ->
+                            runCatching { withSafeTimeoutOrNull(2_000L) { def.await() } }.getOrNull()?.second == true
+                        } == true
+                        val directCloudLive = prewarmCloudOk || probeDirectOnePlatformCloudLiveness(timeoutMs = 5_000L)
+                        if (directCloudLive) {
+                            recordHandshakeTrace("resolve:cloudOnly")
+                            RelayResolutionResult(
+                                selected = RelayInstanceInfo(
+                                    uuid = "antigravity-cloud",
+                                    name = "Antigravity Cloud",
+                                    version = serverVersion,
+                                    status = RelayInstanceStatus.DISCONNECTED,
+                                ),
+                                allInstances = emptyList(),
+                                matchedAuthUser = currentAuthUser(),
+                            )
                         } else {
                             throw e
                         }
+                    } else {
+                        throw e
                     }
-                    val normalizedInitialAuth = initialAuthUser.trim().ifEmpty { "0" }
-                    val normalizedMatchedAuth = resolution.matchedAuthUser.trim().ifEmpty { "0" }
-                    val resolvedRelayApiKey = stateMutex.withLock { currentRelayApiKey }
-                    if (normalizedMatchedAuth != normalizedInitialAuth || resolvedRelayApiKey != initialRelayApiKey) {
-                        prewarmProjectsDeferred?.cancel()
-                        prewarmSummariesDeferred?.cancel()
-                        prewarmProjectsDeferred = null
-                        prewarmSummariesDeferred = null
-                        stateMutex.withLock {
-                            cachedCloudProjectsById.clear()
-                            directCloudMissingCascadeIds.clear()
-                            pendingCloudNextPageToken = null
-                        }
+                }
+                val resolveElapsedWireMs = max(1L, currentTimeMillis() - resolveStartMs)
+                controlPlaneRttMs = resolveElapsedWireMs.toInt()
+                operationTrace.record(
+                    DiagnosticEventRecord(
+                        opId = resolveOpId,
+                        timestampEpochMs = currentTimeMillis(),
+                        operationKind = DiagnosticOperationKind.TARGET_VERIFY,
+                        channel = DiagnosticChannel.CLOUD_RELAY,
+                        method = "relay:ListInstances",
+                        hostTag = OperationDiagnosticTrace.anonymizeTag("h", resolution.selected.uuid),
+                        timings = DiagnosticPhaseTimings(totalMs = resolveElapsedWireMs),
+                        stateTransition = "relay-listed(${resolution.selected.status.name.lowercase()})",
+                    ),
+                )
+                val normalizedInitialAuth = initialAuthUser.trim().ifEmpty { "0" }
+                val normalizedMatchedAuth = resolution.matchedAuthUser.trim().ifEmpty { "0" }
+                val resolvedRelayApiKey = stateMutex.withLock { currentRelayApiKey }
+                if (normalizedMatchedAuth != normalizedInitialAuth || resolvedRelayApiKey != initialRelayApiKey) {
+                    prewarmProjectsDeferred?.cancel()
+                    prewarmSummariesDeferred?.cancel()
+                    prewarmProjectsDeferred = null
+                    prewarmSummariesDeferred = null
+                    stateMutex.withLock {
+                        cachedCloudProjectsById.clear()
+                        directCloudMissingCascadeIds.clear()
+                        pendingCloudNextPageToken = null
                     }
-                    resolvedName = resolution.selected.name
-                    selectedUuid = resolution.selected.uuid
-                    isSelectedOnline = resolution.selected.status.isReachable
-                    serverVersion = resolution.selected.version
-                    allRelayInstances = resolution.allInstances
-                    if (onRelayResolved != null) {
-                        try {
-                            onRelayResolved(resolution)
-                        } catch (ce: CancellationException) {
-                            throw ce
-                        } catch (_: Throwable) {
-                            // Never fail handshake on progress notification listener.
-                        }
+                }
+                resolvedName = resolution.selected.name
+                selectedUuid = resolution.selected.uuid
+                isSelectedOnline = resolution.selected.status.isReachable
+                serverVersion = resolution.selected.version
+                allRelayInstances = resolution.allInstances
+                if (onRelayResolved != null) {
+                    try {
+                        onRelayResolved(resolution)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        // Never fail handshake on progress notification listener.
                     }
+                }
 
-                    val resolveElapsedMs = max(0L, currentTimeMillis() - startMs)
-                    val remainingForSyncMs = if (activeHandshakeDeadlineMs > 0L) {
-                        activeHandshakeDeadlineMs - currentTimeMillis()
-                    } else {
-                        11_000L
-                    }
-                    val rawSyncBudgetMs = (11_000L - resolveElapsedMs).coerceIn(4_000L, 6_000L)
-                    val skipInitialSyncForBudget = activeHandshakeDeadlineMs > 0L && remainingForSyncMs < 1_500L
-                    val initialSyncBudgetMs = if (activeHandshakeDeadlineMs > 0L) {
-                        minOf(rawSyncBudgetMs, (remainingForSyncMs - 500L).coerceAtLeast(1_000L))
-                    } else {
-                        rawSyncBudgetMs
-                    }
-                    var syncUnregisteredError = false
-                    val targetUuidForSync = if (!allowCrossHostFallback && isSelectedOnline) selectedUuid else null
-                    val includeLocalForSync = isSelectedOnline || allowCrossHostFallback
-                    val handshakeTrajectoryUuids = mutableSetOf<String>()
-                    val synced = if (skipInitialSyncForBudget) {
-                        recordHandshakeTrace("sync:skipBudget")
-                        null
-                    } else {
-                        recordHandshakeTrace("sync:start(${initialSyncBudgetMs}ms)")
-                        try {
-                            withSafeTimeoutOrNull(initialSyncBudgetMs + 750L) {
-                                fetchFederatedWorkspacesAndSummariesInternal(
-                                    skipRelayListRefresh = allRelayInstances.isNotEmpty(),
-                                    targetInstanceUuid = targetUuidForSync,
-                                    includeLocal = includeLocalForSync,
-                                    includeCloud = true,
-                                    includeJetboxSnapshot = false,
-                                    perCallTimeoutMs = initialSyncBudgetMs,
-                                    lightweightPoll = false,
-                                    prewarmProjectsDeferred = prewarmProjectsDeferred,
-                                    prewarmSummariesDeferred = prewarmSummariesDeferred,
-                                    isInitialHandshake = true,
-                                    outTrajectorySucceededUuids = handshakeTrajectoryUuids,
-                                )
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: AntigravityRpcError.Unauthorized) {
-                            throw e
-                        } catch (e: Throwable) {
-                            if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)) {
-                                syncUnregisteredError = true
-                            }
+                val remainingForSyncMs = if (deadlineBudget != null) {
+                    deadlineBudget.remainingMs()
+                } else if (activeHandshakeDeadlineMs > 0L) {
+                    activeHandshakeDeadlineMs - currentTimeMillis()
+                } else {
+                    OperationDeadlineKind.FOREGROUND_LIGHTWEIGHT_VERIFY.defaultTotalBudgetMs
+                }
+                val skipInitialSyncForBudget = (activeHandshakeDeadlineMs > 0L && remainingForSyncMs < 1_500L) ||
+                    (deadlineBudget != null && deadlineBudget.isExhausted())
+                val primaryVerifyBudgetMs = if (deadlineBudget != null) {
+                    deadlineBudget.nextStageTimeoutMs().coerceAtLeast(1_000L)
+                } else if (activeHandshakeDeadlineMs > 0L) {
+                    minOf(
+                        OperationDeadlineKind.FOREGROUND_LIGHTWEIGHT_VERIFY.defaultTotalBudgetMs,
+                        (remainingForSyncMs - 250L).coerceAtLeast(1_000L),
+                    )
+                } else {
+                    OperationDeadlineKind.FOREGROUND_LIGHTWEIGHT_VERIFY.defaultTotalBudgetMs
+                }
+
+                val targetUuid = selectedUuid?.takeIf { it.isNotBlank() && it != "antigravity-cloud" }
+                val nowVerifyStartMs = currentTimeMillis()
+                val freshEvidenceAgeMs = if (targetUuid != null && isSelectedOnline) {
+                    stateMutex.withLock {
+                        val verifiedAt = lastEndToEndVerifiedAtMsByUuid[targetUuid]
+                        if (verifiedAt != null &&
+                            nowVerifyStartMs >= verifiedAt &&
+                            (nowVerifyStartMs - verifiedAt) < endToEndFreshnessWindowMs &&
+                            heartbeatArbiter?.shouldBypassFreshEvidenceReuse(targetUuid) != true
+                        ) {
+                            nowVerifyStartMs - verifiedAt
+                        } else {
                             null
                         }
                     }
-                    if (synced != null) {
-                        val expectedReachableUuids = if (!includeLocalForSync) {
-                            emptySet()
-                        } else if (targetUuidForSync != null) {
-                            synced.availableRelayInstances
-                                .filter { it.uuid == targetUuidForSync && it.status.isReachable }
-                                .map { it.uuid }
-                                .toSet()
-                        } else {
-                            synced.availableRelayInstances
-                                .filter { it.status.isReachable }
-                                .map { it.uuid }
-                                .toSet()
-                        }
-                        val hydratedSet = handshakeTrajectoryUuids.ifEmpty {
-                            synced.effectiveAuthoritativeSummaryInstanceUuids().toSet()
-                        }
-                        val allTargetedReachableHydrated = expectedReachableUuids.isEmpty() ||
-                            expectedReachableUuids.all { it in hydratedSet }
-                        initialSyncCompleted = (hydratedSet.isNotEmpty() || synced.cloudSucceeded) &&
-                            allTargetedReachableHydrated
-                        recordHandshakeTrace("sync:ok(sum=${synced.summaries.size},ws=${synced.workspaces.size})")
-                        val currentSelected = selectedUuid
-                        if (currentSelected != null &&
-                            currentSelected !in synced.succeededInstanceUuids &&
-                            synced.availableRelayInstances.any { it.uuid == currentSelected && !it.status.isReachable }
-                        ) {
-                            isSelectedOnline = false
-                        }
-                        synced
+                } else {
+                    null
+                }
+
+                var resultWorkspaces = emptyList<WorkspaceInfo>()
+                var resultSummaries = emptyList<CascadeSummary>()
+                var resultSucceededUuids = emptyList<String>()
+                var resultAuthSummaryUuids = emptyList<String>()
+                var resultAuthWorkspaceUuids = emptyList<String>()
+                var resultCloudProjects = emptyList<ProjectWorkspace>()
+                var resultCloudSummaries = emptyList<CascadeSummary>()
+                var resultCloudSucceeded = false
+                var resultCloudHasMorePages = false
+
+                if (skipInitialSyncForBudget) {
+                    recordHandshakeTrace("sync:skipBudget")
+                    if (freshEvidenceAgeMs != null && targetUuid != null) {
+                        targetVerified = true
+                        targetVerificationSource = "fresh_evidence"
+                        targetEvidenceAgeMs = freshEvidenceAgeMs
+                        resultSucceededUuids = listOf(targetUuid)
                     } else {
-                        var prewarmProjects = emptyList<ProjectWorkspace>()
-                        var prewarmSummaries = emptyList<CascadeSummary>()
-                        var prewarmSucceeded = false
-                        var prewarmHasMorePages = false
-                        if (syncUnregisteredError && selectedUuid != null) {
-                            val downgraded = markRelayInstancesDisconnected(setOf(selectedUuid!!))
-                            if (downgraded.isNotEmpty()) {
-                                allRelayInstances = downgraded
-                            } else {
-                                allRelayInstances = allRelayInstances.map { inst ->
-                                    if (inst.uuid == selectedUuid) inst.copy(status = RelayInstanceStatus.DISCONNECTED) else inst
+                        targetVerified = false
+                        isSelectedOnline = false
+                        targetVerificationSource = "unverified"
+                    }
+                } else if (isSelectedOnline && targetUuid != null) {
+                    if (freshEvidenceAgeMs != null) {
+                        targetVerified = true
+                        targetVerificationSource = "fresh_evidence"
+                        targetEvidenceAgeMs = freshEvidenceAgeMs
+                        targetLatencyMs = null
+                        resultSucceededUuids = listOf(targetUuid)
+                        recordHandshakeTrace("target:freshEvidence(${freshEvidenceAgeMs}ms)")
+                    } else {
+                        // Decoupled P0-1 Target Verification:
+                        // Race ONLY primary-target credible E2E RPCs (GetWorkspaceInfos + GetAllCascadeTrajectories)
+                        // plus any arriving target stream frame in client-owned `managedAsyncScope` so a slow
+                        // 6s branch or auxiliary ListProjects/Cloud call NEVER delays target online confirmation.
+                        recordHandshakeTrace("target:verifyStart(${primaryVerifyBudgetMs}ms)")
+                        val verifyStartMs = currentTimeMillis()
+                        val capturedGen = currentReadConnectionGeneration()
+                        val winnerSignal = CompletableDeferred<PrimaryTargetVerifySignal>()
+                        val wsOpId = operationTrace.nextOperationId()
+                        val trajOpId = operationTrace.nextOperationId()
+                        val targetTag = OperationDiagnosticTrace.anonymizeTag("h", targetUuid)
+                        val hostDisplayName = resolvedName ?: host.hostname
+
+                        val streamWaiter = CompletableDeferred<Long>()
+                        primarySyncCoalesceMutex.withLock {
+                            activeTargetStreamWaiters.getOrPut(targetUuid) { mutableListOf() }.add(streamWaiter)
+                        }
+                        val streamRelayJob = bgScope.launch(callDispatcher) {
+                            try {
+                                val frameAtMs = streamWaiter.await()
+                                winnerSignal.complete(
+                                    PrimaryTargetVerifySignal(
+                                        kind = PrimaryTargetVerifyKind.TARGET_STREAM,
+                                        targetLatencyMs = max(1L, frameAtMs - verifyStartMs).toInt(),
+                                        succeededAtMs = frameAtMs,
+                                    ),
+                                )
+                            } catch (_: CancellationException) {
+                                // Normal cleanup once another verification signal wins.
+                            }
+                        }
+
+                        var wsUnauthorized: AntigravityRpcError.Unauthorized? = null
+                        var trajUnauthorized: AntigravityRpcError.Unauthorized? = null
+                        var wsUnregistered = false
+                        var trajUnregistered = false
+
+                        val wsDeferred = bgScope.async(callDispatcher) {
+                            val callStartMs = currentTimeMillis()
+                            try {
+                                val list = getWorkspaceInfosInternal(
+                                    instanceUuidOverride = targetUuid,
+                                    originHostName = hostDisplayName,
+                                    perCallTimeoutMs = primaryVerifyBudgetMs,
+                                    allowTimeoutPoolResetRetry = false,
+                                    reuseInFlightPrimary = false,
+                                )
+                                val elapsed = max(1L, currentTimeMillis() - callStartMs)
+                                markRelayInstanceVerified(targetUuid)
+                                heartbeatArbiter?.recordTargetBusinessEvidence(
+                                    hostId = targetUuid,
+                                    kind = ConnectionEvidenceKind.TARGET_BUSINESS_RPC,
+                                )
+                                operationTrace.record(
+                                    DiagnosticEventRecord(
+                                        opId = wsOpId,
+                                        timestampEpochMs = currentTimeMillis(),
+                                        operationKind = DiagnosticOperationKind.TARGET_VERIFY,
+                                        channel = DiagnosticChannel.CLOUD_RELAY,
+                                        method = "GetWorkspaceInfos",
+                                        hostTag = targetTag,
+                                        timings = DiagnosticPhaseTimings(totalMs = elapsed),
+                                        stateTransition = "target-verify:ok(ws=${list.size})",
+                                    ),
+                                )
+                                winnerSignal.complete(
+                                    PrimaryTargetVerifySignal(
+                                        kind = PrimaryTargetVerifyKind.WORKSPACES,
+                                        targetLatencyMs = elapsed.toInt(),
+                                        succeededAtMs = currentTimeMillis(),
+                                    ),
+                                )
+                                Result.success(list)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: AntigravityRpcError.Unauthorized) {
+                                wsUnauthorized = e
+                                operationTrace.record(
+                                    DiagnosticEventRecord(
+                                        opId = wsOpId,
+                                        timestampEpochMs = currentTimeMillis(),
+                                        operationKind = DiagnosticOperationKind.TARGET_VERIFY,
+                                        channel = DiagnosticChannel.CLOUD_RELAY,
+                                        method = "GetWorkspaceInfos",
+                                        hostTag = targetTag,
+                                        timings = DiagnosticPhaseTimings(totalMs = max(0L, currentTimeMillis() - callStartMs)),
+                                        failureCategory = DiagnosticFailureCategory.AUTH_ERROR,
+                                        httpStatus = 401,
+                                        stateTransition = "target-verify:auth-error",
+                                    ),
+                                )
+                                Result.failure(e)
+                            } catch (e: AntigravityRpcError.HttpError) {
+                                val elapsed = max(1L, currentTimeMillis() - callStartMs)
+                                val methodUnsupportedButLive = e.statusCode in setOf(404, 405, 415, 501) &&
+                                    !ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
+                                if (methodUnsupportedButLive) {
+                                    markRelayInstanceVerified(targetUuid)
+                                    heartbeatArbiter?.recordTargetBusinessEvidence(
+                                        hostId = targetUuid,
+                                        kind = ConnectionEvidenceKind.TARGET_BUSINESS_RPC,
+                                    )
+                                    winnerSignal.complete(
+                                        PrimaryTargetVerifySignal(
+                                            kind = PrimaryTargetVerifyKind.WORKSPACES,
+                                            targetLatencyMs = elapsed.toInt(),
+                                            succeededAtMs = currentTimeMillis(),
+                                        ),
+                                    )
+                                    Result.success(emptyList())
+                                } else {
+                                    if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)) {
+                                        wsUnregistered = true
+                                    }
+                                    val (cat, code) = OperationDiagnosticTrace.classifyThrowable(e)
+                                    operationTrace.record(
+                                        DiagnosticEventRecord(
+                                            opId = wsOpId,
+                                            timestampEpochMs = currentTimeMillis(),
+                                            operationKind = DiagnosticOperationKind.TARGET_VERIFY,
+                                            channel = DiagnosticChannel.CLOUD_RELAY,
+                                            method = "GetWorkspaceInfos",
+                                            hostTag = targetTag,
+                                            timings = DiagnosticPhaseTimings(totalMs = elapsed),
+                                            failureCategory = cat,
+                                            httpStatus = code,
+                                            stateTransition = "target-verify:fail",
+                                        ),
+                                    )
+                                    Result.failure(e)
+                                }
+                            } catch (e: Throwable) {
+                                val (cat, code) = OperationDiagnosticTrace.classifyThrowable(e)
+                                operationTrace.record(
+                                    DiagnosticEventRecord(
+                                        opId = wsOpId,
+                                        timestampEpochMs = currentTimeMillis(),
+                                        operationKind = DiagnosticOperationKind.TARGET_VERIFY,
+                                        channel = DiagnosticChannel.CLOUD_RELAY,
+                                        method = "GetWorkspaceInfos",
+                                        hostTag = targetTag,
+                                        timings = DiagnosticPhaseTimings(totalMs = max(0L, currentTimeMillis() - callStartMs)),
+                                        failureCategory = cat,
+                                        httpStatus = code,
+                                        stateTransition = "target-verify:fail",
+                                    ),
+                                )
+                                Result.failure(e)
+                            }
+                        }
+
+                        val trajDeferred = bgScope.async(callDispatcher) {
+                            val callStartMs = currentTimeMillis()
+                            try {
+                                val list = getAllCascadeTrajectoriesInternal(
+                                    instanceUuidOverride = targetUuid,
+                                    originHostName = hostDisplayName,
+                                    perCallTimeoutMs = primaryVerifyBudgetMs,
+                                    allowTimeoutPoolResetRetry = false,
+                                    reuseInFlightPrimary = false,
+                                )
+                                val elapsed = max(1L, currentTimeMillis() - callStartMs)
+                                markRelayInstanceVerified(targetUuid)
+                                heartbeatArbiter?.recordTargetBusinessEvidence(
+                                    hostId = targetUuid,
+                                    kind = ConnectionEvidenceKind.TARGET_BUSINESS_RPC,
+                                )
+                                operationTrace.record(
+                                    DiagnosticEventRecord(
+                                        opId = trajOpId,
+                                        timestampEpochMs = currentTimeMillis(),
+                                        operationKind = DiagnosticOperationKind.TARGET_VERIFY,
+                                        channel = DiagnosticChannel.CLOUD_RELAY,
+                                        method = "GetAllCascadeTrajectories",
+                                        hostTag = targetTag,
+                                        timings = DiagnosticPhaseTimings(totalMs = elapsed),
+                                        stateTransition = "target-verify:ok(sum=${list.size})",
+                                    ),
+                                )
+                                winnerSignal.complete(
+                                    PrimaryTargetVerifySignal(
+                                        kind = PrimaryTargetVerifyKind.TRAJECTORIES,
+                                        targetLatencyMs = elapsed.toInt(),
+                                        succeededAtMs = currentTimeMillis(),
+                                    ),
+                                )
+                                Result.success(list)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: AntigravityRpcError.Unauthorized) {
+                                trajUnauthorized = e
+                                operationTrace.record(
+                                    DiagnosticEventRecord(
+                                        opId = trajOpId,
+                                        timestampEpochMs = currentTimeMillis(),
+                                        operationKind = DiagnosticOperationKind.TARGET_VERIFY,
+                                        channel = DiagnosticChannel.CLOUD_RELAY,
+                                        method = "GetAllCascadeTrajectories",
+                                        hostTag = targetTag,
+                                        timings = DiagnosticPhaseTimings(totalMs = max(0L, currentTimeMillis() - callStartMs)),
+                                        failureCategory = DiagnosticFailureCategory.AUTH_ERROR,
+                                        httpStatus = 401,
+                                        stateTransition = "target-verify:auth-error",
+                                    ),
+                                )
+                                Result.failure(e)
+                            } catch (e: Throwable) {
+                                if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)) {
+                                    trajUnregistered = true
+                                }
+                                val (cat, code) = OperationDiagnosticTrace.classifyThrowable(e)
+                                operationTrace.record(
+                                    DiagnosticEventRecord(
+                                        opId = trajOpId,
+                                        timestampEpochMs = currentTimeMillis(),
+                                        operationKind = DiagnosticOperationKind.TARGET_VERIFY,
+                                        channel = DiagnosticChannel.CLOUD_RELAY,
+                                        method = "GetAllCascadeTrajectories",
+                                        hostTag = targetTag,
+                                        timings = DiagnosticPhaseTimings(totalMs = max(0L, currentTimeMillis() - callStartMs)),
+                                        failureCategory = cat,
+                                        httpStatus = code,
+                                        stateTransition = "target-verify:fail",
+                                    ),
+                                )
+                                Result.failure(e)
+                            }
+                        }
+
+                        // Register both in-flight primary RPCs so post-connect sync reuses whichever
+                        // branch is still in flight without firing a duplicate RPC.
+                        primarySyncCoalesceMutex.withLock {
+                            inFlightPrimaryWsByUuid[targetUuid] = capturedGen to wsDeferred
+                            inFlightPrimaryTrajByUuid[targetUuid] = capturedGen to trajDeferred
+                        }
+                        wsDeferred.invokeOnCompletion {
+                            bgScope.launch {
+                                primarySyncCoalesceMutex.withLock {
+                                    if (inFlightPrimaryWsByUuid[targetUuid]?.second === wsDeferred) {
+                                        inFlightPrimaryWsByUuid.remove(targetUuid)
+                                    }
                                 }
                             }
-                            isSelectedOnline = false
-                            recordHandshakeTrace("sync:unregistered")
+                        }
+                        trajDeferred.invokeOnCompletion {
+                            bgScope.launch {
+                                primarySyncCoalesceMutex.withLock {
+                                    if (inFlightPrimaryTrajByUuid[targetUuid]?.second === trajDeferred) {
+                                        inFlightPrimaryTrajByUuid.remove(targetUuid)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Also complete the race early if BOTH unary RPCs fail before timeout.
+                        val allFailedWatcher = bgScope.launch(callDispatcher) {
+                            val wsRes = runCatching { wsDeferred.await() }.getOrNull()
+                            val trajRes = runCatching { trajDeferred.await() }.getOrNull()
+                            if (wsRes?.isFailure == true && trajRes?.isFailure == true && !winnerSignal.isCompleted) {
+                                winnerSignal.cancel(CancellationException("All primary target verification RPCs failed"))
+                            }
+                        }
+
+                        val winner = try {
+                            withSafeTimeoutOrNull(primaryVerifyBudgetMs + 150L) {
+                                try {
+                                    winnerSignal.await()
+                                } catch (_: CancellationException) {
+                                    null
+                                }
+                            }
+                        } finally {
+                            allFailedWatcher.cancel()
+                            streamRelayJob.cancel()
+                            streamWaiter.cancel()
+                            primarySyncCoalesceMutex.withLock {
+                                activeTargetStreamWaiters[targetUuid]?.remove(streamWaiter)
+                                if (activeTargetStreamWaiters[targetUuid]?.isEmpty() == true) {
+                                    activeTargetStreamWaiters.remove(targetUuid)
+                                }
+                            }
+                        }
+
+                        wsUnauthorized?.let { throw it }
+                        trajUnauthorized?.let { throw it }
+
+                        if (winner != null) {
+                            targetVerified = true
+                            isSelectedOnline = true
+                            targetVerificationSource = winner.kind.sourceLabel
+                            targetLatencyMs = winner.targetLatencyMs
+                            targetEvidenceAgeMs = 0L
+                            resultSucceededUuids = listOf(targetUuid)
+
+                            // Opportunistically harvest the sibling ONLY if it completes almost immediately
+                            // (<= 25ms in production; 500ms on local loopback mock servers under CI load) —
+                            // never wait on a slow 6s branch!
+                            val siblingHarvestMs = if (isLoopbackRelayOrigin) 500L else 25L
+                            val wsOutcome = if (wsDeferred.isCompleted) {
+                                runCatching { wsDeferred.await() }.getOrNull()
+                            } else {
+                                withSafeTimeoutOrNull(siblingHarvestMs) { runCatching { wsDeferred.await() }.getOrNull() }
+                            }
+                            val trajOutcome = if (trajDeferred.isCompleted) {
+                                runCatching { trajDeferred.await() }.getOrNull()
+                            } else {
+                                withSafeTimeoutOrNull(siblingHarvestMs) { runCatching { trajDeferred.await() }.getOrNull() }
+                            }
+                            var trajSucceeded = false
+                            if (wsOutcome?.isSuccess == true) {
+                                resultWorkspaces = wsOutcome.getOrDefault(emptyList())
+                                resultAuthWorkspaceUuids = listOf(targetUuid)
+                            }
+                            if (trajOutcome?.isSuccess == true) {
+                                val trajList = trajOutcome.getOrDefault(emptyList())
+                                resultSummaries = trajList
+                                trajSucceeded = true
+                                if (isAuthoritativeLocalSummarySync(
+                                        trajSucceeded = true,
+                                        trajIsEmpty = trajList.isEmpty(),
+                                        jbOutcome = JetboxSnapshotOutcome(emptyList(), JetboxSnapshotStatus.SKIPPED),
+                                    )
+                                ) {
+                                    resultAuthSummaryUuids = listOf(targetUuid)
+                                }
+                            }
+
+                            // Non-blocking peek at Direct Cloud prewarm ONLY if already completed (0ms wait!).
+                            if (prewarmProjectsDeferred?.isCompleted == true) {
+                                resultCloudProjects = runCatching { prewarmProjectsDeferred.await() }.getOrNull()?.first.orEmpty()
+                            }
+                            if (prewarmSummariesDeferred?.isCompleted == true) {
+                                runCatching { prewarmSummariesDeferred.await() }.getOrNull()?.let { (sums, ok, hasMore) ->
+                                    resultCloudSummaries = sums
+                                    resultCloudSucceeded = ok
+                                    resultCloudHasMorePages = hasMore
+                                }
+                            }
+
+                            val peerReachableCount = allRelayInstances.count { it.uuid != targetUuid && it.status.isReachable }
+                            val wsReady = resultAuthWorkspaceUuids.contains(targetUuid)
+                            initialSyncCompleted = trajSucceeded && peerReachableCount == 0
+                            recordHandshakeTrace(
+                                "target:ok(${winner.kind.sourceLabel},${winner.targetLatencyMs ?: 0}ms," +
+                                    "ws=${if (wsReady) resultWorkspaces.size else "pending"}," +
+                                    "sum=${if (trajSucceeded) resultSummaries.size else "pending"})",
+                            )
                         } else {
-                            prewarmProjects = prewarmProjectsDeferred?.let { def ->
+                            // Neither primary target RPC nor target stream succeeded within verification budget.
+                            // NEVER claim local Desktop is verified online merely from ListInstances!
+                            targetVerified = false
+                            isSelectedOnline = false
+                            initialSyncCompleted = false
+                            if (wsUnregistered || trajUnregistered) {
+                                targetVerificationSource = "unregistered"
+                                val downgraded = markRelayInstancesDisconnected(setOf(targetUuid))
+                                allRelayInstances = downgraded.ifEmpty {
+                                    allRelayInstances.map { inst ->
+                                        if (inst.uuid == targetUuid) inst.copy(status = RelayInstanceStatus.DISCONNECTED) else inst
+                                    }
+                                }
+                                recordHandshakeTrace("sync:unregistered")
+                            } else {
+                                targetVerificationSource = "unverified"
+                                recordHandshakeTrace("sync:unverified(timeout=${primaryVerifyBudgetMs}ms)")
+                            }
+                            // Harvest Direct Cloud prewarm (<= 150ms) so Cloud-only mode remains independently
+                            // usable without ever masquerading as local Desktop online.
+                            resultCloudProjects = prewarmProjectsDeferred?.let { def ->
                                 runCatching { withSafeTimeoutOrNull(150L) { def.await() } }.getOrNull()?.first
                             }.orEmpty()
-                            val prewarmSumRes = prewarmSummariesDeferred?.let { def ->
+                            prewarmSummariesDeferred?.let { def ->
                                 runCatching { withSafeTimeoutOrNull(150L) { def.await() } }.getOrNull()
+                            }?.let { (sums, ok, hasMore) ->
+                                resultCloudSummaries = sums
+                                resultCloudSucceeded = ok
+                                resultCloudHasMorePages = hasMore
                             }
-                            if (prewarmSumRes != null) {
-                                prewarmSummaries = prewarmSumRes.first
-                                prewarmSucceeded = prewarmSumRes.second
-                                prewarmHasMorePages = prewarmSumRes.third
-                            }
-                            recordHandshakeTrace("sync:deferred(cloudSum=${prewarmSummaries.size},cloudProj=${prewarmProjects.size})")
                         }
-                        FederatedWorkspaceSyncResult(
-                            workspaces = emptyList(),
-                            summaries = prewarmSummaries,
-                            cloudProjects = prewarmProjects,
-                            availableRelayInstances = allRelayInstances,
-                            cloudSucceeded = prewarmSucceeded,
-                            latencyMs = max(1L, currentTimeMillis() - startMs).toInt(),
-                            hasMoreCloudPages = prewarmSucceeded && (prewarmHasMorePages || hasPendingCloudConversationsPage()),
-                            authoritativeSummaryInstanceUuids = emptyList(),
-                            authoritativeWorkspaceInstanceUuids = emptyList(),
-                        )
                     }
-                } finally {
-                    prewarmProjectsDeferred?.cancel()
-                    prewarmSummariesDeferred?.cancel()
+                } else {
+                    // Selected host is offline or Cloud-only mode: verify Direct Cloud independently.
+                    targetVerified = false
+                    isSelectedOnline = false
+                    targetVerificationSource = if (selectedUuid == "antigravity-cloud") "cloud_only" else "host_offline"
+                    val cloudWaitMs = minOf(primaryVerifyBudgetMs, 3_500L)
+                    resultCloudProjects = prewarmProjectsDeferred?.let { def ->
+                        runCatching { withSafeTimeoutOrNull(cloudWaitMs) { def.await() } }.getOrNull()?.first
+                    }.orEmpty()
+                    prewarmSummariesDeferred?.let { def ->
+                        runCatching { withSafeTimeoutOrNull(cloudWaitMs) { def.await() } }.getOrNull()
+                    }?.let { (sums, ok, hasMore) ->
+                        resultCloudSummaries = sums
+                        resultCloudSucceeded = ok
+                        resultCloudHasMorePages = hasMore
+                    }
+                    initialSyncCompleted = resultCloudSucceeded
+                    recordHandshakeTrace("sync:cloudOnly(sum=${resultCloudSummaries.size},proj=${resultCloudProjects.size})")
+                }
+
+                FederatedWorkspaceSyncResult(
+                    workspaces = resultWorkspaces,
+                    summaries = resultSummaries + resultCloudSummaries,
+                    cloudProjects = resultCloudProjects,
+                    availableRelayInstances = allRelayInstances,
+                    succeededInstanceUuids = resultSucceededUuids,
+                    cloudSucceeded = resultCloudSucceeded,
+                    latencyMs = targetLatencyMs ?: controlPlaneRttMs ?: 0,
+                    hasMoreCloudPages = resultCloudSucceeded && (resultCloudHasMorePages || hasPendingCloudConversationsPage()),
+                    authoritativeSummaryInstanceUuids = resultAuthSummaryUuids,
+                    authoritativeWorkspaceInstanceUuids = resultAuthWorkspaceUuids,
+                )
+            } finally {
+                // Cancel unconsumed Direct Cloud prewarms only if this coroutine was cancelled or target failed auth;
+                // otherwise let completed results stay cached without blocking return.
+                if (prewarmProjectsDeferred?.isCompleted == false) {
+                    prewarmProjectsDeferred.cancel()
+                }
+                if (prewarmSummariesDeferred?.isCompleted == false) {
+                    prewarmSummariesDeferred.cancel()
                 }
             }
         } else {
             initialSyncCompleted = true
-            fetchFederatedWorkspacesAndSummaries(
+            val directRes = fetchFederatedWorkspacesAndSummaries(
                 skipRelayListRefresh = false,
                 targetInstanceUuid = null,
                 includeLocal = true,
                 includeCloud = true,
                 includeJetboxSnapshot = true,
             )
+            targetVerified = true
+            targetVerificationSource = "direct_host"
+            targetLatencyMs = max(1L, currentTimeMillis() - startMs).toInt()
+            targetEvidenceAgeMs = 0L
+            directRes
         }
 
         val latestInstances = federated.availableRelayInstances.ifEmpty {
@@ -4149,6 +4614,7 @@ public class AntigravityKmpRpcClient(
             val matchedInLatest = latestInstances.firstOrNull { it.uuid == effectiveUuid }
             if (matchedInLatest != null && !matchedInLatest.status.isReachable) {
                 isSelectedOnline = false
+                targetVerified = false
             }
         }
         val cloudReachable = if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
@@ -4159,10 +4625,10 @@ public class AntigravityKmpRpcClient(
                 isDirectCloudRecentlyVerified()
             when {
                 verifiedDirectCloud -> true
-                anyLocalOnline -> true
+                anyLocalOnline && targetVerified -> true
                 else -> if (hasHandshakeBudgetAtLeast(1_200L)) {
                     probeDirectOnePlatformCloudLiveness(
-                        timeoutMs = remainingHandshakeBudgetMs(minMs = 1_000L, maxMs = 5_000L),
+                        timeoutMs = remainingHandshakeBudgetMs(minMs = 1_000L, maxMs = 3_500L),
                     )
                 } else {
                     false
@@ -4171,10 +4637,16 @@ public class AntigravityKmpRpcClient(
         } else {
             isSelectedOnline
         }
-        val elapsedMs = max(1L, currentTimeMillis() - startMs).toInt()
-        recordHandshakeTrace("verify:done(local=$isSelectedOnline,cloud=$cloudReachable)")
+        val totalHandshakeElapsedMs = max(1L, currentTimeMillis() - startMs).toInt()
+        val reportedLatencyMs = when {
+            targetLatencyMs != null && targetLatencyMs > 0 -> targetLatencyMs
+            channel != RemoteConnectionChannel.CLOUD_RELAY -> totalHandshakeElapsedMs
+            controlPlaneRttMs != null && controlPlaneRttMs > 0 -> controlPlaneRttMs
+            else -> 0
+        }
+        recordHandshakeTrace("verify:done(local=$isSelectedOnline,verified=$targetVerified,cloud=$cloudReachable)")
         return BackendHandshakeResult(
-            latencyMs = elapsedMs,
+            latencyMs = reportedLatencyMs,
             workspaces = federated.workspaces,
             summaries = federated.summaries,
             cloudProjects = federated.cloudProjects,
@@ -4184,7 +4656,7 @@ public class AntigravityKmpRpcClient(
             resolvedAuthUser = if (channel == RemoteConnectionChannel.CLOUD_RELAY) currentAuthUser() else null,
             resolvedRelayApiKey = if (channel == RemoteConnectionChannel.CLOUD_RELAY) currentRelayApiKey() else null,
             availableRelayInstances = latestInstances,
-            isSelectedHostOnline = isSelectedOnline,
+            isSelectedHostOnline = isSelectedOnline && targetVerified,
             isCloudReachable = cloudReachable,
             succeededInstanceUuids = federated.succeededInstanceUuids,
             initialSyncCompleted = initialSyncCompleted,
@@ -4192,6 +4664,13 @@ public class AntigravityKmpRpcClient(
             authoritativeSummaryInstanceUuids = federated.effectiveAuthoritativeSummaryInstanceUuids(),
             cloudSummariesSucceeded = federated.cloudSucceeded,
             authoritativeWorkspaceInstanceUuids = federated.effectiveAuthoritativeWorkspaceInstanceUuids(),
+            controlPlaneRttMs = controlPlaneRttMs,
+            targetLatencyMs = targetLatencyMs,
+            handshakeTotalMs = totalHandshakeElapsedMs,
+            targetVerified = targetVerified,
+            targetVerificationSource = targetVerificationSource,
+            targetEvidenceAgeMs = targetEvidenceAgeMs,
+            handshakeTraceSummary = currentHandshakeDiagnostic(),
         )
     }
 
@@ -4203,20 +4682,24 @@ public class AntigravityKmpRpcClient(
         totalBudgetMs: Long? = null,
         preferredTargetUuid: String? = null,
         deadline: MonotonicOperationDeadline? = null,
+        deadlineBudget: OperationDeadlineBudget? = null,
+        prioritizeSelectedTargetOnly: Boolean = false,
     ): HostReachabilityProbeResult {
         val startMs = currentTimeMillis()
         val effectiveDeadline = deadline
         val probeStartMonoMs = monotonicClockMs()
         val effectiveTotalBudgetMs = (
             totalBudgetMs
+                ?: deadlineBudget?.remainingMs()
                 ?: effectiveDeadline?.remainingMs()
                 ?: if (verifyEndToEnd) explicitProbeBudgetMs else lightweightProbeBudgetMs
             ).coerceAtLeast(500L)
         val probeDeadlineMonoMs = probeStartMonoMs + effectiveTotalBudgetMs
         fun remainingProbeBudgetMs(): Long {
-            val localRem = (probeDeadlineMonoMs - monotonicClockMs()).coerceAtLeast(0L)
-            val externalRem = effectiveDeadline?.remainingMs()
-            return if (externalRem != null) minOf(localRem, externalRem).coerceAtLeast(0L) else localRem
+            var rem = (probeDeadlineMonoMs - monotonicClockMs()).coerceAtLeast(0L)
+            effectiveDeadline?.remainingMs()?.let { rem = minOf(rem, it).coerceAtLeast(0L) }
+            deadlineBudget?.remainingMs()?.let { rem = minOf(rem, it).coerceAtLeast(0L) }
+            return rem
         }
         if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
             val prev = currentCachedRelayInstances()
@@ -4227,6 +4710,7 @@ public class AntigravityKmpRpcClient(
                 ?.takeIf { it.isNotEmpty() && !isWildcardRelayIdentifier(it) }
             val currentActiveUuid = explicitTargetUuid ?: currentResolvedInstanceUuid()
                 ?.takeIf { it.isNotBlank() && !isWildcardRelayIdentifier(it) }
+            val resolveStartMs = currentTimeMillis()
             val listStageTimeoutMs = minOf(
                 remainingProbeBudgetMs(),
                 if (verifyEndToEnd) 3_500L else 2_500L,
@@ -4257,20 +4741,29 @@ public class AntigravityKmpRpcClient(
                             relayMetadataChanged = false,
                             isSelectedHostOnline = false,
                             isCloudReachable = true,
+                            controlPlaneRttMs = max(1L, currentTimeMillis() - resolveStartMs).toInt(),
+                            targetLatencyMs = null,
+                            targetVerified = false,
+                            targetVerificationSource = "cloud_only",
                         )
                     }
                 }
                 throw e
             }
+            val controlRttMs = max(1L, currentTimeMillis() - resolveStartMs).toInt()
             var updatedInstances = resolution.allInstances
             var selectedInst = resolution.selected
+            var targetLatencyMs: Int? = null
+            var targetVerified = false
+            var targetVerificationSource: String? = null
+            var targetEvidenceAgeMs: Long? = null
 
             // Prune end-to-end liveness timestamps & transient failure counters for instances no longer reported reachable.
             // When `preserveLiveCacheOnOffline` is set (soft-offline first probe before the 2.5s confirmation recheck),
             // preserve previously-reachable cache entries & known-live timestamps so concurrent sends/syncs do not hit
             // a premature local 503 and the confirmation recheck retains its WebChannel reconnect grace retry.
             val reachableNowIds = updatedInstances.filter { it.status.isReachable }.map { it.uuid }.toSet()
-            val (recentlyVerifiedIds, knownLiveIds) = stateMutex.withLock {
+            val (recentlyVerifiedAgeByUuid, knownLiveIds) = stateMutex.withLock {
                 if (preserveLiveCacheOnOffline && prevReachableByUuid.isNotEmpty()) {
                     val preservedCache = cachedRelayInstances.map { inst ->
                         val prevLive = prevReachableByUuid[inst.uuid]
@@ -4291,15 +4784,19 @@ public class AntigravityKmpRpcClient(
                         timedOutInstanceUntilMsByUuid.remove(uuid)
                     }
                 }
-                val recent = reachableNowIds.filter { uuid ->
+                val recentAges = linkedMapOf<String, Long>()
+                for (uuid in reachableNowIds) {
                     val verifiedAt = lastEndToEndVerifiedAtMsByUuid[uuid]
-                    verifiedAt != null && startMs >= verifiedAt && (startMs - verifiedAt) < endToEndFreshnessWindowMs
-                }.toSet()
+                    if (verifiedAt != null && startMs >= verifiedAt && (startMs - verifiedAt) < endToEndFreshnessWindowMs) {
+                        recentAges[uuid] = startMs - verifiedAt
+                    }
+                }
                 val knownLive = reachableNowIds.filter { uuid ->
                     lastEndToEndVerifiedAtMsByUuid.containsKey(uuid)
                 }.toSet()
-                recent to knownLive
+                recentAges to knownLive
             }
+            val recentlyVerifiedIds = recentlyVerifiedAgeByUuid.keys
 
             // Verify end-to-end when explicitly requested (e.g. offline recovery / settings refresh / foreground resume),
             // when a previously disconnected/failed instance reappears as CONNECTED in stale ListInstances, OR
@@ -4307,11 +4804,15 @@ public class AntigravityKmpRpcClient(
             // Crucially, only DEFINITELY_OFFLINE (INSTANCE_NOT_REGISTERED) downgrades on strike 1; transient timeouts/blips
             // require 2 consecutive failures for known-live hosts and never poison all cachedRelayInstances into a fake 503.
             // Every stage shares ONE monotonic deadline budget (`effectiveTotalBudgetMs`), and the active/selected host
-            // is probed independently so a slow peer host can NEVER block its result behind an `awaitAll`.
+            // is probed independently (or exclusively when `prioritizeSelectedTargetOnly` is set) so a slow peer host
+            // can NEVER block its result behind an `awaitAll`.
             val candidateReachable = updatedInstances.filter { it.status.isReachable }
-            // When an explicit target UUID is pinned without cross-host fallback, probe ONLY that target
-            // so a slow/dead secondary peer NEVER blocks recovery of the user-selected target via `awaitAll()`.
-            val scopedCandidates = if (explicitTargetUuid != null && !allowCrossHostFallback) {
+            // When an explicit target UUID is pinned without cross-host fallback, OR foreground resume
+            // prioritizes the selected target, probe ONLY that target so a slow/dead secondary peer
+            // NEVER blocks recovery of the user-selected target via `awaitAll()`.
+            val scopedCandidates = if ((prioritizeSelectedTargetOnly && selectedInst.status.isReachable) ||
+                (explicitTargetUuid != null && !allowCrossHostFallback)
+            ) {
                 candidateReachable.filter { it.uuid == selectedInst.uuid }
             } else {
                 candidateReachable
@@ -4325,21 +4826,27 @@ public class AntigravityKmpRpcClient(
                         heartbeatArbiter?.shouldBypassFreshEvidenceReuse(inst.uuid) == true
                 }
             }
+            if (toProbe.isEmpty() && selectedInst.status.isReachable && selectedInst.uuid in recentlyVerifiedIds) {
+                targetVerified = true
+                targetVerificationSource = "fresh_evidence"
+                targetEvidenceAgeMs = recentlyVerifiedAgeByUuid[selectedInst.uuid]
+            }
             if (toProbe.isNotEmpty() && remainingProbeBudgetMs() > 0L) {
                 val activeInst = toProbe.firstOrNull { it.uuid == selectedInst.uuid }
                 val peerInsts = toProbe.filter { it.uuid != selectedInst.uuid }
                 val perAttemptStageCapMs = if (verifyEndToEnd) 3_500L else 2_500L
 
                 val provisionalMutex = Mutex()
-                val provisionalPeerOutcomes = mutableMapOf<String, RelayLivenessOutcome>()
+                val provisionalPeerOutcomes = mutableMapOf<String, Pair<RelayLivenessOutcome, Int>>()
                 suspend fun probeOneWithinBudget(
                     inst: RelayInstanceInfo,
                     recordProvisional: Boolean = false,
-                ): Pair<String, RelayLivenessOutcome> {
+                ): Triple<String, RelayLivenessOutcome, Int> {
                     val invalidateOnOffline = !preserveLiveCacheOnOffline || inst.uuid !in prevReachableByUuid
+                    val instStartMonoMs = monotonicClockMs()
                     val firstBudgetMs = minOf(remainingProbeBudgetMs(), perAttemptStageCapMs)
                     if (firstBudgetMs <= 0L) {
-                        return inst.uuid to RelayLivenessOutcome.TRANSIENT_FAILURE
+                        return Triple(inst.uuid, RelayLivenessOutcome.TRANSIENT_FAILURE, max(1L, monotonicClockMs() - instStartMonoMs).toInt())
                     }
                     var outcome = withSafeTimeoutOrNull(firstBudgetMs) {
                         probeRelayInstanceLiveness(
@@ -4349,7 +4856,9 @@ public class AntigravityKmpRpcClient(
                         )
                     } ?: RelayLivenessOutcome.TRANSIENT_FAILURE
                     if (recordProvisional) {
-                        provisionalMutex.withLock { provisionalPeerOutcomes[inst.uuid] = outcome }
+                        provisionalMutex.withLock {
+                            provisionalPeerOutcomes[inst.uuid] = outcome to max(1L, monotonicClockMs() - instStartMonoMs).toInt()
+                        }
                     }
                     val allowUnregisteredGraceRetry = inst.uuid in knownLiveIds ||
                         (verifyEndToEnd && inst.uuid !in prevDisconnectedUuids)
@@ -4369,7 +4878,9 @@ public class AntigravityKmpRpcClient(
                                 )
                             } ?: RelayLivenessOutcome.TRANSIENT_FAILURE
                             if (recordProvisional) {
-                                provisionalMutex.withLock { provisionalPeerOutcomes[inst.uuid] = outcome }
+                                provisionalMutex.withLock {
+                                    provisionalPeerOutcomes[inst.uuid] = outcome to max(1L, monotonicClockMs() - instStartMonoMs).toInt()
+                                }
                             }
                             if (outcome != RelayLivenessOutcome.DEFINITELY_OFFLINE) break
                         }
@@ -4387,15 +4898,24 @@ public class AntigravityKmpRpcClient(
                                     )
                                 } ?: RelayLivenessOutcome.TRANSIENT_FAILURE
                                 if (recordProvisional) {
-                                    provisionalMutex.withLock { provisionalPeerOutcomes[inst.uuid] = outcome }
+                                    provisionalMutex.withLock {
+                                        provisionalPeerOutcomes[inst.uuid] = outcome to max(1L, monotonicClockMs() - instStartMonoMs).toInt()
+                                    }
                                 }
                             }
                         }
                     }
-                    return inst.uuid to outcome
+                    val probeElapsedMs = max(1L, monotonicClockMs() - instStartMonoMs).toInt()
+                    if (outcome == RelayLivenessOutcome.ALIVE) {
+                        heartbeatArbiter?.recordTargetBusinessEvidence(
+                            hostId = inst.uuid,
+                            kind = ConnectionEvidenceKind.TARGET_BUSINESS_RPC,
+                        )
+                    }
+                    return Triple(inst.uuid, outcome, probeElapsedMs)
                 }
 
-                val probeOutcomes = mutableListOf<Pair<String, RelayLivenessOutcome>>()
+                val probeOutcomes = mutableListOf<Triple<String, RelayLivenessOutcome, Int>>()
                 coroutineScope {
                     val activeDeferred = activeInst?.let { async { probeOneWithinBudget(it, recordProvisional = false) } }
                     val peerDeferreds = peerInsts.map { peer -> peer.uuid to async { probeOneWithinBudget(peer, recordProvisional = true) } }
@@ -4405,9 +4925,9 @@ public class AntigravityKmpRpcClient(
                         for ((peerUuid, deferred) in peerDeferreds) {
                             if (deferred.isCompleted && !deferred.isCancelled) {
                                 try {
-                                    val pair = deferred.await()
-                                    probeOutcomes.add(pair)
-                                    recordedUuids.add(pair.first)
+                                    val triple = deferred.await()
+                                    probeOutcomes.add(triple)
+                                    recordedUuids.add(triple.first)
                                 } catch (e: AntigravityRpcError.Unauthorized) {
                                     peerDeferreds.forEach { (_, d) -> d.cancel() }
                                     throw e
@@ -4422,7 +4942,7 @@ public class AntigravityKmpRpcClient(
                             if (peerUuid !in recordedUuids) {
                                 val provisional = provisionalMutex.withLock { provisionalPeerOutcomes[peerUuid] }
                                 if (provisional != null) {
-                                    probeOutcomes.add(peerUuid to provisional)
+                                    probeOutcomes.add(Triple(peerUuid, provisional.first, provisional.second))
                                     recordedUuids.add(peerUuid)
                                 }
                             }
@@ -4435,7 +4955,11 @@ public class AntigravityKmpRpcClient(
                             withSafeTimeoutOrNull(activeRem) { activeDeferred.await() }
                         } else {
                             null
-                        } ?: (activeInst.uuid to RelayLivenessOutcome.TRANSIENT_FAILURE)
+                        } ?: Triple(
+                            activeInst.uuid,
+                            RelayLivenessOutcome.TRANSIENT_FAILURE,
+                            max(1L, monotonicClockMs() - probeStartMonoMs).toInt(),
+                        )
                         if (!activeDeferred.isCompleted) activeDeferred.cancel()
                         probeOutcomes.add(activeOutcome)
 
@@ -4443,13 +4967,18 @@ public class AntigravityKmpRpcClient(
                             // Active host is confirmed ALIVE: publish immediately and never block behind slow peers.
                             onProbeActiveHostResolved?.invoke(
                                 HostReachabilityProbeResult(
-                                    latencyMs = max(1L, monotonicClockMs() - probeStartMonoMs).toInt(),
+                                    latencyMs = activeOutcome.third,
                                     availableRelayInstances = updatedInstances,
                                     activeRelayInstance = selectedInst,
                                     relayTopologyChanged = false,
                                     relayMetadataChanged = false,
                                     isSelectedHostOnline = true,
-                                    isCloudReachable = true,
+                                    isCloudReachable = isDirectCloudRecentlyVerified(startMs),
+                                    controlPlaneRttMs = controlRttMs,
+                                    targetLatencyMs = activeOutcome.third,
+                                    targetVerified = true,
+                                    targetVerificationSource = "target_rpc:GetWorkspaceInfos",
+                                    targetEvidenceAgeMs = 0L,
                                 ),
                             )
                             val fastJoinMs = minOf(remainingProbeBudgetMs(), probePeerFastJoinCapMs)
@@ -4492,10 +5021,16 @@ public class AntigravityKmpRpcClient(
                 val definitelyFailedUuids = mutableSetOf<String>()
                 val transientFailedOnlineCandidates = mutableSetOf<String>()
                 stateMutex.withLock {
-                    for ((uuid, outcome) in probeOutcomes) {
+                    for ((uuid, outcome, probeElapsedMs) in probeOutcomes) {
                         when (outcome) {
                             RelayLivenessOutcome.ALIVE -> {
                                 consecutiveTransientProbeFailuresByUuid.remove(uuid)
+                                if (uuid == selectedInst.uuid) {
+                                    targetVerified = true
+                                    targetLatencyMs = probeElapsedMs
+                                    targetVerificationSource = "target_rpc:GetWorkspaceInfos"
+                                    targetEvidenceAgeMs = 0L
+                                }
                             }
                             RelayLivenessOutcome.DEFINITELY_OFFLINE -> {
                                 consecutiveTransientProbeFailuresByUuid.remove(uuid)
@@ -4504,8 +5039,16 @@ public class AntigravityKmpRpcClient(
                                 }
                                 failedUuids.add(uuid)
                                 definitelyFailedUuids.add(uuid)
+                                if (uuid == selectedInst.uuid) {
+                                    targetVerified = false
+                                    targetVerificationSource = "unregistered"
+                                }
                             }
                             RelayLivenessOutcome.TRANSIENT_FAILURE -> {
+                                if (uuid == selectedInst.uuid) {
+                                    targetVerified = false
+                                    targetVerificationSource = "unverified"
+                                }
                                 if (uuid in prevDisconnectedUuids) {
                                     failedUuids.add(uuid)
                                 } else if (verifyEndToEnd && uuid !in knownLiveIds) {
@@ -4589,13 +5132,18 @@ public class AntigravityKmpRpcClient(
             val prevNames = prev.map { it.uuid to it.name }.toSet()
             val nextNames = updatedInstances.map { it.uuid to it.name }.toSet()
             return HostReachabilityProbeResult(
-                latencyMs = elapsedMs,
+                latencyMs = targetLatencyMs ?: controlRttMs,
                 availableRelayInstances = updatedInstances,
                 activeRelayInstance = selectedInst,
                 relayTopologyChanged = prevUuids != nextUuids,
                 relayMetadataChanged = prevNames != nextNames,
                 isSelectedHostOnline = selectedInst.status.isReachable,
                 isCloudReachable = cloudReachable,
+                controlPlaneRttMs = controlRttMs,
+                targetLatencyMs = targetLatencyMs,
+                targetVerified = targetVerified,
+                targetVerificationSource = targetVerificationSource,
+                targetEvidenceAgeMs = targetEvidenceAgeMs,
             )
         }
         // Direct LAN lightweight reachability check (strictly bounded by monotonic probe budget)
@@ -4607,6 +5155,10 @@ public class AntigravityKmpRpcClient(
             latencyMs = elapsedMs,
             isSelectedHostOnline = true,
             isCloudReachable = true,
+            targetLatencyMs = elapsedMs,
+            targetVerified = true,
+            targetVerificationSource = "direct_host",
+            targetEvidenceAgeMs = 0L,
         )
     }
 
@@ -5477,7 +6029,28 @@ public class AntigravityKmpRpcClient(
                         operationTrace.recordWorkspaceInfosAttempt(WorkspaceProbeSource.LOW_LEVEL_RETRY)
                     }
                     if (transportRetryDelayMs > 0L) delay(OperationBudgetPolicy.jitteredDelayMs(transportRetryDelayMs))
-                    postWithKey(activeApiKey).also { recordPhoneToGoogleHttpResponse() }
+                    val retry = try {
+                        postWithKey(activeApiKey)
+                    } catch (retryError: Throwable) {
+                        // A route change can outlast the first 250 ms retry. Only replay creation
+                        // when BOTH attempts failed before connecting, never on uncertain delivery.
+                        if (method != "StartCascade" || !isPreConnect ||
+                            retryError is CancellationException || retryError is AntigravityRpcError ||
+                            !isPreConnectTransportError(retryError)
+                        ) {
+                            throw retryError
+                        }
+                        delay(OperationBudgetPolicy.jitteredDelayMs(1_500L))
+                        resetTransportConnectionPool(
+                            reason = "proxy_preconnect_write_retry_$method",
+                            force = false,
+                            includeStreaming = false,
+                            error = retryError,
+                            hostId = targetUuid,
+                        )
+                        postWithKey(activeApiKey)
+                    }
+                    retry.also { recordPhoneToGoogleHttpResponse() }
                 } else {
                     throw e
                 }
@@ -5940,8 +6513,26 @@ public class AntigravityKmpRpcClient(
         originHostName: String? = null,
         perCallTimeoutMs: Long? = null,
         allowTimeoutPoolResetRetry: Boolean = true,
+        reuseInFlightPrimary: Boolean = true,
         allowMicroCacheWithTimeout: Boolean = false,
     ): List<WorkspaceInfo> {
+        val effectiveUuid = instanceUuidOverride ?: currentResolvedInstanceUuid()
+        if (reuseInFlightPrimary && effectiveUuid != null) {
+            val currentGen = currentReadConnectionGeneration()
+            val inFlight = primarySyncCoalesceMutex.withLock {
+                inFlightPrimaryWsByUuid[effectiveUuid]?.takeIf { it.first == currentGen }?.second
+            }
+            if (inFlight != null) {
+                operationTrace.recordSharedReadHit()
+                val res = if (perCallTimeoutMs != null) {
+                    withSafeTimeoutOrNull(perCallTimeoutMs) { inFlight.await() }
+                        ?: throw AntigravityRpcError.HttpError(504, "Coalesced GetWorkspaceInfos timed out")
+                } else {
+                    inFlight.await()
+                }
+                return res.getOrThrow()
+            }
+        }
         val res = callUnaryJsonInternal(
             "GetWorkspaceInfos",
             instanceUuidOverride = instanceUuidOverride,
@@ -5950,7 +6541,6 @@ public class AntigravityKmpRpcClient(
             allowMicroCacheWithTimeout = allowMicroCacheWithTimeout,
         )
         val arr = (res["workspaces"] as? JsonArray) ?: (res["workspaceInfos"] as? JsonArray) ?: return emptyList()
-        val effectiveUuid = instanceUuidOverride ?: currentResolvedInstanceUuid()
         return arr.mapNotNull {
             JsonStepAndSummaryDecoder.decodeWorkspaceInfo(
                 element = it,
@@ -5976,8 +6566,26 @@ public class AntigravityKmpRpcClient(
         originHostName: String? = null,
         perCallTimeoutMs: Long? = null,
         allowTimeoutPoolResetRetry: Boolean = true,
+        reuseInFlightPrimary: Boolean = true,
         allowMicroCacheWithTimeout: Boolean = false,
     ): List<CascadeSummary> {
+        val effectiveUuid = instanceUuidOverride ?: currentResolvedInstanceUuid()
+        if (reuseInFlightPrimary && effectiveUuid != null) {
+            val currentGen = currentReadConnectionGeneration()
+            val inFlight = primarySyncCoalesceMutex.withLock {
+                inFlightPrimaryTrajByUuid[effectiveUuid]?.takeIf { it.first == currentGen }?.second
+            }
+            if (inFlight != null) {
+                operationTrace.recordSharedReadHit()
+                val res = if (perCallTimeoutMs != null) {
+                    withSafeTimeoutOrNull(perCallTimeoutMs) { inFlight.await() }
+                        ?: throw AntigravityRpcError.HttpError(504, "Coalesced GetAllCascadeTrajectories timed out")
+                } else {
+                    inFlight.await()
+                }
+                return res.getOrThrow()
+            }
+        }
         val res = callUnaryJsonInternal(
             "GetAllCascadeTrajectories",
             instanceUuidOverride = instanceUuidOverride,
@@ -5986,7 +6594,6 @@ public class AntigravityKmpRpcClient(
             allowMicroCacheWithTimeout = allowMicroCacheWithTimeout,
         )
         val nowMs = currentTimeMillis()
-        val effectiveUuid = instanceUuidOverride ?: currentResolvedInstanceUuid()
         val effectiveHost = originHostName ?: host.hostname
 
         val (decodedSummaries, _) = JsonStepAndSummaryDecoder.decodeTrajectorySummariesResponse(
@@ -22047,6 +22654,7 @@ public class AntigravityKmpRpcClient(
     public fun close() {
         readRequestCoordinator.shutdownNow()
         relaySegmentProbeScope.cancel()
+        managedAsyncScope.cancel()
         if (ownsHttpClients) {
             runCatching { httpClient.close() }
             runCatching { streamingHttpClient.close() }

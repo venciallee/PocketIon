@@ -170,11 +170,17 @@ fun TurnDiffReviewScreen(
     var hasFinishedInitialLoad by remember(activeCascadeId) { mutableStateOf(false) }
 
     val loadDiffs: suspend () -> Unit = {
+        val started = android.os.SystemClock.elapsedRealtime()
+        var outcome = "cancelled"
         try {
             coordinator.reviewStore.hydrateFromStepsIfEmpty(chatState.activeSteps)
             val client = coordinator.connectionStore.activeClient()
             hostSupportsGitVcs = client?.capabilityProfile()?.supportState(HostCapability.GIT_VCS) ==
                 CapabilitySupportState.SUPPORTED
+            coordinator.connectionStore.recordDiagnosticEvent(
+                "Diff.start",
+                "client=${client != null} steps=${chatState.activeSteps.size}",
+            )
             coordinator.reviewStore.refreshTurnDiff(
                 client = client,
                 cascadeId = activeCascadeId,
@@ -182,12 +188,24 @@ fun TurnDiffReviewScreen(
                 instanceUuidOverride = activeSummary?.originInstanceUuid,
                 isCloudHint = activeSummary?.isCloud == true,
             )
+            val failure = coordinator.reviewStore.state.value.turnDiffLoadFailure
+            outcome = when {
+                client == null -> "noClient"
+                failure != null -> "failed kind=${failure.kind}"
+                else -> "resolved"
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
-            // refreshTurnDiff reports request failures via reviewState.turnDiffLoadFailure
+            outcome = "failed"
         } finally {
             hasFinishedInitialLoad = true
+            val files = coordinator.reviewStore.state.value.diffs
+            val elapsed = android.os.SystemClock.elapsedRealtime() - started
+            coordinator.connectionStore.recordDiagnosticEvent(
+                "Diff.end",
+                "$outcome files=${files.size} lines=${files.sumOf { it.lines.size }} elapsedMs=$elapsed",
+            )
         }
     }
 
@@ -218,11 +236,11 @@ fun TurnDiffReviewScreen(
         mutableStateOf(setOf(initial))
     }
 
-    val listItems = remember(diffs, expandedFileIndices, reviewState.isLoadingTurnDiff, isVerify) {
+    val listItems = remember(diffs, expandedFileIndices, isLoadingDiffs, isVerify) {
         buildDiffListItems(
             diffs = diffs,
             expandedFileIndices = expandedFileIndices,
-            isLoadingLines = reviewState.isLoadingTurnDiff,
+            isLoadingLines = isLoadingDiffs,
             isVerify = isVerify,
         )
     }
@@ -517,7 +535,7 @@ fun TurnDiffReviewScreen(
                                     key = listItem.key,
                                     contentType = "missing",
                                 ) {
-                                    Box(
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = spacing.s12)
@@ -526,12 +544,19 @@ fun TurnDiffReviewScreen(
                                     ) {
                                         Text(
                                             text = tr(
-                                                "Patch lines were not returned by this host for this file.",
-                                                "当前主机未返回此文件的逐行变更内容。",
+                                                "Line changes are unavailable for this file.",
+                                                "暂时无法显示此文件的逐行变更。",
                                             ),
                                             style = style.typography.secondary,
                                             color = colors.inkSecondary,
                                         )
+                                        if (loadFailure == null) {
+                                            PocketIonTextActionButton(
+                                                text = tr("Retry", "重试"),
+                                                onClick = retryLoad,
+                                                tint = colors.inkReading,
+                                            )
+                                        }
                                     }
                                 }
 
@@ -890,14 +915,17 @@ private fun DiffSummaryProportionalHeader(
         Text(
             text = buildAnnotatedString {
                 withStyle(SpanStyle(color = colors.inkSecondary)) {
-                    append("$fileLabel · ")
+                    append(fileLabel)
                 }
-                withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = colors.diffAdditionText)) {
-                    append("+$additions")
-                }
-                append(" ")
-                withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = colors.diffDeletionText)) {
-                    append("−$deletions")
+                if (additions > 0 || deletions > 0) {
+                    append(" · ")
+                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = colors.diffAdditionText)) {
+                        append("+$additions")
+                    }
+                    append(" ")
+                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = colors.diffDeletionText)) {
+                        append("−$deletions")
+                    }
                 }
                 withStyle(SpanStyle(color = colors.inkSecondary)) {
                     append(" · $scopeLabel")
@@ -1019,22 +1047,24 @@ private fun DiffCollapsibleFileHeader(
                 }
             }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(spacing.s4),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "+${diff.additions}",
-                    style = style.typography.mono12.copy(fontWeight = FontWeight.Medium),
-                    color = colors.diffAdditionText,
-                    maxLines = 1,
-                )
-                Text(
-                    text = "−${diff.deletions}",
-                    style = style.typography.mono12.copy(fontWeight = FontWeight.Medium),
-                    color = colors.diffDeletionText,
-                    maxLines = 1,
-                )
+            if (diff.additions > 0 || diff.deletions > 0) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(spacing.s4),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "+${diff.additions}",
+                        style = style.typography.mono12.copy(fontWeight = FontWeight.Medium),
+                        color = colors.diffAdditionText,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "−${diff.deletions}",
+                        style = style.typography.mono12.copy(fontWeight = FontWeight.Medium),
+                        color = colors.diffDeletionText,
+                        maxLines = 1,
+                    )
+                }
             }
 
             if (canRevert) {
@@ -1193,17 +1223,19 @@ private fun GoToFileSheet(
                         )
                     },
                     trailingContent = {
-                        Row(horizontalArrangement = Arrangement.spacedBy(spacing.s4)) {
-                            Text(
-                                text = "+${diff.additions}",
-                                style = style.typography.mono12.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.diffAdditionText,
-                            )
-                            Text(
-                                text = "−${diff.deletions}",
-                                style = style.typography.mono12.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.diffDeletionText,
-                            )
+                        if (diff.additions > 0 || diff.deletions > 0) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(spacing.s4)) {
+                                Text(
+                                    text = "+${diff.additions}",
+                                    style = style.typography.mono12.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.diffAdditionText,
+                                )
+                                Text(
+                                    text = "−${diff.deletions}",
+                                    style = style.typography.mono12.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.diffDeletionText,
+                                )
+                            }
                         }
                     },
                 )
