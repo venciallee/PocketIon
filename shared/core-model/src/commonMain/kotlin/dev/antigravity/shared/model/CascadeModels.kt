@@ -2738,6 +2738,14 @@ public sealed interface CascadeTimelineRow {
         override val id: String get() = group.id
     }
 
+    public data class ToolGroup(
+        override val id: String,
+        public val count: Int,
+        public val commands: Boolean,
+        public val live: Boolean,
+        public val expanded: Boolean,
+    ) : CascadeTimelineRow
+
     public data class EvidenceStepRow(
         public val groupId: String,
         public val step: CascadeStep,
@@ -2787,7 +2795,26 @@ public sealed interface CascadeTimelineRow {
                                 total > initialExpandedStepLimit &&
                                 item.id !in revealedFullEvidenceGroupIds
                             val displayedCount = if (shouldTruncate) initialExpandedStepLimit!! else total
+                            // Preserve source order and retry identity. Omit redundant single-child levels.
+                            var end = 0
+                            var open = true
                             for (idx in 0 until displayedCount) {
+                                if (idx == end) {
+                                    val first = item.steps[idx]
+                                    end = idx + 1
+                                    while (end < displayedCount && item.steps[end].type == first.type &&
+                                        item.steps[end].focusUpdate.isNullOrBlank()) end++
+                                    open = true
+                                    if (end - idx > 1 && end - idx < displayedCount) {
+                                        val key = "tools-" + first.id
+                                        val live = item.steps.subList(idx, end).any {
+                                            it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING
+                                        }
+                                        open = if (live) "closed-$key" !in expandedEvidenceGroupIds else key in expandedEvidenceGroupIds
+                                        out.add(ToolGroup(key, end - idx, first.runCommand != null, live, open))
+                                    }
+                                }
+                                if (!open) continue
                                 val pos = when {
                                     shouldTruncate -> if (idx == 0) EvidenceRowPosition.FIRST else EvidenceRowPosition.MIDDLE
                                     total == 1 -> EvidenceRowPosition.ONLY

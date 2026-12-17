@@ -1335,6 +1335,18 @@ public struct CascadeChatViewController: View {
             )
             .equatable()
             .padding(.top, isFirstRow ? 0 : 2)
+        case .toolGroup(let key, let count, let commands, let live, let expanded):
+            Button {
+                store.toggleEvidenceGroupExpanded(groupId: live ? "closed-" + key : key)
+            } label: {
+                HStack {
+                    Text(commands ? lang.t("\(count) commands", "\(count) 条命令") : lang.t("\(count) operations", "\(count) 项操作"))
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                }
+                .font(.footnote)
+                .padding(.leading, 16)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
         case .evidenceStepRow(_, let step, let position, let isTerminalExpanded):
             let workspacePath = store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri
             let hostLabel: String? = {
@@ -1522,11 +1534,11 @@ public struct CascadeChatViewController: View {
     ) -> ChatTimelineEntry? {
         guard !isStaticESDDFixtureView else { return nil }
         let trailingEvidenceHeaderRendersLiveLine: Bool = {
-            guard let lastRow = renderedRows.last,
+            guard let lastRow = renderedRows.last(where: { if case .evidenceGroupHeader = $0 { return true }; return false }),
                   case .evidenceGroupHeader(_, _, let hasActiveStep, let metadata, let currentStep, let isExpanded, let isTrailingItem) = lastRow else {
                 return false
             }
-            guard isTrailingItem && store.isCascadeStreaming && !isExpanded else { return false }
+            guard isTrailingItem && store.isCascadeStreaming else { return false }
             let hasFocus = !(metadata.latestFocus?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             return currentStep != nil || hasFocus || hasActiveStep
         }()
@@ -1961,6 +1973,8 @@ public struct CascadeChatViewController: View {
                                                     isActivelyStreamingTrailing: isActivelyStreamingTrailing
                                                 )
                                             )
+                                        case .toolGroup(let key, let count, let commands, let live, let expanded):
+                                            entries.append(.toolGroup(key, count, commands, live, expanded))
                                         case .evidenceStepRow(let groupId, let step, let position):
                                             entries.append(
                                                 .evidenceStepRow(
@@ -2064,7 +2078,7 @@ public struct CascadeChatViewController: View {
                                     if case .evidenceGroupHeader(
                                         _, _, _, _, let currentStep, _, let isExpanded, let isTrailing, _, _, let isActivelyStreamingTrailing
                                     ) = entry {
-                                        return isTrailing && isActivelyStreamingTrailing && !isExpanded && currentStep != nil
+                                        return isTrailing && isActivelyStreamingTrailing && currentStep != nil
                                     }
                                     if case .trailingLiveRunning = entry {
                                         return true
@@ -5315,6 +5329,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         isPlanExpanded: Bool,
         isActivelyStreamingTrailing: Bool
     )
+    case toolGroup(String, Int, Bool, Bool, Bool)
     case evidenceStepRow(
         groupId: String,
         step: CascadeStep,
@@ -5353,6 +5368,8 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return "\(step.id)-\(step.type.rawValue)"
         case .evidenceGroupHeader(let groupId, _, _, _, _, _, _, _, _, _, _):
             return groupId
+        case .toolGroup(let key, _, _, _, _):
+            return key
         case .evidenceStepRow(let groupId, let step, _, _):
             return "\(groupId)-step-\(step.id)"
         case .evidenceShowMoreRow(let groupId, _):
@@ -5394,7 +5411,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return .chrome
         case .evidenceGroupHeader:
             return .evidenceGroupHeader
-        case .evidenceStepRow, .evidenceShowMoreRow:
+        case .toolGroup, .evidenceStepRow, .evidenceShowMoreRow:
             return .evidenceStepRow
         case .subagentWaiting, .queuedInlineSection:
             return .interactiveOrSpecial

@@ -3916,11 +3916,11 @@ fun CascadeChatScreen(
                 val lastRenderedRowId = renderedRows.lastOrNull()?.id
                 val isSendingActiveMessage = chatState.hasInFlightSend(activeCascadeId)
                 val trailingEvidenceHeaderRendersLiveLine = run {
-                    val lastHeader = renderedRows.lastOrNull() as? CascadeTimelineRow.EvidenceGroupHeader
+                    val lastHeader = renderedRows.lastOrNull { it is CascadeTimelineRow.EvidenceGroupHeader } as? CascadeTimelineRow.EvidenceGroupHeader
                         ?: return@run false
                     val isHeaderRunning = lastHeader.isTrailingItem &&
                         (isCascadeStreaming || (coordinator.isVerificationMode && lastHeader.group.isRunningWork))
-                    if (!isHeaderRunning || lastHeader.isExpanded) return@run false
+                    if (!isHeaderRunning) return@run false
                     val group = lastHeader.group
                     val hasFocus = !group.latestFocus.isNullOrBlank()
                     val hasActivePlanTitle = group.stepPlan?.steps
@@ -4798,6 +4798,7 @@ fun CascadeChatScreen(
                         key = { it.id },
                         contentType = { row ->
                             when (row) {
+                                is CascadeTimelineRow.ToolGroup -> "tool_group"
                                 is CascadeTimelineRow.EvidenceGroupHeader -> "evidence_group_header"
                                 is CascadeTimelineRow.EvidenceStepRow -> when {
                                     row.step.codeAction != null -> "evidence_row_code"
@@ -4857,10 +4858,19 @@ fun CascadeChatScreen(
                                 )
                             }
 
+                            is CascadeTimelineRow.ToolGroup -> {
+                                val label = if (row.commands) tr("${row.count} commands", "${row.count} 条命令")
+                                    else tr("${row.count} operations", "${row.count} 项操作")
+                                androidx.compose.material3.TextButton(onClick = {
+                                    coordinator.chatStore.toggleEvidenceGroupExpanded(if (row.live) "closed-${row.id}" else row.id)
+                                }) {
+                                    Text(label + if (row.expanded) " ⌄" else " ›")
+                                }
+                            }
                             is CascadeTimelineRow.EvidenceStepRow -> {
                                 val stepCmd = row.step.runCommand
                                 val isCmdExpanded = if (stepCmd != null) {
-                                    terminalExpansionOverrides[row.step.id] ?: stepCmd.isFailedExit
+                                    terminalExpansionOverrides[row.step.id] ?: false
                                 } else {
                                     false
                                 }
@@ -5106,11 +5116,11 @@ fun CascadeChatScreen(
                                         }
                                     },
                                     isTerminalExpanded = step.runCommand?.let { cmd ->
-                                        terminalExpansionOverrides[step.id] ?: cmd.isFailedExit
+                                        terminalExpansionOverrides[step.id] ?: false
                                     },
                                     onToggleTerminalExpanded = step.runCommand?.let { cmd ->
                                         {
-                                            val current = terminalExpansionOverrides[step.id] ?: cmd.isFailedExit
+                                            val current = terminalExpansionOverrides[step.id] ?: false
                                             terminalExpansionOverrides[step.id] = !current
                                         }
                                     },

@@ -509,6 +509,15 @@ fun AgentsHomeScreen(
         is AgentsHostFilterScope.LocalHost -> if (isHostOnline) colors.statusDone else colors.statusError
     }
 
+    var waitingExpanded by rememberSaveable(hostScope) { mutableStateOf(false) }
+    var runningExpanded by rememberSaveable(hostScope) { mutableStateOf(false) }
+    val workingLabel = tr("Working…", "正在处理…")
+    fun runningSubtitle(runtime: String, summary: CascadeSummary): String {
+        val raw = summary.statusSubtitle.trim()
+        val action = if (raw.isBlank() || raw.equals("Running", true) || raw == "运行中" ||
+            raw.startsWith("Step ", true)) workingLabel else raw
+        return if (hostScope is AgentsHostFilterScope.AllHosts) "$runtime · $action" else action
+    }
     val scopedSummaries = remember(
         syncState.summaries,
         unsentLocalDraftIds,
@@ -1548,14 +1557,21 @@ fun AgentsHomeScreen(
                                 }
                             }
 
-                            if (isBusyManyWaiting || isBatchApproving || collapsingApprovedRows.isNotEmpty()) {
+                            val visibleRunning = if (runningExpanded) runningSummaries else runningSummaries.take(3)
+                            val runningDisclosure: @Composable () -> Unit = {
+                                val count = runningSummaries.size - 3
+                                TextButton(onClick = { runningExpanded = !runningExpanded }) {
+                                    Text(if (runningExpanded) tr("Show less ⌃", "收起 ⌃") else tr("$count more ⌄", "另有 $count 项 ⌄"))
+                                }
+                            }
+                            if (waitingApprovalSummaries.isNotEmpty() || isBatchApproving || collapsingApprovedRows.isNotEmpty()) {
                                 // Board 033 + v2-ds-approve-all: Many waiting (>= 2) -> oldest-first top 3 + overflow row + Running
-                                val topWaiting = waitingApprovalSummaries.take(3)
+                                val topWaiting = if (waitingExpanded) waitingApprovalSummaries else waitingApprovalSummaries.take(3)
                                 val activeWaitingIds = waitingApprovalSummaries.mapTo(HashSet()) { it.cascadeId }
                                 val collapsingVisibleRows = collapsingApprovedRows.values.filter {
                                     it.cascadeId !in activeWaitingIds
                                 }
-                                val overflowItems = waitingApprovalSummaries.drop(topWaiting.size)
+                                val overflowItems = waitingApprovalSummaries.drop(3)
                                 val overflowCount = overflowItems.size
                                 val totalWaitingRows = topWaiting.size + if (overflowCount > 0) 1 else 0
                                 val overflowIsApproving = overflowItems.any { it.cascadeId in approvingCascadeIds }
@@ -1726,14 +1742,14 @@ fun AgentsHomeScreen(
                                             }
                                             if (overflowCount > 0) {
                                                 PocketIonListRow(
-                                                    title = tr("$overflowCount more waiting", "还有 $overflowCount 项等待处理"),
-                                                    subtitle = tr("See all in Activity", "在动态中查看全部"),
+                                                    title = if (waitingExpanded) tr("Show less ⌃", "收起 ⌃") else tr("$overflowCount more ⌄", "另有 $overflowCount 项 ⌄"),
+                                                    subtitle = "",
                                                     rhythm = PocketIonRowRhythm.ANDROID_M3,
                                                     segmentPosition = PocketIonSegmentedPosition.BOTTOM,
-                                                    showChevron = !overflowIsApproving,
+                                                    showChevron = false,
                                                     onClick = {
                                                         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                        isApprovalsSheetOpen = true
+                                                        waitingExpanded = !waitingExpanded
                                                     },
                                                     modifier = Modifier.testTag("home-needs-approval-overflow"),
                                                     leadingContent = {
@@ -1771,8 +1787,8 @@ fun AgentsHomeScreen(
                                             modifier = Modifier.padding(start = spacing.s4, end = spacing.s4, top = spacing.s4),
                                         )
                                         PocketIonSegmentedGroup {
-                                            runningSummaries.forEachIndexed { idx, summary ->
-                                                val pos = PocketIonSegmentedPosition.forIndex(idx, runningSummaries.size)
+                                            visibleRunning.forEachIndexed { idx, summary ->
+                                                val pos = PocketIonSegmentedPosition.forIndex(idx, visibleRunning.size)
                                                 val runtimePrefix = if (summary.isCloud) {
                                                     tr("Cloud", "云端")
                                                 } else {
@@ -1783,7 +1799,7 @@ fun AgentsHomeScreen(
                                                 }
                                                 HomeNeedsYouSegmentedRow(
                                                     title = coordinator.displayTitleForSummary(summary),
-                                                    subtitle = "$runtimePrefix · ${summary.statusSubtitle}",
+                                                    subtitle = runningSubtitle(runtimePrefix, summary),
                                                     isWaiting = false,
                                                     waitingIcon = Icons.Rounded.Terminal,
                                                     animated = !coordinator.isVerificationMode,
@@ -1793,6 +1809,7 @@ fun AgentsHomeScreen(
                                                 )
                                             }
                                         }
+                                        if (runningSummaries.size > 3) runningDisclosure()
                                     }
                                 }
                             } else {
@@ -1802,7 +1819,7 @@ fun AgentsHomeScreen(
                                     if (firstWaitingSummary != null) {
                                         add(firstWaitingSummary to true)
                                     }
-                                    runningSummaries.take(if (firstWaitingSummary != null) 1 else 2).forEach {
+                                    visibleRunning.forEach {
                                         add(it to false)
                                     }
                                 }
@@ -1858,7 +1875,7 @@ fun AgentsHomeScreen(
                                                             fallback = tr("Desktop", "桌面设备"),
                                                         )
                                                     }
-                                                    "$runtimePrefix · ${summary.statusSubtitle}"
+                                                    runningSubtitle(runtimePrefix, summary)
                                                 }
                                                 HomeNeedsYouSegmentedRow(
                                                     title = coordinator.displayTitleForSummary(summary),
@@ -1894,6 +1911,7 @@ fun AgentsHomeScreen(
                                                 )
                                             }
                                         }
+                                        if (runningSummaries.size > 3) runningDisclosure()
                                     }
                                 }
                             }

@@ -25,6 +25,8 @@ public struct AgentsHomeViewController: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let initialShowGlobalSearch: Bool
+    @State private var waitingExpanded = false
+    @State private var runningExpanded = false
     @State private var activeHomeSheet: HomeModalSheet?
     @State private var pendingOpenConversationId: String? = nil
     @State private var hasTriggeredInitialGlobalSearch: Bool = false
@@ -785,13 +787,13 @@ public struct AgentsHomeViewController: View {
     }
 
     private func homeNeedsYouSection(_ summaries: [CascadeSummary]) -> some View {
-        let visibleItems = Array(summaries.prefix(3))
+        let visibleItems = waitingExpanded ? summaries : Array(summaries.prefix(3))
         let overflowItems = Array(summaries.dropFirst(visibleItems.count))
         let overflowCount = overflowItems.count
         let approvableCount = summaries.filter { !store.isWaitingConversationQuestionOnly($0) }.count
         let showApproveAll = (approvableCount >= 2 && isCurrentHostOnline) || isBatchApproving
         let isAnimated = !store.isVerificationMode || store.isLiveBackendConnected
-        let overflowIsApproving = overflowItems.contains { approvingCascadeIds.contains($0.cascadeId) }
+
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
@@ -843,55 +845,9 @@ public struct AgentsHomeViewController: View {
                     }
                 }
 
-                if overflowCount > 0 {
-                    Button {
-                        AntigravityHaptics.selection()
-                        dismissHomeKeyboard()
-                        activeHomeSheet = .pendingApprovals
-                    } label: {
-                        HStack(spacing: 0) {
-                            PocketIonStatusDot(slot: .amber, diameter: 8)
-                                .frame(
-                                    width: PocketIonSpacing.rowLeadSlotWidth,
-                                    height: PocketIonSpacing.rowLeadSlotHeight,
-                                    alignment: .center
-                                )
-                                .padding(.trailing, PocketIonSpacing.rowLeadToTextGap)
-
-                            Text(lang.t("\(overflowCount) more waiting", "还有 \(overflowCount) 项待处理"))
-                                .pocketIonFont(.calloutSemibold, maxPointSize: 20)
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-
-                            if overflowIsApproving {
-                                AntigravityRunningArcIndicatorView(
-                                    isAnimated: isAnimated,
-                                    size: 16
-                                )
-                                .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
-                                .accessibilityIdentifier("home-needs-you-overflow-spinner")
-                            } else {
-                                Text(lang.t("See all", "查看全部"))
-                                    .pocketIonFont(.footnote, maxPointSize: 16)
-                                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                                    .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
-
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.inkMuted)
-                                    .padding(.leading, PocketIonSpacing.s6)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .padding(.leading, PocketIonSpacing.rowLeadingInset)
-                        .padding(.trailing, PocketIonSpacing.rowTrailingInset)
-                        .padding(.vertical, PocketIonSpacing.s10)
-                        .frame(minHeight: 50)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
-                    .accessibilityIdentifier("btn-see-all-approvals")
+                if summaries.count > 3 {
+                    homeDisclosure(summaries.count - 3, expanded: $waitingExpanded)
+                        .accessibilityIdentifier("btn-see-all-approvals")
                 }
             }
             .animation(
@@ -1099,7 +1055,7 @@ public struct AgentsHomeViewController: View {
     }
 
     private func homeRunningSection(_ summaries: [CascadeSummary]) -> some View {
-        let visibleRunning = Array(summaries.prefix(3))
+        let visibleRunning = runningExpanded ? summaries : Array(summaries.prefix(3))
         let isAnimated = !store.isVerificationMode || store.isLiveBackendConnected
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
@@ -1115,9 +1071,10 @@ public struct AgentsHomeViewController: View {
                     let envLabel = isCloud
                         ? lang.t("Cloud", "云端")
                         : (summary.originHostName?.isEmpty == false ? summary.originHostName! : lang.t("Local", "本地"))
-                    let subtitle = summary.statusSubtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        ? envLabel
-                        : "\(envLabel) · \(summary.statusSubtitle)"
+                    let raw = summary.statusSubtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let action = raw.isEmpty || ["running", "运行中"].contains(raw.lowercased()) || raw.lowercased().hasPrefix("step ")
+                        ? lang.t("Working…", "正在处理…") : raw
+                    let subtitle = selectedHost == .allHosts ? "\(envLabel) · \(action)" : action
 
                     Button {
                         AntigravityHaptics.selection()
@@ -1137,7 +1094,25 @@ public struct AgentsHomeViewController: View {
                         PocketIonInsetDivider()
                     }
                 }
+                if summaries.count > 3 {
+                    homeDisclosure(summaries.count - 3, expanded: $runningExpanded)
+                }
             }
+        }
+    }
+
+    private func homeDisclosure(_ count: Int, expanded: Binding<Bool>) -> some View {
+        Button {
+            AntigravityHaptics.selection()
+            expanded.wrappedValue.toggle()
+        } label: {
+            HStack {
+                Text(expanded.wrappedValue ? lang.t("Show less", "收起") : lang.t("\(count) more", "另有 \(count) 项"))
+                Image(systemName: expanded.wrappedValue ? "chevron.up" : "chevron.down")
+            }
+            .font(.footnote.weight(.medium))
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
         }
     }
 

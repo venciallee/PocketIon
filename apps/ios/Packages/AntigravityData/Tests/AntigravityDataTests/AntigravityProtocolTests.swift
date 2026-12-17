@@ -10860,14 +10860,14 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         XCTAssertEqual(RunCommandPayload.formatDuration(ms: 450), "450ms")
         XCTAssertNil(RunCommandPayload.formatDuration(ms: nil))
 
-        // Failed command expands by default and toggles cleanly; exit 0 starts collapsed.
+        // Both outcomes start folded. Selecting one does not change the other.
         let store = AntigravitySessionStore.makeESDDVerificationStore()
-        XCTAssertTrue(store.isTerminalOutputExpanded(for: failedCmd))
+        XCTAssertFalse(store.isTerminalOutputExpanded(for: failedCmd))
         XCTAssertFalse(store.isTerminalOutputExpanded(for: okCmd))
         store.toggleTerminalOutputExpanded(for: failedCmd)
-        XCTAssertFalse(store.isTerminalOutputExpanded(for: failedCmd))
-        store.toggleTerminalOutputExpanded(for: failedCmd)
         XCTAssertTrue(store.isTerminalOutputExpanded(for: failedCmd))
+        store.toggleTerminalOutputExpanded(for: failedCmd)
+        XCTAssertFalse(store.isTerminalOutputExpanded(for: failedCmd))
         store.toggleTerminalOutputExpanded(for: okCmd)
         XCTAssertTrue(store.isTerminalOutputExpanded(for: okCmd))
 
@@ -10881,6 +10881,14 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
                 viewFile: ViewFilePayload(fileUri: "file:///Users/dev/demo/File\(i).swift", startLine: 1, endLine: 20)
             )
         }
+        let mixed = CascadeDisplayItem.buildDisplayItems(from: Array(fortyTwoSteps.prefix(2)) + [okCmd])
+        let outer = mixed.first?.id ?? ""
+        let groups = CascadeTimelineRow.flatten(items: mixed, expandedEvidenceGroupIds: [outer])
+        guard groups.count == 3, case .toolGroup(let key, 2, false, false, false) = groups[1] else {
+            return XCTFail("Adjacent reads should collapse without hiding the standalone command")
+        }
+        let opened = CascadeTimelineRow.flatten(items: mixed, expandedEvidenceGroupIds: [outer, key])
+        XCTAssertEqual(opened.count, 5)
         let cappedItems = CascadeDisplayItem.buildDisplayItems(from: fortyTwoSteps)
         let groupId = cappedItems[0].id
         let cappedRows = CascadeTimelineRow.flatten(
