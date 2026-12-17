@@ -10305,6 +10305,41 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun homeRunningOverflowUsesFullListAndDismissesWhenEmpty() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        try {
+            composeRule.setContent {
+                AntigravityAppRoot(coordinator = coordinator, initialVerifyScene = EsddVerifySceneCase.AGENTS_HOME)
+            }
+            composeRule.waitForIdle()
+            composeRule.runOnIdle {
+                val template = coordinator.syncState.value.summaries.first { it.cascadeId == "cas-rate-limiter" }
+                coordinator.conversationSyncStore.updateSummaries {
+                    (1..5).map { n ->
+                        template.copy(
+                            cascadeId = "demo-running-$n", title = "Demo $n",
+                            status = CortexStepStatus.IN_PROGRESS, pendingInteractionTitle = null,
+                            pendingWaitingSteps = emptyList(), updatedAtEpochMs = template.updatedAtEpochMs + n,
+                        )
+                    }
+                }
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-running-item-demo-running-3").assertIsDisplayed()
+            composeRule.onNodeWithTag("home-running-item-demo-running-2").assertDoesNotExist()
+            composeRule.onNodeWithTag("home-running-overflow").assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-running-sheet").assertIsDisplayed()
+            composeRule.onNodeWithTag("sheet-running-demo-running-2").assertIsDisplayed()
+            composeRule.runOnIdle { coordinator.conversationSyncStore.updateSummaries { emptyList() } }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-running-sheet").assertDoesNotExist()
+        } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
     fun homeOneTapApproveAllShowsProgressAndFoldsRowsWithoutSnackbar() {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
         val releaseGate = kotlinx.coroutines.CompletableDeferred<Unit>()
@@ -10353,19 +10388,14 @@ class AndroidInteractiveE2eTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("home-needs-approval-overflow").assertIsDisplayed()
 
-            // All waiting Home rows stay unified amber (command preview shown without coral "risky" suffix)
-            composeRule.onAllNodesWithText("gh pr merge 42 --squash --delete-branch", substring = true)
-                .fetchSemanticsNodes()
-                .let { nodes ->
-                    assertTrue(
-                        "Expected Home row sub-line to display the pending command preview",
-                        nodes.isNotEmpty(),
-                    )
-                }
-            assertEquals(
-                0,
-                composeRule.onAllNodesWithText("risky", substring = true).fetchSemanticsNodes().size,
-            )
+            composeRule.onNodeWithText("gh pr merge 42 --squash --delete-branch", substring = true).assertDoesNotExist()
+            composeRule.onNodeWithTag("home-needs-approval-overflow").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-pending-approvals-sheet").assertIsDisplayed()
+            composeRule.onNodeWithText("gh pr merge 42 --squash --delete-branch", substring = true).assertDoesNotExist()
+            composeRule.onNodeWithTag("btn-close-approvals-sheet").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-pending-approvals-sheet").assertDoesNotExist()
 
             coordinator.chatStore.setActiveCascade("cas-dark-mode-cloud")
 
