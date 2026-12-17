@@ -96,9 +96,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -636,7 +634,11 @@ public class AntigravityKmpRpcClient(
     private var targetInstanceIdentifier: String =
         parsedTarget?.instanceId?.takeIf { it.isNotEmpty() } ?: host.instanceId
     private var targetHostName: String = host.hostname
+    @kotlin.concurrent.Volatile
     private var resolvedInstanceUuidState: String? = resolvedInstanceUuid
+
+    /** Non-suspending best-effort snapshot of the currently resolved Relay instance UUID for diagnostics. */
+    public fun currentResolvedInstanceUuidSnapshot(): String? = resolvedInstanceUuidState
     private val isLoopbackRelayOrigin: Boolean = SapisidHashGenerator.isLoopbackOrigin(relayOrigin)
     internal var enableSharedOriginApiKeyCache: Boolean = ownsHttpClients
     private var currentRelayApiKey: String? = relayApiKey?.trim()?.takeIf { isUsableRelayApiKey(it) }
@@ -829,8 +831,6 @@ public class AntigravityKmpRpcClient(
 
     @kotlin.concurrent.Volatile
     private var lastPhoneToGoogleHttpResponseAtMs: Long = 0L
-
-    private val cloudRelayReadSemaphore = Semaphore(permits = 2)
 
     private val negativeSliceUnsupportedHosts = mutableSetOf<String>()
 
@@ -1085,6 +1085,17 @@ public class AntigravityKmpRpcClient(
     /** Shared 4-evidence connection arbiter & smart heartbeat coordinator attached by `ConnectionDomainStore`. */
     public var heartbeatArbiter: SmartHeartbeatCoordinator? = null
 
+    /**
+     * Unified 6-lane per-host priority scheduler gating outbound Cloud Relay HTTP attempts.
+     * Attached by `AntigravityCoreCoordinator` so every RPC shares one budget and diagnostics view.
+     */
+    @kotlin.concurrent.Volatile
+    public var taskScheduler: UnifiedTaskNetworkScheduler = UnifiedTaskNetworkScheduler()
+
+    /** Per-host business sync health tracker attached by `AntigravityCoreCoordinator`. */
+    @kotlin.concurrent.Volatile
+    public var hostSyncHealthTracker: HostSyncHealthTracker? = null
+
     private var directOnePlatformCloudUnsupported: Boolean = false
     private val standaloneDirByHostKey = linkedMapOf<String, String>()
     @kotlin.concurrent.Volatile
@@ -1296,6 +1307,7 @@ public class AntigravityKmpRpcClient(
     private data class DesktopTransportHealth(
         var consecutiveFailures: Int = 0,
         var consecutiveSuccessesSinceDegraded: Int = 0,
+        var consecutiveFastCoreSuccesses: Int = 0,
         var sheddingUntilMs: Long = 0L,
         var ewmaRttMs: Double? = null,
         var lastEffectiveTrafficAtMs: Long = 0L,
@@ -1553,10 +1565,12 @@ public class AntigravityKmpRpcClient(
             if (elapsedMs != null && elapsedMs >= 0L) {
                 health.ewmaRttMs = ConnectionPowerPolicy.updateEwmaRttMs(health.ewmaRttMs, elapsedMs)
                 ewmaRttMs = ConnectionPowerPolicy.updateEwmaRttMs(ewmaRttMs, elapsedMs)
-                networkQualityTracker.recordControlRttSample(elapsedMs)
+                networkQualityTracker.recordControlRttSample(elapsedMs, targetId = key)
                 if (elapsedMs < ConnectionPowerPolicy.STREAM_FAST_RECOVERY_MAX_RTT_MS) {
+                    health.consecutiveFastCoreSuccesses += 1
                     consecutiveFastCoreSuccesses += 1
                 } else {
+                    health.consecutiveFastCoreSuccesses = 0
                     consecutiveFastCoreSuccesses = 0
                 }
             }
@@ -1573,11 +1587,11 @@ public class AntigravityKmpRpcClient(
     ) {
         val nowMs = currentTimeMillis()
         stateMutex.withLock {
-            consecutiveFastCoreSuccesses = 0
-            networkQualityTracker.recordRequestOutcome(timedOut = true)
-            if (isBulkRead) return@withLock
             val key = desktopHealthKey(targetUuid)
+            networkQualityTracker.recordRequestOutcome(timedOut = true, targetId = key)
             val health = desktopHealthByUuid.getOrPut(key) { DesktopTransportHealth() }
+            health.consecutiveFastCoreSuccesses = 0
+            if (isBulkRead) return@withLock
             health.consecutiveSuccessesSinceDegraded = 0
             health.consecutiveFailures += 1
             if (health.consecutiveFailures >= ConnectionPowerPolicy.METADATA_SHEDDING_FAILURE_THRESHOLD) {
@@ -1673,8 +1687,10 @@ public class AntigravityKmpRpcClient(
     @Throws(Throwable::class)
     public suspend fun hasFastHealthyLinkForStreamRecovery(targetUuid: String? = null): Boolean = stateMutex.withLock {
         val nowMs = currentTimeMillis()
+        val key = desktopHealthKey(targetUuid)
+        val hostFastSuccesses = desktopHealthByUuid[key]?.consecutiveFastCoreSuccesses ?: 0
         !isMetadataSheddingActiveLocked(nowMs, targetUuid) &&
-            consecutiveFastCoreSuccesses >= ConnectionPowerPolicy.STREAM_FAST_RECOVERY_SUCCESS_THRESHOLD
+            hostFastSuccesses >= ConnectionPowerPolicy.STREAM_FAST_RECOVERY_SUCCESS_THRESHOLD
     }
 
     @Throws(Throwable::class)
@@ -1686,7 +1702,11 @@ public class AntigravityKmpRpcClient(
     ): NetworkQualityBudget = stateMutex.withLock {
         val nowMs = currentTimeMillis()
         val tunnelDegraded = isMetadataSheddingActiveLocked(nowMs, targetUuid)
-        networkQualityTracker.classify(
+        val cleanTarget = targetUuid?.trim()?.takeIf { it.isNotEmpty() }
+            ?: resolvedInstanceUuidState?.trim()?.takeIf { it.isNotEmpty() }
+            ?: host.instanceId.trim().takeIf { it.isNotEmpty() && it != "unpaired" }
+        networkQualityTracker.classifyForTarget(
+            targetId = cleanTarget,
             isReachable = isReachable,
             isExpensiveOrCellular = isExpensiveOrCellular,
             isConstrainedLowData = isConstrainedLowData,
@@ -3260,7 +3280,12 @@ public class AntigravityKmpRpcClient(
         val nowMs = currentTimeMillis()
         stateMutex.withLock {
             if (reasonIsUnregistered) {
-                networkQualityTracker.recordTunnelDegraded(nowMs)
+                networkQualityTracker.recordTunnelDegraded(nowMs, targetId = clean)
+                hostSyncHealthTracker?.recordSyncFailure(
+                    hostId = clean,
+                    reason = "tunnel-unavailable",
+                    isTunnelUnavailable = true,
+                )
                 lastEndToEndVerifiedAtMsByUuid.remove(clean)
                 consecutiveTransientProbeFailuresByUuid.remove(clean)
                 val prevStrikeAt = lastDeadStrikeAtMsByUuid[clean]
@@ -4703,7 +4728,14 @@ public class AntigravityKmpRpcClient(
     ): Pair<DecodedProxyCommandResponse, String> {
         val sheddingCheckTarget = instanceUuidOverride?.takeIf { it.isNotBlank() }
             ?: currentResolvedInstanceUuid()
-        if (method in NON_CRITICAL_METADATA_RPC_METHODS && isMetadataSheddingActive(targetUuid = sheddingCheckTarget)) {
+        val circuitShedsMetadata = method in NON_CRITICAL_METADATA_RPC_METHODS &&
+            heartbeatArbiter?.shouldAdmitRequest(
+                hostId = sheddingCheckTarget,
+                isInteractiveOrEssential = false,
+            ) == false
+        if (method in NON_CRITICAL_METADATA_RPC_METHODS &&
+            (circuitShedsMetadata || isMetadataSheddingActive(targetUuid = sheddingCheckTarget))
+        ) {
             shedMetadataRpcCount += 1
             throw AntigravityRpcError.HttpError(
                 503,
@@ -4855,6 +4887,50 @@ public class AntigravityKmpRpcClient(
         )
     }
 
+    private fun buildCloudRelaySchedulerDescriptor(
+        method: String,
+        targetUuid: String,
+        purposeContext: RequestPurposeContext?,
+        timeoutMs: Long,
+    ): ScheduledTaskDescriptor {
+        val purpose = purposeContext?.purpose
+        val intent = when {
+            purpose == RequestPurpose.INTERACTIVE_WRITE || method == "HandleCascadeUserInteraction" ->
+                SchedulerTaskIntent.APPROVAL
+            method in EXPLICIT_USER_INTERACTIVE_WRITE_METHODS ->
+                SchedulerTaskIntent.SEND_MESSAGE
+            purpose == RequestPurpose.APPROVAL_DISCOVERY || purpose == RequestPurpose.APPROVAL_VERIFY ->
+                SchedulerTaskIntent.APPROVAL_DISCOVERY_SYNC
+            isP0PriorityRelayMethod(method) ->
+                SchedulerTaskIntent.CANCEL_OPERATION
+            purpose == RequestPurpose.ACTIVE_CHAT_SYNC ->
+                SchedulerTaskIntent.OPEN_CHAT_FIRST_SCREEN
+            purpose == RequestPurpose.HISTORY_PAGE ->
+                SchedulerTaskIntent.USER_PAGE_HISTORY
+            purpose == RequestPurpose.SUMMARY_SYNC || method == "GetAllCascadeTrajectories" ->
+                SchedulerTaskIntent.ESSENTIAL_SUMMARY_SYNC
+            purpose == RequestPurpose.PRELOAD ->
+                SchedulerTaskIntent.RUNNING_INCREMENTAL_PRELOAD
+            purpose == RequestPurpose.METADATA || method in NON_CRITICAL_METADATA_RPC_METHODS ->
+                SchedulerTaskIntent.LIST_OR_PROJECT_METADATA
+            method == "GetCascadeTrajectorySteps" || method == "GetCascadeTrajectory" ->
+                SchedulerTaskIntent.OPEN_CHAT_FIRST_SCREEN
+            else ->
+                SchedulerTaskIntent.ESSENTIAL_SUMMARY_SYNC
+        }
+        val targetCtx = purposeContext?.targetContext
+        return ScheduledTaskDescriptor(
+            intent = intent,
+            rpcMethod = method,
+            accountKey = targetCtx?.accountId ?: "default",
+            hostKey = targetUuid.trim().ifEmpty { "default-host" },
+            cascadeId = targetCtx?.cascadeId,
+            consumer = "rpc-client",
+            deadlineMs = if (intent.isSpeculative) currentTimeMillis() + timeoutMs else null,
+            generation = targetCtx?.generation ?: 0L,
+        )
+    }
+
     private suspend fun executeCloudRelayProxyCommandWithTargetUncoalesced(
         method: String,
         payload: ByteArray,
@@ -4878,45 +4954,36 @@ public class AntigravityKmpRpcClient(
             defaultTimeoutMs
         }
         val callStartMs = currentTimeMillis()
+        val purposeContext = currentCoroutineContext()[RequestPurposeContext]
+        val isHighPriorityInteractiveOrApproval = isP0PriorityRelayMethod(method) ||
+            purposeContext?.purpose == RequestPurpose.INTERACTIVE_WRITE ||
+            purposeContext?.purpose == RequestPurpose.APPROVAL_DISCOVERY ||
+            purposeContext?.purpose == RequestPurpose.APPROVAL_VERIFY
+
+        if (isHighPriorityInteractiveOrApproval) {
+            taskScheduler.preemptQueuedSpeculative(
+                hostKey = initialTargetUuid,
+                keepCascadeId = purposeContext?.targetContext?.cascadeId,
+            )
+        }
 
         try {
-            return if (isP0PriorityRelayMethod(method)) {
-                executeCloudRelayProxyCommandWithTargetBody(
-                    url = url,
-                    effectiveTimeoutMs = effectiveTimeoutMs,
-                    callStartMs = callStartMs,
-                    method = method,
-                    payload = payload,
-                    contentType = contentType,
-                    initialTargetUuid = initialTargetUuid,
-                    instanceUuidOverride = instanceUuidOverride,
-                    allowCrossHostFailover = allowCrossHostFailover,
-                    perCallTimeoutMs = perCallTimeoutMs,
-                    ignoreCachedOfflineStatus = ignoreCachedOfflineStatus,
-                    timing = timing,
-                    allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
-                )
-            } else {
-                timing?.mark("queue")
-                cloudRelayReadSemaphore.withPermit {
-                    timing?.mark("permit")
-                    executeCloudRelayProxyCommandWithTargetBody(
-                        url = url,
-                        effectiveTimeoutMs = effectiveTimeoutMs,
-                        callStartMs = callStartMs,
-                        method = method,
-                        payload = payload,
-                        contentType = contentType,
-                        initialTargetUuid = initialTargetUuid,
-                        instanceUuidOverride = instanceUuidOverride,
-                        allowCrossHostFailover = allowCrossHostFailover,
-                        perCallTimeoutMs = perCallTimeoutMs,
-                        ignoreCachedOfflineStatus = ignoreCachedOfflineStatus,
-                        timing = timing,
-                        allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
-                    )
-                }
-            }
+            return executeCloudRelayProxyCommandWithTargetBody(
+                url = url,
+                effectiveTimeoutMs = effectiveTimeoutMs,
+                callStartMs = callStartMs,
+                method = method,
+                payload = payload,
+                contentType = contentType,
+                initialTargetUuid = initialTargetUuid,
+                instanceUuidOverride = instanceUuidOverride,
+                allowCrossHostFailover = allowCrossHostFailover,
+                perCallTimeoutMs = perCallTimeoutMs,
+                ignoreCachedOfflineStatus = ignoreCachedOfflineStatus,
+                timing = timing,
+                allowTimeoutPoolResetRetry = allowTimeoutPoolResetRetry,
+                purposeContext = purposeContext,
+            )
         } finally {
             releasePostResetPreWarmLeader(preWarmLeaderGate)
         }
@@ -4936,6 +5003,7 @@ public class AntigravityKmpRpcClient(
         ignoreCachedOfflineStatus: Boolean,
         allowTimeoutPoolResetRetry: Boolean = true,
         timing: StepReadTiming? = null,
+        purposeContext: RequestPurposeContext? = null,
     ): Pair<DecodedProxyCommandResponse, String> {
 
         suspend fun sendOnce(targetUuid: String, authUserOverride: String? = null): Pair<DecodedProxyCommandResponse, String> {
@@ -4957,28 +5025,38 @@ public class AntigravityKmpRpcClient(
                     contentType = contentType,
                     isStreaming = false,
                 )
-                timing?.mark("http")
-                return measureRelayAttempt(
+                val descriptor = buildCloudRelaySchedulerDescriptor(
                     method = method,
                     targetUuid = targetUuid,
-                    authUser = activeAuth,
-                    apiKey = apiKey,
-                    requestBytes = jspbBody.size,
-                ) {
-                    withSafeTimeoutOrNull(timeoutMs) {
-                        val response = httpClient.post(url) {
-                            for ((k, v) in headers) {
-                                if (!k.equals("Content-Type", ignoreCase = true)) header(k, v)
+                    purposeContext = purposeContext,
+                    timeoutMs = timeoutMs,
+                )
+                timing?.mark("queue")
+                return taskScheduler.execute(descriptor) { _ ->
+                    timing?.mark("permit")
+                    timing?.mark("http")
+                    measureRelayAttempt(
+                        method = method,
+                        targetUuid = targetUuid,
+                        authUser = activeAuth,
+                        apiKey = apiKey,
+                        requestBytes = jspbBody.size,
+                    ) {
+                        withSafeTimeoutOrNull(timeoutMs) {
+                            val response = httpClient.post(url) {
+                                for ((k, v) in headers) {
+                                    if (!k.equals("Content-Type", ignoreCase = true)) header(k, v)
+                                }
+                                setBody(ByteArrayContent(jspbBody, ContentType.parse("application/json+protobuf")))
                             }
-                            setBody(ByteArrayContent(jspbBody, ContentType.parse("application/json+protobuf")))
+                            timing?.mark("postReturn")
+                            val bytes = response.bodyAsBytes()
+                            timing?.mark("body")
+                            recordResponseSetCookies(relayOrigin, response)
+                            response to bytes
+                        }.also { result ->
+                            timing?.mark(if (result == null) "timeout" else "status${result.first.status.value}")
                         }
-                        timing?.mark("postReturn")
-                        val bytes = response.bodyAsBytes()
-                        timing?.mark("body")
-                        recordResponseSetCookies(relayOrigin, response)
-                        response to bytes
-                    }.also { result ->
-                        timing?.mark(if (result == null) "timeout" else "status${result.first.status.value}")
                     }
                 }
             }

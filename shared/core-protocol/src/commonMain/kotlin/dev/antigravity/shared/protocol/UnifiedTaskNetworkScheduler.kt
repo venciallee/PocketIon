@@ -64,6 +64,14 @@ public enum class SchedulerTaskIntent(
         defaultCancelable = false,
         defaultMergeable = false,
     ),
+    /** P0-Sync approval discovery, running-session approval catch-up, and pre-submit verification. */
+    APPROVAL_DISCOVERY_SYNC(
+        defaultPriority = SchedulerPriority.P0_INTERACTIVE_CRITICAL,
+        defaultResourceClass = SchedulerResourceClass.INTERACTIVE_WRITE,
+        isSpeculative = false,
+        defaultCancelable = true,
+        defaultMergeable = true,
+    ),
     CANCEL_OPERATION(
         defaultPriority = SchedulerPriority.P0_INTERACTIVE_CRITICAL,
         defaultResourceClass = SchedulerResourceClass.INTERACTIVE_WRITE,
