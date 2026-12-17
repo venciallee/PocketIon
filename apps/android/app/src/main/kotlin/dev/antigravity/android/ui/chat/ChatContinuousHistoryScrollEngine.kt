@@ -33,7 +33,7 @@ import kotlin.math.roundToInt
 internal object AndroidChatHistoryPagingConstants {
     const val IDLE_PREFETCH_DELAY_MS: Long = 1_200L
     const val LOCAL_EXPAND_LOADING_DELAY_MS: Long = ChatHistoryPagingConstants.LOCAL_EXPAND_LOADING_DELAY_MS
-    const val TOP_BOUNDARY_EPSILON_DP: Float = ChatHistoryPagingConstants.TOP_BOUNDARY_EPSILON_PTS.toFloat()
+    val TOP_BOUNDARY_EPSILON_DP: Float = ChatHistoryPagingConstants.TOP_BOUNDARY_EPSILON_PTS.toFloat()
     const val TOP_STATUS_SLOT_HEIGHT_DP: Int = 44
     const val DEFAULT_LOCAL_PAGE_ITEMS: Int = CHAT_TAIL_WINDOW_DEFAULT_PAGE_SIZE
 
@@ -851,8 +851,9 @@ internal class ChatLocalExpandDelayTracker {
 
     fun poll(nowMonotonicMs: Long, isAtTopBoundary: Boolean): Boolean {
         if (!isPending) return false
+        val started = startedAtMonotonicMs ?: return false
         val exceeded = HistoryPaginationTopState.shouldShowDelayedLocalLoading(
-            startedAtMonotonicMs = startedAtMonotonicMs,
+            startedAtMonotonicMs = started,
             nowMonotonicMs = nowMonotonicMs,
             isAtTopBoundary = isAtTopBoundary,
         )
@@ -935,11 +936,13 @@ internal fun resolveHistoryPaginationTopState(
     // At top boundary: local folded history expand (150ms threshold).
     if (isPreparingLocalBatch) {
         val showDelayedLocal = isLocalExpandDelayElapsed ||
-            HistoryPaginationTopState.shouldShowDelayedLocalLoading(
-                startedAtMonotonicMs = localExpandStartedAtMonotonicMs,
-                nowMonotonicMs = nowMonotonicMs,
-                isAtTopBoundary = true,
-            )
+            (localExpandStartedAtMonotonicMs?.let { startedAt ->
+                HistoryPaginationTopState.shouldShowDelayedLocalLoading(
+                    startedAtMonotonicMs = startedAt,
+                    nowMonotonicMs = nowMonotonicMs,
+                    isAtTopBoundary = true,
+                )
+            } == true)
         return HistoryPaginationTopState(
             phase = if (showDelayedLocal) {
                 HistoryPaginationPhase.LOADING_LOCAL_DELAYED
