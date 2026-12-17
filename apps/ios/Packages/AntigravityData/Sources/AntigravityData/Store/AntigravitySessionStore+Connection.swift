@@ -2093,6 +2093,7 @@ extension AntigravitySessionStore {
         guard !isNetworkingSuspended else { return }
         lastBackgroundedAt = Date()
         flushPendingStepsPersistence()
+        flushPendingComposerDraftPersistence(force: true)
         isNetworkingSuspended = true
         foregroundResumeTask?.cancel()
         foregroundResumeTask = nil
@@ -2464,8 +2465,10 @@ extension AntigravitySessionStore {
             kmpEngine?.notifyExplicitUserReconnect(hostId: activeHost.instanceId)
             adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: activeHost.instanceId, unreachable: false)
         }
-        await rpcClient?.resetTransportConnectionPool(reason: resetReason, force: userInitiated)
-        await kmpEngine?.resetTransportConnectionPool(reason: resetReason, force: userInitiated)
+        if userInitiated || !isOnlineRelayHandoff {
+            await rpcClient?.resetTransportConnectionPool(reason: resetReason, force: userInitiated)
+            await kmpEngine?.resetTransportConnectionPool(reason: resetReason, force: userInitiated)
+        }
 
         await refreshWorkspacesAndSummaries(
             forceFullSync: true,
@@ -3089,7 +3092,7 @@ extension AntigravitySessionStore {
         }
         let targetMatchesActive = (trimmedUuid.isEmpty && trimmedName.isEmpty)
             || (!trimmedUuid.isEmpty && activeHost.instanceId == trimmedUuid)
-            || (!trimmedName.isEmpty && activeHost.hostname == trimmedName)
+            || (trimmedUuid.isEmpty && !trimmedName.isEmpty && activeHost.hostname == trimmedName)
 
         if !effectiveHostId.isEmpty && effectiveHostId != "unpaired" {
             adaptiveNetworkTracker.setTargetTemporarilyUnreachable(targetId: effectiveHostId, unreachable: true)
@@ -3102,13 +3105,13 @@ extension AntigravitySessionStore {
         if !trimmedUuid.isEmpty || !trimmedName.isEmpty {
             for idx in hosts.indices {
                 if (!trimmedUuid.isEmpty && hosts[idx].instanceId == trimmedUuid)
-                    || (!trimmedName.isEmpty && hosts[idx].hostname == trimmedName) {
+                    || (trimmedUuid.isEmpty && !trimmedName.isEmpty && hosts[idx].hostname == trimmedName) {
                     hosts[idx].isOnline = false
                 }
             }
             availableRelayInstances = availableRelayInstances.map { inst in
                 let matched = (!trimmedUuid.isEmpty && inst.uuid == trimmedUuid)
-                    || (!trimmedName.isEmpty && inst.name == trimmedName)
+                    || (trimmedUuid.isEmpty && !trimmedName.isEmpty && inst.name == trimmedName)
                 return matched ? inst.withStatus(.disconnected) : inst
             }
         }

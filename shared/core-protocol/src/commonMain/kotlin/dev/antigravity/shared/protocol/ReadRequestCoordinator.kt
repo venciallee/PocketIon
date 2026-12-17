@@ -122,7 +122,7 @@ public object ReadTtlPolicy {
     ): Long = when (method) {
         "ListInstances" -> RELAY_LIST_MS
         "GetAllCascadeTrajectories" -> SUMMARIES_MS
-        "GetWorkspaceInfos", "GetWorkingDirectories" -> WORKSPACES_MS
+        "GetWorkspaceInfos", "GetWorkingDirectories", "GetRepoInfos" -> WORKSPACES_MS
         "ListProjects" -> PROJECTS_LIST_MS
         "ReadProject" -> PROJECTS_DETAIL_MS
         "GetCascadeModelConfigs",
@@ -163,6 +163,7 @@ public object ReadRequestPolicy {
         "GetCascadeTrajectory",
         "GetWorkspaceInfos",
         "GetWorkingDirectories",
+        "GetRepoInfos",
         "ListProjects",
         "ReadProject",
         "GetCascadeModelConfigs",
