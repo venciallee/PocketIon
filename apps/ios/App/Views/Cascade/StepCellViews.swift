@@ -400,8 +400,6 @@ public struct UserPromptContextBubbleView: View {
 
                 if let failedReason = failedSendError {
                     failedSendActionRow(reason: failedReason)
-                } else if showFooterActions && !isQueuedInOutbox {
-                    userBubbleFooterRow
                 }
 
                 if deliveryStrategy == .nextInvocation && !isQueuedInOutbox && !isFailedSend {
@@ -478,67 +476,9 @@ public struct UserPromptContextBubbleView: View {
         .accessibilityIdentifier("step-user-failed-actions")
     }
 
-    @ViewBuilder
-    private var userBubbleFooterRow: some View {
-        let canCopy = !copyablePromptText.isEmpty
-        let canRevert = isRevertEligible && !isQueuedInOutbox && (stepIndex != nil && (onRequestRevert != nil || store != nil))
-        let hasTimestamp = createdAt.map { $0.timeIntervalSince1970 > 1_000_000_000 } ?? false
-        if hasTimestamp || canCopy || canRevert {
-            HStack(spacing: 10) {
-                if let createdAt, hasTimestamp {
-                    RelativeTimeLabelView(
-                        date: createdAt,
-                        isAnimated: isAnimatedRelativeTime,
-                        fontSize: 12,
-                        lang: lang
-                    )
-                }
-
-                if canCopy {
-                    Button {
-                        MarkdownClipboardHelper.copyText(copyablePromptText)
-                        didCopyPrompt = true
-                        Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 1_500_000_000)
-                            didCopyPrompt = false
-                        }
-                    } label: {
-                        Image(systemName: didCopyPrompt ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 12.5, weight: .regular))
-                            .foregroundStyle(didCopyPrompt ? AntigravityTheme.statusDone : AntigravityTheme.inkSecondary)
-                            .frame(minWidth: 26, minHeight: 26)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(didCopyPrompt ? lang.t("Copied", "已复制") : lang.t("Copy message", "复制消息"))
-                    .accessibilityIdentifier("btn-user-copy-\(stepIndex ?? 0)")
-                }
-
-                if canRevert {
-                    Button {
-                        if let onRequestRevert {
-                            onRequestRevert()
-                        } else {
-                            isConfirmingRevert = true
-                        }
-                    } label: {
-                        Image(systemName: "arrow.uturn.backward")
-                            .font(.system(size: 12.5, weight: .regular))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .frame(minWidth: 26, minHeight: 26)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(lang.t("Revert to this message", "回退到此消息"))
-                    .accessibilityIdentifier("btn-user-revert-\(stepIndex ?? 0)")
-                }
-            }
-            .padding(.trailing, 4)
-        }
-    }
 }
 
-/// Subtle left-aligned footer row beneath the latest completed assistant reply (`Copy · Fork · Good · Bad`, no timestamp),
+/// Subtle left-aligned footer row beneath the latest completed assistant reply (`Copy · Fork · Good · Bad · time`),
 /// aligned with UE v3 Simple (`v2-ios-steps-messages`). Older replies rely on long-press context menu only.
 private struct AssistantMessageFooterRow: View {
     let proseText: String
@@ -548,6 +488,8 @@ private struct AssistantMessageFooterRow: View {
     var forkTargets: [ForkConversationTarget] = []
     var isHistoricalFork: Bool = false
     var isForking: Bool = false
+    var createdAt: Date? = nil
+    var isAnimatedRelativeTime: Bool = true
     var onFork: (ForkConversationTarget) -> Void = { _ in }
     @Environment(\.appLanguage) private var lang
     @State private var didCopy: Bool = false
@@ -699,6 +641,16 @@ private struct AssistantMessageFooterRow: View {
                 .accessibilityValue(selectedFeedback == .negative ? "selected" : "unselected")
                 .accessibilityAddTraits(selectedFeedback == .negative ? .isSelected : [])
                 .accessibilityIdentifier("btn-assistant-thumbs-down-\(stepIndex)")
+
+                if let createdAt, createdAt.timeIntervalSince1970 > 1_000_000_000 {
+                    RelativeTimeLabelView(
+                        date: createdAt,
+                        isAnimated: isAnimatedRelativeTime,
+                        fontSize: 12,
+                        lang: lang
+                    )
+                    .padding(.leading, 4)
+                }
 
                 Spacer(minLength: 0)
             }
@@ -1138,65 +1090,49 @@ public struct InlineCommandApprovalCardView: View {
         return trimmed.isEmpty ? lang.t("Confirm pending terminal command", "确认待执行的终端命令") : commandLine
     }
 
-    private var subtitleLine: String? {
-        let host = hostName?.trimmingCharacters(in: .whitespacesAndNewlines)
-            ?? store.activeSummary?.originHostName
-            ?? store.activeHost.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
-        let preset = store.effectivePermissionPreset(for: store.activeCascadeId).localizedTitle(for: lang)
-        if !host.isEmpty {
-            return "\(host) · \(preset)"
-        }
-        return preset
-    }
-
     public var body: some View {
-        let riskTokens = CommandRiskAnalyzer.detectTokens(in: displayCommandLine)
+        let riskLine = CommandRiskAnalyzer.riskSummaryLine(in: displayCommandLine, secondaryNote: nil, lang: lang)
+        let lineMetrics = ApprovalCodeWellMetrics.measure(displayCommandLine)
 
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
-            HStack(spacing: PocketIonSpacing.s10) {
-                AntigravityIconBadge(
-                    systemName: resolutionState == .approvedFaceID ? "checkmark" : "terminal.fill",
-                    slot: resolutionState == .approvedFaceID ? .emerald : .amber
-                )
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
+            Text(headerTitle)
+                .pocketIonFont(.headline, maxPointSize: 20)
+                .foregroundStyle(AntigravityTheme.inkReading)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(headerTitle)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                    if let subtitleLine {
-                        Text(subtitleLine)
-                            .font(.system(size: 12))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: PocketIonSpacing.s6)
-            }
-
-            if !riskTokens.isEmpty {
-                HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s6) {
+            if let riskLine {
+                HStack(alignment: .center, spacing: PocketIonSpacing.s6) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                    Text(riskBannerAttributed(tokens: riskTokens))
-                        .fixedSize(horizontal: false, vertical: true)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(PocketIonAccentSlot.amber.swatchColor)
+                        .accessibilityHidden(true)
+                    Text(riskLine)
+                        .font(.footnote)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
 
             ApprovalScrollableCodeBox(
                 text: displayCommandLine,
-                highlightedText: CommandRiskAnalyzer.highlightedCommand(displayCommandLine, fontSize: 12),
-                lineSpacing: 3.0,
+                isMonospaced: true,
+                lineSpacing: 3.5,
                 horizontalPadding: PocketIonSpacing.s12,
                 verticalPadding: PocketIonSpacing.s10,
-                maxHeight: 108,
+                maxHeight: .infinity,
+                maxCollapsedLines: lineMetrics.shouldCollapse ? ApprovalCodeWellMetrics.maxCollapsedLines : nil,
                 showsContainerChrome: true
             )
 
             PocketIonApprovalActionPair(
                 denyTitle: lang.t("Deny", "拒绝"),
                 allowTitle: lang.t("Allow", "允许"),
-                allowSystemImage: "checkmark",
+                allowSystemImage: nil,
+                denyWidth: 104,
+                denyRole: .glass,
                 denyAccessibilityIdentifier: "btn-command-deny",
                 allowAccessibilityIdentifier: "btn-command-allow-faceid",
                 onDeny: {
@@ -1210,34 +1146,13 @@ public struct InlineCommandApprovalCardView: View {
                 }
             )
         }
-        .padding(PocketIonSpacing.s14)
+        .padding(PocketIonSpacing.s16)
         .antigravityLiquidGlass(
             in: RoundedRectangle(cornerRadius: PocketIonRadii.dock, style: .continuous),
             isInteractive: false
         )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("card-command-approval")
-    }
-
-    private func riskBannerAttributed(tokens: [CommandRiskToken]) -> AttributedString {
-        var out = AttributedString(lang.t("Contains ", "包含 "))
-        out.swiftUI.font = .system(size: 12.5)
-        out.swiftUI.foregroundColor = AntigravityTheme.inkSecondary
-        for (idx, item) in tokens.prefix(3).enumerated() {
-            if idx > 0 {
-                var sep = AttributedString(idx == min(tokens.count, 3) - 1 ? lang.t(" and ", " 和 ") : ", ")
-                sep.swiftUI.font = .system(size: 12.5)
-                sep.swiftUI.foregroundColor = AntigravityTheme.inkSecondary
-                out.append(sep)
-            }
-            var tok = AttributedString(item.token)
-            tok.swiftUI.font = .system(size: 12, weight: .semibold, design: .monospaced)
-            tok.swiftUI.foregroundColor = item.isCritical
-                ? PocketIonAccentSlot.coral.textColor
-                : PocketIonAccentSlot.amber.textColor
-            out.append(tok)
-        }
-        return out
     }
 
     private func commitDirectApproval() {
@@ -1260,6 +1175,7 @@ public struct StepPlanCardView: View {
     public let groupId: String
     public let onOpenPlanReview: (() -> Void)?
     @Environment(\.appLanguage) private var lang
+    @Environment(\.displayScale) private var displayScale
 
     public init(
         plan: StepPlanPayload,
@@ -1295,7 +1211,7 @@ public struct StepPlanCardView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(
             shape
-                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
+                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1.0 / max(1.0, displayScale))
         )
         .contentShape(shape)
 
@@ -1414,7 +1330,7 @@ private func stepSentenceText(_ sentence: StepSentence, lang: AppLanguage) -> Te
 /// Leaf view that owns the single host-anchored live turn clock (`now - startedAt`) on the active
 /// turn's live running line (`v2-ds-turn-states` / `v2_process.live`). Isolated inside `TimelineView`
 /// so 1 Hz ticks never re-diff parent chat cells. The spinner is the only motion — zero shimmer.
-private struct LiveTurnClockSentenceView: View {
+internal struct LiveTurnClockSentenceView: View {
     let sentence: String
     let startedAt: Date?
     let fallbackDurationSeconds: Int?
@@ -2723,6 +2639,8 @@ public struct CascadeStepCellView: View {
                                     forkTargets: forkTargets,
                                     isHistoricalFork: isHistoricalFork,
                                     isForking: store.isForkingConversation,
+                                    createdAt: step.createdAt,
+                                    isAnimatedRelativeTime: shouldAnimateLive,
                                     onFork: { target in
                                         store.forkConversation(fromStep: step, target: target)
                                     }
@@ -3029,6 +2947,7 @@ public struct CascadeStepCellView: View {
             // Render interactive approval inline in static ESDD verification mode;
             // UE v3 Simple: in live mode, the bottom docked approval/question panel is the sole waiting signal —
             // never draw a duplicate "Waiting for your approval below" divider inside the transcript.
+            // Resolved asks render as quiet grey process lines ("You allowed … · 2m ago").
             if let waitingReq = effectiveWaitingReq {
                 let isDockedLiveApproval = shouldAnimateLive
                 if !isDockedLiveApproval {
@@ -3039,8 +2958,56 @@ public struct CascadeStepCellView: View {
                         presentationStyle: .inlineCard
                     )
                 }
+            } else if !step.isWaitingForUser,
+                      let resolvedReq = step.requestedInteraction,
+                      resolvedReq.kind != .askQuestion,
+                      resolvedReq.kind != .elicitation,
+                      !(step.type == .runCommand && step.runCommand != nil && step.status != .cancelled) {
+                ProcessAskHistoryRowView(
+                    kind: resolvedAskHistoryKind(for: step, requested: resolvedReq),
+                    createdAt: step.createdAt,
+                    accessibilityId: "row-ask-history-\(step.stepIndex)"
+                )
             }
         }
+    }
+
+    private func resolvedAskHistoryKind(
+        for step: CascadeStep,
+        requested: RequestedInteraction
+    ) -> ProcessAskHistoryKind {
+        if requested.isUnrecognizedWireMember && (requested.rawMemberKey ?? "").isEmpty {
+            return .desktopOnly
+        }
+        let subject: String = {
+            switch requested.kind {
+            case .runCommand:
+                return requested.runCommand?.proposedCommandLine
+                    ?? step.runCommand?.proposedCommandLine
+                    ?? step.runCommand?.commandLine
+                    ?? ""
+            case .permission:
+                let action = requested.permission?.action ?? ""
+                let target = requested.permission?.target ?? ""
+                return ApprovalDisplayFormatter.formattedPermissionTarget(action: action, target: target)
+            case .filePermission:
+                return requested.filePermission?.path ?? ""
+            case .mcp:
+                return requested.mcpToolName ?? requested.mcpServerName ?? step.mcpToolCall?.toolName ?? ""
+            case .executeUrl, .openBrowserUrl, .browserAction, .confirmBrowserSetup:
+                return requested.targetUrl ?? ""
+            default:
+                return requested.rawSummary ?? step.displayToolSummary ?? ""
+            }
+        }()
+        let singleLineSubject = subject
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .first
+            .map(String.init) ?? ""
+        return step.status == .cancelled
+            ? .denied(subject: singleLineSubject)
+            : .allowed(subject: singleLineSubject)
     }
 }
 

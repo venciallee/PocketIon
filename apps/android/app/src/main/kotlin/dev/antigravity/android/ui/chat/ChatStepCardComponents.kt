@@ -132,6 +132,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -162,6 +163,7 @@ import dev.antigravity.shared.domain.FailedSendRequest
 import dev.antigravity.shared.domain.OutboxRetryStatus
 import dev.antigravity.shared.markdown.AntigravityMarkdownParser
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.ApprovalCodeWellMetrics
 import dev.antigravity.shared.model.ApprovalDisplayFormatter
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
@@ -255,6 +257,7 @@ internal fun CascadeStepItemView(
     workspacePath: String? = null,
     onOpenActivity: (() -> Unit)? = null,
     isLatestAssistantReply: Boolean = true,
+    onEditUserMessage: (String) -> Unit = {},
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -595,9 +598,9 @@ internal fun CascadeStepItemView(
                 step = step,
                 isBackendOnline = isBackendOnline,
                 onFlushQueuedOutbox = onFlushQueuedOutbox,
-                showFooterActions = showFooterActions,
                 canRevert = failedSend == null && !isPendingOptimistic && canRevertUserStep(step = step, isCloudConversation = isCloudConversation),
                 onRevertToStep = { onRevertToStep(step.stepIndex) },
+                onEditMessage = onEditUserMessage,
                 failedSend = failedSend,
                 retryingStatus = retryingStatus,
                 onRetryFailedSend = onRetryFailedSend,
@@ -650,14 +653,15 @@ internal fun githubPrStateAccentColor(
 // Board 090 — User Prompt Bubble (asymmetric r20/20/4/20, queued & failed states)
 // ---------------------------------------------------------------------------
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun UserInputStepView(
     step: CascadeStep,
     isBackendOnline: Boolean = false,
     onFlushQueuedOutbox: () -> Unit = {},
-    showFooterActions: Boolean = false,
     canRevert: Boolean = true,
     onRevertToStep: () -> Unit = {},
+    onEditMessage: (String) -> Unit = {},
     failedSend: FailedSendRequest? = null,
     retryingStatus: OutboxRetryStatus? = null,
     onRetryFailedSend: () -> Unit = {},
@@ -665,10 +669,9 @@ private fun UserInputStepView(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val lang = LocalAppLanguage.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var didCopy by remember(step.id) { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
+    var userMenuExpanded by remember(step.id) { mutableStateOf(false) }
 
     val imageMedia = remember(step.attachedMedia) { step.attachedMedia.filter { it.isImage } }
     val nonImageMedia = remember(step.attachedMedia) {
@@ -719,9 +722,6 @@ private fun UserInputStepView(
     }
     val copyableText = remember(text, parsedPrompt) {
         if (parsedPrompt.hasInlineCapsules) parsedPrompt.accessibilityText else text
-    }
-    val relativeTimeLabel = remember(step.createdAtEpochMs, lang) {
-        formatChatRelativeTime(epochMs = step.createdAtEpochMs, language = lang)
     }
     val isFailed = failedSend != null
     val isQueued = step.isQueuedInOutbox && !isFailed
@@ -853,13 +853,25 @@ private fun UserInputStepView(
                 }
 
                 if (hasTextBubbleBody) {
-                    Surface(
-                        shape = bubbleShape,
-                        color = colors.surfaceBubble,
-                        border = bubbleBorder,
-                        shadowElevation = 0.dp,
-                        modifier = Modifier.alpha(bubbleAlpha),
-                    ) {
+                    Box {
+                        Surface(
+                            shape = bubbleShape,
+                            color = colors.surfaceBubble,
+                            border = bubbleBorder,
+                            shadowElevation = 0.dp,
+                            modifier = Modifier
+                                .alpha(bubbleAlpha)
+                                .clip(bubbleShape)
+                                .combinedClickable(
+                                    onClick = {},
+                                    onLongClick = {
+                                        if (!isQueued && (!copyableText.isNullOrBlank() || canRevert)) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            userMenuExpanded = true
+                                        }
+                                    },
+                                ),
+                        ) {
                         Column(
                             modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -958,6 +970,86 @@ private fun UserInputStepView(
                                 }
                             }
                         }
+                        }
+                        DropdownMenu(
+                            expanded = userMenuExpanded,
+                            onDismissRequest = { userMenuExpanded = false },
+                            containerColor = colors.surfacePopover,
+                            shape = RoundedCornerShape(style.radii.card),
+                            border = BorderStroke(1.dp, colors.cardBorder),
+                        ) {
+                            if (!copyableText.isNullOrBlank()) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = tr("Copy", "复制"),
+                                            style = style.typography.bodyMedium,
+                                            color = colors.inkReading,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ContentCopy,
+                                            contentDescription = null,
+                                            tint = colors.inkSecondary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        userMenuExpanded = false
+                                        val mgr = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                        mgr?.setPrimaryClip(android.content.ClipData.newPlainText("Message", copyableText))
+                                    },
+                                    modifier = Modifier.testTag("menu-user-copy-${step.stepIndex}"),
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = tr("Edit", "编辑"),
+                                            style = style.typography.bodyMedium,
+                                            color = colors.inkReading,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Edit,
+                                            contentDescription = null,
+                                            tint = colors.inkSecondary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        userMenuExpanded = false
+                                        onEditMessage(copyableText)
+                                    },
+                                    modifier = Modifier.testTag("menu-user-edit-${step.stepIndex}"),
+                                )
+                            }
+                            if (canRevert) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = tr("Rewind", "回退"),
+                                            style = style.typography.bodyMedium,
+                                            color = colors.statusError,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Undo,
+                                            contentDescription = null,
+                                            tint = colors.statusError,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        userMenuExpanded = false
+                                        onRevertToStep()
+                                    },
+                                    modifier = Modifier.testTag("menu-user-rewind-${step.stepIndex}"),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1034,64 +1126,6 @@ private fun UserInputStepView(
                                 color = colors.canvasObsidian,
                             )
                         }
-                    }
-                }
-            }
-        } else if (showFooterActions && !step.isQueuedInOutbox) {
-            Row(
-                modifier = Modifier.padding(end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (!relativeTimeLabel.isNullOrBlank()) {
-                    Text(
-                        text = relativeTimeLabel,
-                        style = style.typography.bodySmall,
-                        color = colors.inkMuted,
-                    )
-                }
-
-                if (!copyableText.isNullOrBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                val mgr = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                mgr?.setPrimaryClip(android.content.ClipData.newPlainText("Message", copyableText))
-                                didCopy = true
-                                scope.launch {
-                                    delay(1_500L)
-                                    didCopy = false
-                                }
-                            }
-                            .testTag("btn-user-copy-${step.stepIndex}"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = if (didCopy) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                            contentDescription = if (didCopy) tr("Copied", "已复制") else tr("Copy message", "复制消息"),
-                            tint = if (didCopy) colors.statusDone else colors.inkSecondary,
-                            modifier = Modifier.size(15.dp),
-                        )
-                    }
-                }
-
-                if (canRevert) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .clickable { onRevertToStep() }
-                            .testTag("btn-user-revert-${step.stepIndex}"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Undo,
-                            contentDescription = tr("Revert to this message", "回退到此消息"),
-                            tint = colors.inkSecondary,
-                            modifier = Modifier.size(15.dp),
-                        )
                     }
                 }
             }
@@ -1185,20 +1219,18 @@ private fun TurnElapsedClockText(
 
     val label = when {
         validStartEpochMs != null && elapsedSec > 0 ->
-            CascadeDisplayItem.EvidenceGroup.formatClockElapsedSeconds(elapsedSec)
+            CascadeDisplayItem.EvidenceGroup.formatDurationSeconds(elapsedSec)
         !staticFallback.isNullOrBlank() -> staticFallback
         else -> return
     }
 
     Text(
         text = label,
-        style = MaterialTheme.typography.titleSmall.copy(
-            fontSize = 14.sp,
+        style = MaterialTheme.typography.bodyMedium.copy(
             fontWeight = FontWeight.Normal,
-            lineHeight = 20.sp,
             fontFeatureSettings = "tnum",
         ),
-        color = colors.inkMuted,
+        color = MaterialTheme.colorScheme.outline,
         maxLines = 1,
         modifier = modifier.testTag("chat-live-turn-clock"),
     )
@@ -2631,7 +2663,7 @@ private fun StepPlanCard(
             .testTag("card-step-plan-$groupId"),
         shape = shape,
         color = Color.Transparent,
-        border = BorderStroke(1.dp, colors.cardBorder),
+        border = BorderStroke(Dp.Hairline, colors.cardBorder),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
     ) {
@@ -2736,24 +2768,24 @@ private fun ApprovalRiskWarningRow(
         modifier = modifier
             .fillMaxWidth()
             .testTag("approval-risk-line"),
-        verticalAlignment = Alignment.Top,
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Icon(
             imageVector = Icons.Rounded.Warning,
             contentDescription = null,
             tint = PocketIonAccentSlot.AMBER.fillColor(colors),
-            modifier = Modifier
-                .padding(top = 2.dp)
-                .size(15.dp),
+            modifier = Modifier.size(15.dp),
         )
         Text(
             text = text,
-            style = style.typography.bodyMedium.copy(
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
+            style = style.typography.bodySmall.copy(
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
             ),
             color = colors.inkSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
     }
@@ -2796,7 +2828,7 @@ private fun CommandApprovalCard(
     var isExpanded by remember(step.id) { mutableStateOf(false) }
 
     val titleText = when {
-        isWaiting -> tr("Run this command?", "是否运行此命令？")
+        isWaiting -> tr("Run this command?", "运行此命令？")
         isApproved -> tr("Command approved", "命令已批准")
         isDenied -> tr("Command denied", "命令已拒绝")
         else -> tr("Command", "命令")
@@ -2878,67 +2910,17 @@ internal fun GenericFallbackInteractionCard(
     val colors = style.colors
     val isZh = LocalAppLanguage.current.isChinese
 
-    // Unrecognized wire member -> calm "Approve on Desktop" surface
+    // Unrecognized wire member -> quiet grey process line (UE v3 Simple)
     if (requested.isUnrecognizedWireMember && requested.rawMemberKey.isNullOrBlank()) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("card-generic-gate-${step.stepIndex}"),
-            shape = RoundedCornerShape(28.dp),
-            color = colors.surfacePopover,
-            border = if (colors.isDark) null else BorderStroke(1.dp, colors.cardBorder),
-            shadowElevation = if (colors.isDark) 0.dp else 2.dp,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                ApprovalPanelHeaderRow(
-                    title = tr("Approve on Desktop", "请在桌面端处理此审批"),
-                    titleColor = colors.inkReading,
-                    pendingAskIndex = pendingAskIndex,
-                    pendingAskTotal = pendingAskTotal,
-                )
-                Text(
-                    text = tr(
-                        "Newer host interaction schema · approve on Desktop then refresh",
-                        "新版主机协议审批 · 请在桌面端处理后刷新",
-                    ),
-                    style = style.typography.bodyMedium,
-                    color = colors.inkSecondary,
-                )
-                val rawSummary = requested.rawSummary?.trim().orEmpty()
-                if (rawSummary.isNotEmpty()) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = colors.surfaceCodeBlock,
-                        border = if (colors.isDark) null else BorderStroke(1.dp, colors.cardBorder),
-                        shadowElevation = 0.dp,
-                    ) {
-                        Text(
-                            text = rawSummary,
-                            style = style.typography.mono.copy(fontSize = 13.5.sp, lineHeight = 20.sp),
-                            color = colors.inkBody,
-                            softWrap = true,
-                            maxLines = APPROVAL_CODE_MAX_LINES,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        )
-                    }
-                }
-                PocketIonSecondaryButton(
-                    text = tr("Refresh Status", "刷新状态"),
-                    onClick = onRefresh,
-                    size = PocketIonButtonSize.REGULAR_48,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("btn-generic-gate-refresh-${step.stepIndex}"),
-                )
-            }
-        }
+        ProcessLayerStepRow(
+            text = tr(
+                "This ask can only be answered on your computer",
+                "此请求只能在电脑上处理",
+            ),
+            textColor = colors.inkMuted,
+            onClick = onRefresh,
+            modifier = Modifier.testTag("card-generic-gate-${step.stepIndex}"),
+        )
         return
     }
 
@@ -2952,7 +2934,7 @@ internal fun GenericFallbackInteractionCard(
 
     val title = when (requested.kind) {
         RequestedInteraction.MemberKind.RUN_COMMAND ->
-            tr("Run this command?", "是否运行此命令？")
+            tr("Run this command?", "运行此命令？")
         RequestedInteraction.MemberKind.PERMISSION ->
             ApprovalDisplayFormatter.permissionQuestionTitle(
                 action = permAction,
@@ -3184,11 +3166,21 @@ private fun CollapsibleApprovalCommandWell(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    var hasCollapsedOverflow by remember(rawCommand) {
-        mutableStateOf(lineCount > APPROVAL_CODE_MAX_LINES)
+    val metrics = remember(rawCommand) {
+        ApprovalCodeWellMetrics.measure(rawCommand)
     }
-    var measuredTotalLines by remember(rawCommand) {
-        mutableStateOf(lineCount)
+    val wrappableText = remember(rawCommand, highlightedCommand) {
+        if (rawCommand.contains('/')) {
+            AnnotatedString(ApprovalDisplayFormatter.wrappableCodeWellText(rawCommand))
+        } else {
+            highlightedCommand
+        }
+    }
+    var hasCollapsedOverflow by remember(rawCommand, metrics) {
+        mutableStateOf(metrics.shouldCollapse)
+    }
+    var measuredTotalLines by remember(rawCommand, metrics) {
+        mutableStateOf(maxOf(lineCount, metrics.displayLineCount))
     }
     val chevronRotation by animateFloatAsState(
         targetValue = if (isExpanded) 180f else 0f,
@@ -3204,7 +3196,6 @@ private fun CollapsibleApprovalCommandWell(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
             color = colors.surfaceCodeBlock,
-            border = if (colors.isDark) null else BorderStroke(1.dp, colors.cardBorder),
             shadowElevation = 0.dp,
         ) {
             val textContainerModifier = if (isExpanded) {
@@ -3220,32 +3211,28 @@ private fun CollapsibleApprovalCommandWell(
             }
             Box(modifier = textContainerModifier) {
                 Text(
-                    text = highlightedCommand,
+                    text = wrappableText,
                     style = style.typography.mono.copy(
-                        fontSize = 13.5.sp,
-                        lineHeight = 20.sp,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
                     ),
                     color = colors.inkBody,
                     softWrap = true,
-                    maxLines = if (isExpanded) Int.MAX_VALUE else APPROVAL_CODE_MAX_LINES,
+                    maxLines = if (isExpanded || !hasCollapsedOverflow) Int.MAX_VALUE else APPROVAL_CODE_MAX_LINES,
                     overflow = TextOverflow.Ellipsis,
                     onTextLayout = { textLayoutResult ->
-                        if (isExpanded) {
+                        if (isExpanded || !hasCollapsedOverflow) {
                             val total = maxOf(lineCount, textLayoutResult.lineCount)
                             if (total != measuredTotalLines) {
                                 measuredTotalLines = total
                             }
-                            if (total > APPROVAL_CODE_MAX_LINES && !hasCollapsedOverflow) {
+                            val exceedsWithMargin =
+                                (total - APPROVAL_CODE_MAX_LINES) >= ApprovalCodeWellMetrics.MIN_HIDDEN_LINES_FOR_TOGGLE
+                            if (exceedsWithMargin && !hasCollapsedOverflow) {
                                 hasCollapsedOverflow = true
                             }
-                        } else {
-                            val overflows = textLayoutResult.hasVisualOverflow || lineCount > APPROVAL_CODE_MAX_LINES
-                            if (overflows != hasCollapsedOverflow) {
-                                hasCollapsedOverflow = overflows
-                            }
-                            if (!textLayoutResult.hasVisualOverflow && textLayoutResult.lineCount > measuredTotalLines) {
-                                measuredTotalLines = textLayoutResult.lineCount
-                            }
+                        } else if (textLayoutResult.hasVisualOverflow && !hasCollapsedOverflow) {
+                            hasCollapsedOverflow = true
                         }
                     },
                 )
@@ -3258,7 +3245,7 @@ private fun CollapsibleApprovalCommandWell(
                 isExpanded -> tr("Collapse", "收起")
                 displayLineCount > APPROVAL_CODE_MAX_LINES -> tr(
                     "Show all $displayLineCount lines",
-                    "展开全部 $displayLineCount 行",
+                    "显示全部 $displayLineCount 行",
                 )
                 else -> tr("Show full command", "展开完整命令")
             }
@@ -3297,6 +3284,7 @@ private fun CollapsibleApprovalCommandWell(
 // Board 090 — Assistant Response (Thought + v2 Markdown + Footer + Fork + PR)
 // ---------------------------------------------------------------------------
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PlannerResponseStepView(
     step: CascadeStep,
@@ -3443,14 +3431,89 @@ private fun PlannerResponseStepView(
             }
         }
 
-        // Borderless v2 Rich Markdown prose (Board 090)
+        // Borderless v2 Rich Markdown prose (Board 090) — older replies expose long-press menu
         if (planner.response.isNotBlank()) {
-            PocketIonMarkdownContentView(
-                markdown = planner.response,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            val lang = LocalAppLanguage.current
+            val relativeTimeLabel = remember(step.createdAtEpochMs, lang) {
+                formatChatRelativeTime(epochMs = step.createdAtEpochMs, language = lang)
+            }
+            var olderReplyMenuExpanded by remember(step.id) { mutableStateOf(false) }
 
-            // 32dp round action buttons (Copy, Fork menu, Good, Bad) — latest assistant reply only, no timestamp (UE v3)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (!isLatestAssistantReply && !isStepActivelyStreaming) {
+                            Modifier.combinedClickable(
+                                onClick = {},
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    olderReplyMenuExpanded = true
+                                },
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ),
+            ) {
+                PocketIonMarkdownContentView(
+                    markdown = planner.response,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (!isLatestAssistantReply && !isStepActivelyStreaming) {
+                    DropdownMenu(
+                        expanded = olderReplyMenuExpanded,
+                        onDismissRequest = { olderReplyMenuExpanded = false },
+                        containerColor = colors.surfacePopover,
+                        shape = RoundedCornerShape(style.radii.card),
+                        border = BorderStroke(1.dp, colors.cardBorder),
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(tr("Copy", "复制"), style = style.typography.bodyMedium, color = colors.inkReading) },
+                            leadingIcon = { Icon(Icons.Rounded.ContentCopy, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                olderReplyMenuExpanded = false
+                                val mgr = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                mgr?.setPrimaryClip(android.content.ClipData.newPlainText("Response", planner.response))
+                            },
+                            modifier = Modifier.testTag("menu-assistant-copy-${step.stepIndex}"),
+                        )
+                        if (forkTargets.isNotEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text(tr("Fork", "分叉"), style = style.typography.bodyMedium, color = colors.inkReading) },
+                                leadingIcon = { Icon(Icons.Rounded.ForkLeft, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
+                                onClick = {
+                                    olderReplyMenuExpanded = false
+                                    onForkConversation(forkTargets.first())
+                                },
+                                modifier = Modifier.testTag("menu-assistant-fork-${step.stepIndex}"),
+                            )
+                        }
+                        if (showFooterActions) {
+                            DropdownMenuItem(
+                                text = { Text(tr("Good", "赞"), style = style.typography.bodyMedium, color = colors.inkReading) },
+                                leadingIcon = { Icon(Icons.Outlined.ThumbUp, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
+                                onClick = {
+                                    olderReplyMenuExpanded = false
+                                    onSelectFeedback(MessageFeedbackKind.POSITIVE)
+                                },
+                                modifier = Modifier.testTag("menu-assistant-good-${step.stepIndex}"),
+                            )
+                            DropdownMenuItem(
+                                text = { Text(tr("Bad", "踩"), style = style.typography.bodyMedium, color = colors.inkReading) },
+                                leadingIcon = { Icon(Icons.Outlined.ThumbDown, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
+                                onClick = {
+                                    olderReplyMenuExpanded = false
+                                    onSelectFeedback(MessageFeedbackKind.NEGATIVE)
+                                },
+                                modifier = Modifier.testTag("menu-assistant-bad-${step.stepIndex}"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 32dp round action buttons (Copy · Fork · Good · Bad · time) — latest assistant reply only (UE v3 Simple)
             if (showFooterActions && isLatestAssistantReply && !isStepActivelyStreaming) {
                 fun handleThumbTap(kind: MessageFeedbackKind) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -3640,6 +3703,15 @@ private fun PlannerResponseStepView(
                                 contentDescription = tr("Bad response", "踩"),
                                 tint = if (isNegative) colors.inkReading else colors.inkSecondary,
                                 modifier = Modifier.size(15.dp),
+                            )
+                        }
+
+                        if (!relativeTimeLabel.isNullOrBlank()) {
+                            Text(
+                                text = relativeTimeLabel,
+                                style = style.typography.bodySmall,
+                                color = colors.inkMuted,
+                                modifier = Modifier.padding(start = 4.dp),
                             )
                         }
                     }
@@ -4350,19 +4422,23 @@ private fun ResolvedAskHistoryRow(
     requested: RequestedInteraction?,
 ) {
     val colors = LocalPocketIonStyle.current.colors
+    val lang = LocalAppLanguage.current
     val isDesktopOnly = requested != null &&
         requested.isUnrecognizedWireMember &&
         requested.rawMemberKey.isNullOrBlank()
+    val relativeTime = remember(step.createdAtEpochMs, lang) {
+        formatChatRelativeTime(epochMs = step.createdAtEpochMs, language = lang)
+    }
     val text = if (isDesktopOnly) {
         tr(
             "This ask can only be answered on your computer",
-            "此确认仅可在电脑端处理",
+            "此请求只能在电脑上处理",
         )
     } else {
         val subject = resolveAskHistorySubject(step = step, requested = requested)
         val isDenied = step.status == CortexStepStatus.CANCELLED
         val isQuestion = requested?.kind == RequestedInteraction.MemberKind.ASK_QUESTION
-        when {
+        val base = when {
             isQuestion && isDenied && subject.isNotEmpty() ->
                 tr("You skipped $subject", "你已跳过 $subject")
             isQuestion && isDenied ->
@@ -4380,6 +4456,7 @@ private fun ResolvedAskHistoryRow(
             else ->
                 tr("You allowed this request", "你已允许此请求")
         }
+        if (!relativeTime.isNullOrBlank()) "$base · $relativeTime" else base
     }
     ProcessLayerStepRow(
         text = text,
@@ -4851,7 +4928,7 @@ private fun ChatApprovalActionRow(
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    text = tr("Allow for this chat", "本次会话始终允许"),
+                                    text = tr("Allow for this chat", "本会话内允许"),
                                     style = style.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                     color = colors.inkReading,
                                 )

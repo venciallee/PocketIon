@@ -4434,6 +4434,10 @@ fun CascadeChatScreen(
                                     workspacePath = activeSummary?.workspaceUri,
                                     onOpenActivity = onOpenActivityCenter,
                                     isLatestAssistantReply = step.id == latestAssistantReplyStepId,
+                                    onEditUserMessage = { promptText ->
+                                        localDraftText = promptText
+                                        coordinator.chatStore.setDraftInputText(promptText)
+                                    },
                                 )
                                 }
                             }

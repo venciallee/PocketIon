@@ -429,7 +429,7 @@ public struct ChatComposerView: View {
                 return lang.t("Or type your own answer…", "或输入你的回答…")
             }
             if resolvedIsWaitingForApproval {
-                return lang.t("Or tell the agent what to do instead…", "或直接告诉代理该怎么做…")
+                return lang.t("Or tell the agent what to do instead…", "或者告诉 agent 改做什么…")
             }
             if isHostOffline {
                 return lang.t("Queue a message for when it’s back", "离线排队，恢复连接后自动发送")

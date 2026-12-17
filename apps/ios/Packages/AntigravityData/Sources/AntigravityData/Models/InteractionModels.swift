@@ -497,7 +497,7 @@ public enum ApprovalDisplayFormatter: Sendable {
         case "unsandboxed":
             return language.t("Allow running outside sandbox?", "允许在沙箱外运行此命令？")
         case "command":
-            return language.t("Allow running this command?", "允许运行此命令？")
+            return language.t("Run this command?", "运行此命令？")
         default:
             let desc = fallbackDescription?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if !desc.isEmpty {
@@ -527,5 +527,124 @@ public enum ApprovalDisplayFormatter: Sendable {
             return "\(cleanAction): \(cleanTarget)"
         }
         return cleanAction
+    }
+
+    /// Inserts zero-width break opportunities (`\u{200B}`) after `/` so long file paths and URLs
+    /// wrap cleanly at spaces and slashes without horizontal scrolling.
+    public static func wrappableCodeWellText(_ raw: String) -> String {
+        guard raw.contains("/") else { return raw }
+        var out = String()
+        out.reserveCapacity(raw.count + 16)
+        let scalars = Array(raw.unicodeScalars)
+        for idx in scalars.indices {
+            let s = scalars[idx]
+            out.unicodeScalars.append(s)
+            if s == "/" && idx + 1 < scalars.count {
+                let next = scalars[idx + 1]
+                if next != "/" && next != " " && next != "\n" && next != "\r" && next != "\t" && next != "\u{200B}" {
+                    out.unicodeScalars.append("\u{200B}")
+                }
+            }
+        }
+        return out
+    }
+}
+
+/// Deterministic explicit + word/slash-wrapped line measurement for v3 Simple approval code wells.
+/// Shows up to 8 lines; collapses ONLY when at least 2 lines would be hidden (`> 9` lines) so
+/// there is never a toggle for a single extra line.
+public struct ApprovalCodeWellMetrics: Equatable, Sendable {
+    public static let maxCollapsedLines: Int = 8
+    public static let minHiddenLinesForToggle: Int = 2
+
+    public let explicitLineCount: Int
+    public let wrappedLineCount: Int
+    public let displayLineCount: Int
+    public let shouldCollapse: Bool
+
+    public static func measure(
+        _ text: String,
+        maxCollapsedLines: Int = maxCollapsedLines,
+        maxCharsPerLine: Int = 42
+    ) -> ApprovalCodeWellMetrics {
+        let rawLines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let explicit = max(1, rawLines.count)
+        let width = max(16, maxCharsPerLine)
+        var wrapped = 0
+        for line in rawLines {
+            wrapped += wrappedVisualLines(for: line, maxCharsPerLine: width)
+        }
+        wrapped = max(explicit, wrapped)
+
+        let explicitExceeds = (explicit - maxCollapsedLines) >= minHiddenLinesForToggle
+        let wrappedExceeds = (wrapped - maxCollapsedLines) >= minHiddenLinesForToggle
+        let shouldCollapse = explicitExceeds || wrappedExceeds
+        let displayCount = explicitExceeds ? explicit : wrapped
+
+        return ApprovalCodeWellMetrics(
+            explicitLineCount: explicit,
+            wrappedLineCount: wrapped,
+            displayLineCount: max(2, displayCount),
+            shouldCollapse: shouldCollapse
+        )
+    }
+
+    private static func wrappedVisualLines(for line: Substring, maxCharsPerLine: Int) -> Int {
+        guard !line.isEmpty else { return 1 }
+        var segments: [Int] = []
+        var currentSegLen = 0
+        for ch in line {
+            if ch == " " {
+                if currentSegLen > 0 {
+                    segments.append(currentSegLen)
+                    currentSegLen = 0
+                }
+                segments.append(-1)
+            } else if ch == "/" {
+                currentSegLen += 1
+                segments.append(currentSegLen)
+                currentSegLen = 0
+            } else {
+                currentSegLen += 1
+            }
+        }
+        if currentSegLen > 0 {
+            segments.append(currentSegLen)
+        }
+
+        var visualLines = 1
+        var currentLen = 0
+        var pendingSpace = false
+        for seg in segments {
+            if seg == -1 {
+                pendingSpace = (currentLen > 0)
+                continue
+            }
+            let sep = pendingSpace ? 1 : 0
+            if currentLen == 0 {
+                if seg <= maxCharsPerLine {
+                    currentLen = seg
+                } else {
+                    let chunks = (seg + maxCharsPerLine - 1) / maxCharsPerLine
+                    visualLines += max(0, chunks - 1)
+                    let rem = seg % maxCharsPerLine
+                    currentLen = rem == 0 ? maxCharsPerLine : rem
+                }
+            } else if currentLen + sep + seg <= maxCharsPerLine {
+                currentLen += sep + seg
+            } else {
+                visualLines += 1
+                if seg <= maxCharsPerLine {
+                    currentLen = seg
+                } else {
+                    let chunks = (seg + maxCharsPerLine - 1) / maxCharsPerLine
+                    visualLines += max(0, chunks - 1)
+                    let rem = seg % maxCharsPerLine
+                    currentLen = rem == 0 ? maxCharsPerLine : rem
+                }
+            }
+            pendingSpace = false
+        }
+        return visualLines
     }
 }

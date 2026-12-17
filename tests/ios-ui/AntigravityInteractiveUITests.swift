@@ -1082,8 +1082,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Waiting permission step must render its docked Submit approval button above the composer"
         )
         XCTAssertFalse(
-            app.buttons["btn-status-review-approval"].exists,
-            "Live approval must not render a duplicate Approve pill below the approval card"
+            app.staticTexts["Waiting for your approval below"].exists,
+            "Live approval must not render a duplicate 'Waiting for your approval below' divider"
         )
         inlineApproveButton.tap()
         XCTAssertTrue(
@@ -1955,12 +1955,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Create with Prompt must NOT immediately start streaming before user taps Send"
         )
         XCTAssertFalse(
-            app.descendants(matching: .any)["chat-floating-progress-strip"].firstMatch.exists,
+            app.descendants(matching: .any)["chat-trailing-live-running-line"].firstMatch.exists,
             "Create with Prompt must NOT immediately start agent execution"
-        )
-        XCTAssertFalse(
-            app.descendants(matching: .any)["chat-inline-working-indicator"].firstMatch.exists,
-            "Create with Prompt must NOT render legacy duplicate inline working indicator"
         )
         attachScreenshot(named: "03d_Automations_CreateWithPrompt_Draft")
 
@@ -2229,18 +2225,17 @@ final class AntigravityInteractiveUITests: XCTestCase {
             waitForTextContaining("收到来自 iOS 真模拟器的实时指令", in: app, timeout: 20),
             "Sending a message in Composer must dispatch StartCascade + SendUserCascadeMessage and render streamed reply"
         )
-        XCTAssertTrue(
-            app.buttons["btn-user-copy-0"].waitForExistence(timeout: 5),
-            "Live user prompt bubble must render Remote Control Copy footer action"
+        XCTAssertFalse(
+            app.buttons["btn-user-copy-0"].exists,
+            "UE v3 Simple removes inline Copy footer action under user bubbles (uses long-press menu)"
         )
-        let revertButton = app.buttons["btn-user-revert-0"]
-        XCTAssertTrue(
-            revertButton.waitForExistence(timeout: 5),
-            "Live user prompt bubble must render Remote Control Revert footer action"
+        XCTAssertFalse(
+            app.buttons["btn-user-revert-0"].exists,
+            "UE v3 Simple removes inline Revert footer action under user bubbles (uses long-press menu)"
         )
         XCTAssertTrue(
             app.buttons["btn-assistant-copy-1"].waitForExistence(timeout: 5),
-            "Completed assistant reply must render Remote Control Copy footer action"
+            "Latest completed assistant reply must render Copy footer action"
         )
         let thumbsUp = app.buttons["btn-assistant-thumbs-up-1"]
         let thumbsDown = app.buttons["btn-assistant-thumbs-down-1"]
@@ -2293,9 +2288,16 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         attachScreenshot(named: "04_Live_Composed_And_Streamed_Reply")
 
-        // Verify tapping Revert presents the native adaptive Confirm Undo sheet with file-changes toggle,
-        // Cancel, and destructive Revert actions.
-        revertButton.tap()
+        // Verify long-pressing the user bubble exposes Rewind and presents the Confirm Undo sheet
+        let sentUserBubble = app.staticTexts["Verify live Simulator tap and send"].firstMatch
+        XCTAssertTrue(sentUserBubble.waitForExistence(timeout: 5))
+        sentUserBubble.press(forDuration: 1.0)
+        let rewindMenuBtn = app.buttons["Rewind"].firstMatch
+        XCTAssertTrue(
+            rewindMenuBtn.waitForExistence(timeout: 5),
+            "Long-pressing a user bubble must expose Rewind in the context menu"
+        )
+        rewindMenuBtn.tap()
         let revertConfirmBtn = app.buttons["btn-confirm-user-revert"]
         XCTAssertTrue(
             revertConfirmBtn.waitForExistence(timeout: 5),

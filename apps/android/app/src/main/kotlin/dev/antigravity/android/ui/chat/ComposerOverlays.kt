@@ -1161,7 +1161,7 @@ private fun MentionGoogleDriveRow(
  * 1. [isEditingQueuedMessage] -> `"Leave empty to unsend…"` / `"留空以撤回…"`
  * 2. [isHostOffline] -> `"Queue for when it’s back"` / `"离线排队，恢复后自动发送"`
  * 3. [isWaitingForQuestion] -> `"Or type your own answer…"` / `"或输入你的回答…"`
- * 4. [isWaitingForApproval] -> `"Or tell the agent what to do instead…"` / `"或直接告诉代理该怎么做…"`
+ * 4. [isWaitingForApproval] -> `"Or tell the agent what to do instead…"` / `"或者告诉 agent 改做什么…"`
  * 5. [isRunning] -> `"Queue for after this turn…"` / `"本轮结束后发送…"`
  * 6. [isExistingChat] -> `"Reply…"` / `"回复…"`
  * 7. New empty chat -> `"Ask anything…"` / `"输入任何问题…"`
@@ -1180,7 +1180,7 @@ fun resolveComposerPlaceholderText(
         isEditingQueuedMessage -> if (zh) "留空以撤回…" else "Leave empty to unsend…"
         isHostOffline -> if (zh) "离线排队，恢复后自动发送" else "Queue for when it’s back"
         isWaitingForQuestion -> if (zh) "或输入你的回答…" else "Or type your own answer…"
-        isWaitingForApproval -> if (zh) "或直接告诉代理该怎么做…" else "Or tell the agent what to do instead…"
+        isWaitingForApproval -> if (zh) "或者告诉 agent 改做什么…" else "Or tell the agent what to do instead…"
         isRunning -> if (zh) "本轮结束后发送…" else "Queue for after this turn…"
         isExistingChat -> if (zh) "回复…" else "Reply…"
         else -> if (zh) "输入任何问题…" else "Ask anything…"
@@ -1194,7 +1194,7 @@ fun resolveComposerPlaceholderText(
  * - Idle (existing chat): `"Reply…"` / `"回复…"`
  * - Idle (new empty chat): `"Ask anything…"` / `"输入任何问题…"`
  * - Running: `"Queue for after this turn…"` / `"本轮结束后发送…"`
- * - Waiting for approval: `"Or tell the agent what to do instead…"` / `"或直接告诉代理该怎么做…"`
+ * - Waiting for approval: `"Or tell the agent what to do instead…"` / `"或者告诉 agent 改做什么…"`
  * - Waiting for agent question: `"Or type your own answer…"` / `"或输入你的回答…"`
  */
 @Composable

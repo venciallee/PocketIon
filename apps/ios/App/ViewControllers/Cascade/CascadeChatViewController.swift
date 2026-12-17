@@ -818,71 +818,91 @@ public struct CascadeChatViewController: View {
                 }
             )
             .contextMenu {
-                if let text = step.plannerResponse?.response ?? step.userInput, !text.isEmpty {
-                    Button {
-                        store.composerDraftText += (store.composerDraftText.isEmpty ? "" : "\n") + "> \(String(text.prefix(240)))\n"
-                    } label: {
-                        Label(lang.t("Quote in Reply", "引用回复"), systemImage: "text.quote")
-                    }
-                }
-                if showAssistantFooter,
-                   (step.type == .plannerResponse || step.type == .notifyUser),
-                   let responseText = step.plannerResponse?.response,
-                   !responseText.isEmpty,
-                   step.status != .inProgress,
-                   step.status != .pending,
-                   step.status != .error {
-                    Button {
-                        store.toggleStepFeedback(for: step, kind: .positive)
-                    } label: {
-                        Label(
-                            lang.t("Good Response", "赞"),
-                            systemImage: currentFeedback == .positive ? "hand.thumbsup.fill" : "hand.thumbsup"
-                        )
-                    }
-                    Button {
-                        store.toggleStepFeedback(for: step, kind: .negative)
-                    } label: {
-                        Label(
-                            lang.t("Bad Response", "踩"),
-                            systemImage: currentFeedback == .negative ? "hand.thumbsdown.fill" : "hand.thumbsdown"
-                        )
-                    }
-                    if store.canForkStep(
-                        step,
-                        isCloudConversation: isCloudConversation,
-                        isStepActivelyStreaming: false
-                    ) {
-                        Menu {
-                            ForEach(ForkConversationResult.availableTargets(hasWorkspace: hasWorkspace), id: \.self) { target in
-                                Button {
-                                    store.forkConversation(fromStep: step, target: target)
-                                } label: {
-                                    Label(
-                                        target == .newWorktree
-                                            ? lang.t("Fork in New Git Worktree", "在新的 Git Worktree 中分叉")
-                                            : lang.t("Fork in Current Folder", "在当前文件夹中分叉"),
-                                        systemImage: target == .newWorktree ? "arrow.triangle.branch" : "folder"
-                                    )
-                                }
-                                .disabled(isForkingConversation)
-                            }
+                if step.type == .userInput {
+                    if let userText = step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines), !userText.isEmpty {
+                        Button {
+                            MarkdownClipboardHelper.copyText(userText)
                         } label: {
-                            Label(
-                                lang.t("Fork Conversation", "分叉对话"),
-                                systemImage: "arrow.triangle.branch"
-                            )
+                            Label(lang.t("Copy", "复制"), systemImage: "doc.on.doc")
+                        }
+                        Button {
+                            store.composerDraftText = userText
+                        } label: {
+                            Label(lang.t("Edit", "编辑"), systemImage: "pencil")
                         }
                     }
-                }
-                if store.isStepRevertible(
-                    step,
-                    isCloudConversation: isCloudConversation
-                ) {
-                    Button(role: .destructive) {
-                        pendingRevertStep = step
-                    } label: {
-                        Label(lang.t("Undo to Here", "回退到此消息"), systemImage: "arrow.uturn.backward")
+                    if store.isStepRevertible(
+                        step,
+                        isCloudConversation: isCloudConversation
+                    ) {
+                        Button(role: .destructive) {
+                            pendingRevertStep = step
+                        } label: {
+                            Label(lang.t("Rewind", "回退"), systemImage: "arrow.uturn.backward")
+                        }
+                    }
+                } else {
+                    if let responseText = step.plannerResponse?.response, !responseText.isEmpty {
+                        Button {
+                            MarkdownClipboardHelper.copyText(responseText)
+                        } label: {
+                            Label(lang.t("Copy", "复制"), systemImage: "doc.on.doc")
+                        }
+                        Button {
+                            store.composerDraftText += (store.composerDraftText.isEmpty ? "" : "\n") + "> \(String(responseText.prefix(240)))\n"
+                        } label: {
+                            Label(lang.t("Quote in Reply", "引用回复"), systemImage: "text.quote")
+                        }
+                    }
+                    if showAssistantFooter,
+                       (step.type == .plannerResponse || step.type == .notifyUser),
+                       let responseText = step.plannerResponse?.response,
+                       !responseText.isEmpty,
+                       step.status != .inProgress,
+                       step.status != .pending,
+                       step.status != .error {
+                        Button {
+                            store.toggleStepFeedback(for: step, kind: .positive)
+                        } label: {
+                            Label(
+                                lang.t("Good", "赞"),
+                                systemImage: currentFeedback == .positive ? "hand.thumbsup.fill" : "hand.thumbsup"
+                            )
+                        }
+                        Button {
+                            store.toggleStepFeedback(for: step, kind: .negative)
+                        } label: {
+                            Label(
+                                lang.t("Bad", "踩"),
+                                systemImage: currentFeedback == .negative ? "hand.thumbsdown.fill" : "hand.thumbsdown"
+                            )
+                        }
+                        if store.canForkStep(
+                            step,
+                            isCloudConversation: isCloudConversation,
+                            isStepActivelyStreaming: false
+                        ) {
+                            Menu {
+                                ForEach(ForkConversationResult.availableTargets(hasWorkspace: hasWorkspace), id: \.self) { target in
+                                    Button {
+                                        store.forkConversation(fromStep: step, target: target)
+                                    } label: {
+                                        Label(
+                                            target == .newWorktree
+                                                ? lang.t("Fork in New Git Worktree", "在新的 Git Worktree 中分叉")
+                                                : lang.t("Fork in Current Folder", "在当前文件夹中分叉"),
+                                            systemImage: target == .newWorktree ? "arrow.triangle.branch" : "folder"
+                                        )
+                                    }
+                                    .disabled(isForkingConversation)
+                                }
+                            } label: {
+                                Label(
+                                    lang.t("Fork", "分叉"),
+                                    systemImage: "arrow.triangle.branch"
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1022,6 +1042,35 @@ public struct CascadeChatViewController: View {
                 .padding(.vertical, 4)
                 .accessibilityIdentifier("row-subagent-waiting-status-\(subStep.stepIndex)")
             }
+        case .trailingLiveRunning(let startedAt):
+            HStack(alignment: .center, spacing: 8) {
+                Group {
+                    if shouldAnimateLive {
+                        PocketIonRingSpinner(
+                            size: 12,
+                            tint: AntigravityTheme.inkSecondary,
+                            respectsShowDelay: false
+                        )
+                    } else {
+                        Circle()
+                            .strokeBorder(AntigravityTheme.inkSecondary, lineWidth: 1.5)
+                            .frame(width: 12, height: 12)
+                    }
+                }
+                .frame(width: 12, height: 12, alignment: .center)
+
+                LiveTurnClockSentenceView(
+                    sentence: lang.t("Thinking…", "思考中…"),
+                    startedAt: startedAt,
+                    fallbackDurationSeconds: nil,
+                    shouldAnimateLive: shouldAnimateLive
+                )
+
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 6)
+            .padding(.bottom, 10)
+            .accessibilityIdentifier("chat-trailing-live-running-line")
         case .offlineReconnecting(
             let isNoInternet,
             let hostName,
@@ -1182,6 +1231,16 @@ public struct CascadeChatViewController: View {
             }
         }
         let isHeaderOffline = store.hasPairedBackend && (!store.isDeviceNetworkReachable || !isActiveSessionHostOnline)
+        let trailingRowIsEvidenceGroup: Bool = {
+            guard let lastRow = renderedRows.last else { return false }
+            if case .evidenceGroupHeader = lastRow { return true }
+            if case .evidenceStepRow = lastRow { return true }
+            if case .evidenceShowMoreRow = lastRow { return true }
+            return false
+        }()
+        if store.isCascadeStreaming && !isHeaderOffline && !isTurnStopped && !isStaticESDDFixtureView && !trailingRowIsEvidenceGroup && store.pendingWaitingStep == nil {
+            entries.append(.trailingLiveRunning(startedAt: store.activeTurnStartedAt))
+        }
         let queuedInlineSlots = mappedQueuedInlineSlots()
         if !queuedInlineSlots.isEmpty && !isStaticESDDFixtureView {
             let captionState: QueuedInlineCaptionState = {
@@ -1584,72 +1643,18 @@ public struct CascadeChatViewController: View {
             return (waitingStep, waitingReq)
         }()
 
-        if isStaticESDDFixtureView {
-            waitingStatusStrip(scrollProxy: scrollProxy)
-                .padding(.horizontal, 14)
-                .padding(.top, 4)
-        } else if activePendingDraft == nil,
-                  !isTurnStopped,
-                  activeLiveApprovalTakeover == nil,
-                  let waitingStep = store.pendingWaitingStep,
-                  let waitingReq = waitingStep.effectiveRequestedInteraction,
-                  (waitingReq.kind == .askQuestion || waitingReq.kind == .elicitation) {
+        if !isStaticESDDFixtureView,
+           activePendingDraft == nil,
+           !isTurnStopped,
+           activeLiveApprovalTakeover == nil,
+           let waitingStep = store.pendingWaitingStep,
+           let waitingReq = waitingStep.effectiveRequestedInteraction,
+           (waitingReq.kind == .askQuestion || waitingReq.kind == .elicitation) {
             dockedQuestionPromptCard(for: waitingStep, requested: waitingReq)
                 .padding(.horizontal, 14)
                 .padding(.top, 6)
                 .padding(.bottom, 2)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-        }
-    }
-
-    @ViewBuilder
-    private var chatBottomOverlayDock: some View {
-        let bottomTakeover: (step: CascadeStep, req: RequestedInteraction)? = {
-            guard !isStaticESDDFixtureView,
-                  activePendingDraft == nil,
-                  !isTurnStopped,
-                  let waitingStep = store.pendingWaitingStep,
-                  let waitingReq = waitingStep.effectiveRequestedInteraction,
-                  waitingReq.kind != .askQuestion,
-                  waitingReq.kind != .elicitation else { return nil }
-            return (waitingStep, waitingReq)
-        }()
-
-        if let takeover = bottomTakeover {
-            StepInlineApprovalCardView(
-                store: store,
-                step: takeover.step,
-                requested: takeover.req
-            )
-            .padding(.horizontal, 12)
-            .padding(.top, 6)
-            .padding(.bottom, 8)
-            .antigravityReadableContentWidth()
-            .layoutPriority(1)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
-        } else {
-            CascadeComposerDockSection(
-                store: store,
-                draftState: draftState,
-                isActiveSessionCloud: isActiveSessionCloud,
-                isHostOffline: !isActiveSessionHostOnline,
-                isSendBlocked: isPendingDraftSendBlocked,
-                persistsDraftToStore: !isStaticESDDFixtureView
-            ) {
-                if let draft = activePendingDraft {
-                    CascadeDraftTargetSelectorBarView(
-                        store: store,
-                        draft: draft,
-                        activeProjectWorkspaceName: activeProjectWorkspace?.name,
-                        activeHostDisplayName: activeHostDisplayName,
-                        isPendingDraftSendBlocked: isPendingDraftSendBlocked
-                    )
-                    .padding(.horizontal, 14)
-                    .padding(.top, PocketIonSpacing.s12)
-                    .padding(.bottom, 2)
-                }
-            }
-            .antigravityReadableContentWidth()
         }
     }
 
@@ -2915,12 +2920,6 @@ public struct CascadeChatViewController: View {
                     .padding(.horizontal, 14)
                     .padding(.top, 4)
                 }
-
-                if isStaticESDDFixtureView {
-                    waitingStatusStrip(scrollProxy: scrollProxy)
-                        .padding(.horizontal, 14)
-                        .padding(.top, 4)
-                }
             }
                 } overlay: {
                         // Docked Bottom Area (UE v3 Simple):
@@ -3465,7 +3464,7 @@ public struct CascadeChatViewController: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("chat-pending-draft-card")
         } else if isShowingHistoryLoadPill {
-            // Top floating status strip owns the single run-level indicator; never render an inline Working… duplicate.
+            // The single live running line owns the run-level indicator; never render an inline Working… duplicate.
             EmptyView()
         } else if let failed = store.activeFailedSend {
             let trimmedReason = failed.errorMessage.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -4770,123 +4769,6 @@ public struct CascadeChatViewController: View {
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985))
         .accessibilityIdentifier("card-docked-question-\(waitingStep.stepIndex)")
     }
-
-    private func waitingStatusStrip(scrollProxy: ScrollViewProxy) -> some View {
-        let waitingStep = isTurnStopped ? nil : store.pendingWaitingStep
-        let statusLabel: String = {
-            if isTurnStopped {
-                return lang.t("Turn stopped", "已停止本轮执行")
-            }
-            if isStaticESDDFixtureView {
-                return lang.t("Waiting for your approval · Step 5 of 7", "等待你的审批 · 第 5/7 步")
-            }
-            if let waitingStep {
-                if let role = waitingStep.subagentRole?.trimmingCharacters(in: .whitespacesAndNewlines), !role.isEmpty {
-                    return lang.t("\(role) · Needs approval", "\(role) · 需要审批")
-                }
-                if waitingStep.isSubagentWaitingStep {
-                    return lang.t("Subagent needs approval", "子代理需要审批")
-                }
-                return lang.t("Approval needed · Step \(waitingStep.stepIndex + 1)", "需要审批 · 第 \(waitingStep.stepIndex + 1) 步")
-            }
-            if store.isCascadeStreaming {
-                let sourceTitle = isActiveSessionCloud
-                    ? lang.t("Antigravity Cloud", "Antigravity 云端")
-                    : store.resolvedHostName(
-                        forInstanceUuid: store.activeSummary?.originInstanceUuid,
-                        fallback: store.activeSummary?.originHostName
-                    )
-                return lang.t("Streaming from \(sourceTitle) · \(store.activeSteps.count) steps", "正从 \(sourceTitle) 接收 · \(store.activeSteps.count) 步")
-            }
-            return lang.t("Waiting for your approval · Step 5 of 7", "等待你的审批 · 第 5/7 步")
-        }()
-
-        let isQuestionGate = (waitingStep?.effectiveRequestedInteraction?.kind == .askQuestion
-            || waitingStep?.effectiveRequestedInteraction?.kind == .elicitation)
-
-        return HStack(spacing: 8) {
-            if let waiting = waitingStep, !isStaticESDDFixtureView {
-                Button {
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        scrollProxy.scrollTo(scrollTargetId(forWaitingStep: waiting), anchor: .bottom)
-                    }
-                } label: {
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(AntigravityTheme.statusWaiting)
-                            .frame(width: 8, height: 8)
-                        Text(statusLabel)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.statusWaiting)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                    .frame(minHeight: AntigravityTheme.minTouchTargetPt)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            } else {
-                if !isStaticESDDFixtureView && !isTurnStopped && waitingStep == nil && store.isCascadeStreaming {
-                    AntigravityRunningArcIndicatorView(isAnimated: shouldAnimateLive)
-                } else {
-                    Circle()
-                        .fill(isTurnStopped ? AntigravityTheme.inkSecondary : (waitingStep != nil ? AntigravityTheme.statusWaiting : AntigravityTheme.accentPeriwinkle))
-                        .frame(width: 8, height: 8)
-                }
-
-                Text(statusLabel)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(isTurnStopped ? AntigravityTheme.inkSecondary : (waitingStep != nil ? AntigravityTheme.statusWaiting : AntigravityTheme.accentPeriwinkle))
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 4)
-
-            if let waiting = waitingStep, !isStaticESDDFixtureView {
-                Button {
-                    openPendingApproval(for: waiting, scrollProxy: scrollProxy)
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: isQuestionGate ? "list.bullet.rectangle.portrait.fill" : "checkmark.shield.fill")
-                            .font(.system(size: 12, weight: .bold))
-                        Text(isQuestionGate ? lang.t("Answer", "回答") : lang.t("Approve", "批准"))
-                            .font(.system(size: 13, weight: .bold))
-                    }
-                    .foregroundStyle(AntigravityTheme.inkOnAmberCTA)
-                    .padding(.horizontal, 13)
-                    .frame(minWidth: AntigravityTheme.minTouchTargetPt, minHeight: AntigravityTheme.minTouchTargetPt)
-                    .background(AntigravityTheme.statusWaiting)
-                    .clipShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("btn-status-review-approval")
-            }
-
-            Button {
-                isTurnStopped = true
-                store.stopActiveCascadeStreaming()
-            } label: {
-                HStack(spacing: 6) {
-                    RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                        .fill(AntigravityTheme.composerStopIcon)
-                        .frame(width: 9, height: 9)
-                    Text(lang.t("Stop", "停止"))
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                }
-                .padding(.horizontal, 14)
-                .frame(minWidth: AntigravityTheme.minTouchTargetPt, minHeight: AntigravityTheme.minTouchTargetPt)
-                .background(AntigravityTheme.surfacePill)
-                .overlay(
-                    Capsule()
-                        .stroke(AntigravityTheme.cardBorder, lineWidth: 1)
-                )
-                .clipShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("btn-stop-turn")
-        }
-    }
 }
 
 /// Native adaptive Revert confirmation sheet aligned with Antigravity Browser's `Confirm Undo` modal:
@@ -5821,6 +5703,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
     )
     case subagentBlockedHeader(count: Int)
     case subagentWaiting(CascadeStep)
+    case trailingLiveRunning(startedAt: Date?)
     case offlineReconnecting(
         isNoInternet: Bool,
         hostName: String,
@@ -5852,6 +5735,8 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return "chat-subagent-blocked-header"
         case .subagentWaiting(let step):
             return "subagent-waiting-\(step.waitingInteractionKey)"
+        case .trailingLiveRunning:
+            return "chat-trailing-live-running-line"
         case .offlineReconnecting:
             return "chat-offline-reconnecting-line"
         case .queuedInlineSection:
@@ -5879,7 +5764,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
 
     var reuseKind: CellReuseKind {
         switch self {
-        case .loadEarlier, .loadEarlierServerHistory, .subagentBlockedHeader, .offlineReconnecting:
+        case .loadEarlier, .loadEarlierServerHistory, .subagentBlockedHeader, .trailingLiveRunning, .offlineReconnecting:
             return .chrome
         case .evidenceGroupHeader:
             return .evidenceGroupHeader

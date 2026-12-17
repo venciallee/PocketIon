@@ -594,44 +594,54 @@ public enum ProcessAskHistoryKind: Sendable, Equatable {
     case desktopOnly
 }
 
-/// Plain grey process-layer sentence for ask history ("You allowed …", "You denied …",
+/// Plain grey process-layer sentence for ask history ("You allowed … · 2m ago", "You denied … · 2m ago",
 /// "This ask can only be answered on your computer") with no card, border, or icon badge.
 public struct ProcessAskHistoryRowView: View {
     public let kind: ProcessAskHistoryKind
+    public let createdAt: Date?
     public let accessibilityId: String?
     public let onTap: (() -> Void)?
     @Environment(\.appLanguage) private var lang
 
     public init(
         kind: ProcessAskHistoryKind,
+        createdAt: Date? = nil,
         accessibilityId: String? = nil,
         onTap: (() -> Void)? = nil
     ) {
         self.kind = kind
+        self.createdAt = createdAt
         self.accessibilityId = accessibilityId
         self.onTap = onTap
     }
 
     private var sentenceText: String {
+        let base: String
         switch kind {
         case let .allowed(subject):
             let trimmed = subject.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {
-                return lang.t("You allowed this request", "你已允许此请求")
+                base = lang.t("You allowed this request", "你已允许此请求")
+            } else {
+                base = lang.t("You allowed \(trimmed)", "你已允许 \(trimmed)")
             }
-            return lang.t("You allowed \(trimmed)", "你已允许 \(trimmed)")
         case let .denied(subject):
             let trimmed = subject.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {
-                return lang.t("You denied this request", "你已拒绝此请求")
+                base = lang.t("You denied this request", "你已拒绝此请求")
+            } else {
+                base = lang.t("You denied \(trimmed)", "你已拒绝 \(trimmed)")
             }
-            return lang.t("You denied \(trimmed)", "你已拒绝 \(trimmed)")
         case .desktopOnly:
             return lang.t(
                 "This ask can only be answered on your computer",
                 "此请求只能在电脑上处理"
             )
         }
+        if let relativeTime = ChatRelativeTimeFormatter.format(date: createdAt, language: lang) {
+            return "\(base) · \(relativeTime)"
+        }
+        return base
     }
 
     private var textColor: Color {
@@ -855,80 +865,6 @@ public enum ApprovalCardPresentationStyle: Sendable, Equatable {
     case inlineCard
 }
 
-/// Deterministic explicit + word-wrapped line measurement for approval code wells.
-/// Enforces the v3 Simple rule: show up to 8 lines; collapse ONLY when at least 2 lines
-/// would be hidden (`> 9` lines) so we never show "Show all 1 line" or a toggle revealing 1 hidden line.
-internal struct ApprovalCodeLineMetrics: Equatable, Sendable {
-    static let maxCollapsedLines: Int = 8
-    static let minHiddenLinesForToggle: Int = 2
-
-    let explicitLineCount: Int
-    let wrappedLineCount: Int
-    let displayLineCount: Int
-    let shouldCollapse: Bool
-
-    static func measure(
-        _ text: String,
-        maxCollapsedLines: Int = maxCollapsedLines,
-        maxCharsPerLine: Int = 42
-    ) -> ApprovalCodeLineMetrics {
-        let rawLines = text.split(separator: "\n", omittingEmptySubsequences: false)
-        let explicit = max(1, rawLines.count)
-        let width = max(16, maxCharsPerLine)
-        var wrapped = 0
-        for line in rawLines {
-            wrapped += wrappedVisualLines(for: line, maxCharsPerLine: width)
-        }
-        wrapped = max(explicit, wrapped)
-
-        let explicitExceedsThreshold = (explicit - maxCollapsedLines) >= minHiddenLinesForToggle
-        let wrappedExceedsThreshold = (wrapped - maxCollapsedLines) >= minHiddenLinesForToggle
-        let shouldCollapse = explicitExceedsThreshold || wrappedExceedsThreshold
-        let displayCount = explicitExceedsThreshold ? explicit : wrapped
-
-        return ApprovalCodeLineMetrics(
-            explicitLineCount: explicit,
-            wrappedLineCount: wrapped,
-            displayLineCount: max(2, displayCount),
-            shouldCollapse: shouldCollapse
-        )
-    }
-
-    private static func wrappedVisualLines(for line: Substring, maxCharsPerLine: Int) -> Int {
-        guard !line.isEmpty else { return 1 }
-        var visualLines = 1
-        var currentLen = 0
-        let tokens = line.split(separator: " ", omittingEmptySubsequences: false)
-        for (idx, token) in tokens.enumerated() {
-            let wordLen = token.count
-            let separatorLen = idx > 0 ? 1 : 0
-            if currentLen == 0 {
-                if wordLen <= maxCharsPerLine {
-                    currentLen = wordLen
-                } else {
-                    let chunks = (wordLen + maxCharsPerLine - 1) / maxCharsPerLine
-                    visualLines += max(0, chunks - 1)
-                    let rem = wordLen % maxCharsPerLine
-                    currentLen = rem == 0 ? maxCharsPerLine : rem
-                }
-            } else if currentLen + separatorLen + wordLen <= maxCharsPerLine {
-                currentLen += separatorLen + wordLen
-            } else {
-                visualLines += 1
-                if wordLen <= maxCharsPerLine {
-                    currentLen = wordLen
-                } else {
-                    let chunks = (wordLen + maxCharsPerLine - 1) / maxCharsPerLine
-                    visualLines += max(0, chunks - 1)
-                    let rem = wordLen % maxCharsPerLine
-                    currentLen = rem == 0 ? maxCharsPerLine : rem
-                }
-            }
-        }
-        return visualLines
-    }
-}
-
 public struct StepInlineApprovalCardView: View {
     @Bindable public var store: AntigravitySessionStore
     public let step: CascadeStep
@@ -976,7 +912,7 @@ public struct StepInlineApprovalCardView: View {
                 ?? step.runCommand?.commandLine
                 ?? ""
             return CardDescriptor(
-                title: lang.t("Run this command?", "允许运行此命令？"),
+                title: lang.t("Run this command?", "运行此命令？"),
                 detail: resolvedCmd.isEmpty
                     ? lang.t("Confirm pending terminal command", "确认待执行的终端命令")
                     : resolvedCmd,
@@ -1212,40 +1148,23 @@ public struct StepInlineApprovalCardView: View {
         .accessibilityIdentifier("card-step-approval-\(step.stepIndex)")
     }
 
-    // MARK: - Approve on Desktop Card
+    // MARK: - Desktop-Only Ask Process Line (UE v3 Simple)
 
     private var approveOnDesktopCard: some View {
-        Button {
-            AntigravityHaptics.selection()
-            store.syncStepsForCascade(step.cascadeId, pollUntilIdle: false, forceRefresh: true)
-        } label: {
-            PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
-                PocketIonListRow(
-                    leading: .bareSymbol(
-                        systemName: "laptopcomputer",
-                        color: AntigravityTheme.inkSecondary,
-                        size: 16
-                    ),
-                    title: lang.t("Approve on Desktop", "请在桌面端处理此审批"),
-                    subtitle: lang.t(
-                        "This phone can't show this request. Open it on your computer.",
-                        "手机端暂不支持此请求，请在电脑上处理。"
-                    ),
-                    minHeight: PocketIonSpacing.listRowHeightSubtitle
-                )
+        ProcessAskHistoryRowView(
+            kind: .desktopOnly,
+            accessibilityId: "card-step-approval-desktop-required-\(step.stepIndex)",
+            onTap: {
+                store.syncStepsForCascade(step.cascadeId, pollUntilIdle: false, forceRefresh: true)
             }
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("btn-step-approval-refresh-\(step.stepIndex)")
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("card-step-approval-desktop-required-\(step.stepIndex)")
+        )
     }
 
     // MARK: - v3 Simple Approval Panel (`v2-ios-chat`, `v2-ios-approval-long`, `v2-ios-steps-asks`)
 
     private var standardApprovalCard: some View {
         let info = descriptor
-        let lineMetrics = ApprovalCodeLineMetrics.measure(info.detail)
+        let lineMetrics = ApprovalCodeWellMetrics.measure(info.detail)
         let riskLine: String? = {
             if info.isCommandApproval {
                 return CommandRiskAnalyzer.riskSummaryLine(
@@ -1312,22 +1231,21 @@ public struct StepInlineApprovalCardView: View {
 
             // 2. Single risk line (ONLY when classifier marks command risky or explicit risk warning exists)
             if let riskLine {
-                HStack(alignment: .top, spacing: PocketIonSpacing.s6) {
+                HStack(alignment: .center, spacing: PocketIonSpacing.s6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(PocketIonAccentSlot.amber.swatchColor)
-                        .padding(.top, 1.5)
                         .accessibilityHidden(true)
                     Text(riskLine)
-                        .pocketIonFont(.footnote, maxPointSize: 15)
+                        .font(.footnote)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
                 .accessibilityIdentifier("label-approval-risk-\(step.stepIndex)")
             }
 
-            // 3. Subject / Code well: always wrapped at spaces; collapses at 8 lines ONLY when >= 2 lines hidden
+            // 3. Subject / Code well: always wrapped at spaces and slashes; collapses at 8 lines ONLY when >= 2 lines hidden
             if !info.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 ApprovalScrollableCodeBox(
                     text: info.detail,
@@ -1336,12 +1254,12 @@ public struct StepInlineApprovalCardView: View {
                     horizontalPadding: PocketIonSpacing.s12,
                     verticalPadding: PocketIonSpacing.s10,
                     maxHeight: isCommandExpanded ? 320 : .infinity,
-                    maxCollapsedLines: lineMetrics.shouldCollapse ? ApprovalCodeLineMetrics.maxCollapsedLines : nil,
+                    maxCollapsedLines: lineMetrics.shouldCollapse ? ApprovalCodeWellMetrics.maxCollapsedLines : nil,
                     showsContainerChrome: true,
                     fadePillTitle: lineMetrics.shouldCollapse
                         ? (isCommandExpanded
                             ? lang.t("Collapse", "收起")
-                            : lang.t("Show all \(lineMetrics.displayLineCount) lines", "展开全部 \(lineMetrics.displayLineCount) 行"))
+                            : lang.t("Show all \(lineMetrics.displayLineCount) lines", "显示全部 \(lineMetrics.displayLineCount) 行"))
                         : nil,
                     isExpanded: isCommandExpanded,
                     expandPillAccessibilityIdentifier: "btn-approval-expand-\(step.stepIndex)",
@@ -1383,7 +1301,7 @@ public struct StepInlineApprovalCardView: View {
                     resolve(decision: .allowInConversation)
                 } label: {
                     Label(
-                        lang.t("Allow for this chat", "本次会话始终允许"),
+                        lang.t("Allow for this chat", "本会话内允许"),
                         systemImage: "checkmark.circle"
                     )
                 }
@@ -1479,15 +1397,16 @@ internal struct ApprovalScrollableCodeBox: View {
 
     @ViewBuilder
     private var renderedText: some View {
+        let wrappable = ApprovalDisplayFormatter.wrappableCodeWellText(text)
         if let highlightedText {
             Text(highlightedText)
         } else if isMonospaced {
-            Text(text)
-                .pocketIonFont(.mono, maxPointSize: 15)
+            Text(wrappable)
+                .font(.system(size: 13, design: .monospaced))
                 .foregroundStyle(AntigravityTheme.inkLabel)
         } else {
-            Text(text)
-                .pocketIonFont(.footnote, maxPointSize: 16)
+            Text(wrappable)
+                .font(.footnote)
                 .foregroundStyle(AntigravityTheme.inkLabel)
         }
     }

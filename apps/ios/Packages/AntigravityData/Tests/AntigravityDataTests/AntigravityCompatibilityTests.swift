@@ -8190,6 +8190,45 @@ final class AntigravityCompatibilityTests: XCTestCase {
         XCTAssertEqual(CascadeDisplayItem.activeTurnStepPlan(in: splitItems), splitPlan)
     }
 
+    func testApprovalCodeWellMetricsSlashWrappingAndOneExtraLineGuard() {
+        let eightLines = (1...8).map { "line-\($0)" }.joined(separator: "\n")
+        let m8 = ApprovalCodeWellMetrics.measure(eightLines)
+        XCTAssertFalse(m8.shouldCollapse, "8 lines must render in full without a toggle")
+        XCTAssertEqual(m8.explicitLineCount, 8)
+
+        let nineLines = (1...9).map { "line-\($0)" }.joined(separator: "\n")
+        let m9 = ApprovalCodeWellMetrics.measure(nineLines)
+        XCTAssertFalse(m9.shouldCollapse, "9 lines (only 1 extra line) must NEVER show a toggle")
+        XCTAssertEqual(m9.explicitLineCount, 9)
+
+        let twelveLines = (1...12).map { "line-\($0)" }.joined(separator: "\n")
+        let m12 = ApprovalCodeWellMetrics.measure(twelveLines)
+        XCTAssertTrue(m12.shouldCollapse, "12 lines must collapse to 8 with 'Show all 12 lines'")
+        XCTAssertEqual(m12.displayLineCount, 12)
+
+        let longPath = "/private/tmp/ue-launch/.agents/skills/brand-identity/SKILL.md"
+        let wrappable = ApprovalDisplayFormatter.wrappableCodeWellText(longPath)
+        XCTAssertTrue(wrappable.contains("/\u{200B}private"))
+        XCTAssertTrue(wrappable.contains("/\u{200B}SKILL.md"))
+        XCTAssertFalse(
+            ApprovalDisplayFormatter.wrappableCodeWellText("https://example.com/a/b").contains("/\u{200B}/"),
+            "Must not split double slashes in URL schemes"
+        )
+
+        XCTAssertEqual(
+            ApprovalDisplayFormatter.permissionQuestionTitle(action: "command", language: .english),
+            "Run this command?"
+        )
+        XCTAssertEqual(
+            ApprovalDisplayFormatter.permissionQuestionTitle(action: "command", language: .zhHans),
+            "运行此命令？"
+        )
+        XCTAssertEqual(
+            ApprovalDisplayFormatter.permissionQuestionTitle(action: "write_file", language: .zhHans),
+            "允许写入此路径？"
+        )
+    }
+
     func testSwiftInteractiveWriteMetadataGuardsAndPlain504Formatting() {
         XCTAssertTrue(AntigravityRPCClient.nonCriticalMetadataRpcMethods.contains("ListTriggers"))
         XCTAssertTrue(AntigravityRPCClient.nonCriticalMetadataRpcMethods.contains("GetTriggerOptions"))

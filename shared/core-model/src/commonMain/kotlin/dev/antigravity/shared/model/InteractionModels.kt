@@ -294,7 +294,7 @@ public object ApprovalDisplayFormatter {
             "unsandboxed" ->
                 if (isZh) "允许在沙箱外运行此命令？" else "Allow running outside sandbox?"
             "command" ->
-                if (isZh) "允许运行此命令？" else "Allow running this command?"
+                if (isZh) "运行此命令？" else "Run this command?"
             else -> {
                 val desc = fallbackDescription?.trim().orEmpty()
                 if (desc.isNotEmpty()) {
@@ -325,6 +325,129 @@ public object ApprovalDisplayFormatter {
             cleanTarget.isNotEmpty() && cleanTarget != "*" -> "$cleanAction: $cleanTarget"
             cleanAction.isNotEmpty() -> cleanAction
             else -> ""
+        }
+    }
+
+    /**
+     * Inserts zero-width break opportunities (`\u200B`) after `/` so long file paths and URLs
+     * wrap cleanly at spaces and slashes without horizontal scrolling.
+     */
+    public fun wrappableCodeWellText(raw: String): String {
+        if (!raw.contains('/')) return raw
+        val out = StringBuilder(raw.length + 16)
+        for (idx in raw.indices) {
+            val ch = raw[idx]
+            out.append(ch)
+            if (ch == '/' && idx + 1 < raw.length) {
+                val next = raw[idx + 1]
+                if (next != '/' && next != ' ' && next != '\n' && next != '\r' && next != '\t' && next != '\u200B') {
+                    out.append('\u200B')
+                }
+            }
+        }
+        return out.toString()
+    }
+}
+
+/**
+ * Deterministic explicit + word/slash-wrapped line measurement for v3 Simple approval code wells.
+ * Shows up to 8 lines; collapses ONLY when at least 2 lines would be hidden (`> 9` lines) so
+ * there is never a toggle for a single extra line.
+ */
+public data class ApprovalCodeWellMetrics(
+    public val explicitLineCount: Int,
+    public val wrappedLineCount: Int,
+    public val displayLineCount: Int,
+    public val shouldCollapse: Boolean,
+) {
+    public companion object {
+        public const val MAX_COLLAPSED_LINES: Int = 8
+        public const val MIN_HIDDEN_LINES_FOR_TOGGLE: Int = 2
+
+        public fun measure(
+            text: String,
+            maxCollapsedLines: Int = MAX_COLLAPSED_LINES,
+            maxCharsPerLine: Int = 42,
+        ): ApprovalCodeWellMetrics {
+            val rawLines = text.trimEnd('\n').split('\n')
+            val explicit = rawLines.size.coerceAtLeast(1)
+            val width = maxCharsPerLine.coerceAtLeast(16)
+            var wrapped = 0
+            for (line in rawLines) {
+                wrapped += wrappedVisualLines(line, width)
+            }
+            wrapped = maxOf(explicit, wrapped)
+
+            val explicitExceeds = (explicit - maxCollapsedLines) >= MIN_HIDDEN_LINES_FOR_TOGGLE
+            val wrappedExceeds = (wrapped - maxCollapsedLines) >= MIN_HIDDEN_LINES_FOR_TOGGLE
+            val shouldCollapse = explicitExceeds || wrappedExceeds
+            val displayCount = if (explicitExceeds) explicit else wrapped
+
+            return ApprovalCodeWellMetrics(
+                explicitLineCount = explicit,
+                wrappedLineCount = wrapped,
+                displayLineCount = displayCount.coerceAtLeast(2),
+                shouldCollapse = shouldCollapse,
+            )
+        }
+
+        private fun wrappedVisualLines(line: String, maxCharsPerLine: Int): Int {
+            if (line.isEmpty()) return 1
+            val segments = mutableListOf<Int>()
+            var currentSegLen = 0
+            for (ch in line) {
+                when (ch) {
+                    ' ' -> {
+                        if (currentSegLen > 0) {
+                            segments.add(currentSegLen)
+                            currentSegLen = 0
+                        }
+                        segments.add(-1)
+                    }
+                    '/' -> {
+                        currentSegLen += 1
+                        segments.add(currentSegLen)
+                        currentSegLen = 0
+                    }
+                    else -> currentSegLen += 1
+                }
+            }
+            if (currentSegLen > 0) segments.add(currentSegLen)
+
+            var visualLines = 1
+            var currentLen = 0
+            var pendingSpace = false
+            for (seg in segments) {
+                if (seg == -1) {
+                    pendingSpace = currentLen > 0
+                    continue
+                }
+                val sep = if (pendingSpace) 1 else 0
+                if (currentLen == 0) {
+                    if (seg <= maxCharsPerLine) {
+                        currentLen = seg
+                    } else {
+                        val chunks = (seg + maxCharsPerLine - 1) / maxCharsPerLine
+                        visualLines += (chunks - 1).coerceAtLeast(0)
+                        val rem = seg % maxCharsPerLine
+                        currentLen = if (rem == 0) maxCharsPerLine else rem
+                    }
+                } else if (currentLen + sep + seg <= maxCharsPerLine) {
+                    currentLen += sep + seg
+                } else {
+                    visualLines += 1
+                    if (seg <= maxCharsPerLine) {
+                        currentLen = seg
+                    } else {
+                        val chunks = (seg + maxCharsPerLine - 1) / maxCharsPerLine
+                        visualLines += (chunks - 1).coerceAtLeast(0)
+                        val rem = seg % maxCharsPerLine
+                        currentLen = if (rem == 0) maxCharsPerLine else rem
+                    }
+                }
+                pendingSpace = false
+            }
+            return visualLines
         }
     }
 }

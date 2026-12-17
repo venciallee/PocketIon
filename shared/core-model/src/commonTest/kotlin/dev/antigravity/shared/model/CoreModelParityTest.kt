@@ -1573,4 +1573,44 @@ class CoreModelParityTest {
         assertEquals(splitPlan, splitGroups[1].stepPlan)
         assertEquals(splitPlan, CascadeDisplayItem.activeTurnStepPlan(splitItems))
     }
+
+    @Test
+    fun testApprovalCodeWellMetricsSlashWrappingAndOneExtraLineGuard() {
+        val eightLines = (1..8).joinToString("\n") { "line-$it" }
+        val m8 = ApprovalCodeWellMetrics.measure(eightLines)
+        assertFalse(m8.shouldCollapse, "8 lines must render in full without a toggle")
+        assertEquals(8, m8.explicitLineCount)
+
+        val nineLines = (1..9).joinToString("\n") { "line-$it" }
+        val m9 = ApprovalCodeWellMetrics.measure(nineLines)
+        assertFalse(m9.shouldCollapse, "9 lines (only 1 extra line) must NEVER show a toggle")
+        assertEquals(9, m9.explicitLineCount)
+
+        val twelveLines = (1..12).joinToString("\n") { "line-$it" }
+        val m12 = ApprovalCodeWellMetrics.measure(twelveLines)
+        assertTrue(m12.shouldCollapse, "12 lines must collapse to 8 with 'Show all 12 lines'")
+        assertEquals(12, m12.displayLineCount)
+
+        val longPath = "/private/tmp/ue-launch/.agents/skills/brand-identity/SKILL.md"
+        val wrappable = ApprovalDisplayFormatter.wrappableCodeWellText(longPath)
+        assertTrue(wrappable.contains("/\u200Bprivate"))
+        assertTrue(wrappable.contains("/\u200BSKILL.md"))
+        assertFalse(
+            ApprovalDisplayFormatter.wrappableCodeWellText("https://example.com/a/b").contains("/\u200B/"),
+            "Must not split double slashes in URL schemes",
+        )
+
+        assertEquals(
+            "Run this command?",
+            ApprovalDisplayFormatter.permissionQuestionTitle(action = "command", isZh = false),
+        )
+        assertEquals(
+            "运行此命令？",
+            ApprovalDisplayFormatter.permissionQuestionTitle(action = "command", isZh = true),
+        )
+        assertEquals(
+            "允许写入此路径？",
+            ApprovalDisplayFormatter.permissionQuestionTitle(action = "write_file", isZh = true),
+        )
+    }
 }

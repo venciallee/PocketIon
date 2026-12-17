@@ -8861,11 +8861,13 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.waitForIdle()
 
-            // UE v3 Simple: full subject renders inline (no Details button, no Edit button, no blocking modal sheet,
-            // and no "Show all 1 line" toggle when under 8 lines)
+            // UE v3 Simple: full subject renders inline (no divider, no badge, no host/mode line, no Details/Edit)
             composeRule.onNodeWithText("gh pr create", substring = true, useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithTag("approval-command-detail-sheet").assertDoesNotExist()
+            composeRule.onNodeWithText("Waiting for your approval below", substring = true, useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithText("Auto mode", substring = true, useUnmergedTree = true).assertDoesNotExist()
             assertEquals(0, composeRule.onAllNodesWithText("Details", useUnmergedTree = true).fetchSemanticsNodes().size)
+            assertEquals(0, composeRule.onAllNodesWithText("Edit", useUnmergedTree = true).fetchSemanticsNodes().size)
             assertEquals(0, composeRule.onAllNodesWithText("Show all 1 line", useUnmergedTree = true).fetchSemanticsNodes().size)
 
             // Tapping Deny rejects the waiting command cleanly
@@ -11602,9 +11604,11 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithText("0:01", useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("0:00", useUnmergedTree = true).assertDoesNotExist()
 
-            // 2. Running stream shows "18 earlier steps" + live step row
+            // 2. Running stream shows "18 earlier steps" + live step row carrying the host-anchored turn clock
             composeRule.onNodeWithText("18 earlier steps", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithTag("row-running-step-$cid-group-1", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("chat-live-turn-clock", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("11m ", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
             // 3. Settling into DONE shows plain "Worked for 11m 29s" summary without step/file counts
             val doneSteps = runningSteps.map { it.copy(status = CortexStepStatus.DONE) }
@@ -12018,6 +12022,119 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("chat-steps-list")
                 .performScrollToNode(hasText("File34.go", substring = true))
             composeRule.onNodeWithText("File34.go", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
+    fun atc102_v3SimpleLongCommandToggleScopedLongPressAllowAndTypedRedirect() {
+        val coordinator = AntigravityCoreCoordinator(
+            preferencesStore = dev.antigravity.shared.platform.InMemoryPreferencesStore(),
+            projectionStorage = dev.antigravity.shared.domain.InMemoryProjectionStorage(),
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+        coordinator.isVerificationMode = false
+        val cid = "cas-v3-simple-approval-long"
+        val twelveLineCommand = (1..12).joinToString("\n") { idx -> "echo step-$idx /var/data/service/config-$idx.json" }
+        val waitingLongStep = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 20,
+            type = CortexStepType.GENERIC,
+            status = CortexStepStatus.WAITING,
+            requestedInteraction = dev.antigravity.shared.model.RequestedInteraction(
+                kind = dev.antigravity.shared.model.RequestedInteraction.MemberKind.PERMISSION,
+                permission = dev.antigravity.shared.model.PermissionInteractionSpec(
+                    action = "command",
+                    target = twelveLineCommand,
+                    suggestedPersistPattern = "echo step",
+                    persistSuggestionType = dev.antigravity.shared.model.PersistSuggestionType.SUGGESTED,
+                ),
+                rawMemberKey = "permission",
+            ),
+        )
+        coordinator.chatStore.setActiveCascade(cid)
+        coordinator.chatStore.applyLiveSteps(cid, listOf(waitingLongStep))
+
+        try {
+            composeRule.setContent {
+                dev.antigravity.android.core.ui.theme.AntigravityTheme {
+                    dev.antigravity.android.ui.chat.CascadeChatScreen(
+                        coordinator = coordinator,
+                        onBack = {},
+                        onOpenDiffReview = {},
+                        onOpenPlanReview = {},
+                        onOpenAddContext = {},
+                        onOpenModelAndMode = {},
+                        onOpenPermissionsPreset = {},
+                        onOpenOverview = {},
+                        onOpenSideQuestion = {},
+                        onOpenSwarmBoard = {},
+                        onOpenVoiceMode = {},
+                        onBiometricPrompt = { _, onSuccess -> onSuccess() },
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            // 1. Long 12-line command collapses to 8 lines with "Show all 12 lines" and expands on tap
+            composeRule.onNodeWithTag("chat-top-status-strip").assertDoesNotExist()
+            composeRule.onNodeWithText("Waiting for your approval below", substring = true, useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithText("Run this command?", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-approval-expand-20", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Show all 12 lines", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-approval-expand-20", useUnmergedTree = true).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Collapse", useUnmergedTree = true).assertIsDisplayed()
+
+            // 2. Composer placeholder invites typing an alternative while waiting
+            composeRule.onNodeWithText("Or tell the agent what to do instead…", useUnmergedTree = true).assertIsDisplayed()
+
+            // 3. Long-pressing Allow opens the scoped menu ("Allow for this chat" / "Always allow")
+            composeRule.onNodeWithTag("btn-generic-gate-allow-20", useUnmergedTree = true).performTouchInput {
+                longClick()
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("menu-approval-allow-chat", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Allow for this chat", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Always allow", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("menu-approval-allow-chat", useUnmergedTree = true).performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                coordinator.chatState.value.lastDispatchedInteraction != null
+            }
+            assertEquals(true, coordinator.chatState.value.lastDispatchedInteraction?.permission?.allow)
+
+            // 4. Typing in composer while a 9-line approval is waiting: no "Show all" toggle for 1 extra line,
+            //    and sending denies the approval and redirects the agent.
+            val nineLineCommand = (1..9).joinToString("\n") { idx -> "echo nine-$idx" }
+            val waitingNineStep = CascadeStep(
+                cascadeId = cid,
+                stepIndex = 21,
+                type = CortexStepType.GENERIC,
+                status = CortexStepStatus.WAITING,
+                requestedInteraction = dev.antigravity.shared.model.RequestedInteraction(
+                    kind = dev.antigravity.shared.model.RequestedInteraction.MemberKind.PERMISSION,
+                    permission = dev.antigravity.shared.model.PermissionInteractionSpec(
+                        action = "command",
+                        target = nineLineCommand,
+                        persistSuggestionType = dev.antigravity.shared.model.PersistSuggestionType.SUGGESTED,
+                    ),
+                    rawMemberKey = "permission",
+                ),
+            )
+            composeRule.runOnIdle {
+                coordinator.chatStore.applyLiveSteps(cid, listOf(waitingNineStep))
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("btn-approval-expand-21", useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithTag("composer-text-input").performClick()
+            composeRule.onNodeWithTag("composer-text-input").performTextInput("Run with --dry-run instead")
+            composeRule.onNodeWithTag("composer-btn-send").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                coordinator.chatState.value.stepsByCascadeId[cid]?.firstOrNull { it.stepIndex == 21 }?.status == CortexStepStatus.CANCELLED
+            }
+            assertEquals(false, coordinator.chatState.value.lastDispatchedInteraction?.permission?.allow)
         } finally {
             kotlinx.coroutines.runBlocking { coordinator.close() }
         }
