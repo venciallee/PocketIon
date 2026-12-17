@@ -572,6 +572,9 @@ public protocol AntigravityKmpEnginePort: Sendable {
     /// Secret-redacted connection stability diagnostic report from KMP.
     var connectionDiagnosticsReport: String { get }
     func recordChatOpenStage(cascadeId: String, stage: String)
+    func beginLaunchOrResumeSession(triggerLabel: String, targetHostId: String?, cacheState: String)
+    func markLaunchResumeMilestone(stage: String, targetHostId: String?, platformRelativeOffsetMs: Int64?)
+    func recordLaunchResumeHydration(domain: String, succeeded: Bool, errorTag: String?)
 
     /// Evaluates the shared 3-clock SmartHeartbeat decision from KMP's `SmartHeartbeatCoordinator`.
     func evaluateSmartHeartbeatDecision(isReadingActiveChat: Bool) -> SmartHeartbeatDecisionSnapshot?
@@ -667,6 +670,15 @@ public protocol AntigravityKmpEnginePort: Sendable {
         offset: Int64,
         cascadeId: String?
     ) async -> ResolvedEmbedResource?
+
+    /// Strictly lazy-loaded `/swarm` board refresh backed by KMP's bounded LRU + monotonic-TTL cache.
+    func refreshSwarmBoard(
+        cascadeId: String,
+        forceRefresh: Bool
+    ) async -> SwarmBoardPayload?
+
+    /// Zero-network L1 projection when activating a conversation's cached Swarm board.
+    func activateSwarmForConversation(cascadeId: String) async
 
     /// Marks a Pull Request as opened externally so foreground return forces a fresh status check.
     func markPullRequestOpenedExternally(_ pullRequest: GitHubPullRequestInfo)
@@ -1283,6 +1295,9 @@ public extension AntigravityKmpEnginePort {
     var isUsingShortPollingFallback: Bool { false }
     var connectionDiagnosticsReport: String { "" }
     func recordChatOpenStage(cascadeId: String, stage: String) {}
+    func beginLaunchOrResumeSession(triggerLabel: String, targetHostId: String?, cacheState: String) {}
+    func markLaunchResumeMilestone(stage: String, targetHostId: String?, platformRelativeOffsetMs: Int64?) {}
+    func recordLaunchResumeHydration(domain: String, succeeded: Bool, errorTag: String?) {}
     func evaluateSmartHeartbeatDecision(isReadingActiveChat: Bool) -> SmartHeartbeatDecisionSnapshot? { nil }
     func recordSmartHeartbeatIdleProbeOutcome(
         isSuccess: Bool,
@@ -1370,6 +1385,12 @@ public extension AntigravityKmpEnginePort {
     func fetchEmbedResourceChunk(uri: String, offset: Int64, cascadeId: String?) async -> ResolvedEmbedResource? {
         nil
     }
+
+    func refreshSwarmBoard(cascadeId: String, forceRefresh: Bool) async -> SwarmBoardPayload? {
+        nil
+    }
+
+    func activateSwarmForConversation(cascadeId: String) async {}
 
     func listCloudTriggerOptions() async throws -> CloudTriggerAuthState? {
         nil

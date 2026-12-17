@@ -3564,7 +3564,7 @@ final class AntigravityCompatibilityTests: XCTestCase {
             let bodyData = CompatMockURLProtocol.readBody(from: req)
             if path.hasSuffix("/ListInstances") {
                 let body = """
-                [[["\(instWrong)",["MacMini-local","2.34.0",true],1,[1740000000,0]],["\(instRight)",["MacMini-local","2.34.0",true],1,[1740000000,0]]],5]
+                [[["\(instWrong)",["macmini01a2-dark-ray","2.34.0",true],1,[1740000000,0]],["\(instRight)",["macmini01a2-dark-ray","2.34.0",true],1,[1740000000,0]]],5]
                 """
                 let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json+protobuf"])!
                 return (resp, Data(body.utf8))
@@ -3627,7 +3627,7 @@ final class AntigravityCompatibilityTests: XCTestCase {
         let client = AntigravityRPCClient(
             host: RemoteHostInstance(
                 instanceId: instWrong,
-                hostname: "MacMini-local",
+                hostname: "macmini01a2-dark-ray",
                 channel: .cloudRelay,
                 endpointURL: URL(string: "https://antigravity.google.com/r/\(instWrong)")!,
                 isOnline: true
@@ -3638,9 +3638,11 @@ final class AntigravityCompatibilityTests: XCTestCase {
         )
         _ = try await client.resolveCloudRelayInstance()
 
-        // Case A: Local chat lives on peer window `instRight`. `instWrong` must fail fast after 1 proto + 1 LoadTrajectory 404.
+        // Case A: Local chat lives on peer window `instRight` (same verified host slug).
+        // `instWrong` must fail fast after 1 proto + 1 LoadTrajectory 404.
         let localSteps = try await client.fetchAllTrajectorySteps(
             cascadeId: localCid,
+            knownStepCount: 1,
             isCloud: false,
             instanceUuidOverride: instWrong
         )
@@ -3652,6 +3654,7 @@ final class AntigravityCompatibilityTests: XCTestCase {
         // Case B: Bare-UUID Cloud chat misclassified as `isCloud=false` recovers via 1-hop Direct Cloud after 404.
         let recoveredCloud = try await client.fetchAllTrajectorySteps(
             cascadeId: bareCloudCid,
+            knownStepCount: 1,
             isCloud: false,
             instanceUuidOverride: instWrong
         )
@@ -7063,14 +7066,18 @@ final class AntigravityCompatibilityTests: XCTestCase {
         )
         let directClient = AntigravityRPCClient(host: directHost, csrfToken: "csrf-test", urlSession: directSession)
 
+        // Explicit full-history caller (`preferTailOnly: false, allowFullHistory: true`) may still fall back to GetCascadeTrajectory.
         let viaTraj = try await directClient.fetchAllTrajectorySteps(
             cascadeId: "cas-swift-zero-1",
             knownStepCount: 0,
-            isCloud: false
+            isCloud: false,
+            preferTailOnly: false,
+            allowFullHistory: true
         )
         XCTAssertEqual(viaTraj.count, 1)
         XCTAssertEqual(viaTraj.first?.userInput, "Swift GetCascadeTrajectory")
 
+        // Normal bounded chat (`preferTailOnly: true`) with unknown total (`knownStepCount: 0`) recovers via bounded StreamAgentStateUpdates.
         state.setReturnFromGetTrajectory(false)
         let viaStream = try await directClient.fetchAllTrajectorySteps(
             cascadeId: "cas-swift-zero-2",
@@ -7143,7 +7150,7 @@ final class AntigravityCompatibilityTests: XCTestCase {
         _ = try await relayClient.listRelayInstances()
         let multiWinSteps = try await relayClient.fetchAllTrajectorySteps(
             cascadeId: "cas-swift-multi-win-1",
-            knownStepCount: 0,
+            knownStepCount: 1,
             isCloud: false,
             instanceUuidOverride: winA
         )

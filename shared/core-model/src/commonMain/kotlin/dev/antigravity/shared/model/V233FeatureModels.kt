@@ -221,6 +221,9 @@ public data class SwarmMemberItem(
     public val role: String,
     public val status: CortexStepStatus = CortexStepStatus.IN_PROGRESS,
     public val currentTask: String? = null,
+    public val modelLabel: String = "",
+    public val conversationId: String? = null,
+    public val wakeMode: String? = null,
 ) {
     public val id: String get() = name
 }
@@ -232,6 +235,10 @@ public data class SwarmBoardPost(
     public val channel: String = "general",
     public val body: String,
     public val timestampLabel: String = "just now",
+    public val seq: Long = 0L,
+    public val mentions: List<String> = emptyList(),
+    public val kind: String = "post",
+    public val createdAtEpochMs: Long = 0L,
 )
 
 @Serializable
@@ -240,6 +247,10 @@ public data class SwarmBoardPayload(
     public val title: String,
     public val members: List<SwarmMemberItem> = emptyList(),
     public val posts: List<SwarmBoardPost> = emptyList(),
+    public val status: CortexStepStatus = CortexStepStatus.IN_PROGRESS,
+    public val headSeq: Long = 0L,
+    public val coordinatorConversationId: String? = null,
+    public val channels: List<String> = emptyList(),
 )
 
 @Serializable

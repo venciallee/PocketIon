@@ -240,6 +240,17 @@ fun AntigravityAppRoot(
     LaunchedEffect(resolvedDark) {
         onResolvedDarkThemeChanged(resolvedDark)
     }
+    LaunchedEffect(connectionState.isConnected, connectionState.activeHost?.instanceId) {
+        if (!coordinator.isVerificationMode && connectionState.isConnected && connectionState.activeHost?.isOnline == true) {
+            coordinator.markLaunchResumeMilestone("onlineVisible", connectionState.activeHost?.instanceId)
+        }
+    }
+    LaunchedEffect(syncState.summaries.isNotEmpty(), connectionState.knownHosts.isNotEmpty()) {
+        if (!coordinator.isVerificationMode && (syncState.summaries.isNotEmpty() || connectionState.knownHosts.isNotEmpty())) {
+            coordinator.markLaunchResumeMilestone("firstContent", connectionState.activeHost?.instanceId)
+            coordinator.markLaunchResumeMilestone("interactive", connectionState.activeHost?.instanceId)
+        }
+    }
     LaunchedEffect(
         coordinator,
         initialVerifyScene,
@@ -1417,6 +1428,10 @@ fun AntigravityAppRoot(
                                     SwarmBoardSheet(
                                         coordinator = coordinator,
                                         onDismiss = { activeChatOverlay = ChatOverlaySheet.NONE },
+                                        onOpenConversation = { targetCid ->
+                                            activeChatOverlay = ChatOverlaySheet.NONE
+                                            openConversation(targetCid)
+                                        },
                                     )
                                 }
 
@@ -1424,6 +1439,10 @@ fun AntigravityAppRoot(
                                     ConversationActivitySheet(
                                         coordinator = coordinator,
                                         onDismiss = { activeChatOverlay = ChatOverlaySheet.NONE },
+                                        onOpenConversation = { targetCid ->
+                                            activeChatOverlay = ChatOverlaySheet.NONE
+                                            openConversation(targetCid)
+                                        },
                                     )
                                 }
 

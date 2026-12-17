@@ -2732,7 +2732,7 @@ final class KmpEnginePortTests: XCTestCase {
         store.suspendNetworkingForBackground()
         await store.resumeNetworkingFromForeground()
         let resetsAfterFg = await client.transportPoolResetCount
-        XCTAssertGreaterThan(resetsAfterFg, resetsBeforeFg, "Foreground resume must reset stale URLSession pool")
+        XCTAssertEqual(resetsAfterFg, resetsBeforeFg, "P0-2: Automatic foreground resume must not unconditionally reset healthy URLSession pool")
 
         let kmpResetsBeforeReconnect = await kmpDouble.poolResetCount
         await store.reconnectNow(userInitiated: true)
@@ -4374,15 +4374,8 @@ final class KmpEnginePortTests: XCTestCase {
         let eventOrder = await engine.recordedEvents
         let resetIdx = eventOrder.firstIndex(of: "resetPool:force=true")
         let secondForceIdx = eventOrder.lastIndex(of: "forceSyncSteps")
-        XCTAssertNotNil(resetIdx, "Foreground resume after suspension must force-reset KMP transport pool: \(eventOrder)")
+        XCTAssertNil(resetIdx, "P0-2: Foreground resume after suspension must NOT unconditionally force-reset healthy KMP pool: \(eventOrder)")
         XCTAssertNotNil(secondForceIdx, "Foreground resume must dispatch forceSyncSteps: \(eventOrder)")
-        if let resetIdx, let secondForceIdx {
-            XCTAssertLessThan(
-                resetIdx,
-                secondForceIdx,
-                "Transport pool reset must precede forceSyncSteps so first RPC does not hang on a zombie socket: \(eventOrder)"
-            )
-        }
 
         await engine.releaseGate()
         await resumeTask.value

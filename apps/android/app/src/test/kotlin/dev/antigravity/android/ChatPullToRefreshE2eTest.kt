@@ -225,7 +225,10 @@ class ChatPullToRefreshE2eTest {
                                     }
                                 }
                                 path.endsWith("/GetWorkspaceInfos") -> """{"workspaceInfos":[]}"""
-                                path.endsWith("/GetAllCascadeTrajectories") -> """{"trajectorySummaries":{}}"""
+                                path.endsWith("/GetAllCascadeTrajectories") -> {
+                                    val count = if (returnUpdatedReply.get()) 2 else 1
+                                    """{"trajectorySummaries":{"cascade-pull-refresh-1":{"summary":"Pull refresh session","stepCount":$count,"status":"CASCADE_RUN_STATUS_IDLE"}}}"""
+                                }
                                 path.endsWith("/GetUserStatus") -> """{"serverInfo":{"version":"v2.38.0"}}"""
                                 path.endsWith("/ListProjects") -> """{"projects":[]}"""
                                 else -> """{}"""

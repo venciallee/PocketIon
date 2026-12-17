@@ -63,6 +63,9 @@ public struct ConversationActivitySheetView: View {
         if snapshot.showsTabSwitcher {
             return selectedTab
         }
+        if initialTab == .swarm && !snapshot.hasTasks {
+            return .swarm
+        }
         return snapshot.hasSwarm && !snapshot.hasTasks ? .swarm : .tasks
     }
 
@@ -94,6 +97,15 @@ public struct ConversationActivitySheetView: View {
                     }
                 }
         }
+        .task(id: "\(store.activeCascadeId)|\(initialTab == .swarm)|\(selectedTab == .swarm)") {
+            guard !store.isVerificationMode else { return }
+            let shouldLazyLoadSwarm = initialTab == .swarm || selectedTab == .swarm || !snapshot.hasTasks
+            guard shouldLazyLoadSwarm else { return }
+            // Defer sheet-open refresh past presentation spring settle (~450ms) to keep detent motion 120fps.
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            await store.refreshSwarmBoard(forceRefresh: false)
+        }
         .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
         .accessibilityIdentifier(rootAccessibilityId)
     }
@@ -108,15 +120,20 @@ public struct ConversationActivitySheetView: View {
             ) {
                 EmptyView()
             } trailing: {
-                PocketIonSheetNestedIconButton(
-                    systemImage: "xmark",
-                    diameter: 40,
-                    iconSize: 15,
-                    iconWeight: .bold,
-                    accessibilityLabel: lang.t("Close", "关闭"),
-                    accessibilityIdentifier: "btn-activity-close",
-                    action: closeSheet
-                )
+                HStack(spacing: PocketIonSpacing.s8) {
+                    if effectiveTab == .swarm || initialTab == .swarm {
+                        SwarmSheetRefreshLeafButton(store: store, lang: lang)
+                    }
+                    PocketIonSheetNestedIconButton(
+                        systemImage: "xmark",
+                        diameter: 40,
+                        iconSize: 15,
+                        iconWeight: .bold,
+                        accessibilityLabel: lang.t("Close", "关闭"),
+                        accessibilityIdentifier: "btn-activity-close",
+                        action: closeSheet
+                    )
+                }
             }
             .padding(.top, PocketIonSpacing.s14)
             .padding(.bottom, PocketIonSpacing.s10)
@@ -148,7 +165,11 @@ public struct ConversationActivitySheetView: View {
             }
 
             if !snapshot.hasAnyActivity {
-                emptyActivityState
+                SwarmAwareEmptyActivityState(
+                    store: store,
+                    lang: lang,
+                    isSwarmFocused: effectiveTab == .swarm || initialTab == .swarm
+                )
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
@@ -165,28 +186,6 @@ public struct ConversationActivitySheetView: View {
                 .antigravitySoftVerticalScrollEdges()
             }
         }
-    }
-
-    private var emptyActivityState: some View {
-        VStack(spacing: PocketIonSpacing.s12) {
-            AntigravityBrandMonochromeMark(
-                tint: AntigravityTheme.inkSecondary,
-                size: 36
-            )
-            Text(lang.t("No background tasks yet", "暂无后台任务"))
-                .pocketIonFont(.headline, maxPointSize: 20)
-                .foregroundStyle(AntigravityTheme.inkReading)
-            Text(lang.t(
-                "Shell commands, subagents, workflows, and active Swarm workers in this conversation will appear here.",
-                "当前对话运行的终端命令、子代理、工作流与多代理协作状态会显示在这里。"
-            ))
-            .pocketIonFont(.footnote, maxPointSize: 16)
-            .foregroundStyle(AntigravityTheme.inkSecondary)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, PocketIonSpacing.s28)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityIdentifier("activity-empty-state")
     }
 
     // MARK: - Background Tasks Sections (Board 096)
@@ -809,6 +808,9 @@ public struct ConversationActivitySheetView: View {
                                 if !member.modelLabel.isEmpty {
                                     metadataPill(icon: "sparkles", text: member.modelLabel, monospaced: false)
                                 }
+                                if let wake = member.wakeMode, !wake.isEmpty {
+                                    metadataPill(icon: "bell", text: wake, monospaced: true)
+                                }
                                 metadataPill(icon: "person.2", text: board.title, monospaced: false)
                             }
                         }
@@ -845,10 +847,33 @@ public struct ConversationActivitySheetView: View {
                             }
                         }
 
+                        let canOpenWorkerConv: String? = {
+                            guard let convId = member.conversationId?.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  !convId.isEmpty,
+                                  convId != store.activeCascadeId else { return nil }
+                            return convId
+                        }()
+
+                        if let workerConvId = canOpenWorkerConv {
+                            PocketIonCapsuleButton(
+                                lang.t("Open @\(member.name) Conversation", "查看 @\(member.name) 对话"),
+                                systemImage: "arrow.up.right.square",
+                                role: .prominent,
+                                size: .large,
+                                isFullWidth: true,
+                                accessibilityIdentifier: "btn-swarm-open-worker-\(member.name)"
+                            ) {
+                                closeSheet()
+                                Task { @MainActor in
+                                    store.selectCascade(workerConvId, prioritizeLatestRefresh: true)
+                                }
+                            }
+                        }
+
                         PocketIonCapsuleButton(
                             lang.t("Message @\(member.name) in Chat", "在主对话中 @\(member.name)"),
                             systemImage: "at",
-                            role: .prominent,
+                            role: canOpenWorkerConv == nil ? .prominent : .secondary,
                             size: .large,
                             isFullWidth: true,
                             accessibilityIdentifier: "btn-swarm-mention-\(member.name)"
@@ -1046,6 +1071,11 @@ public struct ConversationActivitySheetView: View {
                             .lineLimit(1)
                     }
                     Spacer()
+                    if let ts = post.timestampLabel, !ts.isEmpty {
+                        Text(ts)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(AntigravityTheme.inkMuted)
+                    }
                 }
                 Text(post.bodyMarkdown)
                     .pocketIonFont(.subhead, maxPointSize: 17)
@@ -1325,5 +1355,110 @@ internal struct ChatHeaderActivityToolbarButton: View {
             }
             .accessibilityIdentifier("toolbar-chat-activity")
         }
+    }
+}
+
+/// Isolated leaf view for the Swarm refresh action so toggling `store.isRefreshingSwarmBoard`
+/// never invalidates the enclosing sheet body.
+private struct SwarmSheetRefreshLeafButton: View {
+    @Bindable var store: AntigravitySessionStore
+    let lang: AppLanguage
+
+    var body: some View {
+        Button {
+            AntigravityHaptics.selection()
+            Task { @MainActor in
+                await store.refreshSwarmBoard(forceRefresh: true)
+            }
+        } label: {
+            Group {
+                if store.isRefreshingSwarmBoard {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                }
+            }
+            .frame(width: 40, height: 40)
+            .background(AntigravityTheme.surfaceWell, in: Circle())
+        }
+        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.94, pressedOpacity: 0.85))
+        .disabled(store.isRefreshingSwarmBoard)
+        .accessibilityLabel(lang.t("Refresh Swarm", "刷新 Swarm"))
+        .accessibilityIdentifier("btn-swarm-refresh")
+    }
+}
+
+/// Isolated empty/loading view for Activity & Swarm sheet so volatile `isRefreshingSwarmBoard`
+/// reads stay localized to the empty state.
+private struct SwarmAwareEmptyActivityState: View {
+    @Bindable var store: AntigravitySessionStore
+    let lang: AppLanguage
+    let isSwarmFocused: Bool
+
+    var body: some View {
+        VStack(spacing: PocketIonSpacing.s12) {
+            if store.isRefreshingSwarmBoard && isSwarmFocused {
+                ProgressView()
+                    .controlSize(.regular)
+                Text(lang.t("Loading Swarm board…", "正在加载 Swarm 协作看板…"))
+                    .pocketIonFont(.headline, maxPointSize: 20)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                Text(lang.t(
+                    "Fetching active members and recent board updates.",
+                    "正在拉取当前对话的协作团队成员与讨论板。"
+                ))
+                .pocketIonFont(.footnote, maxPointSize: 16)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, PocketIonSpacing.s28)
+            } else {
+                AntigravityBrandMonochromeMark(
+                    tint: AntigravityTheme.inkSecondary,
+                    size: 36
+                )
+                Text(
+                    isSwarmFocused
+                        ? lang.t("No active Swarm found", "暂未检测到活跃的 Swarm")
+                        : lang.t("No background tasks yet", "暂无后台任务")
+                )
+                .pocketIonFont(.headline, maxPointSize: 20)
+                .foregroundStyle(AntigravityTheme.inkReading)
+                Text(
+                    isSwarmFocused
+                        ? lang.t(
+                            "Start a /swarm session or tap Refresh to load the latest roster and board posts.",
+                            "发起 /swarm 协作或点击刷新以拉取最新的成员状态与共享讨论板。"
+                        )
+                        : lang.t(
+                            "Shell commands, subagents, workflows, and active Swarm workers in this conversation will appear here.",
+                            "当前对话运行的终端命令、子代理、工作流与多代理协作状态会显示在这里。"
+                        )
+                )
+                .pocketIonFont(.footnote, maxPointSize: 16)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, PocketIonSpacing.s28)
+
+                if isSwarmFocused {
+                    PocketIonCapsuleButton(
+                        lang.t("Refresh Swarm", "刷新 Swarm"),
+                        systemImage: "arrow.clockwise",
+                        role: .secondary,
+                        size: .regular,
+                        accessibilityIdentifier: "btn-swarm-empty-refresh"
+                    ) {
+                        Task { @MainActor in
+                            await store.refreshSwarmBoard(forceRefresh: true)
+                        }
+                    }
+                    .padding(.top, PocketIonSpacing.s4)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityIdentifier("activity-empty-state")
     }
 }

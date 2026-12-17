@@ -866,6 +866,30 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         coordinator.recordChatOpenStage(cascadeId: cascadeId, stage: stage)
     }
 
+    public func beginLaunchOrResumeSession(triggerLabel: String, targetHostId: String?, cacheState: String) {
+        _ = coordinator.beginLaunchOrResumeSession(
+            triggerLabel: triggerLabel,
+            targetHostId: targetHostId,
+            cacheState: cacheState
+        )
+    }
+
+    public func markLaunchResumeMilestone(stage: String, targetHostId: String?, platformRelativeOffsetMs: Int64?) {
+        coordinator.markLaunchResumeMilestone(
+            stage: stage,
+            targetHostId: targetHostId,
+            platformRelativeOffsetMs: platformRelativeOffsetMs.map { KotlinLong(value: $0) }
+        )
+    }
+
+    public func recordLaunchResumeHydration(domain: String, succeeded: Bool, errorTag: String?) {
+        coordinator.recordLaunchResumeHydration(
+            domain: domain,
+            succeeded: succeeded,
+            errorTag: errorTag
+        )
+    }
+
     public var connectionDiagnosticsReport: String {
         coordinator.connectionDiagnosticsReport()
     }
@@ -1562,6 +1586,23 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         return KmpModelConverters.toSwiftResolvedEmbedResource(kmp)
     }
 
+    public func refreshSwarmBoard(
+        cascadeId: String,
+        forceRefresh: Bool
+    ) async -> AntigravityData.SwarmBoardPayload? {
+        guard let kmp = try? await coordinator.refreshSwarmBoard(
+            cascadeId: cascadeId,
+            forceRefresh: forceRefresh
+        ) else {
+            return nil
+        }
+        return KmpModelConverters.convertSwarmBoard(kmp)
+    }
+
+    public func activateSwarmForConversation(cascadeId: String) async {
+        _ = try? await coordinator.activateSwarmForConversation(cascadeId: cascadeId)
+    }
+
     public var lastHandshakeDiagnostic: String {
         coordinator.lastHandshakeDiagnostic()
     }
@@ -1577,6 +1618,9 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public var isSummaryStreamHealthy: Bool { false }
     public var isUsingShortPollingFallback: Bool { false }
     public var connectionDiagnosticsReport: String { "" }
+    public func beginLaunchOrResumeSession(triggerLabel: String, targetHostId: String?, cacheState: String) {}
+    public func markLaunchResumeMilestone(stage: String, targetHostId: String?, platformRelativeOffsetMs: Int64?) {}
+    public func recordLaunchResumeHydration(domain: String, succeeded: Bool, errorTag: String?) {}
     public func evaluateSmartHeartbeatDecision(isReadingActiveChat: Bool) -> AntigravityData.SmartHeartbeatDecisionSnapshot? { nil }
     public func recordSmartHeartbeatIdleProbeOutcome(isSuccess: Bool, elapsedSinceLastRealEvidenceMs: Int64, requiredIdleWindowMs: Int64, isExcludedSample: Bool) {}
     public func setHostPickerVisible(_ visible: Bool) {}
@@ -1595,6 +1639,8 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public var hasActiveBackendClient: Bool { false }
     public func resolveEmbedResource(uri: String, cascadeId: String?) async -> AntigravityData.ResolvedEmbedResource? { nil }
     public func fetchEmbedResourceChunk(uri: String, offset: Int64, cascadeId: String?) async -> AntigravityData.ResolvedEmbedResource? { nil }
+    public func refreshSwarmBoard(cascadeId: String, forceRefresh: Bool) async -> AntigravityData.SwarmBoardPayload? { nil }
+    public func activateSwarmForConversation(cascadeId: String) async {}
     public var lastHandshakeDiagnostic: String { "" }
     public func cancelPendingConnectionAttempt() {}
     public func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> AntigravityData.BackendHandshakeResult { throw AntigravityRPCError.invalidEndpoint }

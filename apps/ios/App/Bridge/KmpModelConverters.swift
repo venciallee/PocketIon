@@ -238,7 +238,14 @@ enum KmpModelConverters {
             hasMoreCloudPages: kmp.hasMoreCloudPages,
             authoritativeSummaryInstanceUuids: kmp.authoritativeSummaryInstanceUuids.map { Array($0).sorted() },
             cloudSummariesSucceeded: kmp.cloudSummariesSucceeded?.boolValue,
-            authoritativeWorkspaceInstanceUuids: kmp.authoritativeWorkspaceInstanceUuids.map { Array($0).sorted() }
+            authoritativeWorkspaceInstanceUuids: kmp.authoritativeWorkspaceInstanceUuids.map { Array($0).sorted() },
+            controlPlaneRttMs: kmp.controlPlaneRttMs?.intValue,
+            targetLatencyMs: kmp.targetLatencyMs?.intValue,
+            handshakeTotalMs: Int(kmp.handshakeTotalMs),
+            targetVerified: kmp.targetVerified,
+            targetVerificationSource: kmp.targetVerificationSource,
+            targetEvidenceAgeMs: kmp.targetEvidenceAgeMs.map { Int($0.int64Value) },
+            handshakeTraceSummary: kmp.handshakeTraceSummary
         )
     }
 
@@ -252,7 +259,12 @@ enum KmpModelConverters {
             relayTopologyChanged: kmp.relayTopologyChanged,
             relayMetadataChanged: kmp.relayMetadataChanged,
             isSelectedHostOnline: kmp.isSelectedHostOnline,
-            isCloudReachable: kmp.isCloudReachable
+            isCloudReachable: kmp.isCloudReachable,
+            controlPlaneRttMs: kmp.controlPlaneRttMs?.intValue,
+            targetLatencyMs: kmp.targetLatencyMs?.intValue,
+            targetVerified: kmp.targetVerified,
+            targetVerificationSource: kmp.targetVerificationSource,
+            targetEvidenceAgeMs: kmp.targetEvidenceAgeMs.map { Int($0.int64Value) }
         )
     }
 
@@ -400,27 +412,7 @@ enum KmpModelConverters {
         }
 
         let swarmBoard = kmp.swarmBoard.map { sw in
-            AntigravityData.SwarmBoardPayload(
-                swarmId: sw.swarmId,
-                title: sw.title,
-                status: stepStatus,
-                members: sw.members.map { m in
-                    AntigravityData.SwarmMemberItem(
-                        name: m.name,
-                        role: m.role,
-                        status: AntigravityData.CortexStepStatus(rawValue: Int(m.status.rawValue)) ?? .inProgress,
-                        currentTask: m.currentTask
-                    )
-                },
-                posts: sw.posts.map { p in
-                    AntigravityData.SwarmBoardPost(
-                        id: p.id,
-                        authorName: p.author,
-                        mentions: AntigravityData.ConversationActivitySnapshot.extractMentions(from: p.body),
-                        bodyMarkdown: p.body
-                    )
-                }
-            )
+            convertSwarmBoard(sw, fallbackStatus: stepStatus)
         }
 
         let mcpToolCall = kmp.mcpToolCall.map { mcp in
@@ -1171,6 +1163,50 @@ enum KmpModelConverters {
             updatedAt: kmp.updatedAtEpochMs > 0
                 ? Date(timeIntervalSince1970: Double(kmp.updatedAtEpochMs) / 1000.0)
                 : Date()
+        )
+    }
+
+    public static func convertSwarmBoard(
+        _ sw: AntigravityShared.SwarmBoardPayload,
+        fallbackStatus: AntigravityData.CortexStepStatus? = nil
+    ) -> AntigravityData.SwarmBoardPayload {
+        let mappedStatus = AntigravityData.CortexStepStatus(rawValue: Int(sw.status.rawValue))
+            ?? fallbackStatus
+            ?? .inProgress
+        return AntigravityData.SwarmBoardPayload(
+            swarmId: sw.swarmId,
+            title: sw.title,
+            status: mappedStatus,
+            members: sw.members.map { m in
+                AntigravityData.SwarmMemberItem(
+                    name: m.name,
+                    role: m.role,
+                    modelLabel: m.modelLabel.isEmpty ? "Gemini 4 Neon" : m.modelLabel,
+                    status: AntigravityData.CortexStepStatus(rawValue: Int(m.status.rawValue)) ?? .inProgress,
+                    conversationId: m.conversationId,
+                    currentTask: m.currentTask,
+                    wakeMode: m.wakeMode
+                )
+            },
+            posts: sw.posts.map { p in
+                let mentions = p.mentions.isEmpty
+                    ? AntigravityData.ConversationActivitySnapshot.extractMentions(from: p.body)
+                    : p.mentions
+                let createdDate = p.createdAtEpochMs > 0
+                    ? Date(timeIntervalSince1970: Double(p.createdAtEpochMs) / 1000.0)
+                    : Date()
+                return AntigravityData.SwarmBoardPost(
+                    id: p.id,
+                    authorName: p.author,
+                    mentions: mentions,
+                    bodyMarkdown: p.body,
+                    createdAt: createdDate,
+                    channel: p.channel.isEmpty ? "general" : p.channel,
+                    timestampLabel: p.timestampLabel.isEmpty ? nil : p.timestampLabel
+                )
+            },
+            channels: sw.channels,
+            coordinatorConversationId: sw.coordinatorConversationId
         )
     }
 }

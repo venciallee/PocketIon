@@ -41,8 +41,11 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -86,6 +89,7 @@ import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
+import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonSheetHeader
@@ -234,6 +238,7 @@ fun ConversationActivitySheet(
     onDismiss: () -> Unit,
     initialTab: ConversationActivityTab? = null,
     initialTaskId: String? = null,
+    onOpenConversation: ((String) -> Unit)? = null,
     rootTestTag: String = "sheet-activity-center",
     modifier: Modifier = Modifier,
 ) {
@@ -289,11 +294,20 @@ fun ConversationActivitySheet(
         }
     }
 
-    val snapshot = remember(activeSteps, orchState.overview, orchState.swarmBoard, hostSupportsBackgroundControl) {
+    val scopedSwarmBoard = remember(orchState.swarmBoard, orchState.swarmBoardCascadeId, activeCascadeId) {
+        val boardCid = orchState.swarmBoardCascadeId
+        if (boardCid.isNullOrBlank() || activeCascadeId.isBlank() || boardCid == activeCascadeId) {
+            orchState.swarmBoard
+        } else {
+            null
+        }
+    }
+
+    val snapshot = remember(activeSteps, orchState.overview, scopedSwarmBoard, hostSupportsBackgroundControl) {
         ConversationActivitySnapshot.build(
             steps = activeSteps,
             overview = orchState.overview,
-            fallbackSwarmBoard = orchState.swarmBoard,
+            fallbackSwarmBoard = scopedSwarmBoard,
             supportsStopSubagent = hostSupportsBackgroundControl,
             supportsCancelBackgroundTask = hostSupportsBackgroundControl,
         )
@@ -310,8 +324,21 @@ fun ConversationActivitySheet(
 
     val effectiveTab = when {
         snapshot.showsTabSwitcher -> selectedTab
+        initialTab == ConversationActivityTab.SWARM && !snapshot.hasTasks -> ConversationActivityTab.SWARM
         snapshot.hasSwarm && !snapshot.hasTasks -> ConversationActivityTab.SWARM
         else -> ConversationActivityTab.TASKS
+    }
+
+    val shouldLazyLoadSwarm = initialTab == ConversationActivityTab.SWARM ||
+        selectedTab == ConversationActivityTab.SWARM ||
+        !snapshot.hasTasks
+
+    LaunchedEffect(activeCascadeId, shouldLazyLoadSwarm, coordinator.isVerificationMode) {
+        if (!coordinator.isVerificationMode && shouldLazyLoadSwarm && activeCascadeId.isNotBlank()) {
+            // Defer sheet-open refresh past presentation spring settle (~450ms) for smooth sheet motion.
+            delay(450L)
+            runCatching { coordinator.refreshSwarmBoard(activeCascadeId, forceRefresh = false) }
+        }
     }
 
     // Predictive Back: pop detail route back to root before dismissing the sheet.
@@ -355,6 +382,8 @@ fun ConversationActivitySheet(
                     ActivityRootContent(
                         snapshot = snapshot,
                         effectiveTab = effectiveTab,
+                        isSwarmFocused = effectiveTab == ConversationActivityTab.SWARM || initialTab == ConversationActivityTab.SWARM,
+                        isRefreshingSwarm = orchState.isLoadingSwarmBoard,
                         isFinishedExpanded = isFinishedExpanded,
                         runtimeBadgeLabel = runtimeBadgeLabel,
                         conversationTitle = conversationTitle,
@@ -363,6 +392,15 @@ fun ConversationActivitySheet(
                         planArtifactTitle = planArtifactTitle,
                         language = language,
                         onDismiss = onDismiss,
+                        onRefreshSwarm = {
+                            if (activeCascadeId.isNotBlank()) {
+                                scope.launch {
+                                    runCatching {
+                                        coordinator.refreshSwarmBoard(activeCascadeId, forceRefresh = true)
+                                    }
+                                }
+                            }
+                        },
                         onSelectTab = { selectedTab = it },
                         onToggleFinished = { isFinishedExpanded = !isFinishedExpanded },
                         onOpenTask = { route = ActivitySheetRoute.TaskDetail(it) },
@@ -409,7 +447,9 @@ fun ConversationActivitySheet(
                     ActivityWorkerDetailContent(
                         board = board,
                         member = member,
+                        activeCascadeId = activeCascadeId,
                         onBack = { route = ActivitySheetRoute.Root },
+                        onOpenWorkerConversation = onOpenConversation,
                         onMentionInChat = { memberName ->
                             val existing = coordinator.chatState.value.draftInputText
                             val mention = "@$memberName "
@@ -442,6 +482,8 @@ fun ConversationActivitySheet(
 private fun ActivityRootContent(
     snapshot: ConversationActivitySnapshot,
     effectiveTab: ConversationActivityTab,
+    isSwarmFocused: Boolean,
+    isRefreshingSwarm: Boolean,
     isFinishedExpanded: Boolean,
     runtimeBadgeLabel: String,
     conversationTitle: String,
@@ -450,6 +492,7 @@ private fun ActivityRootContent(
     planArtifactTitle: String?,
     language: AppLanguage,
     onDismiss: () -> Unit,
+    onRefreshSwarm: () -> Unit,
     onSelectTab: (ConversationActivityTab) -> Unit,
     onToggleFinished: () -> Unit,
     onOpenTask: (String) -> Unit,
@@ -463,7 +506,7 @@ private fun ActivityRootContent(
 
     val title = when {
         snapshot.showsTabSwitcher -> tr("Activity", "活动")
-        effectiveTab == ConversationActivityTab.SWARM -> tr("Activity", "多代理协作")
+        effectiveTab == ConversationActivityTab.SWARM -> snapshot.swarmBoard?.title?.takeIf { it.isNotBlank() } ?: tr("Agent Swarm", "多代理协作")
         else -> tr("Activity", "后台任务")
     }
 
@@ -476,6 +519,33 @@ private fun ActivityRootContent(
             showCloseButton = true,
             onClose = onDismiss,
             closeTestTag = "btn-activity-close",
+            trailingContent = if (isSwarmFocused) {
+                {
+                    if (isRefreshingSwarm) {
+                        Box(
+                            modifier = Modifier
+                                .size(style.metrics.minTouchTarget)
+                                .testTag("btn-swarm-refresh"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.accentPeriwinkle,
+                            )
+                        }
+                    } else {
+                        PocketIonTopBarIconButton(
+                            icon = Icons.Rounded.Refresh,
+                            contentDescription = tr("Refresh Swarm", "刷新 Swarm"),
+                            onClick = onRefreshSwarm,
+                            modifier = Modifier.testTag("btn-swarm-refresh"),
+                        )
+                    }
+                }
+            } else {
+                null
+            },
         )
 
         // M3 Outlined Segmented Tab Bar (`Tasks N` | `Swarm M`) — shown when Tasks + Swarm coexist
@@ -514,15 +584,56 @@ private fun ActivityRootContent(
                     .testTag("activity-empty-state"),
                 contentAlignment = Alignment.Center,
             ) {
-                PocketIonStateCard(
-                    title = tr("No background tasks yet", "暂无后台任务"),
-                    subtitle = tr(
-                        "Shell commands, subagents, workflows, and active Swarm workers in this conversation will appear here.",
-                        "当前对话运行的终端命令、子代理、工作流与多代理协作状态会显示在这里。",
-                    ),
-                    icon = Icons.Rounded.Terminal,
-                    iconSlot = PocketIonAccentSlot.ION_BLUE,
-                )
+                if (isSwarmFocused && isRefreshingSwarm) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(spacing.s10),
+                        modifier = Modifier.padding(spacing.s20),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(28.dp),
+                            strokeWidth = 2.5.dp,
+                            color = colors.accentPeriwinkle,
+                        )
+                        Text(
+                            text = tr("Loading Swarm board…", "正在加载 Swarm 协作看板…"),
+                            style = style.typography.titleMedium,
+                            color = colors.inkReading,
+                        )
+                        Text(
+                            text = tr(
+                                "Fetching active members and recent board updates.",
+                                "正在拉取当前对话的协作团队成员与讨论板。",
+                            ),
+                            style = style.typography.secondary,
+                            color = colors.inkSecondary,
+                        )
+                    }
+                } else {
+                    PocketIonStateCard(
+                        title = if (isSwarmFocused) {
+                            tr("No active Swarm found", "暂未检测到活跃的 Swarm")
+                        } else {
+                            tr("No background tasks yet", "暂无后台任务")
+                        },
+                        subtitle = if (isSwarmFocused) {
+                            tr(
+                                "Start a /swarm session or tap Refresh to load the latest roster and board posts.",
+                                "发起 /swarm 协作或点击刷新以拉取最新的成员状态与共享讨论板。",
+                            )
+                        } else {
+                            tr(
+                                "Shell commands, subagents, workflows, and active Swarm workers in this conversation will appear here.",
+                                "当前对话运行的终端命令、子代理、工作流与多代理协作状态会显示在这里。",
+                            )
+                        },
+                        icon = if (isSwarmFocused) Icons.Rounded.AutoAwesome else Icons.Rounded.Terminal,
+                        iconSlot = PocketIonAccentSlot.ION_BLUE,
+                        actionText = if (isSwarmFocused) tr("Refresh Swarm", "刷新 Swarm") else null,
+                        actionIcon = if (isSwarmFocused) Icons.Rounded.Refresh else null,
+                        onActionClick = if (isSwarmFocused) onRefreshSwarm else null,
+                    )
+                }
             }
         } else {
             val swarmBoardForStrings = snapshot.swarmBoard
@@ -1298,7 +1409,9 @@ private fun ActivityTaskDetailContent(
 private fun ActivityWorkerDetailContent(
     board: SwarmBoardPayload?,
     member: SwarmMemberItem?,
+    activeCascadeId: String,
     onBack: () -> Unit,
+    onOpenWorkerConversation: ((String) -> Unit)?,
     onMentionInChat: (String) -> Unit,
 ) {
     val style = LocalPocketIonStyle.current
@@ -1453,16 +1566,46 @@ private fun ActivityWorkerDetailContent(
                     }
                 }
 
+                val openableWorkerConversationId = member.conversationId
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() && it != activeCascadeId && onOpenWorkerConversation != null }
+
+                if (openableWorkerConversationId != null) {
+                    item(key = "worker-open-conversation-cta") {
+                        PocketIonPrimaryButton(
+                            text = tr("Open @${member.name} Conversation", "查看 @${member.name} 对话"),
+                            onClick = { onOpenWorkerConversation?.invoke(openableWorkerConversationId) },
+                            leadingIcon = Icons.Rounded.OpenInNew,
+                            size = PocketIonButtonSize.REGULAR_48,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("btn-swarm-open-worker-${member.name}"),
+                        )
+                    }
+                }
+
                 item(key = "worker-mention-cta") {
-                    PocketIonPrimaryButton(
-                        text = tr("Message @${member.name} in Chat", "在主对话中 @${member.name}"),
-                        onClick = { onMentionInChat(member.name) },
-                        leadingIcon = Icons.Rounded.AlternateEmail,
-                        size = PocketIonButtonSize.REGULAR_48,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("btn-swarm-mention-${member.name}"),
-                    )
+                    if (openableWorkerConversationId != null) {
+                        PocketIonSecondaryButton(
+                            text = tr("Message @${member.name} in Chat", "在主对话中 @${member.name}"),
+                            onClick = { onMentionInChat(member.name) },
+                            leadingIcon = Icons.Rounded.AlternateEmail,
+                            size = PocketIonButtonSize.REGULAR_48,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("btn-swarm-mention-${member.name}"),
+                        )
+                    } else {
+                        PocketIonPrimaryButton(
+                            text = tr("Message @${member.name} in Chat", "在主对话中 @${member.name}"),
+                            onClick = { onMentionInChat(member.name) },
+                            leadingIcon = Icons.Rounded.AlternateEmail,
+                            size = PocketIonButtonSize.REGULAR_48,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("btn-swarm-mention-${member.name}"),
+                        )
+                    }
                 }
             }
         }

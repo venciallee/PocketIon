@@ -134,4 +134,46 @@ final class ConversationActivityModelsTests: XCTestCase {
         XCTAssertEqual(gated.tasks.first(where: { $0.id == "sub-sub-1" })?.canStop, true)
         XCTAssertEqual(gated.tasks.first(where: { $0.id == "bg-bg-1" })?.canStop, false)
     }
+
+    func testFallbackLiveSwarmBoardOverridesEmptyStepsAndPreservesWorkerConversationId() {
+        let liveBoard = SwarmBoardPayload(
+            swarmId: "cas-live-swarm",
+            title: "Live Lazy Swarm",
+            status: .inProgress,
+            members: [
+                SwarmMemberItem(
+                    name: "backend-worker",
+                    role: "API Specialist",
+                    modelLabel: "Gemini 4 Neon",
+                    status: .inProgress,
+                    conversationId: "cas-worker-child-1",
+                    currentTask: "Syncing cache policy",
+                    wakeMode: "working"
+                )
+            ],
+            posts: [
+                SwarmBoardPost(
+                    id: "seq-1",
+                    authorName: "coordinator",
+                    mentions: ["backend-worker"],
+                    bodyMarkdown: "@backend-worker Please verify LRU eviction.",
+                    channel: "general",
+                    timestampLabel: "just now"
+                )
+            ],
+            channels: ["general"],
+            coordinatorConversationId: "cas-live-swarm"
+        )
+
+        let snapshot = ConversationActivitySnapshot.build(
+            steps: [],
+            fallbackSwarmBoard: liveBoard
+        )
+        XCTAssertTrue(snapshot.hasSwarm)
+        XCTAssertEqual(snapshot.defaultTab, .swarm)
+        XCTAssertEqual(snapshot.swarmBoard?.title, "Live Lazy Swarm")
+        XCTAssertEqual(snapshot.swarmBoard?.members.first?.conversationId, "cas-worker-child-1")
+        XCTAssertEqual(snapshot.swarmBoard?.members.first?.wakeMode, "working")
+        XCTAssertEqual(snapshot.swarmBoard?.posts.first?.channel, "general")
+    }
 }
