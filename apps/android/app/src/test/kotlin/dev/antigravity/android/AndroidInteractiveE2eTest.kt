@@ -11742,7 +11742,11 @@ class AndroidInteractiveE2eTest {
                         stepCount = stoppedSteps.size,
                     ),
                 )
-                coordinator.chatStore.applyLiveSteps(cid, stoppedSteps)
+                coordinator.chatStore.applyAuthoritativeRollback(
+                    cascadeId = cid,
+                    truncatedSteps = stoppedSteps,
+                    newTotalLength = stoppedSteps.size,
+                )
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Stopped after 2m 10s", useUnmergedTree = true).assertIsDisplayed()
@@ -11785,7 +11789,11 @@ class AndroidInteractiveE2eTest {
                         stepCount = failedSteps.size,
                     ),
                 )
-                coordinator.chatStore.applyLiveSteps(cid, failedSteps)
+                coordinator.chatStore.applyAuthoritativeRollback(
+                    cascadeId = cid,
+                    truncatedSteps = failedSteps,
+                    newTotalLength = failedSteps.size,
+                )
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Failed after 2m 10s", substring = true, useUnmergedTree = true).assertIsDisplayed()
