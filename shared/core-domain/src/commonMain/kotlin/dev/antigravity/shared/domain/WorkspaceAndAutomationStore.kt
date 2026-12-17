@@ -24,6 +24,7 @@ import dev.antigravity.shared.platform.InMemoryPreferencesStore
 import dev.antigravity.shared.platform.KeyValuePreferencesStore
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.HostCapability
+import dev.antigravity.shared.protocol.HostCircuitState
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlinx.coroutines.CancellationException
@@ -41,6 +42,20 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.Throws
 import kotlin.random.Random
+
+/**
+ * Strict classification for KMP/primary RPC results before deciding whether a verified fallback
+ * transport may execute. ONLY [CAPABILITY_UNSUPPORTED] permits fallback; [EMPTY_DATA] and
+ * [TEMPORARY_FAILURE] must NEVER trigger duplicate fallback RPCs.
+ */
+public enum class RpcFallbackOutcome {
+    EMPTY_DATA,
+    TEMPORARY_FAILURE,
+    CAPABILITY_UNSUPPORTED;
+
+    public val allowsFallback: Boolean
+        get() = this == CAPABILITY_UNSUPPORTED
+}
 
 public data class WorkspaceAndAutomationState(
     public val projects: List<ProjectWorkspace> = emptyList(),
@@ -341,6 +356,39 @@ public class WorkspaceAndAutomationStore(
             }
         }
 
+        /**
+         * Sheds non-essential auxiliary metadata RPCs (`GetRepoInfos`, `ReadProject`, `ListProjects`,
+         * models, quota, config, automations) whenever the owning screen is hidden, the host circuit
+         * is degraded (`SHEDDING` / `CIRCUIT_OPEN` / `HALF_OPEN`), or the device/transport is under pressure.
+         */
+        public fun shouldShedAuxiliaryMetadata(
+            isScreenVisible: Boolean = true,
+            circuitState: HostCircuitState = HostCircuitState.HEALTHY,
+            isUnderPressure: Boolean = false,
+        ): Boolean = !isScreenVisible ||
+            circuitState != HostCircuitState.HEALTHY ||
+            isUnderPressure
+
+        /**
+         * Classifies an empty/nil/failed primary RPC outcome strictly into [RpcFallbackOutcome]:
+         * ONLY [RpcFallbackOutcome.CAPABILITY_UNSUPPORTED] permits trying a verified fallback transport.
+         */
+        public fun classifyFallbackOutcome(
+            isCapabilitySupported: Boolean,
+            error: Throwable? = null,
+            returnedEmpty: Boolean = false,
+        ): RpcFallbackOutcome {
+            if (!isCapabilitySupported) return RpcFallbackOutcome.CAPABILITY_UNSUPPORTED
+            if (error != null) {
+                return if (ProtocolCompatibilityEngine.isMethodUnimplementedError(error)) {
+                    RpcFallbackOutcome.CAPABILITY_UNSUPPORTED
+                } else {
+                    RpcFallbackOutcome.TEMPORARY_FAILURE
+                }
+            }
+            return RpcFallbackOutcome.EMPTY_DATA
+        }
+
         private fun loadPersistedSelectedProjectByScope(preferencesStore: KeyValuePreferencesStore): Map<String, String> {
             val raw = preferencesStore.getString(KEY_SELECTED_PROJECT_BY_SCOPE) ?: return emptyMap()
             return runCatching {
@@ -381,8 +429,18 @@ public class WorkspaceAndAutomationStore(
         silent: Boolean = false,
         includeAllOnlineLocalHosts: Boolean = false,
         targetInstanceUuid: String? = null,
+        isScreenVisible: Boolean = true,
+        isUnderPressure: Boolean = false,
     ): List<AutomationItem> {
         if (client == null) return _state.value.automations
+        val targetHostKey = targetInstanceUuid?.trim()?.takeIf { it.isNotEmpty() } ?: client.host.instanceId
+        val circuitState = client.heartbeatArbiter?.effectiveCircuitState(targetHostKey) ?: HostCircuitState.HEALTHY
+        val pressureOrShedding = isUnderPressure || client.isWeakNetworkLink(targetHostKey)
+        if ((silent && shouldShedAuxiliaryMetadata(isScreenVisible = isScreenVisible, circuitState = circuitState, isUnderPressure = pressureOrShedding)) ||
+            circuitState == HostCircuitState.CIRCUIT_OPEN
+        ) {
+            return _state.value.automations
+        }
         if (!silent) {
             _state.update { it.copy(isLoadingAutomations = true) }
         }
@@ -1323,6 +1381,20 @@ public class WorkspaceAndAutomationStore(
         _state.update { it.copy(lastCapabilityError = null) }
     }
 
+    /** Clears stale auxiliary capability and repo-branch errors automatically upon host recovery. */
+    public fun clearStaleErrorsOnRecovery() {
+        _state.update { prev ->
+            if (prev.lastCapabilityError == null && prev.repoBranchErrorByKey.isEmpty()) {
+                prev
+            } else {
+                prev.copy(
+                    lastCapabilityError = null,
+                    repoBranchErrorByKey = emptyMap(),
+                )
+            }
+        }
+    }
+
     public fun setHomeBranchSelection(
         projectId: String,
         branchName: String,
@@ -1425,6 +1497,8 @@ public class WorkspaceAndAutomationStore(
         forceRefresh: Boolean = false,
         freshTtlMs: Long = RepoBranchesSnapshot.DEFAULT_CACHE_FRESH_TTL_MS,
         isVerificationMode: Boolean = false,
+        isScreenVisible: Boolean = true,
+        isUnderPressure: Boolean = false,
     ): RepoBranchesSnapshot? {
         val trimmedUri = repoUri.trim()
         if (trimmedUri.isEmpty() || AntigravityCloudDetector.isCloudWorkspaceUri(trimmedUri)) {
@@ -1437,6 +1511,18 @@ public class WorkspaceAndAutomationStore(
             return cached
         }
         if (isVerificationMode || client == null) {
+            return cached
+        }
+        val targetHostKey = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() } ?: client.host.instanceId
+        val circuitState = client.heartbeatArbiter?.effectiveCircuitState(targetHostKey) ?: HostCircuitState.HEALTHY
+        val pressureOrShedding = isUnderPressure || client.isWeakNetworkLink(targetHostKey)
+        if (circuitState == HostCircuitState.CIRCUIT_OPEN ||
+            (!forceRefresh && shouldShedAuxiliaryMetadata(
+                isScreenVisible = isScreenVisible,
+                circuitState = circuitState,
+                isUnderPressure = pressureOrShedding,
+            ))
+        ) {
             return cached
         }
 

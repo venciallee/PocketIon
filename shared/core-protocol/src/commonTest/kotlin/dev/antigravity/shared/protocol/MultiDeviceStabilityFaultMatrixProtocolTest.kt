@@ -404,7 +404,9 @@ class MultiDeviceStabilityFaultMatrixProtocolTest {
         arbiter.recordTargetFailure(hostId = hostA, isStrongAnomaly = true, nowMs = nowMs + 100L)
         assertTrue(arbiter.isCircuitBreakerOpen(hostA, nowMs = nowMs + 200L), "Host A breaker must open after 2 independent failures")
         assertFalse(arbiter.isCircuitBreakerOpen(hostB, nowMs = nowMs + 200L), "Host B breaker must remain closed")
-        assertEquals(DeviceHealthState.OFFLINE, arbiter.hostSnapshot(hostA).healthState)
+        assertEquals(HostCircuitState.CIRCUIT_OPEN, arbiter.hostSnapshot(hostA).circuitState)
+        assertEquals(DeviceHealthState.NOT_RESPONDING, arbiter.hostSnapshot(hostA).healthState)
+        assertEquals(HostCircuitState.HEALTHY, arbiter.hostSnapshot(hostB).circuitState)
         assertEquals(DeviceHealthState.ONLINE, arbiter.hostSnapshot(hostB).healthState)
 
         // Advance past breaker cooldown: strictly ONE half-open probe acquires the slot.

@@ -20,7 +20,10 @@ import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.BackendHandshakeResult
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
+import dev.antigravity.shared.protocol.HostCircuitState
 import dev.antigravity.shared.protocol.HostReachabilityProbeResult
+import dev.antigravity.shared.protocol.NetworkQualityBudget
+import dev.antigravity.shared.protocol.NetworkQualityTier
 import dev.antigravity.shared.protocol.OperationDiagnosticTrace
 import dev.antigravity.shared.protocol.ProbeStrength
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
@@ -51,6 +54,33 @@ public data class ConnectionDiagnosticEvent(
     public val timestampEpochMs: Long,
     public val code: String,
     public val detail: String,
+)
+
+/**
+ * Live network quality & per-host circuit telemetry snapshot bridged from KMP to iOS
+ * so Swift and Android consume the exact same RTT, timeout, tunnel-degraded, and budget decisions.
+ */
+public data class KmpNetworkQualityTelemetry(
+    public val tierName: String,
+    public val controlEwmaRttMs: Long,
+    public val controlRttSampleCount: Int,
+    public val ttfbEwmaMs: Long,
+    public val throughputBytesPerSec: Long,
+    public val timeoutRate: Double,
+    public val isTunnelDegraded: Boolean,
+    public val circuitStateLabel: String,
+    public val initialWindowSteps: Int,
+    public val historyPageSteps: Int,
+    public val completedUnreadPreloadSteps: Int,
+    public val runningPreloadSteps: Int,
+    public val maxPreloadCandidates: Int,
+    public val relayPreloadConcurrency: Int,
+    public val runningMinRefreshIntervalMs: Long,
+    public val adjacentPagePrefetchDepth: Int,
+    public val perPreloadMaxBytes: Long,
+    public val perMinutePreloadMaxBytes: Long,
+    public val ordinaryReadConcurrency: Int,
+    public val perDesktopBulkConcurrency: Int,
 )
 
 public data class ConnectionState(
@@ -448,6 +478,102 @@ public class ConnectionDomainStore(
 
     /** Single connection-state evidence arbiter, probe coalescer, and SmartHeartbeat scheduler. */
     public val heartbeatArbiter: SmartHeartbeatCoordinator = SmartHeartbeatCoordinator()
+
+    public fun hostCircuitState(
+        hostId: String?,
+        nowMs: Long = currentTimeMillis(),
+    ): HostCircuitState = heartbeatArbiter.effectiveCircuitState(hostId, nowMs)
+
+    public fun shouldAdmitHostRequest(
+        hostId: String?,
+        isInteractiveOrEssential: Boolean,
+        nowMs: Long = currentTimeMillis(),
+    ): Boolean = heartbeatArbiter.shouldAdmitRequest(
+        hostId = hostId,
+        isInteractiveOrEssential = isInteractiveOrEssential,
+        nowMs = nowMs,
+    )
+
+    public fun notifyExplicitUserReconnect(
+        hostId: String? = null,
+        nowMs: Long = currentTimeMillis(),
+    ) {
+        heartbeatArbiter.notifyExplicitUserReconnect(hostId = hostId, nowMs = nowMs)
+    }
+
+    /**
+     * Produces a live network quality + per-host circuit telemetry snapshot from KMP's
+     * [AntigravityKmpRpcClient.networkQualityTracker] and [heartbeatArbiter] for iOS bridging.
+     */
+    @Throws(Throwable::class)
+    public suspend fun currentNetworkQualityTelemetry(
+        targetHostId: String? = null,
+    ): KmpNetworkQualityTelemetry {
+        val nowMs = currentTimeMillis()
+        val conn = _state.value
+        val resolvedHostId = targetHostId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: conn.activeHost?.instanceId?.takeIf { it.isNotBlank() && it != "unpaired" }
+        val circuitState = heartbeatArbiter.effectiveCircuitState(resolvedHostId, nowMs)
+        val isCircuitOpen = circuitState == HostCircuitState.CIRCUIT_OPEN
+        val client = activeClient()
+        val tracker = client?.networkQualityTracker
+        val isReachable = conn.isDeviceNetworkReachable && !conn.isNetworkingSuspended
+        val isExpensive = conn.isNetworkExpensive || (conn.isNetworkExpensiveOrConstrained && !conn.isNetworkConstrained)
+        val isConstrained = conn.isNetworkConstrained
+        val isLowPower = powerStateProvider.isLowPowerModeEnabled
+        val currentRttMs = tracker?.currentControlEwmaRttMs(resolvedHostId) ?: 0L
+        val tunnelDegraded = (tracker?.isTunnelRecentlyDegraded(nowMs, resolvedHostId) == true) ||
+            (client?.isWeakNetworkLink(resolvedHostId) == true && currentRttMs < 2_500L)
+        val budget = if (tracker != null) {
+            tracker.classifyForTarget(
+                targetId = resolvedHostId,
+                isReachable = isReachable,
+                isExpensiveOrCellular = isExpensive,
+                isConstrainedLowData = isConstrained,
+                isTunnelDegraded = tunnelDegraded,
+                isCircuitOpen = isCircuitOpen,
+                nowMs = nowMs,
+                isLowPowerMode = isLowPower,
+            )
+        } else if (isCircuitOpen) {
+            NetworkQualityBudget.forTier(NetworkQualityTier.TEMPORARILY_UNREACHABLE)
+        } else if (!isReachable) {
+            NetworkQualityBudget.forTier(NetworkQualityTier.VERY_WEAK)
+        } else if (isConstrained) {
+            NetworkQualityBudget.forTier(NetworkQualityTier.WEAK)
+        } else if (isExpensive) {
+            NetworkQualityBudget.forTier(NetworkQualityTier.CELLULAR_5G)
+        } else {
+            NetworkQualityBudget.forTier(NetworkQualityTier.NORMAL_WIFI)
+        }
+        val effectiveBudget = if (isLowPower || !ConnectionPowerPolicy.enableSpeculativePreload) {
+            budget.withoutSpeculativePreload()
+        } else {
+            budget
+        }
+        return KmpNetworkQualityTelemetry(
+            tierName = effectiveBudget.tier.name,
+            controlEwmaRttMs = tracker?.currentControlEwmaRttMs(resolvedHostId) ?: 0L,
+            controlRttSampleCount = tracker?.controlRttSampleCount(resolvedHostId) ?: 0,
+            ttfbEwmaMs = tracker?.currentTtfbEwmaMs() ?: 0L,
+            throughputBytesPerSec = tracker?.currentThroughputBytesPerSec() ?: 0L,
+            timeoutRate = tracker?.currentTimeoutRate(resolvedHostId) ?: 0.0,
+            isTunnelDegraded = tunnelDegraded,
+            circuitStateLabel = circuitState.label,
+            initialWindowSteps = effectiveBudget.initialWindowSteps,
+            historyPageSteps = effectiveBudget.historyPageSteps,
+            completedUnreadPreloadSteps = effectiveBudget.completedUnreadPreloadSteps,
+            runningPreloadSteps = effectiveBudget.runningPreloadSteps,
+            maxPreloadCandidates = effectiveBudget.maxPreloadCandidates,
+            relayPreloadConcurrency = effectiveBudget.relayPreloadConcurrency,
+            runningMinRefreshIntervalMs = effectiveBudget.runningMinRefreshIntervalMs,
+            adjacentPagePrefetchDepth = effectiveBudget.adjacentPagePrefetchDepth,
+            perPreloadMaxBytes = effectiveBudget.perPreloadMaxBytes,
+            perMinutePreloadMaxBytes = effectiveBudget.perMinutePreloadMaxBytes,
+            ordinaryReadConcurrency = effectiveBudget.ordinaryReadConcurrency,
+            perDesktopBulkConcurrency = effectiveBudget.perDesktopBulkConcurrency,
+        )
+    }
 
     @kotlin.concurrent.Volatile
     private var lastProbeTargetHostId: String? = null
@@ -905,6 +1031,15 @@ public class ConnectionDomainStore(
             replaceClient(candidate)
             reconnectAttempt = 0
             isOptimisticInitialPairing = false
+            if (verifiedHost.isOnline) {
+                recordConfirmedHostOnline(verifiedHost.instanceId)
+                if (handshake.latencyMs > 0) {
+                    candidate.networkQualityTracker.recordControlRttSample(
+                        rttMs = handshake.latencyMs.toLong(),
+                        targetId = verifiedHost.instanceId,
+                    )
+                }
+            }
             startNetworkMonitoring()
 
             val updatedHosts = mergeHostList(_state.value.knownHosts, listOf(verifiedHost))
@@ -1223,6 +1358,21 @@ public class ConnectionDomainStore(
             replaceClient(candidate)
             reconnectAttempt = 0
             isOptimisticInitialPairing = false
+            val handshakeConfirmedAtMs = currentTimeMillis()
+            if (verifiedHost.isOnline) {
+                recordConfirmedHostOnline(verifiedHost.instanceId, handshakeConfirmedAtMs)
+                if (handshake.latencyMs > 0) {
+                    candidate.networkQualityTracker.recordControlRttSample(
+                        rttMs = handshake.latencyMs.toLong(),
+                        targetId = verifiedHost.instanceId,
+                    )
+                }
+            }
+            for (inst in handshake.availableRelayInstances) {
+                if (inst.status.isReachable) {
+                    recordConfirmedHostOnline(inst.uuid, handshakeConfirmedAtMs)
+                }
+            }
             startNetworkMonitoring()
 
             val relayHosts = handshake.availableRelayInstances.map { inst ->
@@ -1555,6 +1705,9 @@ public class ConnectionDomainStore(
                         isConfirmedUnregistered = isStrongAnomaly && !deferOfflineTransition,
                         isAuthError = isAuthError,
                         isRateLimit429 = isRateLimit429,
+                        requestId = "probe-$probeGen-$probeStartedAtMs",
+                        failureStartedAtMs = probeStartedAtMs,
+                        isConfirmedTunnelFailure = isStrongAnomaly && !deferOfflineTransition,
                     )
                 },
             ) {
@@ -1570,7 +1723,12 @@ public class ConnectionDomainStore(
         } catch (e: Throwable) {
             recordDiagnosticEvent("probe-error", e.message ?: e::class.simpleName ?: "probe failed")
             val isAuthError = e is AntigravityRpcError.Unauthorized
-            if (!isAuthError && !heartbeatArbiter.isEvidenceFailureCurrent(probeHostKey, probeGen, probeStartedSeq)) {
+            val isStrongAnomaly = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
+            if (!isAuthError && (
+                    !heartbeatArbiter.isEvidenceFailureCurrent(probeHostKey, probeGen, probeStartedSeq, probeStartedAtMs) ||
+                        isOfflineTransitionStale(probeStartedHostId, probeStartedAtMs)
+                    )
+            ) {
                 recordDiagnosticEvent(
                     "stale-offline-rejected",
                     "Ignored stale probe-error from superseded generation/sequence",
@@ -1578,34 +1736,33 @@ public class ConnectionDomainStore(
                 throw e
             }
             if (isBackendOfflineError(e)) {
-                val isUnregistered = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
                 val isAllUnreachable = e is AntigravityRpcError.HttpError &&
                     e.statusCode == 503 &&
                     e.body.contains("no reachable", ignoreCase = true)
+                val isChannelWideOffline = isAuthError ||
+                    !stateAtStart.isDeviceNetworkReachable ||
+                    isAllUnreachable
                 val isCloudRelayCurrentlyOnline = stateAtStart.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
                     (stateAtStart.isConnected || stateAtStart.isCloudOnline || stateAtStart.availableRelayInstances.any { it.status.isReachable })
                 when {
-                    isAuthError -> {
+                    isChannelWideOffline -> {
                         markAllChannelHostsOffline(
                             error = e,
-                            preserveCloudOnline = false,
+                            preserveCloudOnline = stateAtStart.isCloudOnline && !isAuthError && !isAllUnreachable,
                             failureStartedAtMs = probeStartedAtMs,
+                            expectedGeneration = probeGen,
+                            startedAtSeq = probeStartedSeq,
                         )
                     }
-                    isUnregistered -> {
+                    isStrongAnomaly || !isCloudRelayCurrentlyOnline -> {
                         // Single-target tunnel unavailable MUST mark ONLY that target offline;
                         // NEVER wipe healthy peer hosts or Direct Cloud reachability.
                         markInstanceOffline(
-                            instanceUuid = probeHostKey,
+                            instanceUuid = probeStartedHostId ?: probeHostKey,
                             errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(e),
                             failureStartedAtMs = probeStartedAtMs,
-                        )
-                    }
-                    isAllUnreachable || !isCloudRelayCurrentlyOnline -> {
-                        markAllChannelHostsOffline(
-                            error = e,
-                            preserveCloudOnline = stateAtStart.isCloudOnline && !isAuthError,
-                            failureStartedAtMs = probeStartedAtMs,
+                            expectedGeneration = probeGen,
+                            startedAtSeq = probeStartedSeq,
                         )
                     }
                 }
@@ -1651,7 +1808,7 @@ public class ConnectionDomainStore(
             val targetHostIdResolved = result.activeRelayInstance?.uuid ?: probeStartedHostId
             val effectiveTargetKey = targetHostIdResolved?.takeIf { it.isNotBlank() } ?: probeHostKey
             if (isOfflineTransitionStale(targetHostIdResolved, probeStartedAtMs) ||
-                !heartbeatArbiter.isEvidenceFailureCurrent(effectiveTargetKey, probeGen, probeStartedSeq)
+                !heartbeatArbiter.isEvidenceFailureCurrent(effectiveTargetKey, probeGen, probeStartedSeq, probeStartedAtMs)
             ) {
                 recordDiagnosticEvent(
                     "stale-offline-rejected",
@@ -1667,6 +1824,9 @@ public class ConnectionDomainStore(
                     isStrongAnomaly = true,
                     isConfirmedUnregistered = !deferOfflineTransition,
                     nowMs = probeResolvedAtMs,
+                    requestId = "probe-offline-$probeGen-$probeStartedAtMs",
+                    failureStartedAtMs = probeStartedAtMs,
+                    isConfirmedTunnelFailure = !deferOfflineTransition,
                 )
             }
             if (wasOnline) {
@@ -1894,6 +2054,17 @@ public class ConnectionDomainStore(
     ) {
         if (instances.isEmpty() && cloudSucceeded != true) return
         val succeededSet = succeededInstanceUuids.filter { it.isNotBlank() }.toSet()
+        val syncConfirmedAtMs = currentTimeMillis()
+        for (inst in instances) {
+            if (inst.status.isReachable) {
+                recordConfirmedHostOnline(inst.uuid, syncConfirmedAtMs)
+                currentClient?.networkQualityTracker?.setTargetTemporarilyUnreachable(inst.uuid, false)
+            }
+        }
+        for (uuid in succeededSet) {
+            recordConfirmedHostOnline(uuid, syncConfirmedAtMs)
+            currentClient?.networkQualityTracker?.setTargetTemporarilyUnreachable(uuid, false)
+        }
         var hostsToPersist: List<RemoteHostInstance>? = null
         var promotedRelayInstance: RelayInstanceInfo? = null
 
@@ -2081,6 +2252,11 @@ public class ConnectionDomainStore(
 
     public fun markBackendConnected(latencyMs: Int? = null) {
         reconnectAttempt = 0
+        val confirmedAtMs = currentTimeMillis()
+        _state.value.activeHost?.instanceId?.let { hostId ->
+            recordConfirmedHostOnline(hostId, confirmedAtMs)
+            currentClient?.networkQualityTracker?.setTargetTemporarilyUnreachable(hostId, false)
+        }
         _state.update { prev ->
             if (!prev.isDeviceNetworkReachable) return@update prev
             val effectiveLatency = latencyMs?.takeIf { it > 0 } ?: prev.lastPingLatencyMs ?: prev.activeHost?.latencyMs ?: 0
@@ -2122,6 +2298,12 @@ public class ConnectionDomainStore(
 
     public fun markInstanceOnline(instanceUuid: String? = null) {
         reconnectAttempt = 0
+        val confirmedAtMs = currentTimeMillis()
+        val resolvedTarget = instanceUuid?.takeIf { it.isNotBlank() } ?: _state.value.activeHost?.instanceId
+        resolvedTarget?.let { hostId ->
+            recordConfirmedHostOnline(hostId, confirmedAtMs)
+            currentClient?.networkQualityTracker?.setTargetTemporarilyUnreachable(hostId, false)
+        }
         _state.update { prev ->
             if (!prev.isDeviceNetworkReachable) return@update prev
             val targetId = instanceUuid?.takeIf { it.isNotBlank() } ?: prev.activeHost?.instanceId
@@ -2185,7 +2367,11 @@ public class ConnectionDomainStore(
     ): Boolean {
         if (failureStartedAtMs == null || failureStartedAtMs <= 0L) return false
         val confirmedAt = lastConfirmedOnlineAtMs(hostId)
-        return confirmedAt > failureStartedAtMs
+        if (confirmedAt > failureStartedAtMs) return true
+        val arbiterLastSuccess = hostId?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            heartbeatArbiter.hostSnapshot(it).lastRealTargetSuccessMs
+        } ?: 0L
+        return arbiterLastSuccess > failureStartedAtMs
     }
 
     public fun markAllChannelHostsOffline(
@@ -2193,15 +2379,55 @@ public class ConnectionDomainStore(
         errorMessage: String? = null,
         preserveCloudOnline: Boolean = false,
         failureStartedAtMs: Long? = null,
+        expectedGeneration: Long? = null,
+        startedAtSeq: Long? = null,
     ) {
         val isAuthError = error is AntigravityRpcError.Unauthorized
-        val activeHostId = _state.value.activeHost?.instanceId
-        if (!isAuthError && isOfflineTransitionStale(activeHostId, failureStartedAtMs)) {
-            recordDiagnosticEvent(
-                code = "stale-offline-rejected",
-                detail = "Ignored stale hosts-offline started before newer online confirmation",
-            )
-            return
+        val currentSnapshot = _state.value
+        val activeHostId = currentSnapshot.activeHost?.instanceId
+        if (!isAuthError) {
+            if (expectedGeneration != null && expectedGeneration != heartbeatArbiter.currentGeneration) {
+                recordDiagnosticEvent(
+                    code = "stale-offline-rejected",
+                    detail = "Ignored stale hosts-offline from superseded generation $expectedGeneration",
+                )
+                return
+            }
+            if (activeHostId != null && startedAtSeq != null &&
+                startedAtSeq < heartbeatArbiter.currentEvidenceSeq(activeHostId)
+            ) {
+                recordDiagnosticEvent(
+                    code = "stale-offline-rejected",
+                    detail = "Ignored stale hosts-offline with superseded evidence seq $startedAtSeq",
+                )
+                return
+            }
+            if (isOfflineTransitionStale(activeHostId, failureStartedAtMs)) {
+                recordDiagnosticEvent(
+                    code = "stale-offline-rejected",
+                    detail = "Ignored stale hosts-offline started before newer online confirmation",
+                )
+                return
+            }
+            // Enforce strict single-host isolation: single-host unregistered/timeout errors must NEVER
+            // mark healthy peer Desktop hosts offline! Only genuine channel-wide auth/no-network/
+            // no-reachable-instances conditions may mark all channel hosts offline.
+            val isChannelWideOffline = error == null ||
+                !currentSnapshot.isDeviceNetworkReachable ||
+                (error is AntigravityRpcError.HttpError && error.statusCode == 503 && error.body.contains("no reachable", ignoreCase = true))
+            val isSingleHostUnregistered = error != null && ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error)
+            val hasOtherReachablePeers = currentSnapshot.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                currentSnapshot.availableRelayInstances.any { it.uuid != activeHostId && it.status.isReachable }
+            if (!isChannelWideOffline && (isSingleHostUnregistered || hasOtherReachablePeers)) {
+                markInstanceOffline(
+                    instanceUuid = activeHostId,
+                    errorMessage = errorMessage ?: error?.let { ProtocolCompatibilityEngine.formatUserFacingRpcError(it) },
+                    failureStartedAtMs = failureStartedAtMs,
+                    expectedGeneration = expectedGeneration,
+                    startedAtSeq = startedAtSeq,
+                )
+                return
+            }
         }
         val resolvedMsg = errorMessage ?: when (error) {
             is AntigravityRpcError.Unauthorized -> error.detail.ifBlank { "Google session unauthorized: please sign in again." }
@@ -2277,14 +2503,35 @@ public class ConnectionDomainStore(
         instanceUuid: String? = null,
         errorMessage: String? = null,
         failureStartedAtMs: Long? = null,
+        expectedGeneration: Long? = null,
+        startedAtSeq: Long? = null,
     ) {
         val effectiveTargetId = instanceUuid?.takeIf { it.isNotBlank() } ?: _state.value.activeHost?.instanceId
+        if (expectedGeneration != null && expectedGeneration != heartbeatArbiter.currentGeneration) {
+            recordDiagnosticEvent(
+                code = "stale-offline-rejected",
+                detail = "Ignored stale instance-offline for ${effectiveTargetId?.take(8) ?: "active"} from superseded generation $expectedGeneration",
+            )
+            return
+        }
+        if (effectiveTargetId != null && startedAtSeq != null &&
+            startedAtSeq < heartbeatArbiter.currentEvidenceSeq(effectiveTargetId)
+        ) {
+            recordDiagnosticEvent(
+                code = "stale-offline-rejected",
+                detail = "Ignored stale instance-offline for ${effectiveTargetId.take(8)} with superseded seq $startedAtSeq",
+            )
+            return
+        }
         if (isOfflineTransitionStale(effectiveTargetId, failureStartedAtMs)) {
             recordDiagnosticEvent(
                 code = "stale-offline-rejected",
                 detail = "Ignored stale instance-offline for ${effectiveTargetId?.take(8) ?: "active"} started before newer online confirmation",
             )
             return
+        }
+        effectiveTargetId?.let { id ->
+            currentClient?.networkQualityTracker?.setTargetTemporarilyUnreachable(id, true)
         }
         recordDiagnosticEvent(
             code = "instance-offline",
@@ -2362,6 +2609,11 @@ public class ConnectionDomainStore(
     public suspend fun switchToRelayInstance(instance: RelayInstanceInfo) {
         val client = activeClient() ?: return
         client.setTargetRelayInstance(instance.uuid, instance.name)
+        heartbeatArbiter.advanceGeneration("switch-relay-instance")
+        if (instance.status.isReachable) {
+            recordConfirmedHostOnline(instance.uuid)
+            client.networkQualityTracker.setTargetTemporarilyUnreachable(instance.uuid, false)
+        }
         _state.update { prev ->
             val currentHost = prev.activeHost
             val originPrefix = RemoteHostInstance.parseRemoteControlTarget(

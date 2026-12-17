@@ -167,9 +167,6 @@ public struct AgentsHomeViewController: View {
             return lang.t("Failed · \(failureReason)", "失败 · \(failureReason)")
         }
         let action = approvalActionPreviewText(for: summary)
-        if store.isWaitingApprovalHighRisk(for: summary) {
-            return "\(action) · \(lang.t("risky", "有风险"))"
-        }
         let rel = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
         return rel.isEmpty ? action : "\(action) · \(rel)"
     }
@@ -906,8 +903,7 @@ public struct AgentsHomeViewController: View {
         let cid = summary.cascadeId
         let isRowApproving = approvingCascadeIds.contains(cid)
         let failureReason = failedApprovalReasonsByCascadeId[cid]
-        let isHighRisk = store.isWaitingApprovalHighRisk(for: summary)
-        let isCoral = (failureReason != nil) || (isHighRisk && isCurrentHostOnline)
+        let isCoral = failureReason != nil
         let badgeSlot: PocketIonAccentSlot = isCoral ? .coral : .amber
         let subtitleColor: Color = {
             if !isCurrentHostOnline {

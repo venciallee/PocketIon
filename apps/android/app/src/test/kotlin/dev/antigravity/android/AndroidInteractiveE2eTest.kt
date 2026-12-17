@@ -10350,10 +10350,19 @@ class AndroidInteractiveE2eTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("home-needs-approval-overflow").assertIsDisplayed()
 
-            // Risk is visible directly on the Home row before tapping Approve all
-            composeRule.onAllNodesWithText("risky", substring = true)
+            // All waiting Home rows stay unified amber (command preview shown without coral "risky" suffix)
+            composeRule.onAllNodesWithText("gh pr merge 42 --squash --delete-branch", substring = true)
                 .fetchSemanticsNodes()
-                .let { nodes -> assertTrue("Expected high-risk Home row sub-line to contain 'risky'", nodes.isNotEmpty()) }
+                .let { nodes ->
+                    assertTrue(
+                        "Expected Home row sub-line to display the pending command preview",
+                        nodes.isNotEmpty(),
+                    )
+                }
+            assertEquals(
+                0,
+                composeRule.onAllNodesWithText("risky", substring = true).fetchSemanticsNodes().size,
+            )
 
             coordinator.chatStore.setActiveCascade("cas-dark-mode-cloud")
 

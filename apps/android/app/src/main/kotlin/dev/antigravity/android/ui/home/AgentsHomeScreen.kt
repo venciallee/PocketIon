@@ -1631,12 +1631,10 @@ fun AgentsHomeScreen(
                                                         } else {
                                                             tr("Approve action", "等待审批")
                                                         }
-                                                    val isHighRisk = coordinator.isWaitingApprovalHighRisk(summary)
                                                     val failureReason = failedApprovalReasons[summary.cascadeId]
                                                     val subtitleText = when {
                                                         !isCurrentHostOnline -> tr("Host offline", "主机离线")
                                                         failureReason != null -> tr("Failed · $failureReason", "失败 · $failureReason")
-                                                        isHighRisk -> "$waitingReason · ${tr("risky", "有风险")}"
                                                         relTime.isNotBlank() -> "$waitingReason · $relTime"
                                                         else -> waitingReason
                                                     }
@@ -1647,7 +1645,6 @@ fun AgentsHomeScreen(
                                                         waitingIcon = waitingIconForSummary(summary),
                                                         animated = !coordinator.isVerificationMode,
                                                         segmentPosition = pos,
-                                                        isHighRisk = isHighRisk,
                                                         isOffline = !isCurrentHostOnline,
                                                         isApproving = summary.cascadeId in approvingCascadeIds,
                                                         failureReason = failureReason,
@@ -1701,7 +1698,6 @@ fun AgentsHomeScreen(
                                                             waitingIcon = waitingIconForSummary(collapsingSummary),
                                                             animated = false,
                                                             segmentPosition = PocketIonSegmentedPosition.MIDDLE,
-                                                            isHighRisk = coordinator.isWaitingApprovalHighRisk(collapsingSummary),
                                                             isOffline = false,
                                                             isApproving = true,
                                                             onClick = {},
@@ -1817,7 +1813,6 @@ fun AgentsHomeScreen(
                                         ) {
                                             calmItems.forEachIndexed { idx, (summary, isWaiting) ->
                                                 val pos = PocketIonSegmentedPosition.forIndex(idx, calmItems.size)
-                                                val isHighRisk = isWaiting && coordinator.isWaitingApprovalHighRisk(summary)
                                                 val failureReason = if (isWaiting) failedApprovalReasons[summary.cascadeId] else null
                                                 val subtitle = if (isWaiting) {
                                                     val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
@@ -1832,7 +1827,6 @@ fun AgentsHomeScreen(
                                                     when {
                                                         !isCurrentHostOnline -> tr("Host offline", "主机离线")
                                                         failureReason != null -> tr("Failed · $failureReason", "失败 · $failureReason")
-                                                        isHighRisk -> "$waitingReason · ${tr("risky", "有风险")}"
                                                         relTime.isNotBlank() -> "$waitingReason · $relTime"
                                                         else -> waitingReason
                                                     }
@@ -1854,7 +1848,6 @@ fun AgentsHomeScreen(
                                                     waitingIcon = waitingIconForSummary(summary),
                                                     animated = !coordinator.isVerificationMode,
                                                     segmentPosition = pos,
-                                                    isHighRisk = isHighRisk,
                                                     isOffline = isWaiting && !isCurrentHostOnline,
                                                     isApproving = isWaiting && summary.cascadeId in approvingCascadeIds,
                                                     failureReason = failureReason,
@@ -3021,7 +3014,6 @@ private fun HomeNeedsYouSegmentedRow(
     animated: Boolean,
     segmentPosition: PocketIonSegmentedPosition,
     onClick: () -> Unit,
-    isHighRisk: Boolean = false,
     isOffline: Boolean = false,
     isApproving: Boolean = false,
     failureReason: String? = null,
@@ -3033,7 +3025,7 @@ private fun HomeNeedsYouSegmentedRow(
     val colors = style.colors
     val spacing = style.spacing
     val shape = pocketIonSegmentedShape(segmentPosition)
-    val isCoral = isWaiting && (failureReason != null || (isHighRisk && !isOffline))
+    val isCoral = isWaiting && failureReason != null
 
     Surface(
         onClick = onClick,

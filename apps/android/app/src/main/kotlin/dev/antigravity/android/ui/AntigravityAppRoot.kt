@@ -756,6 +756,7 @@ fun AntigravityAppRoot(
     }
 
     fun openConversation(cascadeId: String) {
+        coordinator.recordChatOpenStage(cascadeId, "select")
         if (isDrawerOpen) {
             closeDrawer()
         }

@@ -12,8 +12,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.Throws
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToLong
+import kotlin.random.Random
 
 /**
  * Per-host connection health state arbitrated from isolated evidence classes.
@@ -26,6 +29,25 @@ public enum class DeviceHealthState(public val label: String) {
     NOT_RESPONDING("not-responding"),
     RECONNECTING("reconnecting"),
     OFFLINE("offline"),
+}
+
+/**
+ * Per-host request-admission circuit breaker state, strictly separated from [DeviceHealthState].
+ *
+ * - [HEALTHY]: fresh target E2E success; admits normal interactive, sync, and budgeted preload traffic.
+ * - [SHEDDING]: lightweight anomaly or backlog; admits active chat, coalesced probe, and bounded
+ *   interactive reads while pausing auxiliary/speculative traffic for THIS host only.
+ * - [CIRCUIT_OPEN]: >= 2 consecutive independent target E2E failures (duplicate callbacks/retries
+ *   from one request never double-count) OR confirmed tunnel failure; local cache read/write +
+ *   controlled reconnect only, pausing ALL non-essential/auxiliary traffic for THIS host only.
+ * - [HALF_OPEN]: cooldown expiry, network change, or explicit user reconnect; admits ONLY 1
+ *   coalesced real target E2E verification probe (siblings share it).
+ */
+public enum class HostCircuitState(public val label: String) {
+    HEALTHY("healthy"),
+    SHEDDING("shedding"),
+    CIRCUIT_OPEN("circuit-open"),
+    HALF_OPEN("half-open"),
 }
 
 /**
@@ -143,6 +165,7 @@ public data class HeartbeatLearningBucketState(
 public data class HostArbitrationSnapshot(
     public val hostTag: String,
     public val healthState: DeviceHealthState = DeviceHealthState.ONLINE,
+    public val circuitState: HostCircuitState = HostCircuitState.HEALTHY,
     public val evidenceSeq: Long = 0L,
     public val lastRealTargetSuccessMs: Long = 0L,
     public val lastRealEvidenceKind: ConnectionEvidenceKind? = null,
@@ -153,6 +176,11 @@ public data class HostArbitrationSnapshot(
     public val lastAnomalyAtEvidenceSeq: Long = -1L,
     public val retryAfterUntilMs: Long = 0L,
     public val consecutiveTransientE2eFailures: Int = 0,
+    public val consecutiveIndependentE2eFailures: Int = 0,
+    public val circuitOpenedAtMs: Long = 0L,
+    public val circuitOpenUntilMs: Long = 0L,
+    public val circuitBackoffAttempt: Int = 0,
+    public val halfOpenProbeInFlight: Boolean = false,
     public val confirmedOfflineAtMs: Long = 0L,
     public val offlineBackoffAttempt: Int = 0,
     public val lastPoolResetReason: String? = null,
@@ -167,8 +195,6 @@ public data class HostArbitrationSnapshot(
     public val skippedPassiveCount: Int = 0,
     public val staleRejectedCount: Int = 0,
     public val cacheHitCount: Int = 0,
-    public val circuitBreakerOpenUntilMs: Long = 0L,
-    public val halfOpenProbeInFlight: Boolean = false,
 )
 
 /**
@@ -222,7 +248,7 @@ public data class CoalescedProbeOutcome<T>(
 
 /**
  * Unified 4-evidence connection state arbiter + generation isolation + Mars-inspired 3-clock
- * SmartHeartbeat engine.
+ * SmartHeartbeat engine + per-host 4-state circuit breaker.
  *
  * Thread-safe on JVM, Android, and iOS/Darwin via atomic [MutableStateFlow] state updates.
  * Accepts an injectable monotonic [clockMs] provider for deterministic virtual-clock testing.
@@ -231,6 +257,7 @@ public class SmartHeartbeatCoordinator(
     private val clockMs: () -> Long = { currentTimeMillis() },
     private val adaptiveEnabledProvider: () -> Boolean = { ConnectionPowerPolicy.enableAdaptiveHeartbeat },
     probeScope: CoroutineScope? = null,
+    private val jitterFactorProvider: () -> Double = { Random.nextDouble(0.85, 1.15) },
 ) {
     private data class InternalState(
         val generation: Long = 1L,
@@ -246,6 +273,7 @@ public class SmartHeartbeatCoordinator(
         val lastDirectCloudSuccessMs: Long = 0L,
         val directCloudRetryAfterUntilMs: Long = 0L,
         val hostsById: Map<String, HostArbitrationSnapshot> = emptyMap(),
+        val countedFailureRequestIdsByHost: Map<String, List<String>> = emptyMap(),
         val learningBuckets: Map<HeartbeatLearningBucketKey, HeartbeatLearningBucketState> = emptyMap(),
         val activeChatProgressMsByCid: Map<String, Long> = emptyMap(),
         val lastSummaryProgressMs: Long = 0L,
@@ -362,12 +390,30 @@ public class SmartHeartbeatCoordinator(
         state.update { prev ->
             val shouldAdvance = interfaceChanged || (isReachable && !prev.isDeviceNetworkReachable)
             gen = if (shouldAdvance) prev.generation + 1L else prev.generation
+            // On network recovery or interface handoff, transition CIRCUIT_OPEN hosts into HALF_OPEN
+            // so a single coalesced E2E probe can re-verify each host without waiting out old backoff.
+            val nextHosts = if (shouldAdvance && isReachable) {
+                prev.hostsById.mapValues { (_, snap) ->
+                    if (snap.circuitState == HostCircuitState.CIRCUIT_OPEN || snap.circuitState == HostCircuitState.HALF_OPEN) {
+                        snap.copy(
+                            circuitState = HostCircuitState.HALF_OPEN,
+                            circuitOpenUntilMs = nowMs,
+                            halfOpenProbeInFlight = false,
+                        )
+                    } else {
+                        snap
+                    }
+                }
+            } else {
+                prev.hostsById
+            }
             // Keep per-host health states intact on phone NoNetwork instead of misattributing Desktop offline.
             prev.copy(
                 generation = gen,
                 lastGenerationReason = if (shouldAdvance) "network-handoff" else prev.lastGenerationReason,
                 isDeviceNetworkReachable = isReachable,
                 lastResumedAtMs = if (shouldAdvance) nowMs else prev.lastResumedAtMs,
+                hostsById = nextHosts,
             )
         }
         return gen
@@ -450,18 +496,23 @@ public class SmartHeartbeatCoordinator(
             nextSeq = seq
             val updated = existing.copy(
                 healthState = DeviceHealthState.ONLINE,
+                circuitState = HostCircuitState.HEALTHY,
                 evidenceSeq = seq,
                 lastRealTargetSuccessMs = nowMs,
                 lastRealEvidenceKind = kind,
                 lastValidFrameAtMs = if (kind == ConnectionEvidenceKind.TARGET_STREAM_FRAME) nowMs else existing.lastValidFrameAtMs,
                 consecutiveTransientE2eFailures = 0,
-                offlineBackoffAttempt = 0,
-                circuitBreakerOpenUntilMs = 0L,
+                consecutiveIndependentE2eFailures = 0,
+                circuitOpenedAtMs = 0L,
+                circuitOpenUntilMs = 0L,
+                circuitBackoffAttempt = 0,
                 halfOpenProbeInFlight = false,
+                offlineBackoffAttempt = 0,
                 healthReason = "verified-${kind.label}",
             )
             prev.copy(
                 hostsById = prev.hostsById + (cleanId to updated),
+                countedFailureRequestIdsByHost = prev.countedFailureRequestIdsByHost - cleanId,
             )
         }
         return nextSeq
@@ -538,15 +589,18 @@ public class SmartHeartbeatCoordinator(
     }
 
     /**
-     * Records a target failure with strict generation & sequence guarding:
-     * - Rejects stale failures (`generation != currentGeneration` or `startedAtSeq < currentSeq`)
-     *   so an older probe timing out after a newer business success can NEVER downgrade a healthy
-     *   host or trigger a healthy pool reset.
-     * - Auth errors set `isAuthExpired` without marking Desktop `OFFLINE`.
-     * - Bulk history / preload / 429 failures never falsely flip host `OFFLINE`.
+     * Records a target failure with strict generation, sequence, timestamp, and request-id guarding:
+     * - Rejects stale failures (`generation != currentGeneration`, `startedAtSeq < currentSeq`,
+     *   or `failureStartedAtMs < lastRealTargetSuccessMs`) so an older probe timing out after a newer
+     *   business success can NEVER downgrade a healthy host, trip its circuit, or trigger a pool reset.
+     * - Deduplicates duplicate callbacks/retries from the same logical request (`requestId`) so one
+     *   request with multiple retries/callbacks counts as at most 1 independent failure.
+     * - Auth errors set `isAuthExpired` without marking Desktop `OFFLINE` or tripping its circuit.
+     * - Bulk history / preload / 429 failures never falsely flip host `OFFLINE`; 429 enters `SHEDDING`.
      * - Strong anomalies (`INSTANCE_NOT_REGISTERED` / `TUNNEL_UNAVAILABLE`) record `lastAnomalyAtMs`
-     *   to bypass the 120s fresh-evidence reuse window; first transient failure enters `NOT_RESPONDING`,
-     *   and 2 independent E2E failures enter `OFFLINE`.
+     *   and enter `SHEDDING` (or `CIRCUIT_OPEN` when confirmed tunnel failure / >= 2 independent failures).
+     * - Half-open verification failure immediately re-opens `CIRCUIT_OPEN` with exponential backoff
+     *   (`2/4/8/16/32/60s` jittered).
      */
     public fun recordTargetFailure(
         hostId: String,
@@ -559,13 +613,22 @@ public class SmartHeartbeatCoordinator(
         isRateLimit429: Boolean = false,
         retryAfterMs: Long? = null,
         nowMs: Long = clockMs(),
+        requestId: String? = null,
+        failureStartedAtMs: Long? = null,
+        isConfirmedTunnelFailure: Boolean = false,
+        applyCircuitJitter: Boolean = true,
     ): DeviceHealthState {
         val cleanId = normalizeHostId(hostId) ?: return DeviceHealthState.ONLINE
+        val cleanRequestId = requestId?.trim()?.takeIf { it.isNotEmpty() }
         var resultingState = DeviceHealthState.ONLINE
         state.update { prev ->
-            val existing = prev.hostsById[cleanId] ?: newHostEntry(cleanId)
+            val rawExisting = prev.hostsById[cleanId] ?: newHostEntry(cleanId)
+            val existing = materializeCircuitStateLocked(rawExisting, nowMs)
             resultingState = existing.healthState
-            if (generation != prev.generation || startedAtSeq < existing.evidenceSeq) {
+            val isStaleByTimestamp = failureStartedAtMs != null &&
+                failureStartedAtMs > 0L &&
+                existing.lastRealTargetSuccessMs > failureStartedAtMs
+            if (generation != prev.generation || startedAtSeq < existing.evidenceSeq || isStaleByTimestamp) {
                 val rejectedHost = existing.copy(
                     staleRejectedCount = existing.staleRejectedCount + 1,
                 )
@@ -583,7 +646,13 @@ public class SmartHeartbeatCoordinator(
                 existing.retryAfterUntilMs
             }
             if (isBulkOrPreload || isRateLimit429) {
+                val nextCircuit = if (isRateLimit429 && existing.circuitState == HostCircuitState.HEALTHY) {
+                    HostCircuitState.SHEDDING
+                } else {
+                    existing.circuitState
+                }
                 val updated = existing.copy(
+                    circuitState = nextCircuit,
                     retryAfterUntilMs = nextRetryAfter,
                     healthReason = if (isRateLimit429) "rate-limited-429" else existing.healthReason,
                 )
@@ -591,97 +660,354 @@ public class SmartHeartbeatCoordinator(
                 return@update prev.copy(hostsById = prev.hostsById + (cleanId to updated))
             }
 
-            val nextAnomalyMs = if (isStrongAnomaly || isConfirmedUnregistered) nowMs else existing.lastAnomalyAtMs
-            val nextAnomalySeq = if (isStrongAnomaly || isConfirmedUnregistered) existing.evidenceSeq else existing.lastAnomalyAtEvidenceSeq
+            val priorCountedIds = prev.countedFailureRequestIdsByHost[cleanId].orEmpty()
+            val alreadyCountedRequest = cleanRequestId != null && cleanRequestId in priorCountedIds
+            val nextCountedIds = if (cleanRequestId != null && !alreadyCountedRequest) {
+                (priorCountedIds + cleanRequestId).takeLast(MAX_TRACKED_FAILURE_REQUEST_IDS)
+            } else {
+                priorCountedIds
+            }
+            val nextCountedMap = if (nextCountedIds === priorCountedIds) {
+                prev.countedFailureRequestIdsByHost
+            } else {
+                prev.countedFailureRequestIdsByHost + (cleanId to nextCountedIds)
+            }
+
+            val nextAnomalyMs = if (isStrongAnomaly || isConfirmedUnregistered || isConfirmedTunnelFailure) {
+                nowMs
+            } else {
+                existing.lastAnomalyAtMs
+            }
+            val nextAnomalySeq = if (isStrongAnomaly || isConfirmedUnregistered || isConfirmedTunnelFailure) {
+                existing.evidenceSeq
+            } else {
+                existing.lastAnomalyAtEvidenceSeq
+            }
+            val wasHalfOpen = existing.circuitState == HostCircuitState.HALF_OPEN
+            val confirmedTunnelDown = isConfirmedUnregistered || isConfirmedTunnelFailure
+
             val updated = when {
-                isConfirmedUnregistered -> {
-                    val nextAttempt = (existing.offlineBackoffAttempt + 1)
-                        .coerceAtMost(ConnectionPowerPolicy.offlineBackoffScheduleSeconds.size)
-                    val breakerDelayMs = (ConnectionPowerPolicy.offlineBackoffBaseDelaySeconds(nextAttempt - 1, isLowPowerMode = false) * 1_000.0)
-                        .toLong()
-                        .coerceAtLeast(2_000L)
+                confirmedTunnelDown -> {
+                    val backoffAttempt = existing.circuitBackoffAttempt
+                    val delayMs = circuitBackoffDelayMs(backoffAttempt, applyJitter = applyCircuitJitter)
+                    val nextIndependent = if (alreadyCountedRequest) {
+                        existing.consecutiveIndependentE2eFailures.coerceAtLeast(1)
+                    } else {
+                        existing.consecutiveIndependentE2eFailures + 1
+                    }
                     existing.copy(
-                        healthState = DeviceHealthState.OFFLINE,
+                        healthState = if (isConfirmedUnregistered) DeviceHealthState.OFFLINE else DeviceHealthState.NOT_RESPONDING,
+                        circuitState = HostCircuitState.CIRCUIT_OPEN,
                         lastAnomalyAtMs = nextAnomalyMs,
                         lastAnomalyAtEvidenceSeq = nextAnomalySeq,
                         retryAfterUntilMs = nextRetryAfter,
-                        confirmedOfflineAtMs = nowMs,
-                        consecutiveTransientE2eFailures = max(existing.consecutiveTransientE2eFailures + 1, 2),
-                        circuitBreakerOpenUntilMs = max(existing.circuitBreakerOpenUntilMs, nowMs + breakerDelayMs),
+                        confirmedOfflineAtMs = if (isConfirmedUnregistered) nowMs else existing.confirmedOfflineAtMs,
+                        consecutiveTransientE2eFailures = if (isConfirmedUnregistered) 0 else existing.consecutiveTransientE2eFailures,
+                        consecutiveIndependentE2eFailures = nextIndependent,
+                        circuitOpenedAtMs = nowMs,
+                        circuitOpenUntilMs = nowMs + delayMs,
+                        circuitBackoffAttempt = (backoffAttempt + 1).coerceAtMost(CIRCUIT_OPEN_BACKOFF_SCHEDULE_SECONDS.lastIndex),
                         halfOpenProbeInFlight = false,
-                        healthReason = "confirmed-unregistered",
+                        healthReason = if (isConfirmedUnregistered) "confirmed-unregistered" else "confirmed-tunnel-failure",
+                    )
+                }
+                alreadyCountedRequest -> {
+                    // Duplicate retry/callback for the same logical request: never double-count
+                    // toward OFFLINE or CIRCUIT_OPEN!
+                    existing.copy(
+                        lastAnomalyAtMs = nextAnomalyMs,
+                        lastAnomalyAtEvidenceSeq = nextAnomalySeq,
+                        retryAfterUntilMs = nextRetryAfter,
+                        circuitState = if (existing.circuitState == HostCircuitState.HEALTHY) {
+                            HostCircuitState.SHEDDING
+                        } else {
+                            existing.circuitState
+                        },
+                    )
+                }
+                wasHalfOpen -> {
+                    // Half-open verification probe failed -> immediately re-open circuit with next backoff.
+                    val backoffAttempt = existing.circuitBackoffAttempt
+                    val delayMs = circuitBackoffDelayMs(backoffAttempt, applyJitter = applyCircuitJitter)
+                    val nextIndependent = existing.consecutiveIndependentE2eFailures + 1
+                    existing.copy(
+                        healthState = if (existing.healthState == DeviceHealthState.OFFLINE) {
+                            DeviceHealthState.OFFLINE
+                        } else {
+                            DeviceHealthState.NOT_RESPONDING
+                        },
+                        circuitState = HostCircuitState.CIRCUIT_OPEN,
+                        lastAnomalyAtMs = nextAnomalyMs,
+                        lastAnomalyAtEvidenceSeq = nextAnomalySeq,
+                        retryAfterUntilMs = nextRetryAfter,
+                        consecutiveIndependentE2eFailures = nextIndependent,
+                        circuitOpenedAtMs = nowMs,
+                        circuitOpenUntilMs = nowMs + delayMs,
+                        circuitBackoffAttempt = (backoffAttempt + 1).coerceAtMost(CIRCUIT_OPEN_BACKOFF_SCHEDULE_SECONDS.lastIndex),
+                        halfOpenProbeInFlight = false,
+                        healthReason = "half-open-failed",
                     )
                 }
                 isStrongAnomaly -> {
-                    val strikes = existing.consecutiveTransientE2eFailures + 1
-                    val nextHealth = if (existing.healthState == DeviceHealthState.OFFLINE || strikes >= 2) {
-                        DeviceHealthState.OFFLINE
+                    val nextIndependent = existing.consecutiveIndependentE2eFailures + 1
+                    val shouldOpenCircuit = nextIndependent >= CIRCUIT_OPEN_FAILURE_THRESHOLD
+                    val backoffAttempt = existing.circuitBackoffAttempt
+                    val delayMs = if (shouldOpenCircuit) {
+                        circuitBackoffDelayMs(backoffAttempt, applyJitter = applyCircuitJitter)
                     } else {
-                        DeviceHealthState.NOT_RESPONDING
-                    }
-                    val breakerOpenUntil = if (nextHealth == DeviceHealthState.OFFLINE) {
-                        val breakerDelayMs = (ConnectionPowerPolicy.offlineBackoffBaseDelaySeconds(existing.offlineBackoffAttempt, isLowPowerMode = false) * 1_000.0)
-                            .toLong()
-                            .coerceAtLeast(2_000L)
-                        max(existing.circuitBreakerOpenUntilMs, nowMs + breakerDelayMs)
-                    } else {
-                        existing.circuitBreakerOpenUntilMs
+                        0L
                     }
                     existing.copy(
-                        healthState = nextHealth,
+                        healthState = if (existing.healthState == DeviceHealthState.OFFLINE) {
+                            DeviceHealthState.OFFLINE
+                        } else {
+                            DeviceHealthState.NOT_RESPONDING
+                        },
+                        circuitState = if (shouldOpenCircuit) HostCircuitState.CIRCUIT_OPEN else HostCircuitState.SHEDDING,
                         lastAnomalyAtMs = nextAnomalyMs,
                         lastAnomalyAtEvidenceSeq = nextAnomalySeq,
                         retryAfterUntilMs = nextRetryAfter,
-                        consecutiveTransientE2eFailures = strikes,
-                        confirmedOfflineAtMs = if (nextHealth == DeviceHealthState.OFFLINE) nowMs else existing.confirmedOfflineAtMs,
-                        circuitBreakerOpenUntilMs = breakerOpenUntil,
+                        consecutiveIndependentE2eFailures = nextIndependent,
+                        circuitOpenedAtMs = if (shouldOpenCircuit) nowMs else existing.circuitOpenedAtMs,
+                        circuitOpenUntilMs = if (shouldOpenCircuit) nowMs + delayMs else existing.circuitOpenUntilMs,
+                        circuitBackoffAttempt = if (shouldOpenCircuit) {
+                            (backoffAttempt + 1).coerceAtMost(CIRCUIT_OPEN_BACKOFF_SCHEDULE_SECONDS.lastIndex)
+                        } else {
+                            backoffAttempt
+                        },
                         halfOpenProbeInFlight = false,
-                        healthReason = if (nextHealth == DeviceHealthState.OFFLINE) "anomaly-offline" else "anomaly-pending-confirm",
+                        healthReason = if (shouldOpenCircuit) "anomaly-circuit-open" else "anomaly-pending-confirm",
                     )
                 }
                 else -> {
                     val strikes = existing.consecutiveTransientE2eFailures + 1
+                    val nextIndependent = existing.consecutiveIndependentE2eFailures + 1
                     val nextHealth = if (strikes >= 2) {
                         DeviceHealthState.OFFLINE
                     } else {
                         DeviceHealthState.NOT_RESPONDING
                     }
-                    val breakerOpenUntil = if (nextHealth == DeviceHealthState.OFFLINE) {
-                        val breakerDelayMs = (ConnectionPowerPolicy.offlineBackoffBaseDelaySeconds(existing.offlineBackoffAttempt, isLowPowerMode = false) * 1_000.0)
-                            .toLong()
-                            .coerceAtLeast(2_000L)
-                        max(existing.circuitBreakerOpenUntilMs, nowMs + breakerDelayMs)
+                    val shouldOpenCircuit = nextIndependent >= CIRCUIT_OPEN_FAILURE_THRESHOLD
+                    val backoffAttempt = existing.circuitBackoffAttempt
+                    val delayMs = if (shouldOpenCircuit) {
+                        circuitBackoffDelayMs(backoffAttempt, applyJitter = applyCircuitJitter)
                     } else {
-                        existing.circuitBreakerOpenUntilMs
+                        0L
                     }
                     existing.copy(
                         healthState = nextHealth,
+                        circuitState = if (shouldOpenCircuit) HostCircuitState.CIRCUIT_OPEN else HostCircuitState.SHEDDING,
                         retryAfterUntilMs = nextRetryAfter,
                         consecutiveTransientE2eFailures = strikes,
+                        consecutiveIndependentE2eFailures = nextIndependent,
                         confirmedOfflineAtMs = if (nextHealth == DeviceHealthState.OFFLINE) nowMs else existing.confirmedOfflineAtMs,
-                        circuitBreakerOpenUntilMs = breakerOpenUntil,
+                        circuitOpenedAtMs = if (shouldOpenCircuit) nowMs else existing.circuitOpenedAtMs,
+                        circuitOpenUntilMs = if (shouldOpenCircuit) nowMs + delayMs else existing.circuitOpenUntilMs,
+                        circuitBackoffAttempt = if (shouldOpenCircuit) {
+                            (backoffAttempt + 1).coerceAtMost(CIRCUIT_OPEN_BACKOFF_SCHEDULE_SECONDS.lastIndex)
+                        } else {
+                            backoffAttempt
+                        },
                         halfOpenProbeInFlight = false,
                         healthReason = if (nextHealth == DeviceHealthState.OFFLINE) "e2e-strikes-$strikes" else "timeout-pending-confirm",
                     )
                 }
             }
             resultingState = updated.healthState
-            prev.copy(hostsById = prev.hostsById + (cleanId to updated))
+            prev.copy(
+                hostsById = prev.hostsById + (cleanId to updated),
+                countedFailureRequestIdsByHost = nextCountedMap,
+            )
         }
         return resultingState
     }
 
-    /** Returns `true` when [startedAtGen]/[startedAtSeq] is still current (not superseded by newer evidence). */
+    /**
+     * Marks lightweight anomaly or backlog pressure on [hostId], transitioning `HEALTHY -> SHEDDING`
+     * (without opening the circuit or marking the host offline) so auxiliary/speculative traffic pauses
+     * while interactive reads and active chat continue.
+     */
+    public fun recordHostSheddingPressure(
+        hostId: String,
+        isPressured: Boolean,
+        nowMs: Long = clockMs(),
+    ): HostCircuitState {
+        val cleanId = normalizeHostId(hostId) ?: return HostCircuitState.HEALTHY
+        var resulting = HostCircuitState.HEALTHY
+        state.update { prev ->
+            val raw = prev.hostsById[cleanId] ?: newHostEntry(cleanId)
+            val existing = materializeCircuitStateLocked(raw, nowMs)
+            val nextCircuit = when {
+                isPressured && existing.circuitState == HostCircuitState.HEALTHY -> HostCircuitState.SHEDDING
+                !isPressured && existing.circuitState == HostCircuitState.SHEDDING && existing.consecutiveIndependentE2eFailures == 0 -> HostCircuitState.HEALTHY
+                else -> existing.circuitState
+            }
+            resulting = nextCircuit
+            if (nextCircuit == existing.circuitState && existing == raw) {
+                prev
+            } else {
+                prev.copy(hostsById = prev.hostsById + (cleanId to existing.copy(circuitState = nextCircuit)))
+            }
+        }
+        return resulting
+    }
+
+    /**
+     * Explicit user reconnect trigger: transitions `CIRCUIT_OPEN` for [hostId] (or all open hosts
+     * when [hostId] is null) into `HALF_OPEN` so 1 coalesced E2E verification probe is admitted immediately.
+     */
+    public fun notifyExplicitUserReconnect(
+        hostId: String? = null,
+        nowMs: Long = clockMs(),
+    ) {
+        val cleanId = normalizeHostId(hostId)
+        state.update { prev ->
+            val updated = prev.hostsById.mapValues { (id, snap) ->
+                if ((cleanId == null || id == cleanId) &&
+                    (snap.circuitState == HostCircuitState.CIRCUIT_OPEN || snap.circuitState == HostCircuitState.HALF_OPEN)
+                ) {
+                    snap.copy(
+                        circuitState = HostCircuitState.HALF_OPEN,
+                        circuitOpenUntilMs = nowMs,
+                        halfOpenProbeInFlight = false,
+                    )
+                } else {
+                    snap
+                }
+            }
+            prev.copy(hostsById = updated)
+        }
+    }
+
+    /** Returns the effective [HostCircuitState] for [hostId] at [nowMs], advancing expired `CIRCUIT_OPEN -> HALF_OPEN`. */
+    public fun effectiveCircuitState(
+        hostId: String?,
+        nowMs: Long = clockMs(),
+    ): HostCircuitState {
+        val cleanId = normalizeHostId(hostId) ?: return HostCircuitState.HEALTHY
+        var resolved = HostCircuitState.HEALTHY
+        state.update { prev ->
+            val raw = prev.hostsById[cleanId] ?: return@update prev
+            val materialized = materializeCircuitStateLocked(raw, nowMs)
+            resolved = materialized.circuitState
+            if (materialized == raw) prev else prev.copy(hostsById = prev.hostsById + (cleanId to materialized))
+        }
+        return resolved
+    }
+
+    /**
+     * Per-host request admission gate governed by the 4-state [HostCircuitState]:
+     * - [HostCircuitState.HEALTHY]: admits both essential/interactive and auxiliary requests.
+     * - [HostCircuitState.SHEDDING]: admits interactive/essential requests ONLY; sheds auxiliary/speculative traffic.
+     * - [HostCircuitState.CIRCUIT_OPEN]: denies traffic for THIS host while cooldown is active (local cache +
+     *   controlled reconnect only); transitions automatically to [HostCircuitState.HALF_OPEN] once cooldown expires.
+     * - [HostCircuitState.HALF_OPEN]: denies all auxiliary traffic; admits ONLY 1 coalesced E2E verification probe
+     *   when no half-open probe is currently in flight (siblings join via [coalesceProbe]).
+     */
+    public fun shouldAdmitRequest(
+        hostId: String?,
+        isInteractiveOrEssential: Boolean,
+        nowMs: Long = clockMs(),
+    ): Boolean {
+        val cleanId = normalizeHostId(hostId) ?: return true
+        val circuit = effectiveCircuitState(cleanId, nowMs)
+        return when (circuit) {
+            HostCircuitState.HEALTHY -> true
+            HostCircuitState.SHEDDING -> isInteractiveOrEssential
+            HostCircuitState.CIRCUIT_OPEN -> false
+            HostCircuitState.HALF_OPEN -> {
+                if (!isInteractiveOrEssential) {
+                    false
+                } else {
+                    val snap = state.value.hostsById[cleanId]
+                    snap?.halfOpenProbeInFlight != true
+                }
+            }
+        }
+    }
+
+    /**
+     * Runs a single coalesced real target E2E verification probe while in [HostCircuitState.HALF_OPEN]
+     * (or any state needing `STRONG_E2E` coalescing). Concurrent sibling callers share the exact same
+     * in-flight probe without firing duplicate wire requests.
+     */
+    @Throws(Throwable::class)
+    public suspend fun <T> coalesceHalfOpenProbe(
+        hostId: String,
+        generation: Long = currentGeneration,
+        nowMs: Long = clockMs(),
+        block: suspend () -> T,
+    ): T {
+        val cleanId = normalizeHostId(hostId) ?: "default"
+        // Ensure expired CIRCUIT_OPEN transitions to HALF_OPEN before marking in-flight.
+        effectiveCircuitState(cleanId, nowMs)
+        return coalesceProbe(
+            hostId = cleanId,
+            strength = ProbeStrength.STRONG_E2E,
+            generation = generation,
+        ) {
+            setHalfOpenProbeInFlight(cleanId, inFlight = true)
+            try {
+                block()
+            } finally {
+                setHalfOpenProbeInFlight(cleanId, inFlight = false)
+            }
+        }
+    }
+
+    private fun setHalfOpenProbeInFlight(cleanHostId: String, inFlight: Boolean) {
+        state.update { prev ->
+            val existing = prev.hostsById[cleanHostId] ?: return@update prev
+            if (existing.circuitState != HostCircuitState.HALF_OPEN && inFlight) {
+                return@update prev
+            }
+            if (existing.halfOpenProbeInFlight == inFlight) return@update prev
+            prev.copy(hostsById = prev.hostsById + (cleanHostId to existing.copy(halfOpenProbeInFlight = inFlight)))
+        }
+    }
+
+    private fun materializeCircuitStateLocked(
+        snap: HostArbitrationSnapshot,
+        nowMs: Long,
+    ): HostArbitrationSnapshot {
+        if (snap.circuitState == HostCircuitState.CIRCUIT_OPEN &&
+            snap.circuitOpenUntilMs > 0L &&
+            nowMs >= snap.circuitOpenUntilMs
+        ) {
+            return snap.copy(
+                circuitState = HostCircuitState.HALF_OPEN,
+                halfOpenProbeInFlight = false,
+            )
+        }
+        return snap
+    }
+
+    public fun circuitBackoffDelayMs(attempt: Int, applyJitter: Boolean = true): Long {
+        val idx = attempt.coerceIn(0, CIRCUIT_OPEN_BACKOFF_SCHEDULE_SECONDS.lastIndex)
+        val baseMs = CIRCUIT_OPEN_BACKOFF_SCHEDULE_SECONDS[idx] * 1_000L
+        if (!applyJitter) return baseMs
+        val factor = jitterFactorProvider().coerceIn(0.85, 1.15)
+        return (baseMs.toDouble() * factor).roundToLong().coerceAtLeast(1_000L)
+    }
+
+    /** Returns `true` when [startedAtGen]/[startedAtSeq]/[failureStartedAtMs] is still current (not superseded by newer evidence). */
     public fun isEvidenceFailureCurrent(
         hostId: String,
         startedAtGen: Long,
         startedAtSeq: Long,
+        failureStartedAtMs: Long? = null,
     ): Boolean {
         val snap = state.value
         if (startedAtGen != snap.generation) return false
         val cleanId = normalizeHostId(hostId) ?: return true
-        val currentSeq = snap.hostsById[cleanId]?.evidenceSeq ?: 0L
-        return startedAtSeq >= currentSeq
+        val hostSnap = snap.hostsById[cleanId]
+        val currentSeq = hostSnap?.evidenceSeq ?: 0L
+        if (startedAtSeq < currentSeq) return false
+        if (failureStartedAtMs != null && failureStartedAtMs > 0L) {
+            val lastSuccessMs = hostSnap?.lastRealTargetSuccessMs ?: 0L
+            if (lastSuccessMs > failureStartedAtMs) return false
+        }
+        return true
     }
 
     public fun currentEvidenceSeq(hostId: String): Long {
@@ -689,9 +1015,10 @@ public class SmartHeartbeatCoordinator(
         return state.value.hostsById[cleanId]?.evidenceSeq ?: 0L
     }
 
-    public fun hostSnapshot(hostId: String): HostArbitrationSnapshot {
+    public fun hostSnapshot(hostId: String, nowMs: Long = clockMs()): HostArbitrationSnapshot {
         val cleanId = normalizeHostId(hostId) ?: return newHostEntry("default")
-        return state.value.hostsById[cleanId] ?: newHostEntry(cleanId)
+        val raw = state.value.hostsById[cleanId] ?: return newHostEntry(cleanId)
+        return materializeCircuitStateLocked(raw, nowMs)
     }
 
     /**
@@ -715,8 +1042,8 @@ public class SmartHeartbeatCoordinator(
 
     /** Returns `true` when per-host circuit breaker is actively open (only pauses non-essential work for [hostId]). */
     public fun isCircuitBreakerOpen(hostId: String, nowMs: Long = clockMs()): Boolean {
-        val snap = hostSnapshot(hostId)
-        return snap.circuitBreakerOpenUntilMs > nowMs
+        val snap = materializeCircuitStateLocked(hostSnapshot(hostId), nowMs)
+        return snap.circuitState == HostCircuitState.CIRCUIT_OPEN && snap.circuitOpenUntilMs > nowMs
     }
 
     /**
@@ -728,14 +1055,21 @@ public class SmartHeartbeatCoordinator(
         val cleanId = normalizeHostId(hostId) ?: return true
         var acquired = false
         state.update { prev ->
-            val existing = prev.hostsById[cleanId] ?: newHostEntry(cleanId)
-            if (existing.circuitBreakerOpenUntilMs > nowMs || existing.halfOpenProbeInFlight) {
+            val existing = materializeCircuitStateLocked(prev.hostsById[cleanId] ?: newHostEntry(cleanId), nowMs)
+            if ((existing.circuitState == HostCircuitState.CIRCUIT_OPEN && existing.circuitOpenUntilMs > nowMs) ||
+                existing.halfOpenProbeInFlight
+            ) {
                 acquired = false
                 return@update prev
             }
             acquired = true
             prev.copy(
                 hostsById = prev.hostsById + (cleanId to existing.copy(
+                    circuitState = if (existing.circuitState == HostCircuitState.CIRCUIT_OPEN || existing.circuitState == HostCircuitState.HALF_OPEN) {
+                        HostCircuitState.HALF_OPEN
+                    } else {
+                        existing.circuitState
+                    },
                     halfOpenProbeInFlight = true,
                     healthState = if (existing.healthState == DeviceHealthState.OFFLINE) {
                         DeviceHealthState.RECONNECTING
@@ -755,16 +1089,21 @@ public class SmartHeartbeatCoordinator(
             val existing = prev.hostsById[cleanId] ?: return@update prev
             val updated = if (succeeded) {
                 existing.copy(
+                    circuitState = HostCircuitState.HEALTHY,
                     halfOpenProbeInFlight = false,
-                    circuitBreakerOpenUntilMs = 0L,
+                    circuitOpenUntilMs = 0L,
+                    circuitOpenedAtMs = 0L,
+                    circuitBackoffAttempt = 0,
                 )
             } else {
-                val backoffMs = (ConnectionPowerPolicy.offlineBackoffBaseDelaySeconds(existing.offlineBackoffAttempt, isLowPowerMode = false) * 1_000.0)
-                    .toLong()
-                    .coerceAtLeast(2_000L)
+                val backoffAttempt = existing.circuitBackoffAttempt
+                val backoffMs = circuitBackoffDelayMs(backoffAttempt, applyJitter = false)
                 existing.copy(
+                    circuitState = HostCircuitState.CIRCUIT_OPEN,
                     halfOpenProbeInFlight = false,
-                    circuitBreakerOpenUntilMs = max(existing.circuitBreakerOpenUntilMs, nowMs + backoffMs),
+                    circuitOpenedAtMs = nowMs,
+                    circuitOpenUntilMs = max(existing.circuitOpenUntilMs, nowMs + backoffMs),
+                    circuitBackoffAttempt = (backoffAttempt + 1).coerceAtMost(CIRCUIT_OPEN_BACKOFF_SCHEDULE_SECONDS.lastIndex),
                 )
             }
             prev.copy(hostsById = prev.hostsById + (cleanId to updated))
@@ -1374,21 +1713,18 @@ public class SmartHeartbeatCoordinator(
                 totalLearnFail += bucket.totalLearningFailures
             }
         }
-        val resetReason = hostSnap.lastPoolResetReason ?: "none"
-        val resetScope = hostSnap.lastPoolResetScope ?: "none"
-        val breakerLabel = when {
-            hostSnap.halfOpenProbeInFlight -> "half-open"
-            hostSnap.circuitBreakerOpenUntilMs > nowMs -> "open(${((hostSnap.circuitBreakerOpenUntilMs - nowMs) / 1_000L).coerceAtLeast(1L)}s)"
-            else -> "closed"
-        }
+        val materialized = materializeCircuitStateLocked(hostSnap, nowMs)
+        val resetReason = materialized.lastPoolResetReason ?: "none"
+        val resetScope = materialized.lastPoolResetScope ?: "none"
         return "SmartHeartbeat: adaptive=$adaptiveLabel gen=${snap.generation} " +
-            "host=${hostSnap.hostTag} state=${hostSnap.healthState.label} reason=${hostSnap.healthReason} " +
-            "src=${hostSnap.lastProbeSource.label} lastEv=$evKind@$ageLabel list=$listLabel frame=$frameLabel " +
-            "learned=${hostSnap.lastLearnedIntervalSec}s eff=${hostSnap.lastEffectiveIntervalSec}s " +
-            "next=${hostSnap.lastTriggerReason} learn=+$totalLearnOk/-$totalLearnFail " +
-            "probes=${hostSnap.realProbeAttemptCount} coalesced=${hostSnap.coalescedProbeCount} " +
-            "cacheHits=${hostSnap.cacheHitCount} skipped=${hostSnap.skippedPassiveCount} " +
-            "staleRej=${hostSnap.staleRejectedCount} breaker=$breakerLabel reset=$resetReason($resetScope)"
+            "host=${materialized.hostTag} state=${materialized.healthState.label} " +
+            "circuit=${materialized.circuitState.label} reason=${materialized.healthReason} " +
+            "src=${materialized.lastProbeSource.label} lastEv=$evKind@$ageLabel list=$listLabel frame=$frameLabel " +
+            "learned=${materialized.lastLearnedIntervalSec}s eff=${materialized.lastEffectiveIntervalSec}s " +
+            "next=${materialized.lastTriggerReason} learn=+$totalLearnOk/-$totalLearnFail " +
+            "probes=${materialized.realProbeAttemptCount} coalesced=${materialized.coalescedProbeCount} " +
+            "cacheHits=${materialized.cacheHitCount} skipped=${materialized.skippedPassiveCount} " +
+            "staleRej=${materialized.staleRejectedCount} reset=$resetReason($resetScope)"
     }
 
     /**
@@ -1494,6 +1830,9 @@ public class SmartHeartbeatCoordinator(
         public const val LEARNING_STEP_UP_SECONDS: Int = 15
         public const val LEARNING_SUCCESS_STEP_THRESHOLD: Int = 3
         public const val LEARNING_FAILURE_BACKOFF_THRESHOLD: Int = 2
+        public const val CIRCUIT_OPEN_FAILURE_THRESHOLD: Int = 2
+        private const val MAX_TRACKED_FAILURE_REQUEST_IDS: Int = 32
+        public val CIRCUIT_OPEN_BACKOFF_SCHEDULE_SECONDS: IntArray = intArrayOf(2, 4, 8, 16, 32, 60)
 
         public fun recoveryPriorityOrder(): List<RecoveryPriorityStage> =
             RecoveryPriorityStage.entries.sortedBy { it.order }
