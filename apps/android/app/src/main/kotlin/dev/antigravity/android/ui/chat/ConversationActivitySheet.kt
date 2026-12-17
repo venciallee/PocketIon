@@ -294,6 +294,25 @@ fun ConversationActivitySheet(
         }
     }
 
+    var runningTasks by remember(activeCascadeId, activeSummary?.originInstanceUuid) {
+        mutableStateOf<List<dev.antigravity.shared.model.BackgroundTaskItem>?>(null)
+    }
+    var tasksUnavailable by remember(activeCascadeId) { mutableStateOf(false) }
+    LaunchedEffect(activeCascadeId, activeSummary?.originInstanceUuid, activeSummary?.isCloud) {
+        tasksUnavailable = false
+        if (!coordinator.isVerificationMode && activeSummary?.isCloud == false && activeCascadeId.isNotBlank()) {
+            kotlinx.coroutines.delay(450)
+            try {
+                val client = coordinator.connectionStore.activeClient()
+                if (client != null) runningTasks = client.listRunningTasks(activeCascadeId, activeSummary.originInstanceUuid)
+                else tasksUnavailable = true
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                tasksUnavailable = true
+            }
+        }
+    }
     val scopedSwarmBoard = remember(orchState.swarmBoard, orchState.swarmBoardCascadeId, activeCascadeId) {
         val boardCid = orchState.swarmBoardCascadeId
         if (boardCid.isNullOrBlank() || activeCascadeId.isBlank() || boardCid == activeCascadeId) {
@@ -303,13 +322,13 @@ fun ConversationActivitySheet(
         }
     }
 
-    val snapshot = remember(activeSteps, orchState.overview, scopedSwarmBoard, hostSupportsBackgroundControl) {
+    val snapshot = remember(activeSteps, orchState.overview, scopedSwarmBoard, hostSupportsBackgroundControl, runningTasks) {
         ConversationActivitySnapshot.build(
             steps = activeSteps,
-            overview = orchState.overview,
+            overview = runningTasks?.let { orchState.overview.copy(backgroundTasks = it) } ?: orchState.overview,
             fallbackSwarmBoard = scopedSwarmBoard,
             supportsStopSubagent = hostSupportsBackgroundControl,
-            supportsCancelBackgroundTask = hostSupportsBackgroundControl,
+            supportsCancelBackgroundTask = hostSupportsBackgroundControl && runningTasks == null,
         )
     }
 
@@ -362,6 +381,7 @@ fun ConversationActivitySheet(
         containerColor = colors.surfaceSheetContainer,
         shadowElevation = 0.dp,
     ) {
+        if (tasksUnavailable) Text(language.t("Background tasks unavailable", "暂时无法读取后台任务"))
         AnimatedContent(
             targetState = route,
             transitionSpec = {

@@ -233,7 +233,7 @@ public struct TurnDiffReviewViewController: View {
     }
 
     private func retryLiveLoad() {
-        Task { await store.loadLiveArtifactsAndDiffs() }
+        Task { await store.loadLiveArtifactsAndDiffs(includeArtifacts: false) }
     }
 
     public var body: some View {
@@ -333,7 +333,7 @@ public struct TurnDiffReviewViewController: View {
         }
         .task {
             if !isVerify {
-                await store.loadLiveArtifactsAndDiffs()
+                await store.loadLiveArtifactsAndDiffs(includeArtifacts: false)
                 scrollToRequestedFileIfListed()
                 seedDefaultExpansionIfNeeded(fileItems)
             }
@@ -598,18 +598,20 @@ public struct TurnDiffReviewViewController: View {
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
             HStack(spacing: PocketIonSpacing.s6) {
-                Text("\(countText) ·")
+                Text(countText)
                     .pocketIonFont(.footnote, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
 
-                HStack(spacing: PocketIonSpacing.s4) {
-                    Text("+\(additions)")
-                        .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
-                    Text("−\(deletions)")
-                        .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                if additions > 0 || deletions > 0 {
+                    Text("·")
+                    HStack(spacing: PocketIonSpacing.s4) {
+                        Text("+\(additions)")
+                            .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
+                        Text("−\(deletions)")
+                            .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                    }
+                    .font(.system(size: 13, design: .monospaced))
                 }
-                .font(.system(size: 13, design: .monospaced))
-
                 Text("· \(scopeText)")
                     .pocketIonFont(.footnote, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
@@ -734,14 +736,17 @@ public struct TurnDiffReviewViewController: View {
         .accessibilityIdentifier("diff-file-header-\(index)")
     }
 
+    @ViewBuilder
     private func additionsDeletions(_ file: DiffFileItem, fontSize: CGFloat) -> some View {
-        HStack(spacing: PocketIonSpacing.s4) {
-            Text("+\(file.additions)")
-                .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
-            Text("−\(file.deletions)")
-                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+        if file.additions > 0 || file.deletions > 0 {
+            HStack(spacing: PocketIonSpacing.s4) {
+                Text("+\(file.additions)")
+                    .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
+                Text("−\(file.deletions)")
+                    .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+            }
+            .font(.system(size: fontSize, design: .monospaced))
         }
-        .font(.system(size: fontSize, design: .monospaced))
     }
 
     // MARK: - 4. Diff Hunks, In-Place Context Expansion & Code Lines
@@ -783,7 +788,7 @@ public struct TurnDiffReviewViewController: View {
             )
         }
 
-        if liveDiff.lines.isEmpty && store.isLoadingTurnDiffs {
+        if liveDiff.lines.isEmpty && isLoadingLiveDiffs {
             HStack(spacing: PocketIonSpacing.s6) {
                 PocketIonRingSpinner(isLoading: true, size: 12, respectsShowDelay: false)
                 Text(lang.t("Fetching line changes…", "正在获取逐行变更…"))
@@ -799,8 +804,8 @@ public struct TurnDiffReviewViewController: View {
         } else if liveDiff.lines.isEmpty {
             Text(
                 lang.t(
-                    "Patch lines were not returned by this host for this file.",
-                    "当前主机未返回此文件的逐行变更内容。"
+                    "Line changes are unavailable for this file.",
+                    "暂时无法显示此文件的逐行变更。"
                 )
             )
             .pocketIonFont(.footnote, maxPointSize: 15)
@@ -808,6 +813,11 @@ public struct TurnDiffReviewViewController: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.vertical, PocketIonSpacing.s12)
+            if liveLoadFailure == nil && !isVerify {
+                Button(lang.t("Retry", "重试"), action: retryLiveLoad)
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+            }
         } else {
             let hiddenLineCounts = FilePatchDiff.hiddenLineCountsByHunkLineId(liveDiff.lines)
             ForEach(Array(liveDiff.lines.enumerated()), id: \.element.id) { lineIndex, line in
