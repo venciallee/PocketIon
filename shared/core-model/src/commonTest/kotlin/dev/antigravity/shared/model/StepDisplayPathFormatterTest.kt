@@ -47,11 +47,11 @@ class StepDisplayPathFormatterTest {
         assertEquals(AgentStepFileReference(fileName = "output.txt", stepNumber = 52), parsed)
 
         assertEquals(
-            "Read output.txt · step 52",
+            "Read an earlier command’s output",
             StepDisplayPathFormatter.formatAgentStepFileLabel(uri, isChinese = false),
         )
         assertEquals(
-            "读取 output.txt · 第 52 步",
+            "读取之前命令的输出",
             StepDisplayPathFormatter.formatAgentStepFileLabel(uri, isChinese = true),
         )
 
@@ -62,8 +62,8 @@ class StepDisplayPathFormatterTest {
             isChinese = false,
         )
         assertEquals("Read", parts.verb)
-        assertEquals("output.txt", parts.objectText)
-        assertEquals("step 52", parts.metaSuffix)
+        assertEquals("an earlier command’s output", parts.objectText)
+        assertEquals(null, parts.metaSuffix)
         assertTrue(parts.isAgentStepFile)
     }
 
@@ -78,7 +78,7 @@ class StepDisplayPathFormatterTest {
             ),
         )
         assertEquals(
-            "Read output.txt · step 52",
+            "Read an earlier command’s output",
             StepDisplayPathFormatter.sanitizeDisplayText(
                 text = "file:///Users/dev/.gemini/antigravity/brain/abc-123/steps/52/output.txt",
                 workspacePath = workspace,
@@ -129,8 +129,8 @@ class StepDisplayPathFormatterTest {
             ),
         )
         val fallbackSentence = cmdNoSummary.stepSentence(workspacePath = workspace, isChinese = false)
-        assertEquals("Ran command", fallbackSentence.text)
-        assertEquals(null, fallbackSentence.monoCommandFallback)
+        assertEquals("Ran ls -la ~/.traces/out.log", fallbackSentence.text)
+        assertEquals("ls -la ~/.traces/out.log", fallbackSentence.monoCommandFallback)
 
         val editStep = CascadeStep(
             cascadeId = "cas-1",
@@ -156,8 +156,8 @@ class StepDisplayPathFormatterTest {
                 fileUri = "file:///Users/dev/.gemini/antigravity/brain/abc-123/.system_generated/steps/52/output.txt",
             ),
         )
-        assertEquals("Read output.txt · step 52", brainReadStep.stepSentence(workspacePath = workspace).text)
-        assertEquals("读取 output.txt · 第 52 步", brainReadStep.stepSentence(workspacePath = workspace, isChinese = true).text)
+        assertEquals("Read an earlier command’s output", brainReadStep.stepSentence(workspacePath = workspace).text)
+        assertEquals("读取之前命令的输出", brainReadStep.stepSentence(workspacePath = workspace, isChinese = true).text)
 
         val listDirStep = CascadeStep(
             cascadeId = "cas-1",

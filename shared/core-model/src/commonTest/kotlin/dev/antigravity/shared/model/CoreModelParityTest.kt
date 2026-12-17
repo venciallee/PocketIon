@@ -955,27 +955,16 @@ class CoreModelParityTest {
         assertEquals(EvidenceRowPosition.MIDDLE, midEvRow.position)
         assertEquals(EvidenceRowPosition.LAST, lastEvRow.position)
 
-        // Step cap (30) emits first 30 rows + EvidenceShowMoreRow(remainingCount = 90) until revealed
-        val cappedMany = CascadeTimelineRow.flatten(
-            items = manyDisplayItems,
-            expandedEvidenceGroupIds = setOf(bigGroup.id),
-            revealedFullEvidenceGroupIds = emptySet(),
-            initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
-        )
-        assertEquals(1 + 1 + 30 + 1, cappedMany.size)
-        val row30 = cappedMany[31] as CascadeTimelineRow.EvidenceStepRow
-        assertEquals(EvidenceRowPosition.MIDDLE, row30.position)
-        val showMore = cappedMany[32] as CascadeTimelineRow.EvidenceShowMoreRow
-        assertEquals(bigGroup.id, showMore.groupId)
-        assertEquals(90, showMore.remainingCount)
-
-        val revealedMany = CascadeTimelineRow.flatten(
-            items = manyDisplayItems,
-            expandedEvidenceGroupIds = setOf(bigGroup.id),
-            revealedFullEvidenceGroupIds = setOf(bigGroup.id),
-            initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
-        )
-        assertEquals(1 + 1 + 120, revealedMany.size)
+        for ((extra, hidden) in listOf(0 to 112, 30 to 82, 120 to 0)) {
+            val rows = CascadeTimelineRow.flatten(
+                items = manyDisplayItems,
+                expandedEvidenceGroupIds = setOf(bigGroup.id),
+                additionalEvidenceStepsByGroup = mapOf(bigGroup.id to extra),
+                initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
+            )
+            if (hidden > 0) assertEquals(hidden, (rows[2] as CascadeTimelineRow.EvidenceShowMoreRow).remainingCount)
+            assertEquals(bigGroup.steps.drop(hidden), rows.filterIsInstance<CascadeTimelineRow.EvidenceStepRow>().map { it.step })
+        }
 
         // EvidenceGroup changedFileCount / failedCommandCount and RunCommandPayload tail preview
         val editAndCmdItems = CascadeDisplayItem.buildDisplayItems(

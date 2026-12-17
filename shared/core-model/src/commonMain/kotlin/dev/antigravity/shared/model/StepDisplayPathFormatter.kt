@@ -95,6 +95,7 @@ public object StepDisplayPathFormatter {
         isChinese: Boolean = false,
     ): String? {
         val ref = parseAgentStepFile(raw) ?: return null
+        if (ref.fileName == "output.txt") return if (isChinese) "读取之前命令的输出" else "Read an earlier command’s output"
         return if (isChinese) {
             "读取 ${ref.fileName} · 第 ${ref.stepNumber} 步"
         } else {
@@ -111,6 +112,11 @@ public object StepDisplayPathFormatter {
     ): ReadStepDisplayParts {
         val agentRef = parseAgentStepFile(uri)
         if (agentRef != null) {
+            if (agentRef.fileName == "output.txt") return ReadStepDisplayParts(
+                verb = if (isChinese) "读取" else "Read",
+                objectText = if (isChinese) "之前命令的输出" else "an earlier command’s output",
+                metaSuffix = null, isAgentStepFile = true,
+            )
             return ReadStepDisplayParts(
                 verb = if (isChinese) "读取" else "Read",
                 objectText = agentRef.fileName,
@@ -138,6 +144,18 @@ public object StepDisplayPathFormatter {
      * zh `运行` / `读取` / `编辑` / `搜索` / `浏览` / `思考 Ns`) + the tool's summary/target.
      * Fallback when a `run_command` has no `toolSummary`: `"Ran "` + command in mono.
      */
+    public fun outputSource(step: CascadeStep, steps: List<CascadeStep>): String? {
+        val ref = parseAgentStepFile(step.viewFile?.fileUri ?: return null) ?: return null
+        if (ref.fileName != "output.txt" || ref.stepNumber >= step.stepIndex) return null
+        val command = steps.lastOrNull { it.cascadeId == step.cascadeId && it.stepIndex == ref.stepNumber }?.runCommand ?: return null
+        val words = command.commandLine.trim().split(Regex("\\s+"), limit = 3)
+        val name = words.first().substringAfterLast('/')
+        if (name.isBlank() || !name.all { it.isLetterOrDigit() || it in "._-" }) return null
+        val sub = words.getOrNull(1)
+        return if (name in listOf("go", "git", "gh", "swift", "npm", "cargo") && sub != null &&
+            !sub.startsWith("-") && sub.all { it.isLetter() || it == '-' }) "$name $sub".take(32) else name.take(32)
+    }
+
     public fun stepSentence(
         step: CascadeStep,
         workspacePath: String? = null,
@@ -171,12 +189,18 @@ public object StepDisplayPathFormatter {
                 val sentence = if (alreadyPrefixed) cleanSummary else "$verb $cleanSummary"
                 return StepSentence(text = sentence)
             }
+            val words = sanitizeDisplayText(cmd.commandLine, workspacePath, isChinese)
+                .trim().split(Regex("\\s+"))
+            val safe = words.takeWhile { word ->
+                '=' !in word && "://" !in word && !word.startsWith("--") &&
+                    word !in listOf("-p", "-H", "-u", "&&", "||", "|", ";")
+            }.joinToString(" ")
+            if (safe.isBlank()) return StepSentence(text = if (isChinese) "终端操作" else "Terminal action")
+            val short = safe.take(32).trimEnd { it.isHighSurrogate() } +
+                if (safe.length > 32 || safe != words.joinToString(" ")) "…" else ""
             val live = step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING
-            return StepSentence(text = when {
-                live -> if (isChinese) "正在执行命令…" else "Running command…"
-                cmd.isFailedExit -> if (isChinese) "执行命令" else "Run command"
-                else -> if (isChinese) "已执行命令" else "Ran command"
-            })
+            val verb = if (live) (if (isChinese) "正在运行" else "Running") else (if (isChinese) "运行" else "Ran")
+            return StepSentence(text = "$verb $short", monoCommandFallback = short)
         }
 
         val ca = step.codeAction

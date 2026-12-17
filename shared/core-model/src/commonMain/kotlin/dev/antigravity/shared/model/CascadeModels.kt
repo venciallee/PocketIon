@@ -1081,8 +1081,16 @@ public data class CascadeStep(
             }
         }
 
+    internal val isExploration: Boolean
+        get() = !showsStepError && (type == CortexStepType.VIEW_FILE ||
+            type == CortexStepType.VIEW_CONTENT_CHUNK || type == CortexStepType.SEARCH)
+
     public val hasRenderableChatContent: Boolean
         get() {
+            if ((isGenericToolStep || isUnrecognizedForwardStep) && !isWaitingForUser && requestedInteraction == null &&
+                !showsStepError && fallbackSummary?.trimStart()?.let {
+                    it.startsWith("[quota]") || it.startsWith("[board]") || it.startsWith("[message]")
+                } == true) return false
             if (isWaitingForUser || requestedInteraction != null) return true
             if (isErrorMessageStep) return true
             if (isInternalHousekeepingStep) return false
@@ -2845,9 +2853,8 @@ public sealed interface CascadeTimelineRow {
 
     public data class ToolGroup(
         override val id: String,
-        public val count: Int,
-        public val commands: Boolean,
-        public val live: Boolean,
+        public val files: Int,
+        public val searches: Int,
         public val expanded: Boolean,
     ) : CascadeTimelineRow
 
@@ -2867,13 +2874,13 @@ public sealed interface CascadeTimelineRow {
     }
 
     public companion object {
-        public const val DEFAULT_INITIAL_EXPANDED_STEP_LIMIT: Int = 30
+        public const val DEFAULT_INITIAL_EXPANDED_STEP_LIMIT: Int = 8
 
         public fun flatten(
             items: List<CascadeDisplayItem>,
             expandedEvidenceGroupIds: Set<String>,
             trailingDisplayItemId: String? = items.lastOrNull()?.id,
-            revealedFullEvidenceGroupIds: Set<String> = emptySet(),
+            additionalEvidenceStepsByGroup: Map<String, Int> = emptyMap(),
             initialExpandedStepLimit: Int? = null,
         ): List<CascadeTimelineRow> {
             val out = ArrayList<CascadeTimelineRow>(items.size)
@@ -2895,35 +2902,29 @@ public sealed interface CascadeTimelineRow {
                         )
                         if (isExpanded) {
                             val total = item.steps.size
-                            val shouldTruncate = initialExpandedStepLimit != null &&
-                                initialExpandedStepLimit > 0 &&
-                                total > initialExpandedStepLimit &&
-                                item.id !in revealedFullEvidenceGroupIds
-                            val displayedCount = if (shouldTruncate) initialExpandedStepLimit!! else total
-                            // Preserve source order and retry identity. Omit redundant single-child levels.
-                            var end = 0
+                            val limit = initialExpandedStepLimit?.takeIf { it > 0 } ?: total
+                            val start = (total - limit - (additionalEvidenceStepsByGroup[item.id] ?: 0)).coerceAtLeast(0)
+                            if (start > 0) out.add(EvidenceShowMoreRow(item.id, start))
+                            var end = start
                             var open = true
-                            for (idx in 0 until displayedCount) {
+                            for (idx in start until total) {
                                 if (idx == end) {
-                                    val first = item.steps[idx]
                                     end = idx + 1
-                                    while (end < displayedCount && item.steps[end].type == first.type &&
-                                        item.steps[end].focusUpdate.isNullOrBlank()) end++
                                     open = true
-                                    if (end - idx > 1 && end - idx < displayedCount) {
-                                        val key = "tools-" + first.id
-                                        val live = item.steps.subList(idx, end).any {
-                                            it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING
+                                    if (item.steps[idx].isExploration) {
+                                        while (end < total && item.steps[end].isExploration) end++
+                                        if (end - idx > 1 && end - idx < total - start) {
+                                            val key = "tools-" + item.steps[end - 1].id
+                                            val searches = item.steps.subList(idx, end).count { it.type == CortexStepType.SEARCH }
+                                            open = key in expandedEvidenceGroupIds
+                                            out.add(ToolGroup(key, end - idx - searches, searches, open))
                                         }
-                                        open = if (live) "closed-$key" !in expandedEvidenceGroupIds else key in expandedEvidenceGroupIds
-                                        out.add(ToolGroup(key, end - idx, first.runCommand != null, live, open))
                                     }
                                 }
                                 if (!open) continue
                                 val pos = when {
-                                    shouldTruncate -> if (idx == 0) EvidenceRowPosition.FIRST else EvidenceRowPosition.MIDDLE
-                                    total == 1 -> EvidenceRowPosition.ONLY
-                                    idx == 0 -> EvidenceRowPosition.FIRST
+                                    total - start == 1 -> EvidenceRowPosition.ONLY
+                                    idx == start -> EvidenceRowPosition.FIRST
                                     idx == total - 1 -> EvidenceRowPosition.LAST
                                     else -> EvidenceRowPosition.MIDDLE
                                 }
@@ -2932,14 +2933,6 @@ public sealed interface CascadeTimelineRow {
                                         groupId = item.id,
                                         step = item.steps[idx],
                                         position = pos,
-                                    )
-                                )
-                            }
-                            if (shouldTruncate) {
-                                out.add(
-                                    EvidenceShowMoreRow(
-                                        groupId = item.id,
-                                        remainingCount = total - displayedCount,
                                     )
                                 )
                             }

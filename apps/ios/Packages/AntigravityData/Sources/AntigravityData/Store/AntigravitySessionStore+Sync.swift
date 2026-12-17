@@ -4137,6 +4137,7 @@ extension AntigravitySessionStore {
                     }
                     let remoteAdvanced = effectiveRemoteSteps.count > existingStepsSnapshot.count
                         || (hadPendingOptimistic && !self.hasPendingOptimisticUserTurn(for: cascadeId))
+                    if self.stepReadTimeoutCascadeId == cascadeId { self.stepReadTimeoutSince = nil }
                     if remoteAdvanced {
                         if self.lastFailedSendByCascadeId[cascadeId] != nil {
                             self.clearResolvedFailedSend(for: cascadeId)
@@ -4414,11 +4415,15 @@ extension AntigravitySessionStore {
                                 let lower = error.localizedDescription.lowercased()
                                 return lower.contains("timed out") || lower.contains("timeout")
                             }()
-                            let suppressPassiveTimeout = hasServerSteps
-                                && !forceRefresh
-                                && !showLatestSyncIndicator
-                                && self.isSummaryStreamHealthy
-                                && isTransientTimeout
+                            let suppressPassiveTimeout = hasServerSteps && isTransientTimeout
+                            if suppressPassiveTimeout {
+                                if self.stepReadTimeoutSince == nil || self.stepReadTimeoutCascadeId != cascadeId {
+                                    self.stepReadTimeoutCascadeId = cascadeId
+                                    self.stepReadTimeoutSince = Date()
+                                }
+                            } else if self.stepReadTimeoutCascadeId == cascadeId {
+                                self.stepReadTimeoutSince = nil
+                            }
                             let shouldSurfaceLoadError = !suppressPassiveTimeout && (
                                 forceRefresh
                                     || showLatestSyncIndicator

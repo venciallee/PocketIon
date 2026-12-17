@@ -373,7 +373,7 @@ public final class AntigravitySessionStore {
     public var approvalFailureByKey: [String: String] = [:]
     public var expandedThinkingStepIds: Set<String> = []
     public var expandedEvidenceGroupIds: Set<String> = []
-    public var revealedFullEvidenceGroupIds: Set<String> = []
+    public var additionalEvidenceStepsByGroup: [String: Int] = [:]
     public var expandedStepPlanGroupIds: Set<String> = []
     public var expandedTerminalStepIds: Set<String> = []
     public var collapsedFailedTerminalStepIds: Set<String> = []
@@ -1076,6 +1076,8 @@ public final class AntigravitySessionStore {
     /// Foreground lifecycle state used by the unified paging policy.
     @ObservationIgnored public var isAppInForegroundForPaging: Bool = true
     public var stepLoadErrorText: String? = nil
+    public internal(set) var stepReadTimeoutSince: Date?
+    public internal(set) var stepReadTimeoutCascadeId: String?
     public var lastFailedSendByCascadeId: [String: FailedSendSnapshot] = [:]
     public var retryingOutboxByCascadeId: [String: KmpOutboxRetryInfo] = [:]
     public var activeFailedSend: FailedSendSnapshot? {
@@ -2879,6 +2881,7 @@ public final class AntigravitySessionStore {
                         instanceUuidOverride: summaryNow?.originInstanceUuid
                     )
                 }
+                self.stepReadTimeoutSince = nil
                 let preserveApprovalFailureBanner = !remoteAdvanced
                     && (self.stepLoadErrorText?.hasPrefix("Approval failed:") == true)
                     && normalizedMergedSteps.contains(where: \.isWaitingForUser)

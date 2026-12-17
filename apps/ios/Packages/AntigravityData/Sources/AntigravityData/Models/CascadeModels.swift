@@ -1511,7 +1511,14 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         }
     }
 
+    fileprivate var isExploration: Bool {
+        !showsStepError && (type == .viewFile || type == .viewContentChunk || type == .search)
+    }
+
     public var hasRenderableChatContent: Bool {
+        if (isGenericToolStep || isUnrecognizedForwardStep), !isWaitingForUser, requestedInteraction == nil,
+           !showsStepError, let text = fallbackSummary?.trimmingCharacters(in: .whitespacesAndNewlines),
+           ["[quota]", "[board]", "[message]"].contains(where: { text.hasPrefix($0) }) { return false }
         if isWaitingForUser || requestedInteraction != nil || isErrorMessageStep {
             return true
         }
@@ -3179,7 +3186,7 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
         isExpanded: Bool,
         isTrailingItem: Bool
     )
-    case toolGroup(key: String, count: Int, commands: Bool, live: Bool, expanded: Bool)
+    case toolGroup(key: String, files: Int, searches: Int, expanded: Bool)
     case evidenceStepRow(
         groupId: String,
         step: CascadeStep,
@@ -3196,7 +3203,7 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
             return "\(step.id)-\(step.type.rawValue)"
         case .evidenceGroupHeader(let groupId, _, _, _, _, _, _):
             return groupId
-        case .toolGroup(let key, _, _, _, _):
+        case .toolGroup(let key, _, _, _):
             return key
         case .evidenceStepRow(let groupId, let step, _):
             return "\(groupId)-step-\(step.id)"
@@ -3205,13 +3212,13 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
         }
     }
 
-    public static let defaultInitialExpandedStepLimit: Int = 30
+    public static let defaultInitialExpandedStepLimit: Int = 8
 
     public static func flatten(
         items: [CascadeDisplayItem],
         expandedEvidenceGroupIds: Set<String>,
         trailingDisplayItemId: String? = nil,
-        revealedFullEvidenceGroupIds: Set<String> = [],
+        additionalEvidenceStepsByGroup: [String: Int] = [:],
         initialExpandedStepLimit: Int? = nil
     ) -> [CascadeTimelineRow] {
         let effectiveTrailingId = trailingDisplayItemId ?? items.last?.id
@@ -3254,41 +3261,33 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                 )
                 if isExpanded {
                     let total = visibleSteps.count
-                    let shouldTruncate: Bool
-                    let displayedCount: Int
-                    if let limit = initialExpandedStepLimit,
-                       limit > 0,
-                       total > limit,
-                       !revealedFullEvidenceGroupIds.contains(groupId) {
-                        shouldTruncate = true
-                        displayedCount = limit
-                    } else {
-                        shouldTruncate = false
-                        displayedCount = total
+                    let limit = initialExpandedStepLimit.flatMap { $0 > 0 ? $0 : nil } ?? total
+                    let start = max(0, total - limit - (additionalEvidenceStepsByGroup[groupId] ?? 0))
+                    if start > 0 {
+                        rows.append(.evidenceShowMoreRow(groupId: groupId, remainingCount: start))
                     }
-                    var end = 0
+                    var end = start
                     var open = true
-                    for idx in 0..<displayedCount {
+                    for idx in start..<total {
                         let step = visibleSteps[idx]
                         if idx == end {
                             end = idx + 1
-                            while end < displayedCount && visibleSteps[end].type == step.type &&
-                                    (visibleSteps[end].focusUpdate ?? "").isEmpty { end += 1 }
                             open = true
-                            if end - idx > 1 && end - idx < displayedCount {
-                                let key = "tools-" + step.id
-                                let live = visibleSteps[idx..<end].contains { $0.status == .inProgress || $0.status == .pending }
-                                open = live ? !expandedEvidenceGroupIds.contains("closed-" + key) : expandedEvidenceGroupIds.contains(key)
-                                rows.append(.toolGroup(key: key, count: end - idx, commands: step.runCommand != nil, live: live, expanded: open))
+                            if step.isExploration {
+                                while end < total && visibleSteps[end].isExploration { end += 1 }
+                                if end - idx > 1 && end - idx < total - start {
+                                    let key = "tools-" + visibleSteps[end - 1].id
+                                    let searches = visibleSteps[idx..<end].filter { $0.type == .search }.count
+                                    open = expandedEvidenceGroupIds.contains(key)
+                                    rows.append(.toolGroup(key: key, files: end - idx - searches, searches: searches, expanded: open))
+                                }
                             }
                         }
                         guard open else { continue }
                         let position: EvidenceRowPosition
-                        if shouldTruncate {
-                            position = (idx == 0) ? .first : .middle
-                        } else if total == 1 {
+                        if total - start == 1 {
                             position = .only
-                        } else if idx == 0 {
+                        } else if idx == start {
                             position = .first
                         } else if idx == total - 1 {
                             position = .last
@@ -3296,9 +3295,6 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                             position = .middle
                         }
                         rows.append(.evidenceStepRow(groupId: groupId, step: step, position: position))
-                    }
-                    if shouldTruncate {
-                        rows.append(.evidenceShowMoreRow(groupId: groupId, remainingCount: total - displayedCount))
                     }
                 }
             }

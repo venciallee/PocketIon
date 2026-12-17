@@ -223,7 +223,7 @@ class AskQuestionAndStaleWaitingTest {
     }
 
     @Test
-    fun failedSyncOverCachedUnfinishedConversationSurfacesRetryErrorWithoutForceRefresh() = runTest {
+    fun cachedReadTimeoutPreservesStepsAndStartsReconnectGracePeriod() = runTest {
         val cid = "cas-unfinished-load-fail"
         val cachedSteps = listOf(
             CascadeStep(
@@ -279,11 +279,11 @@ class AskQuestionAndStaleWaitingTest {
             assertTrue(result.isFailure)
             assertFalse(chatStore.state.value.isLoadingSteps)
             assertFalse(chatStore.state.value.isSyncingLatestSteps)
-            assertNotNull(
-                chatStore.state.value.stepLoadErrorText,
-                "Transient sync failure on an unfinished/waiting cached chat must surface stepLoadErrorText for Retry UI",
-            )
-            assertTrue(chatStore.state.value.stepLoadErrorText!!.contains("504"))
+            assertEquals(null, chatStore.state.value.stepLoadErrorText)
+            assertNotNull(chatStore.state.value.stepReadTimeoutSinceMs)
+            assertEquals(cachedSteps, chatStore.state.value.activeSteps)
+            chatStore.applyLiveSteps(cid, cachedSteps)
+            assertEquals(null, chatStore.state.value.stepReadTimeoutSinceMs)
         } finally {
             client.close()
         }

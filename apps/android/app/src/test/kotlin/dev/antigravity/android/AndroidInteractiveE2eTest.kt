@@ -2900,10 +2900,9 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("Diagnose conflict", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Preview.kt", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("file://", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithText("./gradlew test", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithText("Ran command").performClick()
+        composeRule.onNodeWithText("Ran ./gradlew test").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("./gradlew test", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("./gradlew test", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Internal reasoning", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
         // Active Turn 2 (UE v3 Simple): hairline Plan box + live line (no top status strip)
@@ -3142,19 +3141,18 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // The live segment starts open. Toggle twice and verify the clock row remains accessible.
         val header = "row-running-step-$cid-group-1"
+        val earlier = "row-worked-for-show-more-$cid-group-1"
         composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(header))
+        composeRule.onNodeWithTag(earlier).assertDoesNotExist()
         composeRule.onNodeWithTag(header, useUnmergedTree = true).assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(header, useUnmergedTree = true).assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(earlier))
+        composeRule.onNodeWithText("92 earlier steps", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag(earlier, useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("chat-steps-list")
-            .performScrollToNode(hasTestTag("row-worked-for-show-more-$cid-group-1"))
-        composeRule.onNodeWithText("Show 70 more", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("row-worked-for-show-more-$cid-group-1", useUnmergedTree = true)
-            .performClick()
-        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(earlier))
+        composeRule.onNodeWithText("62 earlier steps", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
         // Virtualized LazyColumn should allow scrolling cleanly to the 100th row
         composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasText("Module100.kt", substring = true))
@@ -7155,16 +7153,11 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("CORTEX_STEP_TYPE_GENERIC", substring = true, useUnmergedTree = true).assertDoesNotExist()
         // Historical 94m-old zombie IN_PROGRESS thought step before trailing evidence must NEVER render stuck Thinking timer
         composeRule.onNodeWithText("Thinking ·", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        // Live groups open automatically. Manual collapse must still hide the underlying steps.
-        composeRule.onNodeWithText("Kotlin multiplatform coroutine cancellation guide", useUnmergedTree = true).assertIsDisplayed()
-
         val listExists = composeRule.onAllNodesWithTag("chat-steps-list").fetchSemanticsNodes().isNotEmpty()
         val header = "row-running-step-cas-rate-limiter-group-199"
         composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(header))
-        composeRule.onNodeWithTag(header, useUnmergedTree = true).assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
         composeRule.onNodeWithText("Cached generic tool query", useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithTag(header, useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag(header, useUnmergedTree = true).assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         if (listExists) {
             composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasText("Cached generic tool query", substring = true))
@@ -12146,6 +12139,8 @@ class AndroidInteractiveE2eTest {
             // A failed command exposes its exit code before revealing output.
             composeRule.onNodeWithTag("row-worked-for-$groupId", useUnmergedTree = true).performClick()
             composeRule.waitForIdle()
+            composeRule.onNodeWithText("26 earlier steps", substring = true).performClick()
+            composeRule.waitForIdle()
             composeRule.onNodeWithText("test-line-20", useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("Exited with code 1", substring = true).performClick()
             composeRule.waitForIdle()
@@ -12168,14 +12163,8 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("btn-command-detail-close").performClick()
             composeRule.waitForIdle()
 
-            // Over 30 steps shows "Show 4 more" as the last row and reveals remaining rows on tap
-            composeRule.onNodeWithTag("chat-steps-list")
-                .performScrollToNode(hasTestTag("row-worked-for-show-more-$groupId"))
-            composeRule.onNodeWithText("Show 4 more", useUnmergedTree = true).assertIsDisplayed()
-            composeRule.onNodeWithTag("row-worked-for-show-more-$groupId", useUnmergedTree = true).performClick()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("tools-$cid-3"))
-            composeRule.onNodeWithTag("tools-$cid-3").performClick()
+            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("tools-$cid-34"))
+            composeRule.onNodeWithTag("tools-$cid-34").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("chat-steps-list")
                 .performScrollToNode(hasText("File34.go", substring = true))
