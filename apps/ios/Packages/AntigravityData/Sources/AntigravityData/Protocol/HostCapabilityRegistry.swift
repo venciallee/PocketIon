@@ -87,6 +87,7 @@ public enum HostCapability: String, Codable, Sendable, CaseIterable, Hashable {
     case conversationAnnotations
     case turnDiff
     case gitVcs
+    case backgroundTaskList
     case conversationOverview
     case sideQuestion
     case revertToStep
@@ -113,6 +114,7 @@ public enum HostCapability: String, Codable, Sendable, CaseIterable, Hashable {
         case .conversationAnnotations: return "Conversation Annotations"
         case .turnDiff: return "Turn Diff Review"
         case .gitVcs: return "Git Stage, Commit & Push"
+        case .backgroundTaskList: return "Background Task List"
         case .conversationOverview: return "Conversation Overview"
         case .sideQuestion: return "/btw Side Questions"
         case .revertToStep: return "Revert Conversation to Step"
@@ -154,6 +156,7 @@ public enum HostCapability: String, Codable, Sendable, CaseIterable, Hashable {
             return AntigravitySemVer(major: 2, minor: 30, patch: 0)
         case .analyticsFeedback:
             return AntigravitySemVer(major: 2, minor: 10, patch: 0)
+        case .backgroundTaskList: return nil
         case .forkConversation:
             return AntigravitySemVer(major: 2, minor: 38, patch: 0)
         }
@@ -179,6 +182,7 @@ public enum HostCapability: String, Codable, Sendable, CaseIterable, Hashable {
         case .conversationAnnotations: return ["UpdateConversationAnnotations", "DeleteCascadeTrajectory"]
         case .turnDiff: return ["GetTrajectoryFileDiffs", "GetTurnDiff", "RevertDiffHunk", "SendDiffReviewComments"]
         case .gitVcs: return ["GitStage", "GitUnstage", "GitDiscard", "GitStageFile", "GitUnstageFile", "GitDiscardFile", "GitCommit", "GitPush"]
+        case .backgroundTaskList: return ["ListBackgroundTasks"]
         case .conversationOverview: return ["GetConversationOverview"]
         case .sideQuestion: return ["SendSideQuestion"]
         case .revertToStep: return ["RevertToCascadeStep", "GetRevertPreview"]
@@ -219,6 +223,7 @@ public enum HostCapability: String, Codable, Sendable, CaseIterable, Hashable {
             return .turnDiff
         case "GitStage", "GitUnstage", "GitDiscard", "GitStageFile", "GitUnstageFile", "GitDiscardFile", "GitCommit", "GitPush":
             return .gitVcs
+        case "ListBackgroundTasks": return .backgroundTaskList
         case "GetConversationOverview":
             return .conversationOverview
         case "SendSideQuestion":

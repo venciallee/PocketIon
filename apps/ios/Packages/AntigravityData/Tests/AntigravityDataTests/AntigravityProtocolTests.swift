@@ -10957,3 +10957,22 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
     }
 }
 
+
+final class BackgroundListTests: XCTestCase {
+    @MainActor
+    func testScopeBeforeDeduplication() throws {
+        let data = Data("""
+        {"tasks":[
+            {"conversationId":"other","task":{"taskId":"same","description":"other"}},
+            {"conversationId":"demo","task":{"taskId":"same","toolSummary":"Watching checks"}},
+            {"conversationId":"demo","task":{"taskId":"same","description":"duplicate"}},
+            {"conversationId":"demo","task":{"description":"missing ID"}}
+        ]}
+        """.utf8)
+        let rows = try JSONDecoder().decode([String: JSONValue].self, from: data)
+        let tasks = AntigravitySessionStore.scopedRunningTasks(rows, id: "demo")
+        XCTAssertEqual(tasks.map(\.title), ["Watching checks"])
+        XCTAssertEqual(tasks.first?.canCancel, false)
+        XCTAssertTrue(AntigravitySessionStore.scopedRunningTasks(rows, id: "").isEmpty)
+    }
+}
