@@ -510,6 +510,9 @@ def _check_markdown_file(
             cleaned = _strip_path_suffix(target)
             if not cleaned or _is_template_or_generated_path(cleaned):
                 continue
+            if cleaned.startswith("/") and rel.startswith(PUBLIC_CONTENT_EXEMPT_PREFIXES):
+                # Public blog posts use site-root routes (e.g. `/`, `/support`) rendered by the web app.
+                continue
             resolved = (repo_root / cleaned.lstrip("/")) if cleaned.startswith("/") else (md_path.parent / cleaned)
             try:
                 resolved_norm = resolved.resolve()
