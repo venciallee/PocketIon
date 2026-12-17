@@ -20,6 +20,8 @@ import dev.antigravity.shared.model.GitHubRepoItem
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RequestedInteraction
+import dev.antigravity.shared.model.SwarmBoardPost
+import dev.antigravity.shared.model.SwarmMemberItem
 import dev.antigravity.shared.model.ThinkingEffortLevel
 import kotlin.math.max
 
@@ -2078,6 +2080,308 @@ public object DirectOnePlatformCodec {
             }
         }
         return DecodedReadFileResponse(content = merged, truncated = truncated)
+    }
+
+    // MARK: - 4b. Direct Cloud Swarm (`GetSwarmOverview`, `ListSwarmMembers`, `ListSwarmMessages`)
+
+    public data class DecodedSwarmOverview(
+        public val swarmId: String,
+        public val title: String,
+        public val isActive: Boolean,
+        public val headSeq: Long,
+        public val coordinatorConversationId: String?,
+        public val channels: List<String>,
+        public val workingMembers: Long,
+        public val waitingMembers: Long,
+    )
+
+    public data class DecodedSwarmMembersPage(
+        public val members: List<SwarmMemberItem>,
+        public val nextPageToken: String,
+    )
+
+    public data class DecodedSwarmMessagesPage(
+        public val posts: List<SwarmBoardPost>,
+        public val nextPageToken: String,
+        public val headSeq: Long,
+    )
+
+    /**
+     * Encodes `GetSwarmOverviewRequest` (`google.gca.aicode.v1*.JetskiRemoteAgentProxyService`):
+     * - field 1 (`string`): `swarm_id`
+     * - field 2 (`int32`): `pod_page_size`
+     * - field 3 (`string`): `pod_page_token`
+     * - field 4 (`bool`): `include_vms`
+     */
+    public fun encodeGetSwarmOverviewRequest(
+        swarmId: String,
+        podPageSize: Int = 20,
+        podPageToken: String? = null,
+        includeVms: Boolean = false,
+    ): ByteArray = ProtoWriter().apply {
+        writeStringField(1, swarmId)
+        if (podPageSize > 0) writeInt32Field(2, podPageSize)
+        writeStringField(3, podPageToken)
+        writeBoolField(4, includeVms)
+    }.toByteArray()
+
+    /**
+     * Decodes `GetSwarmOverviewResponse`:
+     * - field 1 (`string`): `swarm_id`
+     * - field 4 (`string`): `title`
+     * - field 5 (`enum SwarmState`): 1=ACTIVE, 2=CLOSED
+     * - field 7 (`int64`): `head_seq`
+     * - field 8 (`string`): `coordinator_conversation_id`
+     * - field 14 (`repeated SwarmChannelSummary`): field 1 = `name`
+     * - field 22 (`int64`): `working_members`
+     * - field 23 (`int64`): `waiting_members`
+     */
+    public fun decodeGetSwarmOverviewResponse(data: ByteArray): DecodedSwarmOverview? {
+        if (data.isEmpty()) return null
+        val r = Reader(data)
+        var swarmId = ""
+        var title = ""
+        var stateRaw = 0
+        var headSeq = 0L
+        var coordinatorConvId: String? = null
+        val channels = mutableListOf<String>()
+        var workingMembers = 0L
+        var waitingMembers = 0L
+        while (r.hasRemaining) {
+            val (field, wire) = r.readTag() ?: break
+            when {
+                field == 1 && wire == 2 -> swarmId = r.readString().orEmpty()
+                field == 4 && wire == 2 -> title = r.readString().orEmpty()
+                field == 5 && wire == 0 -> stateRaw = r.readVarint()?.toInt() ?: 0
+                field == 7 && wire == 0 -> headSeq = r.readVarint()?.toLong() ?: 0L
+                field == 8 && wire == 2 -> coordinatorConvId = r.readString()?.takeIf { it.isNotBlank() }
+                field == 14 && wire == 2 -> {
+                    r.readLengthDelimited()?.let { chBytes ->
+                        val cr = Reader(chBytes)
+                        while (cr.hasRemaining) {
+                            val (cf, cw) = cr.readTag() ?: break
+                            if (cf == 1 && cw == 2) {
+                                cr.readString()?.trim()?.takeIf { it.isNotEmpty() }?.let { channels.add(it) }
+                            } else {
+                                cr.skipField(cw)
+                            }
+                        }
+                    }
+                }
+                field == 22 && wire == 0 -> workingMembers = r.readVarint()?.toLong() ?: 0L
+                field == 23 && wire == 0 -> waitingMembers = r.readVarint()?.toLong() ?: 0L
+                else -> r.skipField(wire)
+            }
+        }
+        if (swarmId.isEmpty() && title.isEmpty() && coordinatorConvId == null && channels.isEmpty()) {
+            return null
+        }
+        return DecodedSwarmOverview(
+            swarmId = swarmId,
+            title = title,
+            isActive = stateRaw != 2,
+            headSeq = headSeq,
+            coordinatorConversationId = coordinatorConvId,
+            channels = channels.distinct(),
+            workingMembers = workingMembers,
+            waitingMembers = waitingMembers,
+        )
+    }
+
+    /**
+     * Encodes `ListSwarmMembersRequest`:
+     * - field 1 (`string`): `swarm_id`
+     * - field 2 (`int32`): `page_size`
+     * - field 3 (`string`): `page_token`
+     */
+    public fun encodeListSwarmMembersRequest(
+        swarmId: String,
+        pageSize: Int = 50,
+        pageToken: String? = null,
+    ): ByteArray = ProtoWriter().apply {
+        writeStringField(1, swarmId)
+        if (pageSize > 0) writeInt32Field(2, pageSize)
+        writeStringField(3, pageToken)
+    }.toByteArray()
+
+    /**
+     * Decodes `ListSwarmMembersResponse`:
+     * - field 1 (`repeated SwarmMemberSummary`):
+     *   name=1, role=2 (1=COORDINATOR, 2=WORKER), model=3, conversation_id=4,
+     *   phase=5 (1=STARTING, 2=RUNNING, 3=FAILED, 4=KILLED), wake_mode=8 (1=WORKING, 2=MENTIONS, 3=ANYTHING)
+     * - field 2 (`string`): `next_page_token`
+     */
+    public fun decodeListSwarmMembersResponse(data: ByteArray): DecodedSwarmMembersPage {
+        if (data.isEmpty()) return DecodedSwarmMembersPage(emptyList(), "")
+        val r = Reader(data)
+        val members = mutableListOf<SwarmMemberItem>()
+        var nextPageToken = ""
+        while (r.hasRemaining) {
+            val (field, wire) = r.readTag() ?: break
+            when {
+                field == 1 && wire == 2 -> {
+                    r.readLengthDelimited()?.let { memberBytes ->
+                        decodeSwarmMemberSummary(memberBytes)?.let { members.add(it) }
+                    }
+                }
+                field == 2 && wire == 2 -> nextPageToken = r.readString().orEmpty()
+                else -> r.skipField(wire)
+            }
+        }
+        return DecodedSwarmMembersPage(members = members, nextPageToken = nextPageToken)
+    }
+
+    private fun decodeSwarmMemberSummary(data: ByteArray): SwarmMemberItem? {
+        val r = Reader(data)
+        var name = ""
+        var roleRaw = 0
+        var modelRaw = ""
+        var conversationId: String? = null
+        var phaseRaw = 0
+        var wakeModeRaw = 0
+        while (r.hasRemaining) {
+            val (field, wire) = r.readTag() ?: break
+            when {
+                field == 1 && wire == 2 -> name = r.readString().orEmpty().trim()
+                field == 2 && wire == 0 -> roleRaw = r.readVarint()?.toInt() ?: 0
+                field == 3 && wire == 2 -> modelRaw = r.readString().orEmpty().trim()
+                field == 4 && wire == 2 -> conversationId = r.readString()?.trim()?.takeIf { it.isNotEmpty() }
+                field == 5 && wire == 0 -> phaseRaw = r.readVarint()?.toInt() ?: 0
+                field == 8 && wire == 0 -> wakeModeRaw = r.readVarint()?.toInt() ?: 0
+                else -> r.skipField(wire)
+            }
+        }
+        if (name.isEmpty()) return null
+        val role = when (roleRaw) {
+            1 -> "Coordinator"
+            2 -> "Worker"
+            else -> if (name.equals("coordinator", ignoreCase = true)) "Coordinator" else "Worker"
+        }
+        val wakeMode = when (wakeModeRaw) {
+            1 -> "working"
+            2 -> "mentions"
+            3 -> "anything"
+            else -> null
+        }
+        val status = when (phaseRaw) {
+            4 -> CortexStepStatus.CANCELLED // KILLED
+            3 -> CortexStepStatus.ERROR // FAILED
+            1 -> CortexStepStatus.IN_PROGRESS // STARTING
+            2 -> when (wakeModeRaw) {
+                2, 3 -> CortexStepStatus.WAITING
+                else -> CortexStepStatus.IN_PROGRESS
+            }
+            else -> CortexStepStatus.DONE
+        }
+        return SwarmMemberItem(
+            name = name,
+            role = role,
+            status = status,
+            currentTask = null,
+            modelLabel = SwarmBoardFileCodec.humanModelLabel(modelRaw),
+            conversationId = conversationId,
+            wakeMode = wakeMode,
+        )
+    }
+
+    /**
+     * Encodes `ListSwarmMessagesRequest`:
+     * - field 1 (`string`): `swarm_id`
+     * - field 2 (`int32`): `page_size`
+     * - field 3 (`string`): `page_token`
+     * - field 4 (`enum SwarmChannelFilterMode`): 1=ALL, 2=DEFAULT_MAIN, 3=TOPIC
+     * - field 5 (`string`): `channel_name`
+     */
+    public fun encodeListSwarmMessagesRequest(
+        swarmId: String,
+        pageSize: Int = 100,
+        pageToken: String? = null,
+        channelFilterMode: Int = 1,
+        channelName: String? = null,
+    ): ByteArray = ProtoWriter().apply {
+        writeStringField(1, swarmId)
+        if (pageSize > 0) writeInt32Field(2, pageSize)
+        writeStringField(3, pageToken)
+        if (channelFilterMode > 0) writeInt32Field(4, channelFilterMode)
+        writeStringField(5, channelName)
+    }.toByteArray()
+
+    /**
+     * Decodes `ListSwarmMessagesResponse`:
+     * - field 1 (`repeated SwarmBoardMessage`):
+     *   seq=1, author=2, channel=3, is_default_channel=4, text=5, create_time=6, kind=7, mentions=8, ref=9
+     * - field 2 (`string`): `next_page_token`
+     * - field 3 (`int64`): `head_seq`
+     */
+    public fun decodeListSwarmMessagesResponse(
+        data: ByteArray,
+        nowEpochMs: Long = currentTimeMillis(),
+    ): DecodedSwarmMessagesPage {
+        if (data.isEmpty()) return DecodedSwarmMessagesPage(emptyList(), "", 0L)
+        val r = Reader(data)
+        val posts = mutableListOf<SwarmBoardPost>()
+        var nextPageToken = ""
+        var headSeq = 0L
+        while (r.hasRemaining) {
+            val (field, wire) = r.readTag() ?: break
+            when {
+                field == 1 && wire == 2 -> {
+                    r.readLengthDelimited()?.let { msgBytes ->
+                        decodeSwarmBoardMessage(msgBytes, nowEpochMs)?.let { posts.add(it) }
+                    }
+                }
+                field == 2 && wire == 2 -> nextPageToken = r.readString().orEmpty()
+                field == 3 && wire == 0 -> headSeq = r.readVarint()?.toLong() ?: 0L
+                else -> r.skipField(wire)
+            }
+        }
+        return DecodedSwarmMessagesPage(
+            posts = posts.sortedBy { it.seq },
+            nextPageToken = nextPageToken,
+            headSeq = headSeq,
+        )
+    }
+
+    private fun decodeSwarmBoardMessage(data: ByteArray, nowEpochMs: Long): SwarmBoardPost? {
+        val r = Reader(data)
+        var seq = 0L
+        var author = ""
+        var channel = ""
+        var text = ""
+        var createdAtMs = 0L
+        var kindRaw = 0
+        val mentions = mutableListOf<String>()
+        while (r.hasRemaining) {
+            val (field, wire) = r.readTag() ?: break
+            when {
+                field == 1 && wire == 0 -> seq = r.readVarint()?.toLong() ?: 0L
+                field == 2 && wire == 2 -> author = r.readString().orEmpty().trim()
+                field == 3 && wire == 2 -> channel = r.readString().orEmpty().trim()
+                field == 5 && wire == 2 -> text = r.readString().orEmpty()
+                field == 6 && wire == 2 -> createdAtMs = r.readLengthDelimited()?.let { decodeTimestampEpochMs(it) } ?: 0L
+                field == 7 && wire == 0 -> kindRaw = r.readVarint()?.toInt() ?: 0
+                field == 8 && wire == 2 -> r.readString()?.trim()?.removePrefix("@")?.takeIf { it.isNotEmpty() }?.let { mentions.add(it) }
+                else -> r.skipField(wire)
+            }
+        }
+        if (text.isBlank()) return null
+        val resolvedMentions = if (mentions.isNotEmpty()) mentions.distinct() else SwarmBoardFileCodec.extractMentions(text)
+        val kind = when (kindRaw) {
+            2 -> "brief"
+            3 -> "control"
+            else -> "post"
+        }
+        return SwarmBoardPost(
+            id = if (seq > 0L) "seq-$seq" else "msg-${author.lowercase()}-${createdAtMs}",
+            author = author.ifEmpty { "coordinator" },
+            channel = channel.ifEmpty { "general" },
+            body = text,
+            timestampLabel = SwarmBoardFileCodec.formatTimestampLabel(createdAtMs, "", nowEpochMs),
+            seq = seq,
+            mentions = resolvedMentions,
+            kind = kind,
+            createdAtEpochMs = createdAtMs,
+        )
     }
 
     // MARK: - 5. Direct Cloud Streaming (`StreamAgentStateUpdates`) & OnePlatform `PbStreamParser`

@@ -1353,6 +1353,10 @@ fun AntigravityAppRoot(
                                     SwarmBoardSheet(
                                         coordinator = coordinator,
                                         onDismiss = { activeChatOverlay = ChatOverlaySheet.NONE },
+                                        onOpenConversation = { targetCid ->
+                                            activeChatOverlay = ChatOverlaySheet.NONE
+                                            openConversation(targetCid)
+                                        },
                                     )
                                 }
 
@@ -1360,6 +1364,10 @@ fun AntigravityAppRoot(
                                     ConversationActivitySheet(
                                         coordinator = coordinator,
                                         onDismiss = { activeChatOverlay = ChatOverlaySheet.NONE },
+                                        onOpenConversation = { targetCid ->
+                                            activeChatOverlay = ChatOverlaySheet.NONE
+                                            openConversation(targetCid)
+                                        },
                                     )
                                 }
 

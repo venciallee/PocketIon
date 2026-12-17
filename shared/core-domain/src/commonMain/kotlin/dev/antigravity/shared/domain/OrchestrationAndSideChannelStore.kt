@@ -18,17 +18,140 @@ import dev.antigravity.shared.protocol.HostCapability
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.random.Random
+import kotlin.time.TimeSource
+
+public data class SwarmBoardCacheConfig(
+    public val maxEntries: Int = 12,
+    public val activeTtlMs: Long = 8_000L,
+    public val settledTtlMs: Long = 60_000L,
+    public val negativeTtlMs: Long = 15_000L,
+)
+
+/**
+ * Bounded LRU + monotonic-TTL L1 cache for lazy-loaded `/swarm` boards keyed by `cascadeId`.
+ *
+ * - Read hits update LRU recency order and NEVER extend TTL (`fetchedAtMonotonicMs` stays fixed).
+ * - TTL uses half-open `[0, ttlMs)` monotonic elapsed time so wall-clock adjustments cannot break expiry.
+ * - Supports SWR (`peekStale`) so reopening the Swarm sheet renders immediately while revalidating.
+ */
+public class SwarmBoardLruCache(
+    private val config: SwarmBoardCacheConfig = SwarmBoardCacheConfig(),
+    private val nowMonotonicMs: () -> Long = defaultMonotonicMsProvider(),
+) {
+    public data class Entry(
+        public val cascadeId: String,
+        public val board: SwarmBoardPayload?,
+        public val fetchedAtMonotonicMs: Long,
+        public val fetchedAtEpochMs: Long,
+        public val ttlMs: Long,
+    )
+
+    public sealed interface LookupResult {
+        public data class Fresh(public val entry: Entry) : LookupResult
+        public data class Stale(public val entry: Entry) : LookupResult
+        public data object Miss : LookupResult
+    }
+
+    private val entries = linkedMapOf<String, Entry>()
+
+    public val size: Int
+        get() = entries.size
+
+    public fun keysSnapshot(): List<String> = entries.keys.toList()
+
+    public fun lookup(cascadeId: String): LookupResult {
+        val key = cascadeId.trim()
+        if (key.isEmpty()) return LookupResult.Miss
+        val existing = entries.remove(key) ?: return LookupResult.Miss
+        // Touch LRU recency order without mutating `fetchedAtMonotonicMs`.
+        entries[key] = existing
+        val now = nowMonotonicMs()
+        val ageMs = now - existing.fetchedAtMonotonicMs
+        return if (existing.ttlMs > 0L && ageMs >= 0L && ageMs < existing.ttlMs) {
+            LookupResult.Fresh(existing)
+        } else {
+            LookupResult.Stale(existing)
+        }
+    }
+
+    public fun peekBoard(cascadeId: String): SwarmBoardPayload? =
+        entries[cascadeId.trim()]?.board
+
+    public fun put(
+        cascadeId: String,
+        board: SwarmBoardPayload?,
+        ttlMs: Long,
+        fetchedAtEpochMs: Long = currentTimeMillis(),
+        protectedCascadeIds: Set<String> = emptySet(),
+    ): Entry {
+        val key = cascadeId.trim()
+        val entry = Entry(
+            cascadeId = key,
+            board = board,
+            fetchedAtMonotonicMs = nowMonotonicMs(),
+            fetchedAtEpochMs = fetchedAtEpochMs,
+            ttlMs = ttlMs.coerceAtLeast(0L),
+        )
+        entries.remove(key)
+        entries[key] = entry
+        evictToBudget(maxEntries = config.maxEntries, protectedCascadeIds = protectedCascadeIds + key)
+        return entry
+    }
+
+    public fun invalidate(cascadeId: String) {
+        entries.remove(cascadeId.trim())
+    }
+
+    public fun trim(protectedCascadeIds: Set<String> = emptySet(), maxEntries: Int) {
+        evictToBudget(maxEntries = maxEntries.coerceAtLeast(0), protectedCascadeIds = protectedCascadeIds)
+    }
+
+    public fun clear() {
+        entries.clear()
+    }
+
+    private fun evictToBudget(maxEntries: Int, protectedCascadeIds: Set<String>) {
+        if (entries.size <= maxEntries) return
+        val nonProtected = entries.keys.filter { it !in protectedCascadeIds }
+        for (candidate in nonProtected) {
+            if (entries.size <= maxEntries) break
+            entries.remove(candidate)
+        }
+        // If even protected entries exceed maxEntries, evict oldest remaining.
+        val remaining = entries.keys.toList()
+        for (candidate in remaining) {
+            if (entries.size <= maxEntries) break
+            entries.remove(candidate)
+        }
+    }
+
+    public companion object {
+        private val timeMark = TimeSource.Monotonic.markNow()
+
+        public fun defaultMonotonicMsProvider(): () -> Long = {
+            timeMark.elapsedNow().inWholeMilliseconds
+        }
+    }
+}
 
 public data class OrchestrationState(
     public val overview: ConversationOverviewSnapshot = ConversationOverviewSnapshot(),
     public val resolvedPullRequests: Map<String, GitHubPullRequestInfo> = emptyMap(),
     public val sideQuestionThread: SideQuestionThread = SideQuestionThread(),
     public val swarmBoard: SwarmBoardPayload? = null,
+    public val swarmBoardCascadeId: String? = null,
+    public val isLoadingSwarmBoard: Boolean = false,
+    public val swarmBoardError: String? = null,
+    public val swarmBoardUpdatedAtEpochMs: Long? = null,
     public val swarmMemberFilter: String? = null,
     public val queuedMessages: List<QueuedMessageItem> = emptyList(),
     public val voicePlaybackSpeed: Double = 1.0,
@@ -101,9 +224,20 @@ public data class OrchestrationState(
  */
 public class OrchestrationAndSideChannelStore(
     private val onCapabilityError: (String) -> Unit = {},
+    private val swarmCacheConfig: SwarmBoardCacheConfig = SwarmBoardCacheConfig(),
+    swarmMonotonicClock: () -> Long = SwarmBoardLruCache.defaultMonotonicMsProvider(),
 ) {
     private val _state = MutableStateFlow(OrchestrationState())
     public val state: StateFlow<OrchestrationState> = _state.asStateFlow()
+
+    private val swarmCacheMutex = Mutex()
+    private val swarmLruCache = SwarmBoardLruCache(
+        config = swarmCacheConfig,
+        nowMonotonicMs = swarmMonotonicClock,
+    )
+    private val inFlightSwarmFetches = mutableMapOf<String, Deferred<SwarmBoardPayload?>>()
+
+    public suspend fun swarmCacheSize(): Int = swarmCacheMutex.withLock { swarmLruCache.size }
 
     public fun seedFixture(
         overview: ConversationOverviewSnapshot,
@@ -116,6 +250,10 @@ public class OrchestrationAndSideChannelStore(
                 overview = overview,
                 resolvedPullRequests = emptyMap(),
                 swarmBoard = swarmBoard,
+                swarmBoardCascadeId = swarmBoard?.coordinatorConversationId ?: swarmBoard?.swarmId,
+                isLoadingSwarmBoard = false,
+                swarmBoardError = null,
+                swarmBoardUpdatedAtEpochMs = if (swarmBoard != null) currentTimeMillis() else null,
                 swarmMemberFilter = null,
                 sideQuestionThread = sideQuestionThread,
                 queuedMessages = queuedMessages,
@@ -775,6 +913,235 @@ public class OrchestrationAndSideChannelStore(
 
     public fun clearCapabilityError() {
         _state.update { it.copy(lastCapabilityError = null) }
+    }
+
+    /**
+     * Zero-network L1 projection when the active conversation changes or the Swarm sheet opens:
+     * immediately projects any cached board for [cascadeId] and prevents another conversation's
+     * Swarm board from leaking into view.
+     */
+    public suspend fun activateSwarmForConversation(cascadeId: String) {
+        val cleanId = cascadeId.trim()
+        val cachedEntry = if (cleanId.isEmpty()) {
+            null
+        } else {
+            swarmCacheMutex.withLock {
+                when (val lookup = swarmLruCache.lookup(cleanId)) {
+                    is SwarmBoardLruCache.LookupResult.Fresh -> lookup.entry
+                    is SwarmBoardLruCache.LookupResult.Stale -> lookup.entry
+                    SwarmBoardLruCache.LookupResult.Miss -> null
+                }
+            }
+        }
+        _state.update { prev ->
+            if (prev.swarmBoardCascadeId == cleanId && prev.swarmBoard == cachedEntry?.board) {
+                prev
+            } else {
+                prev.copy(
+                    swarmBoard = cachedEntry?.board,
+                    swarmBoardCascadeId = cleanId.takeIf { it.isNotEmpty() },
+                    isLoadingSwarmBoard = false,
+                    swarmBoardError = null,
+                    swarmBoardUpdatedAtEpochMs = cachedEntry?.fetchedAtEpochMs,
+                    swarmMemberFilter = null,
+                )
+            }
+        }
+    }
+
+    /**
+     * Lazy-loads the `/swarm` board for [cascadeId] using:
+     * 1. Monotonic TTL hit check (0 network calls while fresh unless [forceRefresh] is true).
+     * 2. SWR instant projection of stale cached boards (silent background refresh without clearing UI).
+     * 3. Per-`cascadeId` in-flight coalescing so rapid re-opens share one single RPC.
+     * 4. Bounded LRU eviction (`maxEntries = 12` by default).
+     */
+    public suspend fun refreshSwarmBoard(
+        cascadeId: String,
+        isConversationRunning: Boolean = false,
+        forceRefresh: Boolean = false,
+        protectedCascadeIds: Set<String> = emptySet(),
+        fetcher: suspend () -> SwarmBoardPayload?,
+    ): SwarmBoardPayload? {
+        val cleanId = cascadeId.trim()
+        if (cleanId.isEmpty()) return null
+
+        var staleBoard: SwarmBoardPayload? = null
+        var staleUpdatedAt: Long? = null
+        var joinedInFlight: Deferred<SwarmBoardPayload?>? = null
+        var ownedDeferred: CompletableDeferred<SwarmBoardPayload?>? = null
+
+        val freshHit = swarmCacheMutex.withLock {
+            val lookup = swarmLruCache.lookup(cleanId)
+            if (!forceRefresh && lookup is SwarmBoardLruCache.LookupResult.Fresh) {
+                return@withLock lookup.entry
+            }
+            when (lookup) {
+                is SwarmBoardLruCache.LookupResult.Fresh -> {
+                    staleBoard = lookup.entry.board
+                    staleUpdatedAt = lookup.entry.fetchedAtEpochMs
+                }
+                is SwarmBoardLruCache.LookupResult.Stale -> {
+                    staleBoard = lookup.entry.board
+                    staleUpdatedAt = lookup.entry.fetchedAtEpochMs
+                }
+                SwarmBoardLruCache.LookupResult.Miss -> Unit
+            }
+            val existingInFlight = inFlightSwarmFetches[cleanId]
+            if (!forceRefresh && existingInFlight != null && existingInFlight.isActive) {
+                joinedInFlight = existingInFlight
+            } else {
+                val created = CompletableDeferred<SwarmBoardPayload?>()
+                inFlightSwarmFetches[cleanId] = created
+                ownedDeferred = created
+            }
+            null
+        }
+
+        if (freshHit != null) {
+            _state.update { prev ->
+                if (prev.swarmBoardCascadeId != null && prev.swarmBoardCascadeId != cleanId) {
+                    prev
+                } else {
+                    prev.copy(
+                        swarmBoard = freshHit.board,
+                        swarmBoardCascadeId = cleanId,
+                        isLoadingSwarmBoard = false,
+                        swarmBoardError = null,
+                        swarmBoardUpdatedAtEpochMs = freshHit.fetchedAtEpochMs,
+                    )
+                }
+            }
+            return freshHit.board
+        }
+
+        // SWR: keep cached board visible immediately; only show loading spinner when no board exists yet.
+        val hadCachedBoard = staleBoard != null
+        _state.update { prev ->
+            prev.copy(
+                swarmBoard = staleBoard ?: if (prev.swarmBoardCascadeId == cleanId) prev.swarmBoard else null,
+                swarmBoardCascadeId = cleanId,
+                isLoadingSwarmBoard = !hadCachedBoard || forceRefresh,
+                swarmBoardError = null,
+                swarmBoardUpdatedAtEpochMs = staleUpdatedAt ?: if (prev.swarmBoardCascadeId == cleanId) prev.swarmBoardUpdatedAtEpochMs else null,
+            )
+        }
+
+        joinedInFlight?.let { inFlight ->
+            return try {
+                inFlight.await()
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                staleBoard
+            }
+        }
+
+        val deferred = requireNotNull(ownedDeferred)
+        return try {
+            val fetched = fetcher()
+            val nowEpoch = currentTimeMillis()
+            val isActiveBoard = isConversationRunning ||
+                fetched?.status == CortexStepStatus.IN_PROGRESS ||
+                fetched?.members?.any { it.status == CortexStepStatus.IN_PROGRESS } == true
+            val ttlMs = when {
+                fetched == null -> swarmCacheConfig.negativeTtlMs
+                isActiveBoard -> swarmCacheConfig.activeTtlMs
+                else -> swarmCacheConfig.settledTtlMs
+            }
+            swarmCacheMutex.withLock {
+                swarmLruCache.put(
+                    cascadeId = cleanId,
+                    board = fetched,
+                    ttlMs = ttlMs,
+                    fetchedAtEpochMs = nowEpoch,
+                    protectedCascadeIds = protectedCascadeIds,
+                )
+                if (inFlightSwarmFetches[cleanId] === deferred) {
+                    inFlightSwarmFetches.remove(cleanId)
+                }
+            }
+            deferred.complete(fetched)
+            _state.update { prev ->
+                if (prev.swarmBoardCascadeId != null && prev.swarmBoardCascadeId != cleanId) {
+                    prev
+                } else {
+                    prev.copy(
+                        swarmBoard = fetched,
+                        swarmBoardCascadeId = cleanId,
+                        isLoadingSwarmBoard = false,
+                        swarmBoardError = null,
+                        swarmBoardUpdatedAtEpochMs = nowEpoch,
+                    )
+                }
+            }
+            fetched
+        } catch (c: CancellationException) {
+            swarmCacheMutex.withLock {
+                if (inFlightSwarmFetches[cleanId] === deferred) {
+                    inFlightSwarmFetches.remove(cleanId)
+                }
+            }
+            deferred.cancel(c)
+            _state.update { prev ->
+                if (prev.swarmBoardCascadeId == cleanId) prev.copy(isLoadingSwarmBoard = false) else prev
+            }
+            throw c
+        } catch (e: Throwable) {
+            swarmCacheMutex.withLock {
+                if (inFlightSwarmFetches[cleanId] === deferred) {
+                    inFlightSwarmFetches.remove(cleanId)
+                }
+            }
+            deferred.completeExceptionally(e)
+            _state.update { prev ->
+                if (prev.swarmBoardCascadeId != null && prev.swarmBoardCascadeId != cleanId) {
+                    prev
+                } else {
+                    prev.copy(
+                        isLoadingSwarmBoard = false,
+                        swarmBoardError = e.message ?: "Failed to load Swarm board",
+                    )
+                }
+            }
+            staleBoard
+        }
+    }
+
+    public suspend fun trimSwarmCache(
+        protectedCascadeIds: Set<String> = emptySet(),
+        pressureLevel: MemoryPressureLevel,
+    ) {
+        val targetMax = when (pressureLevel) {
+            MemoryPressureLevel.NORMAL -> swarmCacheConfig.maxEntries
+            MemoryPressureLevel.MODERATE -> minOf(4, swarmCacheConfig.maxEntries)
+            MemoryPressureLevel.CRITICAL -> 1
+        }
+        swarmCacheMutex.withLock {
+            swarmLruCache.trim(protectedCascadeIds = protectedCascadeIds, maxEntries = targetMax)
+        }
+    }
+
+    public suspend fun clearSwarmCache() {
+        val activeFetches = swarmCacheMutex.withLock {
+            swarmLruCache.clear()
+            val copy = inFlightSwarmFetches.values.toList()
+            inFlightSwarmFetches.clear()
+            copy
+        }
+        for (job in activeFetches) {
+            job.cancel()
+        }
+        _state.update { prev ->
+            prev.copy(
+                swarmBoard = null,
+                swarmBoardCascadeId = null,
+                isLoadingSwarmBoard = false,
+                swarmBoardError = null,
+                swarmBoardUpdatedAtEpochMs = null,
+                swarmMemberFilter = null,
+            )
+        }
     }
 
     private fun recordCapabilityError(message: String) {

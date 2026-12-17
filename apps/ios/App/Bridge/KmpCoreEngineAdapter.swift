@@ -1562,6 +1562,23 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         return KmpModelConverters.toSwiftResolvedEmbedResource(kmp)
     }
 
+    public func refreshSwarmBoard(
+        cascadeId: String,
+        forceRefresh: Bool
+    ) async -> AntigravityData.SwarmBoardPayload? {
+        guard let kmp = try? await coordinator.refreshSwarmBoard(
+            cascadeId: cascadeId,
+            forceRefresh: forceRefresh
+        ) else {
+            return nil
+        }
+        return KmpModelConverters.convertSwarmBoard(kmp)
+    }
+
+    public func activateSwarmForConversation(cascadeId: String) async {
+        _ = try? await coordinator.activateSwarmForConversation(cascadeId: cascadeId)
+    }
+
     public var lastHandshakeDiagnostic: String {
         coordinator.lastHandshakeDiagnostic()
     }
@@ -1595,6 +1612,8 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public var hasActiveBackendClient: Bool { false }
     public func resolveEmbedResource(uri: String, cascadeId: String?) async -> AntigravityData.ResolvedEmbedResource? { nil }
     public func fetchEmbedResourceChunk(uri: String, offset: Int64, cascadeId: String?) async -> AntigravityData.ResolvedEmbedResource? { nil }
+    public func refreshSwarmBoard(cascadeId: String, forceRefresh: Bool) async -> AntigravityData.SwarmBoardPayload? { nil }
+    public func activateSwarmForConversation(cascadeId: String) async {}
     public var lastHandshakeDiagnostic: String { "" }
     public func cancelPendingConnectionAttempt() {}
     public func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> AntigravityData.BackendHandshakeResult { throw AntigravityRPCError.invalidEndpoint }

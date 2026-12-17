@@ -51,6 +51,7 @@ import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.RevertPreviewResult
 import dev.antigravity.shared.model.SkillSummary
 import dev.antigravity.shared.model.SlashCommandItem
+import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.SyncedPermissionSettingsSnapshot
 import dev.antigravity.shared.model.ThinkingEffortLevel
 import dev.antigravity.shared.model.UnsentQueuedTombstone
@@ -563,10 +564,14 @@ public class AntigravityCoreCoordinator(
                     embedResourceCacheMutex.withLock {
                         embedResourceCache.clear()
                     }
+                    orchestrationStore.trimSwarmCache(
+                        protectedCascadeIds = chatStore.protectedHighValueCascadeIds(),
+                        pressureLevel = level,
+                    )
                 } catch (c: CancellationException) {
                     throw c
                 } catch (_: Throwable) {
-                    // Best-effort rebuildable embed cache cleanup under memory pressure.
+                    // Best-effort rebuildable cache cleanup under memory pressure.
                 }
             }
         }
@@ -9836,6 +9841,106 @@ public class AntigravityCoreCoordinator(
         return orchestrationStore.state.value.overview
     }
 
+    /**
+     * Zero-network L1 projection of any cached Swarm board for [cascadeId].
+     */
+    @Throws(Throwable::class)
+    public suspend fun activateSwarmForConversation(cascadeId: String) {
+        if (isVerificationMode) return
+        orchestrationStore.activateSwarmForConversation(cascadeId)
+    }
+
+    /**
+     * Strictly lazy-loaded `/swarm` board refresh backed by `OrchestrationAndSideChannelStore`'s
+     * bounded LRU + monotonic-TTL cache and per-`cascadeId` in-flight coalescing.
+     *
+     * Never called on chat open or message stream ticks — only triggered when the user opens
+     * the Swarm UI / Activity sheet Swarm tab or taps Refresh.
+     */
+    @Throws(Throwable::class)
+    public suspend fun refreshSwarmBoard(
+        cascadeId: String,
+        forceRefresh: Boolean = false,
+    ): SwarmBoardPayload? = withContext(workDispatcher) {
+        val cleanId = cascadeId.trim()
+        if (cleanId.isEmpty()) return@withContext null
+        if (isVerificationMode) {
+            return@withContext orchestrationStore.state.value.swarmBoard
+        }
+        val activeSteps = chatStore.state.value.stepsByCascadeId[cleanId].orEmpty()
+        val matchedSummary = conversationSyncStore.state.value.summaries.firstOrNull {
+            it.cascadeId == cleanId ||
+                AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cleanId)
+        }
+        val isRunning = matchedSummary?.status == CortexStepStatus.IN_PROGRESS ||
+            matchedSummary?.status == CortexStepStatus.PENDING ||
+            activeSteps.any { it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING }
+        val brainHints = collectBrainPathHintsForSwarm(cleanId, activeSteps)
+        val workspaceUri = matchedSummary?.workspaceUri?.takeIf { it.isNotBlank() }
+        val isCloudHint = matchedSummary?.isCloud == true || cleanId in knownCloudCascadeIds.value
+        val client = connectionStore.activeClient() ?: return@withContext orchestrationStore.state.value.swarmBoard
+
+        orchestrationStore.refreshSwarmBoard(
+            cascadeId = cleanId,
+            isConversationRunning = isRunning,
+            forceRefresh = forceRefresh,
+            protectedCascadeIds = chatStore.protectedHighValueCascadeIds(),
+        ) {
+            client.fetchSwarmBoard(
+                cascadeId = cleanId,
+                isCloudHint = isCloudHint,
+                isConversationRunning = isRunning,
+                instanceUuidOverride = matchedSummary?.originInstanceUuid,
+                workspaceUri = workspaceUri,
+                brainPathHints = brainHints,
+            )
+        }
+    }
+
+    private fun collectBrainPathHintsForSwarm(
+        cascadeId: String,
+        steps: List<CascadeStep>,
+    ): List<String> {
+        val hints = linkedSetOf<String>()
+        for (artifact in reviewStore.state.value.artifacts) {
+            if (artifact.artifactPath.contains("/brain/", ignoreCase = true)) {
+                hints.add(artifact.artifactPath)
+            }
+        }
+        for (step in steps) {
+            step.codeAction?.targetFileUri?.takeIf { it.contains("/brain/", ignoreCase = true) }?.let { hints.add(it) }
+            step.viewFile?.fileUri?.takeIf { it.contains("/brain/", ignoreCase = true) }?.let { hints.add(it) }
+            step.plannerResponse?.response?.let { prose ->
+                val idx = prose.indexOf("/brain/")
+                if (idx > 0) {
+                    val start = prose.lastIndexOfAny(charArrayOf('(', '"', '\'', ' ', '\n', '`'), startIndex = idx)
+                        .let { if (it < 0) 0 else it + 1 }
+                    val end = prose.indexOfAny(charArrayOf(')', '"', '\'', ' ', '\n', '`'), startIndex = idx)
+                        .let { if (it < 0) prose.length else it }
+                    val candidate = prose.substring(start, end).trim()
+                    if (candidate.contains("/brain/")) {
+                        hints.add(candidate)
+                    }
+                }
+            }
+            if (hints.size >= 4) break
+        }
+        if (hints.isEmpty()) {
+            for ((otherId, otherSteps) in chatStore.state.value.stepsByCascadeId) {
+                if (otherId == cascadeId) continue
+                for (step in otherSteps) {
+                    val uri = step.codeAction?.targetFileUri ?: step.viewFile?.fileUri
+                    if (uri != null && uri.contains("/brain/", ignoreCase = true)) {
+                        hints.add(uri)
+                        break
+                    }
+                }
+                if (hints.isNotEmpty()) break
+            }
+        }
+        return hints.toList()
+    }
+
     @Throws(Throwable::class)
     public suspend fun refreshTrackedPullRequestStatuses(forceRefresh: Boolean = false) {
         if (isVerificationMode) return
@@ -10292,6 +10397,7 @@ public class AntigravityCoreCoordinator(
         knownCloudCascadeIds.value = emptySet()
         conversationSyncStore.clear()
         chatStore.clear(clearPersistedDrafts = true)
+        orchestrationStore.clearSwarmCache()
         workspaceStore.clearPersistedSelectedProjects()
         dismissCapabilityError()
         settingsStore.resetModelCatalogForSignOut()
