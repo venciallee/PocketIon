@@ -537,7 +537,7 @@ public struct AutomationsViewController: View {
                     .onSubmit {
                         submitQuickPrompt()
                     }
-                    .accessibilityIdentifier("automation-prompt-input")
+                    .accessibilityIdentifier("automation-prompt-field")
 
                     if !trimmed.isEmpty || !isLiveMode {
                         PocketIonCapsuleButton(
