@@ -742,7 +742,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
     /// CI diagnostics: Batch E2E only exposes the text log, so dump the foreground app's
     /// accessibility hierarchy once per test at the first recorded failure. This turns a bare
     /// "No matches found" into the identifiers that were actually on screen.
-    private var didDumpHierarchyForCurrentTest = false
+    /// `record(_:)` is nonisolated, so this flag is too; XCTest calls it on the main thread.
+    nonisolated(unsafe) private var didDumpHierarchyForCurrentTest = false
 
     override func setUp() {
         super.setUp()
@@ -752,16 +753,21 @@ final class AntigravityInteractiveUITests: XCTestCase {
     override func record(_ issue: XCTIssue) {
         if !didDumpHierarchyForCurrentTest {
             didDumpHierarchyForCurrentTest = true
+            // Only Sendable values cross into the main-actor closure (Swift 6 region isolation).
+            let header = "=== [UITEST-HIERARCHY] \(name) — first failure: \(issue.compactDescription) ==="
             MainActor.assumeIsolated {
-                let app = XCUIApplication()
-                if app.state == .runningForeground {
-                    print("=== [UITEST-HIERARCHY] \(name) — first failure: \(issue.compactDescription) ===")
-                    print(app.debugDescription)
-                    print("=== [UITEST-HIERARCHY-END] ===")
-                }
+                Self.dumpForegroundHierarchy(header: header)
             }
         }
         super.record(issue)
+    }
+
+    private static func dumpForegroundHierarchy(header: String) {
+        let app = XCUIApplication()
+        guard app.state == .runningForeground else { return }
+        print(header)
+        print(app.debugDescription)
+        print("=== [UITEST-HIERARCHY-END] ===")
     }
 
     private func launchLiveApp(serverPort: UInt16, hostName: String = "MacBook-Pro-Live") -> XCUIApplication {
