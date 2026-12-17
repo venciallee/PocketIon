@@ -310,7 +310,9 @@ public final class AntigravitySessionStore {
             if !oldValue.isEmpty {
                 recordChatOpenStage("leave", for: oldValue)
                 cancelSpeculativeHistoryPrefetch(cascadeId: oldValue, reason: "conversation-switch")
+                localExpandDelayTaskByCascadeId.removeValue(forKey: oldValue)?.cancel()
                 historyPagingEngine.resetConversationState(scope: currentPagingScopeKey(for: oldValue))
+                setHistoryPaginationTopState(.idle, for: oldValue)
             }
             if !activeCascadeId.isEmpty {
                 recordChatOpenStage("select", for: activeCascadeId)
@@ -1075,6 +1077,11 @@ public final class AntigravitySessionStore {
             }
         }
     }
+    /// Semantic alias mirrored 1:1 with KMP `CascadeChatState.isLoadingInitialChat`.
+    /// Strictly isolated from `isSyncingLatestSteps` and `historyPaginationTopStateByCascadeId`.
+    public var isLoadingInitialChat: Bool {
+        isLoadingSteps
+    }
     @ObservationIgnored private var _isSyncingLatestSteps: Bool = false
     public var isSyncingLatestSteps: Bool {
         get {
@@ -1086,6 +1093,43 @@ public final class AntigravitySessionStore {
             withMutation(keyPath: \.isSyncingLatestSteps) {
                 _isSyncingLatestSteps = newValue
             }
+        }
+    }
+    /// Unified per-cascade history pagination top-slot state mirrored 1:1 with KMP
+    /// `CascadeChatState.historyPaginationTopStateByCascadeId`.
+    /// Strictly independent of `isLoadingInitialChat` (`isLoadingSteps`) and `isSyncingLatestSteps`.
+    @ObservationIgnored private var _historyPaginationTopStateByCascadeId: [String: HistoryPaginationTopState] = [:]
+    public var historyPaginationTopStateByCascadeId: [String: HistoryPaginationTopState] {
+        get {
+            access(keyPath: \.historyPaginationTopStateByCascadeId)
+            return _historyPaginationTopStateByCascadeId
+        }
+        set {
+            guard _historyPaginationTopStateByCascadeId != newValue else { return }
+            withMutation(keyPath: \.historyPaginationTopStateByCascadeId) {
+                _historyPaginationTopStateByCascadeId = newValue
+            }
+        }
+    }
+    public var activeHistoryPaginationTopState: HistoryPaginationTopState {
+        historyPaginationTopState(for: activeCascadeId)
+    }
+    public func historyPaginationTopState(for cascadeId: String) -> HistoryPaginationTopState {
+        guard !cascadeId.isEmpty else { return .idle }
+        return historyPaginationTopStateByCascadeId[cascadeId] ?? .idle
+    }
+    public func setHistoryPaginationTopState(_ state: HistoryPaginationTopState, for cascadeId: String) {
+        guard !cascadeId.isEmpty else { return }
+        if state == .idle {
+            guard _historyPaginationTopStateByCascadeId[cascadeId] != nil else { return }
+            var updated = _historyPaginationTopStateByCascadeId
+            updated.removeValue(forKey: cascadeId)
+            historyPaginationTopStateByCascadeId = updated
+        } else {
+            guard _historyPaginationTopStateByCascadeId[cascadeId] != state else { return }
+            var updated = _historyPaginationTopStateByCascadeId
+            updated[cascadeId] = state
+            historyPaginationTopStateByCascadeId = updated
         }
     }
     /// Cascade identifier currently running an active (non-sleeping) foreground step sync.
@@ -1109,6 +1153,23 @@ public final class AntigravitySessionStore {
     @ObservationIgnored public var speculativeHistoryPrefetchTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var speculativeHistoryPrefetchCascadeId: String? = nil
     @ObservationIgnored internal var speculativeHistoryPrefetchTaskToken: UInt64 = 0
+    /// Mutable handle for an in-flight silent prefetch so arriving at the top promotes it to reveal-on-arrival
+    /// without launching a duplicate RPC.
+    internal final class InFlightHistoryPrefetchBox: @unchecked Sendable {
+        let token: UInt64
+        let cascadeId: String
+        let requestedInterval: StepInterval
+        var promotedToReveal: Bool = false
+
+        init(token: UInt64, cascadeId: String, requestedInterval: StepInterval) {
+            self.token = token
+            self.cascadeId = cascadeId
+            self.requestedInterval = requestedInterval
+        }
+    }
+    @ObservationIgnored internal var activeSpeculativeHistoryPrefetchBox: InFlightHistoryPrefetchBox? = nil
+    /// Per-cascade 150ms delayed-loading timer tasks for local history expansion.
+    @ObservationIgnored internal var localExpandDelayTaskByCascadeId: [String: Task<Void, Never>] = [:]
     /// Optional testing hook to simulate circuit-breaker open state.
     @ObservationIgnored public var isHistoryCircuitBreakerOpenForTesting: Bool? = nil
     /// Foreground lifecycle state used by the unified paging policy.
