@@ -689,6 +689,8 @@ public class ConversationSyncStore(
                                                                     reason = "summary_stream_idle_probe_failed",
                                                                     force = false,
                                                                     includeStreaming = true,
+                                                                    includeUnary = false,
+                                                                    hostId = targetUuid,
                                                                 )
                                                             } catch (ce: CancellationException) {
                                                                 throw ce

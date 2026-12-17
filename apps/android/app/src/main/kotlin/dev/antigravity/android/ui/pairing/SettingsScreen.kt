@@ -913,9 +913,20 @@ fun SettingsAndCustomizationsScreen(
                                         when (entry) {
                                             is HostListEntry.Cloud -> {
                                                 val isCloudSelected = selectedHostId == ANTIGRAVITY_CLOUD_HOST_ID
+                                                val cloudSubtitle = when {
+                                                    !connectionState.isDeviceNetworkReachable ->
+                                                        tr("Remote · No internet", "云端 · 无网络")
+                                                    connectionState.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                                                        connectionState.requiresCloudSignIn ->
+                                                        tr("Remote · Sign-in required", "云端 · 需要登录")
+                                                    connectionState.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                                                        !connectionState.isCloudOnline ->
+                                                        tr("Remote · Offline", "云端 · 离线")
+                                                    else -> tr("Remote · Online", "云端 · 在线")
+                                                }
                                                 PocketIonListRow(
                                                     title = "Antigravity Cloud",
-                                                    subtitle = tr("Remote · Online", "云端 · 在线"),
+                                                    subtitle = cloudSubtitle,
                                                     segmentPosition = pos,
                                                     selected = isCloudSelected,
                                                     showCheckmark = isCloudSelected,
@@ -1087,6 +1098,10 @@ fun SettingsAndCustomizationsScreen(
                                     connectionState.recentDiagnosticEvents,
                                     connectionState.lifecyclePhase,
                                     connectionState.statusText,
+                                    connectionState.selectedHostScope,
+                                    connectionState.activeHost,
+                                    connectionState.knownHosts,
+                                    connectionState.availableRelayInstances,
                                     syncState.isStreamHealthy,
                                     syncState.isUsingShortPollingFallback,
                                 ) {

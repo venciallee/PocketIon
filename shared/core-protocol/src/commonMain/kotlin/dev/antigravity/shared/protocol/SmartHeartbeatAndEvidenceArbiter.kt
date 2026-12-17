@@ -5,6 +5,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -145,15 +146,78 @@ public data class HostArbitrationSnapshot(
     public val evidenceSeq: Long = 0L,
     public val lastRealTargetSuccessMs: Long = 0L,
     public val lastRealEvidenceKind: ConnectionEvidenceKind? = null,
+    public val lastValidFrameAtMs: Long = 0L,
     public val lastRelayListReportedReachable: Boolean? = null,
     public val lastRelayListObservedAtMs: Long = 0L,
     public val lastAnomalyAtMs: Long = 0L,
+    public val lastAnomalyAtEvidenceSeq: Long = -1L,
     public val retryAfterUntilMs: Long = 0L,
     public val consecutiveTransientE2eFailures: Int = 0,
     public val confirmedOfflineAtMs: Long = 0L,
     public val offlineBackoffAttempt: Int = 0,
     public val lastPoolResetReason: String? = null,
     public val lastPoolResetScope: String? = null,
+    public val lastProbeSource: ProbeSource = ProbeSource.PASSIVE,
+    public val lastTriggerReason: String = "init",
+    public val lastEffectiveIntervalSec: Int = HeartbeatNetworkProfile.NORMAL_WIFI.initSec,
+    public val lastLearnedIntervalSec: Int = HeartbeatNetworkProfile.NORMAL_WIFI.initSec,
+    public val healthReason: String = "init",
+    public val realProbeAttemptCount: Int = 0,
+    public val coalescedProbeCount: Int = 0,
+    public val skippedPassiveCount: Int = 0,
+    public val staleRejectedCount: Int = 0,
+    public val cacheHitCount: Int = 0,
+    public val circuitBreakerOpenUntilMs: Long = 0L,
+    public val halfOpenProbeInFlight: Boolean = false,
+)
+
+/**
+ * Single monotonic total deadline budget shared across all retries, backoff delays, page shrinks,
+ * and fallbacks of one logical user or recovery operation.
+ */
+public data class MonotonicOperationDeadline(
+    public val operationId: String,
+    public val startedAtMs: Long,
+    public val totalBudgetMs: Long,
+) {
+    public val deadlineAtMs: Long
+        get() = startedAtMs + totalBudgetMs.coerceAtLeast(0L)
+
+    public fun elapsedMs(nowMs: Long = currentTimeMillis()): Long =
+        (nowMs - startedAtMs).coerceAtLeast(0L)
+
+    public fun remainingMs(nowMs: Long = currentTimeMillis()): Long =
+        (deadlineAtMs - nowMs).coerceAtLeast(0L)
+
+    public fun isExpired(nowMs: Long = currentTimeMillis()): Boolean =
+        remainingMs(nowMs) <= 0L
+
+    /**
+     * Clamps [requestedTimeoutMs] to the remaining budget of this operation, returning `null`
+     * when less than [minRequiredMs] remains so callers stop cleanly instead of resetting the timer.
+     */
+    public fun clampTimeoutMs(
+        requestedTimeoutMs: Long,
+        minRequiredMs: Long = 250L,
+        nowMs: Long = currentTimeMillis(),
+    ): Long? {
+        val rem = remainingMs(nowMs)
+        if (rem < minRequiredMs) return null
+        return min(requestedTimeoutMs.coerceAtLeast(minRequiredMs), rem)
+    }
+
+    public companion object {
+        public const val FOREGROUND_VERIFY_BUDGET_MS: Long = 4_500L
+        public const val ACTIVE_RECOVERY_BUDGET_MS: Long = 7_500L
+        public const val BOUNDED_HISTORY_PAGE_BUDGET_MS: Long = 9_500L
+    }
+}
+
+/** Result of a coalesced probe call distinguishing real network attempts from joined waiters. */
+public data class CoalescedProbeOutcome<T>(
+    public val value: T,
+    public val joinedExisting: Boolean,
+    public val attemptId: Long,
 )
 
 /**
@@ -205,12 +269,20 @@ public class SmartHeartbeatCoordinator(
         val hostId: String,
         val generation: Long,
         val strength: ProbeStrength,
+        val allowCrossHostFallback: Boolean = false,
+        val preserveLiveCacheOnOffline: Boolean = false,
+        val accountContextHash: String = "",
+        val channel: String = "",
     )
 
     private class InFlightProbeEntry<T>(
+        val attemptId: Long,
         val deferred: CompletableDeferred<T>,
         var activeWaiters: Int = 0,
+        var job: Job? = null,
     )
+
+    private var nextProbeAttemptId: Long = 0L
 
     public val currentGeneration: Long
         get() = state.value.generation
@@ -223,6 +295,9 @@ public class SmartHeartbeatCoordinator(
 
     public val isSuspended: Boolean
         get() = state.value.isSuspended
+
+    public val isHostPickerOpen: Boolean
+        get() = state.value.isHostPickerOpen
 
     public val coalescedProbeCount: Int
         get() = state.value.coalescedProbeCount
@@ -378,8 +453,12 @@ public class SmartHeartbeatCoordinator(
                 evidenceSeq = seq,
                 lastRealTargetSuccessMs = nowMs,
                 lastRealEvidenceKind = kind,
+                lastValidFrameAtMs = if (kind == ConnectionEvidenceKind.TARGET_STREAM_FRAME) nowMs else existing.lastValidFrameAtMs,
                 consecutiveTransientE2eFailures = 0,
                 offlineBackoffAttempt = 0,
+                circuitBreakerOpenUntilMs = 0L,
+                halfOpenProbeInFlight = false,
+                healthReason = "verified-${kind.label}",
             )
             prev.copy(
                 hostsById = prev.hostsById + (cleanId to updated),
@@ -487,7 +566,13 @@ public class SmartHeartbeatCoordinator(
             val existing = prev.hostsById[cleanId] ?: newHostEntry(cleanId)
             resultingState = existing.healthState
             if (generation != prev.generation || startedAtSeq < existing.evidenceSeq) {
-                return@update prev.copy(staleRejectedCount = prev.staleRejectedCount + 1)
+                val rejectedHost = existing.copy(
+                    staleRejectedCount = existing.staleRejectedCount + 1,
+                )
+                return@update prev.copy(
+                    hostsById = prev.hostsById + (cleanId to rejectedHost),
+                    staleRejectedCount = prev.staleRejectedCount + 1,
+                )
             }
             if (isAuthError) {
                 return@update prev.copy(isAuthExpired = true)
@@ -498,29 +583,62 @@ public class SmartHeartbeatCoordinator(
                 existing.retryAfterUntilMs
             }
             if (isBulkOrPreload || isRateLimit429) {
-                val updated = existing.copy(retryAfterUntilMs = nextRetryAfter)
+                val updated = existing.copy(
+                    retryAfterUntilMs = nextRetryAfter,
+                    healthReason = if (isRateLimit429) "rate-limited-429" else existing.healthReason,
+                )
                 resultingState = updated.healthState
                 return@update prev.copy(hostsById = prev.hostsById + (cleanId to updated))
             }
 
             val nextAnomalyMs = if (isStrongAnomaly || isConfirmedUnregistered) nowMs else existing.lastAnomalyAtMs
+            val nextAnomalySeq = if (isStrongAnomaly || isConfirmedUnregistered) existing.evidenceSeq else existing.lastAnomalyAtEvidenceSeq
             val updated = when {
-                isConfirmedUnregistered -> existing.copy(
-                    healthState = DeviceHealthState.OFFLINE,
-                    lastAnomalyAtMs = nextAnomalyMs,
-                    retryAfterUntilMs = nextRetryAfter,
-                    confirmedOfflineAtMs = nowMs,
-                    consecutiveTransientE2eFailures = 0,
-                )
-                isStrongAnomaly -> existing.copy(
-                    healthState = if (existing.healthState == DeviceHealthState.OFFLINE) {
+                isConfirmedUnregistered -> {
+                    val nextAttempt = (existing.offlineBackoffAttempt + 1)
+                        .coerceAtMost(ConnectionPowerPolicy.offlineBackoffScheduleSeconds.size)
+                    val breakerDelayMs = (ConnectionPowerPolicy.offlineBackoffBaseDelaySeconds(nextAttempt - 1, isLowPowerMode = false) * 1_000.0)
+                        .toLong()
+                        .coerceAtLeast(2_000L)
+                    existing.copy(
+                        healthState = DeviceHealthState.OFFLINE,
+                        lastAnomalyAtMs = nextAnomalyMs,
+                        lastAnomalyAtEvidenceSeq = nextAnomalySeq,
+                        retryAfterUntilMs = nextRetryAfter,
+                        confirmedOfflineAtMs = nowMs,
+                        consecutiveTransientE2eFailures = max(existing.consecutiveTransientE2eFailures + 1, 2),
+                        circuitBreakerOpenUntilMs = max(existing.circuitBreakerOpenUntilMs, nowMs + breakerDelayMs),
+                        halfOpenProbeInFlight = false,
+                        healthReason = "confirmed-unregistered",
+                    )
+                }
+                isStrongAnomaly -> {
+                    val strikes = existing.consecutiveTransientE2eFailures + 1
+                    val nextHealth = if (existing.healthState == DeviceHealthState.OFFLINE || strikes >= 2) {
                         DeviceHealthState.OFFLINE
                     } else {
                         DeviceHealthState.NOT_RESPONDING
-                    },
-                    lastAnomalyAtMs = nextAnomalyMs,
-                    retryAfterUntilMs = nextRetryAfter,
-                )
+                    }
+                    val breakerOpenUntil = if (nextHealth == DeviceHealthState.OFFLINE) {
+                        val breakerDelayMs = (ConnectionPowerPolicy.offlineBackoffBaseDelaySeconds(existing.offlineBackoffAttempt, isLowPowerMode = false) * 1_000.0)
+                            .toLong()
+                            .coerceAtLeast(2_000L)
+                        max(existing.circuitBreakerOpenUntilMs, nowMs + breakerDelayMs)
+                    } else {
+                        existing.circuitBreakerOpenUntilMs
+                    }
+                    existing.copy(
+                        healthState = nextHealth,
+                        lastAnomalyAtMs = nextAnomalyMs,
+                        lastAnomalyAtEvidenceSeq = nextAnomalySeq,
+                        retryAfterUntilMs = nextRetryAfter,
+                        consecutiveTransientE2eFailures = strikes,
+                        confirmedOfflineAtMs = if (nextHealth == DeviceHealthState.OFFLINE) nowMs else existing.confirmedOfflineAtMs,
+                        circuitBreakerOpenUntilMs = breakerOpenUntil,
+                        halfOpenProbeInFlight = false,
+                        healthReason = if (nextHealth == DeviceHealthState.OFFLINE) "anomaly-offline" else "anomaly-pending-confirm",
+                    )
+                }
                 else -> {
                     val strikes = existing.consecutiveTransientE2eFailures + 1
                     val nextHealth = if (strikes >= 2) {
@@ -528,11 +646,22 @@ public class SmartHeartbeatCoordinator(
                     } else {
                         DeviceHealthState.NOT_RESPONDING
                     }
+                    val breakerOpenUntil = if (nextHealth == DeviceHealthState.OFFLINE) {
+                        val breakerDelayMs = (ConnectionPowerPolicy.offlineBackoffBaseDelaySeconds(existing.offlineBackoffAttempt, isLowPowerMode = false) * 1_000.0)
+                            .toLong()
+                            .coerceAtLeast(2_000L)
+                        max(existing.circuitBreakerOpenUntilMs, nowMs + breakerDelayMs)
+                    } else {
+                        existing.circuitBreakerOpenUntilMs
+                    }
                     existing.copy(
                         healthState = nextHealth,
                         retryAfterUntilMs = nextRetryAfter,
                         consecutiveTransientE2eFailures = strikes,
                         confirmedOfflineAtMs = if (nextHealth == DeviceHealthState.OFFLINE) nowMs else existing.confirmedOfflineAtMs,
+                        circuitBreakerOpenUntilMs = breakerOpenUntil,
+                        halfOpenProbeInFlight = false,
+                        healthReason = if (nextHealth == DeviceHealthState.OFFLINE) "e2e-strikes-$strikes" else "timeout-pending-confirm",
                     )
                 }
             }
@@ -578,7 +707,80 @@ public class SmartHeartbeatCoordinator(
         ) {
             return true
         }
-        return snap.lastAnomalyAtMs > 0L && snap.lastAnomalyAtMs >= snap.lastRealTargetSuccessMs
+        if (snap.lastAnomalyAtEvidenceSeq >= 0L && snap.lastAnomalyAtEvidenceSeq >= snap.evidenceSeq) {
+            return true
+        }
+        return snap.lastAnomalyAtMs > 0L && snap.lastAnomalyAtMs > snap.lastRealTargetSuccessMs
+    }
+
+    /** Returns `true` when per-host circuit breaker is actively open (only pauses non-essential work for [hostId]). */
+    public fun isCircuitBreakerOpen(hostId: String, nowMs: Long = clockMs()): Boolean {
+        val snap = hostSnapshot(hostId)
+        return snap.circuitBreakerOpenUntilMs > nowMs
+    }
+
+    /**
+     * Acquires the single half-open verification probe slot for [hostId] when its circuit breaker
+     * cooldown has elapsed. Returns `false` if another half-open verification is already in flight
+     * or the breaker cooldown has not yet expired.
+     */
+    public fun tryAcquireHalfOpenProbe(hostId: String, nowMs: Long = clockMs()): Boolean {
+        val cleanId = normalizeHostId(hostId) ?: return true
+        var acquired = false
+        state.update { prev ->
+            val existing = prev.hostsById[cleanId] ?: newHostEntry(cleanId)
+            if (existing.circuitBreakerOpenUntilMs > nowMs || existing.halfOpenProbeInFlight) {
+                acquired = false
+                return@update prev
+            }
+            acquired = true
+            prev.copy(
+                hostsById = prev.hostsById + (cleanId to existing.copy(
+                    halfOpenProbeInFlight = true,
+                    healthState = if (existing.healthState == DeviceHealthState.OFFLINE) {
+                        DeviceHealthState.RECONNECTING
+                    } else {
+                        existing.healthState
+                    },
+                    healthReason = "half-open-probe",
+                )),
+            )
+        }
+        return acquired
+    }
+
+    public fun releaseHalfOpenProbe(hostId: String, succeeded: Boolean, nowMs: Long = clockMs()) {
+        val cleanId = normalizeHostId(hostId) ?: return
+        state.update { prev ->
+            val existing = prev.hostsById[cleanId] ?: return@update prev
+            val updated = if (succeeded) {
+                existing.copy(
+                    halfOpenProbeInFlight = false,
+                    circuitBreakerOpenUntilMs = 0L,
+                )
+            } else {
+                val backoffMs = (ConnectionPowerPolicy.offlineBackoffBaseDelaySeconds(existing.offlineBackoffAttempt, isLowPowerMode = false) * 1_000.0)
+                    .toLong()
+                    .coerceAtLeast(2_000L)
+                existing.copy(
+                    halfOpenProbeInFlight = false,
+                    circuitBreakerOpenUntilMs = max(existing.circuitBreakerOpenUntilMs, nowMs + backoffMs),
+                )
+            }
+            prev.copy(hostsById = prev.hostsById + (cleanId to updated))
+        }
+    }
+
+    public fun recordCacheHit(hostId: String) {
+        val cleanId = normalizeHostId(hostId) ?: return
+        state.update { prev ->
+            val existing = prev.hostsById[cleanId] ?: newHostEntry(cleanId)
+            prev.copy(
+                hostsById = prev.hostsById + (cleanId to existing.copy(
+                    cacheHitCount = existing.cacheHitCount + 1,
+                )),
+            )
+        }
     }
 
     public fun recordPoolReset(reason: String, includeUnary: Boolean, includeStreaming: Boolean, hostId: String? = null) {
@@ -632,18 +834,57 @@ public class SmartHeartbeatCoordinator(
     // -------------------------------------------------------------------------
 
     /**
-     * Coalesces concurrent probes sharing the same `(hostId, generation, strength)`:
+     * Coalesces concurrent probes sharing compatible verification semantics:
+     * `(hostId, generation, strength, allowCrossHostFallback, preserveLiveCacheOnOffline, accountContextHash, channel)`.
      * - Weak probes (`WEAK_LIST`) NEVER satisfy strong callers (`STRONG_E2E`).
-     * - Cancelling one waiter never cancels the shared in-flight probe needed by other waiters.
+     * - Incompatible fallback/cache-preservation/account/channel contexts NEVER share results.
+     * - Cancelling one waiter never cancels the shared in-flight probe needed by peer waiters;
+     *   only when the last waiter leaves (`activeWaiters == 0`) is an orphaned job cancelled.
+     * - [onLeaderFailure] runs AT MOST ONCE per underlying failed network attempt (never once per waiter).
      */
     public suspend fun <T> coalesceProbe(
         hostId: String,
         strength: ProbeStrength,
         generation: Long = currentGeneration,
+        allowCrossHostFallback: Boolean = false,
+        preserveLiveCacheOnOffline: Boolean = false,
+        accountContextHash: String = "",
+        channel: String = "",
+        onLeaderFailure: ((Throwable) -> Unit)? = null,
         block: suspend () -> T,
-    ): T {
+    ): T = coalesceProbeDetailed(
+        hostId = hostId,
+        strength = strength,
+        generation = generation,
+        allowCrossHostFallback = allowCrossHostFallback,
+        preserveLiveCacheOnOffline = preserveLiveCacheOnOffline,
+        accountContextHash = accountContextHash,
+        channel = channel,
+        onLeaderFailure = onLeaderFailure,
+        block = block,
+    ).value
+
+    public suspend fun <T> coalesceProbeDetailed(
+        hostId: String,
+        strength: ProbeStrength,
+        generation: Long = currentGeneration,
+        allowCrossHostFallback: Boolean = false,
+        preserveLiveCacheOnOffline: Boolean = false,
+        accountContextHash: String = "",
+        channel: String = "",
+        onLeaderFailure: ((Throwable) -> Unit)? = null,
+        block: suspend () -> T,
+    ): CoalescedProbeOutcome<T> {
         val cleanId = normalizeHostId(hostId) ?: "default"
-        val key = ProbeCoalesceKey(cleanId, generation, strength)
+        val key = ProbeCoalesceKey(
+            hostId = cleanId,
+            generation = generation,
+            strength = strength,
+            allowCrossHostFallback = allowCrossHostFallback,
+            preserveLiveCacheOnOffline = preserveLiveCacheOnOffline,
+            accountContextHash = accountContextHash,
+            channel = channel,
+        )
         var joinedExisting = false
         val entry: InFlightProbeEntry<T> = coalescerMutex.withLock {
             @Suppress("UNCHECKED_CAST")
@@ -653,15 +894,22 @@ public class SmartHeartbeatCoordinator(
                 joinedExisting = true
                 existing
             } else {
-                val created = InFlightProbeEntry<T>(CompletableDeferred(), activeWaiters = 1)
+                nextProbeAttemptId += 1L
+                val attemptId = nextProbeAttemptId
+                val created = InFlightProbeEntry<T>(
+                    attemptId = attemptId,
+                    deferred = CompletableDeferred(),
+                    activeWaiters = 1,
+                )
                 inFlightProbes[key] = created
-                coalescerScope.launch {
+                created.job = coalescerScope.launch {
                     try {
                         val result = block()
                         created.deferred.complete(result)
                     } catch (e: CancellationException) {
                         created.deferred.completeExceptionally(e)
                     } catch (e: Throwable) {
+                        runCatching { onLeaderFailure?.invoke(e) }
                         created.deferred.completeExceptionally(e)
                     } finally {
                         coalescerMutex.withLock {
@@ -675,20 +923,45 @@ public class SmartHeartbeatCoordinator(
             }
         }
         if (joinedExisting) {
-            state.update {
-                it.copy(
-                    coalescedProbeCount = it.coalescedProbeCount + 1,
+            state.update { prev ->
+                val existingHost = prev.hostsById[cleanId] ?: newHostEntry(cleanId)
+                prev.copy(
+                    hostsById = prev.hostsById + (cleanId to existingHost.copy(
+                        coalescedProbeCount = existingHost.coalescedProbeCount + 1,
+                        lastProbeSource = ProbeSource.COALESCED,
+                    )),
+                    coalescedProbeCount = prev.coalescedProbeCount + 1,
                     lastProbeSource = ProbeSource.COALESCED,
                 )
             }
+        } else {
+            state.update { prev ->
+                val existingHost = prev.hostsById[cleanId] ?: newHostEntry(cleanId)
+                prev.copy(
+                    hostsById = prev.hostsById + (cleanId to existingHost.copy(
+                        realProbeAttemptCount = existingHost.realProbeAttemptCount + 1,
+                    )),
+                )
+            }
         }
-        return try {
+        val value = try {
             entry.deferred.await()
         } finally {
             coalescerMutex.withLock {
                 entry.activeWaiters = (entry.activeWaiters - 1).coerceAtLeast(0)
+                if (entry.activeWaiters == 0 && !entry.deferred.isCompleted) {
+                    entry.job?.cancel()
+                    if (inFlightProbes[key] === entry) {
+                        inFlightProbes.remove(key)
+                    }
+                }
             }
         }
+        return CoalescedProbeOutcome(
+            value = value,
+            joinedExisting = joinedExisting,
+            attemptId = entry.attemptId,
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -797,7 +1070,11 @@ public class SmartHeartbeatCoordinator(
                     )
                 }
             }
+            val updatedHost = (prev.hostsById[cleanId] ?: newHostEntry(cleanId)).copy(
+                lastLearnedIntervalSec = updatedBucket.learnedIntervalSec,
+            )
             prev.copy(
+                hostsById = prev.hostsById + (cleanId to updatedHost),
                 learningBuckets = prev.learningBuckets + (key to updatedBucket),
                 lastLearnedIntervalSec = updatedBucket.learnedIntervalSec,
             )
@@ -852,7 +1129,8 @@ public class SmartHeartbeatCoordinator(
 
         if (snap.isSuspended) {
             return recordDecision(
-                SmartHeartbeatDecision(
+                cleanId = cleanId,
+                decision = SmartHeartbeatDecision(
                     kind = HeartbeatDecisionKind.PAUSED_SUSPENDED,
                     nextDelayMs = Long.MAX_VALUE,
                     learnedIntervalSec = bucket.learnedIntervalSec,
@@ -865,7 +1143,8 @@ public class SmartHeartbeatCoordinator(
         }
         if (!snap.isDeviceNetworkReachable) {
             return recordDecision(
-                SmartHeartbeatDecision(
+                cleanId = cleanId,
+                decision = SmartHeartbeatDecision(
                     kind = HeartbeatDecisionKind.PAUSED_NO_NETWORK,
                     nextDelayMs = Long.MAX_VALUE,
                     learnedIntervalSec = bucket.learnedIntervalSec,
@@ -878,7 +1157,8 @@ public class SmartHeartbeatCoordinator(
         }
         if (snap.isAuthExpired && channel == RemoteConnectionChannel.CLOUD_RELAY) {
             return recordDecision(
-                SmartHeartbeatDecision(
+                cleanId = cleanId,
+                decision = SmartHeartbeatDecision(
                     kind = HeartbeatDecisionKind.PAUSED_AUTH_EXPIRED,
                     nextDelayMs = Long.MAX_VALUE,
                     learnedIntervalSec = bucket.learnedIntervalSec,
@@ -896,7 +1176,8 @@ public class SmartHeartbeatCoordinator(
                 applyJitter = true,
             )
             return recordDecision(
-                SmartHeartbeatDecision(
+                cleanId = cleanId,
+                decision = SmartHeartbeatDecision(
                     kind = HeartbeatDecisionKind.WAIT_OFFLINE_BACKOFF,
                     nextDelayMs = (backoffSec * 1_000.0).toLong().coerceAtLeast(1_000L),
                     learnedIntervalSec = bucket.learnedIntervalSec,
@@ -962,7 +1243,8 @@ public class SmartHeartbeatCoordinator(
             anomalyBypass || targetDue -> {
                 val reason = if (anomalyBypass) "anomaly-verify" else "target-idle-due"
                 recordDecision(
-                    SmartHeartbeatDecision(
+                    cleanId = cleanId,
+                    decision = SmartHeartbeatDecision(
                         kind = HeartbeatDecisionKind.PROBE_TARGET_E2E,
                         nextDelayMs = 0L,
                         learnedIntervalSec = bucket.learnedIntervalSec,
@@ -983,7 +1265,8 @@ public class SmartHeartbeatCoordinator(
                 )
             }
             sessionStallDue -> recordDecision(
-                SmartHeartbeatDecision(
+                cleanId = cleanId,
+                decision = SmartHeartbeatDecision(
                     kind = HeartbeatDecisionKind.VERIFY_ACTIVE_SESSION_STALL,
                     nextDelayMs = 0L,
                     learnedIntervalSec = bucket.learnedIntervalSec,
@@ -999,7 +1282,8 @@ public class SmartHeartbeatCoordinator(
             relayListDue -> {
                 // Desktop target liveness is skipped passively, while Relay list still updates on its own clock.
                 recordDecision(
-                    SmartHeartbeatDecision(
+                    cleanId = cleanId,
+                    decision = SmartHeartbeatDecision(
                         kind = HeartbeatDecisionKind.PROBE_RELAY_LIST_ONLY,
                         nextDelayMs = 0L,
                         learnedIntervalSec = bucket.learnedIntervalSec,
@@ -1018,7 +1302,8 @@ public class SmartHeartbeatCoordinator(
                 val nextWakeMs = min(targetRemainingMs, min(relayListRemainingMs, sessionStallRemainingMs))
                     .coerceAtLeast(1_000L)
                 recordDecision(
-                    SmartHeartbeatDecision(
+                    cleanId = cleanId,
+                    decision = SmartHeartbeatDecision(
                         kind = HeartbeatDecisionKind.SKIP_PASSIVE_FRESH,
                         nextDelayMs = nextWakeMs,
                         learnedIntervalSec = bucket.learnedIntervalSec,
@@ -1053,7 +1338,8 @@ public class SmartHeartbeatCoordinator(
     }
 
     /**
-     * Renders an anonymized single-line diagnostics summary suitable for `connectionDiagnosticsReport()`.
+     * Renders an anonymized single-line diagnostics summary strictly scoped to [hostId] (never
+     * leaking a peer host's scheduling decision or backoff state into this host's row).
      * Contains zero raw hostnames, UUIDs, SSIDs, BSSIDs, IPs, or session content.
      */
     public fun formatDiagnosticsLine(
@@ -1068,6 +1354,16 @@ public class SmartHeartbeatCoordinator(
         } else {
             "none"
         }
+        val listLabel = when (hostSnap.lastRelayListReportedReachable) {
+            true -> "online@${((nowMs - hostSnap.lastRelayListObservedAtMs).coerceAtLeast(0L)) / 1_000L}s"
+            false -> "offline@${((nowMs - hostSnap.lastRelayListObservedAtMs).coerceAtLeast(0L)) / 1_000L}s"
+            null -> "unknown"
+        }
+        val frameLabel = if (hostSnap.lastValidFrameAtMs > 0L) {
+            "${((nowMs - hostSnap.lastValidFrameAtMs).coerceAtLeast(0L)) / 1_000L}s"
+        } else {
+            "none"
+        }
         val evKind = hostSnap.lastRealEvidenceKind?.label ?: "none"
         val adaptiveLabel = if (adaptiveEnabledProvider()) "on" else "off"
         var totalLearnOk = 0
@@ -1078,23 +1374,109 @@ public class SmartHeartbeatCoordinator(
                 totalLearnFail += bucket.totalLearningFailures
             }
         }
-        val resetReason = hostSnap.lastPoolResetReason ?: snap.lastPoolResetReason
-        val resetScope = hostSnap.lastPoolResetScope ?: snap.lastPoolResetScope
+        val resetReason = hostSnap.lastPoolResetReason ?: "none"
+        val resetScope = hostSnap.lastPoolResetScope ?: "none"
+        val breakerLabel = when {
+            hostSnap.halfOpenProbeInFlight -> "half-open"
+            hostSnap.circuitBreakerOpenUntilMs > nowMs -> "open(${((hostSnap.circuitBreakerOpenUntilMs - nowMs) / 1_000L).coerceAtLeast(1L)}s)"
+            else -> "closed"
+        }
         return "SmartHeartbeat: adaptive=$adaptiveLabel gen=${snap.generation} " +
-            "host=${hostSnap.hostTag} state=${hostSnap.healthState.label} " +
-            "src=${snap.lastProbeSource.label} lastEv=$evKind@$ageLabel " +
-            "learned=${snap.lastLearnedIntervalSec}s eff=${snap.lastEffectiveIntervalSec}s " +
-            "next=${snap.lastTriggerReason} learn=+$totalLearnOk/-$totalLearnFail " +
-            "coalesced=${snap.coalescedProbeCount} skipped=${snap.skippedPassiveCount} " +
-            "staleRej=${snap.staleRejectedCount} reset=$resetReason($resetScope)"
+            "host=${hostSnap.hostTag} state=${hostSnap.healthState.label} reason=${hostSnap.healthReason} " +
+            "src=${hostSnap.lastProbeSource.label} lastEv=$evKind@$ageLabel list=$listLabel frame=$frameLabel " +
+            "learned=${hostSnap.lastLearnedIntervalSec}s eff=${hostSnap.lastEffectiveIntervalSec}s " +
+            "next=${hostSnap.lastTriggerReason} learn=+$totalLearnOk/-$totalLearnFail " +
+            "probes=${hostSnap.realProbeAttemptCount} coalesced=${hostSnap.coalescedProbeCount} " +
+            "cacheHits=${hostSnap.cacheHitCount} skipped=${hostSnap.skippedPassiveCount} " +
+            "staleRej=${hostSnap.staleRejectedCount} breaker=$breakerLabel reset=$resetReason($resetScope)"
+    }
+
+    /**
+     * Renders a multi-host anonymized diagnostics block with explicit target-identity separation
+     * (`selected`, `active`, `origin`, `resolved`, `probe`, `stream`) and the selected target host
+     * listed FIRST, followed by all other known/tracked devices and an explicit global summary row.
+     */
+    public fun formatMultiHostDiagnosticsLines(
+        selectedHostId: String? = null,
+        activeHostId: String? = null,
+        originHostId: String? = null,
+        resolvedHostId: String? = null,
+        probeHostId: String? = null,
+        streamHostId: String? = null,
+        additionalHostIds: Collection<String> = emptyList(),
+        selectionMode: String = "user",
+        nowMs: Long = clockMs(),
+    ): List<String> {
+        val snap = state.value
+        val tagOrNone: (String?) -> String = { raw ->
+            normalizeHostId(raw)?.let { anonymizeHostTag(it) } ?: "none"
+        }
+        val orderedIds = linkedSetOf<String>()
+        normalizeHostId(selectedHostId)?.let { orderedIds.add(it) }
+        normalizeHostId(activeHostId)?.let { orderedIds.add(it) }
+        normalizeHostId(originHostId)?.let { orderedIds.add(it) }
+        normalizeHostId(resolvedHostId)?.let { orderedIds.add(it) }
+        normalizeHostId(probeHostId)?.let { orderedIds.add(it) }
+        normalizeHostId(streamHostId)?.let { orderedIds.add(it) }
+        for (raw in additionalHostIds) {
+            normalizeHostId(raw)?.let { orderedIds.add(it) }
+        }
+        for (knownId in snap.hostsById.keys) {
+            orderedIds.add(knownId)
+        }
+        return buildList {
+            add(
+                "TargetIdentity: gen=${snap.generation}(${snap.lastGenerationReason}) mode=$selectionMode " +
+                    "selected=${tagOrNone(selectedHostId)} active=${tagOrNone(activeHostId)} " +
+                    "origin=${tagOrNone(originHostId)} resolved=${tagOrNone(resolvedHostId)} " +
+                    "probe=${tagOrNone(probeHostId)} stream=${tagOrNone(streamHostId)}",
+            )
+            if (orderedIds.isEmpty()) {
+                add(formatDiagnosticsLine(null, nowMs))
+            } else {
+                val primaryId = normalizeHostId(selectedHostId) ?: normalizeHostId(activeHostId)
+                for (id in orderedIds) {
+                    val rolePrefix = when {
+                        id == normalizeHostId(selectedHostId) && id == normalizeHostId(activeHostId) -> "[selected+active] "
+                        id == normalizeHostId(selectedHostId) -> "[selected] "
+                        id == normalizeHostId(activeHostId) -> "[active] "
+                        id == primaryId -> "[primary] "
+                        else -> "[peer] "
+                    }
+                    add(rolePrefix + formatDiagnosticsLine(id, nowMs))
+                }
+            }
+            val directCloudAge = if (snap.lastDirectCloudSuccessMs > 0L) {
+                "${((nowMs - snap.lastDirectCloudSuccessMs).coerceAtLeast(0L)) / 1_000L}s"
+            } else {
+                "none"
+            }
+            add(
+                "SmartHeartbeatGlobal: net=${if (snap.isDeviceNetworkReachable) "up" else "down"} " +
+                    "authExpired=${snap.isAuthExpired} suspended=${snap.isSuspended} " +
+                    "directCloud=${if (snap.directCloudHealthy) "ok" else "unknown"}@$directCloudAge " +
+                    "coalesced=${snap.coalescedProbeCount} skipped=${snap.skippedPassiveCount} " +
+                    "staleRej=${snap.staleRejectedCount} reset=${snap.lastPoolResetReason}(${snap.lastPoolResetScope})",
+            )
+        }
     }
 
     private fun recordDecision(
+        cleanId: String,
         decision: SmartHeartbeatDecision,
         incrementPassiveSkip: Boolean = false,
     ): SmartHeartbeatDecision {
         state.update { prev ->
+            val existingHost = prev.hostsById[cleanId] ?: newHostEntry(cleanId)
+            val updatedHost = existingHost.copy(
+                lastProbeSource = decision.probeSource,
+                lastTriggerReason = decision.triggerReason,
+                lastLearnedIntervalSec = decision.learnedIntervalSec,
+                lastEffectiveIntervalSec = decision.effectiveIntervalSec,
+                skippedPassiveCount = if (incrementPassiveSkip) existingHost.skippedPassiveCount + 1 else existingHost.skippedPassiveCount,
+            )
             prev.copy(
+                hostsById = prev.hostsById + (cleanId to updatedHost),
                 lastProbeSource = decision.probeSource,
                 lastTriggerReason = decision.triggerReason,
                 lastLearnedIntervalSec = decision.learnedIntervalSec,

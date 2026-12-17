@@ -35,16 +35,21 @@ class LiveProgressActionReceiver : BroadcastReceiver() {
                 val coordinator = AppGraph.coordinator(context)
                 AppGraph.appScope.launch {
                     try {
-                        runCatching {
+                        val summary = coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == cascadeId }
+                        val resolvedResult = runCatching {
                             coordinator.resolveWaitingInteraction(
                                 cascadeId = cascadeId,
                                 stepIndex = stepIndex,
                                 decision = InteractionDecision.Reject,
+                                workspaceUri = summary?.workspaceUri,
+                                instanceUuidOverride = summary?.originInstanceUuid,
                             )
                         }
-                        val manager = context.getSystemService(NotificationManager::class.java)
-                        manager?.cancel(AgentProgressForegroundService.NOTIFICATION_ID)
-                        manager?.cancel(AndroidLiveUpdateBuilder.alertNotificationId(cascadeId))
+                        if (resolvedResult.isSuccess) {
+                            val manager = context.getSystemService(NotificationManager::class.java)
+                            manager?.cancel(AgentProgressForegroundService.NOTIFICATION_ID)
+                            manager?.cancel(AndroidLiveUpdateBuilder.alertNotificationId(cascadeId))
+                        }
                         runCatching { AntigravityAgentsGlanceWidget.updateAllWidgets(context.applicationContext) }
                     } finally {
                         pendingResult.finish()
@@ -63,8 +68,12 @@ class LiveProgressActionReceiver : BroadcastReceiver() {
                     try {
                         // Mark dismissed and cancel turn silently without emitting a "Task completed" alert.
                         AppGraph.dismissTracker.markUserDismissed(cascadeId, stepIndex)
+                        val summary = coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == cascadeId }
                         runCatching {
-                            coordinator.cancelActiveTurn(cascadeId)
+                            coordinator.cancelActiveTurn(
+                                cascadeId = cascadeId,
+                                instanceUuidOverride = summary?.originInstanceUuid,
+                            )
                         }
                         context.getSystemService(NotificationManager::class.java)
                             ?.cancel(AndroidLiveUpdateBuilder.alertNotificationId(cascadeId))

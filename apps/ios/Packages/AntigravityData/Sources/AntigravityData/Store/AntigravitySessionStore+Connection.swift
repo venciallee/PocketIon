@@ -2083,6 +2083,7 @@ extension AntigravitySessionStore {
         guard !isNetworkingSuspended else { return }
         lastBackgroundedAt = Date()
         flushPendingStepsPersistence()
+        flushPendingComposerDraftPersistence(force: true)
         isNetworkingSuspended = true
         foregroundResumeTask?.cancel()
         foregroundResumeTask = nil
@@ -2201,8 +2202,9 @@ extension AntigravitySessionStore {
             }
         }
 
-        // A brief (< 25s) resume that was still online keeps the warm pool, unless the user returns
-        // straight into a conversation, where the first step sync must not stall on a zombie socket.
+        // A brief (< 25s) resume that was still online reuses the warm healthy pool, unless resuming
+        // straight into a conversation via Dynamic Island/deep-link where the first step sync must
+        // not hang on a zombie background socket.
         let keepsWarmPoolOnBriefResume = wasSuspended
             && backgroundElapsed < briefBackgroundResumeWindowSeconds
             && isLiveBackendConnected
@@ -2398,8 +2400,10 @@ extension AntigravitySessionStore {
         }
 
         let resetReason = userInitiated ? "user_reconnect" : "auto_reconnect"
-        await rpcClient?.resetTransportConnectionPool(reason: resetReason, force: userInitiated)
-        await kmpEngine?.resetTransportConnectionPool(reason: resetReason, force: userInitiated)
+        if userInitiated || !isOnlineRelayHandoff {
+            await rpcClient?.resetTransportConnectionPool(reason: resetReason, force: userInitiated)
+            await kmpEngine?.resetTransportConnectionPool(reason: resetReason, force: userInitiated)
+        }
 
         await refreshWorkspacesAndSummaries(
             forceFullSync: true,
@@ -2799,18 +2803,18 @@ extension AntigravitySessionStore {
         let trimmedName = hostname?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let targetMatchesActive = (trimmedUuid.isEmpty && trimmedName.isEmpty)
             || (!trimmedUuid.isEmpty && activeHost.instanceId == trimmedUuid)
-            || (!trimmedName.isEmpty && activeHost.hostname == trimmedName)
+            || (trimmedUuid.isEmpty && !trimmedName.isEmpty && activeHost.hostname == trimmedName)
 
         if !trimmedUuid.isEmpty || !trimmedName.isEmpty {
             for idx in hosts.indices {
                 if (!trimmedUuid.isEmpty && hosts[idx].instanceId == trimmedUuid)
-                    || (!trimmedName.isEmpty && hosts[idx].hostname == trimmedName) {
+                    || (trimmedUuid.isEmpty && !trimmedName.isEmpty && hosts[idx].hostname == trimmedName) {
                     hosts[idx].isOnline = false
                 }
             }
             availableRelayInstances = availableRelayInstances.map { inst in
                 let matched = (!trimmedUuid.isEmpty && inst.uuid == trimmedUuid)
-                    || (!trimmedName.isEmpty && inst.name == trimmedName)
+                    || (trimmedUuid.isEmpty && !trimmedName.isEmpty && inst.name == trimmedName)
                 return matched ? inst.withStatus(.disconnected) : inst
             }
         }

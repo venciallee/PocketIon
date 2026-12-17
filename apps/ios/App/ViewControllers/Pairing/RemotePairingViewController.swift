@@ -928,10 +928,22 @@ public struct RemotePairingViewController: View {
                         store.selectHostScope(.antigravityCloud)
                     }
                 } label: {
+                    let cloudSubtitle: String = {
+                        if !store.isDeviceNetworkReachable {
+                            return lang.t("Remote · No internet", "云端 · 无网络")
+                        }
+                        if store.activeHost.channel == .cloudRelay && store.isCloudReauthRequired {
+                            return lang.t("Remote · Sign-in required", "云端 · 需要登录")
+                        }
+                        if store.activeHost.channel == .cloudRelay && !store.isCloudOnline {
+                            return lang.t("Remote · Offline", "云端 · 离线")
+                        }
+                        return lang.t("Remote · Online", "云端 · 在线")
+                    }()
                     PocketIonListRow(
                         leading: .badge(systemName: "cloud.fill", slot: .ionBlue),
                         title: "Antigravity Cloud",
-                        subtitle: lang.t("Remote · Online", "云端 · 在线")
+                        subtitle: cloudSubtitle
                     ) {
                         if isCloudSelected {
                             Image(systemName: "checkmark")
