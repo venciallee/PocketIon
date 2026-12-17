@@ -2611,6 +2611,7 @@ fun CascadeChatScreen(
                             activeRemotePrefetchToken += 1L
                             activeRemotePrefetchJob?.cancel()
                             activeRemotePrefetchJob = null
+                            coordinator.cancelSpeculativeHistoryPrefetch(activeCascadeId, reason = "app_backgrounded")
                             isSilentIdlePreloadingEarlierHistory = false
                             isExplicitRemoteRevealPending = false
                             if (cancelledBefore != null && cancelledScope != null) {
@@ -2629,6 +2630,7 @@ fun CascadeChatScreen(
                     activeRemotePrefetchToken += 1L
                     activeRemotePrefetchJob?.cancel()
                     activeRemotePrefetchJob = null
+                    coordinator.cancelSpeculativeHistoryPrefetch(activeCascadeId, reason = "screen_disposed")
                 }
             }
         }
@@ -2921,6 +2923,7 @@ fun CascadeChatScreen(
                     activeRemotePrefetchToken += 1L
                     activeRemotePrefetchJob?.cancel()
                     activeRemotePrefetchJob = null
+                    coordinator.cancelSpeculativeHistoryPrefetch(targetCid, reason = "fast_reversal_cancel")
                     isSilentIdlePreloadingEarlierHistory = false
                     isExplicitRemoteRevealPending = false
                     if (cancelledBefore != null) {
@@ -2976,29 +2979,58 @@ fun CascadeChatScreen(
                             val effectivePageSize = runCatching { coordinator.recommendedHistoryPageSize() }
                                 .getOrElse { decision.requestedPageSize }
                                 .coerceAtLeast(5)
-                            // Integration hook for shared Phase 2 APIs (`prefetchEarlierHistoryPageToCache`
-                            // for speculative prefetch vs `requestEarlierHistoryPage` for explicit demand):
-                            // currently routes through backwards-compatible `loadEarlierHistoryPage` while
-                            // `revealPrependedPrefix` keeps speculative arrivals silently buffered in
-                            // `hiddenPrefixCount` without dumping into the visible list.
-                            val loadedSteps = coordinator.loadEarlierHistoryPage(
-                                cascadeId = targetCid,
-                                beforeStepIndex = beforeIdx,
-                                pageSize = effectivePageSize,
-                                knownStepCount = summaryNow?.stepCount ?: 0,
-                                isCloud = isCloudNow,
-                                instanceUuidOverride = summaryNow?.originInstanceUuid,
-                            )
-                            val elapsedMs = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(1L)
-                            val effectiveSteps = loadedSteps.ifEmpty {
-                                coordinator.chatState.value.stepsByCascadeId[targetCid].orEmpty()
+                            val authoritativeKnownStepCount = summaryNow?.stepCount ?: 0
+                            val contiguousAfter: Int = if (isSpeculative) {
+                                // Phase 2 cache-only speculative prefetch: writes strictly to KMP range
+                                // cache without mutating `chatState.activeSteps` or dumping unrequested
+                                // rows into a scrolling list.
+                                val sharedTrigger = if (triggerSource == ChatHistoryPagingTriggerSource.POST_ENTRY_IDLE) {
+                                    dev.antigravity.shared.domain.ChatHistoryTriggerSource.POST_ENTRY_IDLE
+                                } else {
+                                    dev.antigravity.shared.domain.ChatHistoryTriggerSource.SCROLL_PROGRESS
+                                }
+                                coordinator.prefetchEarlierHistoryPageToCache(
+                                    cascadeId = targetCid,
+                                    beforeStepIndex = beforeIdx,
+                                    pageSize = effectivePageSize,
+                                    knownStepCount = authoritativeKnownStepCount,
+                                    isCloud = isCloudNow,
+                                    instanceUuidOverride = summaryNow?.originInstanceUuid,
+                                    triggerSource = sharedTrigger,
+                                )
+                                val cachedFloor = coordinator.cachedContiguousFloorBefore(targetCid, beforeIdx)
+                                if (cachedFloor < beforeIdx && remoteRelayTracker.pendingRevealOnExplicitCompletion) {
+                                    // Promoted to explicit demand while in-flight: reveal from 0-RTT range cache now.
+                                    coordinator.revealCachedEarlierHistoryPage(
+                                        cascadeId = targetCid,
+                                        beforeStepIndex = beforeIdx,
+                                        pageSize = effectivePageSize,
+                                        knownStepCount = authoritativeKnownStepCount,
+                                    )
+                                }
+                                cachedFloor
+                            } else {
+                                // Explicit top/retry demand: serves 0-RTT range cache hit if already
+                                // prefetched, promotes any matching in-flight prefetch, or fetches missing range.
+                                val loadedSteps = coordinator.loadEarlierHistoryPage(
+                                    cascadeId = targetCid,
+                                    beforeStepIndex = beforeIdx,
+                                    pageSize = effectivePageSize,
+                                    knownStepCount = authoritativeKnownStepCount,
+                                    isCloud = isCloudNow,
+                                    instanceUuidOverride = summaryNow?.originInstanceUuid,
+                                )
+                                val effectiveSteps = loadedSteps.ifEmpty {
+                                    coordinator.chatState.value.stepsByCascadeId[targetCid].orEmpty()
+                                }
+                                val coveredAfter = CascadeStep.coveredStepIntervals(effectiveSteps)
+                                coveredAfter
+                                    .lastOrNull { beforeIdx in it.startIndex..it.endIndexExclusive }
+                                    ?.startIndex
+                                    ?: effectiveSteps.firstOrNull()?.stepIndex
+                                    ?: beforeIdx
                             }
-                            val coveredAfter = CascadeStep.coveredStepIntervals(effectiveSteps)
-                            val contiguousAfter = coveredAfter
-                                .lastOrNull { beforeIdx in it.startIndex..it.endIndexExclusive }
-                                ?.startIndex
-                                ?: effectiveSteps.firstOrNull()?.stepIndex
-                                ?: beforeIdx
+                            val elapsedMs = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(1L)
                             val accepted = remoteRelayTracker.completeSuccess(
                                 requestScopeKey = scopeKey,
                                 beforeStepIndex = beforeIdx,
@@ -4380,6 +4412,28 @@ fun CascadeChatScreen(
                                 triggerTopDistanceDp = signal.distanceToLocalTopDp,
                                 isManualTap = false,
                             )
+                        } else if (latestHiddenPrefixCount == 0 &&
+                            hasSettledInitialScroll &&
+                            !isAutoScrollPinnedToBottom &&
+                            !isPullRefreshing &&
+                            programmaticScrollDepth == 0 &&
+                            signal.direction == ChatScrollDirection.UPWARD_TOWARD_OLDER &&
+                            signal.distanceToLocalTopDp <= localDecision.enterThresholdDp
+                        ) {
+                            // 0-RTT reveal of speculatively prefetched KMP range-cache steps before
+                            // the user ever hits the top edge.
+                            val gapStep = latestContiguousLocalPrefix.nextRemoteGapEndExclusive
+                            if (gapStep > 0 && coordinator.cachedContiguousFloorBefore(activeCascadeId, gapStep) < gapStep) {
+                                isExplicitRemoteRevealPending = true
+                                coordinator.revealCachedEarlierHistoryPage(
+                                    cascadeId = activeCascadeId,
+                                    beforeStepIndex = gapStep,
+                                    pageSize = CHAT_TAIL_WINDOW_DEFAULT_PAGE_SIZE,
+                                    knownStepCount = latestActiveSummary?.stepCount ?: 0,
+                                )
+                                remoteRelayTracker.onUserConsumedCachedPrefix()
+                                pagingInstrumentation.recordRemotePrefetchHit()
+                            }
                         }
 
                         // Phase 3: Unified remote relay prefetch & fast reversal cancellation.
@@ -5203,6 +5257,7 @@ fun CascadeChatScreen(
                             activeRemotePrefetchToken += 1L
                             activeRemotePrefetchJob?.cancel()
                             activeRemotePrefetchJob = null
+                            coordinator.cancelSpeculativeHistoryPrefetch(activeCascadeId, reason = "scroll_to_bottom")
                             isSilentIdlePreloadingEarlierHistory = false
                             isExplicitRemoteRevealPending = false
                             if (cancelledBefore != null) {

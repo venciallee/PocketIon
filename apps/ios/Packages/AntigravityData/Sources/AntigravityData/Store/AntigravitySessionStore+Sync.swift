@@ -4192,8 +4192,8 @@ extension AntigravitySessionStore {
             let scope = currentPagingScopeKey(for: cancelledCid)
             let tier = currentNetworkBudget().tier
             historyPagingEngine.markRemoteRequestCancelled(scope: scope, range: nil, networkTier: tier)
+            kmpEngine?.cancelSpeculativeHistoryPrefetch(cascadeId: cancelledCid, reason: reason)
         }
-        _ = reason
     }
 
     /// Promotes up to `maxSteps` contiguous prefetched steps from `prefetchedHistoryStepsByCascadeId`
@@ -4439,20 +4439,31 @@ extension AntigravitySessionStore {
                     stepIndexOf: { $0.stepIndex },
                     fetchDelta: { deltaInterval, _ in
                         if let engine {
-                            // KMP `loadEarlierHistoryPage` validates wire bounds inside
-                            // `AntigravityKmpRpcClient.fetchBoundedHistoryPage` and returns KMP's
-                            // merged timeline (which may legitimately include previously cached
-                            // prefix steps starting at 0 alongside the newly fetched page).
-                            // Slice strictly to `deltaInterval` without false wire-dump rejection.
-                            let merged = try await engine.loadEarlierHistoryPage(
-                                cascadeId: cascadeId,
-                                beforeStepIndex: deltaInterval.endExclusive,
-                                pageSize: deltaInterval.length,
-                                knownStepCount: knownCount,
-                                isCloud: false,
-                                instanceUuidOverride: originUuid
-                            )
-                            return merged
+                            // Route speculative prefetches through cache-only `prefetchEarlierHistoryPageToCache`
+                            // so KMP writes strictly to its range cache without mutating visible timeline state;
+                            // route explicit user demand through `loadEarlierHistoryPage` (0-RTT cache hit or P1).
+                            let engineSteps: [CascadeStep]
+                            if applyToVisibleTimeline {
+                                engineSteps = try await engine.loadEarlierHistoryPage(
+                                    cascadeId: cascadeId,
+                                    beforeStepIndex: deltaInterval.endExclusive,
+                                    pageSize: deltaInterval.length,
+                                    knownStepCount: knownCount,
+                                    isCloud: false,
+                                    instanceUuidOverride: originUuid
+                                )
+                            } else {
+                                engineSteps = try await engine.prefetchEarlierHistoryPageToCache(
+                                    cascadeId: cascadeId,
+                                    beforeStepIndex: deltaInterval.endExclusive,
+                                    pageSize: deltaInterval.length,
+                                    knownStepCount: knownCount,
+                                    isCloud: false,
+                                    instanceUuidOverride: originUuid,
+                                    isPostEntryIdle: triggerSource == .postEntryIdle
+                                )
+                            }
+                            return engineSteps
                                 .filter { $0.stepIndex >= deltaInterval.startInclusive && $0.stepIndex < deltaInterval.endExclusive }
                                 .sorted { $0.stepIndex < $1.stepIndex }
                         } else if let fallbackRpcClient {
