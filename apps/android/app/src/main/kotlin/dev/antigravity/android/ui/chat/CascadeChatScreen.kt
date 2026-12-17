@@ -201,6 +201,8 @@ import dev.antigravity.shared.model.RevertPreviewResult
 import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.SlashCommandExecutionKind
 import dev.antigravity.shared.model.SlashCommandItem
+import dev.antigravity.shared.model.StepDisplayPathFormatter
+import dev.antigravity.shared.model.StepPlanStatus
 import dev.antigravity.shared.model.availableForkTargets
 import dev.antigravity.shared.model.canForkAssistantStep
 import kotlinx.coroutines.CancellationException
@@ -3506,10 +3508,31 @@ fun CascadeChatScreen(
                 }
                 val hasRenderedRows = renderedRows.isNotEmpty()
                 val lastRenderedRowId = renderedRows.lastOrNull()?.id
-                val hasTrailingLiveRunningLine = isCascadeStreaming &&
-                    !isOfflineReconnecting &&
-                    pendingWaitingStep == null &&
-                    renderedRows.lastOrNull() !is CascadeTimelineRow.EvidenceGroupHeader
+                val isSendingActiveMessage = chatState.hasInFlightSend(activeCascadeId)
+                val trailingEvidenceHeaderRendersLiveLine = run {
+                    val lastHeader = renderedRows.lastOrNull() as? CascadeTimelineRow.EvidenceGroupHeader
+                        ?: return@run false
+                    val isHeaderRunning = lastHeader.isTrailingItem &&
+                        (isCascadeStreaming || (coordinator.isVerificationMode && lastHeader.group.isRunningWork))
+                    if (!isHeaderRunning || lastHeader.isExpanded) return@run false
+                    val group = lastHeader.group
+                    val hasFocus = !group.latestFocus.isNullOrBlank()
+                    val hasActivePlanTitle = group.stepPlan?.steps
+                        ?.any { it.status == StepPlanStatus.IN_PROGRESS && it.title.isNotBlank() } == true
+                    group.currentStep != null || hasFocus || hasActivePlanTitle || group.hasActiveWork
+                }
+                val trailingLiveStatus = CascadeDisplayItem.resolveTrailingLiveStatus(
+                    items = displayItems,
+                    steps = chatState.activeSteps,
+                    isSending = isSendingActiveMessage,
+                    isCascadeStreaming = isCascadeStreaming,
+                    isOfflineReconnecting = isOfflineReconnecting,
+                    hasPendingWaitingStep = pendingWaitingStep != null,
+                    trailingEvidenceHeaderRendersLiveLine = trailingEvidenceHeaderRendersLiveLine,
+                    hasFailedSend = chatState.lastFailedSendByCascadeId.containsKey(activeCascadeId),
+                    hasQueuedOutbox = chatState.activeSteps.any { it.isQueuedInOutbox },
+                )
+                val hasTrailingLiveRunningLine = trailingLiveStatus != null
                 val hasTrailingQueuedBubbles = activeQueuedMessages.isNotEmpty() || activeUnsentSlots.isNotEmpty()
                 val tailFollowSignature = remember(
                     chatState.activeSteps.size,
@@ -3528,6 +3551,8 @@ fun CascadeChatScreen(
                     hiddenPrefixCount > 0,
                     subagentWaitingItemCount,
                     isCascadeStreaming,
+                    isSendingActiveMessage,
+                    trailingLiveStatus,
                     hasTrailingLiveRunningLine,
                     activeQueuedMessages.size,
                     activeUnsentSlots.size,
@@ -3548,6 +3573,8 @@ fun CascadeChatScreen(
                     h = h * 31 + if (hiddenPrefixCount > 0) 1 else 0
                     h = h * 31 + subagentWaitingItemCount
                     h = h * 31 + if (isCascadeStreaming) 1 else 0
+                    h = h * 31 + if (isSendingActiveMessage) 1 else 0
+                    h = h * 31 + (trailingLiveStatus?.hashCode() ?: 0)
                     h = h * 31 + if (hasTrailingLiveRunningLine) 1 else 0
                     h = h * 31 + activeQueuedMessages.size * 7 + activeUnsentSlots.size
                     h = h * 31 + if (isOfflineReconnecting) 1 else 0
@@ -4523,15 +4550,39 @@ fun CascadeChatScreen(
                         }
                     }
 
-                    if (hasTrailingLiveRunningLine) {
+                    if (trailingLiveStatus != null) {
                         item(
                             key = "chat-live-running-line",
                             contentType = "live_running_turn_line",
                         ) {
+                            val liveTitle = when (trailingLiveStatus.kind) {
+                                CascadeDisplayItem.TrailingLiveStatusKind.SENDING ->
+                                    tr("Sending…", "正在发送…")
+                                CascadeDisplayItem.TrailingLiveStatusKind.WORKING ->
+                                    tr("Working…", "处理中…")
+                                CascadeDisplayItem.TrailingLiveStatusKind.THINKING ->
+                                    tr("Thinking…", "思考中…")
+                                CascadeDisplayItem.TrailingLiveStatusKind.FOCUS -> {
+                                    val rawFocus = trailingLiveStatus.focusText
+                                    if (!rawFocus.isNullOrBlank()) {
+                                        StepDisplayPathFormatter.sanitizeDisplayText(
+                                            text = rawFocus,
+                                            workspacePath = activeSummary?.workspaceUri,
+                                            isChinese = lang.isChinese,
+                                        ).ifBlank { tr("Working…", "处理中…") }
+                                    } else {
+                                        tr("Working…", "处理中…")
+                                    }
+                                }
+                            }
                             LiveTurnRunningLine(
-                                title = CascadeDisplayItem.activeTurnLatestFocus(displayItems)
-                                    ?: tr("Thinking…", "思考中…"),
-                                turnStartedAtEpochMs = activeTurnStartedAtEpochMs,
+                                title = liveTitle,
+                                turnStartedAtEpochMs = if (trailingLiveStatus.showsClock) {
+                                    activeTurnStartedAtEpochMs
+                                } else {
+                                    null
+                                },
+                                showClock = trailingLiveStatus.showsClock,
                                 animated = !coordinator.isVerificationMode,
                                 modifier = Modifier
                                     .padding(top = 10.dp)

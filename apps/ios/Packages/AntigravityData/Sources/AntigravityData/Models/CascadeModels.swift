@@ -2780,6 +2780,94 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
         return trimmed.isEmpty ? nil : trimmed
     }
 
+    public enum TrailingLiveStatusKind: String, Sendable, Equatable, Hashable {
+        case sending
+        case working
+        case thinking
+        case focus
+    }
+
+    public struct TrailingLiveStatus: Sendable, Equatable, Hashable {
+        public let kind: TrailingLiveStatusKind
+        public let focusText: String?
+
+        public init(kind: TrailingLiveStatusKind, focusText: String? = nil) {
+            self.kind = kind
+            self.focusText = focusText
+        }
+
+        public var showsClock: Bool {
+            kind != .sending
+        }
+    }
+
+    /// Resolves the single trailing inline live status row below the chat timeline.
+    ///
+    /// Preserves UE v3 Simple "one focus per state":
+    /// - Returns `nil` when offline/reconnecting, stopped, failed, awaiting user approval, empty,
+    ///   or when a collapsed trailing `evidenceGroup` already renders its own live line.
+    /// - Shows `.sending` while an online send RPC is in flight and Antigravity has not emitted
+    ///   any post-user step or focus yet.
+    /// - Transitions cleanly to Antigravity's returned focus (`.focus`), active thinking (`.thinking`),
+    ///   or host-accepted `.working` once sent.
+    public static func resolveTrailingLiveStatus(
+        in items: [CascadeDisplayItem],
+        steps: [CascadeStep],
+        isSending: Bool,
+        isCascadeStreaming: Bool,
+        isOfflineReconnecting: Bool,
+        isTurnStopped: Bool = false,
+        hasPendingWaitingStep: Bool = false,
+        trailingEvidenceHeaderRendersLiveLine: Bool = false,
+        hasFailedSend: Bool = false,
+        hasQueuedOutbox: Bool = false
+    ) -> TrailingLiveStatus? {
+        if isOfflineReconnecting
+            || isTurnStopped
+            || hasPendingWaitingStep
+            || hasFailedSend
+            || trailingEvidenceHeaderRendersLiveLine
+            || items.isEmpty {
+            return nil
+        }
+
+        var hasServerResponseAfterLastUser = false
+        var hasThinkingInTrailingTurn = false
+        for step in steps.reversed() {
+            if step.type == .userInput {
+                if !step.isQueuedInOutbox { break }
+                continue
+            }
+            let hasFocusUpdate = !(step.focusUpdate?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            let hasStepPlan = !(step.stepPlan?.steps.isEmpty ?? true)
+            if step.hasRenderableChatContent || hasFocusUpdate || hasStepPlan {
+                hasServerResponseAfterLastUser = true
+            }
+            if step.type == .plannerResponse || step.type == .notifyUser {
+                let hasThinkingText = !(step.plannerResponse?.thinking?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .isEmpty ?? true)
+                let hasThinkingDuration = (step.plannerResponse?.thinkingDurationSeconds ?? 0) > 0
+                if hasThinkingText || hasThinkingDuration {
+                    hasThinkingInTrailingTurn = true
+                }
+            }
+        }
+
+        if let latestFocus = activeTurnLatestFocus(in: items), isCascadeStreaming {
+            return TrailingLiveStatus(kind: .focus, focusText: latestFocus)
+        }
+        if isSending && !hasQueuedOutbox && !hasServerResponseAfterLastUser {
+            return TrailingLiveStatus(kind: .sending)
+        }
+        if isCascadeStreaming && !hasQueuedOutbox {
+            return hasThinkingInTrailingTurn
+                ? TrailingLiveStatus(kind: .thinking)
+                : TrailingLiveStatus(kind: .working)
+        }
+        return nil
+    }
+
     /// Active step plan (`update_steps`) for the trailing turn (scanning all groups after the last user input).
     public static func activeTurnStepPlan(in items: [CascadeDisplayItem]) -> StepPlanPayload? {
         for item in items.reversed() {

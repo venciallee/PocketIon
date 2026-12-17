@@ -812,6 +812,14 @@ class CacheValueTierAndReliabilityTest {
                     store.sendMessage(client = client, cascadeId = draftId, message = "CMD_A", isOptimisticDraft = true)
                 }
                 firstSendStarted.await()
+                assertTrue(
+                    store.state.value.hasInFlightSend(draftId),
+                    "CascadeChatState.inFlightSendCascadeIds must reactively include draftId while send is in flight",
+                )
+                assertTrue(
+                    store.state.value.hasInFlightSend(allocatedId),
+                    "CascadeChatState.inFlightSendCascadeIds must reactively include migrated server cascadeId while send is in flight",
+                )
                 val jobB = async {
                     store.sendMessage(client = client, cascadeId = draftId, message = "CMD_B", isOptimisticDraft = true)
                 }
@@ -826,6 +834,9 @@ class CacheValueTierAndReliabilityTest {
                 val outA = jobA.await()
                 val outB = jobB.await()
                 val outC = jobC.await()
+                assertFalse(store.state.value.hasInFlightSend(draftId))
+                assertFalse(store.state.value.hasInFlightSend(allocatedId))
+                assertTrue(store.state.value.inFlightSendCascadeIds.isEmpty())
                 assertEquals(1, startCascadeCalls, "Only 1 StartCascade must execute for queued A/B/C on optimistic draft")
                 assertEquals(allocatedId, outA.resolvedCascadeId)
                 assertEquals(allocatedId, outB.resolvedCascadeId)

@@ -1104,6 +1104,12 @@ extension AntigravitySessionStore {
         return pendingWaitingStep
     }
 
+    public var isSendingActiveMessage: Bool {
+        let cid = activeCascadeId
+        guard !cid.isEmpty else { return false }
+        return inFlightSendCascadeIds.contains(cid) || hasInFlightSend(for: cid)
+    }
+
     public var isCascadeStreaming: Bool {
         let cid = activeCascadeId
         let steps = stepsByCascadeId[cid] ?? []

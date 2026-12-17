@@ -1607,6 +1607,27 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var inFlightSendTailByChainKey: [String: (token: UUID, task: Task<Void, Never>)] = [:]
     @ObservationIgnored internal var sendChainAliasByCascadeId: [String: String] = [:]
     @ObservationIgnored internal var inFlightSendCountByChainKey: [String: Int] = [:]
+    /// Observed set of cascade IDs (including draft->server aliases) with an active in-flight send RPC,
+    /// enabling SwiftUI chat views to reactively transition `Sending…` -> `Working…` / Antigravity status.
+    public private(set) var inFlightSendCascadeIds: Set<String> = []
+
+    internal func syncObservedInFlightSendCascadeIds() {
+        var next = Set<String>()
+        for (key, count) in inFlightSendCountByChainKey where count > 0 && !key.isEmpty {
+            next.insert(key)
+        }
+        if !next.isEmpty {
+            for alias in sendChainAliasByCascadeId.keys where !alias.isEmpty {
+                let resolved = resolveSendChainKey(for: alias)
+                if (inFlightSendCountByChainKey[resolved] ?? 0) > 0 {
+                    next.insert(alias)
+                }
+            }
+        }
+        if inFlightSendCascadeIds != next {
+            inFlightSendCascadeIds = next
+        }
+    }
 
     internal func resolveSendChainKey(for cascadeId: String) -> String {
         guard !cascadeId.isEmpty else { return "" }
@@ -1631,6 +1652,7 @@ public final class AntigravitySessionStore {
             }
         }
         sendChainAliasByCascadeId[newId] = canonical
+        syncObservedInFlightSendCascadeIds()
     }
 
     internal func hasInFlightSend(for cascadeId: String) -> Bool {
