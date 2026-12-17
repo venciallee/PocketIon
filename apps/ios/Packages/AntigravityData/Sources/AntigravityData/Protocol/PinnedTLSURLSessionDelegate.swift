@@ -53,6 +53,13 @@ public struct BackendHandshakeResult: Sendable, Equatable {
     public let authoritativeSummaryInstanceUuids: [String]?
     public let cloudSummariesSucceeded: Bool?
     public let authoritativeWorkspaceInstanceUuids: [String]?
+    public let controlPlaneRttMs: Int?
+    public let targetLatencyMs: Int?
+    public let handshakeTotalMs: Int
+    public let targetVerified: Bool
+    public let targetVerificationSource: String?
+    public let targetEvidenceAgeMs: Int?
+    public let handshakeTraceSummary: String?
 
     public var effectiveAuthoritativeSummaryInstanceUuids: [String] {
         authoritativeSummaryInstanceUuids ?? succeededInstanceUuids
@@ -85,7 +92,14 @@ public struct BackendHandshakeResult: Sendable, Equatable {
         hasMoreCloudPages: Bool = false,
         authoritativeSummaryInstanceUuids: [String]? = nil,
         cloudSummariesSucceeded: Bool? = nil,
-        authoritativeWorkspaceInstanceUuids: [String]? = nil
+        authoritativeWorkspaceInstanceUuids: [String]? = nil,
+        controlPlaneRttMs: Int? = nil,
+        targetLatencyMs: Int? = nil,
+        handshakeTotalMs: Int? = nil,
+        targetVerified: Bool? = nil,
+        targetVerificationSource: String? = nil,
+        targetEvidenceAgeMs: Int? = nil,
+        handshakeTraceSummary: String? = nil
     ) {
         self.latencyMs = latencyMs
         self.workspaces = workspaces
@@ -106,6 +120,13 @@ public struct BackendHandshakeResult: Sendable, Equatable {
         self.authoritativeSummaryInstanceUuids = authoritativeSummaryInstanceUuids
         self.cloudSummariesSucceeded = cloudSummariesSucceeded
         self.authoritativeWorkspaceInstanceUuids = authoritativeWorkspaceInstanceUuids
+        self.controlPlaneRttMs = controlPlaneRttMs
+        self.targetLatencyMs = targetLatencyMs
+        self.handshakeTotalMs = handshakeTotalMs ?? latencyMs
+        self.targetVerified = targetVerified ?? isSelectedHostOnline
+        self.targetVerificationSource = targetVerificationSource
+        self.targetEvidenceAgeMs = targetEvidenceAgeMs
+        self.handshakeTraceSummary = handshakeTraceSummary
     }
 }
 
@@ -118,6 +139,11 @@ public struct HostReachabilityProbeResult: Sendable, Equatable {
     public let relayMetadataChanged: Bool
     public let isSelectedHostOnline: Bool
     public let isCloudReachable: Bool
+    public let controlPlaneRttMs: Int?
+    public let targetLatencyMs: Int?
+    public let targetVerified: Bool
+    public let targetVerificationSource: String?
+    public let targetEvidenceAgeMs: Int?
 
     public init(
         latencyMs: Int,
@@ -126,7 +152,12 @@ public struct HostReachabilityProbeResult: Sendable, Equatable {
         relayTopologyChanged: Bool = false,
         relayMetadataChanged: Bool = false,
         isSelectedHostOnline: Bool = true,
-        isCloudReachable: Bool = false
+        isCloudReachable: Bool = false,
+        controlPlaneRttMs: Int? = nil,
+        targetLatencyMs: Int? = nil,
+        targetVerified: Bool? = nil,
+        targetVerificationSource: String? = nil,
+        targetEvidenceAgeMs: Int? = nil
     ) {
         self.latencyMs = latencyMs
         self.availableRelayInstances = availableRelayInstances
@@ -135,6 +166,11 @@ public struct HostReachabilityProbeResult: Sendable, Equatable {
         self.relayMetadataChanged = relayMetadataChanged
         self.isSelectedHostOnline = isSelectedHostOnline
         self.isCloudReachable = isCloudReachable
+        self.controlPlaneRttMs = controlPlaneRttMs
+        self.targetLatencyMs = targetLatencyMs
+        self.targetVerified = targetVerified ?? isSelectedHostOnline
+        self.targetVerificationSource = targetVerificationSource
+        self.targetEvidenceAgeMs = targetEvidenceAgeMs
     }
 }
 

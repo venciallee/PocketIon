@@ -1109,6 +1109,8 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var consecutiveSwiftSummaryStreamErrors: Int = 0
     @ObservationIgnored internal var nextSwiftSummaryStreamRetryAt: Date = .distantPast
     @ObservationIgnored internal var pendingBackgroundSuspensionTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var backgroundGraceGeneration: Int = 0
+    @ObservationIgnored public let launchResumeTimeline: LaunchResumeTimeline = LaunchResumeTimeline()
     internal var shortBackgroundGraceSeconds: TimeInterval = ConnectionPowerPolicy.shortBackgroundGraceSeconds
     internal var softOfflineConfirmDelaySeconds: TimeInterval = ConnectionPowerPolicy.softOfflineRecheckDelaySeconds
     internal var networkHandoffSettleSeconds: TimeInterval = ConnectionPowerPolicy.networkHandoffSettleSeconds
@@ -1436,7 +1438,7 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var pendingPersistHostKeys: Set<String> = []
     @ObservationIgnored internal var hostSwitchTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var deferredMenuHostSwitchTask: Task<Void, Never>? = nil
-    @ObservationIgnored internal var hostSwitchGeneration: UInt64 = 0
+    @ObservationIgnored public internal(set) var hostSwitchGeneration: UInt64 = 0
     @ObservationIgnored internal var inFlightHostRefreshTasks: [String: Task<Bool, Never>] = [:]
     @ObservationIgnored internal var inFlightHostRefreshForceFullByKey: [String: Bool] = [:]
     @ObservationIgnored internal var inFlightHostRefreshTokenByKey: [String: UInt64] = [:]
@@ -1618,6 +1620,7 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var pendingStreamResyncCascadeId: String? = nil
     @ObservationIgnored internal var pendingPrioritizedRefreshCascadeId: String? = nil
     @ObservationIgnored internal var foregroundResumeTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var foregroundResumeStrength: Int = 0
     @ObservationIgnored internal var isResettingTransportForForegroundResume: Bool = false
     @ObservationIgnored internal var pendingStepSyncAfterForegroundResetCascadeId: String? = nil
     /// True while a foreground networking resume (`resumeNetworkingFromForeground`) is in flight.
