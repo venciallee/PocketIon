@@ -173,10 +173,23 @@ public data class DiagnosticEventRecord(
     }
 }
 
+/** 5-way wire-level history fetch telemetry classification (P0-4). */
+public enum class HistoryFetchBucket(public val label: String) {
+    UNBOUNDED_ATTEMPT("unbounded-attempt"),
+    FULL_RETURNED("full-returned"),
+    BOUNDED("bounded"),
+    BLOCKED("blocked"),
+    CANCELLED("cancelled"),
+}
+
 /** Immutable counter snapshot for diagnostics and automated test assertions. */
 public data class OperationDiagnosticCounters(
     public val boundedPageFetchCount: Long = 0L,
     public val fullHistoryFetchCount: Long = 0L,
+    public val unboundedAttemptCount: Long = 0L,
+    public val fullHistoryReturnedCount: Long = 0L,
+    public val unboundedBlockedCount: Long = 0L,
+    public val cancelledHistoryFetchCount: Long = 0L,
     public val streamFrameCount: Long = 0L,
     public val cacheL1Hits: Long = 0L,
     public val cacheL2Hits: Long = 0L,
@@ -259,12 +272,33 @@ public class OperationDiagnosticTrace(
     }
 
     public fun recordHistoryFetch(isFullHistory: Boolean) {
+        recordHistoryFetchBucket(
+            if (isFullHistory) HistoryFetchBucket.FULL_RETURNED else HistoryFetchBucket.BOUNDED,
+        )
+    }
+
+    public fun recordHistoryFetchBucket(bucket: HistoryFetchBucket) {
         state.update { prev ->
+            val c = prev.counters
             prev.copy(
-                counters = if (isFullHistory) {
-                    prev.counters.copy(fullHistoryFetchCount = prev.counters.fullHistoryFetchCount + 1L)
-                } else {
-                    prev.counters.copy(boundedPageFetchCount = prev.counters.boundedPageFetchCount + 1L)
+                counters = when (bucket) {
+                    HistoryFetchBucket.UNBOUNDED_ATTEMPT -> c.copy(
+                        unboundedAttemptCount = c.unboundedAttemptCount + 1L,
+                        fullHistoryFetchCount = c.fullHistoryFetchCount + 1L,
+                    )
+                    HistoryFetchBucket.FULL_RETURNED -> c.copy(
+                        fullHistoryReturnedCount = c.fullHistoryReturnedCount + 1L,
+                        fullHistoryFetchCount = c.fullHistoryFetchCount + 1L,
+                    )
+                    HistoryFetchBucket.BOUNDED -> c.copy(
+                        boundedPageFetchCount = c.boundedPageFetchCount + 1L,
+                    )
+                    HistoryFetchBucket.BLOCKED -> c.copy(
+                        unboundedBlockedCount = c.unboundedBlockedCount + 1L,
+                    )
+                    HistoryFetchBucket.CANCELLED -> c.copy(
+                        cancelledHistoryFetchCount = c.cancelledHistoryFetchCount + 1L,
+                    )
                 },
             )
         }
@@ -388,6 +422,10 @@ public class OperationDiagnosticTrace(
         val c = snap.counters
         val hasAnyCounter = c.boundedPageFetchCount > 0L ||
             c.fullHistoryFetchCount > 0L ||
+            c.unboundedAttemptCount > 0L ||
+            c.fullHistoryReturnedCount > 0L ||
+            c.unboundedBlockedCount > 0L ||
+            c.cancelledHistoryFetchCount > 0L ||
             c.streamFrameCount > 0L ||
             c.cacheL1Hits > 0L ||
             c.cacheL2Hits > 0L ||
@@ -405,6 +443,8 @@ public class OperationDiagnosticTrace(
         return buildList {
             add(
                 "Operation Counters: boundedPages=${c.boundedPageFetchCount} fullHistory=${c.fullHistoryFetchCount} " +
+                    "(unboundedAttempt=${c.unboundedAttemptCount},fullReturned=${c.fullHistoryReturnedCount}," +
+                    "blocked=${c.unboundedBlockedCount},cancelled=${c.cancelledHistoryFetchCount}) " +
                     "streamFrames=${c.streamFrameCount} | cache(L1=${c.cacheL1Hits},L2=${c.cacheL2Hits},miss=${c.cacheMisses})",
             )
             if (c.preloadQueued > 0L || c.preloadFetched > 0L || c.preloadSkippedBudget > 0L || c.preloadNegativeCached > 0L) {

@@ -576,6 +576,15 @@ public class ConnectionDomainStore(
     }
 
     @kotlin.concurrent.Volatile
+    private var lastProbeTargetHostId: String? = null
+
+    @kotlin.concurrent.Volatile
+    public var activeConversationOriginHostId: String? = null
+
+    @kotlin.concurrent.Volatile
+    public var activeSummaryStreamTargetHostId: String? = null
+
+    @kotlin.concurrent.Volatile
     private var activeHandshakeClient: AntigravityKmpRpcClient? = null
 
     @kotlin.concurrent.Volatile
@@ -690,7 +699,30 @@ public class ConnectionDomainStore(
                 }
             }
             summaryStreamLine?.takeIf { it.isNotBlank() }?.let { appendLine(it) }
-            appendLine(heartbeatArbiter.formatDiagnosticsLine(snapshot.activeHost?.instanceId, nowMs))
+            val selectedTargetId = (snapshot.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id
+                ?.takeIf { it.isNotBlank() }
+            val extraHostIds = buildList {
+                for (h in snapshot.knownHosts) add(h.instanceId)
+                for (r in snapshot.availableRelayInstances) add(r.uuid)
+            }
+            val selectionMode = when (snapshot.selectedHostScope) {
+                is AgentsHostFilterScope.LocalHost -> "user-local"
+                AgentsHostFilterScope.AntigravityCloud -> "user-cloud"
+                AgentsHostFilterScope.AllHosts -> "user-all"
+            }
+            for (line in heartbeatArbiter.formatMultiHostDiagnosticsLines(
+                selectedHostId = selectedTargetId,
+                activeHostId = snapshot.activeHost?.instanceId,
+                originHostId = activeConversationOriginHostId,
+                resolvedHostId = client?.host?.instanceId,
+                probeHostId = lastProbeTargetHostId,
+                streamHostId = activeSummaryStreamTargetHostId ?: snapshot.activeHost?.instanceId,
+                additionalHostIds = extraHostIds,
+                selectionMode = selectionMode,
+                nowMs = nowMs,
+            )) {
+                appendLine(line)
+            }
             val events = snapshot.recentDiagnosticEvents
             if (events.isNotEmpty()) {
                 appendLine("Recent Events (${events.size}):")
@@ -1597,6 +1629,7 @@ public class ConnectionDomainStore(
         allowCrossHostFallback: Boolean = true,
         verifyEndToEnd: Boolean = false,
         deferOfflineTransition: Boolean = false,
+        targetHostId: String? = null,
     ): HostReachabilityProbeResult {
         val existingClient = activeClient()
         if (existingClient == null) {
@@ -1629,26 +1662,60 @@ public class ConnectionDomainStore(
         val client = existingClient
         val probeStartedAtMs = currentTimeMillis()
         val stateAtStart = _state.value
-        val probeStartedHostId = stateAtStart.activeHost?.instanceId
+        val selectedLocalTargetId = (stateAtStart.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id
+            ?.takeIf { it.isNotBlank() }
+        val explicitTargetId = targetHostId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: if (!allowCrossHostFallback) selectedLocalTargetId else null
+        val probeStartedHostId = explicitTargetId ?: selectedLocalTargetId ?: stateAtStart.activeHost?.instanceId
+        lastProbeTargetHostId = probeStartedHostId
         val probeHostKey = probeStartedHostId?.takeIf { it.isNotBlank() } ?: "default"
         val probeGen = heartbeatArbiter.currentGeneration
         val probeStartedSeq = heartbeatArbiter.currentEvidenceSeq(probeHostKey)
         val probeStrength = if (verifyEndToEnd) ProbeStrength.STRONG_E2E else ProbeStrength.WEAK_LIST
+        val probedHostMatchesActive = probeStartedHostId == null ||
+            stateAtStart.activeHost?.instanceId == probeStartedHostId
         val shouldPreserveLiveCache = deferOfflineTransition &&
             stateAtStart.isConnected &&
-            stateAtStart.activeHost?.isOnline == true &&
-            stateAtStart.activeHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
-            stateAtStart.isDeviceNetworkReachable
-        val result = try {
-            heartbeatArbiter.coalesceProbe(
+            stateAtStart.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+            stateAtStart.isDeviceNetworkReachable &&
+            (
+                if (probedHostMatchesActive) {
+                    stateAtStart.activeHost.isOnline
+                } else {
+                    stateAtStart.knownHosts.firstOrNull { it.instanceId == probeStartedHostId }?.isOnline == true
+                }
+            )
+        val probeOutcome = try {
+            heartbeatArbiter.coalesceProbeDetailed(
                 hostId = probeHostKey,
                 strength = probeStrength,
                 generation = probeGen,
+                allowCrossHostFallback = allowCrossHostFallback,
+                preserveLiveCacheOnOffline = shouldPreserveLiveCache,
+                channel = stateAtStart.activeHost?.channel?.name.orEmpty(),
+                onLeaderFailure = { e ->
+                    val isAuthError = e is AntigravityRpcError.Unauthorized
+                    val isStrongAnomaly = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
+                    val isRateLimit429 = e is AntigravityRpcError.HttpError && e.statusCode == 429
+                    heartbeatArbiter.recordTargetFailure(
+                        hostId = probeHostKey,
+                        generation = probeGen,
+                        startedAtSeq = probeStartedSeq,
+                        isStrongAnomaly = isStrongAnomaly,
+                        isConfirmedUnregistered = isStrongAnomaly && !deferOfflineTransition,
+                        isAuthError = isAuthError,
+                        isRateLimit429 = isRateLimit429,
+                        requestId = "probe-$probeGen-$probeStartedAtMs",
+                        failureStartedAtMs = probeStartedAtMs,
+                        isConfirmedTunnelFailure = isStrongAnomaly && !deferOfflineTransition,
+                    )
+                },
             ) {
                 client.probeHostReachability(
                     allowCrossHostFallback = allowCrossHostFallback,
                     verifyEndToEnd = verifyEndToEnd,
                     preserveLiveCacheOnOffline = shouldPreserveLiveCache,
+                    preferredTargetUuid = explicitTargetId ?: selectedLocalTargetId,
                 )
             }
         } catch (e: CancellationException) {
@@ -1657,20 +1724,6 @@ public class ConnectionDomainStore(
             recordDiagnosticEvent("probe-error", e.message ?: e::class.simpleName ?: "probe failed")
             val isAuthError = e is AntigravityRpcError.Unauthorized
             val isStrongAnomaly = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
-            val isRateLimit429 = e is AntigravityRpcError.HttpError && e.statusCode == 429
-            val probeRequestId = "probe-$probeGen-$probeStartedAtMs"
-            heartbeatArbiter.recordTargetFailure(
-                hostId = probeHostKey,
-                generation = probeGen,
-                startedAtSeq = probeStartedSeq,
-                isStrongAnomaly = isStrongAnomaly,
-                isConfirmedUnregistered = isStrongAnomaly && !deferOfflineTransition,
-                isAuthError = isAuthError,
-                isRateLimit429 = isRateLimit429,
-                requestId = probeRequestId,
-                failureStartedAtMs = probeStartedAtMs,
-                isConfirmedTunnelFailure = isStrongAnomaly && !deferOfflineTransition,
-            )
             if (!isAuthError && (
                     !heartbeatArbiter.isEvidenceFailureCurrent(probeHostKey, probeGen, probeStartedSeq, probeStartedAtMs) ||
                         isOfflineTransitionStale(probeStartedHostId, probeStartedAtMs)
@@ -1683,66 +1736,78 @@ public class ConnectionDomainStore(
                 throw e
             }
             if (isBackendOfflineError(e)) {
+                val isAllUnreachable = e is AntigravityRpcError.HttpError &&
+                    e.statusCode == 503 &&
+                    e.body.contains("no reachable", ignoreCase = true)
                 val isChannelWideOffline = isAuthError ||
                     !stateAtStart.isDeviceNetworkReachable ||
-                    (e is AntigravityRpcError.HttpError && e.statusCode == 503 && e.body.contains("no reachable", ignoreCase = true))
+                    isAllUnreachable
                 val isCloudRelayCurrentlyOnline = stateAtStart.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
                     (stateAtStart.isConnected || stateAtStart.isCloudOnline || stateAtStart.availableRelayInstances.any { it.status.isReachable })
-                if (isChannelWideOffline) {
-                    markAllChannelHostsOffline(
-                        error = e,
-                        preserveCloudOnline = stateAtStart.isCloudOnline && !isAuthError &&
-                            !(e is AntigravityRpcError.HttpError && e.statusCode == 503 && e.body.contains("no reachable", ignoreCase = true)),
-                        failureStartedAtMs = probeStartedAtMs,
-                        expectedGeneration = probeGen,
-                        startedAtSeq = probeStartedSeq,
-                    )
-                } else if (isStrongAnomaly || !isCloudRelayCurrentlyOnline) {
-                    // Single-host failure NEVER expands into marking all peer hosts offline!
-                    markInstanceOffline(
-                        instanceUuid = probeStartedHostId,
-                        errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(e),
-                        failureStartedAtMs = probeStartedAtMs,
-                        expectedGeneration = probeGen,
-                        startedAtSeq = probeStartedSeq,
-                    )
+                when {
+                    isChannelWideOffline -> {
+                        markAllChannelHostsOffline(
+                            error = e,
+                            preserveCloudOnline = stateAtStart.isCloudOnline && !isAuthError && !isAllUnreachable,
+                            failureStartedAtMs = probeStartedAtMs,
+                            expectedGeneration = probeGen,
+                            startedAtSeq = probeStartedSeq,
+                        )
+                    }
+                    isStrongAnomaly || !isCloudRelayCurrentlyOnline -> {
+                        // Single-target tunnel unavailable MUST mark ONLY that target offline;
+                        // NEVER wipe healthy peer hosts or Direct Cloud reachability.
+                        markInstanceOffline(
+                            instanceUuid = probeStartedHostId ?: probeHostKey,
+                            errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(e),
+                            failureStartedAtMs = probeStartedAtMs,
+                            expectedGeneration = probeGen,
+                            startedAtSeq = probeStartedSeq,
+                        )
+                    }
                 }
             }
             throw e
         }
+        val result = probeOutcome.value
 
         // Soft-offline protection: during automatic foreground heartbeats on an already-online
         // Cloud Relay host, defer committing an unexpected `!isSelectedHostOnline` flip so the
         // coordinator can run one confirmation probe after a brief settle window without flashing
         // a spurious red `Offline` pill on transient 2-3s Mac tunnel reconnects.
+        val targetWasOnlineBefore = if (probedHostMatchesActive) {
+            stateAtStart.isConnected && stateAtStart.activeHost?.isOnline == true
+        } else {
+            stateAtStart.knownHosts.firstOrNull { it.instanceId == probeStartedHostId }?.isOnline == true
+        }
         val shouldDeferOfflineCommit = deferOfflineTransition &&
             !result.isSelectedHostOnline &&
-            stateAtStart.isConnected &&
-            stateAtStart.activeHost?.isOnline == true &&
-            stateAtStart.activeHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+            targetWasOnlineBefore &&
+            stateAtStart.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
             stateAtStart.isDeviceNetworkReachable
         if (shouldDeferOfflineCommit) {
             recordDiagnosticEvent("soft-offline-pending", "Relay reported host offline; rechecking before UI flip")
             return result
         }
 
-        val wasOnline = stateAtStart.isConnected && stateAtStart.activeHost?.isOnline == true
+        val wasOnline = targetWasOnlineBefore
         val probeResolvedAtMs = currentTimeMillis()
         if (result.isSelectedHostOnline) {
-            reconnectAttempt = 0
-            recordConfirmedHostOnline(result.activeRelayInstance?.uuid ?: probeStartedHostId, probeResolvedAtMs)
-            for (inst in result.availableRelayInstances) {
-                if (inst.status.isReachable) {
-                    recordConfirmedHostOnline(inst.uuid, probeResolvedAtMs)
-                }
+            if (probedHostMatchesActive) {
+                reconnectAttempt = 0
+            }
+            if (verifyEndToEnd) {
+                // Only strong end-to-end verification stamps confirmed-online E2E timestamps;
+                // weak Relay ListInstances never poisons peer E2E timestamps.
+                recordConfirmedHostOnline(result.activeRelayInstance?.uuid ?: probeStartedHostId, probeResolvedAtMs)
             }
             if (!wasOnline) {
                 recordDiagnosticEvent("probe-recovered", "Host reachable (${result.latencyMs}ms)")
             }
         } else {
-            val targetHostId = result.activeRelayInstance?.uuid ?: probeStartedHostId
-            val effectiveTargetKey = targetHostId?.takeIf { it.isNotBlank() } ?: probeHostKey
-            if (isOfflineTransitionStale(targetHostId, probeStartedAtMs) ||
+            val targetHostIdResolved = result.activeRelayInstance?.uuid ?: probeStartedHostId
+            val effectiveTargetKey = targetHostIdResolved?.takeIf { it.isNotBlank() } ?: probeHostKey
+            if (isOfflineTransitionStale(targetHostIdResolved, probeStartedAtMs) ||
                 !heartbeatArbiter.isEvidenceFailureCurrent(effectiveTargetKey, probeGen, probeStartedSeq, probeStartedAtMs)
             ) {
                 recordDiagnosticEvent(
@@ -1751,17 +1816,19 @@ public class ConnectionDomainStore(
                 )
                 return result
             }
-            heartbeatArbiter.recordTargetFailure(
-                hostId = effectiveTargetKey,
-                generation = probeGen,
-                startedAtSeq = probeStartedSeq,
-                isStrongAnomaly = true,
-                isConfirmedUnregistered = !deferOfflineTransition,
-                nowMs = probeResolvedAtMs,
-                requestId = "probe-offline-$probeGen-$probeStartedAtMs",
-                failureStartedAtMs = probeStartedAtMs,
-                isConfirmedTunnelFailure = !deferOfflineTransition,
-            )
+            if (!probeOutcome.joinedExisting) {
+                heartbeatArbiter.recordTargetFailure(
+                    hostId = effectiveTargetKey,
+                    generation = probeGen,
+                    startedAtSeq = probeStartedSeq,
+                    isStrongAnomaly = true,
+                    isConfirmedUnregistered = !deferOfflineTransition,
+                    nowMs = probeResolvedAtMs,
+                    requestId = "probe-offline-$probeGen-$probeStartedAtMs",
+                    failureStartedAtMs = probeStartedAtMs,
+                    isConfirmedTunnelFailure = !deferOfflineTransition,
+                )
+            }
             if (wasOnline) {
                 recordDiagnosticEvent("probe-offline", "Host offline (e2e=$verifyEndToEnd)")
             }
@@ -1795,12 +1862,8 @@ public class ConnectionDomainStore(
                 incomingActive.uuid != prevHost.instanceId &&
                 nextRelayInstances.none { it.uuid == prevHost.instanceId && it.status.isReachable } &&
                 (
-                    (prevHost.hostname.isNotBlank() &&
-                        !incomingActive.name.trim().equals(prevHost.hostname.trim(), ignoreCase = true) &&
-                        incomingActive.sameHostFamily(prevHost.hostname)) ||
-                    (localScope != null && localScope.name.isNotBlank() &&
-                        !incomingActive.name.trim().equals(localScope.name.trim(), ignoreCase = true) &&
-                        incomingActive.sameHostFamily(localScope.name))
+                    (prevHost.hostname.isNotBlank() && incomingActive.matchesRotatedFamily(prevHost.hostname)) ||
+                    (localScope != null && localScope.name.isNotBlank() && incomingActive.matchesRotatedFamily(localScope.name))
                 )
 
             val candidateInst = incomingActive?.takeIf { inst ->
@@ -1901,7 +1964,7 @@ public class ConnectionDomainStore(
             val cloudOnlineNow = if (!prev.isDeviceNetworkReachable) {
                 false
             } else if (nextActiveHost?.channel == RemoteConnectionChannel.CLOUD_RELAY) {
-                result.isCloudReachable || isOnlineNow || nextRelayInstances.any { it.status.isReachable }
+                result.isCloudReachable || prev.isCloudOnline
             } else {
                 isOnlineNow
             }

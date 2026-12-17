@@ -1781,6 +1781,9 @@ public final class AntigravitySessionStore {
     internal var hasIncompleteSummarySync: Bool = false
     internal var lastStreamReopenAttemptAt: Date = .distantPast
     internal var isReplayingOutbox: Bool = false
+    @ObservationIgnored internal var activeOutboxReplayTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var queuedOutboxReplayFlags: (promote: Bool, increment: Bool)? = nil
+    @ObservationIgnored internal var queuedOutboxReplayTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var outboxAutoReplayTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var outboxBackoffDelaysSecondsForTesting: [TimeInterval]? = nil
     internal var lowPowerModeOverrideForTesting: Bool? = nil

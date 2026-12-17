@@ -346,9 +346,6 @@ fun AntigravityAppRoot(
         dismissKeyboard()
         isDrawerOpen = true
         dragDrawerProgress = null
-        if (!coordinator.isVerificationMode) {
-            coordinator.scheduleConversationPreload()
-        }
         drawerAnimJobHolder.job?.cancel()
         drawerAnimJobHolder.job = scope.launch {
             if (immediate) {
@@ -579,40 +576,6 @@ fun AntigravityAppRoot(
     }
     LaunchedEffect(
         activeChatRouteId,
-        isCloudChatActive,
-        isActiveChatHostOnline,
-        connectionState.hasPairedBackend,
-        connectionState.isDeviceNetworkReachable,
-        connectionState.activeHost?.channel,
-    ) {
-        val cid = activeChatRouteId ?: return@LaunchedEffect
-        if (coordinator.isVerificationMode ||
-            isCloudChatActive ||
-            !connectionState.hasPairedBackend ||
-            !connectionState.isDeviceNetworkReachable ||
-            isActiveChatHostOnline ||
-            connectionState.activeHost?.channel != dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY ||
-            coordinator.isUnsentLocalNewConversation(cid)
-        ) {
-            return@LaunchedEffect
-        }
-        while (true) {
-            if (!coordinator.chatState.value.stepsByCascadeId[cid].isNullOrEmpty()) break
-            val summaryNow = coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == cid }
-            if (coordinator.isHostOnlineForSummary(summaryNow)) break
-            runCatching {
-                coordinator.refreshAvailableRelayHostsIfStale(
-                    minIntervalMs = 8_000L,
-                    verifyEndToEnd = false,
-                )
-            }.onFailure { err ->
-                if (err is kotlinx.coroutines.CancellationException) throw err
-            }
-            kotlinx.coroutines.delay(10_000L)
-        }
-    }
-    LaunchedEffect(
-        activeChatRouteId,
         activeChatSummary?.stepCount,
         activeChatSummary?.status,
         activeChatSummary?.updatedAtEpochMs,
@@ -815,7 +778,8 @@ fun AntigravityAppRoot(
             coordinator.reviewStore.resetForConversation()
             coordinator.orchestrationStore.resetForConversation()
             if (!cascadeId.startsWith("cascade-new-")) {
-                coordinator.chatStore.setDraftInputText("")
+                // Do NOT call `setDraftInputText("")` before `setActiveCascade`: doing so erases
+                // the outgoing conversation's saved draft. `setActiveCascade` restores each chat's own draft.
                 coordinator.workspaceStore.clearComposerChips()
             }
         }

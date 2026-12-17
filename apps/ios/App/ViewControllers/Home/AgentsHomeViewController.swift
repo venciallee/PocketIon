@@ -1742,7 +1742,10 @@ private struct HomeHostSwitcherMenuView: View {
         case (.allHosts, .allHosts), (.antigravityCloud, .antigravityCloud):
             return true
         case (.localHost(let lhsId, let lhsName), .localHost(let rhsId, let rhsName)):
-            return lhsId == rhsId || lhsName == rhsName
+            if !lhsId.isEmpty && !rhsId.isEmpty {
+                return lhsId == rhsId
+            }
+            return lhsName == rhsName
         default:
             return false
         }

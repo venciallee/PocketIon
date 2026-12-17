@@ -1809,8 +1809,7 @@ extension AntigravitySessionStore {
         let canReachAnyBackend = (isLiveBackendConnected && activeHost.isOnline)
             || (isCloudOnline && !isCloudReauthRequired)
             || hasAnyOnlineLocalHost
-        guard !isReplayingOutbox,
-              !isVerificationMode,
+        guard !isVerificationMode,
               !isNetworkingSuspended,
               (kmpEngine != nil || rpcClient != nil || incrementRetryOnSkippedUnreachable || promotePersistentFailureToRetry) else {
             return
@@ -1819,8 +1818,71 @@ extension AntigravitySessionStore {
             return
         }
 
+        if let running = activeOutboxReplayTask {
+            // Serialize & coalesce concurrent replay triggers into one follow-up pass after the
+            // active pass finishes so reconnect/manual retries never get silently dropped when
+            // a background replay is already in flight.
+            let mergedPromote = (queuedOutboxReplayFlags?.promote ?? false) || promotePersistentFailureToRetry
+            let mergedIncrement = (queuedOutboxReplayFlags?.increment ?? false) || incrementRetryOnSkippedUnreachable
+            queuedOutboxReplayFlags = (promote: mergedPromote, increment: mergedIncrement)
+            if queuedOutboxReplayTask == nil {
+                queuedOutboxReplayTask = Task { @MainActor [weak self] in
+                    await running.value
+                    guard let self else { return }
+                    defer {
+                        if self.activeOutboxReplayTask == nil && self.queuedOutboxReplayTask == nil {
+                            self.isReplayingOutbox = false
+                        }
+                    }
+                    guard let nextFlags = self.queuedOutboxReplayFlags else { return }
+                    self.queuedOutboxReplayFlags = nil
+                    self.queuedOutboxReplayTask = nil
+                    await self.replayPendingOutboxInternal(
+                        promotePersistentFailureToRetry: nextFlags.promote,
+                        incrementRetryOnSkippedUnreachable: nextFlags.increment
+                    )
+                }
+            }
+            let followUpTask = queuedOutboxReplayTask
+            await followUpTask?.value
+            return
+        }
+
+        // Set `isReplayingOutbox = true` synchronously before spawning `passTask` so callers
+        // waiting on `isReplayingOutbox` observe the active replay without a scheduler-hop gap.
         isReplayingOutbox = true
-        defer { isReplayingOutbox = false }
+        let passTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.activeOutboxReplayTask = nil
+                if self.queuedOutboxReplayTask == nil {
+                    self.isReplayingOutbox = false
+                }
+            }
+            await self.executeOutboxReplayPass(
+                promotePersistentFailureToRetry: promotePersistentFailureToRetry,
+                incrementRetryOnSkippedUnreachable: incrementRetryOnSkippedUnreachable
+            )
+        }
+        activeOutboxReplayTask = passTask
+        await passTask.value
+    }
+
+    private func executeOutboxReplayPass(
+        promotePersistentFailureToRetry: Bool,
+        incrementRetryOnSkippedUnreachable: Bool
+    ) async {
+        let canReachAnyBackend = (isLiveBackendConnected && activeHost.isOnline)
+            || (isCloudOnline && !isCloudReauthRequired)
+            || hasAnyOnlineLocalHost
+        guard !isVerificationMode,
+              !isNetworkingSuspended,
+              (kmpEngine != nil || rpcClient != nil || incrementRetryOnSkippedUnreachable || promotePersistentFailureToRetry) else {
+            return
+        }
+        if (!isDeviceNetworkReachable || !canReachAnyBackend) && !incrementRetryOnSkippedUnreachable && !promotePersistentFailureToRetry {
+            return
+        }
 
         let cfg = selectedModelConfig
         if let engine = kmpEngine, (isDeviceNetworkReachable && canReachAnyBackend) || promotePersistentFailureToRetry {
