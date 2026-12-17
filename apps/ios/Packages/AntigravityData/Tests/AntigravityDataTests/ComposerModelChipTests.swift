@@ -87,4 +87,28 @@ final class ComposerModelChipTests: XCTestCase {
             "Model: Gemini 4 Carbon. Change model"
         )
     }
+
+    func testLongModelNamePreservesFullNameAndEffortParts() {
+        let longModel = CascadeModelConfig(
+            modelId: "MODEL_GOOGLE_GEMINI_4_ULTRA_EXTENDED",
+            displayName: "Gemini 4 Ultra Preview Extended",
+            effort: .high,
+            supportedEfforts: [.low, .medium, .high]
+        )
+        let partsEn = ComposerModelChipFormatting.formatParts(for: longModel, language: .english)
+        XCTAssertEqual(
+            partsEn,
+            ComposerModelChipParts(modelName: "Gemini 4 Ultra Preview Extended", effortLabel: "High")
+        )
+        XCTAssertEqual(
+            ComposerModelChipFormatting.accessibilityLabel(for: partsEn, language: .english),
+            "Model: Gemini 4 Ultra Preview Extended, thinking High. Change model"
+        )
+
+        let partsZh = ComposerModelChipFormatting.formatParts(for: longModel, language: .zhHans)
+        XCTAssertEqual(
+            partsZh,
+            ComposerModelChipParts(modelName: "Gemini 4 Ultra Preview Extended", effortLabel: "高")
+        )
+    }
 }

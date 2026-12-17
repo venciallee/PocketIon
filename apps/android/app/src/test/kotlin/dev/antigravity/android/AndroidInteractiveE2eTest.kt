@@ -8376,6 +8376,87 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun composerModelChipFullToolbarAtSmallestSupportedWidth320dp() {
+        val coordinator = AntigravityCoreCoordinator(
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+        val longModel = dev.antigravity.shared.model.CascadeModelConfig(
+            modelId = "MODEL_GOOGLE_GEMINI_4_ULTRA_EXTENDED",
+            displayName = "Gemini 4 Ultra Preview Extended",
+            subtitle = "Frontier reasoning",
+            thinkingEffort = ThinkingEffortLevel.HIGH,
+            supportedEfforts = listOf(
+                ThinkingEffortLevel.LOW,
+                ThinkingEffortLevel.MEDIUM,
+                ThinkingEffortLevel.HIGH,
+            ),
+        )
+        coordinator.settingsStore.applyModelCatalog(
+            dev.antigravity.shared.model.LiveModelCatalogResult(
+                models = listOf(longModel),
+                defaultModelId = longModel.modelId,
+            ),
+        )
+        try {
+            composeRule.setContent {
+                AntigravityTheme(darkTheme = true) {
+                    Box(modifier = Modifier.width(320.dp)) {
+                        dev.antigravity.android.ui.chat.CascadeChatScreen(
+                            coordinator = coordinator,
+                            onBack = {},
+                            onOpenDiffReview = {},
+                            onOpenPlanReview = {},
+                            onOpenAddContext = {},
+                            onOpenModelAndMode = {},
+                            onOpenPermissionsPreset = {},
+                            onOpenOverview = {},
+                            onOpenSideQuestion = {},
+                            onOpenSwarmBoard = {},
+                            onOpenVoiceMode = {},
+                            onBiometricPrompt = { _, onSuccess -> onSuccess() },
+                        )
+                    }
+                }
+            }
+            composeRule.waitForIdle()
+
+            // Focus input to expand the toolbar at the smallest supported 320dp width
+            composeRule.onNodeWithTag("composer-text-input").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("composer-btn-add-context").assertIsDisplayed()
+            composeRule.onNodeWithTag("composer-btn-model").assertIsDisplayed()
+            composeRule.onNodeWithTag("composer-btn-voice").assertIsDisplayed()
+
+            val plusBounds = composeRule.onNodeWithTag("composer-btn-add-context").getUnclippedBoundsInRoot()
+            val chipBounds = composeRule.onNodeWithTag("composer-btn-model").getUnclippedBoundsInRoot()
+            val voiceBounds = composeRule.onNodeWithTag("composer-btn-voice").getUnclippedBoundsInRoot()
+            val chipWidth = chipBounds.right - chipBounds.left
+
+            assertTrue(
+                "Model chip should use available middle space at 320dp without clipping, got $chipWidth",
+                chipWidth >= 140.dp && chipWidth <= 210.dp,
+            )
+            assertTrue(
+                "Leading + button ($plusBounds) must not overlap model chip ($chipBounds)",
+                plusBounds.right <= chipBounds.left + 1.dp,
+            )
+            assertTrue(
+                "Model chip ($chipBounds) must not overlap trailing mic button ($voiceBounds)",
+                chipBounds.right <= voiceBounds.left + 1.dp,
+            )
+            assertTrue(
+                "Trailing mic button ($voiceBounds) must stay inside 320dp viewport",
+                voiceBounds.right <= 320.dp + 1.dp,
+            )
+            composeRule.onNodeWithTag("composer-btn-model").assertTextContains("· High", substring = true)
+        } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
     fun collapsedChatComposerShellEdgeTapFocusesAndExpandsInput() {
         val coordinator = AntigravityCoreCoordinator(
             autoPreloadConversations = false,

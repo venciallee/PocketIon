@@ -3693,4 +3693,39 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Send now must dispatch queued messages in FIFO order (sent: \(server.sentMessageBodiesSnapshot()))"
         )
     }
+
+    /// Domain: Composer Model Chip (`PR D`) — Expanding the composer toolbar gives `ComposerModelChipView`
+    /// its full ideal width (no 220 pt cap or ~125 pt filler split) without overlapping `+` or the trailing action.
+    func testExpandedComposerModelChipShowsFullNameWithoutClipping() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-verify", "UE01_AGENTS_HOME"]
+        app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
+        app.launch()
+
+        let composerInput = app.descendants(matching: .any)["composer-text-input"].firstMatch
+        XCTAssertTrue(composerInput.waitForExistence(timeout: 8), "Home composer input must exist")
+        focusComposerInput(composerInput, in: app)
+
+        let modelChip = app.buttons["composer-btn-model"].firstMatch
+        let addContextBtn = app.buttons["composer-btn-add-context"].firstMatch
+        XCTAssertTrue(modelChip.waitForExistence(timeout: 5), "Expanded composer must show model chip")
+        XCTAssertTrue(addContextBtn.waitForExistence(timeout: 5), "Expanded composer must show + button")
+
+        let chipFrame = modelChip.frame
+        let plusFrame = addContextBtn.frame
+        XCTAssertGreaterThan(
+            chipFrame.width,
+            135,
+            "Model chip must claim its ideal width instead of splitting to ~125 pt (got \(chipFrame.width) pt)"
+        )
+        XCTAssertLessThanOrEqual(
+            plusFrame.maxX,
+            chipFrame.minX + 2,
+            "Model chip must not overlap the leading + button"
+        )
+        XCTAssertTrue(
+            modelChip.label.contains("Gemini 4 Neon"),
+            "Model chip accessibility label must preserve full model name (got: \(modelChip.label))"
+        )
+    }
 }
