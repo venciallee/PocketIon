@@ -147,6 +147,11 @@ public enum class HostCapability(
         minimumRecommendedVersion = AntigravitySemVer(2, 33, 0),
         rpcMethods = listOf("GitStage", "GitUnstage", "GitDiscard", "GitStageFile", "GitUnstageFile", "GitDiscardFile", "GitCommit", "GitPush"),
     ),
+    BACKGROUND_TASK_LIST(
+        displayTitle = "Background Task List",
+        minimumRecommendedVersion = null,
+        rpcMethods = listOf("ListBackgroundTasks"),
+    ),
     CONVERSATION_OVERVIEW(
         displayTitle = "Conversation Overview",
         minimumRecommendedVersion = AntigravitySemVer(2, 33, 0),

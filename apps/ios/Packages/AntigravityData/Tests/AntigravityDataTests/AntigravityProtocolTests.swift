@@ -2979,7 +2979,14 @@ final class AntigravityProtocolTests: XCTestCase {
         XCTAssertEqual(streamedItems.first?.id, "cid-demo-group-81")
         let collapsedRows = CascadeTimelineRow.flatten(items: streamedItems, expandedEvidenceGroupIds: [])
         XCTAssertEqual(collapsedRows.count, 1)
-        let expandedRows = CascadeTimelineRow.flatten(items: streamedItems, expandedEvidenceGroupIds: ["cid-demo-group-81"])
+        let summaryRows = CascadeTimelineRow.flatten(items: streamedItems, expandedEvidenceGroupIds: ["cid-demo-group-81"])
+        guard summaryRows.count == 3, case .toolGroup(let key, 2, true, false, false) = summaryRows[1] else {
+            return XCTFail("Two completed commands should collapse above the current file read")
+        }
+        let expandedRows = CascadeTimelineRow.flatten(items: streamedItems, expandedEvidenceGroupIds: ["cid-demo-group-81", key]).filter {
+            if case .toolGroup = $0 { return false }
+            return true
+        }
         XCTAssertEqual(expandedRows.count, 4)
         if case .evidenceStepRow(let gId, let s0, let pos0) = expandedRows[1],
            case .evidenceStepRow(_, let s1, let pos1) = expandedRows[2],
@@ -10861,14 +10868,14 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         XCTAssertEqual(RunCommandPayload.formatDuration(ms: 450), "450ms")
         XCTAssertNil(RunCommandPayload.formatDuration(ms: nil))
 
-        // Failed command expands by default and toggles cleanly; exit 0 starts collapsed.
+        // Both outcomes start folded. Selecting one does not change the other.
         let store = AntigravitySessionStore.makeESDDVerificationStore()
-        XCTAssertTrue(store.isTerminalOutputExpanded(for: failedCmd))
+        XCTAssertFalse(store.isTerminalOutputExpanded(for: failedCmd))
         XCTAssertFalse(store.isTerminalOutputExpanded(for: okCmd))
         store.toggleTerminalOutputExpanded(for: failedCmd)
-        XCTAssertFalse(store.isTerminalOutputExpanded(for: failedCmd))
-        store.toggleTerminalOutputExpanded(for: failedCmd)
         XCTAssertTrue(store.isTerminalOutputExpanded(for: failedCmd))
+        store.toggleTerminalOutputExpanded(for: failedCmd)
+        XCTAssertFalse(store.isTerminalOutputExpanded(for: failedCmd))
         store.toggleTerminalOutputExpanded(for: okCmd)
         XCTAssertTrue(store.isTerminalOutputExpanded(for: okCmd))
 
@@ -10882,6 +10889,14 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
                 viewFile: ViewFilePayload(fileUri: "file:///Users/dev/demo/File\(i).swift", startLine: 1, endLine: 20)
             )
         }
+        let mixed = CascadeDisplayItem.buildDisplayItems(from: Array(fortyTwoSteps.prefix(2)) + [okCmd])
+        let outer = mixed.first?.id ?? ""
+        let groups = CascadeTimelineRow.flatten(items: mixed, expandedEvidenceGroupIds: [outer])
+        guard groups.count == 3, case .toolGroup(let key, 2, false, false, false) = groups[1] else {
+            return XCTFail("Adjacent reads should collapse without hiding the standalone command")
+        }
+        let opened = CascadeTimelineRow.flatten(items: mixed, expandedEvidenceGroupIds: [outer, key])
+        XCTAssertEqual(opened.count, 5)
         let cappedItems = CascadeDisplayItem.buildDisplayItems(from: fortyTwoSteps)
         let groupId = cappedItems[0].id
         let cappedRows = CascadeTimelineRow.flatten(
@@ -10943,3 +10958,22 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
     }
 }
 
+
+final class BackgroundListTests: XCTestCase {
+    @MainActor
+    func testScopeBeforeDeduplication() throws {
+        let data = Data("""
+        {"tasks":[
+            {"conversationId":"other","task":{"taskId":"same","description":"other"}},
+            {"conversationId":"demo","task":{"taskId":"same","toolSummary":"Watching checks"}},
+            {"conversationId":"demo","task":{"taskId":"same","description":"duplicate"}},
+            {"conversationId":"demo","task":{"description":"missing ID"}}
+        ]}
+        """.utf8)
+        let rows = try JSONDecoder().decode([String: JSONValue].self, from: data)
+        let tasks = AntigravitySessionStore.scopedRunningTasks(rows, id: "demo")
+        XCTAssertEqual(tasks.map(\.title), ["Watching checks"])
+        XCTAssertEqual(tasks.first?.canCancel, false)
+        XCTAssertTrue(AntigravitySessionStore.scopedRunningTasks(rows, id: "").isEmpty)
+    }
+}

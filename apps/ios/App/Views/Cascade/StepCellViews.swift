@@ -1970,10 +1970,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
                         onOpenPlanReview: onOpenPlanReview
                     )
                 }
-                if earlierStepCount > 0 || (isExpanded && canExpandActions) {
-                    earlierStepsToggleRow
-                }
-                if !isExpanded && (currentStep != nil || trimmedActiveFocus != nil || hasActiveStep) {
+                if currentStep != nil || trimmedActiveFocus != nil || hasActiveStep {
                     runningCurrentStepRow(for: currentStep)
                         .transition(.opacity)
                 }
@@ -1998,37 +1995,6 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         .padding(.bottom, isExpanded ? 0 : EvidenceCardMetrics.processBottomSpacing)
     }
 
-    @ViewBuilder
-    private var earlierStepsToggleRow: some View {
-        let countToShow = earlierStepCount > 0 ? earlierStepCount : stepCount
-        let label = earlierStepCount > 0
-            ? (countToShow == 1
-                ? lang.t("1 earlier step", "1 个先前步骤")
-                : lang.t("\(countToShow) earlier steps", "\(countToShow) 个先前步骤"))
-            : (countToShow == 1
-                ? lang.t("1 step", "1 个步骤")
-                : lang.t("\(countToShow) steps", "\(countToShow) 个步骤"))
-        Button(action: triggerToggleExpanded) {
-            HStack(spacing: 4) {
-                Text(label)
-                    .font(.caption)
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                    .lineLimit(1)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    .animation(chevronAnimation, value: isExpanded)
-                Spacer(minLength: 0)
-            }
-            .padding(.vertical, 3)
-            .frame(minHeight: 26)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("row-worked-for-\(groupId)")
-    }
-
     private func runningStepSentence(for step: CascadeStep?) -> String {
         let isZh = (lang == .zhHans)
         if let cleanFocus = trimmedActiveFocus.map({
@@ -2044,7 +2010,9 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
 
     @ViewBuilder
     private func runningCurrentStepRow(for step: CascadeStep?) -> some View {
-        let sentence = runningStepSentence(for: step)
+        let sentence = isExpanded && trimmedActiveFocus == nil && earlierStepCount > 0
+            ? lang.t("Running · \(stepCount) steps", "正在执行 · \(stepCount) 步")
+            : runningStepSentence(for: step)
         let rowContent = HStack(alignment: .center, spacing: 8) {
             Group {
                 if shouldAnimateLive {
@@ -2075,9 +2043,12 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         .frame(minHeight: EvidenceCardMetrics.rowMinHeight)
         .contentShape(Rectangle())
 
-        if earlierStepCount == 0 && canExpandActions {
+        if canExpandActions {
             Button(action: triggerToggleExpanded) {
-                rowContent
+                HStack {
+                    rowContent
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right").font(.caption)
+                }
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("row-worked-for-\(groupId)")

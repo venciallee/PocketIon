@@ -5740,7 +5740,28 @@ public class AntigravityKmpRpcClient(
                     if (transportRetryDelayMs > 0L && hasRemainingBudgetAtLeast(transportRetryDelayMs + 500L)) {
                         delay(transportRetryDelayMs)
                     }
-                    postWithKey(activeApiKey).also { recordPhoneToGoogleHttpResponse() }
+                    val retry = try {
+                        postWithKey(activeApiKey)
+                    } catch (retryError: Throwable) {
+                        // A route change can outlast the first 250 ms retry. Only replay creation
+                        // when BOTH attempts failed before connecting, never on uncertain delivery.
+                        if (method != "StartCascade" || !isPreConnect ||
+                            retryError is CancellationException || retryError is AntigravityRpcError ||
+                            !isPreConnectTransportError(retryError) ||
+                            !hasRemainingBudgetAtLeast(1_800L)
+                        ) {
+                            throw retryError
+                        }
+                        delay(1_500L)
+                        resetTransportConnectionPool(
+                            reason = "proxy_preconnect_write_retry_$method",
+                            force = true,
+                            includeStreaming = false,
+                            hostId = targetUuid,
+                        )
+                        postWithKey(activeApiKey)
+                    }
+                    retry.also { recordPhoneToGoogleHttpResponse() }
                 } else {
                     throw e
                 }
@@ -17523,6 +17544,21 @@ public class AntigravityKmpRpcClient(
             instanceUuidOverride = instanceUuidOverride,
         )
         return V233RpcPayloadCodec.parseConversationOverview(res)
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun listRunningTasks(
+        conversationId: String,
+        instanceUuid: String?,
+    ): List<dev.antigravity.shared.model.BackgroundTaskItem> {
+        require(conversationId.isNotBlank())
+        val response = callUnaryJson(
+            method = "ListBackgroundTasks",
+            instanceUuidOverride = instanceUuid,
+            allowCrossHostFailover = false,
+            perCallTimeoutMs = 5000L,
+        )
+        return V233RpcPayloadCodec.runningTasks(response, conversationId)
     }
 
     /**

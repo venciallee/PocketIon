@@ -282,7 +282,7 @@ internal fun CascadeStepItemView(
                 step.status != CortexStepStatus.WAITING &&
                 step.status != CortexStepStatus.CANCELLED
             ) {
-                var localExpanded by remember(step.id) { mutableStateOf(executedCmd.isFailedExit) }
+                var localExpanded by remember(step.id) { mutableStateOf(false) }
                 val effectiveExpanded = isTerminalExpanded ?: localExpanded
                 val isCmdRunning = step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING
                 val isChinese = LocalAppLanguage.current.isChinese
@@ -1255,6 +1255,7 @@ internal fun LiveTurnRunningLine(
     offlineStatusSubtitle: String? = null,
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    disclosureRotation: Float = 0f,
 ) {
     val colors = LocalPocketIonStyle.current.colors
     Column(
@@ -1303,6 +1304,9 @@ internal fun LiveTurnRunningLine(
                     animated = animated,
                     staticFallback = staticElapsedFallback,
                 )
+            }
+            if (onClick != null) {
+                Icon(Icons.Rounded.ChevronRight, null, Modifier.size(16.dp).rotate(disclosureRotation))
             }
         }
         if (!offlineStatusSubtitle.isNullOrBlank()) {
@@ -1953,44 +1957,7 @@ internal fun EvidenceGroupHeaderRow(
             )
         }
 
-        if (isRunning && (earlierStepCount > 0 || (expanded && canExpandActions))) {
-            val countToShow = if (earlierStepCount > 0) earlierStepCount else item.steps.size
-            val earlierLabel = if (earlierStepCount > 0) {
-                if (countToShow == 1) tr("1 earlier step", "1 个先前步骤")
-                else tr("$countToShow earlier steps", "$countToShow 个先前步骤")
-            } else {
-                if (countToShow == 1) tr("1 step", "1 个步骤")
-                else tr("$countToShow steps", "$countToShow 个步骤")
-            }
-            Row(
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 26.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(role = Role.Button, onClick = onToggle)
-                    .padding(end = 12.dp, top = 3.dp, bottom = 3.dp)
-                    .testTag("row-worked-for-${item.id}"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = earlierLabel,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                    color = colors.inkMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = colors.inkMuted,
-                    modifier = Modifier
-                        .size(13.dp)
-                        .rotate(chevronRotation),
-                )
-            }
-        }
-
-        val showPrimaryRow = !isRunning || (!expanded && hasLiveContent)
+        val showPrimaryRow = !isRunning || hasLiveContent
         if (showPrimaryRow) {
             Crossfade(
                 targetState = isRunning,
@@ -2010,7 +1977,8 @@ internal fun EvidenceGroupHeaderRow(
                             showClock = false,
                             animated = !isVerificationMode,
                             offlineStatusSubtitle = offlineStatusSubtitle,
-                            onClick = if (earlierStepCount == 0 && canExpandActions) onToggle else null,
+                            onClick = if (canExpandActions) onToggle else null,
+                            disclosureRotation = chevronRotation,
                             modifier = Modifier.testTag(rowTag),
                         )
                     } else {
@@ -2021,13 +1989,16 @@ internal fun EvidenceGroupHeaderRow(
                             isChinese = isChinese,
                         )
                         LiveTurnRunningLine(
-                            title = liveDisplay.title,
+                            title = if (expanded && trimmedFocus == null && activePlanTitle == null && earlierStepCount > 0) {
+                                tr("Running · ${item.steps.size} steps", "正在执行 · ${item.steps.size} 步")
+                            } else liveDisplay.title,
                             turnStartedAtEpochMs = effectiveTurnStartedAtEpochMs,
                             staticElapsedFallback = staticElapsedFallback,
                             showClock = true,
                             animated = !isVerificationMode,
                             titleIsPath = liveDisplay.titleIsPath,
-                            onClick = if (earlierStepCount == 0 && canExpandActions) onToggle else null,
+                            onClick = if (canExpandActions) onToggle else null,
+                            disclosureRotation = chevronRotation,
                             modifier = Modifier.testTag(rowTag),
                         )
                     }
@@ -2424,7 +2395,7 @@ internal fun EvidenceStepVirtualizedRow(
 
             ev.runCommand != null -> {
                 val cmd = requireNotNull(ev.runCommand)
-                var localExpanded by remember(ev.id) { mutableStateOf(cmd.isFailedExit) }
+                var localExpanded by remember(ev.id) { mutableStateOf(false) }
                 val effectiveExpanded = isTerminalExpanded ?: localExpanded
                 val isCmdRunning = ev.status == CortexStepStatus.IN_PROGRESS || ev.status == CortexStepStatus.PENDING
                 val fallbackCommandTitle = tr("Command", "命令")

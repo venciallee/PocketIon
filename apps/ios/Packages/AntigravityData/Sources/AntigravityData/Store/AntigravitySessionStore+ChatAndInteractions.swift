@@ -2808,23 +2808,11 @@ extension AntigravitySessionStore {
     }
 
     public func isTerminalOutputExpanded(for step: CascadeStep) -> Bool {
-        if step.runCommand?.isFailedExit == true {
-            return !collapsedFailedTerminalStepIds.contains(step.id)
-        }
-        return expandedTerminalStepIds.contains(step.id)
+        expandedTerminalStepIds.contains(step.id)
     }
 
     public func toggleTerminalOutputExpanded(for step: CascadeStep) {
-        if step.runCommand?.isFailedExit == true {
-            if collapsedFailedTerminalStepIds.contains(step.id) {
-                collapsedFailedTerminalStepIds.remove(step.id)
-            } else {
-                collapsedFailedTerminalStepIds.insert(step.id)
-            }
-            timelineInteractionRevision &+= 1
-        } else {
-            toggleTerminalOutputExpanded(stepId: step.id)
-        }
+        toggleTerminalOutputExpanded(stepId: step.id)
     }
 
     public func toggleTerminalOutputExpanded(stepId: String) {
@@ -3987,14 +3975,42 @@ extension AntigravitySessionStore {
         return activeHostCapabilities.supportState(for: .backgroundTaskControl) == .supported
     }
 
+    public func listRunningTasks() async throws -> [BackgroundTaskItem] {
+        guard !isVerificationMode, let summary = activeSummary, !summary.isCloud,
+              let client = rpcClient, !activeCascadeId.isEmpty, summary.cascadeId == activeCascadeId else { return [] }
+        let result = try await client.callUnaryJSON(
+            method: "ListBackgroundTasks", instanceUuidOverride: summary.originInstanceUuid,
+            allowCrossHostFailover: false, timeoutInterval: 5
+        )
+        try Task.checkCancellation()
+        guard activeCascadeId == summary.cascadeId, activeSummary?.originInstanceUuid == summary.originInstanceUuid else { return [] }
+        return Self.scopedRunningTasks(result, id: summary.cascadeId)
+    }
+
+    static func scopedRunningTasks(_ result: [String: JSONValue], id: String) -> [BackgroundTaskItem] {
+        guard !id.isEmpty else { return [] }
+        var seen = Set<String>()
+        return (result["tasks"]?.arrayValue ?? []).compactMap { entry -> BackgroundTaskItem? in
+            guard let row = entry.objectValue, row["conversationId"]?.stringValue == id,
+                  let task = row["task"]?.objectValue, let key = task["taskId"]?.stringValue,
+                  !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  let title = ["toolSummary", "description", "toolName"].compactMap({
+                      task[$0]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+                  }).first(where: { !$0.isEmpty }), seen.insert(key).inserted else { return nil }
+            return BackgroundTaskItem(id: key, title: title, commandSummary: "", canCancel: false)
+        }
+    }
+
     public func currentConversationActivitySnapshot(
-        preferredSwarmStepIndex: Int? = nil
+        preferredSwarmStepIndex: Int? = nil, runningTasks: [BackgroundTaskItem]? = nil
     ) -> ConversationActivitySnapshot {
         let canControl = supportsActiveBackgroundTaskControl
+        var overview = conversationOverview
+        if let runningTasks { overview.backgroundTasks = runningTasks }
         let liveBoard = activeCascadeId.isEmpty ? nil : liveSwarmBoardByCascadeId[activeCascadeId]
         return ConversationActivitySnapshot.build(
             steps: activeSteps,
-            overview: conversationOverview,
+            overview: overview,
             preferredSwarmStepIndex: preferredSwarmStepIndex,
             fallbackSwarmBoard: liveBoard,
             supportsStopSubagent: canControl,
