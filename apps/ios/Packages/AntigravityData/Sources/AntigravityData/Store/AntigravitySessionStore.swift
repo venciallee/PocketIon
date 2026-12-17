@@ -1428,7 +1428,7 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var preloadPersistDebounceTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var pendingPersistHostKeys: Set<String> = []
     @ObservationIgnored internal var hostSwitchTask: Task<Void, Never>? = nil
-    @ObservationIgnored internal var hostSwitchGeneration: UInt64 = 0
+    @ObservationIgnored public internal(set) var hostSwitchGeneration: UInt64 = 0
     @ObservationIgnored internal var inFlightHostRefreshTasks: [String: Task<Bool, Never>] = [:]
     @ObservationIgnored internal var activeRefreshCount: Int = 0
     @ObservationIgnored internal var locallyViewedAtByCascadeId: [String: Date] = [:]

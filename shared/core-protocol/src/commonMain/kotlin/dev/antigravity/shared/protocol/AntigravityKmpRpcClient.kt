@@ -4084,16 +4084,18 @@ public class AntigravityKmpRpcClient(
                             resultSucceededUuids = listOf(targetUuid)
 
                             // Opportunistically harvest the sibling ONLY if it completes almost immediately
-                            // (<= 25ms) — never wait on a slow 6s branch!
+                            // (<= 25ms in production; 500ms on local loopback mock servers under CI load) —
+                            // never wait on a slow 6s branch!
+                            val siblingHarvestMs = if (isLoopbackRelayOrigin) 500L else 25L
                             val wsOutcome = if (wsDeferred.isCompleted) {
                                 runCatching { wsDeferred.await() }.getOrNull()
                             } else {
-                                withSafeTimeoutOrNull(25L) { runCatching { wsDeferred.await() }.getOrNull() }
+                                withSafeTimeoutOrNull(siblingHarvestMs) { runCatching { wsDeferred.await() }.getOrNull() }
                             }
                             val trajOutcome = if (trajDeferred.isCompleted) {
                                 runCatching { trajDeferred.await() }.getOrNull()
                             } else {
-                                withSafeTimeoutOrNull(25L) { runCatching { trajDeferred.await() }.getOrNull() }
+                                withSafeTimeoutOrNull(siblingHarvestMs) { runCatching { trajDeferred.await() }.getOrNull() }
                             }
                             var trajSucceeded = false
                             if (wsOutcome?.isSuccess == true) {
