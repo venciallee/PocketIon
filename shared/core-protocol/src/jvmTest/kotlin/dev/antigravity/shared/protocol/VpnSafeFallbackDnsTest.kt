@@ -234,7 +234,8 @@ class VpnSafeFallbackDnsTest {
             assertEquals(2, lock.withLock { startCalls })
             assertEquals(1, client.unaryPoolResetCount)
 
-            // 3. Pre-Connect ConnectException on StartCascade safely retries once
+            // 3. Pre-Connect ConnectException on StartCascade safely retries once, while the 60s
+            //    per-pool automatic reset cap suppresses a second immediate pool reset.
             lock.withLock {
                 startCalls = 0
                 nextStartError = ConnectException("VPN tunnel restarting")
@@ -242,7 +243,8 @@ class VpnSafeFallbackDnsTest {
             val started2 = client.callUnaryJson("StartCascade")
             assertEquals("cas-preconnect-ok", started2["cascadeId"]?.toString()?.trim('"'))
             assertEquals(2, lock.withLock { startCalls })
-            assertEquals(2, client.unaryPoolResetCount)
+            assertEquals(1, client.unaryPoolResetCount, "60s per-pool auto reset cap must suppress rapid second pool reset")
+            assertTrue(client.suppressedPoolResetCount >= 1)
 
             // 4. Post-Send IOException / SocketTimeoutException on StartCascade MUST NEVER retry
             lock.withLock {
@@ -253,7 +255,7 @@ class VpnSafeFallbackDnsTest {
                 client.callUnaryJson("StartCascade")
             }
             assertEquals(1, lock.withLock { startCalls }, "Post-send IOException must never auto-retry StartCascade")
-            assertEquals(2, client.unaryPoolResetCount)
+            assertEquals(1, client.unaryPoolResetCount)
 
             client.close()
         }

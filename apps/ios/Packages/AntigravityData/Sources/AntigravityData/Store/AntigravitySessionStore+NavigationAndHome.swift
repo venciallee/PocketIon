@@ -2183,26 +2183,19 @@ extension AntigravitySessionStore {
                     latencyMs: lastPingLatencyMs ?? activeHost.latencyMs
                 )
             }()
-            if rpcClient != nil || kmpEngine != nil || hostRefreshExecutorOverrideForTesting != nil {
-                _ = ensureInFlightHostRefreshTask(
-                    .localHost(id: targetHost.instanceId, name: targetHost.hostname),
-                    forceFullSync: true
-                )
-            }
+            cancelPendingTargetRecheck()
             hostSwitchTask?.cancel()
             hostSwitchTask = Task { [weak self] in
                 _ = await self?.switchActiveHost(targetHost)
             }
 
         case .antigravityCloud, .allHosts:
-            if rpcClient != nil || kmpEngine != nil || hostRefreshExecutorOverrideForTesting != nil {
-                _ = ensureInFlightHostRefreshTask(scope, forceFullSync: true)
-            }
+            cancelPendingTargetRecheck()
             hostSwitchTask?.cancel()
             hostSwitchGeneration &+= 1
             let generation = hostSwitchGeneration
             isSwitchingHost = false
-            cancelAllSummaryStreams()
+            cancelAllSummaryStreams(includeLiveChat: false)
             summaryPollingTask?.cancel()
             summaryPollingTask = nil
             hostSwitchTask = Task { [weak self] in
@@ -2231,7 +2224,9 @@ extension AntigravitySessionStore {
 
         hostSwitchGeneration &+= 1
         let generation = hostSwitchGeneration
-        cancelAllSummaryStreams()
+        cancelPendingTargetRecheck()
+        let isSameHost = (host.instanceId == activeHost.instanceId)
+        cancelAllSummaryStreams(includeLiveChat: !isSameHost)
         summaryPollingTask?.cancel()
         summaryPollingTask = nil
         stepPollingTask?.cancel()

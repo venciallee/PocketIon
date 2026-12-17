@@ -1953,9 +1953,21 @@ extension AntigravitySessionStore {
 
     public func connectionDiagnosticsReport() -> String {
         var lines: [String] = []
+        if let engine = kmpEngine {
+            lines.append("Runtime Engine: \(engine.engineName)")
+        } else {
+            lines.append("Runtime Engine: swift-only (KMP unavailable)")
+        }
         if let kmpReport = kmpEngine?.connectionDiagnosticsReport,
            !kmpReport.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             lines.append(kmpReport)
+            let swiftFallbackTrace = AntigravityRPCClient.recentProtocolDiagnosticsSnapshot()
+            if !swiftFallbackTrace.isEmpty {
+                lines.append("Swift Fallback Protocol Trace (\(swiftFallbackTrace.count)):")
+                for entry in swiftFallbackTrace {
+                    lines.append("  \(entry)")
+                }
+            }
         } else {
             let channelLabel = activeHost.channel == .cloudRelay ? "Cloud Relay" : "Direct LAN"
             let transportLabel: String = {
@@ -2089,6 +2101,9 @@ extension AntigravitySessionStore {
         isResettingTransportForForegroundResume = false
         pendingStepSyncAfterForegroundResetCascadeId = nil
         recordConnectionDiagnostic(code: "bg-suspend", detail: "Suspended streams and timers for background")
+        cancelPendingTargetRecheck()
+        networkPathReconnectTask?.cancel()
+        networkPathReconnectTask = nil
         hostSwitchTask?.cancel()
         hostSwitchTask = nil
         for task in inFlightHostRefreshTasks.values {
@@ -2471,11 +2486,20 @@ extension AntigravitySessionStore {
                 code: recoveredFromNoNetwork ? "network-recovered" : "network-handoff",
                 detail: "Path \(status.interfaceFingerprint ?? "unknown") (expensive=\(status.isExpensiveOrConstrained))"
             )
+            cancelPendingTargetRecheck()
             cancelAllSummaryStreams()
             let settleSeconds = interfaceSwitched ? networkHandoffSettleSeconds : 0.0
-            Task { [weak self] in
+            networkPathReconnectTask?.cancel()
+            networkPathReconnectTask = Task { [weak self] in
+                defer {
+                    self?.networkPathReconnectTask = nil
+                }
                 if settleSeconds > 0 {
-                    try? await Task.sleep(nanoseconds: UInt64(settleSeconds * 1_000_000_000))
+                    do {
+                        try await Task.sleep(nanoseconds: UInt64(settleSeconds * 1_000_000_000))
+                    } catch {
+                        return
+                    }
                 }
                 guard let self, !Task.isCancelled, !self.isNetworkingSuspended, self.isDeviceNetworkReachable else { return }
                 await self.reconnectNow(userInitiated: false)
@@ -3562,13 +3586,8 @@ extension AntigravitySessionStore {
             var resolvedResult: AntigravityRPCClient.LiveModelCatalogResult? = nil
             if let engine = kmpEngine {
                 resolvedResult = await engine.fetchModelCatalog(forceRefresh: forceRefresh, preferCloud: preferCloud)
-            }
-            if (resolvedResult == nil || resolvedResult?.isFromLiveServer == false),
-               let client = rpcClient {
-                let swiftResult = await client.fetchModelCatalog(forceRefresh: forceRefresh, preferCloud: preferCloud)
-                if swiftResult.isFromLiveServer || resolvedResult == nil {
-                    resolvedResult = swiftResult
-                }
+            } else if let client = rpcClient {
+                resolvedResult = await client.fetchModelCatalog(forceRefresh: forceRefresh, preferCloud: preferCloud)
             }
 
             if let result = resolvedResult {

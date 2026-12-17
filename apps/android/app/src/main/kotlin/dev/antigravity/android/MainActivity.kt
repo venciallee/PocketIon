@@ -193,6 +193,9 @@ class MainActivity : FragmentActivity() {
                             minIntervalMs = 5_000L,
                             verifyEndToEnd = false,
                         )
+                        if (coordinator.chatState.value.pendingOutboxCount > 0) {
+                            coordinator.replayPendingOutbox()
+                        }
                     } else {
                         coordinator.onForeground()
                     }
@@ -205,9 +208,11 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private var publishedBackgroundLiveUpdateOnLeave: Boolean = false
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        publishBackgroundLiveUpdateIfNeeded()
+        publishedBackgroundLiveUpdateOnLeave = publishBackgroundLiveUpdateIfNeeded()
     }
 
     override fun onStop() {
@@ -222,7 +227,12 @@ class MainActivity : FragmentActivity() {
             lifecycleScope.launch(Dispatchers.IO) {
                 runCatching { AntigravityAgentsGlanceWidget.updateAllWidgets(applicationContext) }
             }
-            val keepingLiveSyncInService = publishBackgroundLiveUpdateIfNeeded()
+            val keepingLiveSyncInService = if (publishedBackgroundLiveUpdateOnLeave) {
+                publishedBackgroundLiveUpdateOnLeave = false
+                true
+            } else {
+                publishBackgroundLiveUpdateIfNeeded()
+            }
             if (!keepingLiveSyncInService) {
                 pendingBackgroundSuspendJob?.cancel()
                 pendingBackgroundSuspendJob = lifecycleScope.launch {

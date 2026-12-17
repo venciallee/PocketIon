@@ -730,16 +730,17 @@ extension AntigravitySessionStore {
                     let isRelayAlreadyOnline = activeHost.channel == .cloudRelay
                         && isLiveBackendConnected
                         && activeHost.isOnline
-                    if isRelayAlreadyOnline && consecutiveSyncFailures == 0 {
-                        consecutiveSyncFailures += 1
+                    if isRelayAlreadyOnline && syncFailureCount(for: activeHost.instanceId) == 0 {
+                        _ = incrementSyncFailureCount(for: activeHost.instanceId)
                         recordConnectionDiagnostic(
                             code: "sync-unregistered-soft-defer",
                             detail: "Deferring offline flip on 1-shot INSTANCE_NOT_REGISTERED during sync"
                         )
-                        Task { [weak self] in
-                            try? await Task.sleep(nanoseconds: 1_000_000_000)
-                            await self?.performLightweightHeartbeatTick(allowFullReconciliation: false)
-                        }
+                        scheduleBoundedTargetRecheck(
+                            delaySeconds: 1.0,
+                            generation: generation,
+                            reason: "1-shot INSTANCE_NOT_REGISTERED soft defer"
+                        )
                         return
                     }
                     markLocalHostOffline(
@@ -770,16 +771,17 @@ extension AntigravitySessionStore {
                     let isRelayAlreadyOnline = activeHost.channel == .cloudRelay
                         && isLiveBackendConnected
                         && activeHost.isOnline
-                    if isRelayAlreadyOnline && consecutiveSyncFailures == 0 {
-                        consecutiveSyncFailures += 1
+                    if isRelayAlreadyOnline && syncFailureCount(for: activeHost.instanceId) == 0 {
+                        _ = incrementSyncFailureCount(for: activeHost.instanceId)
                         recordConnectionDiagnostic(
                             code: "sync-unregistered-soft-defer",
                             detail: "Deferring offline flip on 1-shot INSTANCE_NOT_REGISTERED during sync"
                         )
-                        Task { [weak self] in
-                            try? await Task.sleep(nanoseconds: 1_000_000_000)
-                            await self?.performLightweightHeartbeatTick(allowFullReconciliation: false)
-                        }
+                        scheduleBoundedTargetRecheck(
+                            delaySeconds: 1.0,
+                            generation: generation,
+                            reason: "1-shot generic INSTANCE_NOT_REGISTERED soft defer"
+                        )
                         return
                     }
                     markLocalHostOffline(
@@ -904,35 +906,36 @@ extension AntigravitySessionStore {
             }
 
             if isRelay, case .localHost(let targetId, let targetName) = effectiveScope {
+                let isTargetActiveHost = (targetId == activeHost.instanceId || targetName == activeHost.hostname)
                 if federated.succeededInstanceUuids.isEmpty {
                     let listReportsReachable = federated.availableRelayInstances.contains { inst in
                         (inst.uuid == targetId || inst.name == targetName) && inst.status.isReachable
                     }
-                    if listReportsReachable || (isLiveBackendConnected && activeHost.isOnline && consecutiveSyncFailures == 0) {
-                        consecutiveSyncFailures += 1
-                        let baseThreshold = ConnectionPowerPolicy.offlineFailureThreshold(
-                            channel: activeHost.channel,
-                            error: AntigravityRPCError.httpError(
-                                statusCode: 504,
-                                body: "\(targetName) sync timed out"
-                            )
+                    let nextFailures = incrementSyncFailureCount(for: targetId)
+                    let baseThreshold = ConnectionPowerPolicy.offlineFailureThreshold(
+                        channel: activeHost.channel,
+                        error: AntigravityRPCError.httpError(
+                            statusCode: 504,
+                            body: "\(targetName) sync timed out"
                         )
-                        let threshold = (activeHost.channel == .cloudRelay && isSummaryStreamHealthy)
-                            ? max(baseThreshold, 3)
-                            : baseThreshold
-                        if consecutiveSyncFailures < threshold {
-                            if !listReportsReachable {
-                                recordConnectionDiagnostic(
-                                    code: "sync-empty-local-soft-defer",
-                                    detail: "Deferring offline flip on 1-shot empty local host sync"
-                                )
-                                Task { [weak self] in
-                                    try? await Task.sleep(nanoseconds: 1_000_000_000)
-                                    await self?.performLightweightHeartbeatTick(allowFullReconciliation: false)
-                                }
-                            }
-                            return
+                    )
+                    let threshold = (activeHost.channel == .cloudRelay && isSummaryStreamHealthy)
+                        ? max(baseThreshold, 3)
+                        : baseThreshold
+                    if (listReportsReachable || (isTargetActiveHost && isLiveBackendConnected && activeHost.isOnline)) &&
+                        nextFailures < threshold {
+                        if !listReportsReachable && isTargetActiveHost {
+                            recordConnectionDiagnostic(
+                                code: "sync-empty-local-soft-defer",
+                                detail: "Deferring offline flip on empty local host sync (failures=\(nextFailures))"
+                            )
+                            scheduleBoundedTargetRecheck(
+                                delaySeconds: 1.0,
+                                generation: generation,
+                                reason: "empty local host sync soft defer"
+                            )
                         }
+                        return
                     }
                     if shouldRejectStaleOfflineTransition(
                         hostId: targetId,
@@ -947,8 +950,16 @@ extension AntigravitySessionStore {
                     }
                     recordConnectionDiagnostic(
                         code: "sync-local-host-offline",
-                        detail: "\(targetName) sync returned empty (listReachable=\(listReportsReachable), failures=\(consecutiveSyncFailures))"
+                        detail: "\(targetName) sync returned empty (listReachable=\(listReportsReachable), failures=\(nextFailures), active=\(isTargetActiveHost))"
                     )
+                    if let idx = hosts.firstIndex(where: { $0.instanceId == targetId || $0.hostname == targetName }) {
+                        hosts[idx].isOnline = false
+                    }
+                    // P0-C Host Ownership: an empty sync for a non-active host MUST NEVER overwrite
+                    // `activeHost` offline or stop healthy active-host streams.
+                    guard isTargetActiveHost else {
+                        return
+                    }
                     var offlineHost = activeHost
                     offlineHost.isOnline = false
                     activeHost = offlineHost
@@ -966,7 +977,11 @@ extension AntigravitySessionStore {
                     ensureOfflineRecoveryLoopRunning()
                     return
                 }
-                if let liveUuid = federated.succeededInstanceUuids.first,
+                for succeededUuid in federated.succeededInstanceUuids {
+                    resetSyncFailureCount(for: succeededUuid)
+                }
+                if isTargetActiveHost,
+                   let liveUuid = federated.succeededInstanceUuids.first,
                    liveUuid != activeHost.instanceId,
                    let liveInst = federated.availableRelayInstances.first(where: { $0.uuid == liveUuid }) {
                     let parsedTarget = RemoteHostInstance.parseRemoteControlTarget(activeHost.endpointURL.absoluteString)
@@ -1643,12 +1658,12 @@ extension AntigravitySessionStore {
         let clientRef = rpcClient
         do {
             async let automationsTask: (items: [AutomationItem], usedClientFallback: Bool)? = {
-                if let engineRef,
-                   let kmpItems = try await engineRef.listAutomations(
-                       includeAllOnlineLocalHosts: includeAllOnlineHosts,
-                       targetInstanceUuid: scopedTargetInstanceUuid
-                   ) {
-                    return (kmpItems, false)
+                if let engineRef {
+                    let kmpItems = try await engineRef.listAutomations(
+                        includeAllOnlineLocalHosts: includeAllOnlineHosts,
+                        targetInstanceUuid: scopedTargetInstanceUuid
+                    )
+                    return kmpItems.map { ($0, false) }
                 }
                 if let clientRef {
                     let swiftItems = try await clientRef.listAutomations(
@@ -2776,8 +2791,7 @@ extension AntigravitySessionStore {
                         instanceUuidOverride: instanceUuidOverride,
                         forceRefresh: forceRefresh
                     )
-                }
-                if fetched == nil, let clientRef {
+                } else if let clientRef {
                     let repos = try await clientRef.getRepoInfos(
                         repoUris: [trimmedUri],
                         instanceUuidOverride: instanceUuidOverride

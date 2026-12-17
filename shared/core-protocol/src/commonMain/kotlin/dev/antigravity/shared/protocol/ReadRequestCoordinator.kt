@@ -123,6 +123,8 @@ public object ReadTtlPolicy {
         "ListInstances" -> RELAY_LIST_MS
         "GetAllCascadeTrajectories" -> SUMMARIES_MS
         "GetWorkspaceInfos", "GetWorkingDirectories" -> WORKSPACES_MS
+        "GetRepoInfos" -> PROJECTS_DETAIL_MS
+        "GetSidecars", "GetSidecarEvents" -> PROJECTS_LIST_MS
         "ListProjects" -> PROJECTS_LIST_MS
         "ReadProject" -> PROJECTS_DETAIL_MS
         "GetCascadeModelConfigs",
@@ -161,8 +163,15 @@ public object ReadRequestPolicy {
         "GetAllCascadeTrajectories",
         "GetCascadeTrajectorySteps",
         "GetCascadeTrajectory",
+        "GetConversation",
+        "ListConversations",
+        "GetConversationMetadata",
+        "ListAvailableResources",
+        "GetLocalUserInfo",
+        "StatUri",
         "GetWorkspaceInfos",
         "GetWorkingDirectories",
+        "GetRepoInfos",
         "ListProjects",
         "ReadProject",
         "GetCascadeModelConfigs",
@@ -179,6 +188,7 @@ public object ReadRequestPolicy {
         "GetAllWorkflows",
         "ListMcpPrompts",
         "GetSidecars",
+        "GetSidecarEvents",
         "ListTriggers",
         "GetTriggerOptions",
         "SearchFiles",
@@ -837,11 +847,22 @@ public class ReadRequestCoordinator(
     private val stepRangeCache = linkedMapOf<StepRangeScopeKey.CompletedScopeKey, StepRangeBucket>()
     private val inFlightStepRanges = mutableMapOf<StepRangeScopeKey, MutableList<InFlightStepRangeTask>>()
 
+    @kotlin.concurrent.Volatile
     private var stats = ReadCoordinatorStats()
 
     /** Returns an immutable snapshot of coordinator counters for diagnostics and assertions. */
     @Throws(Throwable::class)
     public suspend fun statsSnapshot(): ReadCoordinatorStats = mutex.withLock { stats }
+
+    /** Lock-free snapshot of immutable [ReadCoordinatorStats] for synchronous diagnostics formatting. */
+    public fun statsSnapshotUnsafe(): ReadCoordinatorStats = stats
+
+    public fun formatCompactLineUnsafe(): String {
+        val s = stats
+        return "ReadCoordinator: dispatched=${s.totalDispatchedReads} sharedHits=${s.sharedReadHits} " +
+            "coalesced=${s.inFlightCoalescedHits} cacheHits=${s.completedCacheHits} " +
+            "graceRejoin=${s.graceRejoinHits} staleBlocked=${s.staleWritePreventedCount}"
+    }
 
     /** Updates global severe-congestion state (causes immediate cancel when last waiter leaves). */
     @Throws(Throwable::class)

@@ -18,6 +18,7 @@ import dev.antigravity.shared.platform.SecretStore
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.BackendHandshakeResult
+import dev.antigravity.shared.protocol.ConnectionEvidenceKind
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import dev.antigravity.shared.protocol.HostReachabilityProbeResult
@@ -31,6 +32,7 @@ import dev.antigravity.shared.protocol.RelayResolutionResult
 import dev.antigravity.shared.protocol.SapisidHashGenerator
 import dev.antigravity.shared.protocol.SmartHeartbeatCoordinator
 import dev.antigravity.shared.protocol.TlsEngineConfig
+import dev.antigravity.shared.protocol.UnifiedTaskNetworkScheduler
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -448,6 +450,8 @@ public class ConnectionDomainStore(
 
     /** Single connection-state evidence arbiter, probe coalescer, and SmartHeartbeat scheduler. */
     public val heartbeatArbiter: SmartHeartbeatCoordinator = SmartHeartbeatCoordinator()
+    @kotlin.concurrent.Volatile
+    public var taskScheduler: UnifiedTaskNetworkScheduler? = null
 
     @kotlin.concurrent.Volatile
     private var activeHandshakeClient: AntigravityKmpRpcClient? = null
@@ -557,8 +561,10 @@ public class ConnectionDomainStore(
             if (client != null) {
                 appendLine(
                     "Pool Resets: total=${client.transportPoolResetCount} " +
-                        "(unary=${client.unaryPoolResetCount}, stream=${client.streamingPoolResetCount})",
+                        "(unary=${client.unaryPoolResetCount}, stream=${client.streamingPoolResetCount}, " +
+                        "interactive=${client.interactiveStreamPoolResetCount}, suppressed=${client.suppressedPoolResetCount})",
                 )
+                appendLine(client.readRequestCoordinator.formatCompactLineUnsafe())
                 client.lastActiveCapabilitySummaryForDiagnostics?.let { capSummary ->
                     appendLine("Host Paging Caps: $capSummary")
                 }
@@ -1494,6 +1500,7 @@ public class ConnectionDomainStore(
                 hostId = probeHostKey,
                 strength = probeStrength,
                 generation = probeGen,
+                variantKey = "cross=$allowCrossHostFallback|preserve=$shouldPreserveLiveCache",
             ) {
                 client.probeHostReachability(
                     allowCrossHostFallback = allowCrossHostFallback,
@@ -1552,6 +1559,13 @@ public class ConnectionDomainStore(
             stateAtStart.activeHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
             stateAtStart.isDeviceNetworkReachable
         if (shouldDeferOfflineCommit) {
+            heartbeatArbiter.recordTargetFailure(
+                hostId = probeHostKey,
+                generation = probeGen,
+                startedAtSeq = probeStartedSeq,
+                isStrongAnomaly = true,
+                isConfirmedUnregistered = false,
+            )
             recordDiagnosticEvent("soft-offline-pending", "Relay reported host offline; rechecking before UI flip")
             return result
         }
@@ -1560,6 +1574,15 @@ public class ConnectionDomainStore(
         val probeResolvedAtMs = currentTimeMillis()
         if (result.isSelectedHostOnline) {
             reconnectAttempt = 0
+            if (stateAtStart.activeHost?.channel == RemoteConnectionChannel.DIRECT_HOST) {
+                heartbeatArbiter.recordTargetBusinessEvidence(
+                    hostId = probeHostKey,
+                    kind = ConnectionEvidenceKind.TARGET_BUSINESS_RPC,
+                    isCacheHit = false,
+                    isHeadersOnly = false,
+                    nowMs = probeResolvedAtMs,
+                )
+            }
             recordConfirmedHostOnline(result.activeRelayInstance?.uuid ?: probeStartedHostId, probeResolvedAtMs)
             for (inst in result.availableRelayInstances) {
                 if (inst.status.isReachable) {
@@ -2136,6 +2159,11 @@ public class ConnectionDomainStore(
             code = if (isAuthError) "auth-expired" else "hosts-offline",
             detail = resolvedMsg ?: "Hosts marked offline",
         )
+        if (isAuthError) {
+            heartbeatArbiter.setAuthExpired(true)
+        } else if (!activeHostId.isNullOrBlank()) {
+            heartbeatArbiter.markTargetOffline(activeHostId)
+        }
         _state.update { prev ->
             val channel = prev.activeHost?.channel
             val nextCloudOnline = preserveCloudOnline &&
@@ -2214,6 +2242,9 @@ public class ConnectionDomainStore(
             code = "instance-offline",
             detail = errorMessage ?: "Instance marked offline",
         )
+        if (!effectiveTargetId.isNullOrBlank()) {
+            heartbeatArbiter.markTargetOffline(effectiveTargetId)
+        }
         _state.update { prev ->
             val targetId = instanceUuid?.takeIf { it.isNotBlank() } ?: prev.activeHost?.instanceId
             val nextRelayInstances = prev.availableRelayInstances.map { inst ->
@@ -2449,6 +2480,7 @@ public class ConnectionDomainStore(
     public suspend fun close() {
         connectGeneration += 1
         heartbeatArbiter.advanceGeneration("close")
+        heartbeatArbiter.close()
         isOptimisticInitialPairing = false
         stopNetworkMonitoring()
         replaceClient(null)
@@ -2492,6 +2524,7 @@ public class ConnectionDomainStore(
 
     private suspend fun replaceClient(next: AntigravityKmpRpcClient?) {
         next?.heartbeatArbiter = heartbeatArbiter
+        next?.taskScheduler = taskScheduler
         val previous = clientMutex.withLock {
             val prev = currentClient
             currentClient = next
@@ -2693,6 +2726,7 @@ public class ConnectionDomainStore(
 
     private suspend fun attachPersistedCapabilities(client: AntigravityKmpRpcClient) {
         client.heartbeatArbiter = heartbeatArbiter
+        client.taskScheduler = taskScheduler
         val persisted = loadPersistedStrippedFieldsByHost()
         if (persisted.isNotEmpty()) {
             client.seedStrippedFieldsByHost(persisted)

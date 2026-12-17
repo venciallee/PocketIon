@@ -7,6 +7,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.Throws
 
 /**
@@ -443,7 +444,9 @@ public class UnifiedTaskNetworkScheduler(
     public suspend fun <T> executeWithBackoff(
         descriptor: ScheduledTaskDescriptor,
         maxAttempts: Int = 2,
-        backoffDelayMs: (attempt: Int) -> Long = { 250L },
+        backoffDelayMs: (attempt: Int) -> Long = { attempt ->
+            OperationBudgetPolicy.jitteredDelayMs(baseMs = 250L * attempt.coerceAtLeast(1))
+        },
         shouldRetry: (Throwable) -> Boolean = { it !is CancellationException && it !is SchedulerRejectedException },
         delayFn: suspend (Long) -> Unit = { delay(it) },
         block: suspend (attempt: Int, permit: SchedulerPermit) -> T,
@@ -451,6 +454,13 @@ public class UnifiedTaskNetworkScheduler(
         val attempts = maxAttempts.coerceAtLeast(1)
         var lastError: Throwable? = null
         for (attempt in 1..attempts) {
+            val nowBefore = clockMs()
+            if (descriptor.deadlineMs != null && nowBefore >= descriptor.deadlineMs) {
+                throw lastError ?: SchedulerRejectedException(
+                    reason = SchedulerRejectReason.DEADLINE_EXPIRED,
+                    message = "Task ${descriptor.rpcMethod} exhausted deadline before attempt $attempt",
+                )
+            }
             try {
                 return execute(descriptor) { permit ->
                     block(attempt, permit)
@@ -463,9 +473,14 @@ public class UnifiedTaskNetworkScheduler(
                     throw e
                 }
                 // Permit is ALREADY released by execute()'s finally block before sleeping!
-                val waitMs = backoffDelayMs(attempt).coerceAtLeast(0L)
-                if (waitMs > 0L) {
-                    delayFn(waitMs)
+                val rawWaitMs = backoffDelayMs(attempt).coerceAtLeast(0L)
+                val nowAfter = clockMs()
+                val deadline = descriptor.deadlineMs
+                if (deadline != null && nowAfter + rawWaitMs >= deadline) {
+                    throw e
+                }
+                if (rawWaitMs > 0L) {
+                    delayFn(rawWaitMs)
                 }
             }
         }
@@ -526,7 +541,38 @@ public class UnifiedTaskNetworkScheduler(
         }
 
         return try {
-            gate.await()
+            val deadline = descriptor.deadlineMs
+            if (deadline != null && !gate.isCompleted) {
+                val remaining = (deadline - clockMs()).coerceAtLeast(1L)
+                val awaited = withTimeoutOrNull(remaining) { gate.await() }
+                if (awaited != null) {
+                    awaited
+                } else {
+                    var grantedLate: SchedulerPermit? = null
+                    withContext(NonCancellable) {
+                        mutex.withLock {
+                            val removed = waitQueue.removeAll { it.seq == entry.seq }
+                            if (removed) {
+                                totalRejected += 1L
+                                if (descriptor.isSpeculative) {
+                                    expiredSpeculativeDropped += 1L
+                                }
+                            } else if (gate.isCompleted && !gate.isCancelled) {
+                                grantedLate = runCatching { gate.getCompleted() }.getOrNull()
+                                if (grantedLate != null) {
+                                    releasePermitLocked(grantedLate!!.permitId, clockMs())
+                                }
+                            }
+                        }
+                    }
+                    throw SchedulerRejectedException(
+                        reason = SchedulerRejectReason.DEADLINE_EXPIRED,
+                        message = "Task ${descriptor.rpcMethod} expired while queued",
+                    )
+                }
+            } else {
+                gate.await()
+            }
         } catch (e: CancellationException) {
             withContext(NonCancellable) {
                 mutex.withLock {

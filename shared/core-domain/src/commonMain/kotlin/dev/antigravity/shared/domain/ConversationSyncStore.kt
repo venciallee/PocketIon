@@ -22,8 +22,13 @@ import dev.antigravity.shared.protocol.BackendHandshakeResult
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import dev.antigravity.shared.protocol.FederatedWorkspaceSyncResult
 import dev.antigravity.shared.protocol.JsonStepAndSummaryDecoder
+import dev.antigravity.shared.protocol.NetworkOperationContext
+import dev.antigravity.shared.protocol.OperationBudgetPolicy
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
+import dev.antigravity.shared.protocol.SchedulerTaskIntent
+import dev.antigravity.shared.protocol.WorkspaceProbeSource
 import dev.antigravity.shared.protocol.currentTimeMillis
+import dev.antigravity.shared.protocol.withNetworkOperationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -32,12 +37,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.Throws
 
 public data class SummaryStatusTransition(
@@ -95,14 +102,32 @@ public class ConversationSyncStore(
     private val clearEpoch = MutableStateFlow(0L)
     internal var summaryStreamRetryDelaysMs: LongArray = longArrayOf(1_500L, 5_000L)
     internal var summaryStreamDegradedRetryDelayMs: Long = ConnectionPowerPolicy.STREAM_SHORT_POLL_DEGRADED_RETRY_MS
+    internal var summaryStreamBackoffScheduleMs: LongArray = OperationBudgetPolicy.SUMMARY_STREAM_BACKOFF_SCHEDULE_MS
+    internal var summaryStreamStabilityWindowMs: Long = OperationBudgetPolicy.SUMMARY_STREAM_STABILITY_WINDOW_MS
     internal var activeStreamSilenceWatchdogMs: Long = ConnectionPowerPolicy.STREAM_ACTIVE_SILENCE_WATCHDOG_MS
     internal var idleStreamSilenceProbeMs: Long = ConnectionPowerPolicy.STREAM_IDLE_SILENCE_PROBE_MS
     internal var streamFirstFrameTimeoutMs: Long = ConnectionPowerPolicy.STREAM_FIRST_FRAME_TIMEOUT_MS
+    internal var clockMsProvider: () -> Long = { currentTimeMillis() }
+    internal var jitterRandomUnit: () -> Double = { kotlin.random.Random.nextDouble() }
+    @kotlin.concurrent.Volatile
+    public var enableFastRecoveryAcceleration: Boolean = true
+    @kotlin.concurrent.Volatile
+    internal var summaryStreamOpenAttemptCount: Int = 0
+        private set
+    @kotlin.concurrent.Volatile
+    internal var summaryStreamFirstFrameSuccessCount: Int = 0
+        private set
+    @kotlin.concurrent.Volatile
+    internal var summaryStreamStableRecoveryCount: Int = 0
+        private set
     @kotlin.concurrent.Volatile
     internal var summaryStreamSilenceRecycleCount: Int = 0
         private set
     @kotlin.concurrent.Volatile
     internal var summaryStreamFirstFrameTimeoutCount: Int = 0
+        private set
+    @kotlin.concurrent.Volatile
+    internal var summaryStreamFastRecoveryEligibleHitCount: Int = 0
         private set
     @kotlin.concurrent.Volatile
     internal var summaryStreamFastRecoveryCount: Int = 0
@@ -112,13 +137,21 @@ public class ConversationSyncStore(
         private set
 
     internal fun formatSummaryStreamCountersForDiagnostics(): String? {
-        val total = summaryStreamSilenceRecycleCount +
+        val total = summaryStreamOpenAttemptCount +
+            summaryStreamFirstFrameSuccessCount +
+            summaryStreamStableRecoveryCount +
+            summaryStreamSilenceRecycleCount +
             summaryStreamFirstFrameTimeoutCount +
+            summaryStreamFastRecoveryEligibleHitCount +
             summaryStreamFastRecoveryCount +
             summaryStreamReconnectCatchUpCount
         if (total == 0) return null
-        return "Summary Stream: silenceRecycle=$summaryStreamSilenceRecycleCount " +
+        return "Summary Stream: opens=$summaryStreamOpenAttemptCount " +
+            "firstFrame=$summaryStreamFirstFrameSuccessCount " +
+            "stable=$summaryStreamStableRecoveryCount " +
+            "silenceRecycle=$summaryStreamSilenceRecycleCount " +
             "firstFrameTimeout=$summaryStreamFirstFrameTimeoutCount " +
+            "fastRecoveryEligible=$summaryStreamFastRecoveryEligibleHitCount " +
             "fastRecovery=$summaryStreamFastRecoveryCount " +
             "reconnectCatchUp=$summaryStreamReconnectCatchUpCount"
     }
@@ -506,20 +539,25 @@ public class ConversationSyncStore(
                 coroutineScope {
                     for ((targetUuid, targetHostName) in effectiveTargets) {
                         val targetKey = targetUuid ?: "direct"
+                        val targetHealthKey = targetUuid?.takeIf { it.isNotBlank() } ?: host.instanceId.ifBlank { "default" }
                         val isPrimaryTarget = targetUuid == null || targetUuid == host.instanceId
                         launch {
                             var consecutiveErrors = 0
                             var wasDegraded = false
                             var needsReconnectCatchUp = false
                             while (isActive) {
+                                summaryStreamOpenAttemptCount += 1
                                 var receivedFrame = false
-                                val streamOpenedAtMs = currentTimeMillis()
+                                var stabilizedThisAttempt = false
+                                val streamOpenedAtMs = clockMsProvider()
+                                var firstFrameAtMs = 0L
                                 var lastFrameAtMs = streamOpenedAtMs
                                 var recycledByWatchdog = false
                                 var firstFrameTimedOut = false
                                 var collectorFailure: Throwable? = null
                                 try {
                                     coroutineScope {
+                                        var stabilityJob: Job? = null
                                         val collectorJob = launch {
                                             try {
                                                 client.subscribeEnvelopeStream(
@@ -530,10 +568,38 @@ public class ConversationSyncStore(
                                                     if (summaryStreamGeneration.value != capturedStreamGeneration) {
                                                         return@collect
                                                     }
+                                                    val nowFrameMs = clockMsProvider()
                                                     val isFirstFrameOfAttempt = !receivedFrame
                                                     receivedFrame = true
-                                                    lastFrameAtMs = currentTimeMillis()
-                                                    consecutiveErrors = 0
+                                                    lastFrameAtMs = nowFrameMs
+                                                    if (isFirstFrameOfAttempt) {
+                                                        firstFrameAtMs = nowFrameMs
+                                                        summaryStreamFirstFrameSuccessCount += 1
+                                                        if (consecutiveErrors > 0 || wasDegraded) {
+                                                            if (summaryStreamStabilityWindowMs <= 0L) {
+                                                                consecutiveErrors = 0
+                                                                stabilizedThisAttempt = true
+                                                                summaryStreamStableRecoveryCount += 1
+                                                            } else if (stabilityJob == null) {
+                                                                stabilityJob = launch {
+                                                                    delay(summaryStreamStabilityWindowMs)
+                                                                    if (isActive && summaryStreamGeneration.value == capturedStreamGeneration) {
+                                                                        consecutiveErrors = 0
+                                                                        stabilizedThisAttempt = true
+                                                                        summaryStreamStableRecoveryCount += 1
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    } else if (!stabilizedThisAttempt &&
+                                                        (consecutiveErrors > 0 || wasDegraded) &&
+                                                        firstFrameAtMs > 0L &&
+                                                        (nowFrameMs - firstFrameAtMs) >= summaryStreamStabilityWindowMs
+                                                    ) {
+                                                        consecutiveErrors = 0
+                                                        stabilizedThisAttempt = true
+                                                        summaryStreamStableRecoveryCount += 1
+                                                    }
                                                     client.recordEffectiveDesktopStreamActivity(targetUuid ?: host.instanceId)
                                                     client.heartbeatArbiter?.recordSummaryProgress(lastFrameAtMs)
                                                     onStreamActivity?.invoke()
@@ -625,7 +691,7 @@ public class ConversationSyncStore(
                                                     ).coerceAtLeast(20L)
                                                     delay(checkIntervalMs)
                                                     if (!isActive || !collectorJob.isActive) break
-                                                    val nowMs = currentTimeMillis()
+                                                    val nowMs = clockMsProvider()
                                                     if (!receivedFrame) {
                                                         // First-frame (TTFB) watchdog: if a VPN proxy blackholes the stream
                                                         // before byte 0, fail fast into HTTPS short-polling fallback instead of waiting 180s.
@@ -651,7 +717,8 @@ public class ConversationSyncStore(
                                                     }
                                                     if (stillHasRunning) {
                                                         // Active conversation with a dead-silent push stream:
-                                                        // recycle streaming pool immediately to break half-open VPN/iOS zombies.
+                                                        // cancel & rebuild this target's subscription; request a
+                                                        // streaming-only pool reset (rate-limited to 60s, never unary/interactive).
                                                         recycledByWatchdog = true
                                                         summaryStreamSilenceRecycleCount += 1
                                                         try {
@@ -670,25 +737,41 @@ public class ConversationSyncStore(
                                                     } else {
                                                         // Idle host: verify route with a single lightweight bounded probe;
                                                         // keep the stream open if healthy to avoid false-positive churn.
+                                                        var probeErr: Throwable? = null
                                                         val probeOk = try {
-                                                            client.getWorkspaceInfos(
-                                                                instanceUuidOverride = targetUuid,
-                                                                perCallTimeoutMs = 8_000L,
-                                                            )
+                                                            withNetworkOperationContext(
+                                                                NetworkOperationContext(
+                                                                    logicalOpId = client.operationTrace.nextOperationId(),
+                                                                    intent = SchedulerTaskIntent.ESSENTIAL_SUMMARY_SYNC,
+                                                                    originalTargetHostId = targetUuid,
+                                                                    actualTargetHostId = targetUuid,
+                                                                    monotonicDeadlineMs = clockMsProvider() + 8_000L,
+                                                                    probeSource = WorkspaceProbeSource.IDLE_STREAM_WATCHDOG,
+                                                                ),
+                                                            ) {
+                                                                client.getWorkspaceInfos(
+                                                                    instanceUuidOverride = targetUuid,
+                                                                    perCallTimeoutMs = 8_000L,
+                                                                )
+                                                            }
                                                             true
                                                         } catch (ce: CancellationException) {
                                                             throw ce
-                                                        } catch (_: Throwable) {
+                                                        } catch (err: Throwable) {
+                                                            probeErr = err
                                                             false
                                                         }
                                                         if (!probeOk) {
                                                             recycledByWatchdog = true
                                                             summaryStreamSilenceRecycleCount += 1
                                                             try {
+                                                                // P0-C: NEVER reset unary pool on an idle stream watchdog probe failure.
                                                                 client.resetTransportConnectionPool(
                                                                     reason = "summary_stream_idle_probe_failed",
                                                                     force = false,
                                                                     includeStreaming = true,
+                                                                    includeUnary = false,
+                                                                    error = probeErr,
                                                                 )
                                                             } catch (ce: CancellationException) {
                                                                 throw ce
@@ -697,7 +780,7 @@ public class ConversationSyncStore(
                                                             collectorJob.cancel()
                                                             break
                                                         } else {
-                                                            lastFrameAtMs = currentTimeMillis()
+                                                            lastFrameAtMs = clockMsProvider()
                                                         }
                                                     }
                                                 }
@@ -708,11 +791,13 @@ public class ConversationSyncStore(
 
                                         collectorJob.join()
                                         watchdogJob?.cancel()
+                                        stabilityJob?.cancel()
                                     }
                                     collectorFailure?.let { throw it }
                                     if (!isActive) break
                                     if (recycledByWatchdog) {
                                         needsReconnectCatchUp = true
+                                        client.recordSummaryStreamFailure(targetUuid, failedAtMs = clockMsProvider())
                                         val (anyHealthy, anyDegraded) = healthMutex.withLock {
                                             healthyTargetKeys.remove(targetKey)
                                             healthyTargetKeys.isNotEmpty() to (degradedTargetKeys.isNotEmpty() && healthyTargetKeys.isEmpty())
@@ -728,6 +813,7 @@ public class ConversationSyncStore(
                                     }
                                     if (!receivedFrame) {
                                         needsReconnectCatchUp = true
+                                        client.recordSummaryStreamFailure(targetUuid, failedAtMs = clockMsProvider())
                                         val (anyHealthy, anyDegraded) = healthMutex.withLock {
                                             healthyTargetKeys.remove(targetKey)
                                             healthyTargetKeys.isNotEmpty() to (degradedTargetKeys.isNotEmpty() && healthyTargetKeys.isEmpty())
@@ -738,23 +824,14 @@ public class ConversationSyncStore(
                                                 isUsingShortPollingFallback = anyDegraded,
                                             )
                                         }
-                                        try {
-                                            client.resetTransportConnectionPool(
-                                                reason = "summary_stream_empty_eof",
-                                                force = false,
-                                                includeStreaming = true,
-                                                includeUnary = false,
-                                            )
-                                        } catch (cancelErr: CancellationException) {
-                                            throw cancelErr
-                                        } catch (_: Throwable) {
-                                        }
                                     }
                                     delay(cleanEofDelayMs)
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Throwable) {
+                                    val failedAtMs = clockMsProvider()
                                     needsReconnectCatchUp = true
+                                    client.recordSummaryStreamFailure(targetUuid, failedAtMs = failedAtMs)
                                     val isDefiniteFatal = (e is AntigravityRpcError.Unauthorized) ||
                                         ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
                                     consecutiveErrors += 1
@@ -790,15 +867,16 @@ public class ConversationSyncStore(
                                     }
                                     if (!isActive) break
                                     if (!isDefiniteFatal) {
-                                        // Evict only the streaming socket pool on summary stream errors so
-                                        // single stream drops / TTFB timeouts / Desktop tunnel errors never
-                                        // tear down a healthy unary HTTP/2 connection pool.
+                                        // P0-C: Pass `error = e` so non-transport errors (ordinary HTTP 5xx/503/504,
+                                        // target offline, first-frame TTFB timeouts) are suppressed instead of resetting
+                                        // the streaming pool; genuine broken sockets remain rate-limited to 1/60s.
                                         try {
                                             client.resetTransportConnectionPool(
                                                 reason = "summary_stream_error",
                                                 force = false,
                                                 includeStreaming = true,
                                                 includeUnary = false,
+                                                error = e,
                                             )
                                         } catch (cancelErr: CancellationException) {
                                             throw cancelErr
@@ -806,27 +884,59 @@ public class ConversationSyncStore(
                                         }
                                     }
                                     if (enterShortPollingFallback) {
-                                        // Sleep in short slices while in degraded HTTPS short-polling fallback so
-                                        // 2 consecutive fast (<2s) core HTTPS successes accelerate stream recovery
-                                        // without waiting the full 60s timer.
-                                        var remainingMs = summaryStreamDegradedRetryDelayMs.coerceAtLeast(0L)
-                                        val sliceMs = minOf(remainingMs, 1_000L).coerceAtLeast(25L)
-                                        while (isActive && remainingMs > 0L) {
-                                            val step = minOf(remainingMs, sliceMs)
-                                            delay(step)
-                                            remainingMs -= step
-                                            if (isActive && client.hasFastHealthyLinkForStreamRecovery()) {
+                                        // P0-A: Progressive per-target backoff with jitter + event-driven wakeup
+                                        // (single cancellable deadline timer, ZERO 1s polling loop). Only new
+                                        // target-scoped non-cached end-to-end successes recorded strictly AFTER
+                                        // `failedAtMs` may accelerate recovery, and each evidence pair is consumed ONCE.
+                                        val ladderIdx = (consecutiveErrors - 1).coerceIn(
+                                            0,
+                                            summaryStreamBackoffScheduleMs.lastIndex.coerceAtLeast(0),
+                                        )
+                                        val baseWaitMs = minOf(
+                                            summaryStreamBackoffScheduleMs.getOrElse(ladderIdx) { summaryStreamDegradedRetryDelayMs },
+                                            summaryStreamDegradedRetryDelayMs.coerceAtLeast(1_000L),
+                                        )
+                                        val waitMs = OperationBudgetPolicy.jitteredDelayMs(
+                                            baseMs = baseWaitMs,
+                                            randomUnit = jitterRandomUnit,
+                                        )
+                                        if (enableFastRecoveryAcceleration && waitMs > 0L) {
+                                            if (client.tryConsumeFastRecoveryEvidence(targetUuid = targetUuid, failedAtMs = failedAtMs)) {
+                                                summaryStreamFastRecoveryEligibleHitCount += 1
                                                 summaryStreamFastRecoveryCount += 1
-                                                break
+                                            } else {
+                                                withTimeoutOrNull(waitMs) {
+                                                    client.fastRecoveryWakeupFlow.first { wakeupHostKey ->
+                                                        if (wakeupHostKey != targetHealthKey) {
+                                                            false
+                                                        } else {
+                                                            val consumed = client.tryConsumeFastRecoveryEvidence(
+                                                                targetUuid = targetUuid,
+                                                                failedAtMs = failedAtMs,
+                                                            )
+                                                            if (consumed) {
+                                                                summaryStreamFastRecoveryEligibleHitCount += 1
+                                                                summaryStreamFastRecoveryCount += 1
+                                                            }
+                                                            consumed
+                                                        }
+                                                    }
+                                                }
                                             }
+                                        } else if (waitMs > 0L) {
+                                            delay(waitMs)
                                         }
                                     } else {
                                         val idx = (consecutiveErrors - 1).coerceIn(
                                             0,
                                             summaryStreamRetryDelaysMs.lastIndex.coerceAtLeast(0),
                                         )
-                                        val backoffMs = summaryStreamRetryDelaysMs.getOrElse(idx) { 5_000L }
-                                        delay(backoffMs)
+                                        val baseBackoffMs = summaryStreamRetryDelaysMs.getOrElse(idx) { 5_000L }
+                                        val jitteredBackoffMs = OperationBudgetPolicy.jitteredDelayMs(
+                                            baseMs = baseBackoffMs,
+                                            randomUnit = jitterRandomUnit,
+                                        )
+                                        delay(jitteredBackoffMs)
                                     }
                                 }
                             }

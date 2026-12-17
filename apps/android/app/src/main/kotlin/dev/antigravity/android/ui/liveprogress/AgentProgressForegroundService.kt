@@ -215,7 +215,18 @@ class AgentProgressForegroundService : Service() {
                         )
                         delay((intervalSec * 1_000.0).toLong())
                         if (!isActive || !liveSyncOwnershipActive || AppGraph.isAppInForeground) break
-                        val refreshed = coordinator.refreshActiveLiveProgressIfNeeded()
+                        // Avoid duplicating KMP's active summary stream / heartbeat when local stream is
+                        // already healthy and no Cloud active tasks need polling.
+                        val snapNow = coordinator.liveProgressSnapshot()
+                        val hasCloudActive = coordinator.syncState.value.summaries.any { s ->
+                            s.isCloud && (s.status == dev.antigravity.shared.model.CortexStepStatus.IN_PROGRESS ||
+                                s.status == dev.antigravity.shared.model.CortexStepStatus.WAITING)
+                        }
+                        val refreshed = if (!coordinator.syncState.value.isStreamHealthy || hasCloudActive) {
+                            coordinator.refreshActiveLiveProgressIfNeeded()
+                        } else {
+                            snapNow
+                        }
                         mainHandler.post {
                             if (liveSyncOwnershipActive && !AppGraph.isAppInForeground) {
                                 applyObservedSnapshot(refreshed)

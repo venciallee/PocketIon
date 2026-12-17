@@ -239,21 +239,43 @@ class RelayStabilityAndStaleApprovalTest {
                 relayTargets = listOf(instanceUuid to "demo-mac"),
             )
 
-            // Wait briefly for at least 1 stream error & pool reset cycle
+            // Wait briefly for at least 1 stream error cycle (HTTP 504 is a server response, NOT
+            // a proven local socket break, so P0-C suppresses pool resets on ordinary HTTP 504).
             var waited = 0
-            while (client.streamingPoolResetCount == 0 && waited < 40) {
+            while (streamAttempts == 0 && waited < 40) {
                 delay(25L)
                 waited += 1
             }
+            delay(80L)
             syncStore.stopSummarySubscriptionStream()
 
             assertTrue(streamAttempts >= 1, "Expected at least one summary stream attempt")
-            assertTrue(client.streamingPoolResetCount >= 1, "Expected streaming pool recycle on summary stream error")
             assertEquals(
                 0,
                 client.unaryPoolResetCount,
                 "Summary stream errors MUST NOT reset the healthy unary HTTP/2 pool",
             )
+            assertEquals(
+                0,
+                client.streamingPoolResetCount,
+                "Ordinary HTTP 504 summary stream error MUST NOT reset shared streaming pool (P0-C)",
+            )
+            assertTrue(
+                client.suppressedPoolResetCount >= 1,
+                "Expected suppressed non-transport pool reset to be counted in diagnostics",
+            )
+
+            // Positive P0-C check: a genuine underlying broken socket resets ONLY the streaming pool
+            // while preserving the healthy unary HTTP/2 pool.
+            client.resetTransportConnectionPool(
+                reason = "summary_stream_error",
+                force = false,
+                includeStreaming = true,
+                includeUnary = false,
+                error = RuntimeException("connection reset by peer"),
+            )
+            assertEquals(1, client.streamingPoolResetCount, "Proven broken socket must reset streaming pool")
+            assertEquals(0, client.unaryPoolResetCount, "Streaming-only broken socket reset must preserve unary pool")
             val report = trace.formatReportLines(nowMs = currentTimeMillis()).joinToString("\n")
             assertTrue(report.contains("summary_stream_error(stream)="), "Expected stream-only reset label in report: $report")
         }

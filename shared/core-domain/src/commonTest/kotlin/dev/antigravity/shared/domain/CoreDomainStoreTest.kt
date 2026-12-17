@@ -3690,7 +3690,7 @@ class CoreDomainStoreTest {
             assertFalse(failedSend.dispatchedLive)
             assertFalse(failedSend.queuedInOutbox, "Cloud failure with reachable device network must NOT hide in Outbox")
             assertEquals(0, storage.loadPendingOutbox().size)
-            assertEquals(4, stateLock.withLock { startAttempts }, "StartCascade must run 1 initial + 3 retries = 4 attempts")
+            assertEquals(1, stateLock.withLock { startAttempts }, "Non-idempotent StartCascade must run 1 attempt without blind RPC retries")
             assertNotNull(coordinator.chatState.value.stepLoadErrorText, "Failed Cloud send must inform user immediately")
             assertNotNull(coordinator.chatState.value.lastFailedSendByCascadeId[draftId])
 
