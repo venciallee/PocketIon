@@ -739,6 +739,31 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
 @MainActor
 final class AntigravityInteractiveUITests: XCTestCase {
 
+    /// CI diagnostics: Batch E2E only exposes the text log, so dump the foreground app's
+    /// accessibility hierarchy once per test at the first recorded failure. This turns a bare
+    /// "No matches found" into the identifiers that were actually on screen.
+    private var didDumpHierarchyForCurrentTest = false
+
+    override func setUp() {
+        super.setUp()
+        didDumpHierarchyForCurrentTest = false
+    }
+
+    override func record(_ issue: XCTIssue) {
+        if !didDumpHierarchyForCurrentTest {
+            didDumpHierarchyForCurrentTest = true
+            MainActor.assumeIsolated {
+                let app = XCUIApplication()
+                if app.state == .runningForeground {
+                    print("=== [UITEST-HIERARCHY] \(name) — first failure: \(issue.compactDescription) ===")
+                    print(app.debugDescription)
+                    print("=== [UITEST-HIERARCHY-END] ===")
+                }
+            }
+        }
+        super.record(issue)
+    }
+
     private func launchLiveApp(serverPort: UInt16, hostName: String = "MacBook-Pro-Live") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["ANTIGRAVITY_BACKEND_URL"] = "http://127.0.0.1:\(serverPort)"
