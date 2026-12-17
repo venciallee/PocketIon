@@ -560,11 +560,15 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
             }
 
             if !remainingAttachmentCapsules.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: PocketIonSpacing.s6) {
-                        ForEach(remainingAttachmentCapsules, id: \.self) { capsule in
-                            PromptCapsulePillView(capsule: capsule)
-                        }
+                let capsulesRow = HStack(spacing: PocketIonSpacing.s6) {
+                    ForEach(remainingAttachmentCapsules, id: \.self) { capsule in
+                        PromptCapsulePillView(capsule: capsule)
+                    }
+                }
+                ViewThatFits(in: .horizontal) {
+                    capsulesRow
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        capsulesRow
                     }
                 }
             } else if trimmedText.isEmpty {

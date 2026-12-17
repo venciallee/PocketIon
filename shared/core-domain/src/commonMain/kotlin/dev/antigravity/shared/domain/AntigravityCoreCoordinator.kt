@@ -96,6 +96,8 @@ import dev.antigravity.shared.protocol.HostCapability
 import dev.antigravity.shared.protocol.HostReachabilityProbeResult
 import dev.antigravity.shared.protocol.PreloadDiagnosticOutcome
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
+import dev.antigravity.shared.protocol.ReadInvalidationReason
+import dev.antigravity.shared.protocol.ReadRequestPriority
 import dev.antigravity.shared.protocol.RelayInstanceInfo
 import dev.antigravity.shared.protocol.RelayInstanceStatus
 import dev.antigravity.shared.protocol.RelayNetworkTrace
@@ -318,6 +320,17 @@ public class AntigravityCoreCoordinator(
 
     /** Unified P0..P5 task & network scheduler governing per-host budgets and speculative gating. */
     public val taskScheduler: UnifiedTaskNetworkScheduler = UnifiedTaskNetworkScheduler()
+
+    /**
+     * Unified monotonic-clock history paging & prefetch policy/engine coordinating post-entry idle,
+     * scroll-toward-older, and explicit top/retry triggers through one coalesced in-flight table.
+     */
+    public val historyPagingEngine: ChatHistoryScrollPagingEngine by lazy {
+        ChatHistoryScrollPagingEngine(
+            taskScheduler = taskScheduler,
+            dispatcher = workDispatcher,
+        )
+    }
 
     /** Bounded end-side decode/I/O/UI backpressure controller wired to [taskScheduler]. */
     public val streamBackpressureController: StreamBackpressureController = StreamBackpressureController(
@@ -2620,6 +2633,490 @@ public class AntigravityCoreCoordinator(
         showLatestSyncIndicator = false,
     )
 
+    private fun buildHistoryPagingTransport(
+        budgetOverride: OperationDeadlineBudget? = null,
+        isSpeculativeOverride: Boolean? = null,
+    ): ChatHistoryPagingTransport = object : ChatHistoryPagingTransport {
+        override suspend fun currentScope(
+            cascadeId: String,
+            instanceUuidOverride: String?,
+            isCloud: Boolean,
+        ): ChatPagingScopeKey {
+            val conn = connectionStore.state.value
+            val client = connectionStore.activeClient()
+            val summary = conversationSyncStore.state.value.summaries.firstOrNull {
+                it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+            }
+            val resolvedCloud = isCloud || isSummaryCloudRuntime(cascadeId, summary)
+            val resolvedTargetUuid = resolveLiveRelayTargetUuid(
+                rawUuid = instanceUuidOverride ?: summary?.originInstanceUuid,
+                hintHostName = summary?.originHostName,
+                conn = conn,
+            )
+            val activeHost = conn.activeHost
+            val channelLabel = when {
+                resolvedCloud -> "direct-cloud"
+                activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY -> "cloud-relay"
+                else -> "direct-lan"
+            }
+            return ChatPagingScopeKey(
+                accountKey = client?.readAccountContextHash()?.takeIf { it.isNotEmpty() } ?: "default",
+                channel = channelLabel,
+                hostId = resolvedTargetUuid
+                    ?: activeHost?.instanceId?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: activeHost?.endpointUrl
+                    ?: "default-host",
+                cascadeId = cascadeId,
+                connectionGeneration = hostSwitchGeneration + relayOfflineEpoch.value,
+                dataVersion = chatStore.historyEpochVersion(cascadeId),
+            )
+        }
+
+        override suspend fun currentNetworkTier(): NetworkQualityTier = currentNetworkBudget().tier
+
+        override suspend fun currentEnvironmentState(cascadeId: String, isCloud: Boolean): ChatPagingEnvironmentState {
+            val conn = connectionStore.state.value
+            val budget = currentNetworkBudget()
+            val summary = conversationSyncStore.state.value.summaries.firstOrNull {
+                it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+            }
+            val resolvedCloud = isCloud || isSummaryCloudRuntime(cascadeId, summary)
+            val isStreaming = summary?.status == CortexStepStatus.IN_PROGRESS ||
+                (liveChatStreamCascadeId == cascadeId && liveChatStreamJob?.isActive == true &&
+                    chatStore.state.value.stepsByCascadeId[cascadeId]?.lastOrNull()?.status == CortexStepStatus.IN_PROGRESS)
+            val client = connectionStore.activeClient()
+            val recSteps = client?.networkQualityTracker?.effectiveStepWindow(
+                requestedSteps = budget.historyPageSteps,
+                budget = budget,
+                isPreload = false,
+                cascadeId = cascadeId,
+            ) ?: budget.historyPageSteps
+            return ChatPagingEnvironmentState(
+                networkTier = budget.tier,
+                adjacentPagePrefetchDepth = budget.adjacentPagePrefetchDepth,
+                recommendedRemotePageSteps = recSteps.coerceAtLeast(5),
+                isNetworkReachable = conn.isDeviceNetworkReachable && !conn.isNetworkingSuspended && conn.isConnected,
+                isLowPowerMode = powerStateProvider.isLowPowerModeEnabled,
+                isThermalThrottled = powerStateProvider.isThermalThrottled,
+                isMemoryUnderPressure = powerStateProvider.isMemoryUnderPressure,
+                isCircuitBreakerOpen = streamBackpressureController.diagnosticsSnapshotUnsafe().isBackpressureActive,
+                enableSpeculativePreload = ConnectionPowerPolicy.enableSpeculativePreload,
+                isCascadeStreaming = isStreaming,
+                isCloudSession = resolvedCloud,
+                isVerificationMode = isVerificationMode,
+                isAppInForeground = isAppInForegroundState.value,
+                isInitialStepsLoading = false,
+                isAwaitingHistoricalPrefix = false,
+                isPullRefreshing = false,
+            )
+        }
+
+        override suspend fun currentRecommendedPageSize(cascadeId: String): Int {
+            val budget = currentNetworkBudget()
+            val client = connectionStore.activeClient()
+            return client?.networkQualityTracker?.effectiveStepWindow(
+                requestedSteps = budget.historyPageSteps,
+                budget = budget,
+                isPreload = false,
+                cascadeId = cascadeId,
+            ) ?: budget.historyPageSteps
+        }
+
+        override suspend fun currentEstimatedBytesPerStep(cascadeId: String): Long =
+            connectionStore.activeClient()?.networkQualityTracker?.currentEwmaBytesPerStep(cascadeId)
+                ?: AdaptiveNetworkQualityTracker.DEFAULT_BYTES_PER_STEP
+
+        override fun cachedRangeSteps(cascadeId: String): List<CascadeStep> =
+            chatStore.cachedRangeSteps(cascadeId)
+
+        override fun visibleSteps(cascadeId: String): List<CascadeStep> =
+            chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
+
+        override fun recordStepsInRangeCache(cascadeId: String, steps: List<CascadeStep>) {
+            chatStore.recordConfirmedStepsInRangeCache(cascadeId, steps)
+        }
+
+        override fun applyMergedStepsToVisibleTimeline(
+            cascadeId: String,
+            mergedSteps: List<CascadeStep>,
+            knownTotalStepCount: Int,
+        ): List<CascadeStep> {
+            val totalHint = maxOf(knownTotalStepCount, CascadeStep.coveredStepExtent(mergedSteps))
+            chatStore.applyLiveSteps(
+                cascadeId = cascadeId,
+                steps = mergedSteps,
+                keepLoadingWhileBackfillingOlder = false,
+                totalLengthHint = totalHint,
+                isSnapshotComplete = CascadeStep.missingStepIntervals(mergedSteps, totalHint).isEmpty(),
+            )
+            return chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { mergedSteps }
+        }
+
+        override fun onExplicitLoadingStateChanged(cascadeId: String, isLoading: Boolean) {
+            if (isLoading) {
+                if (chatStore.state.value.activeCascadeId != cascadeId) {
+                    chatStore.setActiveCascade(cascadeId)
+                }
+                chatStore.setLoadingSteps(cascadeId, true)
+                activeForegroundSyncCount.update { it + 1 }
+            } else {
+                chatStore.clearLoadingState(cascadeId)
+                activeForegroundSyncCount.update { (it - 1).coerceAtLeast(0) }
+            }
+        }
+
+        override suspend fun fetchBoundedRange(
+            scope: ChatPagingScopeKey,
+            interval: dev.antigravity.shared.model.StepInterval,
+            knownStepCount: Int,
+            isCloud: Boolean,
+            instanceUuidOverride: String?,
+            priority: ReadRequestPriority,
+            graceMs: Long,
+        ): List<CascadeStep> {
+            val summary = conversationSyncStore.state.value.summaries.firstOrNull {
+                it.cascadeId == scope.cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, scope.cascadeId)
+            }
+            val resolvedCloud = isCloud || isSummaryCloudRuntime(scope.cascadeId, summary)
+            // HARD INVARIANT: Never fabricate total step count from `beforeStepIndex`!
+            // Pass strictly authoritative known total (0 when unknown).
+            val authoritativeKnownTotal = maxOf(knownStepCount, summary?.stepCount ?: 0)
+            val client = connectionStore.activeClient()
+                ?: throw AntigravityRpcError.HttpError(503, "Selected Antigravity Desktop host is offline")
+            client.operationTrace.recordCacheLookup(CacheLookupTier.MISS)
+            val conn = connectionStore.state.value
+            val resolvedTargetUuid = resolveLiveRelayTargetUuid(
+                rawUuid = instanceUuidOverride ?: summary?.originInstanceUuid,
+                hintHostName = summary?.originHostName,
+                conn = conn,
+            )
+            val isExplicit = priority.rank <= ReadRequestPriority.P1_ACTIVE_CHAT.rank
+            val isSpeculativeStage = isSpeculativeOverride ?: !isExplicit
+            val budget = budgetOverride ?: OperationDeadlineBudget(
+                kind = OperationDeadlineKind.HISTORY_PAGE_LOAD,
+                clockMs = deadlineClockMs,
+            )
+            return withContext(workDispatcher) {
+                val uxHintJob = if (!isSpeculativeStage) {
+                    budget.uxHintAfterMs?.let { hintDelayMs ->
+                        launch {
+                            delay(hintDelayMs)
+                            if (budget.shouldShowUxHint()) {
+                                _historyPageUxHintActiveByCascadeId.update { it + scope.cascadeId }
+                            }
+                        }
+                    }
+                } else {
+                    null
+                }
+                try {
+                    val queueStartMs = deadlineClockMs()
+                    if (isExplicit) {
+                        preemptNonTargetPreloads(keepCascadeId = scope.cascadeId, targetCascadeId = scope.cascadeId)
+                    }
+                    val queueMs = (deadlineClockMs() - queueStartMs).coerceAtLeast(0L)
+                    if (queueMs > 0L) {
+                        budget.recordQueueWait(queueMs)
+                    }
+                    val isCloudRelay = conn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
+                    val hostKey = activeSchedulerHostKey(resolvedTargetUuid)
+                    var effectiveStartIndex = interval.startIndex
+                    val effectiveEndExclusive = interval.endIndexExclusive
+
+                    suspend fun executeBoundedPageStage(
+                        startIdx: Int,
+                        endIdxExclusive: Int,
+                        isShrinkRetry: Boolean,
+                    ): List<CascadeStep> {
+                        val stageTimeoutMs = budget.nextStageTimeoutMs()
+                        if (stageTimeoutMs <= 0L) {
+                            throw AntigravityRpcError.HttpError(
+                                statusCode = 504,
+                                body = "History page deadline budget exhausted (${budget.totalBudgetMs}ms)",
+                            )
+                        }
+                        val attemptStartMs = deadlineClockMs()
+                        try {
+                            val boxed = withTimeoutOrNull(stageTimeoutMs) {
+                                PageSliceBox(
+                                    client.fetchBoundedHistoryPage(
+                                        cascadeId = scope.cascadeId,
+                                        startIndex = startIdx,
+                                        endIndexExclusive = endIdxExclusive,
+                                        knownStepCount = authoritativeKnownTotal,
+                                        isCloud = resolvedCloud,
+                                        instanceUuidOverride = resolvedTargetUuid,
+                                        perCallTimeoutMs = stageTimeoutMs,
+                                        priority = priority,
+                                        dataVersion = scope.dataVersion,
+                                        graceMs = graceMs,
+                                    ),
+                                )
+                            }
+                            if (boxed == null) {
+                                currentCoroutineContext().ensureActive()
+                                val elapsedAttemptMs = (deadlineClockMs() - attemptStartMs).coerceAtLeast(0L)
+                                budget.recordAttempt(
+                                    attemptMs = elapsedAttemptMs,
+                                    stageTimeoutMs = stageTimeoutMs,
+                                    isShrinkRetry = isShrinkRetry,
+                                    succeeded = false,
+                                    failureTag = "stage-timeout",
+                                )
+                                throw AntigravityRpcError.HttpError(
+                                    statusCode = 504,
+                                    body = "History page timed out after ${stageTimeoutMs}ms",
+                                )
+                            }
+                            val elapsedAttemptMs = (deadlineClockMs() - attemptStartMs).coerceAtLeast(0L)
+                            budget.recordAttempt(
+                                attemptMs = elapsedAttemptMs,
+                                stageTimeoutMs = stageTimeoutMs,
+                                isShrinkRetry = isShrinkRetry,
+                                succeeded = true,
+                            )
+                            consecutiveLightTimeoutsByHostKey.update { it - hostKey }
+                            return boxed.steps
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            val elapsedAttemptMs = (deadlineClockMs() - attemptStartMs).coerceAtLeast(0L)
+                            val alreadyRecordedTimeout = e is AntigravityRpcError.HttpError &&
+                                e.statusCode == 504 &&
+                                e.message?.contains("History page timed out after") == true
+                            if (!alreadyRecordedTimeout) {
+                                val failureTag = when {
+                                    OperationDeadlineBudget.isTunnelUnavailableError(e) -> "tunnel-unavailable"
+                                    OperationDeadlineBudget.isCircuitOpenError(e) -> "circuit-open"
+                                    OperationDeadlineBudget.isTimeoutLikeError(e) -> "timeout"
+                                    else -> "error"
+                                }
+                                budget.recordAttempt(
+                                    attemptMs = elapsedAttemptMs,
+                                    stageTimeoutMs = stageTimeoutMs,
+                                    isShrinkRetry = isShrinkRetry,
+                                    succeeded = false,
+                                    failureTag = failureTag,
+                                )
+                            }
+                            throw e
+                        }
+                    }
+
+                    val slice = try {
+                        executeBoundedPageStage(
+                            startIdx = effectiveStartIndex,
+                            endIdxExclusive = effectiveEndExclusive,
+                            isShrinkRetry = false,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        val isTunnelUnavailable = OperationDeadlineBudget.isTunnelUnavailableError(e)
+                        val isCircuitOpen = OperationDeadlineBudget.isCircuitOpenError(e) ||
+                            (isCircuitOpenOverrideForTesting?.invoke(hostKey) == true)
+                        val isTimeoutLike = OperationDeadlineBudget.isTimeoutLikeError(e)
+                        val requestedSpan = effectiveEndExclusive - effectiveStartIndex
+                        val compactSpan = if (requestedSpan > 10) {
+                            (requestedSpan / 2).coerceAtLeast(5)
+                        } else {
+                            requestedSpan
+                        }
+                        if (isTimeoutLike || isTunnelUnavailable || isCircuitOpen) {
+                            val isTargetHealthy = !isTunnelUnavailable &&
+                                !isCircuitOpen &&
+                                (!isCloudRelay ||
+                                    resolvedTargetUuid.isNullOrBlank() ||
+                                    conn.isLocalHostOnline(resolvedTargetUuid, summary?.originHostName) ||
+                                    conn.isConnected)
+                            val consecutiveTimeouts = consecutiveLightTimeoutsByHostKey.value[hostKey] ?: 0
+                            val decision = budget.consumeShrinkRetry(
+                                requestedStepCount = requestedSpan,
+                                shrunkStepCount = compactSpan,
+                                isTargetHealthy = isTargetHealthy,
+                                isTunnelUnavailable = isTunnelUnavailable,
+                                isCircuitOpen = isCircuitOpen,
+                                isSpeculativePreload = isSpeculativeStage,
+                                consecutiveLightTimeouts = consecutiveTimeouts,
+                            )
+                            if (isTimeoutLike && decision.allowed && decision.nextStageTimeoutMs > 0L) {
+                                effectiveStartIndex = (effectiveEndExclusive - compactSpan).coerceAtLeast(0)
+                                executeBoundedPageStage(
+                                    startIdx = effectiveStartIndex,
+                                    endIdxExclusive = effectiveEndExclusive,
+                                    isShrinkRetry = true,
+                                )
+                            } else {
+                                throw e
+                            }
+                        } else {
+                            throw e
+                        }
+                    }
+                    lastBackendActivityAtMs = currentTimeMillis()
+                    if (slice.isEmpty()) {
+                        return@withContext emptyList()
+                    }
+                    // Defensive check: refuse unbounded offset=0 full dumps rather than silently accepting them.
+                    val existingNow = chatStore.state.value.stepsByCascadeId[scope.cascadeId].orEmpty()
+                    val anchorAtBoundary = existingNow.firstOrNull { it.stepIndex == effectiveEndExclusive }
+                    val expectedOffsetInSlice = effectiveEndExclusive - effectiveStartIndex
+                    val matchesRequestedOffset = anchorAtBoundary != null &&
+                        expectedOffsetInSlice in slice.indices &&
+                        isStepBoundaryAnchorMatch(anchorAtBoundary, slice[expectedOffsetInSlice])
+                    val matchesZeroOffset = anchorAtBoundary != null &&
+                        effectiveEndExclusive in slice.indices &&
+                        isStepBoundaryAnchorMatch(anchorAtBoundary, slice[effectiveEndExclusive])
+                    val serverIgnoredOffset = effectiveStartIndex > 0 && when {
+                        matchesRequestedOffset -> false
+                        matchesZeroOffset -> true
+                        else -> slice.firstOrNull()?.stepIndex == 0 && slice.size > (effectiveEndExclusive - effectiveStartIndex) + 2
+                    }
+                    if (serverIgnoredOffset) {
+                        throw AntigravityRpcError.HttpError(
+                            501,
+                            "Host ignored bounded history range [$effectiveStartIndex..$effectiveEndExclusive); refusing unbounded fallback",
+                        )
+                    }
+                    // Preserve any valid extra tail steps already delivered by a legacy tail-bounded response
+                    // in the Range Cache without overwriting already-repaired existing tail steps.
+                    val existingIndices = existingNow.mapTo(hashSetOf()) { it.stepIndex }
+                    val extraBoundedSteps = slice.filter {
+                        it.stepIndex >= effectiveEndExclusive && it.stepIndex !in existingIndices
+                    }
+                    if (extraBoundedSteps.isNotEmpty()) {
+                        chatStore.recordConfirmedStepsInRangeCache(scope.cascadeId, extraBoundedSteps)
+                    }
+                    slice.filter { it.stepIndex in effectiveStartIndex until effectiveEndExclusive }
+                } finally {
+                    uxHintJob?.cancel()
+                    _historyPageUxHintActiveByCascadeId.update { it - scope.cascadeId }
+                    _lastHistoryPageDeadlineTelemetry.value = budget.telemetrySnapshot()
+                }
+            }
+        }
+    }
+
+    private val historyPagingTransport: ChatHistoryPagingTransport by lazy {
+        buildHistoryPagingTransport()
+    }
+
+    /**
+     * Evaluates a low-frequency quantized viewport scroll, post-entry idle, or explicit top/retry
+     * update using the shared monotonic-clock [ChatHistoryPagingPolicy].
+     */
+    public fun evaluateHistoryScrollPaging(
+        scope: ChatPagingScopeKey,
+        viewport: ViewportScrollSignals,
+        steps: StepWindowMetrics,
+        localWindow: LocalDisplayWindowMetrics,
+        env: ChatPagingEnvironmentState,
+        triggerSource: ChatHistoryTriggerSource = ChatHistoryTriggerSource.SCROLL_PROGRESS,
+    ): ChatHistoryPagingDecision = historyPagingEngine.evaluateScrollUpdate(
+        scope = scope,
+        viewport = viewport,
+        steps = steps,
+        localWindow = localWindow,
+        env = env,
+        triggerSource = triggerSource,
+    )
+
+    /**
+     * Unified single entry point for all 3 history paging triggers (`POST_ENTRY_IDLE`,
+     * `SCROLL_PROGRESS`, `EXPLICIT_TOP_OR_RETRY`).
+     */
+    @Throws(Throwable::class)
+    public suspend fun requestEarlierHistoryPage(
+        request: ChatHistoryPageRequest,
+    ): ChatHistoryPageOutcome {
+        val outcome = historyPagingEngine.requestEarlierHistoryPage(
+            request = request,
+            transport = historyPagingTransport,
+        )
+        if (outcome.source == ChatHistoryPageSource.RANGE_CACHE_HIT) {
+            connectionStore.activeClient()?.operationTrace?.recordCacheLookup(CacheLookupTier.L1_MEMORY)
+        }
+        if (outcome.appliedToVisibleTimeline && outcome.steps.isNotEmpty()) {
+            chatStore.flushResolvedFailedSendDiskCleanup(request.cascadeId)
+            val summary = conversationSyncStore.state.value.summaries.firstOrNull {
+                it.cascadeId == request.cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, request.cascadeId)
+            }
+            chatStore.persistLiveStepsSnapshot(
+                cascadeId = request.cascadeId,
+                steps = outcome.steps,
+                summaryUpdatedAtEpochMs = summary?.updatedAtEpochMs ?: 0L,
+            )
+        }
+        return outcome
+    }
+
+    /**
+     * Speculatively prefetches one bounded earlier history page directly into the range cache
+     * (`applyToVisibleTimeline = false`) without dumping items into a scrolling list.
+     */
+    @Throws(Throwable::class)
+    public suspend fun prefetchEarlierHistoryPageToCache(
+        cascadeId: String,
+        beforeStepIndex: Int,
+        pageSize: Int = 0,
+        knownStepCount: Int = 0,
+        isCloud: Boolean = false,
+        instanceUuidOverride: String? = null,
+        triggerSource: ChatHistoryTriggerSource = ChatHistoryTriggerSource.SCROLL_PROGRESS,
+    ): ChatHistoryPageOutcome = requestEarlierHistoryPage(
+        ChatHistoryPageRequest(
+            cascadeId = cascadeId,
+            beforeStepIndex = beforeStepIndex,
+            pageSize = pageSize,
+            knownStepCount = knownStepCount,
+            isCloud = isCloud,
+            instanceUuidOverride = instanceUuidOverride,
+            triggerSource = triggerSource,
+            applyToVisibleTimeline = false,
+        ),
+    )
+
+    /**
+     * Reveals an already-cached earlier page `[max(0, beforeStepIndex - pageSize), beforeStepIndex)`
+     * from range cache into the visible timeline with 0 network RPCs.
+     */
+    public fun revealCachedEarlierHistoryPage(
+        cascadeId: String,
+        beforeStepIndex: Int,
+        pageSize: Int,
+        knownStepCount: Int = 0,
+    ): List<CascadeStep> = historyPagingEngine.revealCachedEarlierPage(
+        transport = historyPagingTransport,
+        cascadeId = cascadeId,
+        beforeStepIndex = beforeStepIndex,
+        pageSize = pageSize,
+        knownStepCount = knownStepCount,
+    )
+
+    /** Cancels active speculative prefetch waiters for [cascadeId] without cancelling shared P1 waiters. */
+    public fun cancelSpeculativeHistoryPrefetch(
+        cascadeId: String,
+        reason: String = "reversed_or_switched",
+    ) {
+        historyPagingEngine.cancelSpeculativePrefetch(cascadeId, reason)
+    }
+
+    /** Clears a paused failure boundary for [cascadeId] (e.g. after manual retry or network recovery). */
+    public fun clearHistoryPagingFailureBoundary(cascadeId: String) {
+        historyPagingEngine.policy.clearFailureBoundary(cascadeId)
+    }
+
+    /**
+     * Returns the oldest absolute server step index contiguously cached in local range cache walking
+     * backward from [beforeStepIndex], stopping at the first uncached gap.
+     */
+    public fun cachedContiguousFloorBefore(cascadeId: String, beforeStepIndex: Int): Int =
+        chatStore.cachedContiguousFloorBefore(cascadeId, beforeStepIndex)
+
+    /** Returns the sorted disjoint `[startIndex, endIndexExclusive)` intervals cached for [cascadeId]. */
+    public fun cachedCoveredIntervals(cascadeId: String): List<dev.antigravity.shared.model.StepInterval> =
+        chatStore.cachedCoveredIntervals(cascadeId)
+
     /**
      * Multi-host active-first non-blocking summary publication for Cloud Relay `AllHosts` scope.
      *
@@ -2807,10 +3304,10 @@ public class AntigravityCoreCoordinator(
      * or before [beforeStepIndex] for on-demand scroll-up pagination.
      *
      * Governed by a single monotonic [OperationDeadlineBudget] (`HISTORY_PAGE_LOAD`: 6s stage cap,
-     * 9s total budget, 3.5s UX retry hint). Never stacks two full 12s waits, never falls back to
-     * [loadFullHistory] (`0..N`), preserves cached content on failure, and never marks a host offline
-     * on UX hint or budget exhaustion. Concurrent requests for the same `(cascadeId, range)` coalesce
-     * onto a single in-flight RPC.
+     * 9s total budget, 3.5s UX retry hint) and routed through the unified [historyPagingEngine]
+     * so concurrent idle/scroll/manual requests coalesce onto a single RPC, promote speculative
+     * prefetches to P1 priority, never fall back to [loadFullHistory] (`0..N`), preserve cached
+     * content on failure, and never mark a host offline on UX hint or budget exhaustion.
      */
     @Throws(Throwable::class)
     public suspend fun loadEarlierHistoryPage(
@@ -2844,83 +3341,6 @@ public class AntigravityCoreCoordinator(
         if (cascadeId.isBlank() || beforeStepIndex <= 0) {
             return chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
         }
-        val effectivePageSize = if (pageSize > 0) {
-            pageSize.coerceAtLeast(5)
-        } else {
-            recommendedHistoryPageSize().coerceAtLeast(5)
-        }
-        val existingBeforeFetch = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
-        val requestedWindowStart = (beforeStepIndex - effectivePageSize).coerceAtLeast(0)
-        val rangeCacheBeforeFetch = chatStore.cachedRangeSteps(cascadeId)
-        val missingRange = CascadeStep.nextMissingRangeBefore(
-            steps = rangeCacheBeforeFetch,
-            beforeStepIndex = beforeStepIndex,
-            pageSize = effectivePageSize,
-        )
-        if (missingRange == null) {
-            // 0-RTT Range Cache hit: the requested earlier window `[requestedWindowStart, beforeStepIndex)`
-            // is already cached locally (e.g., from an earlier interval before a reconnect tail jump).
-            connectionStore.activeClient()?.operationTrace?.recordCacheLookup(CacheLookupTier.L1_MEMORY)
-            val cachedPage = rangeCacheBeforeFetch.filter { it.stepIndex in requestedWindowStart until beforeStepIndex }
-            if (cachedPage.isEmpty()) {
-                return existingBeforeFetch
-            }
-            val mergedFromCache = CascadeStep.mergeStepSlices(
-                existing = existingBeforeFetch,
-                incoming = cachedPage,
-            )
-            chatStore.applyLiveSteps(
-                cascadeId = cascadeId,
-                steps = mergedFromCache,
-                keepLoadingWhileBackfillingOlder = false,
-                totalLengthHint = maxOf(knownStepCount, CascadeStep.coveredStepExtent(mergedFromCache)),
-                isSnapshotComplete = CascadeStep.missingStepIntervals(
-                    mergedFromCache,
-                    maxOf(knownStepCount, CascadeStep.coveredStepExtent(mergedFromCache)),
-                ).isEmpty(),
-            )
-            return chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { mergedFromCache }
-        }
-
-        val summary = conversationSyncStore.state.value.summaries.firstOrNull {
-            it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
-        }
-        val resolvedCloud = isCloud || isSummaryCloudRuntime(cascadeId, summary)
-        val effectiveKnownCount = maxOf(knownStepCount, summary?.stepCount ?: 0, beforeStepIndex)
-        val client = connectionStore.activeClient()
-            ?: throw AntigravityRpcError.HttpError(503, "Selected Antigravity Desktop host is offline")
-        client.operationTrace.recordCacheLookup(CacheLookupTier.MISS)
-        val conn = connectionStore.state.value
-        val resolvedTargetUuid = resolveLiveRelayTargetUuid(
-            rawUuid = instanceUuidOverride ?: summary?.originInstanceUuid,
-            hintHostName = summary?.originHostName,
-            conn = conn,
-        )
-
-        val dedupKey = "$cascadeId|${missingRange.startIndex}|${missingRange.endIndexExclusive}"
-        val (inFlightDeferred, isOwner) = inFlightEarlierPageMutex.withLock {
-            val existingDeferred = inFlightEarlierPageRequests[dedupKey]
-            if (existingDeferred != null && existingDeferred.isActive) {
-                existingDeferred to false
-            } else {
-                val created = CompletableDeferred<List<CascadeStep>>()
-                inFlightEarlierPageRequests[dedupKey] = created
-                created to true
-            }
-        }
-        if (!isOwner) {
-            return inFlightDeferred.await()
-        }
-
-        if (chatStore.state.value.activeCascadeId != cascadeId) {
-            chatStore.setActiveCascade(cascadeId)
-        }
-        chatStore.setLoadingSteps(cascadeId, true)
-        activeForegroundSyncCount.update { it + 1 }
-        val budget = budgetOverride ?: OperationDeadlineBudget(
-            kind = OperationDeadlineKind.HISTORY_PAGE_LOAD,
-            clockMs = deadlineClockMs,
-        )
         val ownerJob = currentCoroutineContext()[Job]
         if (ownerJob != null) {
             activeEarlierPageJobsByCascadeId.update { current ->
@@ -2928,254 +3348,39 @@ public class AntigravityCoreCoordinator(
             }
         }
         return try {
-            val merged = withContext(workDispatcher) {
-                val uxHintJob = budget.uxHintAfterMs?.let { hintDelayMs ->
-                    launch {
-                        delay(hintDelayMs)
-                        if (budget.shouldShowUxHint()) {
-                            _historyPageUxHintActiveByCascadeId.update { it + cascadeId }
-                        }
-                    }
-                }
-                try {
-                    val queueStartMs = deadlineClockMs()
-                    preemptNonTargetPreloads(keepCascadeId = cascadeId, targetCascadeId = cascadeId)
-                    val queueMs = (deadlineClockMs() - queueStartMs).coerceAtLeast(0L)
-                    if (queueMs > 0L) {
-                        budget.recordQueueWait(queueMs)
-                    }
-                    val isCloudRelay = conn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
-                    val hostKey = activeSchedulerHostKey(resolvedTargetUuid)
-                    var effectiveStartIndex = missingRange.startIndex
-                    val effectiveEndExclusive = missingRange.endIndexExclusive
-
-                    suspend fun executeBoundedPageStage(
-                        startIdx: Int,
-                        endIdxExclusive: Int,
-                        isShrinkRetry: Boolean,
-                    ): List<CascadeStep> {
-                        val stageTimeoutMs = budget.nextStageTimeoutMs()
-                        if (stageTimeoutMs <= 0L) {
-                            throw AntigravityRpcError.HttpError(
-                                statusCode = 504,
-                                body = "History page deadline budget exhausted (${budget.totalBudgetMs}ms)",
-                            )
-                        }
-                        val attemptStartMs = deadlineClockMs()
-                        try {
-                            val boxed = withTimeoutOrNull(stageTimeoutMs) {
-                                PageSliceBox(
-                                    client.fetchBoundedHistoryPage(
-                                        cascadeId = cascadeId,
-                                        startIndex = startIdx,
-                                        endIndexExclusive = endIdxExclusive,
-                                        knownStepCount = effectiveKnownCount,
-                                        isCloud = resolvedCloud,
-                                        instanceUuidOverride = resolvedTargetUuid,
-                                        perCallTimeoutMs = stageTimeoutMs,
-                                    ),
-                                )
-                            }
-                            if (boxed == null) {
-                                currentCoroutineContext().ensureActive()
-                                val elapsedAttemptMs = (deadlineClockMs() - attemptStartMs).coerceAtLeast(0L)
-                                budget.recordAttempt(
-                                    attemptMs = elapsedAttemptMs,
-                                    stageTimeoutMs = stageTimeoutMs,
-                                    isShrinkRetry = isShrinkRetry,
-                                    succeeded = false,
-                                    failureTag = "stage-timeout",
-                                )
-                                throw AntigravityRpcError.HttpError(
-                                    statusCode = 504,
-                                    body = "History page timed out after ${stageTimeoutMs}ms",
-                                )
-                            }
-                            val elapsedAttemptMs = (deadlineClockMs() - attemptStartMs).coerceAtLeast(0L)
-                            budget.recordAttempt(
-                                attemptMs = elapsedAttemptMs,
-                                stageTimeoutMs = stageTimeoutMs,
-                                isShrinkRetry = isShrinkRetry,
-                                succeeded = true,
-                            )
-                            consecutiveLightTimeoutsByHostKey.update { it - hostKey }
-                            return boxed.steps
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Throwable) {
-                            val elapsedAttemptMs = (deadlineClockMs() - attemptStartMs).coerceAtLeast(0L)
-                            val alreadyRecordedTimeout = e is AntigravityRpcError.HttpError &&
-                                e.statusCode == 504 &&
-                                e.message?.contains("History page timed out after") == true
-                            if (!alreadyRecordedTimeout) {
-                                val failureTag = when {
-                                    OperationDeadlineBudget.isTunnelUnavailableError(e) -> "tunnel-unavailable"
-                                    OperationDeadlineBudget.isCircuitOpenError(e) -> "circuit-open"
-                                    OperationDeadlineBudget.isTimeoutLikeError(e) -> "timeout"
-                                    else -> "error"
-                                }
-                                budget.recordAttempt(
-                                    attemptMs = elapsedAttemptMs,
-                                    stageTimeoutMs = stageTimeoutMs,
-                                    isShrinkRetry = isShrinkRetry,
-                                    succeeded = false,
-                                    failureTag = failureTag,
-                                )
-                            }
-                            throw e
-                        }
-                    }
-
-                    val slice = try {
-                        executeBoundedPageStage(
-                            startIdx = effectiveStartIndex,
-                            endIdxExclusive = effectiveEndExclusive,
-                            isShrinkRetry = false,
-                        )
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        val isTunnelUnavailable = OperationDeadlineBudget.isTunnelUnavailableError(e)
-                        val isCircuitOpen = OperationDeadlineBudget.isCircuitOpenError(e) ||
-                            (isCircuitOpenOverrideForTesting?.invoke(hostKey) == true)
-                        val isTimeoutLike = OperationDeadlineBudget.isTimeoutLikeError(e)
-                        val requestedSpan = effectiveEndExclusive - effectiveStartIndex
-                        val compactSpan = if (requestedSpan > 10) {
-                            (requestedSpan / 2).coerceAtLeast(5)
-                        } else {
-                            requestedSpan
-                        }
-                        if (isTimeoutLike || isTunnelUnavailable || isCircuitOpen) {
-                            val isTargetHealthy = !isTunnelUnavailable &&
-                                !isCircuitOpen &&
-                                (!isCloudRelay ||
-                                    resolvedTargetUuid.isNullOrBlank() ||
-                                    conn.isLocalHostOnline(resolvedTargetUuid, summary?.originHostName) ||
-                                    conn.isConnected)
-                            val consecutiveTimeouts = consecutiveLightTimeoutsByHostKey.value[hostKey] ?: 0
-                            val decision = budget.consumeShrinkRetry(
-                                requestedStepCount = requestedSpan,
-                                shrunkStepCount = compactSpan,
-                                isTargetHealthy = isTargetHealthy,
-                                isTunnelUnavailable = isTunnelUnavailable,
-                                isCircuitOpen = isCircuitOpen,
-                                isSpeculativePreload = isSpeculativePreload,
-                                consecutiveLightTimeouts = consecutiveTimeouts,
-                            )
-                            if (isTimeoutLike && decision.allowed && decision.nextStageTimeoutMs > 0L) {
-                                effectiveStartIndex = (effectiveEndExclusive - compactSpan).coerceAtLeast(0)
-                                executeBoundedPageStage(
-                                    startIdx = effectiveStartIndex,
-                                    endIdxExclusive = effectiveEndExclusive,
-                                    isShrinkRetry = true,
-                                )
-                            } else {
-                                throw e
-                            }
-                        } else {
-                            throw e
-                        }
-                    }
-                    lastBackendActivityAtMs = currentTimeMillis()
-                    val existingNow = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
-                    if (slice.isEmpty()) {
-                        chatStore.clearLoadingState(cascadeId)
-                        return@withContext existingNow
-                    }
-                    val anchorAtBoundary = existingNow.firstOrNull { it.stepIndex == effectiveEndExclusive }
-                    val expectedOffsetInSlice = effectiveEndExclusive - effectiveStartIndex
-                    val matchesRequestedOffset = anchorAtBoundary != null &&
-                        expectedOffsetInSlice in slice.indices &&
-                        isStepBoundaryAnchorMatch(anchorAtBoundary, slice[expectedOffsetInSlice])
-                    val matchesZeroOffset = anchorAtBoundary != null &&
-                        effectiveEndExclusive in slice.indices &&
-                        isStepBoundaryAnchorMatch(anchorAtBoundary, slice[effectiveEndExclusive])
-                    val serverIgnoredOffset = effectiveStartIndex > 0 && when {
-                        matchesRequestedOffset -> false
-                        matchesZeroOffset -> true
-                        else -> {
-                            slice.size >= effectiveKnownCount &&
-                                slice.firstOrNull()?.type == CortexStepType.USER_INPUT &&
-                                slice.size >= effectiveStartIndex + 1
-                        }
-                    }
-                    val normalized = if (serverIgnoredOffset) {
-                        slice.mapIndexed { idx, step ->
-                            if (step.stepIndex == idx) step else step.copy(stepIndex = idx)
-                        }
-                    } else {
-                        slice
-                    }
-                    // Record newly fetched steps in the Range Cache and materialize the contiguous
-                    // requested window `[effectiveWindowStart, beforeStepIndex)` + `existingNow`,
-                    // seamlessly bridging disjoint cached intervals (e.g. `[0, 3574)` + `[3651, 3701)`)
-                    // without re-fetching already-cached prefix steps or exposing middle holes.
-                    chatStore.recordConfirmedStepsInRangeCache(cascadeId, normalized)
-                    val cachedBridgePrefix = if (!serverIgnoredOffset && requestedWindowStart < effectiveStartIndex) {
-                        chatStore.cachedStepsInRange(cascadeId, requestedWindowStart, effectiveStartIndex)
-                    } else {
-                        emptyList()
-                    }
-                    val combined = if (!serverIgnoredOffset && (existingNow.isNotEmpty() || cachedBridgePrefix.isNotEmpty())) {
-                        val existingByIdx = existingNow.associateBy { it.stepIndex }
-                        val mergedByIdx = LinkedHashMap<Int, CascadeStep>(
-                            cachedBridgePrefix.size + normalized.size + existingNow.size,
-                        )
-                        for (step in cachedBridgePrefix) {
-                            mergedByIdx[step.stepIndex] = step
-                        }
-                        for (step in normalized) {
-                            val existing = existingByIdx[step.stepIndex]
-                            mergedByIdx[step.stepIndex] = if (existing != null && step.stepIndex >= effectiveEndExclusive) {
-                                existing
-                            } else {
-                                step
-                            }
-                        }
-                        for (step in existingNow) {
-                            if (step.stepIndex !in mergedByIdx) {
-                                mergedByIdx[step.stepIndex] = step
-                            }
-                        }
-                        mergedByIdx.values.sortedBy { it.stepIndex }
-                    } else {
-                        normalized
-                    }
-                    chatStore.applyLiveSteps(
-                        cascadeId = cascadeId,
-                        steps = combined,
-                        keepLoadingWhileBackfillingOlder = false,
-                        totalLengthHint = maxOf(effectiveKnownCount, CascadeStep.coveredStepExtent(combined)),
-                        isSnapshotComplete = serverIgnoredOffset ||
-                            CascadeStep.missingStepIntervals(combined, maxOf(effectiveKnownCount, CascadeStep.coveredStepExtent(combined))).isEmpty(),
-                    )
-                    chatStore.flushResolvedFailedSendDiskCleanup(cascadeId)
-                    val updated = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { combined }
-                    if (updated.isNotEmpty()) {
-                        chatStore.persistLiveStepsSnapshot(
-                            cascadeId = cascadeId,
-                            steps = updated,
-                            summaryUpdatedAtEpochMs = summary?.updatedAtEpochMs ?: 0L,
-                        )
-                    }
-                    updated
-                } finally {
-                    uxHintJob?.cancel()
-                    _historyPageUxHintActiveByCascadeId.update { it - cascadeId }
-                    _lastHistoryPageDeadlineTelemetry.value = budget.telemetrySnapshot()
-                }
+            val transport = if (budgetOverride != null || isSpeculativePreload) {
+                buildHistoryPagingTransport(
+                    budgetOverride = budgetOverride,
+                    isSpeculativeOverride = isSpeculativePreload,
+                )
+            } else {
+                historyPagingTransport
             }
-            inFlightDeferred.complete(merged)
-            merged
-        } catch (e: CancellationException) {
-            chatStore.clearLoadingState(cascadeId)
-            inFlightDeferred.cancel(e)
-            throw e
-        } catch (e: Throwable) {
-            // Budget exhaustion or UX hint expiry NEVER flips the host offline; cached steps stay intact.
-            chatStore.clearLoadingState(cascadeId)
-            inFlightDeferred.completeExceptionally(e)
-            throw e
+            val outcome = historyPagingEngine.requestEarlierHistoryPage(
+                request = ChatHistoryPageRequest(
+                    cascadeId = cascadeId,
+                    beforeStepIndex = beforeStepIndex,
+                    pageSize = pageSize,
+                    knownStepCount = knownStepCount,
+                    isCloud = isCloud,
+                    instanceUuidOverride = instanceUuidOverride,
+                    triggerSource = ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY,
+                    applyToVisibleTimeline = true,
+                ),
+                transport = transport,
+            )
+            if (outcome.appliedToVisibleTimeline && outcome.steps.isNotEmpty()) {
+                val summary = conversationSyncStore.state.value.summaries.firstOrNull {
+                    it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+                }
+                chatStore.flushResolvedFailedSendDiskCleanup(cascadeId)
+                chatStore.persistLiveStepsSnapshot(
+                    cascadeId = cascadeId,
+                    steps = outcome.steps,
+                    summaryUpdatedAtEpochMs = summary?.updatedAtEpochMs ?: 0L,
+                )
+            }
+            chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { outcome.steps }
         } finally {
             if (ownerJob != null) {
                 activeEarlierPageJobsByCascadeId.update { current ->
@@ -3183,12 +3388,6 @@ public class AntigravityCoreCoordinator(
                     if (remaining.isEmpty()) current - cascadeId else current + (cascadeId to remaining)
                 }
             }
-            inFlightEarlierPageMutex.withLock {
-                if (inFlightEarlierPageRequests[dedupKey] === inFlightDeferred) {
-                    inFlightEarlierPageRequests.remove(dedupKey)
-                }
-            }
-            activeForegroundSyncCount.update { (it - 1).coerceAtLeast(0) }
         }
     }
 
@@ -4494,6 +4693,7 @@ public class AntigravityCoreCoordinator(
                 knownStepCount = knownStepCount,
                 isCloud = false,
                 instanceUuidOverride = instanceUuidOverride,
+                priority = ReadRequestPriority.P3_PRELOAD,
             )
             if (tailSlice.isNotEmpty()) {
                 chatStore.applyLiveSteps(
@@ -5054,6 +5254,7 @@ public class AntigravityCoreCoordinator(
                             knownStepCount = summary.stepCount,
                             isCloud = false,
                             instanceUuidOverride = resolvedTargetUuid,
+                            priority = ReadRequestPriority.P3_PRELOAD,
                         )
                         if (tailSlice.isNotEmpty()) {
                             chatStore.applyLiveSteps(
@@ -9089,6 +9290,7 @@ public class AntigravityCoreCoordinator(
         }
         stopForegroundConnectivityLoop()
         stopConversationPreload()
+        historyPagingEngine.cancelAllSpeculativePrefetches(reason = "app_backgrounded")
         stopLiveChatStream()
         cancelInFlightEarlierHistoryPages(cascadeId = null)
         cancelPeerSummaryRefreshJobs()
@@ -9414,6 +9616,7 @@ public class AntigravityCoreCoordinator(
         activeHostSwitch?.cancelAndJoin()
         stopForegroundConnectivityLoop()
         stopConversationPreload()
+        historyPagingEngine.cancelAllSpeculativePrefetches(reason = "disconnected")
         stopLiveChatStream()
         cancelInFlightEarlierHistoryPages(cascadeId = null)
         cancelPeerSummaryRefreshJobs()
@@ -9460,6 +9663,7 @@ public class AntigravityCoreCoordinator(
         chatStore.closeDraftPersistence()
         stopForegroundConnectivityLoop()
         stopConversationPreload()
+        historyPagingEngine.close()
         stopLiveChatStream()
         cancelInFlightEarlierHistoryPages(cascadeId = null)
         cancelPeerSummaryRefreshJobs()

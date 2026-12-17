@@ -307,6 +307,10 @@ public final class AntigravitySessionStore {
             let oldKey = Self.canonicalDraftCascadeKey(oldValue)
             let newKey = Self.canonicalDraftCascadeKey(activeCascadeId)
             guard oldKey != newKey else { return }
+            if !oldValue.isEmpty {
+                cancelSpeculativeHistoryPrefetch(cascadeId: oldValue, reason: "conversation-switch")
+                historyPagingEngine.resetConversationState(scope: currentPagingScopeKey(for: oldValue))
+            }
             if editingQueuedMessageId != nil {
                 editingQueuedMessageId = nil
                 hasDeferredQueueFlushWhileEditing = false
@@ -1047,6 +1051,25 @@ public final class AntigravitySessionStore {
     public var loadingEarlierHistoryCascadeId: String? = nil
     /// Tracks the last failed earlier-history page request per cascade so auto-preload pauses until retry.
     public var earlierHistoryLoadFailureByCascadeId: [String: EarlierHistoryLoadFailure] = [:]
+    /// Unified read-request deduplication & interval-subtraction coordinator for earlier history paging.
+    @ObservationIgnored public let historyReadCoordinator = ReadRequestCoordinator()
+    /// Deterministic monotonic-clock paging & prefetch policy engine mirrored from KMP.
+    @ObservationIgnored public let historyPagingEngine = ChatHistoryScrollPagingEngine()
+    /// Range cache holding speculatively prefetched remote history steps before they are revealed into `stepsByCascadeId`.
+    @ObservationIgnored public var prefetchedHistoryStepsByCascadeId: [String: [Int: CascadeStep]] = [:]
+    /// Per-cascade monotonic data version bumped on rollback/revert/invalidation to reject stale remote responses.
+    @ObservationIgnored internal var historyDataVersionByCascadeId: [String: Int64] = [:]
+    /// Dedicated task handle for explicit earlier-history loads (decoupled from tail live `stepPollingTask`).
+    @ObservationIgnored public var earlierHistoryPageTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var earlierHistoryExplicitTaskToken: UInt64 = 0
+    /// Dedicated task handle for speculative earlier-history prefetches (`POST_ENTRY_IDLE` / `SCROLL_PROGRESS`).
+    @ObservationIgnored public var speculativeHistoryPrefetchTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var speculativeHistoryPrefetchCascadeId: String? = nil
+    @ObservationIgnored internal var speculativeHistoryPrefetchTaskToken: UInt64 = 0
+    /// Optional testing hook to simulate circuit-breaker open state.
+    @ObservationIgnored public var isHistoryCircuitBreakerOpenForTesting: Bool? = nil
+    /// Foreground lifecycle state used by the unified paging policy.
+    @ObservationIgnored public var isAppInForegroundForPaging: Bool = true
     public var stepLoadErrorText: String? = nil
     public var lastFailedSendByCascadeId: [String: FailedSendSnapshot] = [:]
     public var retryingOutboxByCascadeId: [String: KmpOutboxRetryInfo] = [:]
@@ -1720,6 +1743,7 @@ public final class AntigravitySessionStore {
         activeInteractiveRequestCount += 1
         conversationPreloadTask?.cancel()
         conversationPreloadTask = nil
+        cancelSpeculativeHistoryPrefetch(cascadeId: nil, reason: "p0-interactive-request")
     }
 
     public func endInteractivePriorityRequest() {
