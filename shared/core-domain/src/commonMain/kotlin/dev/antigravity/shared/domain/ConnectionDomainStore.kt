@@ -18,12 +18,14 @@ import dev.antigravity.shared.platform.SecretStore
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.BackendHandshakeResult
+import dev.antigravity.shared.protocol.ConnectionEvidenceKind
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import dev.antigravity.shared.protocol.HostCircuitState
 import dev.antigravity.shared.protocol.HostReachabilityProbeResult
 import dev.antigravity.shared.protocol.NetworkQualityBudget
 import dev.antigravity.shared.protocol.NetworkQualityTier
+import dev.antigravity.shared.protocol.OperationDeadlineBudget
 import dev.antigravity.shared.protocol.OperationDiagnosticTrace
 import dev.antigravity.shared.protocol.ProbeStrength
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
@@ -479,6 +481,9 @@ public class ConnectionDomainStore(
     /** Single connection-state evidence arbiter, probe coalescer, and SmartHeartbeat scheduler. */
     public val heartbeatArbiter: SmartHeartbeatCoordinator = SmartHeartbeatCoordinator()
 
+    /** Monotonic, anonymized launch & foreground-resume phased diagnostics timeline (P0-0). */
+    public val launchResumeTimeline: LaunchResumeTimeline = LaunchResumeTimeline()
+
     public fun hostCircuitState(
         hostId: String?,
         nowMs: Long = currentTimeMillis(),
@@ -691,6 +696,16 @@ public class ConnectionDomainStore(
             }
             summaryStreamLine?.takeIf { it.isNotBlank() }?.let { appendLine(it) }
             appendLine(heartbeatArbiter.formatDiagnosticsLine(snapshot.activeHost?.instanceId, nowMs))
+            val timelineLines = launchResumeTimeline.formatReportLines()
+            if (timelineLines.isNotEmpty()) {
+                for (line in timelineLines) {
+                    appendLine(line)
+                }
+            }
+            val latestHandshakeDiag = currentHandshakeDiagnostic().trim()
+            if (latestHandshakeDiag.isNotEmpty()) {
+                appendLine("Handshake Trace: ${sanitizeDiagnosticDetail(latestHandshakeDiag)}")
+            }
             val events = snapshot.recentDiagnosticEvents
             if (events.isNotEmpty()) {
                 appendLine("Recent Events (${events.size}):")
@@ -1066,6 +1081,7 @@ public class ConnectionDomainStore(
         hostName: String = "Antigravity Desktop",
         isRestoringSavedSession: Boolean = false,
         strictTargetMatch: Boolean = false,
+        deadlineBudget: OperationDeadlineBudget? = null,
     ): BackendHandshakeResult = connectCloudRelayInternal(
         relayUrlString = relayUrlString,
         sessionCookie = sessionCookie,
@@ -1076,6 +1092,7 @@ public class ConnectionDomainStore(
         isRestoringSavedSession = isRestoringSavedSession,
         strictTargetMatch = strictTargetMatch,
         skipLiveCookieRead = false,
+        deadlineBudget = deadlineBudget,
     )
 
     internal suspend fun connectCloudRelayInternal(
@@ -1089,6 +1106,7 @@ public class ConnectionDomainStore(
         strictTargetMatch: Boolean = false,
         skipLiveCookieRead: Boolean = false,
         isBackgroundRecovery: Boolean = false,
+        deadlineBudget: OperationDeadlineBudget? = null,
     ): BackendHandshakeResult {
         val wasOptimisticInitial = isOptimisticInitialPairing && !isRestoringSavedSession
         val trimmedInput = relayUrlString.trim()
@@ -1235,6 +1253,23 @@ public class ConnectionDomainStore(
                 }
             }
         val candidate = clientFactory(hostInstance, null, trimmedCookie, effectiveAuth, resolvedInstanceUuid, effectiveApiKey, tlsConfig)
+        if (launchResumeTimeline.currentSessionId() == null) {
+            launchResumeTimeline.beginSession(
+                trigger = if (isRestoringSavedSession) LaunchResumeTrigger.COLD_LAUNCH else LaunchResumeTrigger.MANUAL_RECONNECT,
+                connectGeneration = generation,
+                targetHostId = resolvedInstanceUuid ?: initialId,
+                cacheState = if (_state.value.knownHosts.isNotEmpty()) "hit" else "miss",
+            )
+        }
+        launchResumeTimeline.markMilestone(
+            stage = LaunchResumeTimeline.STAGE_CREDENTIALS_READY,
+            connectGeneration = generation,
+            targetHostId = resolvedInstanceUuid ?: initialId,
+        )
+        launchResumeTimeline.recordClientReady(
+            origin = "created",
+            connectGeneration = generation,
+        )
         attachPersistedCapabilities(candidate)
         if (isRestoringSavedSession) {
             if (isDirectCloudAccountNegativeCached(originPrefix, effectiveAuth)) {
@@ -1251,10 +1286,17 @@ public class ConnectionDomainStore(
             val handshake = awaitHandshakeWithHardTimeout(
                 candidate = candidate,
                 allowCrossHostFallback = !strictTargetMatch,
+                deadlineBudget = deadlineBudget,
                 onRelayResolved = { resolution ->
                     if (connectGeneration != generation) return@awaitHandshakeWithHardTimeout
                     val resolvedName = resolution.selected.name.trim().ifBlank { cleanInitialHostName }
                     val resolvedUuid = resolution.selected.uuid.trim().ifBlank { hostInstance.instanceId }
+                    launchResumeTimeline.recordRelayListed(
+                        source = "wire",
+                        registrationStatus = resolution.selected.status.name.lowercase(),
+                        targetHostId = resolvedUuid,
+                        connectGeneration = generation,
+                    )
                     val resolvedRelayUrl = "${originPrefix.trimEnd('/')}/r/$resolvedUuid"
                     val resolvedHost = RemoteHostInstance(
                         instanceId = resolvedUuid,
@@ -1262,7 +1304,7 @@ public class ConnectionDomainStore(
                         version = resolution.selected.version,
                         channel = RemoteConnectionChannel.CLOUD_RELAY,
                         endpointUrl = resolvedRelayUrl,
-                        isOnline = resolution.selected.status.isReachable,
+                        isOnline = false,
                     )
                     val resolvedPeers = resolution.allInstances.map { inst ->
                         RemoteHostInstance(
@@ -1313,6 +1355,7 @@ public class ConnectionDomainStore(
             val finalApiKey = candidate.currentRelayApiKey() ?: handshake.resolvedRelayApiKey ?: effectiveApiKey
             val finalRelayUrl = "${originPrefix.trimEnd('/')}/r/$finalUuid"
 
+            val measuredTargetLatencyMs = handshake.targetLatencyMs?.takeIf { it > 0 }
             val verifiedHost = RemoteHostInstance(
                 instanceId = finalUuid,
                 hostname = finalHostName,
@@ -1320,25 +1363,65 @@ public class ConnectionDomainStore(
                 channel = RemoteConnectionChannel.CLOUD_RELAY,
                 endpointUrl = finalRelayUrl,
                 isOnline = handshake.isSelectedHostOnline,
-                latencyMs = handshake.latencyMs,
+                latencyMs = measuredTargetLatencyMs ?: 0,
             )
 
             replaceClient(candidate)
             reconnectAttempt = 0
             isOptimisticInitialPairing = false
             val handshakeConfirmedAtMs = currentTimeMillis()
-            if (verifiedHost.isOnline) {
+            val controlRttSampleMs = handshake.controlPlaneRttMs?.takeIf { it > 0 }?.toLong()
+            if (controlRttSampleMs != null) {
+                candidate.networkQualityTracker.recordControlRttSample(
+                    rttMs = controlRttSampleMs,
+                    targetId = verifiedHost.instanceId,
+                )
+                launchResumeTimeline.recordRelayListed(
+                    source = "wire",
+                    registrationStatus = if (handshake.isSelectedHostOnline) "connected" else (handshake.targetVerificationSource ?: "offline"),
+                    controlRttMs = controlRttSampleMs,
+                    targetHostId = finalUuid,
+                    connectGeneration = generation,
+                )
+            }
+            if (verifiedHost.isOnline && handshake.targetVerified) {
                 recordConfirmedHostOnline(verifiedHost.instanceId, handshakeConfirmedAtMs)
-                if (handshake.latencyMs > 0) {
-                    candidate.networkQualityTracker.recordControlRttSample(
-                        rttMs = handshake.latencyMs.toLong(),
-                        targetId = verifiedHost.instanceId,
-                    )
+                heartbeatArbiter.recordTargetBusinessEvidence(
+                    hostId = verifiedHost.instanceId,
+                    kind = ConnectionEvidenceKind.TARGET_BUSINESS_RPC,
+                    nowMs = handshakeConfirmedAtMs,
+                )
+                val connectedLatencySource = when {
+                    measuredTargetLatencyMs != null -> "target_rpc_rtt"
+                    handshake.targetVerificationSource == "fresh_evidence" -> "fresh_evidence"
+                    else -> "unknown"
                 }
+                launchResumeTimeline.recordTargetVerified(
+                    source = handshake.targetVerificationSource ?: "target_rpc",
+                    targetHostId = finalUuid,
+                    targetRpcLatencyMs = measuredTargetLatencyMs?.toLong(),
+                    evidenceAgeMs = handshake.targetEvidenceAgeMs,
+                    connectedLatencySource = connectedLatencySource,
+                    connectGeneration = generation,
+                )
+                launchResumeTimeline.recordOnlinePublished(
+                    connectedLatencySource = connectedLatencySource,
+                    handshakeTrace = handshake.handshakeTraceSummary ?: candidate.currentHandshakeDiagnostic(),
+                    targetHostId = finalUuid,
+                    connectGeneration = generation,
+                )
+            } else {
+                launchResumeTimeline.recordHandshakeTrace(
+                    trace = handshake.handshakeTraceSummary ?: candidate.currentHandshakeDiagnostic(),
+                    blockingDependency = handshake.targetVerificationSource,
+                )
             }
             for (inst in handshake.availableRelayInstances) {
-                if (inst.status.isReachable) {
-                    recordConfirmedHostOnline(inst.uuid, handshakeConfirmedAtMs)
+                if (inst.status.isReachable && inst.uuid != verifiedHost.instanceId) {
+                    // Only record confirmed online for peers that were actually verified in this handshake.
+                    if (inst.uuid in handshake.succeededInstanceUuids) {
+                        recordConfirmedHostOnline(inst.uuid, handshakeConfirmedAtMs)
+                    }
                 }
             }
             startNetworkMonitoring()
@@ -1350,8 +1433,8 @@ public class ConnectionDomainStore(
                     version = inst.version,
                     channel = RemoteConnectionChannel.CLOUD_RELAY,
                     endpointUrl = "${originPrefix.trimEnd('/')}/r/${inst.uuid}",
-                    isOnline = inst.status.isReachable,
-                    latencyMs = handshake.latencyMs,
+                    isOnline = if (inst.uuid == finalUuid) handshake.isSelectedHostOnline else inst.status.isReachable,
+                    latencyMs = if (inst.uuid == finalUuid) (measuredTargetLatencyMs ?: 0) else 0,
                 )
             }
             val updatedHosts = mergeHostList(
@@ -1374,6 +1457,8 @@ public class ConnectionDomainStore(
             )
 
             val cloudOnline = handshake.isCloudReachable || handshake.isSelectedHostOnline
+            val isUnverifiedResponsiveTimeout = !handshake.isSelectedHostOnline &&
+                handshake.targetVerificationSource == "unverified"
             val offlineDelaySec = if (handshake.isSelectedHostOnline) {
                 null
             } else {
@@ -1385,6 +1470,11 @@ public class ConnectionDomainStore(
                 ConnectionLifecyclePhase.OfflineBackoff(attempt = 0, nextRetrySeconds = offlineDelaySec!!)
             }
             val nextRetryAt = offlineDelaySec?.let { currentTimeMillis() + (it * 1_000.0).toLong() }
+            val connectedStatusLabel = if (measuredTargetLatencyMs != null) {
+                "Connected · $finalHostName · ${measuredTargetLatencyMs}ms"
+            } else {
+                "Connected · $finalHostName"
+            }
             _state.update {
                 it.copy(
                     hasPairedBackend = true,
@@ -1396,20 +1486,23 @@ public class ConnectionDomainStore(
                     lifecyclePhase = phase,
                     nextReconnectAtEpochMs = nextRetryAt,
                     statusText = when {
-                        handshake.isSelectedHostOnline -> "Connected · $finalHostName · ${handshake.latencyMs}ms"
+                        handshake.isSelectedHostOnline -> connectedStatusLabel
+                        isUnverifiedResponsiveTimeout && cloudOnline -> "Cloud Online · $finalHostName not responding"
+                        isUnverifiedResponsiveTimeout -> "Waiting for $finalHostName..."
                         cloudOnline -> "Cloud Online · Local hosts offline"
                         else -> "Offline · $finalHostName"
                     },
                     errorText = when {
                         handshake.isSelectedHostOnline -> null
                         cloudOnline -> null
+                        isUnverifiedResponsiveTimeout -> "$finalHostName is not responding yet."
                         else -> "$finalHostName is currently offline."
                     },
                     activeHost = verifiedHost,
                     knownHosts = updatedHosts,
                     availableRelayInstances = handshake.availableRelayInstances,
                     activeAuthUser = finalAuthUser,
-                    lastPingLatencyMs = handshake.latencyMs,
+                    lastPingLatencyMs = if (handshake.isSelectedHostOnline) measuredTargetLatencyMs else null,
                     connectGeneration = generation,
                 )
             }
@@ -1597,6 +1690,8 @@ public class ConnectionDomainStore(
         allowCrossHostFallback: Boolean = true,
         verifyEndToEnd: Boolean = false,
         deferOfflineTransition: Boolean = false,
+        deadlineBudget: OperationDeadlineBudget? = null,
+        prioritizeSelectedTargetOnly: Boolean = false,
     ): HostReachabilityProbeResult {
         val existingClient = activeClient()
         if (existingClient == null) {
@@ -1624,6 +1719,11 @@ public class ConnectionDomainStore(
                 relayMetadataChanged = true,
                 isSelectedHostOnline = restored.isSelectedHostOnline,
                 isCloudReachable = restored.isCloudReachable,
+                controlPlaneRttMs = restored.controlPlaneRttMs,
+                targetLatencyMs = restored.targetLatencyMs,
+                targetVerified = restored.targetVerified,
+                targetVerificationSource = restored.targetVerificationSource,
+                targetEvidenceAgeMs = restored.targetEvidenceAgeMs,
             )
         }
         val client = existingClient
@@ -1649,6 +1749,8 @@ public class ConnectionDomainStore(
                     allowCrossHostFallback = allowCrossHostFallback,
                     verifyEndToEnd = verifyEndToEnd,
                     preserveLiveCacheOnOffline = shouldPreserveLiveCache,
+                    deadlineBudget = deadlineBudget,
+                    prioritizeSelectedTargetOnly = prioritizeSelectedTargetOnly,
                 )
             }
         } catch (e: CancellationException) {
@@ -1728,11 +1830,47 @@ public class ConnectionDomainStore(
 
         val wasOnline = stateAtStart.isConnected && stateAtStart.activeHost?.isOnline == true
         val probeResolvedAtMs = currentTimeMillis()
+        val probeTargetId = result.activeRelayInstance?.uuid ?: probeStartedHostId
+        result.controlPlaneRttMs?.takeIf { it > 0 }?.let { ctrlRtt ->
+            client.networkQualityTracker.recordControlRttSample(
+                rttMs = ctrlRtt.toLong(),
+                targetId = probeTargetId,
+            )
+            launchResumeTimeline.recordRelayListed(
+                source = "wire",
+                registrationStatus = if (result.isSelectedHostOnline) "connected" else "disconnected",
+                controlRttMs = ctrlRtt.toLong(),
+                targetHostId = probeTargetId,
+                connectGeneration = connectGeneration,
+            )
+        }
         if (result.isSelectedHostOnline) {
             reconnectAttempt = 0
-            recordConfirmedHostOnline(result.activeRelayInstance?.uuid ?: probeStartedHostId, probeResolvedAtMs)
+            recordConfirmedHostOnline(probeTargetId, probeResolvedAtMs)
+            if (result.targetVerified && probeTargetId != null) {
+                val targetRtt = result.targetLatencyMs?.takeIf { it > 0 }?.toLong()
+                val latSource = when {
+                    targetRtt != null -> "target_rpc_rtt"
+                    result.targetVerificationSource == "fresh_evidence" -> "fresh_evidence"
+                    else -> "control_rtt"
+                }
+                launchResumeTimeline.recordTargetVerified(
+                    source = result.targetVerificationSource ?: "probe",
+                    targetHostId = probeTargetId,
+                    targetRpcLatencyMs = targetRtt,
+                    evidenceAgeMs = result.targetEvidenceAgeMs,
+                    connectedLatencySource = latSource,
+                    connectGeneration = connectGeneration,
+                )
+                launchResumeTimeline.recordOnlinePublished(
+                    connectedLatencySource = latSource,
+                    targetHostId = probeTargetId,
+                    connectGeneration = connectGeneration,
+                )
+            }
             for (inst in result.availableRelayInstances) {
-                if (inst.status.isReachable) {
+                if (inst.status.isReachable && inst.uuid != probeTargetId) {
+                    // Preserve peer reachability metadata without conflating peer list presence with target E2E proof.
                     recordConfirmedHostOnline(inst.uuid, probeResolvedAtMs)
                 }
             }
@@ -2723,6 +2861,7 @@ public class ConnectionDomainStore(
         candidate: AntigravityKmpRpcClient,
         allowCrossHostFallback: Boolean,
         onRelayResolved: (suspend (RelayResolutionResult) -> Unit)? = null,
+        deadlineBudget: OperationDeadlineBudget? = null,
     ): BackendHandshakeResult {
         val currentJob = currentCoroutineContext()[Job]
         activeHandshakeClient = candidate
@@ -2732,6 +2871,7 @@ public class ConnectionDomainStore(
                 candidate.verifyConnection(
                     allowCrossHostFallback = allowCrossHostFallback,
                     onRelayResolved = onRelayResolved,
+                    deadlineBudget = deadlineBudget,
                 )
             }
         } catch (e: CancellationException) {

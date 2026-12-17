@@ -18,6 +18,7 @@ public enum class DiagnosticOperationKind(public val label: String) {
     SUMMARY_SYNC("summary-sync"),
     POOL_RESET("pool-reset"),
     RECONNECT("reconnect"),
+    TARGET_VERIFY("target-verify"),
     CACHE_MAINTENANCE("cache"),
 }
 

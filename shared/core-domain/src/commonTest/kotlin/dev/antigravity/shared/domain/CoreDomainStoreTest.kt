@@ -5731,13 +5731,15 @@ class CoreDomainStoreTest {
             assertEquals(0, userStatusCalls, "Offline local host must never fire GetUserStatus ProxyCommand")
             assertEquals(0, modelConfigCalls, "Offline local host must never fire GetCascadeModelConfigs ProxyCommand")
 
-            // Foreground resume and explicit reconnectNow must trigger transport connection pool resets
+            // P0-2: Automatic foreground resume must not unconditionally reset healthy transport pool;
+            // explicit user reconnectNow force-resets stale HTTP/2 transport pools.
             val client = createdClients.last()
             val resetsBefore = client.transportPoolResetCount
             coordinator.onForeground()
-            assertTrue(
-                client.transportPoolResetCount > resetsBefore,
-                "onForeground must reset stale HTTP/2 transport connection pool",
+            assertEquals(
+                resetsBefore,
+                client.transportPoolResetCount,
+                "P0-2: onForeground must not unconditionally flush transport pool without transport error",
             )
             val resetsBeforeReconnect = client.transportPoolResetCount
             coordinator.reconnectNow()

@@ -238,7 +238,14 @@ enum KmpModelConverters {
             hasMoreCloudPages: kmp.hasMoreCloudPages,
             authoritativeSummaryInstanceUuids: kmp.authoritativeSummaryInstanceUuids.map { Array($0).sorted() },
             cloudSummariesSucceeded: kmp.cloudSummariesSucceeded?.boolValue,
-            authoritativeWorkspaceInstanceUuids: kmp.authoritativeWorkspaceInstanceUuids.map { Array($0).sorted() }
+            authoritativeWorkspaceInstanceUuids: kmp.authoritativeWorkspaceInstanceUuids.map { Array($0).sorted() },
+            controlPlaneRttMs: kmp.controlPlaneRttMs?.intValue,
+            targetLatencyMs: kmp.targetLatencyMs?.intValue,
+            handshakeTotalMs: Int(kmp.handshakeTotalMs),
+            targetVerified: kmp.targetVerified,
+            targetVerificationSource: kmp.targetVerificationSource,
+            targetEvidenceAgeMs: kmp.targetEvidenceAgeMs.map { Int($0.int64Value) },
+            handshakeTraceSummary: kmp.handshakeTraceSummary
         )
     }
 
@@ -252,7 +259,12 @@ enum KmpModelConverters {
             relayTopologyChanged: kmp.relayTopologyChanged,
             relayMetadataChanged: kmp.relayMetadataChanged,
             isSelectedHostOnline: kmp.isSelectedHostOnline,
-            isCloudReachable: kmp.isCloudReachable
+            isCloudReachable: kmp.isCloudReachable,
+            controlPlaneRttMs: kmp.controlPlaneRttMs?.intValue,
+            targetLatencyMs: kmp.targetLatencyMs?.intValue,
+            targetVerified: kmp.targetVerified,
+            targetVerificationSource: kmp.targetVerificationSource,
+            targetEvidenceAgeMs: kmp.targetEvidenceAgeMs.map { Int($0.int64Value) }
         )
     }
 
