@@ -2654,6 +2654,9 @@ public class AntigravityCoreCoordinator(
         if (uri.startsWith("file://") && !AntigravityCloudDetector.isPlaygroundScratchUri(uri)) {
             return false
         }
+        if (effectiveSummary == null) {
+            conversationSyncStore.sentConversationRuntime(cascadeId)?.let { return it.isCloud }
+        }
         val allProjects = (workspaceStore.state.value.projects + conversationSyncStore.state.value.projects)
             .distinctBy { it.id }
         if (effectiveSummary == null) {
@@ -5579,8 +5582,13 @@ public class AntigravityCoreCoordinator(
             allProjects.firstOrNull { !it.isNoProject && (it.id == selectedProjId || it.name == selectedProjId) }
                 ?: allProjects.firstOrNull { !it.isNoProject && (it.runtime == ProjectRuntimeTarget.CLOUD) == resolvedCloud }
         }
-        val fallbackProjectSlug = summary?.projectSlug ?: fallbackProj?.id.orEmpty()
-        val fallbackWorkspaceUri = summary?.workspaceUri ?: fallbackProj?.workspaceUri.orEmpty()
+        val sentRuntime = if (summary == null) conversationSyncStore.sentConversationRuntime(cascadeId) else null
+        val fallbackProjectSlug = summary?.projectSlug
+            ?: sentRuntime?.projectSlug?.takeIf { it.isNotBlank() }
+            ?: fallbackProj?.id.orEmpty()
+        val fallbackWorkspaceUri = summary?.workspaceUri
+            ?: sentRuntime?.workspaceUri?.takeIf { it.isNotBlank() }
+            ?: fallbackProj?.workspaceUri.orEmpty()
 
         val resolvedTargetUuid = if (resolvedCloud) {
             instanceUuidOverride
@@ -6701,11 +6709,11 @@ public class AntigravityCoreCoordinator(
     }
 
     /**
-     * Seeds a summary for a conversation this device just created, from what the send knew.
-     * See [ConversationSyncStore.seedSentConversationIfAbsent]: without it the first step sync
-     * guesses Cloud vs local from global selection, which may be stale.
+     * Remembers what a send knew about the conversation it just created, so code that finds no
+     * summary for it yet doesn't guess Cloud vs local from global selection, which may be stale.
+     * See [ConversationSyncStore.SentConversationRuntime].
      */
-    private fun seedSentConversationSummaryIfAbsent(
+    private fun rememberSentConversationRuntime(
         cascadeId: String,
         workspaceUri: String,
         projectWorkspaceUri: String,
@@ -6713,7 +6721,6 @@ public class AntigravityCoreCoordinator(
         cloudProjectId: String?,
         localProjectId: String?,
         originInstanceUuid: String?,
-        messagePreview: String?,
     ) {
         val wantedUris = listOf(workspaceUri, projectWorkspaceUri)
             .map { it.trim().trimEnd('/').lowercase() }
@@ -6731,15 +6738,16 @@ public class AntigravityCoreCoordinator(
                             proj.originInstanceUuid == originInstanceUuid)
                 }
             }
-        conversationSyncStore.seedSentConversationIfAbsent(
+        conversationSyncStore.rememberSentConversationRuntime(
             cascadeId = cascadeId,
-            workspaceUri = workspaceUri.ifBlank { project?.workspaceUri.orEmpty() },
-            isCloud = isCloud,
-            projectSlug = project?.id.orEmpty(),
-            cloudProjectId = cloudProjectId ?: project?.cloudProjectId,
-            localProjectId = localProjectId ?: project?.localProjectId,
-            originInstanceUuid = originInstanceUuid,
-            messagePreview = messagePreview,
+            runtime = ConversationSyncStore.SentConversationRuntime(
+                isCloud = isCloud,
+                workspaceUri = workspaceUri.ifBlank { project?.workspaceUri.orEmpty() },
+                projectSlug = project?.id.orEmpty(),
+                cloudProjectId = (cloudProjectId ?: project?.cloudProjectId)?.takeIf { it.isNotBlank() },
+                localProjectId = (localProjectId ?: project?.localProjectId)?.takeIf { it.isNotBlank() },
+                originInstanceUuid = originInstanceUuid?.takeIf { it.isNotBlank() },
+            ),
         )
     }
 
@@ -7101,7 +7109,7 @@ public class AntigravityCoreCoordinator(
             onCascadeIdAllocated = { oldId, newId ->
                 if (newId.isNotBlank() && newId != oldId) {
                     conversationSyncStore.replaceCascadeId(oldId, newId)
-                    seedSentConversationSummaryIfAbsent(
+                    rememberSentConversationRuntime(
                         cascadeId = newId,
                         workspaceUri = effectiveWorkspaceUriForSend,
                         projectWorkspaceUri = workspaceUri,
@@ -7109,7 +7117,6 @@ public class AntigravityCoreCoordinator(
                         cloudProjectId = cloudProjectId,
                         localProjectId = if (resolvedWorktreeBaseBranch != null) null else effectiveLocalProjectId,
                         originInstanceUuid = pinnedLocalInstanceUuid,
-                        messagePreview = message,
                     )
                     orchestrationStore.migrateCascadeId(oldId, newId)
                     settingsStore.migrateConversationModelSelection(oldId, newId)
