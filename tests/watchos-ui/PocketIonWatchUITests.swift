@@ -97,16 +97,28 @@ final class PocketIonWatchUITests: XCTestCase {
         line: UInt = #line
     ) {
         let scrollView = app.scrollViews.firstMatch
+        let content = scrollView.children(matching: .any).firstMatch
+        func covered() -> Bool { dock.exists && element.frame.maxY > dock.frame.minY }
+        print("[WATCH-UITEST] before scroll: \(element.identifier) \(element.frame), dock \(dock.frame), scroll view \(scrollView.frame), content \(content.frame)")
         var swipes = 0
-        while dock.exists && element.frame.maxY > dock.frame.minY && swipes < 4 && scrollView.exists {
+        while covered() && swipes < 3 && scrollView.exists {
             scrollView.swipeUp()
             swipes += 1
             Thread.sleep(forTimeInterval: 1.0)
+            print("[WATCH-UITEST] after swipe \(swipes): \(element.identifier) \(element.frame), content \(content.frame)")
         }
-        print("[WATCH-UITEST] \(element.identifier) frame \(element.frame), dock frame \(dock.frame), after \(swipes) swipes")
+        // Swipes on a watchOS scroll view are not always delivered in the simulator; the
+        // Digital Crown scrolls the focused scroll view the way people usually do on a watch.
+        var crownTurns = 0
+        while covered() && crownTurns < 3 {
+            XCUIDevice.shared.rotateDigitalCrown(delta: 0.5)
+            crownTurns += 1
+            Thread.sleep(forTimeInterval: 1.0)
+            print("[WATCH-UITEST] after crown turn \(crownTurns): \(element.identifier) \(element.frame), content \(content.frame)")
+        }
         XCTAssertFalse(
             dock.exists && element.frame.maxY > dock.frame.minY,
-            "\(element.identifier) is still under the dock after \(swipes) swipes",
+            "\(element.identifier) is still under the dock after \(swipes) swipes and \(crownTurns) crown turns",
             file: file,
             line: line
         )
