@@ -168,12 +168,18 @@ final class PocketIonWatchUITests: XCTestCase {
         XCTAssertTrue(app.buttons["watch.artifact.openOnPhone"].exists)
         XCTAssertTrue(app.buttons["watch.artifact.seeChanges"].exists)
 
-        // Trigger iPhone Handoff button -> shows toast confirmation
+        // Trigger iPhone Handoff button -> shows toast confirmation.
+        // v2 puts "Open on iPhone" at the end of the scroll content, under the floating
+        // "See changes" dock, so scroll to the end first or the tap lands on the dock.
+        app.swipeUp()
+        app.swipeUp()
         app.buttons["watch.artifact.openOnPhone"].tap()
         XCTAssertTrue(
             app.staticTexts["watch.toast.banner"].waitForExistence(timeout: 5)
-                || waitForTextAnywhere("Opened on iPhone", in: app, timeout: 5)
+                || waitForTextAnywhere("Opened on iPhone", in: app, timeout: 5),
+            "Expected the Opened on iPhone toast after tapping Open on iPhone"
         )
+        XCTAssertTrue(app.buttons["watch.artifact.seeChanges"].exists)
 
         // Tap See changes -> navigates to W05_CHANGED_FILES_COMPACT
         waitForToastToClear(in: app)
