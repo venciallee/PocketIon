@@ -59,6 +59,11 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         if let cid = (body["cascadeId"] as? String) ?? (interaction?["trajectoryId"] as? String) {
             fields.append("cid=\(cid)")
         }
+        if method == "StreamAgentStateUpdates", bodyData.count > 5,
+           let streamBody = try? JSONSerialization.jsonObject(with: bodyData.dropFirst(5)) as? [String: Any],
+           let cid = streamBody["conversationId"] as? String {
+            fields.append("cid=\(cid) bytes=\(responseBody.count)")
+        }
         if let start = body["startIndex"] { fields.append("start=\(start)") }
         if let end = body["endIndex"] { fields.append("end=\(end)") }
         if let uris = body["workspaceUris"] { fields.append("ws=\(uris)") }
@@ -568,6 +573,48 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
             var lenBE = UInt32(jsonBytes.count).bigEndian
             withUnsafeBytes(of: &lenBE) { frame.append(contentsOf: $0) }
             frame.append(jsonBytes)
+            frame.append(contentsOf: [0x02, 0x00, 0x00, 0x00, 0x02])
+            frame.append(contentsOf: "{}".utf8)
+            return (200, "application/connect+json", frame)
+        }
+
+        // A real Desktop answers StreamAgentStateUpdates with a snapshot of the conversation's steps.
+        // This mock used to answer `200 {"ok":true}`, which is not a Connect frame, so every stream
+        // ended with nothing. After three such streams the app stopped streaming and, with the chat
+        // idle, never fetched again: in Batch #43 the long-thread replies injected after approval
+        // never arrived. Send one snapshot frame and end the stream, as Desktop does on open.
+        if path.hasSuffix("/StreamAgentStateUpdates") {
+            var requestJson = bodyData
+            if requestJson.count >= 5, requestJson[requestJson.startIndex] <= 0x01 {
+                requestJson = requestJson.dropFirst(5)
+            }
+            let streamRequest = (try? JSONSerialization.jsonObject(with: requestJson) as? [String: Any]) ?? [:]
+            let cid = (streamRequest["conversationId"] as? String) ?? (streamRequest["cascadeId"] as? String) ?? ""
+            lock.lock()
+            let steps = trajectoriesByCascadeId[cid] ?? []
+            let runStatus = (summariesMap[cid]?["status"] as? String) ?? "CASCADE_RUN_STATUS_IDLE"
+            lock.unlock()
+            var frame = Data()
+            if !cid.isEmpty {
+                let update: [String: Any] = [
+                    "update": [
+                        "conversationId": cid,
+                        "status": runStatus,
+                        "mainTrajectoryUpdate": [
+                            "stepsUpdate": [
+                                "indices": Array(0..<steps.count),
+                                "totalLength": steps.count,
+                                "steps": steps
+                            ]
+                        ]
+                    ]
+                ]
+                let jsonBytes = (try? JSONSerialization.data(withJSONObject: update)) ?? Data("{}".utf8)
+                frame.append(0x00)
+                var lenBE = UInt32(jsonBytes.count).bigEndian
+                withUnsafeBytes(of: &lenBE) { frame.append(contentsOf: $0) }
+                frame.append(jsonBytes)
+            }
             frame.append(contentsOf: [0x02, 0x00, 0x00, 0x00, 0x02])
             frame.append(contentsOf: "{}".utf8)
             return (200, "application/connect+json", frame)
@@ -3057,9 +3104,14 @@ final class AntigravityInteractiveUITests: XCTestCase {
         // the `@read` search below went nowhere. Log where the chat landed and what the app sent.
         let newChatHeader = app.buttons["btn-chat-header-host-info"]
         let newChatHeaderLabel = newChatHeader.waitForExistence(timeout: 3) ? newChatHeader.label : "<none>"
+        let chatNavTitles = app.descendants(matching: .any).matching(identifier: "chat-nav-title")
+            .allElementsBoundByIndex.map(\.label)
+        let composerCount = app.descendants(matching: .any).matching(identifier: "composer-text-input").count
+        let headerCount = app.buttons.matching(identifier: "btn-chat-header-host-info").count
         print(
             "[UITEST-DIAG] slash new chat: homeProjectBeforeSend='\(homeProjectLabelBeforeSend)' "
-                + "header='\(newChatHeaderLabel)' startCascadeBodies=\(server.startCascadeBodiesSnapshot()) "
+                + "header='\(newChatHeaderLabel)' headers=\(headerCount) navTitles=\(chatNavTitles) "
+                + "composers=\(composerCount) startCascadeBodies=\(server.startCascadeBodiesSnapshot()) "
                 + "requests=\(server.requestLogSnapshot(last: 30))"
         )
         let sentComboVerified = waitUntilCondition(timeout: 6.0) {
@@ -3110,7 +3162,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
             // Batch #37: the popup stayed open with no rows and no SearchWorkspaceFiles("read")
             // reached the host. Log it, then re-type the last character so the composer emits a
             // fresh text change, which is what a user would do.
-            print("[UITEST-DIAG] @read mention miss: searchReqs=\(server.searchWorkspaceFilesRequestsSnapshot()) requests=\(server.requestLogSnapshot(last: 30))")
+            let missHeader = app.buttons["btn-chat-header-host-info"].firstMatch
+            let missTitles = app.descendants(matching: .any).matching(identifier: "chat-nav-title")
+                .allElementsBoundByIndex.map(\.label)
+            print("[UITEST-DIAG] @read mention miss: header='\(missHeader.exists ? missHeader.label : "<none>")' navTitles=\(missTitles) searchReqs=\(server.searchWorkspaceFilesRequestsSnapshot()) requests=\(server.requestLogSnapshot(last: 30))")
             chatInput.typeText(XCUIKeyboardKey.delete.rawValue + "d")
         }
         let readmeFound = readmeRow.waitForExistence(timeout: 6)
