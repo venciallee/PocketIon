@@ -285,7 +285,7 @@ public struct CascadeChatViewController: View {
             "\($0.cascadeId)|slug=\($0.projectSlug)|ws=\($0.workspaceUri)|cloud=\($0.isCloud)|cpid=\($0.cloudProjectId ?? "-")"
         } ?? "nil"
         // The binding log is not observed, so reading it adds no re-render triggers to the header.
-        let kmpTrace = UiTestSummaryTrace.shared.snapshot().suffix(12).joined(separator: " || ")
+        let kmpTrace = UiTestSummaryTrace.shared.snapshot().suffix(16).joined(separator: " || ")
         return "aid=\(store.activeCascadeId) sum=\(sum) log=\(store.uiTestSummaryBindingLog.suffix(16).joined(separator: " || ")) ktrace=\(kmpTrace)"
     }
 
