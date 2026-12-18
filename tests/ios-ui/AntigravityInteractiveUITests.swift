@@ -2451,12 +2451,20 @@ final class AntigravityInteractiveUITests: XCTestCase {
         }
         XCTAssertTrue(positiveDispatched, "Thumbs Up must dispatch RecordAnalyticsEvent(feedbackKind: positive)")
 
-        // Tap Thumbs Down -> switches selection & dispatches negative feedback
+        // Tap Thumbs Down -> switches selection & dispatches negative feedback.
+        // The Thumbs Up toast grows the reply row and the pinned list re-settles, which can move the
+        // buttons under a tap that lands in the same moment (Batch run on bc6e2075). Tap once more
+        // after the row settles if the first tap changed nothing.
+        let negativeSelected = {
+            (thumbsDown.value as? String) == "selected" && (thumbsUp.value as? String) == "unselected"
+        }
         thumbsDown.tap()
+        if !waitUntilCondition(timeout: 2.0, predicate: negativeSelected), (thumbsUp.value as? String) == "selected" {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+            thumbsDown.tap()
+        }
         XCTAssertTrue(
-            waitUntilCondition(timeout: 3.0) {
-                (thumbsDown.value as? String) == "selected" && (thumbsUp.value as? String) == "unselected"
-            },
+            waitUntilCondition(timeout: 3.0, predicate: negativeSelected),
             "Tapping Thumbs Down must switch selection from positive to negative"
         )
         let negativeDispatched = waitUntilCondition(timeout: 4.0) {

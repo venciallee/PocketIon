@@ -40,6 +40,18 @@ public struct AntigravityApp: App {
                 defaults.removeObject(forKey: "antigravity.ios.composerDrafts.v1")
                 defaults.removeObject(forKey: "antigravity.ios.selectedProjectByScope.v1")
                 defaults.removeObject(forKey: "antigravity.kmp.composerDrafts.v1")
+                // The on-disk projection cache (Swift LocalProjectionStore and KMP kmp_storage) also
+                // survives a relaunch. A summary cached by the previous test, or by the previous
+                // iteration of the same test, can then win over the mock server's fresh one (the mock's
+                // clock only moves forward), so a run the server reports as RUNNING shows as idle and a
+                // follow-up that should queue is sent at once. Each UI test starts from an empty cache.
+                let fm = FileManager.default
+                for base in [
+                    fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
+                    fm.urls(for: .cachesDirectory, in: .userDomainMask).first,
+                ].compactMap({ $0 }) {
+                    try? fm.removeItem(at: base.appendingPathComponent("AntigravityProjections", isDirectory: true))
+                }
             }
             initialStore = AntigravitySessionStore.makeLiveStore()
             Self.attachLiveWebKitCookieBridge(to: initialStore)

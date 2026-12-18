@@ -1148,6 +1148,13 @@ public struct CascadeChatViewController: View {
         #if canImport(UIKit)
         if forceSettle {
             scrollBookkeeping.haltScrollDeceleration()
+            // A tap on the button means no finger is on the list. If a drag ended without its end
+            // callback (seen after the keyboard was dismissed by that drag), the stale flag would make
+            // every settle pass below return early and leave the button showing above the composer.
+            if let timelineController = scrollBookkeeping.timelineController,
+               !timelineController.isFingerOnList {
+                scrollBookkeeping.isUserScrolling = false
+            }
         }
         #endif
         if forceSettle {
@@ -1194,7 +1201,9 @@ public struct CascadeChatViewController: View {
                 scrollBookkeeping.isForceSettlingAutoScroll = false
                 scrollBookkeeping.settlingSnapCount = 0
             }
-            let settleDelaysMs = shouldAnimateLive ? [60, 180] : [20, 60]
+            // An explicit tap gets one later pass too: a layout pass after the first two (rows that
+            // finish measuring, or the keyboard frame settling) can leave the tail under the composer.
+            let settleDelaysMs = (shouldAnimateLive ? [60, 180] : [20, 60]) + (forceSettle ? [300] : [])
             for (idx, delayMs) in settleDelaysMs.enumerated() {
                 try? await Task.sleep(for: .milliseconds(delayMs))
                 guard !Task.isCancelled,
@@ -6266,6 +6275,12 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             }
         }
         reportOcclusionIfNeeded(deferCallback: true)
+    }
+
+    /// True while a finger is on the list. A tap on the scroll-to-bottom button is not one.
+    var isFingerOnList: Bool {
+        guard let collectionView else { return false }
+        return collectionView.isDragging || collectionView.isTracking
     }
 
     func haltScrollDeceleration() {
