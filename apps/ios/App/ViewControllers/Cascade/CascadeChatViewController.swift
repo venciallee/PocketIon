@@ -280,11 +280,18 @@ public struct CascadeChatViewController: View {
 
     private var uiTestHeaderStateDiagnostic: String {
         guard Self.isUITestStateDiagnosticsEnabled else { return "" }
+        let aid = store.activeCascadeId
         let sum: String = store.activeSummary.map {
             "\($0.cascadeId)|slug=\($0.projectSlug)|ws=\($0.workspaceUri)|cloud=\($0.isCloud)|cpid=\($0.cloudProjectId ?? "-")"
         } ?? "nil"
-        // The binding log is not observed, so reading it adds no re-render triggers to the header.
-        return "aid=\(store.activeCascadeId) sum=\(sum) log=\(store.uiTestSummaryBindingLog.suffix(8).joined(separator: " || "))"
+        let draft: String = store.pendingDraftConversation.map { "\($0.projectSlug)|cloud=\($0.isCloud)" } ?? "nil"
+        let liveSummaries = store.summaries
+            .filter { !$0.cascadeId.hasPrefix("cid-") || $0.cascadeId.contains("live-created") }
+            .map { "\($0.cascadeId)|\($0.projectSlug)|\($0.workspaceUri)|cloud=\($0.isCloud)" }
+        let projectIds = store.projects.map { "\($0.id)|\($0.runtime == .cloud ? "cloud" : "local")" }
+        return "aid=\(aid) sum=\(sum) draft=\(draft) effCloud=\(store.resolveEffectiveCloudRuntime(for: aid)) "
+            + "selId=\(store.selectedProjectId) selWs=\(store.selectedWorkspaceUri) scope=\(store.selectedHostScope.id) "
+            + "homeCloud=\(store.isHomeSelectedProjectCloud) liveSums=\(liveSummaries) projects=\(projectIds)"
     }
 
     private var activeHostAccessibilityName: String {
