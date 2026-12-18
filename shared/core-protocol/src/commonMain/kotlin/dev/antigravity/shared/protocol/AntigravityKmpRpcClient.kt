@@ -633,7 +633,12 @@ public class AntigravityKmpRpcClient(
     private val json = Json { ignoreUnknownKeys = true }
     // Only an open Desktop stream can satisfy a page update. Never share a subscriber
     // across hosts, reconnects or conversations. A page acknowledgement contains no steps.
-    private class LiveHistory(val subscriber: String) {
+    private class LiveHistory(val subscriber: String, val target: String?) {
+        var width = DEFAULT_INITIAL_BOUNDED_STREAM_WINDOW
+        var trimming = false
+        var lastExpansionMs: Long? = null
+        var lastTrimMs: Long? = null
+        var failedAtMs: Long? = null
         var total = 0
         var pending: PendingHistory? = null
     }
@@ -644,6 +649,32 @@ public class AntigravityKmpRpcClient(
     }
 
     private val liveHistory = mutableMapOf<Pair<String, String>, LiveHistory>()
+
+    /** Drop only the remote subscription prefix. Local history remains available for reverse scroll. */
+    @Throws(Throwable::class)
+    public suspend fun trimHistorySubscription(cascadeId: String, keepFrom: Int) {
+        val (live, width) = stateMutex.withLock {
+            val session = liveHistory.entries.singleOrNull { it.key.second == cascadeId }?.value ?: return
+            val width = maxOf(DEFAULT_INITIAL_BOUNDED_STREAM_WINDOW, session.total - keepFrom)
+            val now = monotonicClockMs()
+            if (keepFrom !in 1 until session.total || width >= session.width || session.pending != null ||
+                session.trimming || session.lastExpansionMs?.let { now - it < 1_000L } == true ||
+                session.lastTrimMs?.let { now - it < 1_000L } == true
+            ) return
+            session.trimming = true
+            session.lastTrimMs = now
+            session to width
+        }
+        try {
+            if (requestAgentStatePageUpdate(cascadeId, live.subscriber, -width, isRemoteCloud = false, targetUuid = live.target)) {
+                stateMutex.withLock { live.width = width }
+            }
+        } finally {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                stateMutex.withLock { live.trimming = false }
+            }
+        }
+    }
 
     private suspend fun tryLiveHistory(
         key: Pair<String, String>,
@@ -658,9 +689,13 @@ public class AntigravityKmpRpcClient(
             val width = live.total - range.startInclusive
             // Keep following the tail. A fixed end could freeze subsequent live updates.
             // Deep scroll uses a separate bounded slice instead of expanding indefinitely.
-            if (live.pending != null || range.endExclusive > live.total ||
-                width !in 1..MAX_LEGACY_PROTO_PAGE_SPAN_RELAY || key.first in negativeSliceUnsupportedHosts
+            val now = monotonicClockMs()
+            if (live.pending != null || live.trimming || range.endExclusive > live.total ||
+                live.lastTrimMs?.let { now - it < 1_000L } == true ||
+                live.failedAtMs?.let { now - it < 1_000L } == true ||
+                width !in 1..400 || key.first in negativeSliceUnsupportedHosts
             ) return null
+            live.lastExpansionMs = now
             live.pending = pending
             live to maxOf(width, DEFAULT_INITIAL_BOUNDED_STREAM_WINDOW)
         }
@@ -673,8 +708,12 @@ public class AntigravityKmpRpcClient(
                     isRemoteCloud = false,
                     targetUuid = target,
                 )
-                if (accepted) pending.result.await() else null
+                if (accepted) {
+                    stateMutex.withLock { live.width = width }
+                    pending.result.await()
+                } else null
             }
+            if (result == null) stateMutex.withLock { live.failedAtMs = monotonicClockMs() }
             logStepSyncDiag(
                 "StepSync LivePage requested=[${range.startInclusive},${range.endExclusive}) " +
                     "tail=$width returned=${result?.size ?: 0} fallback=${result == null}"
@@ -13559,6 +13598,7 @@ public class AntigravityKmpRpcClient(
         tailStartIndex: Int? = null,
         tailEndIndexExclusive: Int? = null,
         legacyBackendField: String? = null,
+        latestGenerator: Boolean = false,
     ): JsonObject = buildJsonObject {
         put("conversationId", cascadeId)
         put("subscriberId", subscriberId)
@@ -13574,8 +13614,8 @@ public class AntigravityKmpRpcClient(
             put(
                 "initialGeneratorMetadatasPageBounds",
                 buildJsonObject {
-                    put("startIndex", 0)
-                    put("endIndexExclusive", 0)
+                    put("startIndex", if (latestGenerator) -1 else 0)
+                    if (!latestGenerator) put("endIndexExclusive", 0)
                 },
             )
         }
@@ -14422,14 +14462,16 @@ public class AntigravityKmpRpcClient(
                         .strippedFieldsByMethod["StreamAgentStateUpdates"]
                         .orEmpty() to (hostKey in negativeSliceUnsupportedHosts)
                 }
-                val liveTailWindow = currentNetworkBudget().initialWindowSteps
-                    .coerceIn(4, DEFAULT_INITIAL_BOUNDED_STREAM_WINDOW)
+                val liveBudget = currentNetworkBudget()
+                val liveTailWindow = if (liveBudget.tier.rank <= NetworkQualityTier.NORMAL_WIFI.rank) {
+                    DEFAULT_INITIAL_BOUNDED_STREAM_WINDOW
+                } else liveBudget.initialWindowSteps.coerceIn(4, DEFAULT_INITIAL_BOUNDED_STREAM_WINDOW)
                 val liveTailStartIndex: Int? = if (legacyBackendField != null) {
                     null
-                } else if (computedPositiveTailStart != null) {
-                    computedPositiveTailStart
                 } else if (!negativeSliceUnsupported) {
                     -liveTailWindow
+                } else if (computedPositiveTailStart != null) {
+                    computedPositiveTailStart
                 } else {
                     null
                 }
@@ -14441,7 +14483,7 @@ public class AntigravityKmpRpcClient(
                         "Bounded StreamAgentStateUpdates initialStepsPageBounds is unsupported on this host",
                     )
                 }
-                val live = LiveHistory("pocket-${randomUuidV4()}")
+                val live = LiveHistory("pocket-${randomUuidV4()}", targetUuid)
                 val key = hostKey to cascadeId
                 val variant = buildAgentStateUpdatesRequestBody(
                     cascadeId = cascadeId,
@@ -14449,6 +14491,7 @@ public class AntigravityKmpRpcClient(
                     strippedFields = strippedFields,
                     tailStartIndex = liveTailStartIndex,
                     legacyBackendField = legacyBackendField,
+                    latestGenerator = !negativeSliceUnsupported,
                 )
                 if (variant["initialStepsPageBounds"] == null) {
                     operationTrace.recordUnboundedAttempt()

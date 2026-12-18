@@ -517,6 +517,17 @@ public class AntigravityCoreCoordinator(
         ) ?: budget.historyPageSteps
     }
 
+    @Throws(Throwable::class)
+    public suspend fun viewportHistoryPageSize(cascadeId: String, before: Int, speculative: Boolean): Int {
+        val budget = currentNetworkBudget()
+        val requested = if (budget.tier.rank <= NetworkQualityTier.NORMAL_WIFI.rank && budget.allowBackgroundPreload) {
+            ChatViewportHistory.olderPageSize(chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty(), before, budget.historyPageSteps)
+        } else budget.historyPageSteps
+        return connectionStore.activeClient()?.networkQualityTracker?.effectiveStepWindow(
+            requested, budget, speculative, cascadeId,
+        ) ?: minOf(requested, budget.historyPageSteps)
+    }
+
     /**
      * Returns `true` only when device CPU, thermal, memory, power, UI interaction, foreground sync,
      * cold-start settling, and network quality tier all permit background smart preloading.
@@ -5331,6 +5342,20 @@ public class AntigravityCoreCoordinator(
         liveChatStreamIsCloud = false
         liveChatStreamInstanceUuidOverride = null
         suspendedLiveChatTarget = null
+    }
+
+    public fun trimHistorySubscription(cascadeId: String, keepFrom: Int) {
+        if (liveChatStreamCascadeId != cascadeId || liveChatStreamJob?.isActive != true || liveChatStreamIsCloud) return
+        scope.launch {
+            if (liveChatStreamCascadeId != cascadeId || connectionStore.state.value.isNetworkingSuspended) return@launch
+            try {
+                connectionStore.activeClient()?.trimHistorySubscription(cascadeId, keepFrom)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                connectionStore.recordDiagnosticEvent("history-trim-failed", error::class.simpleName ?: "unknown")
+            }
+        }
     }
 
     public fun stopLiveChatStream() {

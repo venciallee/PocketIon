@@ -331,6 +331,16 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         )
     }
 
+    public func historyExpansion(windowSize: Int, hiddenAtEdge: Int) -> Int? {
+        Int(AntigravityShared.ChatViewportHistory.shared.expansion(
+            windowSize: Int32(clamping: windowSize), hiddenAtEdge: Int32(clamping: hiddenAtEdge)
+        ))
+    }
+
+    public func trimHistorySubscription(cascadeId: String, keepFrom: Int) {
+        coordinator.trimHistorySubscription(cascadeId: cascadeId, keepFrom: Int32(clamping: keepFrom))
+    }
+
     public func stopLiveChatStream() {
         coordinator.stopLiveChatStream()
     }

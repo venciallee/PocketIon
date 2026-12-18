@@ -191,6 +191,16 @@ private final class PagedHistoryMockKmpEngine: AntigravityKmpEnginePort, @unchec
 
 @Suite("Chat Scroll & Paged History Performance")
 struct ChatScrollAndPagedHistoryTests {
+    @Test("Expansion stops at readable text or an unknown step and never scans beyond four bands")
+    func sparseOlderEdge() {
+        var steps = (100..<401).map { CascadeStep(cascadeId: "demo", stepIndex: $0, type: .plannerResponse, status: .done) }
+        #expect(StepWindowMetrics.hiddenOlderEdge(steps, before: 100) == 200)
+        steps[50].plannerResponse = PlannerResponsePayload(response: "Visible")
+        #expect(StepWindowMetrics.hiddenOlderEdge(steps, before: 100) == 50)
+        steps.remove(at: 10)
+        #expect(StepWindowMetrics.hiddenOlderEdge(steps, before: 100) == 10)
+    }
+
 
     @Test
     @MainActor
