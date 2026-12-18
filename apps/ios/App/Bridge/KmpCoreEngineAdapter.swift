@@ -15,6 +15,9 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
 
     public init(coordinator: AntigravityShared.AntigravityCoreCoordinator) {
         self.coordinator = coordinator
+        if ProcessInfo.processInfo.environment["ANTIGRAVITY_UITEST_RESET_STATE"] == "1" {
+            AntigravityShared.UiTestSummaryTrace.shared.enabled = true
+        }
     }
 
     public static func makeDefault() -> (any AntigravityKmpEnginePort)? {
