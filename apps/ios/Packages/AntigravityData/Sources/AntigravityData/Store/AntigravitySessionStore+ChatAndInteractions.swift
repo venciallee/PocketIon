@@ -796,7 +796,6 @@ extension AntigravitySessionStore {
                 if let engineRef {
                     let isOptimistic = targetCascadeId.isEmpty
                         || (targetCascadeId.hasPrefix("cas-") && !Self.esddFixtureCascadeIds.contains(targetCascadeId))
-                    self?.recordUITestBindingNote("send \(targetCascadeId): isCloud=\(summaryIsCloud)|cpid=\(summaryCloudProjId ?? "-")|lpid=\(summaryLocalProjId ?? "-")|ws=\(workspaceUri)")
                     let outcome = try await engineRef.sendMessage(
                         cascadeId: targetCascadeId,
                         message: messageBody,

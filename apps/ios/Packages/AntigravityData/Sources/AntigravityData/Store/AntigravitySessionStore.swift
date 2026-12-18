@@ -271,14 +271,6 @@ public final class AntigravitySessionStore {
     internal static let isUITestSummaryBindingLogEnabled =
         ProcessInfo.processInfo.environment["ANTIGRAVITY_UITEST_RESET_STATE"] == "1"
 
-    internal func recordUITestBindingNote(_ note: String) {
-        guard Self.isUITestSummaryBindingLogEnabled else { return }
-        uiTestSummaryBindingLog.append(note)
-        if uiTestSummaryBindingLog.count > 24 {
-            uiTestSummaryBindingLog.removeFirst(uiTestSummaryBindingLog.count - 24)
-        }
-    }
-
     private func recordUITestSummaryBindingChanges(from oldValue: [CascadeSummary]) {
         func isTracked(_ id: String) -> Bool { id.contains("live-created") || id.hasPrefix("cas-") }
         var oldById: [String: CascadeSummary] = [:]
@@ -3829,9 +3821,6 @@ public final class AntigravitySessionStore {
 
                 for incoming in updatedSummaries {
                     let cid = incoming.cascadeId
-                    if Self.isUITestSummaryBindingLogEnabled, cid.contains("live-created") || cid.hasPrefix("cas-") {
-                        self.recordUITestBindingNote("kmp-in \(cid): \(incoming.projectSlug)|\(incoming.workspaceUri)|cloud=\(incoming.isCloud)|cpid=\(incoming.cloudProjectId ?? "-")")
-                    }
                     let bareCid = AntigravityCloudDetector.bareCascadeIdentifier(cid)
                     let matchedKey: String? = byId[cid] != nil
                         ? cid
