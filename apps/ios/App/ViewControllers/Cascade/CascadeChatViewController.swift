@@ -269,6 +269,20 @@ public struct CascadeChatViewController: View {
 
     private var lang: AppLanguage { store.appearancePreferences.language }
 
+    /// Spoken host name for the header subtitle. The v3 subtitle only shows `repo · branch`, so the
+    /// VoiceOver label is the one place the runtime is announced: a paired Cloud chat would otherwise
+    /// read as plain "Antigravity" and sound like a local host. Matches the popover's "Antigravity Cloud".
+    private var activeHostAccessibilityName: String {
+        let display = activeHostDisplayName
+        guard isActiveSessionCloud else { return display }
+        let cloudName = lang.t("Antigravity Cloud", "Antigravity 云端")
+        if display == "Antigravity" { return cloudName }
+        if display.hasSuffix("· Antigravity") {
+            return String(display.dropLast("Antigravity".count)) + cloudName
+        }
+        return display
+    }
+
     private var activeHostDisplayName: String {
         if isActiveSessionCloud {
             let base = (store.hasPairedBackend || store.isLiveBackendConnected) ? "Antigravity" : lang.t("Cloud", "云端")
@@ -4068,8 +4082,8 @@ public struct CascadeChatViewController: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(
                     branchLabel.isEmpty
-                        ? "\(projectLabel), \(activeHostDisplayName)"
-                        : "\(projectLabel), \(branchLabel), \(activeHostDisplayName)"
+                        ? "\(projectLabel), \(activeHostAccessibilityName)"
+                        : "\(projectLabel), \(branchLabel), \(activeHostAccessibilityName)"
                 )
                 .accessibilityIdentifier("btn-chat-header-host-info")
                 .popover(
