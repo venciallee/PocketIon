@@ -36,19 +36,12 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
     /// log, so when a live-sync assertion fails this shows which RPCs the app actually made.
     private var requestLog: [String] = []
     private let requestLogStart = Date()
-    private var recordedStartCascadeBodies: [String] = []
 
     func requestLogSnapshot(matching filter: String? = nil, last count: Int = 40) -> String {
         lock.lock()
         defer { lock.unlock() }
         let rows = filter.map { needle in requestLog.filter { $0.contains(needle) } } ?? requestLog
         return rows.suffix(count).joined(separator: " | ")
-    }
-
-    func startCascadeBodiesSnapshot() -> [String] {
-        lock.lock()
-        defer { lock.unlock() }
-        return recordedStartCascadeBodies
     }
 
     private func recordRequest(path: String, bodyData: Data, statusCode: Int, responseBody: Data) {
@@ -760,7 +753,6 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
             responseDict = ["sidecarId": sid, "ok": true]
         } else if path.hasSuffix("/StartCascade") {
             createdCounter += 1
-            recordedStartCascadeBodies.append(String(decoding: bodyData, as: UTF8.self))
             // Real Desktop cascade ids are UUIDs and never repeat. A per-server token keeps ids unique
             // across tests: the app's on-disk projection cache survives relaunches, and in Batch #38 the
             // `cid-live-created-1` that testComposeFAB made in the Cloud project was reused by the next
@@ -1463,12 +1455,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         let cardFrame = tableCard.frame
         let headerFrame = tableHeader.frame
-        // Batch #44: rows reported ~16pt overlaps although SwiftUI stacks them. Log each row's
-        // own frame next to its text frames so a repeat shows whether the row or the text is off.
-        for (name, element) in [("header", tableHeader), ("row0", tableRow0), ("row1", tableRow1), ("row2", tableRow2)] {
-            let textFrames = element.staticTexts.allElementsBoundByIndex.map { "\($0.frame)" }
-            print("[UITEST-DIAG] markdown table \(name): frame=\(element.frame) texts=\(textFrames)")
-        }
         let row0Frame = tableRow0.frame
         let row1Frame = tableRow1.frame
         let row2Frame = tableRow2.frame
@@ -3104,28 +3090,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
         // Complete prompt & send -> verify server received `/plan /grill-me audit auth` + all 3 typed mention items
         composerInput.typeText("audit auth")
         XCTAssertTrue(sendButton.waitForExistence(timeout: 4) && sendButton.isEnabled)
-        let homeSelectorBeforeSend = app.descendants(matching: .any)["home-project-selector"].firstMatch
-        let homeProjectLabelBeforeSend = homeSelectorBeforeSend.exists ? homeSelectorBeforeSend.label : "<none>"
         sendButton.tap()
 
         XCTAssertTrue(
             waitForTextContaining("收到来自 iOS 真模拟器的实时指令", in: app, timeout: 15),
             "Sending combined / + @ prompt must start cascade and render streamed reply"
-        )
-        // Batch #38/#39: this new chat sometimes opened as the Cloud iOSAntigravity project, so
-        // the `@read` search below went nowhere. Log where the chat landed and what the app sent.
-        let newChatHeader = app.buttons["btn-chat-header-host-info"]
-        let newChatHeaderLabel = newChatHeader.waitForExistence(timeout: 3) ? newChatHeader.label : "<none>"
-        let chatNavTitles = app.descendants(matching: .any).matching(identifier: "chat-nav-title")
-            .allElementsBoundByIndex.map(\.label)
-        let composerCount = app.descendants(matching: .any).matching(identifier: "composer-text-input").count
-        let headerCount = app.buttons.matching(identifier: "btn-chat-header-host-info").count
-        print(
-            "[UITEST-DIAG] slash new chat: homeProjectBeforeSend='\(homeProjectLabelBeforeSend)' "
-                + "header='\(newChatHeaderLabel)' headerState='\((newChatHeader.value as? String) ?? "<nil>")' "
-                + "headers=\(headerCount) navTitles=\(chatNavTitles) "
-                + "composers=\(composerCount) startCascadeBodies=\(server.startCascadeBodiesSnapshot()) "
-                + "requests=\(server.requestLogSnapshot(last: 30))"
         )
         let sentComboVerified = waitUntilCondition(timeout: 6.0) {
             server.sentMessageBodiesSnapshot().contains { body in
@@ -3199,7 +3168,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
                 let popoverTexts = hostPopover.waitForExistence(timeout: 3)
                     ? hostPopover.staticTexts.allElementsBoundByIndex.map(\.label)
                     : []
-                print("[UITEST-DIAG] @read miss host popover: \(popoverTexts) headerState='\((failHeader.value as? String) ?? "<nil>")'")
+                print("[UITEST-DIAG] @read miss host popover: \(popoverTexts)")
                 if hostPopover.exists { failHeader.tap() }
             }
             XCTFail(
