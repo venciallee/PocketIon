@@ -1463,6 +1463,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         let cardFrame = tableCard.frame
         let headerFrame = tableHeader.frame
+        // Batch #44: rows reported ~16pt overlaps although SwiftUI stacks them. Log each row's
+        // own frame next to its text frames so a repeat shows whether the row or the text is off.
+        for (name, element) in [("header", tableHeader), ("row0", tableRow0), ("row1", tableRow1), ("row2", tableRow2)] {
+            let textFrames = element.staticTexts.allElementsBoundByIndex.map { "\($0.frame)" }
+            print("[UITEST-DIAG] markdown table \(name): frame=\(element.frame) texts=\(textFrames)")
+        }
         let row0Frame = tableRow0.frame
         let row1Frame = tableRow1.frame
         let row2Frame = tableRow2.frame
@@ -3176,6 +3182,19 @@ final class AntigravityInteractiveUITests: XCTestCase {
             let visibleMentionIds = app.buttons.allElementsBoundByIndex
                 .map(\.identifier)
                 .filter { $0.hasPrefix("mention-") }
+            // Batch #43/#44: the new local chat's header read as the Cloud project. The host popover
+            // shows the resolved host and workspace path, which says which project object the chat
+            // resolved to (draft, summary or Home selection).
+            let failHeader = app.buttons["btn-chat-header-host-info"].firstMatch
+            if failHeader.exists {
+                failHeader.tap()
+                let hostPopover = app.descendants(matching: .any)["chat-host-info-popover"].firstMatch
+                let popoverTexts = hostPopover.waitForExistence(timeout: 3)
+                    ? hostPopover.staticTexts.allElementsBoundByIndex.map(\.label)
+                    : []
+                print("[UITEST-DIAG] @read miss host popover: \(popoverTexts)")
+                if hostPopover.exists { failHeader.tap() }
+            }
             XCTFail(
                 "Expected mention-row-file:README.md after typing '@read' in Active Chat "
                     + "(inputValue=\(inputVal), mentionPopupExists=\(mentionPopup.exists), "
