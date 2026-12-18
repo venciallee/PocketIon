@@ -27,6 +27,7 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
@@ -367,7 +368,10 @@ class FastDeviceSwitchRegressionTest {
                         relayApiKey = relayApiKey,
                         tlsConfig = tlsConfig,
                         httpClientOverride = HttpClient(engine),
-                    )
+                    ).apply {
+                        // This test asserts micro-cache reuse, which is off by default with an injected HttpClient.
+                        setReadMicroCacheEnabledForTesting(true)
+                    }
                 },
             )
             val handshake = coordinator.connectCloudRelay(
@@ -389,11 +393,14 @@ class FastDeviceSwitchRegressionTest {
             val countAfterFirstA = coordinator.deviceSwitchTelemetry.records.value.size
             coordinator.selectHostScope(scopeA, entryPoint = DeviceSwitchEntryPoint.HOME_MENU)
             assertEquals(countAfterFirstA, coordinator.deviceSwitchTelemetry.records.value.size, "Repeated click on same target must be idempotent")
-            // Let A's summaries fetch land in the micro-cache before leaving A. selectHostScope only
-            // starts that fetch; switching to B while it is still in flight (seen on the Kotlin/Native
-            // iOS simulator, fetches 16 ms and 55 ms apart) drops the stale result by design, so the
-            // return to A would refetch and look like a wiped cache.
-            delay(150)
+            // Let A's summaries land (and so fill the micro-cache) before leaving A. selectHostScope only
+            // starts that fetch, and leaving A while it is still in flight cancels it by design, so the
+            // return to A would legitimately refetch.
+            withTimeout(3_000) {
+                while (coordinator.syncState.value.summaries.none { it.cascadeId == "cas-a-live" }) {
+                    delay(10)
+                }
+            }
 
             // Rapid A -> B -> B (repeated) -> A while B is still in flight
             coordinator.selectHostScope(scopeB, entryPoint = DeviceSwitchEntryPoint.HOME_MENU)
