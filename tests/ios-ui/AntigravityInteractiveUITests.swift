@@ -3116,7 +3116,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let headerCount = app.buttons.matching(identifier: "btn-chat-header-host-info").count
         print(
             "[UITEST-DIAG] slash new chat: homeProjectBeforeSend='\(homeProjectLabelBeforeSend)' "
-                + "header='\(newChatHeaderLabel)' headers=\(headerCount) navTitles=\(chatNavTitles) "
+                + "header='\(newChatHeaderLabel)' headerState='\((newChatHeader.value as? String) ?? "<nil>")' "
+                + "headers=\(headerCount) navTitles=\(chatNavTitles) "
                 + "composers=\(composerCount) startCascadeBodies=\(server.startCascadeBodiesSnapshot()) "
                 + "requests=\(server.requestLogSnapshot(last: 30))"
         )
@@ -3192,7 +3193,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
                 let popoverTexts = hostPopover.waitForExistence(timeout: 3)
                     ? hostPopover.staticTexts.allElementsBoundByIndex.map(\.label)
                     : []
-                print("[UITEST-DIAG] @read miss host popover: \(popoverTexts)")
+                print("[UITEST-DIAG] @read miss host popover: \(popoverTexts) headerState='\((failHeader.value as? String) ?? "<nil>")'")
                 if hostPopover.exists { failHeader.tap() }
             }
             XCTFail(
