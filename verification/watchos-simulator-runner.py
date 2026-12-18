@@ -127,6 +127,7 @@ def _stream_command(
                         "warning: ",
                         "Compiling ",
                         "Linking ",
+                        "[WATCH-UITEST",
                     )
                 ):
                     sys.stdout.write(line)

@@ -171,14 +171,22 @@ final class PocketIonWatchUITests: XCTestCase {
         // Trigger iPhone Handoff button -> shows toast confirmation.
         // v2 puts "Open on iPhone" at the end of the scroll content, under the floating
         // "See changes" dock, so scroll to the end first or the tap lands on the dock.
+        // A tap that lands while the scroll view is still decelerating only stops the scroll,
+        // so let it settle, and tap once more if the first tap was swallowed.
         app.swipeUp()
         app.swipeUp()
-        app.buttons["watch.artifact.openOnPhone"].tap()
-        XCTAssertTrue(
-            app.staticTexts["watch.toast.banner"].waitForExistence(timeout: 5)
-                || waitForTextAnywhere("Opened on iPhone", in: app, timeout: 5),
-            "Expected the Opened on iPhone toast after tapping Open on iPhone"
-        )
+        let openOnPhone = app.buttons["watch.artifact.openOnPhone"]
+        var sawHandoffToast = false
+        for attempt in 1...2 {
+            Thread.sleep(forTimeInterval: 1.0)
+            openOnPhone.tap()
+            sawHandoffToast = app.staticTexts["watch.toast.banner"].waitForExistence(timeout: 3)
+                || waitForTextAnywhere("Opened on iPhone", in: app, timeout: 2)
+            if sawHandoffToast { break }
+            print("[WATCH-UITEST] Open on iPhone tap \(attempt) showed no toast; button frame \(openOnPhone.frame), window \(app.windows.firstMatch.frame)")
+            print("[WATCH-UITEST-HIERARCHY] \(app.debugDescription)")
+        }
+        XCTAssertTrue(sawHandoffToast, "Expected the Opened on iPhone toast after tapping Open on iPhone")
         XCTAssertTrue(app.buttons["watch.artifact.seeChanges"].exists)
 
         // Tap See changes -> navigates to W05_CHANGED_FILES_COMPACT
