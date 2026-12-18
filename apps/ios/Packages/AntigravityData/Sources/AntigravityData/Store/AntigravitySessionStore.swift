@@ -265,48 +265,11 @@ public final class AntigravitySessionStore {
 
     // MARK: - Conversations, Automations & Context State (`UE01`, `UE06`, `UE06B`, `UE06C`, `UE08`)
     public internal(set) var cachedActiveSummary: CascadeSummary? = nil
-    /// UI-test-only record of each change to a new chat's project binding (runtime, project, path),
-    /// with the call stack that made it. Empty outside UI tests; read by XCUITest diagnostics.
-    @ObservationIgnored public internal(set) var uiTestSummaryBindingLog: [String] = []
-    internal static let isUITestSummaryBindingLogEnabled =
-        ProcessInfo.processInfo.environment["ANTIGRAVITY_UITEST_RESET_STATE"] == "1"
-
-    private func recordUITestSummaryBindingChanges(from oldValue: [CascadeSummary]) {
-        func isTracked(_ id: String) -> Bool { id.contains("live-created") || id.hasPrefix("cas-") }
-        var oldById: [String: CascadeSummary] = [:]
-        for s in oldValue where isTracked(s.cascadeId) && oldById[s.cascadeId] == nil {
-            oldById[s.cascadeId] = s
-        }
-        for s in summaries where isTracked(s.cascadeId) {
-            let before = oldById[s.cascadeId]
-            if let before,
-               before.isCloud == s.isCloud,
-               before.projectSlug == s.projectSlug,
-               before.workspaceUri == s.workspaceUri,
-               before.cloudProjectId == s.cloudProjectId {
-                continue
-            }
-            let fromState = before.map { "\($0.projectSlug)|\($0.workspaceUri)|cloud=\($0.isCloud)|cpid=\($0.cloudProjectId ?? "-")" } ?? "new"
-            let toState = "\(s.projectSlug)|\(s.workspaceUri)|cloud=\(s.isCloud)|cpid=\(s.cloudProjectId ?? "-")"
-            let frames = Thread.callStackSymbols.dropFirst(2).prefix(7).map { frame -> String in
-                let parts = frame.split(separator: " ", omittingEmptySubsequences: true)
-                let symbol = parts.count > 3 ? parts[3...].prefix(1).joined() : frame
-                return String(symbol.prefix(110))
-            }
-            uiTestSummaryBindingLog.append("\(s.cascadeId): \(fromState) -> \(toState) at \(frames.joined(separator: " < "))")
-            if uiTestSummaryBindingLog.count > 24 {
-                uiTestSummaryBindingLog.removeFirst(uiTestSummaryBindingLog.count - 24)
-            }
-        }
-    }
     /// Non-observing snapshot of `activeSummary?.workspaceUri` so inline embed cards inside chat
     /// cells can format workspace-relative paths without subscribing every cell to store mutations.
     @ObservationIgnored public internal(set) var nonTrackingActiveWorkspaceURI: String? = nil
     public var summaries: [CascadeSummary] {
         didSet {
-            if Self.isUITestSummaryBindingLogEnabled {
-                recordUITestSummaryBindingChanges(from: oldValue)
-            }
             sidebarSnapshotRevision &+= 1
             refreshCachedActiveSummary()
             recordKnownCloudIds(from: summaries)
