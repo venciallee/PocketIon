@@ -619,7 +619,11 @@ def main() -> int:
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                 log_text = uitest_log.read_text(encoding="utf-8", errors="replace") if uitest_log.exists() else ""
                 infra = [m for m in infra_markers if m in log_text]
-                if attempt == 2 or not infra:
+                # Only when every failure is a launch or connection failure. An assertion that
+                # failed (even next to a launch timeout that passed on retry) is a real result.
+                error_lines = [line for line in log_text.splitlines() if ": error: -[" in line]
+                assertion_failures = [line for line in error_lines if not any(m in line for m in infra_markers)]
+                if attempt == 2 or not infra or assertion_failures:
                     raise
                 print(
                     f"  [RETRY] Watch suite failed on simulator errors ({', '.join(infra)}); "

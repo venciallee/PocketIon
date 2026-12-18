@@ -78,6 +78,13 @@ final class PocketIonWatchUITests: XCTestCase {
         )
     }
 
+    /// The CI runner only echoes lines that carry a `[WATCH-UITEST` tag, so tag every line.
+    private func dumpHierarchy(of app: XCUIApplication) {
+        for line in app.debugDescription.split(separator: "\n").prefix(150) {
+            print("[WATCH-UITEST-HIERARCHY] \(line)")
+        }
+    }
+
     private func ensureVisible(
         _ element: XCUIElement,
         in app: XCUIApplication,
@@ -169,22 +176,30 @@ final class PocketIonWatchUITests: XCTestCase {
         XCTAssertTrue(app.buttons["watch.artifact.seeChanges"].exists)
 
         // Trigger iPhone Handoff button -> shows toast confirmation.
-        // v2 puts "Open on iPhone" at the end of the scroll content, under the floating
-        // "See changes" dock, so scroll to the end first or the tap lands on the dock.
+        // v2 puts "Open on iPhone" at the end of the scroll content, above the floating
+        // "See changes" dock. Scroll by dragging the bullet text near the top of the screen,
+        // not the whole app: a swipe from the screen centre can start on the dock.
         // A tap that lands while the scroll view is still decelerating only stops the scroll,
         // so let it settle, and tap once more if the first tap was swallowed.
-        app.swipeUp()
-        app.swipeUp()
         let openOnPhone = app.buttons["watch.artifact.openOnPhone"]
+        let bulletText = app.staticTexts["Per-tenant token bucket"]
+        for _ in 0..<2 where !openOnPhone.isHittable && bulletText.exists {
+            bulletText.swipeUp()
+        }
         var sawHandoffToast = false
         for attempt in 1...2 {
             Thread.sleep(forTimeInterval: 1.0)
+            guard openOnPhone.waitForExistence(timeout: 2) else {
+                print("[WATCH-UITEST] Open on iPhone is gone before tap \(attempt); changes screen shown: \(changesHeadline(in: app).exists)")
+                dumpHierarchy(of: app)
+                break
+            }
             openOnPhone.tap()
             sawHandoffToast = app.staticTexts["watch.toast.banner"].waitForExistence(timeout: 3)
                 || waitForTextAnywhere("Opened on iPhone", in: app, timeout: 2)
             if sawHandoffToast { break }
-            print("[WATCH-UITEST] Open on iPhone tap \(attempt) showed no toast; button frame \(openOnPhone.frame), window \(app.windows.firstMatch.frame)")
-            print("[WATCH-UITEST-HIERARCHY] \(app.debugDescription)")
+            print("[WATCH-UITEST] Open on iPhone tap \(attempt) showed no toast; button exists \(openOnPhone.exists), changes screen shown: \(changesHeadline(in: app).exists)")
+            dumpHierarchy(of: app)
         }
         XCTAssertTrue(sawHandoffToast, "Expected the Opened on iPhone toast after tapping Open on iPhone")
         XCTAssertTrue(app.buttons["watch.artifact.seeChanges"].exists)
