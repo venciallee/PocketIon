@@ -2494,6 +2494,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(sentUserBubble.waitForExistence(timeout: 5))
         sentUserBubble.press(forDuration: 1.2)
         let rewindMenuBtn = app.buttons["Rewind"].firstMatch
+        // A long press that starts while the reply is still scrolling in sometimes opens no menu
+        // (scoped run 50227697967), so press once more before failing.
+        if !rewindMenuBtn.waitForExistence(timeout: 3) {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+            sentUserBubble.press(forDuration: 1.4)
+        }
         XCTAssertTrue(
             rewindMenuBtn.waitForExistence(timeout: 5),
             "Long-pressing a user bubble must expose Rewind in the context menu"
@@ -3738,7 +3744,28 @@ final class AntigravityInteractiveUITests: XCTestCase {
                 continue
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-            option.tap()
+            // The menu row can exist before it is laid out or while the menu still animates in:
+            // its frame is infinite or its activation point is invalid, and `tap()` then fails the
+            // test outright (Batch scoped runs 50219208043 and 50227697967). Wait for a hit point,
+            // then fall back to tapping the row's frame centre, and otherwise reopen the menu.
+            let hitDeadline = Date().addingTimeInterval(2.5)
+            while Date() < hitDeadline && !option.isHittable {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            }
+            let rowFrame = option.frame
+            if option.isHittable {
+                option.tap()
+            } else if rowFrame.width > 0, rowFrame.height > 0, rowFrame.midX.isFinite, rowFrame.midY.isFinite {
+                app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: rowFrame.midX, dy: rowFrame.midY))
+                    .tap()
+            } else {
+                if attempt == attempts - 1 {
+                    XCTFail("Project \(name) row in the Home project selector never became tappable", file: file, line: line)
+                }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+                continue
+            }
             let deadline = Date().addingTimeInterval(3)
             while Date() < deadline && !projectSelector.label.contains(name) {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.2))
