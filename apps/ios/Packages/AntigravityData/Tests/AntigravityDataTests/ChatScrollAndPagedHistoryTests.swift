@@ -197,7 +197,11 @@ struct ChatScrollAndPagedHistoryTests {
         #expect(StepWindowMetrics.hiddenOlderEdge(steps, before: 100) == 200)
         steps[50].plannerResponse = PlannerResponsePayload(response: "Visible")
         #expect(StepWindowMetrics.hiddenOlderEdge(steps, before: 100) == 50)
+        #expect(StepWindowMetrics.processOnlyPrefix(steps, before: 150, remaining: 400) == 100)
+        #expect(StepWindowMetrics.processOnlyPrefix(steps, before: 151, remaining: 400) == nil)
+        #expect(StepWindowMetrics.processOnlyPrefix(steps, before: 150, remaining: 50) == nil)
         steps.remove(at: 10)
+        #expect(StepWindowMetrics.processOnlyPrefix(steps, before: 150, remaining: 400) == nil)
         #expect(StepWindowMetrics.hiddenOlderEdge(steps, before: 100) == 10)
     }
 

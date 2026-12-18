@@ -5192,7 +5192,8 @@ extension AntigravitySessionStore {
         triggerSource: ChatHistoryTriggerSource,
         beforeStepIndex explicitBeforeStepIndex: Int? = nil,
         pageSize explicitPageSize: Int? = nil,
-        applyToVisibleTimeline explicitApplyToTimeline: Bool? = nil
+        applyToVisibleTimeline explicitApplyToTimeline: Bool? = nil,
+        remainingSearchSteps: Int = 400
     ) -> Task<Void, Never>? {
         guard !cascadeId.isEmpty else { return nil }
         let isExplicit = (triggerSource == .explicitTopOrRetry)
@@ -5226,7 +5227,7 @@ extension AntigravitySessionStore {
         if isExplicit && applyToVisibleTimeline && contiguousCacheFloor < oldestLoadedIndex {
             let revealTask = Task { @MainActor [weak self] in
                 guard let self else { return }
-                let pageSize = min(400, oldestLoadedIndex - contiguousCacheFloor)
+                let pageSize = min(remainingSearchSteps, oldestLoadedIndex - contiguousCacheFloor)
                 let revealed = await self.revealCachedEarlierHistoryPage(cascadeId: cascadeId, maxSteps: pageSize)
                 historyEvent("cache revealed=\(revealed)")
             }
@@ -5305,6 +5306,7 @@ extension AntigravitySessionStore {
                 ))
             }
         }
+        adaptivePageSize = min(adaptivePageSize, remainingSearchSteps)
         let pageKey = DeadlineSyncRuntimeBox.PageKey(scope: scope, before: targetBeforeIndex, count: adaptivePageSize, visible: applyToVisibleTimeline)
         // Coalesce compatible in-flight explicit paging requests for the same `(cascadeId, targetBeforeIndex)`
         // instead of cancelling and re-sending; once finished/failed, an explicit user retry starts

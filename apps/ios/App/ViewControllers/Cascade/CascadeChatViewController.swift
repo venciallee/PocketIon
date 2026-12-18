@@ -855,6 +855,8 @@ public struct CascadeChatViewController: View {
         pageSize: Int? = nil
     ) {
         let revealToken = scrollBookkeeping.beginTopRevealWindow()
+        let initialBoundary = store.activeSteps.first?.stepIndex ?? 0
+        let pagingScope = store.currentPagingScopeKey(for: cascadeId)
         let loadTask = store.requestEarlierHistoryPage(
             cascadeId: cascadeId,
             triggerSource: .explicitTopOrRetry,
@@ -868,6 +870,25 @@ public struct CascadeChatViewController: View {
         }
         scrollBookkeeping.topRevealWatcherTask = Task { @MainActor in
             await loadTask.value
+            var boundary = initialBoundary
+            var remaining = 400
+            // One user demand may span at most three bounded pages. Silent prefetch never loops.
+            for _ in 0..<2 {
+                guard !Task.isCancelled, scrollBookkeeping.topRevealToken == revealToken,
+                      store.activeCascadeId == cascadeId, store.isAppInForegroundForPaging,
+                      !store.isNetworkingSuspended, !scrollBookkeeping.isAutoScrollPinnedSnapshot,
+                      store.currentPagingScopeKey(for: cascadeId) == pagingScope,
+                      store.earlierHistoryLoadFailureByCascadeId[cascadeId] == nil,
+                      let start = StepWindowMetrics.processOnlyPrefix(store.activeSteps, before: boundary, remaining: remaining)
+                else { break }
+                remaining -= boundary - start
+                boundary = start
+                guard let next = store.requestEarlierHistoryPage(
+                    cascadeId: cascadeId, triggerSource: .explicitTopOrRetry,
+                    beforeStepIndex: start, applyToVisibleTimeline: true, remainingSearchSteps: remaining
+                ) else { break }
+                await next.value
+            }
             // Yield once so SwiftUI resolves any newly prepended prefix before disarming reveal,
             // and always clear on failure/cancellation/no-progress so speculative prefetches never leak.
             await Task.yield()
@@ -1017,10 +1038,9 @@ public struct CascadeChatViewController: View {
         case .adoptInFlightAsExplicit:
             scrollBookkeeping.isAutoScrollPinnedSnapshot = false
             store.isAutoScrollPinnedToBottom = false
-            _ = store.promoteInFlightHistoryPrefetch(
-                cascadeId: targetCid,
-                beforeStepIndex: decision.remotePrefetchPlan.targetRange?.endExclusive,
-                revealOnCompletion: true
+            // The explicit entry adopts a matching in-flight task and checks the revealed page.
+            dispatchExplicitEarlierHistoryReveal(
+                cascadeId: targetCid, beforeStepIndex: decision.remotePrefetchPlan.targetRange?.endExclusive
             )
         case .explicitLoad:
             scrollBookkeeping.isAutoScrollPinnedSnapshot = false

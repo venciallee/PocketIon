@@ -72,6 +72,10 @@ class ChatHistoryPagingPolicyAndEngineTest {
         assertEquals(400, ChatViewportHistory.expansion(3701, 200))
         val steps = makeSteps("demo", 501 until 841)
         val process = steps.map { it.copy(plannerResponse = null) }
+        assertEquals(501, ChatViewportHistory.processOnlyPrefix(process, 531, 400))
+        assertEquals(null, ChatViewportHistory.processOnlyPrefix(steps, 531, 400))
+        assertEquals(null, ChatViewportHistory.processOnlyPrefix(process, 531, 30))
+        assertEquals(null, ChatViewportHistory.processOnlyPrefix(process.filterNot { it.stepIndex == 510 }, 531, 400))
         assertEquals(400, ChatViewportHistory.olderPageSize(process, 501, 30))
         assertEquals(50, ChatViewportHistory.olderPageSize(steps, 501, 30))
         assertEquals(50, ChatViewportHistory.olderPageSize(process.drop(1).take(1) + process.drop(3), 502, 30))

@@ -49,6 +49,18 @@ public enum ChatHistoryTriggerSource: String, Sendable, Equatable {
 
 /// Unit 1: Server absolute step indices. Never conflate with local display items or layout rows.
 public struct StepWindowMetrics: Sendable, Equatable {
+    /// Never cross a gap, an actionable step, or a readable message on a follow-up read.
+    public static func processOnlyPrefix(_ steps: [CascadeStep], before: Int, remaining: Int) -> Int? {
+        guard let start = steps.first?.stepIndex, start > 0, start < before,
+              before - start <= remaining - 5, steps.count >= before - start else { return nil }
+        for offset in 0..<(before - start) {
+            let step = steps[offset]
+            if step.stepIndex != start + offset || step.isWaitingForUser ||
+                CascadeTimelineCompleteness.hasReadableBodyStep(step) { return nil }
+        }
+        return start
+    }
+
     /// Only a known, continuous band of process steps can justify a larger request.
     public static func hiddenOlderEdge(_ steps: [CascadeStep], before: Int) -> Int {
         var hidden = 0

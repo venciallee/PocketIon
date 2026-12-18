@@ -46,6 +46,16 @@ public object ChatViewportHistory {
         return count
     }
 
+    public fun processOnlyPrefix(steps: List<CascadeStep>, before: Int, remaining: Int): Int? {
+        val start = steps.firstOrNull()?.stepIndex ?: return null
+        if (start <= 0 || start >= before || before - start > remaining - 5 || steps.size < before - start) return null
+        for (offset in 0 until before - start) {
+            val step = steps[offset]
+            if (step.stepIndex != start + offset || step.isWaitingForUser || CascadeStep.hasReadableBodyStep(step)) return null
+        }
+        return start
+    }
+
     public fun olderPageSize(steps: List<CascadeStep>, before: Int, fallback: Int): Int {
         if (steps.firstOrNull()?.stepIndex != before) return fallback
         var hidden = 0
