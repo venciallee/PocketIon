@@ -67,6 +67,7 @@ public struct WatchChangedFilesView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.9)
                             .accessibilityHint("Changes")
+                            .accessibilityIdentifier("watch.changes.headline")
 
                         if changes.isGroupedMode || !changes.worthALookFiles.isEmpty {
                             groupedChangesCard
@@ -238,6 +239,9 @@ public struct WatchChangedFilesView: View {
             }
             .padding(.bottom, WatchSpacing.xs)
         }
+        // `.contain` keeps the header button and each `watch.changes.worthALook.<path>` row
+        // reachable by VoiceOver and UI tests instead of folding them into the section id.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("watch.changes.worthALookSection")
     }
 

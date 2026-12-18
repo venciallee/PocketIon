@@ -540,6 +540,24 @@ def main() -> int:
         print("=== [W3/6] Skipping watchOS XCUITest Suite (--skip-uitests) ===", flush=True)
     else:
         t_uitest = time.monotonic()
+        # A freshly booted Watch simulator sat idle through the build. Its first app launch
+        # pays the whole cold-start cost and, in Batch, failed with "Failed to launch" /
+        # kAXErrorServerNotFound. Install and launch the app once before the suite.
+        warm_candidates = list((derived_sim / "Build" / "Products" / "Debug-watchsimulator").glob(WATCH_WRAPPER))
+        if warm_candidates:
+            print(f"  [WARM] Installing and launching {warm_candidates[0].name} once before XCUITests", flush=True)
+            subprocess.run(["xcrun", "simctl", "install", udid, str(warm_candidates[0])], check=False)
+            warm_env = {k: v for k, v in os.environ.items() if not k.startswith("SIMCTL_CHILD_POCKETION_")}
+            warm_env["SIMCTL_CHILD_POCKETION_WATCH_VERIFY"] = "W01_SESSIONS"
+            subprocess.run(
+                ["xcrun", "simctl", "launch", udid, WATCH_BUNDLE_ID, "--watch-verify", "W01_SESSIONS"],
+                env=warm_env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            time.sleep(8)
+            subprocess.run(["xcrun", "simctl", "terminate", udid, WATCH_BUNDLE_ID], check=False)
         xcresult_path = out_dir / "PocketIonWatchUITests.xcresult"
         shutil.rmtree(xcresult_path, ignore_errors=True)
         print(f"=== [W3/6] Running Real watchOS XCUITest E2E Suite (PocketIonWatchUITests) on {sim_name} ===", flush=True)
@@ -555,6 +573,12 @@ def main() -> int:
             "-derivedDataPath",
             str(derived_sim),
             "-only-testing:PocketIonWatchUITests",
+            # Same as the iPhone lane: retry a failed test once in a fresh app process.
+            "-retry-tests-on-failure",
+            "-test-iterations",
+            "2",
+            "-test-repetition-relaunch-enabled",
+            "YES",
             "-resultBundlePath",
             str(xcresult_path),
             "CODE_SIGN_IDENTITY=-",
@@ -565,7 +589,8 @@ def main() -> int:
             watch_uitest_cmd,
             repo_root,
             out_dir / "watch-uitests.log",
-            timeout_sec=480,
+            # 11 tests make ~14 app launches; 480 s cut the suite off at WTC08 in Batch.
+            timeout_sec=1200,
             finish_grace_sec=25,
             watch_test_markers=True,
         )

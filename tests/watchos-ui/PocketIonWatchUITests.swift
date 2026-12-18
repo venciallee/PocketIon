@@ -49,6 +49,35 @@ final class PocketIonWatchUITests: XCTestCase {
         return app.descendants(matching: .any).matching(predicate).firstMatch.waitForExistence(timeout: timeout)
     }
 
+    /// The v2 changes screen title is the file count ("4 files changed"), not "Changes".
+    private func changesHeadline(in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["watch.changes.headline"]
+    }
+
+    private func waitForLabel(
+        of element: XCUIElement,
+        toDifferFrom label: String,
+        timeout: TimeInterval = 5
+    ) -> Bool {
+        let predicate = NSPredicate(format: "label != %@", label)
+        return XCTWaiter().wait(
+            for: [XCTNSPredicateExpectation(predicate: predicate, object: element)],
+            timeout: timeout
+        ) == .completed
+    }
+
+    /// The toast sits over the bottom CTA dock for a few seconds; wait for it so a tap
+    /// meant for a CTA isn't taken by the toast.
+    private func waitForToastToClear(in app: XCUIApplication, timeout: TimeInterval = 6) {
+        let toast = app.staticTexts["watch.toast.banner"]
+        guard toast.exists else { return }
+        let gone = NSPredicate(format: "exists == false")
+        _ = XCTWaiter().wait(
+            for: [XCTNSPredicateExpectation(predicate: gone, object: toast)],
+            timeout: timeout
+        )
+    }
+
     private func ensureVisible(
         _ element: XCUIElement,
         in app: XCUIApplication,
@@ -111,7 +140,13 @@ final class PocketIonWatchUITests: XCTestCase {
         // Select Cloud -> returns to W01_SESSIONS and updates active device label
         tapScrollingIfNeeded(app.buttons["watch.devices.row.cloud"], in: app)
         XCTAssertTrue(app.staticTexts["Agents"].waitForExistence(timeout: 6))
-        XCTAssertTrue(waitForTextAnywhere("Cloud", in: app, timeout: 5))
+        // "Cloud" also appears in a session subtitle, so check the active device label itself.
+        let activeAfterSwitch = app.buttons["watch.home.activeDeviceLabel"]
+        XCTAssertTrue(activeAfterSwitch.waitForExistence(timeout: 5))
+        XCTAssertTrue(
+            activeAfterSwitch.label.localizedCaseInsensitiveContains("Cloud"),
+            "Active device label should read Cloud, got \(activeAfterSwitch.label)"
+        )
     }
 
     // MARK: - WTC-03 & WTC-04: Chat Stream -> Artifact Walkthrough -> See Changes
@@ -141,8 +176,9 @@ final class PocketIonWatchUITests: XCTestCase {
         )
 
         // Tap See changes -> navigates to W05_CHANGED_FILES_COMPACT
+        waitForToastToClear(in: app)
         app.buttons["watch.artifact.seeChanges"].tap()
-        XCTAssertTrue(app.staticTexts["Changes"].waitForExistence(timeout: 6))
+        XCTAssertTrue(changesHeadline(in: app).waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["watch.changes.acceptAll"].waitForExistence(timeout: 5))
     }
 
@@ -151,17 +187,22 @@ final class PocketIonWatchUITests: XCTestCase {
     func testWTC05_CompactChangedFilesAndAcceptAll() {
         let app = launchWatchApp(verifyScene: "W05_CHANGED_FILES_COMPACT")
 
-        XCTAssertTrue(app.staticTexts["Changes"].waitForExistence(timeout: 8))
+        XCTAssertTrue(changesHeadline(in: app).waitForExistence(timeout: 8))
         XCTAssertTrue(
-            app.otherElements["watch.changes.file.ratelimit.go"].exists
+            app.descendants(matching: .any)["watch.changes.file.ratelimit.go"].exists
                 || waitForTextAnywhere("ratelimit.go", in: app, timeout: 5)
         )
         XCTAssertTrue(app.buttons["watch.changes.openOnPhone"].exists)
         let acceptAll = app.buttons["watch.changes.acceptAll"]
         XCTAssertTrue(acceptAll.waitForExistence(timeout: 5))
 
+        // v2: the CTA reads "Mark reviewed" and changes to "Reviewed" once tapped.
+        let labelBefore = acceptAll.label
         acceptAll.tap()
-        XCTAssertTrue(waitForTextAnywhere("Accepted", in: app, timeout: 5))
+        XCTAssertTrue(
+            waitForLabel(of: acceptAll, toDifferFrom: labelBefore),
+            "Mark reviewed should change after the tap, still \(acceptAll.label)"
+        )
     }
 
     // MARK: - WTC-06: Large / Risky Intent-Grouped Changed Files & iPhone Handoff
@@ -169,21 +210,27 @@ final class PocketIonWatchUITests: XCTestCase {
     func testWTC06_GroupedChangedFilesTriageAndPhoneHandoff() {
         let app = launchWatchApp(verifyScene: "W06_CHANGED_FILES_GROUPED")
 
-        XCTAssertTrue(app.staticTexts["Changes"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["WORTH A LOOK · 2"].waitForExistence(timeout: 5))
+        XCTAssertTrue(changesHeadline(in: app).waitForExistence(timeout: 8))
+        // v2: "Worth a look" is a collapsible section, collapsed by default.
+        let worthALookHeader = app.buttons
+            .matching(NSPredicate(format: "label BEGINSWITH[c] %@", "Worth a look"))
+            .firstMatch
+        XCTAssertTrue(ensureVisible(worthALookHeader, in: app, maxSwipes: 2, timeout: 5))
+        XCTAssertTrue(worthALookHeader.label.contains("2"), "Worth a look should count 2 files: \(worthALookHeader.label)")
+        worthALookHeader.tap()
         XCTAssertTrue(
-            app.otherElements["watch.changes.worthALook.audit/writer.go"].exists
+            app.descendants(matching: .any)["watch.changes.worthALook.audit/writer.go"].waitForExistence(timeout: 4)
                 || waitForTextAnywhere("audit/writer.go", in: app, timeout: 4)
         )
         XCTAssertTrue(
-            app.otherElements["watch.changes.worthALook.go.mod"].exists
+            app.descendants(matching: .any)["watch.changes.worthALook.go.mod"].exists
                 || waitForTextAnywhere("go.mod", in: app, timeout: 4)
         )
         XCTAssertFalse(app.buttons["watch.changes.acceptAll"].exists)
 
         let groupCard = app.buttons["watch.changes.group.grp-callsites"]
         if ensureVisible(groupCard, in: app, maxSwipes: 3, timeout: 3) {
-            XCTAssertTrue(app.staticTexts["GROUPED · 21"].exists || waitForTextAnywhere("GROUPED", in: app, timeout: 3))
+            XCTAssertTrue(waitForTextAnywhere("Call sites", in: app, timeout: 3))
             groupCard.tap()
         }
 
@@ -255,7 +302,11 @@ final class PocketIonWatchUITests: XCTestCase {
         XCTAssertTrue(acceptAll.waitForExistence(timeout: 8))
         acceptAll.tap()
         XCTAssertTrue(waitForTextAnywhere("Unlock Watch on wrist to approve", in: appLockedChanges, timeout: 5))
-        XCTAssertFalse(acceptAll.label.localizedCaseInsensitiveContains("Accepted"))
+        // Still not reviewed: the CTA keeps its "Mark reviewed" label.
+        XCTAssertTrue(
+            acceptAll.label.localizedCaseInsensitiveContains("Mark reviewed"),
+            "Locked Watch should not mark changes reviewed, label is \(acceptAll.label)"
+        )
     }
 
     // MARK: - WTC-14: Top-Right Mic Button Creates New Voice Task

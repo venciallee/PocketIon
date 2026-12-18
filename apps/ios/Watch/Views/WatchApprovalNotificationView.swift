@@ -452,6 +452,8 @@ public struct WatchApprovalDetailsSheetView: View {
         .watchBackdrop()
         .ignoresSafeArea(.container, edges: [.top, .bottom])
         .toolbar(.hidden, for: .automatic)
+        // Without `.contain` the sheet id overrides Done, the risk badge and cwd for VoiceOver.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("watch.approval.detailsSheet")
     }
 }
