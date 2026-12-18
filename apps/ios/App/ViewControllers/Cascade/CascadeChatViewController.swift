@@ -272,6 +272,28 @@ public struct CascadeChatViewController: View {
     /// Spoken host name for the header subtitle. The v3 subtitle only shows `repo · branch`, so the
     /// VoiceOver label is the one place the runtime is announced: a paired Cloud chat would otherwise
     /// read as plain "Antigravity" and sound like a local host. Matches the popover's "Antigravity Cloud".
+    /// UI-test-only state dump read by XCUITest diagnostics (empty outside UI tests). It says which
+    /// object the chat header resolved from: the pending draft, the active summary or the Home
+    /// selection fallback.
+    private static let isUITestStateDiagnosticsEnabled =
+        ProcessInfo.processInfo.environment["ANTIGRAVITY_UITEST_RESET_STATE"] == "1"
+
+    private var uiTestHeaderStateDiagnostic: String {
+        guard Self.isUITestStateDiagnosticsEnabled else { return "" }
+        let aid = store.activeCascadeId
+        let sum: String = store.activeSummary.map {
+            "\($0.cascadeId)|slug=\($0.projectSlug)|ws=\($0.workspaceUri)|cloud=\($0.isCloud)|cpid=\($0.cloudProjectId ?? "-")"
+        } ?? "nil"
+        let draft: String = store.pendingDraftConversation.map { "\($0.projectSlug)|cloud=\($0.isCloud)" } ?? "nil"
+        let liveSummaries = store.summaries
+            .filter { !$0.cascadeId.hasPrefix("cid-") || $0.cascadeId.contains("live-created") }
+            .map { "\($0.cascadeId)|\($0.projectSlug)|\($0.workspaceUri)|cloud=\($0.isCloud)" }
+        let projectIds = store.projects.map { "\($0.id)|\($0.runtime == .cloud ? "cloud" : "local")" }
+        return "aid=\(aid) sum=\(sum) draft=\(draft) effCloud=\(store.resolveEffectiveCloudRuntime(for: aid)) "
+            + "selId=\(store.selectedProjectId) selWs=\(store.selectedWorkspaceUri) scope=\(store.selectedHostScope.id) "
+            + "homeCloud=\(store.isHomeSelectedProjectCloud) liveSums=\(liveSummaries) projects=\(projectIds)"
+    }
+
     private var activeHostAccessibilityName: String {
         let display = activeHostDisplayName
         guard isActiveSessionCloud else { return display }
@@ -4085,6 +4107,7 @@ public struct CascadeChatViewController: View {
                         ? "\(projectLabel), \(activeHostAccessibilityName)"
                         : "\(projectLabel), \(branchLabel), \(activeHostAccessibilityName)"
                 )
+                .accessibilityValue(uiTestHeaderStateDiagnostic)
                 .accessibilityIdentifier("btn-chat-header-host-info")
                 .popover(
                     isPresented: $isHostInfoPopoverPresented,
