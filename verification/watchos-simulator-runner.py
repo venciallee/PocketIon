@@ -611,7 +611,9 @@ def main() -> int:
                     repo_root,
                     uitest_log,
                     # 11 tests make ~14 app launches; 480 s cut the suite off at WTC08 in Batch.
-                    timeout_sec=1200,
+                    # One Batch pass took ~16 min with slow launches (WTC15 190 s), and a failed
+                    # test reruns the suite, so allow 30 min.
+                    timeout_sec=1800,
                     finish_grace_sec=25,
                     watch_test_markers=True,
                 )

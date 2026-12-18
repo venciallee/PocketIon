@@ -85,6 +85,34 @@ final class PocketIonWatchUITests: XCTestCase {
         }
     }
 
+    /// v2 floats a CTA dock over the bottom of the scroll content. A control at the end of the
+    /// content sits under the dock until the content is scrolled, and a tap there lands on the
+    /// dock. Swipe the scroll view (its centre is above the dock) until the control is clear,
+    /// let the scroll settle, then tap.
+    private func tapClearOfDock(
+        _ element: XCUIElement,
+        dock: XCUIElement,
+        in app: XCUIApplication,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let scrollView = app.scrollViews.firstMatch
+        var swipes = 0
+        while dock.exists && element.frame.maxY > dock.frame.minY && swipes < 4 && scrollView.exists {
+            scrollView.swipeUp()
+            swipes += 1
+            Thread.sleep(forTimeInterval: 1.0)
+        }
+        print("[WATCH-UITEST] \(element.identifier) frame \(element.frame), dock frame \(dock.frame), after \(swipes) swipes")
+        XCTAssertFalse(
+            dock.exists && element.frame.maxY > dock.frame.minY,
+            "\(element.identifier) is still under the dock after \(swipes) swipes",
+            file: file,
+            line: line
+        )
+        element.tap()
+    }
+
     private func ensureVisible(
         _ element: XCUIElement,
         in app: XCUIApplication,
@@ -176,25 +204,18 @@ final class PocketIonWatchUITests: XCTestCase {
         XCTAssertTrue(app.buttons["watch.artifact.seeChanges"].exists)
 
         // Trigger iPhone Handoff button -> shows toast confirmation.
-        // v2 puts "Open on iPhone" at the end of the scroll content, above the floating
-        // "See changes" dock. Scroll by dragging the bullet text near the top of the screen,
-        // not the whole app: a swipe from the screen centre can start on the dock.
-        // A tap that lands while the scroll view is still decelerating only stops the scroll,
-        // so let it settle, and tap once more if the first tap was swallowed.
+        // v2 puts "Open on iPhone" at the end of the scroll content. At rest it sits under the
+        // floating "See changes" dock, and a tap there opens Changes instead, so scroll it
+        // clear of the dock first.
         let openOnPhone = app.buttons["watch.artifact.openOnPhone"]
-        let bulletText = app.staticTexts["Per-tenant token bucket"]
-        for _ in 0..<2 where !openOnPhone.isHittable && bulletText.exists {
-            bulletText.swipeUp()
-        }
         var sawHandoffToast = false
         for attempt in 1...2 {
-            Thread.sleep(forTimeInterval: 1.0)
             guard openOnPhone.waitForExistence(timeout: 2) else {
                 print("[WATCH-UITEST] Open on iPhone is gone before tap \(attempt); changes screen shown: \(changesHeadline(in: app).exists)")
                 dumpHierarchy(of: app)
                 break
             }
-            openOnPhone.tap()
+            tapClearOfDock(openOnPhone, dock: app.buttons["watch.artifact.seeChanges"], in: app)
             sawHandoffToast = app.staticTexts["watch.toast.banner"].waitForExistence(timeout: 3)
                 || waitForTextAnywhere("Opened on iPhone", in: app, timeout: 2)
             if sawHandoffToast { break }
