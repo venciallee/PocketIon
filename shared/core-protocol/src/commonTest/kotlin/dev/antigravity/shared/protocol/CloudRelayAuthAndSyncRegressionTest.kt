@@ -1689,6 +1689,13 @@ class CloudRelayAuthAndSyncRegressionTest {
             assertEquals(realKey, handshake.resolvedRelayApiKey)
             assertEquals(realKey, client.currentRelayApiKey())
             assertTrue(handshake.isCloudReachable, "Fresh Cloud sync after key rotation must succeed")
+            // ListProjects is an auxiliary Direct Cloud call that the handshake doesn't wait for, so it
+            // can still be on its way when verifyConnection returns.
+            var cloudWaitMs = 0L
+            while (cloudProjectsSuccessCount < 1 && cloudWaitMs < 3_000L) {
+                kotlinx.coroutines.delay(20L)
+                cloudWaitMs += 20L
+            }
             assertTrue(cloudProjectsSuccessCount >= 1, "Prewarm failed with bad key must be cancelled and re-run with rotated key")
             client.close()
         }
@@ -2319,7 +2326,17 @@ class CloudRelayAuthAndSyncRegressionTest {
             )
             assertTrue(elapsedMs < 5_000L, "Secondary peer stall must be capped well under 5s ($diag)")
             assertFalse(handshake.initialSyncCompleted, "Timed-out secondary peer must still schedule deferred background hydration ($diag)")
-            assertEquals(1, listProjectsCalls, "Empty 200 Direct Cloud ListProjects must not be called redundantly a second time ($diag)")
+            // Target verification no longer waits for the auxiliary Direct Cloud calls (see the
+            // "Decoupled P0-1 Target Verification" note in verifyConnection), so on a fast run the
+            // handshake can return before ListProjects / ListConversations have been sent. Wait for
+            // each to happen once, then give a redundant second call time to show up before counting.
+            var cloudWaitMs = 0L
+            while ((listProjectsCalls < 1 || listConversationsCalls < 1) && cloudWaitMs < 3_000L) {
+                kotlinx.coroutines.delay(20L)
+                cloudWaitMs += 20L
+            }
+            kotlinx.coroutines.delay(250L)
+            assertEquals(1, listProjectsCalls, "Empty 200 Direct Cloud ListProjects must be called once and not redundantly a second time ($diag)")
             assertEquals(1, listConversationsCalls, "Direct Cloud ListConversations must fail fast with maxRetries=0 during initial handshake ($diag)")
             val primaryWorkspaces = if (handshakeHasWorkspace) {
                 handshake.workspaces
