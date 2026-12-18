@@ -96,18 +96,6 @@ public class ConversationSyncStore(
     /** See [SentConversationRuntime]. */
     private val sentConversationRuntimes = MutableStateFlow<Map<String, SentConversationRuntime>>(emptyMap())
 
-    // Shadows kotlinx `update` for `_state` only, so UI tests can trace where a new chat's summary changes.
-    private inline fun MutableStateFlow<ConversationSyncState>.update(function: (ConversationSyncState) -> ConversationSyncState) {
-        while (true) {
-            val prevValue = value
-            val nextValue = function(prevValue)
-            if (compareAndSet(prevValue, nextValue)) {
-                if (UiTestSummaryTrace.enabled) UiTestSummaryTrace.record(prevValue, nextValue)
-                return
-            }
-        }
-    }
-
     private data class PendingPinOverride(
         val isPinned: Boolean,
         val expiresAtEpochMs: Long,
