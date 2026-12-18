@@ -6700,6 +6700,49 @@ public class AntigravityCoreCoordinator(
             }?.localProjectId
     }
 
+    /**
+     * Seeds a summary for a conversation this device just created, from what the send knew.
+     * See [ConversationSyncStore.seedSentConversationIfAbsent]: without it the first step sync
+     * guesses Cloud vs local from global selection, which may be stale.
+     */
+    private fun seedSentConversationSummaryIfAbsent(
+        cascadeId: String,
+        workspaceUri: String,
+        projectWorkspaceUri: String,
+        isCloud: Boolean,
+        cloudProjectId: String?,
+        localProjectId: String?,
+        originInstanceUuid: String?,
+        messagePreview: String?,
+    ) {
+        val wantedUris = listOf(workspaceUri, projectWorkspaceUri)
+            .map { it.trim().trimEnd('/').lowercase() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        val allProjects = (workspaceStore.state.value.projects + conversationSyncStore.state.value.projects)
+            .distinctBy { it.id }
+            .filter { !it.isNoProject && (it.runtime == ProjectRuntimeTarget.CLOUD) == isCloud }
+        val project = allProjects.firstOrNull { !localProjectId.isNullOrBlank() && it.localProjectId == localProjectId }
+            ?: allProjects.firstOrNull { !cloudProjectId.isNullOrBlank() && it.cloudProjectId == cloudProjectId }
+            ?: wantedUris.firstNotNullOfOrNull { uri ->
+                allProjects.firstOrNull { proj ->
+                    proj.workspaceUri.trim().trimEnd('/').equals(uri, ignoreCase = true) &&
+                        (isCloud || originInstanceUuid.isNullOrBlank() || proj.originInstanceUuid.isNullOrBlank() ||
+                            proj.originInstanceUuid == originInstanceUuid)
+                }
+            }
+        conversationSyncStore.seedSentConversationIfAbsent(
+            cascadeId = cascadeId,
+            workspaceUri = workspaceUri.ifBlank { project?.workspaceUri.orEmpty() },
+            isCloud = isCloud,
+            projectSlug = project?.id.orEmpty(),
+            cloudProjectId = cloudProjectId ?: project?.cloudProjectId,
+            localProjectId = localProjectId ?: project?.localProjectId,
+            originInstanceUuid = originInstanceUuid,
+            messagePreview = messagePreview,
+        )
+    }
+
     public fun isHostOnlineForSummary(summary: CascadeSummary?): Boolean {
         val conn = connectionStore.state.value
         if (!conn.hasPairedBackend) return true
@@ -7058,6 +7101,16 @@ public class AntigravityCoreCoordinator(
             onCascadeIdAllocated = { oldId, newId ->
                 if (newId.isNotBlank() && newId != oldId) {
                     conversationSyncStore.replaceCascadeId(oldId, newId)
+                    seedSentConversationSummaryIfAbsent(
+                        cascadeId = newId,
+                        workspaceUri = effectiveWorkspaceUriForSend,
+                        projectWorkspaceUri = workspaceUri,
+                        isCloud = effectiveIsCloud,
+                        cloudProjectId = cloudProjectId,
+                        localProjectId = if (resolvedWorktreeBaseBranch != null) null else effectiveLocalProjectId,
+                        originInstanceUuid = pinnedLocalInstanceUuid,
+                        messagePreview = message,
+                    )
                     orchestrationStore.migrateCascadeId(oldId, newId)
                     settingsStore.migrateConversationModelSelection(oldId, newId)
                     optimisticSendActiveUntilMsByCascadeId.update { prev ->

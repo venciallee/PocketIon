@@ -1924,6 +1924,86 @@ class CoreDomainStoreTest {
     }
 
     @Test
+    fun testSeededSentConversationStaysLocalWhenStepSyncGuessesCloud() = runTest {
+        val syncStore = ConversationSyncStore(
+            scope = this,
+            projectionStorage = InMemoryProjectionStorage(),
+        )
+        val cid = "cid-live-created-abc-1"
+        val seeded = syncStore.seedSentConversationIfAbsent(
+            cascadeId = cid,
+            workspaceUri = "file:///Users/dev/sample_app_ai",
+            isCloud = false,
+            projectSlug = "sample_app_ai",
+            localProjectId = "local-sample",
+            originInstanceUuid = "host-1",
+            messagePreview = "Read the README\nplease",
+        )
+        assertTrue(seeded)
+        val first = syncStore.state.value.summaries.single { it.cascadeId == cid }
+        assertFalse(first.isCloud)
+        assertEquals("file:///Users/dev/sample_app_ai", first.workspaceUri)
+        assertEquals("sample_app_ai", first.projectSlug)
+        assertEquals("local-sample", first.localProjectId)
+        assertEquals("host-1", first.originInstanceUuid)
+        assertEquals(CortexStepStatus.IN_PROGRESS, first.status)
+        assertEquals("Read the README please", first.lastMessagePreview)
+        assertFalse(first.hasResolvedTitle)
+
+        // The first step sync for a conversation it can't find guesses from global state; here
+        // that guess is a stale Cloud project. The seeded summary must win.
+        val step0 = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 0,
+            type = CortexStepType.USER_INPUT,
+            status = CortexStepStatus.DONE,
+            userInput = "Read the README",
+        )
+        syncStore.reconcileLiveRunStatus(
+            cid,
+            listOf(step0),
+            runStatus = "CASCADE_RUN_STATUS_RUNNING",
+            isCloudHint = true,
+            defaultProjectSlug = "cloud:iOSAntigravity",
+            defaultWorkspaceUri = "cloud://venciallee/iOSAntigravity",
+        )
+        val after = syncStore.state.value.summaries.filter { it.cascadeId == cid }
+        assertEquals(1, after.size)
+        assertFalse(after.single().isCloud)
+        assertEquals("file:///Users/dev/sample_app_ai", after.single().workspaceUri)
+        assertEquals("sample_app_ai", after.single().projectSlug)
+        assertEquals(1, after.single().stepCount)
+    }
+
+    @Test
+    fun testSeedSentConversationLeavesExistingSummaryAlone() = runTest {
+        val syncStore = ConversationSyncStore(
+            scope = this,
+            projectionStorage = InMemoryProjectionStorage(),
+        )
+        val cid = "cid-existing-1"
+        val existing = CascadeSummary(
+            cascadeId = cid,
+            title = "Already here",
+            workspaceUri = "file:///Users/dev/app",
+            projectSlug = "app",
+            status = CortexStepStatus.DONE,
+            stepCount = 4,
+            updatedAtEpochMs = 1_740_000_000_000L,
+        )
+        syncStore.upsertSummary(existing)
+        val seeded = syncStore.seedSentConversationIfAbsent(
+            cascadeId = cid,
+            workspaceUri = "cloud://someone/else",
+            isCloud = true,
+            projectSlug = "cloud:else",
+        )
+        assertFalse(seeded)
+        assertEquals(existing, syncStore.state.value.summaries.single { it.cascadeId == cid })
+        assertFalse(syncStore.seedSentConversationIfAbsent(cascadeId = " ", workspaceUri = "", isCloud = false, projectSlug = ""))
+    }
+
+    @Test
     fun testStartLiveChatStreamAppliesRealTimeStepsAndRunStatus() = runTest {
         withContext(Dispatchers.Default) {
             val cid = "cas-coordinator-stream-1"

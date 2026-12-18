@@ -2314,6 +2314,65 @@ public class ConversationSyncStore(
         }
     }
 
+    /**
+     * Records a summary for a conversation that this device just created by sending, when the
+     * store has none for it yet.
+     *
+     * A client can keep a brand-new draft on its own side only (iOS does), so after StartCascade
+     * hands back the server id there is nothing here to rename. Without a summary, the first step
+     * sync has to guess the runtime and project from global selection, which can be stale (for
+     * example a Cloud scope picked earlier) and turns a local chat into a Cloud one. The send
+     * itself knows the runtime, workspace and host, so seed the summary from that instead.
+     *
+     * Returns true when a summary was added; an existing summary is never touched.
+     */
+    public fun seedSentConversationIfAbsent(
+        cascadeId: String,
+        workspaceUri: String,
+        isCloud: Boolean,
+        projectSlug: String,
+        cloudProjectId: String? = null,
+        localProjectId: String? = null,
+        originInstanceUuid: String? = null,
+        originHostName: String? = null,
+        messagePreview: String? = null,
+    ): Boolean {
+        if (cascadeId.isBlank()) return false
+        var added = false
+        _state.update { prev ->
+            val exists = prev.summaries.any {
+                it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+            }
+            if (exists) {
+                added = false
+                return@update prev
+            }
+            val preview = CascadeSummaryTitleResolver.cleanSingleLine(messagePreview)
+            val seeded = CascadeSummary(
+                cascadeId = cascadeId,
+                title = CascadeSummaryTitleResolver.PLACEHOLDER_TITLE,
+                projectSlug = projectSlug.ifBlank { AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME },
+                workspaceUri = workspaceUri,
+                status = CortexStepStatus.IN_PROGRESS,
+                stepCount = 0,
+                currentStepIndex = 1,
+                totalSteps = 1,
+                updatedAtEpochMs = currentTimeMillis(),
+                lastMessagePreview = preview,
+                isCloud = isCloud,
+                cloudProjectId = if (isCloud) cloudProjectId?.takeIf { it.isNotBlank() } else null,
+                localProjectId = if (isCloud) null else localProjectId?.takeIf { it.isNotBlank() },
+                originInstanceUuid = originInstanceUuid?.takeIf { it.isNotBlank() },
+                originHostName = originHostName?.takeIf { it.isNotBlank() } ?: if (isCloud) "Antigravity" else null,
+                hasResolvedTitle = false,
+            )
+            added = true
+            prev.copy(summaries = listOf(seeded) + prev.summaries)
+        }
+        if (added) protectSummaryTemporarily(cascadeId)
+        return added
+    }
+
     public fun replaceCascadeId(oldId: String, newId: String) {
         if (oldId == newId || newId.isEmpty()) return
         val expiry = currentTimeMillis() + 120_000L
