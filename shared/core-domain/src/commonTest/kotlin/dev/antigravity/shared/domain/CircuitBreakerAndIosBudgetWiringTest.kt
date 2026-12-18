@@ -521,8 +521,8 @@ class CircuitBreakerAndIosBudgetWiringTest {
         )
         assertEquals(NetworkQualityTier.NORMAL_WIFI, coldStart.tier, "0ms/0-sample cold start must be NORMAL_WIFI")
         assertNotEquals(NetworkQualityTier.EXCELLENT_WIFI, coldStart.tier)
-        assertEquals(40, coldStart.initialWindowSteps)
-        assertEquals(30, coldStart.historyPageSteps)
+        assertEquals(80, coldStart.initialWindowSteps)
+        assertEquals(90, coldStart.historyPageSteps)
         assertEquals(2, coldStart.ordinaryReadConcurrency)
 
         // Congestion controller with 0ms default signal also stays conservatively at NORMAL_WIFI.
@@ -541,8 +541,8 @@ class CircuitBreakerAndIosBudgetWiringTest {
             nowMs = nowMs,
         )
         assertEquals(NetworkQualityTier.EXCELLENT_WIFI, fastWifi.tier)
-        assertEquals(50, fastWifi.initialWindowSteps)
-        assertEquals(50, fastWifi.historyPageSteps)
+        assertEquals(100, fastWifi.initialWindowSteps)
+        assertEquals(120, fastWifi.historyPageSteps)
         assertEquals(3, fastWifi.ordinaryReadConcurrency)
 
         val cellular = tracker.classifyForTarget(
@@ -553,8 +553,8 @@ class CircuitBreakerAndIosBudgetWiringTest {
             nowMs = nowMs,
         )
         assertEquals(NetworkQualityTier.CELLULAR_5G, cellular.tier)
-        assertEquals(30, cellular.initialWindowSteps)
-        assertEquals(20, cellular.historyPageSteps)
+        assertEquals(60, cellular.initialWindowSteps)
+        assertEquals(60, cellular.historyPageSteps)
         assertEquals(2, cellular.ordinaryReadConcurrency)
 
         tracker.recordControlRttSample(1_500L, targetId = "demo-mac-slow")

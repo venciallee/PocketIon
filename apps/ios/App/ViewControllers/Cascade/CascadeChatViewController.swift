@@ -909,7 +909,17 @@ public struct CascadeChatViewController: View {
             hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
         )
         let bufferedSteps = stepMetrics.bufferedCachedStepsAboveLoaded
-        let estimatedHiddenHeight = Double(hiddenPrefixCount + bufferedSteps)
+        // Convert raw cached step count to estimated visible display items using the observed
+        // step-to-display-item compression ratio (typically 5x–10x on real sessions), rather than
+        // treating every hidden tool/thinking step as a full 92pt message cell.
+        let loadedStepCount = store.activeSteps.count
+        let visibleDisplayItemCount = allDisplayItems.count
+        let stepsPerDisplayItem: Double = {
+            guard loadedStepCount > 0, visibleDisplayItemCount > 0 else { return 5.0 }
+            return max(1.0, Double(loadedStepCount) / Double(visibleDisplayItemCount))
+        }()
+        let estimatedBufferedDisplayItems = Double(bufferedSteps) / stepsPerDisplayItem
+        let estimatedHiddenHeight = (Double(hiddenPrefixCount) + estimatedBufferedDisplayItems)
             * ChatHistoryPagingConstants.defaultEstimatedDisplayItemHeightPts
         let localMetrics = LocalDisplayWindowMetrics(
             totalLocalDisplayItemCount: allDisplayItems.count,
@@ -2317,6 +2327,7 @@ public struct CascadeChatViewController: View {
                                     },
                                     onUserScrollingChanged: { userDriving in
                                         scrollBookkeeping.isUserScrolling = userDriving
+                                        store.isUiBusyForPreload = userDriving
                                         if userDriving {
                                             scrollBookkeeping.cancelAutoScrollSettle()
                                         }
@@ -3011,6 +3022,7 @@ public struct CascadeChatViewController: View {
     private func handleChatDisappear() {
         pendingRevertStep = nil
         isRenameAlertPresented = false
+        store.isUiBusyForPreload = false
         scrollBookkeeping.cancelAllTasks()
         store.cancelSpeculativeHistoryPrefetch(cascadeId: store.activeCascadeId, reason: "chat-disappear")
         isLoadingOlderMessages = false

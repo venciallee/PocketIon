@@ -3903,6 +3903,11 @@ extension AntigravitySessionStore {
                             )
                         }
                     }
+                    self.scheduleInitialWindowBackfillIfNeeded(
+                        cascadeId: cascadeId,
+                        loadedSteps: cachedNow,
+                        summary: currentSummary
+                    )
                     return
                 }
             }
@@ -4021,6 +4026,11 @@ extension AntigravitySessionStore {
                                 )
                             }
                         }
+                        self.scheduleInitialWindowBackfillIfNeeded(
+                            cascadeId: cascadeId,
+                            loadedSteps: preloadedSteps,
+                            summary: refreshedSummary
+                        )
                         return
                     }
                 }
@@ -4837,8 +4847,8 @@ extension AntigravitySessionStore {
     ) -> ChatPagingEnvironmentState {
         let summary = routingSummary(for: cascadeId)
         let isCloud = resolveEffectiveCloudRuntime(for: cascadeId, summary: summary)
-        let budget = currentNetworkBudget()
-        let recommendedSteps = recommendedHistoryPageSize()
+        let budget = currentNetworkBudget(targetId: summary?.originInstanceUuid)
+        let recommendedSteps = recommendedHistoryPageSize(targetId: summary?.originInstanceUuid, cascadeId: cascadeId)
         let circuitOpen = isHistoryCircuitBreakerOpenForTesting
             ?? (activeHost.channel == .cloudRelay && isSwiftSummaryStreamInShortPollingFallback)
         return ChatPagingEnvironmentState(
@@ -5186,6 +5196,39 @@ extension AntigravitySessionStore {
     /// - Writes speculative prefetches (`applyToVisibleTimeline == false`) into `prefetchedHistoryStepsByCascadeId`
     ///   without mutating `stepsByCascadeId` or dumping unrequested rows into a scrolling list.
     /// - Rejects stale responses on conversation switch, host switch, or data version rollback.
+    /// When entering an idle cached conversation that only holds a small background-preloaded
+    /// tail slice (e.g., 20 steps), silently backfills up to `recommendedInitialWindowSize` after
+    /// 0-RTT first paint so the user immediately sees a full screen of messages.
+    internal func scheduleInitialWindowBackfillIfNeeded(
+        cascadeId: String,
+        loadedSteps: [CascadeStep],
+        summary: CascadeSummary?
+    ) {
+        guard !cascadeId.isEmpty,
+              activeCascadeId == cascadeId,
+              !isVerificationMode,
+              isDeviceNetworkReachable,
+              !isNetworkingSuspended,
+              !resolveEffectiveCloudRuntime(for: cascadeId, summary: summary),
+              let oldestLoaded = loadedSteps.first?.stepIndex,
+              oldestLoaded > 0 else {
+            return
+        }
+        let targetWindow = recommendedInitialWindowSize(
+            targetId: summary?.originInstanceUuid,
+            cascadeId: cascadeId
+        )
+        guard targetWindow > 0, loadedSteps.count < targetWindow else { return }
+        let deficit = min(oldestLoaded, targetWindow - loadedSteps.count)
+        guard deficit > 0 else { return }
+        _ = requestEarlierHistoryPage(
+            cascadeId: cascadeId,
+            triggerSource: .postEntryIdle,
+            pageSize: deficit,
+            applyToVisibleTimeline: true
+        )
+    }
+
     @discardableResult
     public func requestEarlierHistoryPage(
         cascadeId: String,
@@ -5197,6 +5240,10 @@ extension AntigravitySessionStore {
         guard !cascadeId.isEmpty else { return nil }
         let isExplicit = (triggerSource == .explicitTopOrRetry)
         let applyToVisibleTimeline = explicitApplyToTimeline ?? isExplicit
+        if isExplicit {
+            conversationPreloadTask?.cancel()
+            conversationPreloadTask = nil
+        }
 
         if isExplicit && earlierHistoryLoadFailureByCascadeId[cascadeId] != nil {
             earlierHistoryLoadFailureByCascadeId.removeValue(forKey: cascadeId)
@@ -5226,7 +5273,7 @@ extension AntigravitySessionStore {
         if isExplicit && applyToVisibleTimeline && contiguousCacheFloor < oldestLoadedIndex {
             let revealTask = Task { @MainActor [weak self] in
                 guard let self else { return }
-                let pageSize = explicitPageSize ?? self.recommendedHistoryPageSize()
+                let pageSize = explicitPageSize ?? self.recommendedHistoryPageSize(targetId: summary?.originInstanceUuid, cascadeId: cascadeId)
                 let revealed = await self.revealCachedEarlierHistoryPage(cascadeId: cascadeId, maxSteps: pageSize)
                 historyEvent("cache revealed=\(revealed)")
             }
@@ -5293,7 +5340,7 @@ extension AntigravitySessionStore {
             return nil
         }
         let runtime = DeadlineSyncRuntimeRegistry.state(for: self)
-        let adaptivePageSize = max(1, explicitPageSize ?? recommendedHistoryPageSize())
+        let adaptivePageSize = max(1, explicitPageSize ?? recommendedHistoryPageSize(targetId: summary?.originInstanceUuid, cascadeId: cascadeId))
         let pageKey = DeadlineSyncRuntimeBox.PageKey(scope: scope, before: targetBeforeIndex, count: adaptivePageSize, visible: applyToVisibleTimeline)
         // Coalesce compatible in-flight explicit paging requests for the same `(cascadeId, targetBeforeIndex)`
         // instead of cancelling and re-sending; once finished/failed, an explicit user retry starts
@@ -5316,7 +5363,7 @@ extension AntigravitySessionStore {
         guard targetBeforeIndex > rangeStart else { return nil }
         let requestedInterval = StepInterval(startInclusive: rangeStart, endExclusive: targetBeforeIndex)
 
-        let budget = currentNetworkBudget()
+        let budget = currentNetworkBudget(targetId: summary?.originInstanceUuid)
         let networkTier = budget.tier
         // Strictly authoritative total from summary metadata — NEVER fabricate from `coveredStepExtent`,
         // which would falsely report a small bounded total on a sparse slice and unlock legacy fallback.
@@ -6443,6 +6490,12 @@ extension AntigravitySessionStore {
         for cid in candidates where queuedSet.insert(cid).inserted {
             conversationPreloadQueue.append(cid)
         }
+        // Cap total background preload queue size so repeated sidebar refreshes never accumulate
+        // dozens of unrelated sessions that contend with active Cloud Relay chat history loads.
+        let maxPreloadQueueSize = isCloudRelay ? max(1, budget.maxPreloadCandidates) : max(budget.maxPreloadCandidates, 8)
+        if conversationPreloadQueue.count > maxPreloadQueueSize {
+            conversationPreloadQueue = Array(conversationPreloadQueue.prefix(maxPreloadQueueSize))
+        }
 
         guard conversationPreloadTask == nil else { return }
         let maxConcurrency = (activeHost.channel == .cloudRelay)
@@ -6461,16 +6514,16 @@ extension AntigravitySessionStore {
                 for _ in 0..<maxConcurrency {
                     group.addTask { [weak self] in
                         while !Task.isCancelled {
-                            // Yield immediately whenever foreground conversation loading or UI interaction is active.
+                            // Yield immediately whenever foreground conversation loading, history paging, or UI interaction is active.
                             var isForegroundBusy = await MainActor.run {
                                 guard let self else { return false }
-                                return self.activeForegroundStepSyncCount > 0 || self.isUiBusyForPreload
+                                return self.activeForegroundStepSyncCount > 0 || self.isUiBusyForPreload || self.loadingEarlierHistoryCascadeId != nil || self.earlierHistoryPageTask != nil
                             }
                             while isForegroundBusy && !Task.isCancelled {
                                 try? await Task.sleep(nanoseconds: 120_000_000)
                                 isForegroundBusy = await MainActor.run {
                                     guard let self else { return false }
-                                    return self.activeForegroundStepSyncCount > 0 || self.isUiBusyForPreload
+                                    return self.activeForegroundStepSyncCount > 0 || self.isUiBusyForPreload || self.loadingEarlierHistoryCascadeId != nil || self.earlierHistoryPageTask != nil
                                 }
                             }
                             if Task.isCancelled { break }

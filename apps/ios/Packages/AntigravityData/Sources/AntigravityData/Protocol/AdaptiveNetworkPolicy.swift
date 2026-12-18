@@ -176,14 +176,14 @@ public struct NetworkQualityBudget: Sendable, Equatable {
         case .excellentWiFi:
             return NetworkQualityBudget(
                 tier: tier,
-                initialWindowSteps: 50,
-                historyPageSteps: 50,
+                initialWindowSteps: 100,
+                historyPageSteps: 120,
                 completedUnreadPreloadSteps: 30,
                 runningPreloadSteps: 20,
                 maxPreloadCandidates: 8,
                 relayPreloadConcurrency: 1,
                 runningMinRefreshIntervalSeconds: 15.0,
-                adjacentPagePrefetchDepth: 1,
+                adjacentPagePrefetchDepth: 2,
                 perPreloadMaxBytes: 1_048_576,
                 perMinutePreloadMaxBytes: 8_388_608,
                 ordinaryReadConcurrency: 3,
@@ -192,8 +192,8 @@ public struct NetworkQualityBudget: Sendable, Equatable {
         case .normalWiFi:
             return NetworkQualityBudget(
                 tier: tier,
-                initialWindowSteps: 40,
-                historyPageSteps: 30,
+                initialWindowSteps: 80,
+                historyPageSteps: 90,
                 completedUnreadPreloadSteps: 20,
                 runningPreloadSteps: 15,
                 maxPreloadCandidates: 5,
@@ -208,14 +208,14 @@ public struct NetworkQualityBudget: Sendable, Equatable {
         case .cellular5G:
             return NetworkQualityBudget(
                 tier: tier,
-                initialWindowSteps: 30,
-                historyPageSteps: 20,
+                initialWindowSteps: 60,
+                historyPageSteps: 60,
                 completedUnreadPreloadSteps: 12,
                 runningPreloadSteps: 8,
                 maxPreloadCandidates: 2,
                 relayPreloadConcurrency: 1,
                 runningMinRefreshIntervalSeconds: 60.0,
-                adjacentPagePrefetchDepth: 0,
+                adjacentPagePrefetchDepth: 1,
                 perPreloadMaxBytes: 262_144,
                 perMinutePreloadMaxBytes: 1_048_576,
                 ordinaryReadConcurrency: 2,
@@ -514,23 +514,27 @@ public final class AdaptiveNetworkQualityTracker: @unchecked Sendable {
         let total = Self.outcomeWindowSize
         let bad = min(total, max(0, Int((max(0.0, timeoutRate) * Double(total)).rounded())))
         let syncedOutcomes = Array(repeating: true, count: bad) + Array(repeating: false, count: total - bad)
+        let clampedRttMs: Double? = (controlRttSampleCount > 0 && controlEwmaRttMs > 0)
+            ? Double(min(max(controlEwmaRttMs, 1), 30_000))
+            : nil
         if let cleanTarget = normalizeTargetId(targetId) {
             let target = getOrCreateTargetStateLocked(cleanTarget)
-            if controlRttSampleCount > 0 && controlEwmaRttMs > 0 {
-                target.controlEwmaRttMs = Double(min(max(controlEwmaRttMs, 1), 30_000))
+            if let clampedRttMs {
+                target.controlEwmaRttMs = clampedRttMs
                 target.controlRttSampleCount = max(target.controlRttSampleCount, controlRttSampleCount)
             }
             target.lastTunnelDegradedAt = isTunnelDegraded ? ts : 0.0
             target.isTemporarilyUnreachable = isCircuitOpen
             target.recentOutcomeTimedOut = syncedOutcomes
-        } else {
-            if controlRttSampleCount > 0 && controlEwmaRttMs > 0 {
-                self.controlEwmaRttMs = Double(min(max(controlEwmaRttMs, 1), 30_000))
-                self.controlRttSampleCount = max(self.controlRttSampleCount, controlRttSampleCount)
-            }
-            self.lastTunnelDegradedAt = isTunnelDegraded ? ts : 0.0
-            self.recentOutcomeTimedOut = syncedOutcomes
         }
+        // Also keep global fallback telemetry warm so target-agnostic `classify()` callers
+        // do not remain pinned at `controlRttSampleCount == 0` (cold-start NORMAL_WIFI).
+        if let clampedRttMs {
+            self.controlEwmaRttMs = clampedRttMs
+            self.controlRttSampleCount = max(self.controlRttSampleCount, controlRttSampleCount)
+        }
+        self.lastTunnelDegradedAt = isTunnelDegraded ? ts : 0.0
+        self.recentOutcomeTimedOut = syncedOutcomes
     }
 
     public func recordPayloadBytesPerStep(payloadBytes: Int64, stepCount: Int, cascadeId: String? = nil) {

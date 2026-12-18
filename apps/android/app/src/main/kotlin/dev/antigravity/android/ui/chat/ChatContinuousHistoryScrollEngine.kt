@@ -1246,9 +1246,9 @@ internal fun resolveEffectiveAdjacentPagePrefetchDepth(
         return 0
     }
     return when (networkBudget.tier) {
-        NetworkQualityTier.EXCELLENT_WIFI,
-        NetworkQualityTier.NORMAL_WIFI -> networkBudget.adjacentPagePrefetchDepth.coerceIn(0, 1)
-        NetworkQualityTier.CELLULAR_5G,
+        NetworkQualityTier.EXCELLENT_WIFI -> networkBudget.adjacentPagePrefetchDepth.coerceIn(0, 2)
+        NetworkQualityTier.NORMAL_WIFI,
+        NetworkQualityTier.CELLULAR_5G -> networkBudget.adjacentPagePrefetchDepth.coerceIn(0, 1)
         NetworkQualityTier.WEAK,
         NetworkQualityTier.VERY_WEAK,
         NetworkQualityTier.TEMPORARILY_UNREACHABLE -> 0

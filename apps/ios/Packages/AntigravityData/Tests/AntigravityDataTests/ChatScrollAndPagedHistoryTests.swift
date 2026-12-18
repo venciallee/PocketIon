@@ -1214,16 +1214,18 @@ struct ChatScrollAndPagedHistoryTests {
         tracker.recordControlRttSample(rttMs: 120)
         let excellent = tracker.classify(isReachable: true, isExpensiveOrCellular: false, isConstrainedLowData: false, now: fakeNow)
         #expect(excellent.tier == .excellentWiFi)
-        #expect(excellent.initialWindowSteps == 50)
-        #expect(excellent.historyPageSteps == 50)
+        #expect(excellent.initialWindowSteps == 100)
+        #expect(excellent.historyPageSteps == 120)
+        #expect(excellent.adjacentPagePrefetchDepth == 2)
         #expect(excellent.completedUnreadPreloadSteps == 30)
         #expect(excellent.allowBackgroundPreload)
 
         // 2. CELLULAR_5G
         let cell = tracker.classify(isReachable: true, isExpensiveOrCellular: true, isConstrainedLowData: false, now: fakeNow)
         #expect(cell.tier == .cellular5G)
-        #expect(cell.initialWindowSteps == 30)
-        #expect(cell.historyPageSteps == 20)
+        #expect(cell.initialWindowSteps == 60)
+        #expect(cell.historyPageSteps == 60)
+        #expect(cell.adjacentPagePrefetchDepth == 1)
         #expect(cell.completedUnreadPreloadSteps == 12)
         #expect(cell.maxPreloadCandidates == 2)
 
@@ -1231,8 +1233,8 @@ struct ChatScrollAndPagedHistoryTests {
         for _ in 0..<6 { tracker.recordControlRttSample(rttMs: 650) }
         let normal = tracker.classify(isReachable: true, isExpensiveOrCellular: false, isConstrainedLowData: false, now: fakeNow)
         #expect(normal.tier == .normalWiFi)
-        #expect(normal.initialWindowSteps == 40)
-        #expect(normal.historyPageSteps == 30)
+        #expect(normal.initialWindowSteps == 80)
+        #expect(normal.historyPageSteps == 90)
         #expect(normal.completedUnreadPreloadSteps == 20)
 
         // 4. WEAK (Low Data Mode pauses preload)
@@ -1272,11 +1274,26 @@ struct ChatScrollAndPagedHistoryTests {
         store.lowPowerModeOverrideForTesting = false
         store.thermalThrottledOverrideForTesting = false
         #expect(store.isDeviceResourceIdleForPreload())
-        // Cold start with 0 RTT samples starts conservatively at NORMAL_WIFI (30),
-        // then promotes to EXCELLENT_WIFI (50) once a real fast RTT sample arrives.
-        #expect(store.recommendedHistoryPageSize() == 30)
+        // Cold start with 0 RTT samples starts conservatively at NORMAL_WIFI (90),
+        // then promotes to EXCELLENT_WIFI (120) once a real fast RTT sample arrives.
+        #expect(store.recommendedHistoryPageSize() == 90)
         store.recordSwiftTransportLatencySample(latencyMs: 80)
-        #expect(store.recommendedHistoryPageSize() == 50)
+        #expect(store.recommendedHistoryPageSize() == 120)
+
+        // Target-scoped KMP telemetry must also warm global fallback so target-agnostic callers upgrade.
+        let kmpTracker = AdaptiveNetworkQualityTracker(clock: { fakeNow })
+        kmpTracker.applyLiveKmpTelemetry(
+            targetId: "relay-mac-1",
+            controlEwmaRttMs: 95,
+            controlRttSampleCount: 5,
+            ttfbEwmaMs: 180,
+            throughputBytesPerSec: 2_000_000,
+            timeoutRate: 0.0,
+            isTunnelDegraded: false,
+            isCircuitOpen: false,
+            now: fakeNow
+        )
+        #expect(kmpTracker.classify(isReachable: true, isExpensiveOrCellular: false, isConstrainedLowData: false, now: fakeNow).tier == .excellentWiFi)
 
         store.thermalThrottledOverrideForTesting = true
         #expect(!store.isDeviceResourceIdleForPreload())
@@ -1290,6 +1307,10 @@ struct ChatScrollAndPagedHistoryTests {
         #expect(!store.isDeviceResourceIdleForPreload())
         store.isUiBusyForPreload = false
 
+        store.loadingEarlierHistoryCascadeId = "cas-history-active"
+        #expect(!store.isDeviceResourceIdleForPreload())
+        store.loadingEarlierHistoryCascadeId = nil
+
         store.markColdStartSettling(durationSeconds: 10.0)
         #expect(!store.isDeviceResourceIdleForPreload())
         store.coldStartSettlingUntil = Date.distantPast
@@ -1298,7 +1319,7 @@ struct ChatScrollAndPagedHistoryTests {
         // Cellular & Low Data shrink recommendedHistoryPageSize dynamically
         store.isNetworkExpensive = true
         store.isNetworkConstrained = false
-        #expect(store.recommendedHistoryPageSize() == 20)
+        #expect(store.recommendedHistoryPageSize() == 60)
         store.isNetworkConstrained = true
         #expect(store.recommendedHistoryPageSize() == 10)
     }

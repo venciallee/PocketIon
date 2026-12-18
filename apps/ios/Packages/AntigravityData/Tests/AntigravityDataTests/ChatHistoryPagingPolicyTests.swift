@@ -301,7 +301,6 @@ struct ChatHistoryPagingPolicyTests {
         let scrollViewport = ViewportScrollSignals(viewportHeightPts: 800, distanceToLocalTopPts: 150, upwardVelocityPtsPerSec: 1200, isDragging: true, hasSettledInitialScroll: true)
 
         let gatedEnvs: [ChatPagingEnvironmentState] = [
-            ChatPagingEnvironmentState(networkTier: .cellular5G),
             ChatPagingEnvironmentState(networkTier: .weak),
             ChatPagingEnvironmentState(networkTier: .veryWeak),
             ChatPagingEnvironmentState(networkTier: .excellentWiFi, isLowPowerMode: true),
@@ -312,6 +311,10 @@ struct ChatHistoryPagingPolicyTests {
             ChatPagingEnvironmentState(networkTier: .excellentWiFi, isAppInForeground: false),
             ChatPagingEnvironmentState(networkTier: .excellentWiFi, isVerificationMode: true)
         ]
+
+        #expect(ChatPagingEnvironmentState(networkTier: .excellentWiFi, adjacentPagePrefetchDepth: 2).effectiveAdjacentPagePrefetchDepth == 2)
+        #expect(ChatPagingEnvironmentState(networkTier: .normalWiFi, adjacentPagePrefetchDepth: 1).effectiveAdjacentPagePrefetchDepth == 1)
+        #expect(ChatPagingEnvironmentState(networkTier: .cellular5G, adjacentPagePrefetchDepth: 1).effectiveAdjacentPagePrefetchDepth == 1)
 
         for env in gatedEnvs {
             #expect(env.effectiveAdjacentPagePrefetchDepth == 0)

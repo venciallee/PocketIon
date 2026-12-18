@@ -187,8 +187,8 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
             now: now
         )
         XCTAssertEqual(coldStart.tier, .normalWiFi, "0ms/0-sample cold start must be NORMAL_WIFI, never EXCELLENT_WIFI")
-        XCTAssertEqual(coldStart.initialWindowSteps, 40)
-        XCTAssertEqual(coldStart.historyPageSteps, 30)
+        XCTAssertEqual(coldStart.initialWindowSteps, 80)
+        XCTAssertEqual(coldStart.historyPageSteps, 90)
         XCTAssertEqual(coldStart.ordinaryReadConcurrency, 2)
 
         // Congestion controller with 0ms default signal also stays conservatively at NORMAL_WIFI.
@@ -207,8 +207,8 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
             now: now
         )
         XCTAssertEqual(fastWifi.tier, .excellentWiFi)
-        XCTAssertEqual(fastWifi.initialWindowSteps, 50)
-        XCTAssertEqual(fastWifi.historyPageSteps, 50)
+        XCTAssertEqual(fastWifi.initialWindowSteps, 100)
+        XCTAssertEqual(fastWifi.historyPageSteps, 120)
         XCTAssertEqual(fastWifi.ordinaryReadConcurrency, 3)
 
         let cellular = tracker.classifyForTarget(
@@ -219,8 +219,8 @@ final class CircuitBreakerAndIosBudgetWiringTests: XCTestCase {
             now: now
         )
         XCTAssertEqual(cellular.tier, .cellular5G)
-        XCTAssertEqual(cellular.initialWindowSteps, 30)
-        XCTAssertEqual(cellular.historyPageSteps, 20)
+        XCTAssertEqual(cellular.initialWindowSteps, 60)
+        XCTAssertEqual(cellular.historyPageSteps, 60)
         XCTAssertEqual(cellular.ordinaryReadConcurrency, 2)
 
         tracker.recordControlRttSample(rttMs: 1_500, targetId: "demo-mac-slow")
