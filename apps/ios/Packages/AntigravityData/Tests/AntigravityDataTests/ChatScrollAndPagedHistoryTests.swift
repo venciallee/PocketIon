@@ -276,9 +276,9 @@ struct ChatScrollAndPagedHistoryTests {
         #expect(earlierCalls.count == 1)
         #expect(earlierCalls.first?.cascadeId == cid)
         #expect(earlierCalls.first?.beforeStepIndex == 252)
-        #expect(earlierCalls.first?.pageSize == 50)
+        #expect(earlierCalls.first?.pageSize == 120)
         #expect(forceCalls.isEmpty)
-        #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 202)
+        #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 132)
         #expect(store.stepsByCascadeId[cid]?.last?.stepIndex == 299)
         #expect(!store.isLoadingSteps)
     }
@@ -775,7 +775,7 @@ struct ChatScrollAndPagedHistoryTests {
         #expect(store.earlierHistoryLoadFailureByCascadeId[cid]?.beforeStepIndex == 252)
         #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 252)
 
-        // The next tap can prepend steps 202..251 immediately.
+        // The next tap can prepend steps 132..251 immediately (EXCELLENT_WIFI historyPageSteps = 120).
         engine.earlierPageHandler = { cascadeId, beforeIdx, pageSize in
             let start = max(0, beforeIdx - pageSize)
             return (start..<300).map { idx in
@@ -793,7 +793,7 @@ struct ChatScrollAndPagedHistoryTests {
         await store.earlierHistoryPageTask?.value
         #expect(store.earlierHistoryLoadFailureByCascadeId[cid] == nil)
         #expect(store.loadingEarlierHistoryCascadeId == nil)
-        #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 202)
+        #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 132)
     }
 
     @Test
@@ -943,7 +943,7 @@ struct ChatScrollAndPagedHistoryTests {
         #expect(store.earlierHistoryLoadFailureByCascadeId[cid] == nil)
         #expect(!store.isLoadingSteps)
 
-        // Successful silent preload buffers steps 172..251 without flashing `isLoadingSteps`.
+        // Successful silent preload buffers steps 132..251 without flashing `isLoadingSteps`.
         engine.earlierPageHandler = { cascadeId, beforeIdx, pageSize in
             let start = max(0, beforeIdx - pageSize)
             return (start..<300).map { idx in
@@ -960,7 +960,7 @@ struct ChatScrollAndPagedHistoryTests {
         store.loadFullHistoryForCascade(cid, silentBackgroundPreload: true)
         #expect(!store.isLoadingSteps)
         await store.speculativeHistoryPrefetchTask?.value
-        #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 202)
+        #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 132)
     }
 
     @Test
