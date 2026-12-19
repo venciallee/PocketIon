@@ -1295,7 +1295,8 @@ struct ChatScrollAndPagedHistoryTests {
         #expect(store.recommendedHistoryPageSize() == 120)
 
         // Target-scoped KMP telemetry must also warm global fallback so target-agnostic callers upgrade.
-        let kmpTracker = AdaptiveNetworkQualityTracker(clock: { fakeNow })
+        let kmpNow = fakeNow
+        let kmpTracker = AdaptiveNetworkQualityTracker(clock: { kmpNow })
         kmpTracker.applyLiveKmpTelemetry(
             targetId: "relay-mac-1",
             controlEwmaRttMs: 95,
@@ -1305,9 +1306,9 @@ struct ChatScrollAndPagedHistoryTests {
             timeoutRate: 0.0,
             isTunnelDegraded: false,
             isCircuitOpen: false,
-            now: fakeNow
+            now: kmpNow
         )
-        #expect(kmpTracker.classify(isReachable: true, isExpensiveOrCellular: false, isConstrainedLowData: false, now: fakeNow).tier == .excellentWiFi)
+        #expect(kmpTracker.classify(isReachable: true, isExpensiveOrCellular: false, isConstrainedLowData: false, now: kmpNow).tier == .excellentWiFi)
 
         store.thermalThrottledOverrideForTesting = true
         #expect(!store.isDeviceResourceIdleForPreload())
