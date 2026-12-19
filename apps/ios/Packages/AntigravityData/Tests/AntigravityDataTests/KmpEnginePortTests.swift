@@ -378,7 +378,14 @@ final class KmpEnginePortTests: XCTestCase {
     @MainActor
     func testKmpSummaryStreamPreservesMarkAllReadAndTriggersActiveChatSync() async throws {
         let engine = StreamingKmpEngineDouble()
-        let store = AntigravitySessionStore.makeLiveStore(kmpEngine: engine)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: tempDir),
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
 
         let connected = await store.connectDirectLAN(
             endpointURLString: "http://127.0.0.1:18787",
