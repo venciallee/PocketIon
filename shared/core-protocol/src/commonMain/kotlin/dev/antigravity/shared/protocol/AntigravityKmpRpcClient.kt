@@ -17371,16 +17371,43 @@ public class AntigravityKmpRpcClient(
 
     private fun inferCanonicalNameFromModelId(protoName: String): String? {
         val upper = protoName.trim().uppercase()
-        return when {
-            upper.contains("GEMINI_4_NEON") -> "Gemini 4 Neon"
-            upper.contains("GEMINI_4_CARBON") -> "Gemini 4 Carbon"
-            upper.contains("GEMINI_4_ARGON") -> "Gemini 4 Argon"
-            upper.contains("GEMINI_4_HYDROGEN") -> "Gemini 4 Hydrogen"
-            upper.contains("GEMINI_HELIUM") || upper.contains("GEMINI_4_HELIUM") -> "Gemini Helium"
-            upper.contains("GEMINI_2_5_PRO") -> "Gemini 2.5 Pro"
-            upper.contains("GEMINI_2_5_FLASH") -> "Gemini 2.5 Flash"
-            else -> null
+        if (upper.isEmpty()) return null
+        when {
+            upper.contains("GEMINI_4_NEON") -> return "Gemini 4 Neon"
+            upper.contains("GEMINI_4_CARBON") -> return "Gemini 4 Carbon"
+            upper.contains("GEMINI_4_ARGON") -> return "Gemini 4 Argon"
+            upper.contains("GEMINI_4_HYDROGEN") -> return "Gemini 4 Hydrogen"
+            upper.contains("GEMINI_HELIUM") || upper.contains("GEMINI_4_HELIUM") -> return "Gemini Helium"
+            upper.contains("GEMINI_2_5_PRO") -> return "Gemini 2.5 Pro"
+            upper.contains("GEMINI_2_5_FLASH") -> return "Gemini 2.5 Flash"
         }
+        if (!upper.startsWith("MODEL_") || upper.contains("PLACEHOLDER")) return null
+        val body = listOf("MODEL_GOOGLE_", "MODEL_ANTHROPIC_", "MODEL_OPENAI_", "MODEL_")
+            .firstOrNull { upper.startsWith(it) }
+            ?.let { upper.removePrefix(it) }
+            ?: upper
+        val rawTokens = body.split('_').filter { it.isNotEmpty() }
+        if (rawTokens.isEmpty()) return null
+        val formatted = mutableListOf<String>()
+        var idx = 0
+        while (idx < rawTokens.size) {
+            val tok = rawTokens[idx]
+            if (idx + 1 < rawTokens.size && tok.all(Char::isDigit) && rawTokens[idx + 1].all(Char::isDigit)) {
+                formatted.add("$tok.${rawTokens[idx + 1]}")
+                idx += 2
+                continue
+            }
+            formatted.add(
+                when {
+                    tok == "GPT" -> "GPT"
+                    tok == "THINKING" -> "(Thinking)"
+                    tok.all(Char::isDigit) -> tok
+                    else -> tok.first().uppercaseChar() + tok.drop(1).lowercase()
+                }
+            )
+            idx += 1
+        }
+        return formatted.joinToString(" ")
     }
 
     public suspend fun fetchModelCatalog(

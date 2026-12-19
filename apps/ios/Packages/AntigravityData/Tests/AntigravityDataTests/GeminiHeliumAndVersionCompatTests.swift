@@ -172,4 +172,72 @@ final class GeminiHeliumAndVersionCompatTests: XCTestCase {
         )
         XCTAssertFalse(result.isBlocking)
     }
+
+    // MARK: - Server-Driven Future Model Extensibility (Zero Hardcoding)
+
+    func testUnknownFutureModelAutoFormatsNameAndDerivesThinkingFromSupportedEfforts() {
+        XCTAssertEqual(
+            AntigravityRPCClient.inferCanonicalNameFromModelId("MODEL_GOOGLE_GEMINI_5_KRYPTON"),
+            "Gemini 5 Krypton"
+        )
+        XCTAssertEqual(
+            AntigravityRPCClient.inferCanonicalNameFromModelId("MODEL_CLAUDE_6_5_SONNET_THINKING"),
+            "Claude 6.5 Sonnet (Thinking)"
+        )
+
+        let rawLow = CascadeModelConfig.RawModelVariantEntry(
+            config: CascadeModelConfig(
+                modelId: "MODEL_GOOGLE_GEMINI_5_KRYPTON_LOW",
+                displayName: "Gemini 5 Krypton (Low)",
+                subtitle: "Future model",
+                hasThinkingBadge: false,
+                mode: .planning,
+                effort: .low
+            ),
+            explicitSupportedEfforts: nil,
+            isRecommended: false,
+            rawDescription: "Future model",
+            quotaSuffix: nil
+        )
+        let rawHigh = CascadeModelConfig.RawModelVariantEntry(
+            config: CascadeModelConfig(
+                modelId: "MODEL_GOOGLE_GEMINI_5_KRYPTON_HIGH",
+                displayName: "Gemini 5 Krypton (High)",
+                subtitle: "Future model",
+                hasThinkingBadge: false,
+                mode: .planning,
+                effort: .high
+            ),
+            explicitSupportedEfforts: nil,
+            isRecommended: true,
+            rawDescription: "Future model",
+            quotaSuffix: nil
+        )
+        let consolidated = CascadeModelConfig.consolidateModelVariants(
+            [rawLow, rawHigh],
+            defaultModelId: "MODEL_GOOGLE_GEMINI_5_KRYPTON_HIGH"
+        )
+        XCTAssertEqual(consolidated.count, 1)
+        XCTAssertEqual(consolidated.first?.displayName, "Gemini 5 Krypton")
+        XCTAssertEqual(consolidated.first?.hasThinkingBadge, true)
+        XCTAssertEqual(consolidated.first?.supportedEfforts, [.low, .high])
+    }
+
+    func testUnknownFutureModelDowngradesDynamicallyWithoutHardcodedMap() {
+        XCTAssertEqual(
+            HostCapabilityRegistry.downgradedEnumReplacement(
+                for: "MODEL_GOOGLE_GEMINI_5_KRYPTON",
+                preferredDefaultModelId: "MODEL_GOOGLE_GEMINI_4_NEON"
+            ),
+            "MODEL_GOOGLE_GEMINI_4_NEON"
+        )
+        XCTAssertEqual(
+            HostCapabilityRegistry.downgradedEnumReplacement(for: "MODEL_GOOGLE_GEMINI_5_KRYPTON"),
+            "MODEL_GOOGLE_GEMINI_2_5_PRO"
+        )
+        XCTAssertEqual(
+            HostCapabilityRegistry.downgradedEnumReplacement(for: "MODEL_CLAUDE_6_OPUS"),
+            "MODEL_CLAUDE_4_5_SONNET_THINKING"
+        )
+    }
 }

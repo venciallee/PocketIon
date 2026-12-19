@@ -1090,8 +1090,13 @@ public enum ProtocolCompatibilityEngine: Sendable {
         return nil
     }
 
-    /// Deterministic enum downgrade map when a newer mobile client talks to an older Desktop `language_server`.
-    public static func downgradedEnumReplacement(for invalidValue: String) -> String? {
+    /// Deterministic + server-driven enum downgrade map when a newer mobile client talks to an older Desktop `language_server`.
+    /// When `preferredDefaultModelId` is provided (from the host's live catalog), unknown future `MODEL_*` enums
+    /// automatically fall back to the host's own default model without requiring hardcoded per-model updates.
+    public static func downgradedEnumReplacement(
+        for invalidValue: String,
+        preferredDefaultModelId: String? = nil
+    ) -> String? {
         switch invalidValue {
         case "XHIGH": return "HIGH"
         case "xhigh": return "high"
@@ -1113,7 +1118,20 @@ public enum ProtocolCompatibilityEngine: Sendable {
         case "MODEL_CLAUDE_5_5_OPUS_THINKING": return "MODEL_CLAUDE_4_OPUS_THINKING"
         case "MODEL_CLAUDE_5_5_SONNET_THINKING": return "MODEL_CLAUDE_4_5_SONNET_THINKING"
         default:
-            return nil
+            let upper = invalidValue.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            guard upper.hasPrefix("MODEL_") else { return nil }
+            if let preferred = preferredDefaultModelId?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !preferred.isEmpty,
+               preferred != invalidValue {
+                return preferred
+            }
+            if upper.contains("CLAUDE") {
+                return "MODEL_CLAUDE_4_5_SONNET_THINKING"
+            }
+            if upper.contains("FLASH") || upper.contains("LITE") || upper.contains("MINI") {
+                return "MODEL_GOOGLE_GEMINI_2_5_FLASH"
+            }
+            return "MODEL_GOOGLE_GEMINI_2_5_PRO"
         }
     }
 

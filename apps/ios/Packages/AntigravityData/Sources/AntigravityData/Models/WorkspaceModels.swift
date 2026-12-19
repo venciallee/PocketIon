@@ -3038,7 +3038,7 @@ public struct CascadeModelConfig: Codable, Sendable, Equatable, Identifiable {
                     modelId: representative.entry.config.modelId,
                     displayName: cleanName,
                     subtitle: finalSubtitle,
-                    hasThinkingBadge: activeMembers.contains(where: { $0.entry.config.hasThinkingBadge }),
+                    hasThinkingBadge: sortedEfforts.count > 1 || activeMembers.contains(where: { $0.entry.config.hasThinkingBadge }),
                     requiresUpgradeNote: representative.entry.config.requiresUpgradeNote
                         ?? activeMembers.compactMap(\.entry.config.requiresUpgradeNote).first,
                     mode: representative.entry.config.mode,

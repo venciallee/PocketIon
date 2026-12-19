@@ -545,11 +545,14 @@ public struct ModelAndModeSheetView: View {
     fileprivate static func accessibilityId(for option: CascadeModelConfig) -> String {
         let lower = option.canonicalDisplayName.lowercased()
         if lower.contains("gemini 4 neon") { return "model-row-gemini-4-neon" }
-        if lower.contains("gemini helium") { return "model-row-gemini-helium" }
         if lower.contains("gemini 4 carbon") { return "model-row-gemini-4-carbon" }
         if lower.contains("opus") { return "model-row-claude-opus" }
         if lower.contains("3.8 flash") { return "model-row-gemini-flash" }
-        return "model-row-\(option.modelId)"
+        let slug = lower
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: "-")
+        return slug.isEmpty ? "model-row-\(option.modelId)" : "model-row-\(slug)"
     }
 
     // MARK: - Actions
