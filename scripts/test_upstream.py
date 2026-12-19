@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import upstream_delivery as delivery
+import upstream_tasks as queue
 import upstream_triage as triage
 
 HERE = Path(__file__).parent
@@ -120,12 +122,155 @@ class WeeklyTests(unittest.TestCase):
     def test_noise(self):
         self.assertIsNone(triage.issue(self.report("<h3>v2.42.0</h3><p>IDE window layout</p>")))
 
-    @patch("upstream_triage.subprocess")
-    def test_dedupe(self, gh):
+    @patch("upstream_triage.gh")
+    @patch("upstream_triage.issues")
+    def test_dedupe(self, issues, gh):
         report = self.report("<h3>v2.42.0</h3><p>Quota update</p>")
         title, body = triage.issue(report)
-        for state, previous, count in [("open", body, 0), ("closed", "", 0), ("open", "", 1)]:
-            gh.reset_mock()
-            gh.check_output.return_value = json.dumps([[dict(number=1, title=title, state=state, body=previous)]])
-            triage.publish(report)
-            self.assertEqual(gh.run.call_count, count)
+        issues.return_value = [dict(number=1, title=title, state="open", body=body + "\nManual notes")]
+        triage.publish(report)
+        issues.return_value[0]["state"] = "closed"
+        triage.publish(report)
+        report["detected_app_version"] = "v2.43.0"
+        triage.publish(report)
+        gh.assert_not_called()
+
+
+class DeliveryTests(unittest.TestCase):
+    def setUp(self):
+        self.report = dict(stale_cdn_detected=False, detected_app_version="v2.42.0",
+                           previous_app_version="v2.41.0", errors=[], items=[
+                               dict(tier="tier1", source="changelog", summary="Quota refresh"),
+                               dict(tier="tier2", source="changelog", summary="Settings groups")])
+        title, body = triage.issue(self.report)
+        self.issue = dict(title=title, body=body + "\nManual notes", number=7, state="open")
+        self.first, self.second = queue.tasks(body)
+        self.saved = []
+
+        def save(issue, rows):
+            if all(t.done for t in rows.values()):
+                issue["state"] = "closed"
+            issue["body"] = queue.replace_tasks(issue["body"], rows)
+            self.saved.append(issue.copy())
+
+        self.enterContext(patch("upstream_delivery.save", side_effect=save))
+        self.enterContext(patch("upstream_delivery.issues", return_value=[self.issue]))
+        self.pulls = self.enterContext(patch("upstream_delivery.open_prs", return_value={}))
+        self.gh = self.enterContext(patch("upstream_delivery.gh", return_value="https://example.org/pull/21"))
+        self.git = self.enterContext(patch("upstream_delivery.git", side_effect=self.command))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch("upstream_delivery.ROOT", self.root))
+        self.enterContext(patch.dict("os.environ", GITHUB_RUN_ID="5", HAS_AGENT="true",
+                                     GITHUB_OUTPUT=str(self.root / "output")))
+
+    def command(self, *args):
+        if args[0] in ("rev-parse", "ls-remote"):
+            return "abc"
+        if "--name-only" in args:
+            return "shared/core-model/src/commonMain/Model.kt"
+        if "ls-files" in args:
+            return args[-1]
+        return ""
+
+    def publish(self, tier, decisions):
+        (self.root / "result.json").write_text(json.dumps(decisions))
+        delivery.publish(7, tier, list(decisions))
+
+    def test_full_lifecycle(self):
+        delivery.plan(0, "tier1")
+        plan = json.loads((self.root / "plan.json").read_text())
+        self.assertEqual(list(plan["items"]), [self.first])
+        self.publish("tier1", {self.first: "change"})
+        self.assertNotIn("--draft", self.gh.call_args.args)
+        with self.assertRaises(ValueError):
+            self.publish("tier1", {self.first: "change"})
+        self.assertEqual(self.gh.call_count, 1)
+        for status in ("CI failed", "CI passed · awaiting merge", "Merged abcd"):
+            delivery.sync(self.issue, {}, {21: (status, status.startswith("Merged"))})
+            self.assertIn(status, self.issue["body"])
+            self.assertEqual(self.issue["state"], "open")
+        self.publish("tier2", {self.second: "change"})
+        self.assertIn("--draft", self.gh.call_args.args)
+        delivery.sync(self.issue, {}, {21: ("Merged 1234", True)})
+        self.assertEqual(self.issue["state"], "closed")
+        self.assertIn("Manual notes", self.issue["body"])
+
+    def test_existing_pr_and_abandonment(self):
+        self.pulls.return_value = {17: {"head": {"ref": "feat/quota"}}}
+        self.publish("tier1", {self.first: 17})
+        self.gh.assert_not_called()
+        self.git.assert_not_called()
+        rows = delivery.sync(self.issue, {}, {17: ("Pending", False)})
+        self.assertIn(self.first, delivery.pending(rows, "tier1"))
+
+    def test_covered_and_uncertain(self):
+        self.publish("tier1", {self.first: "shared/core-model/src/commonMain/Model.kt"})
+        self.publish("tier2", {self.second: "review"})
+        self.assertIn("Already covered", self.issue["body"])
+        self.assertIn("Review", self.issue["body"])
+        self.assertEqual(self.issue["state"], "open")
+        self.gh.assert_not_called()
+
+    def test_recover_after_interrupted_write(self):
+        pulls = {42: {"user": {"login": queue.BOT}, "body": f"<!-- upstream:7 {self.first} -->"}}
+        rows = delivery.sync(self.issue, pulls, {42: ("In progress", False)})
+        self.assertFalse(delivery.pending(rows, "tier1"))
+
+    def test_no_key(self):
+        with patch.dict("os.environ", HAS_AGENT="false"), self.assertRaises(SystemExit):
+            delivery.plan(0, "tier1")
+        self.assertIn("Blocked", self.issue["body"])
+        self.assertFalse((self.root / "plan.json").exists())
+
+    def test_manual_waiver_and_rescan(self):
+        self.issue["body"] = self.issue["body"].replace("- [ ]", "- [x]", 1)
+        self.report["items"].append(dict(tier="tier1", source="changelog", summary="New approval"))
+        with patch("upstream_triage.issues", return_value=[self.issue]), patch("upstream_triage.save", delivery.save):
+            triage.publish(self.report)
+        self.assertIn("Manual notes", self.issue["body"])
+        self.assertTrue(queue.tasks(self.issue["body"])[self.first].done)
+        self.assertEqual(len(queue.tasks(self.issue["body"])), 3)
+
+    def test_checks(self):
+        pr = dict(state="OPEN", isDraft=False, statusCheckRollup=[])
+        for conclusion, label in [(None, "In progress"), ("FAILURE", "CI failed"), ("SUCCESS", "CI passed")]:
+            pr["statusCheckRollup"] = [{"conclusion": conclusion}]
+            self.assertIn(label, delivery.lifecycle(pr)[0])
+        self.assertEqual(delivery.lifecycle(dict(state="CLOSED")), ("Pending", False))
+        self.assertTrue(delivery.lifecycle(dict(state="MERGED", mergeCommit={"oid": "abc"}))[1])
+
+    def test_publication_guard(self):
+        for path in (".github/workflows/job.yml", "apps/android/app/src/main/ui/View.kt",
+                     "apps/ios/SharedUI/View.swift", "shared/core/src/../bad.kt", "scripts/verify.py"):
+            with self.assertRaises(ValueError):
+                delivery.check_paths([path])
+        with self.assertRaises(ValueError):
+            self.publish("tier1", {self.second: "change"})
+        self.git.assert_not_called()
+
+    def test_snapshot_blocks_concurrent_work(self):
+        delivery.plan(0, "tier1")
+        output = dict(line.split("=", 1) for line in (self.root / "output").read_text().splitlines())
+        self.pulls.return_value = {99: {"head": {"ref": "feat/model", "sha": "abcdef"}}}
+        with patch.dict("os.environ", SNAPSHOT=output["snapshot"]), self.assertRaises(ValueError):
+            self.publish("tier1", {self.first: "change"})
+        self.git.assert_not_called()
+        self.gh.assert_not_called()
+
+    def test_open_tier_blocks_second_agent(self):
+        self.pulls.return_value = {21: {"user": {"login": queue.BOT}, "head": {"ref": "codex/upstream-7-tier1-5"}}}
+        delivery.plan(7, "tier1")
+        self.assertFalse((self.root / "plan.json").exists())
+
+    @patch("upstream_tasks.api")
+    @patch("upstream_tasks.gh")
+    def test_manual_close_and_stale_write(self, gh, api):
+        self.issue["body"] = self.issue["body"].replace("- [ ]", "- [x]")
+        rows = queue.tasks(self.issue["body"])
+        gh.return_value = json.dumps({**self.issue, "body": "new notes"})
+        with self.assertRaises(RuntimeError):
+            queue.save(self.issue, rows)
+        api.assert_not_called()
+        gh.return_value = json.dumps(self.issue)
+        queue.save(self.issue, rows)
+        api.assert_called_once_with("issues/7", state="closed")

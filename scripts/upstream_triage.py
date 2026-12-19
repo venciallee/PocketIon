@@ -1,11 +1,11 @@
 """Mobile relevance and version-keyed GitHub issue rendering for the weekly watcher."""
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
-LABEL = "upstream-triage"
+from upstream_tasks import END, LABEL, START, Task, gh, issues, replace_tasks, save, tasks
+
 DESKTOP = re.compile(r"keyboard shortcuts?|keybindings?|hotkeys?|shortcuts?|editor (?:layout|tabs?|panels?)|"
                      r"(?:ide|desktop|app) windows?|extension (?:panels?|sidebar)|window (?:layout|management|resiz)|electron", re.I)
 CORE = re.compile(r"models?\b|gemini|claude|thinking|reasoning|quota|rate limits?|rpc|protobuf|protocol|handshake|"
@@ -59,34 +59,30 @@ def recent_app(text, baseline):
 def issue(report):
     if report["stale_cdn_detected"]:
         return None
-    groups = {"tier1": [], "tier2": []}
+    rows = {}
     for item in report["items"]:
-        level = item["tier"]
-        if level in groups:
-            summary = item["summary"].replace("@", "＠").replace("`", "'")
-            line = f"- {item['source']} · `{summary}`"
-            if line not in groups[level]:
-                groups[level].append(line)
-    if not any(groups.values()):
+        if item["tier"] in ("tier1", "tier2"):
+            task = Task.new(item)
+            rows.setdefault(task.key, task)
+    if not rows:
         return None
     version = report["detected_app_version"]
     window = json.loads((Path(__file__).resolve().parents[1] / "specs/core-rpcs.json").read_text())
     maximum = window["maxVerifiedDesktopVersion"]
     newer = tuple(map(int, version.lstrip("v").split("."))) > tuple(map(int, maximum.split(".")))
-    review = newer or groups["tier1"]
+    review = newer or any(t.tier == "tier1" for t in rows.values())
     body = [f"Antigravity App {report['previous_app_version']} → {version}",
             f"Compatibility through {maximum} — " + (
                 "review both bounds after Desktop RPC smoke. Do not raise the floor automatically."
                 if review else "no window adjustment indicated.")]
-    for key, title, modules in [
-        ("tier1", "Tier 1 · Required", "Swift AntigravityData / HostCapabilityRegistry · KMP core-protocol, core-domain"),
-        ("tier2", "Tier 2 · Evaluate", "Swift SharedUI, AntigravityData · KMP core-model, core-domain"),
-    ]:
-        items = groups[key]
-        body.extend([f"### {title} ({len(items)})", modules, *items[:40]])
-        if len(items) > 40:
-            body.append("More changes in the official documentation.")
-    return f"[Upstream] Antigravity {version}", "\n\n".join(body)
+    body += [
+        "Tier 1 · Swift AntigravityData / HostCapabilityRegistry · KMP core-protocol, core-domain",
+        "Tier 2 · Swift SharedUI, AntigravityData · KMP core-model, core-domain",
+        "Apply upstream-implement to retry Tier 1 or upstream-tier2 to authorize a Draft PR. "
+        "Check an item to resolve or waive it. Keep notes outside the managed list.",
+        START + "\n" + END,
+    ]
+    return f"[Upstream] Antigravity {version}", replace_tasks("\n\n".join(body), rows)
 
 
 def publish(report):
@@ -96,16 +92,23 @@ def publish(report):
     if not result:
         return
     title, body = result
-    pages = subprocess.check_output(["gh", "api", "--paginate", "--slurp",
-                                     f"repos/{{owner}}/{{repo}}/issues?state=all&labels={LABEL}&per_page=100"])
-    for page in json.loads(pages):
-        for existing in page:
-            if "pull_request" not in existing and existing["title"] == title:
-                if existing["state"] == "open" and existing["body"] != body:
-                    subprocess.run(["gh", "issue", "edit", str(existing["number"]), "--body", body], check=True)
-                return
-    subprocess.run(["gh", "label", "create", LABEL, "--color", "1264CC", "--force"], check=True)
-    subprocess.run(["gh", "issue", "create", "--label", LABEL, "--title", title, "--body", body], check=True)
+    known = issues()
+    existing = next((i for i in known if i["title"] == title), None)
+    if existing and existing["state"] == "closed":
+        return
+    claimed = {key for i in known if i != existing for key in tasks(i["body"])}
+    rows = tasks(existing["body"]) if existing else {}
+    for key, task in tasks(body).items():
+        if key not in claimed:
+            rows.setdefault(key, task)
+    if not rows:
+        return
+    if existing:
+        save(existing, rows)
+        return
+    for label in (LABEL, "upstream-implement", "upstream-tier2"):
+        gh("label", "create", label, "--color", "1264CC", "--force")
+    gh("issue", "create", "--label", LABEL, "--title", title, "--body", replace_tasks(body, rows))
 
 
 if __name__ == "__main__":
