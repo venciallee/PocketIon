@@ -2499,8 +2499,23 @@ final class AntigravityInteractiveUITests: XCTestCase {
             rewindMenuBtn.waitForExistence(timeout: 5),
             "Long-pressing a user bubble must expose Rewind in the context menu"
         )
+        // The menu item exists while the context menu is still springing in, and a tap in that window
+        // is dropped: Batch #67 tapped Rewind, the menu stayed up and no Confirm Undo sheet appeared.
+        // Wait for the item to stop moving, then tap. If the menu is still showing afterwards the tap
+        // never reached it (a delivered tap closes the menu), so tap it once more.
+        var lastRewindFrame = CGRect.null
+        _ = waitUntilCondition(timeout: 2.0) {
+            let frame = rewindMenuBtn.frame
+            defer { lastRewindFrame = frame }
+            return rewindMenuBtn.isHittable && frame == lastRewindFrame
+        }
         rewindMenuBtn.tap()
         let revertConfirmBtn = app.buttons["btn-confirm-user-revert"]
+        if !revertConfirmBtn.waitForExistence(timeout: 3), rewindMenuBtn.exists {
+            print("[UITEST-DIAG] Rewind tap left the context menu open; tapping again")
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+            rewindMenuBtn.tap()
+        }
         XCTAssertTrue(
             revertConfirmBtn.waitForExistence(timeout: 5),
             "Tapping Revert must present the Confirm Undo sheet with destructive Revert action"
