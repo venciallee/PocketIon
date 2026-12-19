@@ -1357,6 +1357,28 @@ public final class AntigravitySessionStore {
         )
     }
 
+    /// Bidirectional Desktop <-> Mobile version compatibility assessment for the active host.
+    /// Ready for Phase 2 banner/modal UI binding; returns `.compatible` in verification mode or when offline.
+    public var desktopVersionCompatibility: DesktopCompatibilityAssessment {
+        guard !isVerificationMode, (hasPairedBackend || isLiveBackendConnected) else {
+            return DesktopCompatibilityAssessment(
+                action: .compatible,
+                isBlocking: false,
+                serverVersion: activeHost.version,
+                range: .current,
+                dismissKey: nil
+            )
+        }
+        let hostOffline = !activeHost.isOnline && !isLiveBackendConnected
+        return DesktopVersionCompatibilityEvaluator.evaluate(
+            serverVersion: activeHost.version,
+            isHostOffline: hostOffline,
+            capabilityProfile: activeHostCapabilities,
+            recentProtocolError: nil,
+            range: .current
+        )
+    }
+
     /// Returns `false` once runtime discovery has confirmed the active live Desktop host does not support `capability`.
     /// Always returns `true` during offline / ESDD verification mode or before negative proof is observed.
     public func isCapabilitySupportedOnActiveHost(_ capability: HostCapability) -> Bool {

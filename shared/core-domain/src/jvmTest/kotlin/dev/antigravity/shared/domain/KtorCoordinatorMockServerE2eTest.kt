@@ -6,7 +6,8 @@ import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.platform.InMemorySecretStore
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.runBlocking
 import java.io.BufferedReader
 import java.io.File
@@ -82,10 +83,12 @@ class KtorCoordinatorMockServerE2eTest {
             assertNotNull(secretStore.loadCredentials())
 
             // Wait briefly for 5-byte Connect-RPC JetboxSubscribeToSummaries stream to deliver snapshot (Frame 1) + delta (Frame 2)
-            repeat(40) {
-                val rl = coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == "cas-rate-limiter" }
-                if (rl?.status == CortexStepStatus.WAITING) return@repeat
-                delay(50)
+            // Wait for the state itself rather than a fixed 40 x 50 ms of wall time (the old loop's
+            // `return@repeat` also never left the loop early).
+            withTimeoutOrNull(10_000L) {
+                coordinator.syncState.first { state ->
+                    state.summaries.firstOrNull { it.cascadeId == "cas-rate-limiter" }?.status == CortexStepStatus.WAITING
+                }
             }
             assertTrue(coordinator.syncState.value.summaries.isNotEmpty(), "Jetbox 5-byte stream should populate summaries")
             val rateLimiter = coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == "cas-rate-limiter" }
@@ -145,7 +148,15 @@ class KtorCoordinatorMockServerE2eTest {
     @Test
     fun testCloudRelayMultiAuthUserAndProxyCommandAnd605BinaryProtobufViaKtor() = withMockServer { port ->
         val secretStore = InMemorySecretStore()
-        val coordinator = AntigravityCoreCoordinator(secretStore = secretStore)
+        // Background preload is off: this test checks the foreground ProxyCommand proto read. With it on,
+        // a preload of `cas-rate-limiter` (summary stepCount 7, mock returns 605 and ignores stepOffset)
+        // could run before `syncSteps` and mark the host as offset-ignoring. The bounded foreground read
+        // then skips its tail read, finds no StreamAgentStateUpdates on the mock and throws
+        // 501 "Bounded history window [585..605) is not supported", depending on scheduling.
+        val coordinator = AntigravityCoreCoordinator(
+            secretStore = secretStore,
+            autoPreloadConversations = false,
+        )
         try {
             // Connect to mock Cloud Relay (`http://127.0.0.1:<port>/r/mac09x8y7z-golden-star`) without explicit authuser.
             // Mock server only owns the instance on authuser=2 -> Ktor client must auto-discover authuser=2!

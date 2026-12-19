@@ -471,7 +471,11 @@ def run_sync(
     write_markdown_snapshots: bool = False,
     include_core_docs: bool = True,
     fetch_fn=fetch_url,
+    mobile: bool = False,
+    line_cache: Path | None = None,
 ) -> SyncReport:
+    if mobile and apply_snapshots:
+        raise ValueError("Mobile triage is read-only")
     manifest_path = snapshot_dir / "manifest.json"
     manifest = load_manifest(manifest_path)
     prev_app = manifest.get("latestAppVersion", "v2.33.0")
@@ -496,6 +500,10 @@ def run_sync(
                 "snapshot": f"features/{slug}.md",
             }
 
+    if mobile:
+        from upstream_triage import recent_app, mobile_items
+        sources = {k: v for k, v in sources.items() if k == "changelog" or k.startswith("docs/")}
+
     pending_writes: dict[Path, str] = {}
     new_hashes = dict(manifest.get("pageHashes", {}))
 
@@ -517,7 +525,13 @@ def run_sync(
 
         # Monotonic semver guard for official changelog (prevents CDN stale rollback)
         if key == "changelog":
+            if mobile:
+                normalized = recent_app(normalized, (0, 0, 0))
             versions = extract_app_versions(normalized)
+            if mobile and not versions:
+                report.errors.append("No App versions in changelog")
+                report.skipped_sources.append(key)
+                continue
             if versions:
                 highest = versions[0]
                 if highest < prev_app_t:
@@ -542,8 +556,33 @@ def run_sync(
         digest = sha256_text(normalized)
         prev_digest = new_hashes.get(key)
 
+        baseline = None
+        if mobile and line_cache and key.startswith("docs/"):
+            # Cache only fingerprints, keyed by the manifest in Actions. Never mirror guide text.
+            line_cache.mkdir(parents=True, exist_ok=True)
+            cache_file = line_cache / (key.split("/")[1] + ".json")
+            if cache_file.exists():
+                baseline = set(json.loads(cache_file.read_text()))
+            else:
+                cache_file.write_text(json.dumps([sha256_text(line) for line in normalized.splitlines()]))
+
         if digest != prev_digest and normalized != old_text:
-            items = compute_semantic_delta(key, old_text, normalized)
+            if mobile:
+                if key == "changelog":
+                    normalized = recent_app(normalized, prev_app_t)
+                elif baseline is not None or old_text:
+                    baseline = baseline if baseline is not None else {sha256_text(line) for line in old_text.splitlines()}
+                    normalized = "\n".join(line for line in normalized.splitlines() if sha256_text(line) not in baseline)
+                else:
+                    # The manifest stores hashes only. Never pass an entire guide off as new text.
+                    normalized = key.split("/")[1].replace("-", " ") + " guide changed (page hash only)"
+                items = [
+                    DeltaItem(key, part, level, "Mobile relevance")
+                    for part, level in mobile_items(normalized)
+                    if not is_desktop_only_noise(part)
+                ]
+            else:
+                items = compute_semantic_delta(key, old_text, normalized)
             if items or not old_text:
                 report.changed_sources.append(key)
                 report.items.extend(items)
@@ -552,7 +591,7 @@ def run_sync(
 
     app_upgraded = parse_semver(report.detected_app_version) > prev_app_t
     cli_upgraded = parse_semver(report.detected_cli_version) > prev_cli_t
-    report.max_tier = max_tier_of(report.items)
+    report.max_tier = "tier1" if mobile and any(i.tier == "tier1" for i in report.items) else max_tier_of(report.items)
     report.has_meaningful_delta = bool(
         (not report.stale_cdn_detected)
         and (app_upgraded or cli_upgraded or len(report.items) > 0)
@@ -715,6 +754,8 @@ def run_self_test() -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Google Antigravity 2.0 Official Docs Subscription & Delta Watcher")
+    parser.add_argument("--line-cache", type=Path, help="Optional manifest-scoped guide fingerprints")
+    parser.add_argument("--mobile", action="store_true", help="Weekly App-only mobile triage")
     parser.add_argument("--check", action="store_true", help="Fetch upstream docs and emit delta report")
     parser.add_argument("--apply", action="store_true", help="Write updated manifest.json (hashes & versions only)")
     parser.add_argument(
@@ -738,6 +779,8 @@ def main() -> int:
         apply_snapshots=args.apply,
         write_markdown_snapshots=args.write_markdown_snapshots,
         include_core_docs=not args.no_core_docs,
+        mobile=args.mobile,
+        line_cache=args.line_cache,
     )
     print(render_delta_markdown(report))
 

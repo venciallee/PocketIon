@@ -402,6 +402,7 @@ public data class SendMessageOutcome(
     public val errorMessage: String? = null,
     public val hostOfflineDetected: Boolean = false,
     public val deliveryOutcomeUnknown: Boolean = false,
+    public val didSyncDraftPermissionBeforeSend: Boolean = false,
 )
 
 public data class OutboxReplayResult(
@@ -637,6 +638,22 @@ public class CascadeChatDomainStore(
         val aliasByCascadeId: Map<String, String> = emptyMap(),
         val activeCountByKey: Map<String, Int> = emptyMap(),
     )
+
+    /**
+     * Approvals the host has acknowledged (HTTP 200) while a step page fetched before that write
+     * may still be in flight. Such a page carries the gate as WAITING; applying it would bring the
+     * approval card back. `putSteps` keeps the acknowledged status for the same pending action until
+     * a page shows the host moved past the gate, or [acknowledgedApprovalHoldMs] passes.
+     */
+    private data class AcknowledgedApproval(
+        val gate: CascadeStep,
+        val resolvedStatus: CortexStepStatus,
+        val acknowledgedAtMs: Long,
+    )
+    private val acknowledgedApprovalsByCascadeId =
+        MutableStateFlow<Map<String, List<AcknowledgedApproval>>>(emptyMap())
+    internal var acknowledgedApprovalHoldMs: Long = 30_000L
+    internal var acknowledgedApprovalClock: () -> Long = { currentTimeMillis() }
 
     private val pendingOptimisticTurnsByCascadeId =
         MutableStateFlow<Map<String, List<PendingMessageRecord>>>(emptyMap())
@@ -2778,6 +2795,11 @@ public class CascadeChatDomainStore(
             }
         }
 
+        // Only the coroutine that creates an entry runs its fetcher and completes its deferred, so ownership
+        // follows creation. Checking "is it still the map's entry" in a second lock let a forced fetch replace
+        // the slot in between; the creator then awaited its own deferred, which nobody completes, and hung
+        // (UncompletedCoroutinesError in CoreDomainStoreTest after #575).
+        var createdEntry = false
         val ownedEntry: InFlightStepFetchEntry = fetchMutex.withLock {
             val connGen = currentConnectionGeneration
             val dataVer = dataVersionByCascadeId[cascadeId] ?: 0L
@@ -2813,10 +2835,11 @@ public class CascadeChatDomainStore(
                 entry.partialListeners.add(onPartialSteps)
             }
             inFlightStepFetches[cascadeId] = entry
+            createdEntry = true
             entry
         }
 
-        val isOwner = fetchMutex.withLock { inFlightStepFetches[cascadeId] === ownedEntry }
+        val isOwner = createdEntry
         if (!isOwner) {
             return try {
                 ownedEntry.deferred.await()
@@ -4395,6 +4418,7 @@ public class CascadeChatDomainStore(
         clientMessageId: String? = null,
         createWorktreeBaseBranch: String? = null,
         onWorktreeCreated: ((CreateWorktreeResult) -> Unit)? = null,
+        draftPermissionOverrideToSync: AgentPermissionPreset? = null,
     ): SendMessageOutcome = sendMessageWithDeferredClient(
         client = client,
         cascadeId = cascadeId,
@@ -4422,6 +4446,7 @@ public class CascadeChatDomainStore(
         clientMessageId = clientMessageId,
         createWorktreeBaseBranch = createWorktreeBaseBranch,
         onWorktreeCreated = onWorktreeCreated,
+        draftPermissionOverrideToSync = draftPermissionOverrideToSync,
     )
 
     @Throws(Throwable::class)
@@ -4452,6 +4477,7 @@ public class CascadeChatDomainStore(
         clientMessageId: String? = null,
         createWorktreeBaseBranch: String? = null,
         onWorktreeCreated: ((CreateWorktreeResult) -> Unit)? = null,
+        draftPermissionOverrideToSync: AgentPermissionPreset? = null,
         resolveClient: (suspend () -> AntigravityKmpRpcClient?)? = null,
         isDeviceNetworkReachableProvider: (() -> Boolean)? = null,
     ): SendMessageOutcome {
@@ -4977,6 +5003,31 @@ public class CascadeChatDomainStore(
                 }
             }
 
+            var didSyncDraftPermissionBeforeSend = false
+            suspend fun syncDraftPermissionBeforeSend(cid: String) {
+                if (draftPermissionOverrideToSync == null ||
+                    didSyncDraftPermissionBeforeSend ||
+                    isVerificationMode ||
+                    directCloudAtomicSent ||
+                    cid.isEmpty() ||
+                    isOptimisticLocalDraftId(cid)
+                ) {
+                    return
+                }
+                try {
+                    resolvedClient.setConversationPermissionPresetAnnotation(
+                        cascadeId = cid,
+                        preset = draftPermissionOverrideToSync,
+                        instanceUuidOverride = instanceUuidOverride,
+                    )
+                    didSyncDraftPermissionBeforeSend = true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Best-effort before first turn; coordinator retains post-send fallback + capability error handling.
+                }
+            }
+
             suspend fun dispatchSend(cid: String) = coroutineScope {
                 val delayedStreamJob = if (onInFlightSendReadyForStream != null &&
                     cid.isNotEmpty() &&
@@ -5011,6 +5062,9 @@ public class CascadeChatDomainStore(
             }
 
             if (!directCloudAtomicSent) {
+                if (didAllocateServerCascade) {
+                    syncDraftPermissionBeforeSend(targetCascadeId)
+                }
                 try {
                     dispatchSend(targetCascadeId)
                 } catch (sendErr: CancellationException) {
@@ -5072,6 +5126,7 @@ public class CascadeChatDomainStore(
                             onCascadeIdAllocated?.invoke(previousId, freshId)
                         }
                         if (!directCloudAtomicSent) {
+                            syncDraftPermissionBeforeSend(targetCascadeId)
                             dispatchSend(targetCascadeId)
                         }
                     } else {
@@ -5101,7 +5156,12 @@ public class CascadeChatDomainStore(
                 )
             }
             refreshOutboxCount()
-            SendMessageOutcome(targetCascadeId, dispatchedLive = true, queuedInOutbox = false)
+            SendMessageOutcome(
+                resolvedCascadeId = targetCascadeId,
+                dispatchedLive = true,
+                queuedInOutbox = false,
+                didSyncDraftPermissionBeforeSend = didSyncDraftPermissionBeforeSend,
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -5574,6 +5634,9 @@ public class CascadeChatDomainStore(
                     .filterNot { it.waitingInteractionKey == targetStep.waitingInteractionKey }
                 applySubagentWaitingSteps(targetCascadeId, remaining)
             } else if (currentSteps.isNotEmpty()) {
+                if (client != null) {
+                    rememberAcknowledgedApproval(targetCascadeId, targetStep, nextStatus)
+                }
                 val updated = _state.value.stepsByCascadeId[targetCascadeId].orEmpty().map { step ->
                     if (step.stepIndex == stepIndex && targetStep.samePendingAction(step)) step.copy(status = nextStatus) else step
                 }
@@ -6577,12 +6640,47 @@ public class CascadeChatDomainStore(
         return if (minIdx <= maxIdx) StepInterval(minIdx, maxIdx + 1) else null
     }
 
+    private fun rememberAcknowledgedApproval(cascadeId: String, gate: CascadeStep, resolvedStatus: CortexStepStatus) {
+        val entry = AcknowledgedApproval(gate, resolvedStatus, acknowledgedApprovalClock())
+        acknowledgedApprovalsByCascadeId.update { map ->
+            val kept = map[cascadeId].orEmpty().filterNot { it.gate.sameApprovalSlot(gate) }
+            map + (cascadeId to (kept + entry).takeLast(16))
+        }
+    }
+
+    /**
+     * A page that still shows an acknowledged gate as WAITING (same slot, same pending action) was
+     * fetched before the approval landed on the host: keep the acknowledged status. Entries retire
+     * after the hold window; any newer gate (another step, or another command in the same slot)
+     * is never matched by `samePendingAction`, so it still shows.
+     */
+    private fun holdAcknowledgedApprovals(cascadeId: String, steps: List<CascadeStep>): List<CascadeStep> {
+        val entries = acknowledgedApprovalsByCascadeId.value[cascadeId]
+        if (entries.isNullOrEmpty()) return steps
+        val now = acknowledgedApprovalClock()
+        val active = entries.filter { now - it.acknowledgedAtMs in 0..acknowledgedApprovalHoldMs }
+        if (active.size != entries.size) {
+            acknowledgedApprovalsByCascadeId.update { map ->
+                val current = map[cascadeId].orEmpty().filter { it in active }
+                if (current.isEmpty()) map - cascadeId else map + (cascadeId to current)
+            }
+        }
+        if (active.isEmpty()) return steps
+        return steps.map { step ->
+            val held = active.firstOrNull { it.gate.stepIndex == step.stepIndex && it.gate.samePendingAction(step) }
+            if (held != null) step.copy(status = held.resolvedStatus) else step
+        }
+    }
+
     private fun putSteps(
         cascadeId: String,
         steps: List<CascadeStep>,
         changedIntervalHint: StepInterval? = null,
     ) {
-        val sanitized = CascadeStep.canonicalizeSteps(steps.map { it.sanitizingLegacyCorruptedMcpStep() })
+        val sanitized = holdAcknowledgedApprovals(
+            cascadeId,
+            CascadeStep.canonicalizeSteps(steps.map { it.sanitizingLegacyCorruptedMcpStep() }),
+        )
         var attempts = 0
         while (attempts < 3) {
             attempts += 1

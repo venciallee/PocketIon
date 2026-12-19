@@ -3038,7 +3038,7 @@ public struct CascadeModelConfig: Codable, Sendable, Equatable, Identifiable {
                     modelId: representative.entry.config.modelId,
                     displayName: cleanName,
                     subtitle: finalSubtitle,
-                    hasThinkingBadge: activeMembers.contains(where: { $0.entry.config.hasThinkingBadge }),
+                    hasThinkingBadge: sortedEfforts.count > 1 || activeMembers.contains(where: { $0.entry.config.hasThinkingBadge }),
                     requiresUpgradeNote: representative.entry.config.requiresUpgradeNote
                         ?? activeMembers.compactMap(\.entry.config.requiresUpgradeNote).first,
                     mode: representative.entry.config.mode,
@@ -3077,6 +3077,7 @@ public struct CascadeModelConfig: Codable, Sendable, Equatable, Identifiable {
 
         let matchers: [(CascadeModelConfig) -> Bool] = [
             { m in m.modelId == "MODEL_GOOGLE_GEMINI_4_NEON" || m.canonicalDisplayName.lowercased().contains("gemini 4 neon") },
+            { m in m.modelId == "MODEL_GOOGLE_GEMINI_HELIUM" || m.modelId == "MODEL_GOOGLE_GEMINI_4_HELIUM" || m.canonicalDisplayName.lowercased().contains("gemini helium") },
             { m in m.modelId == "MODEL_GOOGLE_GEMINI_4_CARBON" || m.canonicalDisplayName.lowercased().contains("gemini 4 carbon") },
             { m in m.modelId == "MODEL_GOOGLE_GEMINI_4_ARGON" || m.canonicalDisplayName.lowercased().contains("gemini 4 argon") },
             { m in m.modelId == "MODEL_GOOGLE_GEMINI_4_HYDROGEN" || m.canonicalDisplayName.lowercased().contains("gemini 4 hydrogen") },
@@ -3121,6 +3122,9 @@ public struct CascadeModelConfig: Codable, Sendable, Equatable, Identifiable {
     /// Generates a concise, tier-aware subtitle when the backend omits a human description.
     public static func descriptiveSubtitle(forModelLabel label: String) -> String {
         let lower = label.lowercased()
+        if lower.contains("helium") {
+            return "Fast focused execution & parallel subagents · 4 thinking levels"
+        }
         if lower.contains("flash") {
             return "Fastest responses and lightweight edits"
         }
@@ -3161,6 +3165,16 @@ public struct CascadeModelConfig: Codable, Sendable, Equatable, Identifiable {
             modelId: "MODEL_GOOGLE_GEMINI_4_NEON",
             displayName: "Gemini 4 Neon",
             subtitle: "Default frontier reasoning · 512K context · 4 thinking levels",
+            hasThinkingBadge: true,
+            mode: .planning,
+            effort: .high,
+            supportedEfforts: [.low, .medium, .high, .extra],
+            isNewBadge: true
+        ),
+        CascadeModelConfig(
+            modelId: "MODEL_GOOGLE_GEMINI_HELIUM",
+            displayName: "Gemini Helium",
+            subtitle: "Fast focused execution & parallel subagents · 4 thinking levels",
             hasThinkingBadge: true,
             mode: .planning,
             effort: .high,

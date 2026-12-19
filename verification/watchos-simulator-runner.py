@@ -574,7 +574,8 @@ def main() -> int:
             f"platform=watchOS Simulator,id={udid}",
             "-derivedDataPath",
             str(derived_sim),
-            "-only-testing:PocketIonWatchUITests",
+            # The class, not the whole target: the target also holds the warm-up class run below.
+            "-only-testing:PocketIonWatchUITests/PocketIonWatchUITests",
             # Same as the iPhone lane: retry a failed test once in a fresh app process.
             "-retry-tests-on-failure",
             "-test-iterations",
@@ -588,6 +589,47 @@ def main() -> int:
             "AD_HOC_CODE_SIGNING_ALLOWED=YES",
         ]
         uitest_log = out_dir / "watch-uitests.log"
+
+        def _warm_xctest_launch_path() -> None:
+            """Launch the app once through XCUITest before the suite (see PocketIonWatchWarmUpTests).
+
+            Its result is ignored: it exists so the suite's first test does not pay the cold
+            runner + accessibility start-up and hit Xcode's launch timeout.
+            """
+            warm_cmd = [
+                "xcodebuild",
+                "test-without-building",
+                "-project",
+                "PocketIon.xcodeproj",
+                "-scheme",
+                WATCH_SCHEME,
+                "-destination",
+                f"platform=watchOS Simulator,id={udid}",
+                "-derivedDataPath",
+                str(derived_sim),
+                "-only-testing:PocketIonWatchUITests/PocketIonWatchWarmUpTests",
+                "CODE_SIGN_IDENTITY=-",
+                "CODE_SIGNING_REQUIRED=NO",
+                "AD_HOC_CODE_SIGNING_ALLOWED=YES",
+            ]
+            t_warm = time.monotonic()
+            print("  [WARM] Launching the Watch app once through XCUITest before the suite", flush=True)
+            try:
+                proc = subprocess.run(
+                    warm_cmd,
+                    cwd=repo_root,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    timeout=420,
+                    check=False,
+                )
+                (out_dir / "watch-uitests-warmup.log").write_text(proc.stdout or "", encoding="utf-8")
+                outcome = "ok" if proc.returncode == 0 else f"exit {proc.returncode} (ignored)"
+            except subprocess.TimeoutExpired:
+                outcome = "timed out after 420 s (ignored)"
+            print(f"  [WARM] XCUITest warm-up launch: {outcome} in {round(time.monotonic() - t_warm, 1)}s", flush=True)
+
         # Failures that come from the simulator itself, not from an assertion. When the whole
         # attempt fails with one of these, reboot the simulator and run the suite once more.
         infra_markers = (
@@ -599,6 +641,7 @@ def main() -> int:
         )
         for attempt in (1, 2):
             _warm_watch_app()
+            _warm_xctest_launch_path()
             shutil.rmtree(xcresult_path, ignore_errors=True)
             print(
                 f"=== [W3/6] Running Real watchOS XCUITest E2E Suite (PocketIonWatchUITests) on {sim_name}"

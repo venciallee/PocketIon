@@ -682,6 +682,21 @@ class CoreDomainStoreTest {
                 val miniScope = AgentsHostFilterScope.LocalHost(macMiniUuid, macMiniName)
                 val cloudScope = AgentsHostFilterScope.AntigravityCloud
 
+                // Precondition: the 0-conversation Cloud project is loaded before the device switch. The handshake
+                // only peeks the Direct Cloud ListProjects prewarm if it already finished when the MacBook Pro target
+                // verified; otherwise the post-connect sync loads it, and selectHostScope() below cancels that sync
+                // (Mac-scoped refreshes never include Cloud). Wait for the project instead of racing the handshake.
+                var cloudProjectsBeforeSwitch = coordinator.filteredProjects(hostScope = cloudScope)
+                for (i in 0 until 400) {
+                    if (cloudProjectsBeforeSwitch.any { it.name == "venciallee/PocketAntigravity" }) break
+                    delay(25L)
+                    cloudProjectsBeforeSwitch = coordinator.filteredProjects(hostScope = cloudScope)
+                }
+                assertTrue(
+                    cloudProjectsBeforeSwitch.any { it.name == "venciallee/PocketAntigravity" },
+                    "Cloud project must be loaded after connect (precondition for the device-switch checks)",
+                )
+
                 // Switch to Mac mini -> scoped refresh must fetch vapor-backend & Mac mini PocketAntigravity and reconcile selectedProjectId
                 coordinator.selectHostScope(miniScope)
                 var miniProjects: List<ProjectWorkspace> = emptyList()
@@ -4780,16 +4795,22 @@ class CoreDomainStoreTest {
         withContext(Dispatchers.Default) {
             val cid = "cas-hist-send-preserve-1"
             var serverCommittedNewTurn = false
-            val historicalJson = """{"steps":[
-                {"type":"CORTEX_STEP_TYPE_USER_INPUT","status":"CORTEX_STEP_STATUS_DONE","userInput":{"items":[{"text":"WebView Log Error Analysis"}]}},
-                {"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"需要我现在把云端会话回退桌面 Relay 的逻辑彻底移除吗？"}}
-            ]}"""
-            val updatedJson = """{"steps":[
-                {"type":"CORTEX_STEP_TYPE_USER_INPUT","status":"CORTEX_STEP_STATUS_DONE","userInput":{"items":[{"text":"WebView Log Error Analysis"}]}},
-                {"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"需要我现在把云端会话回退桌面 Relay 的逻辑彻底移除吗？"}},
-                {"type":"CORTEX_STEP_TYPE_USER_INPUT","status":"CORTEX_STEP_STATUS_DONE","userInput":{"items":[{"text":"好的，彻底移除吧"}]}},
-                {"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"已彻底移除云端会话回退桌面 Relay 的逻辑。"}}
-            ]}"""
+            val historicalSteps = listOf(
+                """{"type":"CORTEX_STEP_TYPE_USER_INPUT","status":"CORTEX_STEP_STATUS_DONE","userInput":{"items":[{"text":"WebView Log Error Analysis"}]}}""",
+                """{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"需要我现在把云端会话回退桌面 Relay 的逻辑彻底移除吗？"}}""",
+            )
+            val updatedSteps = historicalSteps + listOf(
+                """{"type":"CORTEX_STEP_TYPE_USER_INPUT","status":"CORTEX_STEP_STATUS_DONE","userInput":{"items":[{"text":"好的，彻底移除吧"}]}}""",
+                """{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"已彻底移除云端会话回退桌面 Relay 的逻辑。"}}""",
+            )
+            // Like a real Desktop, honor the JSON `stepOffset`. The mock used to return the whole trajectory
+            // for any offset; when the client asked for a delta from step 2 (it does so when a sync races the
+            // stream catch-up), steps 0-1 came back and were indexed as 2-3, so the test saw 5 steps instead of 3.
+            val stepOffsetPattern = Regex(""""stepOffset"\s*:\s*(\d+)""")
+            fun stepsJson(steps: List<String>, requestBody: String): String {
+                val offset = stepOffsetPattern.find(requestBody)?.groupValues?.get(1)?.toInt() ?: 0
+                return """{"steps":[${steps.drop(offset).joinToString(",")}]}"""
+            }
 
             val staleStreamFrame = dev.antigravity.shared.protocol.ConnectEnvelope.encode(
                 """{"update":{"status":"CASCADE_RUN_STATUS_IDLE","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[0,1],"totalLength":2,"steps":[
@@ -4828,8 +4849,10 @@ class CoreDomainStoreTest {
                         if (accept.contains("protobuf")) {
                             respond("", HttpStatusCode.NotFound)
                         } else {
+                            val requestBody = (request.body as? io.ktor.http.content.TextContent)?.text
+                                ?: (request.body as? io.ktor.http.content.ByteArrayContent)?.bytes()?.decodeToString().orEmpty()
                             respond(
-                                content = if (serverCommittedNewTurn) updatedJson else historicalJson,
+                                content = stepsJson(if (serverCommittedNewTurn) updatedSteps else historicalSteps, requestBody),
                                 status = HttpStatusCode.OK,
                                 headers = headersOf(HttpHeaders.ContentType, "application/json"),
                             )
@@ -5220,6 +5243,10 @@ class CoreDomainStoreTest {
                 projectionStorage = storage,
                 autoPreloadConversations = false,
                 enableForegroundHeartbeatLoop = false,
+                // Post-connect hydration launches its own best-effort replayPendingOutbox() once the deferred
+                // Cloud sync settles. If that lands after the entries below are queued, it claims the Cloud entry
+                // first and the explicit replay under test counts 0. Keep this test to the one replay it asserts on.
+                enablePostConnectHydration = false,
                 clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
                     AntigravityKmpRpcClient(
                         host = host,
@@ -8615,6 +8642,45 @@ class CoreDomainStoreTest {
         assertFalse(gate.samePendingAction(gate.copy(stepIndex = 5)))
         assertFalse(gate.samePendingAction(gate.copy(runCommand = gate.runCommand?.copy(commandLine = "git diff"))))
         assertFalse(gate.samePendingAction(gate.copy(status = CortexStepStatus.DONE)))
+    }
+
+    @Test
+    fun testAcknowledgedApprovalIsNotUndoneByStepPageFetchedBeforeIt() = runTest {
+        // KtorCoordinatorMockServerE2eTest flaked with step 604 back at WAITING right after a 200
+        // approval: a step page fetched before the approval was applied after it.
+        val cid = "demo-approval-stale-page"
+        val store = CascadeChatDomainStore(projectionStorage = InMemoryProjectionStorage())
+        var nowMs = 1_000_000L
+        store.acknowledgedApprovalClock = { nowMs }
+        val gate = CascadeStep(
+            cascadeId = cid, stepIndex = 3, type = CortexStepType.RUN_COMMAND, status = CortexStepStatus.WAITING,
+            runCommand = dev.antigravity.shared.model.RunCommandPayload("cmd-a", "git status", cwd = "/Users/dev/demo"),
+        )
+        store.setActiveCascade(cid)
+        store.applyLiveSteps(cid, listOf(gate))
+        val engine = MockEngine { respond("{}", HttpStatusCode.OK) }
+        val client = AntigravityKmpRpcClient(
+            host = RemoteHostInstance(instanceId = "demo-host", hostname = "desktop",
+                channel = RemoteConnectionChannel.DIRECT_HOST, endpointUrl = "http://127.0.0.1:42101", isOnline = true),
+            csrfToken = "fixture", httpClientOverride = HttpClient(engine),
+        )
+        store.resolveWaitingInteraction(client, cid, gate.stepIndex, InteractionDecision.AllowOnce, stepOverride = gate)
+        assertEquals(CortexStepStatus.DONE, store.state.value.stepsByCascadeId[cid]?.first()?.status)
+
+        // The stale page lands after the acknowledgement: the gate stays approved.
+        store.applyLiveSteps(cid, listOf(gate))
+        assertEquals(CortexStepStatus.DONE, store.state.value.stepsByCascadeId[cid]?.first()?.status)
+
+        // A different command in the same slot is a new gate and still shows.
+        val newGate = gate.copy(runCommand = gate.runCommand?.copy(commandId = "cmd-b", commandLine = "git push"))
+        store.applyLiveSteps(cid, listOf(newGate))
+        assertEquals(CortexStepStatus.WAITING, store.state.value.stepsByCascadeId[cid]?.first()?.status)
+
+        // After the hold window the host's WAITING is shown again.
+        store.applyLiveSteps(cid, listOf(gate.copy(status = CortexStepStatus.DONE)))
+        nowMs += store.acknowledgedApprovalHoldMs + 1
+        store.applyLiveSteps(cid, listOf(gate))
+        assertEquals(CortexStepStatus.WAITING, store.state.value.stepsByCascadeId[cid]?.first()?.status)
     }
 
     @Test

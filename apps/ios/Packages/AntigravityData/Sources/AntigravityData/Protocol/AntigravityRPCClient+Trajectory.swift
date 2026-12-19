@@ -6811,7 +6811,7 @@ extension AntigravityRPCClient {
             return [
                 "runCommand": .object([
                     "autoCommandConfig": .object([
-                        "autoExecutionPolicy": .string("CASCADE_COMMANDS_AUTO_EXECUTION_OFF")
+                        "autoExecutionPolicy": .string("CASCADE_COMMANDS_AUTO_EXECUTION_PROCEED_IN_SANDBOX")
                     ])
                 ]),
                 "notifyUser": .object([
@@ -6842,6 +6842,11 @@ extension AntigravityRPCClient {
             ]
         case .defaultPolicy, .inheritGlobal:
             return [
+                "runCommand": .object([
+                    "autoCommandConfig": .object([
+                        "autoExecutionPolicy": .string("CASCADE_COMMANDS_AUTO_EXECUTION_PROCEED_IN_SANDBOX")
+                    ])
+                ]),
                 "notifyUser": .object([
                     "artifactReviewMode": .string("ARTIFACT_REVIEW_MODE_AUTO")
                 ])
@@ -7221,7 +7226,7 @@ extension AntigravityRPCClient {
         if agentPersona != "Default" && !agentPersona.isEmpty {
             plannerConfig["agentPersona"] = .string(agentPersona)
         }
-        plannerConfig["permissionPreset"] = .string(effectivePermission.rawValue)
+        plannerConfig["permissionPreset"] = .int(effectivePermission.protoEnumInt)
         if isRemoteCloud && !isModelAlias && protoModel.hasPrefix("MODEL_") {
             plannerConfig["planModel"] = .string(protoModel)
         }

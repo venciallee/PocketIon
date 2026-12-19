@@ -6325,9 +6325,15 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     }
 
     /// True while a finger is on the list. A tap on the scroll-to-bottom button is not one.
+    ///
+    /// Reads the pan recognizer instead of `isDragging`: when a drag hands off to interactive keyboard
+    /// dismissal (`keyboardDismissMode = .interactive`), UIKit can skip `scrollViewDidEndDragging` and leave
+    /// `isDragging`/`isUserDragging` set with no finger down. A stale flag then blocks every bottom pin, so a
+    /// tap on the scroll-to-bottom button stopped short of the bottom and the button stayed up (Batch #61).
     var isFingerOnList: Bool {
         guard let collectionView else { return false }
-        return collectionView.isDragging || collectionView.isTracking
+        let panState = collectionView.panGestureRecognizer.state
+        return collectionView.isTracking || panState == .began || panState == .changed
     }
 
     func haltScrollDeceleration() {
@@ -6335,7 +6341,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         if collectionView.isDecelerating || collectionView.isDragging {
             collectionView.setContentOffset(collectionView.contentOffset, animated: false)
         }
-        if !collectionView.isDragging && isUserDragging {
+        if !isFingerOnList && isUserDragging {
             isUserDragging = false
             if isUpdatingFromSwiftUI {
                 Task { @MainActor [weak self] in

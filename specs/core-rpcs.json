@@ -1,0 +1,23 @@
+{
+  "description": "Desktop smoke policy subset of upstream-rpc-catalog.json. Minimum versions are PocketIon policy floors, not upstream introduction dates. Required applies to read smoke.",
+  "service": "exa.language_server_pb.LanguageServerService",
+  "minSupportedDesktopVersion": "2.34.0",
+  "maxVerifiedDesktopVersion": "2.42.0",
+  "methods": {
+    "GetStatus": {"chain": "handshake", "required": true, "minDesktopVersion": "2.34.0", "fallback": "stop"},
+    "GetUserStatus": {"chain": "account", "required": true, "minDesktopVersion": "2.34.0", "fallback": "stop"},
+    "RetrieveUserQuotaSummary": {"chain": "quota", "required": false, "minDesktopVersion": "2.41.1", "fallback": "use cached quota"},
+    "GetCascadeModelConfigData": {"chain": "models", "required": true, "minDesktopVersion": "2.34.0", "fallback": "stop"},
+    "GetAllCascadeTrajectories": {"chain": "sessions", "required": true, "minDesktopVersion": "2.34.0", "fallback": "stop"},
+    "GetWorkspaceInfos": {"chain": "workspaces", "required": true, "minDesktopVersion": "2.34.0", "fallback": "stop"},
+    "GetCascadeTrajectorySteps": {"chain": "steps", "required": true, "minDesktopVersion": "2.34.0", "fallback": "skip only without history"},
+    "StartCascade": {"chain": "new session", "required": false, "minDesktopVersion": "2.34.0", "fallback": "abort write smoke"},
+    "SendUserCascadeMessage": {"chain": "chat", "required": false, "minDesktopVersion": "2.34.0", "fallback": "abort write smoke"},
+    "HandleCascadeUserInteraction": {"chain": "approval", "required": false, "minDesktopVersion": "2.34.0", "fallback": "leave pending"},
+    "GetCascadeTrajectory": {"chain": "history", "required": false, "minDesktopVersion": "2.34.0", "fallback": "use step snapshots"},
+    "GetCascadeModelConfigs": {"chain": "models", "required": false, "minDesktopVersion": "2.34.0", "fallback": "use model config data"},
+    "GetSidecars": {"chain": "automations", "required": false, "minDesktopVersion": "2.34.0", "fallback": "hide sidecars"},
+    "CancelCascadeInvocation": {"chain": "chat", "required": false, "minDesktopVersion": "2.34.0", "fallback": "cancel on desktop"},
+    "ListTriggers": {"chain": "automations", "required": false, "minDesktopVersion": "2.34.0", "fallback": "hide automations"}
+  }
+}

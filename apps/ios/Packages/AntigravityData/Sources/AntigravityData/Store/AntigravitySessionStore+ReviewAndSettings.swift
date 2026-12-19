@@ -882,6 +882,14 @@ extension AntigravitySessionStore {
                     summaries[idx].permissionPreset = nextOverride
                 }
             }
+            if let engine = kmpEngine, engine.supportsNativePermissionSync {
+                _ = try? await engine.updateConversationPermissionPreset(
+                    cascadeId: cid.isEmpty ? nil : cid,
+                    preset: resolved,
+                    isRemote: isRemote,
+                    instanceUuidOverride: nil
+                )
+            }
             permissionSyncError = nil
             return true
         }

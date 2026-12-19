@@ -614,7 +614,12 @@ class CoreProtocolParityTest {
         val defaultCfg = AntigravityKmpRpcClient.buildToolConfigForPermissionPreset(
             dev.antigravity.shared.model.AgentPermissionPreset.DEFAULT_POLICY,
         )
-        assertNull(defaultCfg["runCommand"])
+        val defaultCmdCfg = (defaultCfg["runCommand"] as? kotlinx.serialization.json.JsonObject)
+            ?.get("autoCommandConfig") as? kotlinx.serialization.json.JsonObject
+        assertEquals(
+            "CASCADE_COMMANDS_AUTO_EXECUTION_PROCEED_IN_SANDBOX",
+            (defaultCmdCfg?.get("autoExecutionPolicy") as? kotlinx.serialization.json.JsonPrimitive)?.content,
+        )
         val defaultNotify = defaultCfg["notifyUser"] as? kotlinx.serialization.json.JsonObject
         assertEquals(
             "ARTIFACT_REVIEW_MODE_AUTO",
@@ -627,7 +632,7 @@ class CoreProtocolParityTest {
         val reviewCmdCfg = (reviewCfg["runCommand"] as? kotlinx.serialization.json.JsonObject)
             ?.get("autoCommandConfig") as? kotlinx.serialization.json.JsonObject
         assertEquals(
-            "CASCADE_COMMANDS_AUTO_EXECUTION_OFF",
+            "CASCADE_COMMANDS_AUTO_EXECUTION_PROCEED_IN_SANDBOX",
             (reviewCmdCfg?.get("autoExecutionPolicy") as? kotlinx.serialization.json.JsonPrimitive)?.content,
         )
 

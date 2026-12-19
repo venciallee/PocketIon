@@ -1,0 +1,51 @@
+name: Refresh upstream checklist
+
+on:
+  workflow_dispatch:
+  issues:
+    types: [edited]
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, closed, ready_for_review, converted_to_draft]
+  workflow_run:
+    types: [completed]
+    workflows:
+      - "Android Native Compose Verification (PR Fast Debug/Lint/JVM E2E; Opt-in Full Emulator)"
+      - "Client & Security Compliance CR Agent (Gemini CLI)"
+      - "Documentation Audit & Hygiene Gate (PR, Commit, Release & Weekly)"
+      - "History Integrity Guard (block purged pre-rewrite history)"
+      - "KMP Shared Core Verification (PR Fast JVM; Full iOS XCFramework on Release/Batch)"
+      - "macOS Xcode & iOS Fast PR Verification (Compile + Swift Tests; Opt-in Full E2E)"
+      - "Test Gap Guard (stale UI-test IDs + changes that need tests)"
+      - "GitHub Actions Security Audit (zizmor)"
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+  checks: read
+  statuses: read
+
+# Every run reads current state for all linked items. Bursts of CI events can coalesce.
+concurrency:
+  group: upstream-reconcile
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issues' && github.event.issue.user.login == 'github-actions[bot]') ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Only trusted main code and API metadata. Never execute PR code or download CI artifacts.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: main
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/upstream_delivery.py plan 0 sync

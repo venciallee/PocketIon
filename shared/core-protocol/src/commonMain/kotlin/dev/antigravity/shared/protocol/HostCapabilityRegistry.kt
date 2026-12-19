@@ -1047,7 +1047,10 @@ public object ProtocolCompatibilityEngine {
      * Deterministic enum downgrade map when a newer mobile client talks to an older Desktop `language_server`.
      * Kept 1:1 in sync with `HostCapabilityRegistry.swift` and `BRIDGE_ENUM_DOWNGRADES` in `scripts/mac-companion-bridge.py`.
      */
-    public fun downgradedEnumReplacement(invalidValue: String): String? = when (invalidValue) {
+    public fun downgradedEnumReplacement(
+        invalidValue: String,
+        preferredDefaultModelId: String? = null,
+    ): String? = when (invalidValue) {
         "XHIGH" -> "HIGH"
         "xhigh" -> "high"
         "EXTRA" -> "HIGH"
@@ -1062,11 +1065,25 @@ public object ProtocolCompatibilityEngine {
         "MODEL_GOOGLE_GEMINI_4_NEON", "MODEL_GOOGLE_GEMINI_4_CARBON" -> "MODEL_GOOGLE_GEMINI_2_5_PRO"
         "MODEL_GOOGLE_GEMINI_4_ARGON", "MODEL_ORCHESTRATOR_ARGON" -> "MODEL_GOOGLE_GEMINI_2_5_FLASH_THINKING"
         "MODEL_GOOGLE_GEMINI_4_HYDROGEN" -> "MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE"
+        "MODEL_GOOGLE_GEMINI_HELIUM", "MODEL_GOOGLE_GEMINI_4_HELIUM" -> "MODEL_GOOGLE_GEMINI_2_5_FLASH"
         "MODEL_GOOGLE_GEMINI_3_8_FLASH" -> "MODEL_GOOGLE_GEMINI_2_5_FLASH"
         "MODEL_ORCHESTRATOR_NEON", "MODEL_ORCHESTRATOR_CARBON" -> "MODEL_GOOGLE_GEMINI_2_5_PRO"
         "MODEL_CLAUDE_5_5_OPUS_THINKING" -> "MODEL_CLAUDE_4_OPUS_THINKING"
         "MODEL_CLAUDE_5_5_SONNET_THINKING" -> "MODEL_CLAUDE_4_5_SONNET_THINKING"
-        else -> null
+        else -> {
+            val upper = invalidValue.trim().uppercase()
+            if (!upper.startsWith("MODEL_")) {
+                null
+            } else if (!preferredDefaultModelId.isNullOrBlank() && preferredDefaultModelId != invalidValue) {
+                preferredDefaultModelId.trim()
+            } else if (upper.contains("CLAUDE")) {
+                "MODEL_CLAUDE_4_5_SONNET_THINKING"
+            } else if (upper.contains("FLASH") || upper.contains("LITE") || "MINI" in upper.split('_')) {
+                "MODEL_GOOGLE_GEMINI_2_5_FLASH"
+            } else {
+                "MODEL_GOOGLE_GEMINI_2_5_PRO"
+            }
+        }
     }
 
     /**

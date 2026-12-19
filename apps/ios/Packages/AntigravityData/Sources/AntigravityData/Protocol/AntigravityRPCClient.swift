@@ -4333,15 +4333,50 @@ public actor AntigravityRPCClient {
         return nil
     }
 
-    private static func inferCanonicalNameFromModelId(_ protoName: String) -> String? {
+    internal static func inferCanonicalNameFromModelId(_ protoName: String) -> String? {
         let upper = protoName.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !upper.isEmpty else { return nil }
         if upper.contains("GEMINI_4_NEON") { return "Gemini 4 Neon" }
         if upper.contains("GEMINI_4_CARBON") { return "Gemini 4 Carbon" }
         if upper.contains("GEMINI_4_ARGON") { return "Gemini 4 Argon" }
         if upper.contains("GEMINI_4_HYDROGEN") { return "Gemini 4 Hydrogen" }
+        if upper.contains("GEMINI_HELIUM") || upper.contains("GEMINI_4_HELIUM") { return "Gemini Helium" }
         if upper.contains("GEMINI_2_5_PRO") { return "Gemini 2.5 Pro" }
         if upper.contains("GEMINI_2_5_FLASH") { return "Gemini 2.5 Flash" }
-        return nil
+        // Server-driven generic formatter so unknown future MODEL_* enums render cleanly with zero code changes.
+        guard upper.hasPrefix("MODEL_"), !upper.contains("PLACEHOLDER") else { return nil }
+        var body = upper
+        for prefix in ["MODEL_GOOGLE_", "MODEL_ANTHROPIC_", "MODEL_OPENAI_", "MODEL_"] {
+            if body.hasPrefix(prefix) {
+                body = String(body.dropFirst(prefix.count))
+                break
+            }
+        }
+        let rawTokens = body.split(separator: "_").map(String.init).filter { !$0.isEmpty }
+        guard !rawTokens.isEmpty else { return nil }
+        var formatted: [String] = []
+        var idx = 0
+        while idx < rawTokens.count {
+            let tok = rawTokens[idx]
+            if idx + 1 < rawTokens.count,
+               tok.allSatisfy(\.isNumber),
+               rawTokens[idx + 1].allSatisfy(\.isNumber) {
+                formatted.append("\(tok).\(rawTokens[idx + 1])")
+                idx += 2
+                continue
+            }
+            if tok == "GPT" {
+                formatted.append("GPT")
+            } else if tok == "THINKING" {
+                formatted.append("(Thinking)")
+            } else if tok.allSatisfy(\.isNumber) {
+                formatted.append(tok)
+            } else {
+                formatted.append(tok.prefix(1).uppercased() + tok.dropFirst().lowercased())
+            }
+            idx += 1
+        }
+        return formatted.joined(separator: " ")
     }
 
     public func fetchModelCatalog(

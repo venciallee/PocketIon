@@ -35,6 +35,19 @@ import kotlin.test.assertTrue
 class HostCapabilityRegistryAndCompatTest {
 
     @Test
+    fun modelFallbackHonorsKnownMappingsAndHostDefault() {
+        assertEquals("MODEL_GOOGLE_GEMINI_2_5_PRO", ProtocolCompatibilityEngine.downgradedEnumReplacement("MODEL_GOOGLE_GEMINI_5_KRYPTON"))
+        assertEquals("MODEL_GOOGLE_GEMINI_2_5_FLASH", ProtocolCompatibilityEngine.downgradedEnumReplacement("MODEL_GOOGLE_GEMINI_5_MINI"))
+        val preferred = "MODEL_GOOGLE_GEMINI_4_NEON"
+        assertEquals(
+            "MODEL_GOOGLE_GEMINI_2_5_FLASH",
+            ProtocolCompatibilityEngine.downgradedEnumReplacement("MODEL_GOOGLE_GEMINI_4_HELIUM", preferred),
+        )
+        assertEquals(preferred, ProtocolCompatibilityEngine.downgradedEnumReplacement("MODEL_FUTURE", preferred))
+        assertEquals(null, ProtocolCompatibilityEngine.downgradedEnumReplacement("UNKNOWN_MODE", preferred))
+    }
+
+    @Test
     fun semVerParsesAndOrdersCorrectly() {
         val v231 = assertNotNull(AntigravitySemVer.parse("v2.31.0"))
         val v233Rc = assertNotNull(AntigravitySemVer.parse("2.33.0-rc.1"))
