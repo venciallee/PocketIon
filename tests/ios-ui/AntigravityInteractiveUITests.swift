@@ -1331,6 +1331,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
                 if scrollToBottomButton.exists { break }
             }
             if scrollToBottomButton.waitForExistence(timeout: 3) {
+                print("[UITEST-DIAG] scroll-to-bottom with keyboard: keyboardShown=\(app.keyboards.firstMatch.exists)")
                 scrollToBottomButton.tap()
                 XCTAssertTrue(
                     waitForNonExistence(scrollToBottomButton, timeout: 5),

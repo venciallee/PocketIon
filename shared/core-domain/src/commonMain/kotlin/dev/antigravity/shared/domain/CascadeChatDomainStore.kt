@@ -638,6 +638,22 @@ public class CascadeChatDomainStore(
         val activeCountByKey: Map<String, Int> = emptyMap(),
     )
 
+    /**
+     * Approvals the host has acknowledged (HTTP 200) while a step page fetched before that write
+     * may still be in flight. Such a page carries the gate as WAITING; applying it would bring the
+     * approval card back. `putSteps` keeps the acknowledged status for the same pending action until
+     * a page shows the host moved past the gate, or [acknowledgedApprovalHoldMs] passes.
+     */
+    private data class AcknowledgedApproval(
+        val gate: CascadeStep,
+        val resolvedStatus: CortexStepStatus,
+        val acknowledgedAtMs: Long,
+    )
+    private val acknowledgedApprovalsByCascadeId =
+        MutableStateFlow<Map<String, List<AcknowledgedApproval>>>(emptyMap())
+    internal var acknowledgedApprovalHoldMs: Long = 30_000L
+    internal var acknowledgedApprovalClock: () -> Long = { currentTimeMillis() }
+
     private val pendingOptimisticTurnsByCascadeId =
         MutableStateFlow<Map<String, List<PendingMessageRecord>>>(emptyMap())
     private val confirmedServerStepsByCascadeId =
@@ -2778,6 +2794,11 @@ public class CascadeChatDomainStore(
             }
         }
 
+        // Only the coroutine that creates an entry runs its fetcher and completes its deferred, so ownership
+        // follows creation. Checking "is it still the map's entry" in a second lock let a forced fetch replace
+        // the slot in between; the creator then awaited its own deferred, which nobody completes, and hung
+        // (UncompletedCoroutinesError in CoreDomainStoreTest after #575).
+        var createdEntry = false
         val ownedEntry: InFlightStepFetchEntry = fetchMutex.withLock {
             val connGen = currentConnectionGeneration
             val dataVer = dataVersionByCascadeId[cascadeId] ?: 0L
@@ -2813,10 +2834,11 @@ public class CascadeChatDomainStore(
                 entry.partialListeners.add(onPartialSteps)
             }
             inFlightStepFetches[cascadeId] = entry
+            createdEntry = true
             entry
         }
 
-        val isOwner = fetchMutex.withLock { inFlightStepFetches[cascadeId] === ownedEntry }
+        val isOwner = createdEntry
         if (!isOwner) {
             return try {
                 ownedEntry.deferred.await()
@@ -5574,6 +5596,9 @@ public class CascadeChatDomainStore(
                     .filterNot { it.waitingInteractionKey == targetStep.waitingInteractionKey }
                 applySubagentWaitingSteps(targetCascadeId, remaining)
             } else if (currentSteps.isNotEmpty()) {
+                if (client != null) {
+                    rememberAcknowledgedApproval(targetCascadeId, targetStep, nextStatus)
+                }
                 val updated = _state.value.stepsByCascadeId[targetCascadeId].orEmpty().map { step ->
                     if (step.stepIndex == stepIndex && targetStep.samePendingAction(step)) step.copy(status = nextStatus) else step
                 }
@@ -6577,12 +6602,47 @@ public class CascadeChatDomainStore(
         return if (minIdx <= maxIdx) StepInterval(minIdx, maxIdx + 1) else null
     }
 
+    private fun rememberAcknowledgedApproval(cascadeId: String, gate: CascadeStep, resolvedStatus: CortexStepStatus) {
+        val entry = AcknowledgedApproval(gate, resolvedStatus, acknowledgedApprovalClock())
+        acknowledgedApprovalsByCascadeId.update { map ->
+            val kept = map[cascadeId].orEmpty().filterNot { it.gate.sameApprovalSlot(gate) }
+            map + (cascadeId to (kept + entry).takeLast(16))
+        }
+    }
+
+    /**
+     * A page that still shows an acknowledged gate as WAITING (same slot, same pending action) was
+     * fetched before the approval landed on the host: keep the acknowledged status. Entries retire
+     * after the hold window; any newer gate (another step, or another command in the same slot)
+     * is never matched by `samePendingAction`, so it still shows.
+     */
+    private fun holdAcknowledgedApprovals(cascadeId: String, steps: List<CascadeStep>): List<CascadeStep> {
+        val entries = acknowledgedApprovalsByCascadeId.value[cascadeId]
+        if (entries.isNullOrEmpty()) return steps
+        val now = acknowledgedApprovalClock()
+        val active = entries.filter { now - it.acknowledgedAtMs in 0..acknowledgedApprovalHoldMs }
+        if (active.size != entries.size) {
+            acknowledgedApprovalsByCascadeId.update { map ->
+                val current = map[cascadeId].orEmpty().filter { it in active }
+                if (current.isEmpty()) map - cascadeId else map + (cascadeId to current)
+            }
+        }
+        if (active.isEmpty()) return steps
+        return steps.map { step ->
+            val held = active.firstOrNull { it.gate.stepIndex == step.stepIndex && it.gate.samePendingAction(step) }
+            if (held != null) step.copy(status = held.resolvedStatus) else step
+        }
+    }
+
     private fun putSteps(
         cascadeId: String,
         steps: List<CascadeStep>,
         changedIntervalHint: StepInterval? = null,
     ) {
-        val sanitized = CascadeStep.canonicalizeSteps(steps.map { it.sanitizingLegacyCorruptedMcpStep() })
+        val sanitized = holdAcknowledgedApprovals(
+            cascadeId,
+            CascadeStep.canonicalizeSteps(steps.map { it.sanitizingLegacyCorruptedMcpStep() }),
+        )
         var attempts = 0
         while (attempts < 3) {
             attempts += 1

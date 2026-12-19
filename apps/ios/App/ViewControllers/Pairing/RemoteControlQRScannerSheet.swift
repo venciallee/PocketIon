@@ -914,6 +914,13 @@ private final class QRCameraSessionController: NSObject, @unchecked Sendable,
         }
     }
 
+    /// True when the device has any video capture device. The Simulator and some Macs running
+    /// the iPad app have none; asking for camera permission there only shows an alert that can
+    /// never lead to a working scanner.
+    static var hasAnyVideoCaptureDevice: Bool {
+        selectOptimalBackCamera() != nil
+    }
+
     /// Prefer virtual multi-camera devices (`.builtInTripleCamera` / `.builtInDualWideCamera`)
     /// so iPhone Pro & iPhone 16+ models automatically switch to Ultra-Wide Macro at close range,
     /// with an `.unspecified` position fallback for foldable iPhone Duo postures.
@@ -1339,6 +1346,17 @@ private final class QRCameraScannerViewController: UIViewController {
     }
 
     private func checkPermissionAndConfigure() {
+        // No camera hardware (Simulator): go straight to the manual-link fallback instead of
+        // raising the system Camera permission alert, which would sit over the sheet with
+        // nothing to scan afterwards. Batch #61: that alert swallowed the QR sheet's Close tap.
+        guard QRCameraSessionController.hasAnyVideoCaptureDevice else {
+            // Hop to the next main-actor turn like the session controller's own callback, so
+            // SwiftUI state is not changed while the representable is being made.
+            Task { @MainActor [weak self] in
+                self?.onCameraUnavailable?("No physical camera available on this device.")
+            }
+            return
+        }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
             sessionController.configureAndStart()

@@ -1590,6 +1590,7 @@ class CloudRelayAuthAndSyncRegressionTest {
             var htmlFetchCount = 0
             var jsFetchCount = 0
             var cloudProjectsSuccessCount = 0
+            var cloudConversationsSuccessCount = 0
 
             val engine = MockEngine { request ->
                 val urlStr = request.url.toString()
@@ -1654,6 +1655,7 @@ class CloudRelayAuthAndSyncRegressionTest {
                     }
                     path.endsWith("/ListConversations") -> {
                         if (sentKey == realKey) {
+                            cloudConversationsSuccessCount += 1
                             respond(
                                 content = ByteArray(0),
                                 status = HttpStatusCode.OK,
@@ -1689,14 +1691,16 @@ class CloudRelayAuthAndSyncRegressionTest {
             assertEquals(realKey, handshake.resolvedRelayApiKey)
             assertEquals(realKey, client.currentRelayApiKey())
             assertTrue(handshake.isCloudReachable, "Fresh Cloud sync after key rotation must succeed")
-            // ListProjects is an auxiliary Direct Cloud call that the handshake doesn't wait for, so it
-            // can still be on its way when verifyConnection returns.
-            var cloudWaitMs = 0L
-            while (cloudProjectsSuccessCount < 1 && cloudWaitMs < 3_000L) {
-                kotlinx.coroutines.delay(20L)
-                cloudWaitMs += 20L
-            }
-            assertTrue(cloudProjectsSuccessCount >= 1, "Prewarm failed with bad key must be cancelled and re-run with rotated key")
+            // Direct Cloud must have been verified with the rotated key, and that happened before
+            // verifyConnection returned: `isCloudReachable` is only true after a Direct Cloud 2xx, and the
+            // mock answers 2xx only to the rotated key. Which RPC carried it depends on scheduling: a
+            // prewarm coroutine that reads the key after the 403-triggered rotation verifies Cloud with
+            // ListConversations or ListProjects; otherwise the post-rotation ListProjects liveness probe does.
+            // Counting only ListProjects (and polling for it) failed whenever ListConversations won.
+            assertTrue(
+                cloudProjectsSuccessCount + cloudConversationsSuccessCount >= 1,
+                "Prewarm failed with bad key must be cancelled and Direct Cloud re-verified with the rotated key",
+            )
             client.close()
         }
     }
