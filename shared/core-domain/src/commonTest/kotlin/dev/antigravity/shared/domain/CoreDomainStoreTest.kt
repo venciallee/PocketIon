@@ -4795,16 +4795,22 @@ class CoreDomainStoreTest {
         withContext(Dispatchers.Default) {
             val cid = "cas-hist-send-preserve-1"
             var serverCommittedNewTurn = false
-            val historicalJson = """{"steps":[
-                {"type":"CORTEX_STEP_TYPE_USER_INPUT","status":"CORTEX_STEP_STATUS_DONE","userInput":{"items":[{"text":"WebView Log Error Analysis"}]}},
-                {"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"需要我现在把云端会话回退桌面 Relay 的逻辑彻底移除吗？"}}
-            ]}"""
-            val updatedJson = """{"steps":[
-                {"type":"CORTEX_STEP_TYPE_USER_INPUT","status":"CORTEX_STEP_STATUS_DONE","userInput":{"items":[{"text":"WebView Log Error Analysis"}]}},
-                {"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"需要我现在把云端会话回退桌面 Relay 的逻辑彻底移除吗？"}},
-                {"type":"CORTEX_STEP_TYPE_USER_INPUT","status":"CORTEX_STEP_STATUS_DONE","userInput":{"items":[{"text":"好的，彻底移除吧"}]}},
-                {"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"已彻底移除云端会话回退桌面 Relay 的逻辑。"}}
-            ]}"""
+            val historicalSteps = listOf(
+                """{"type":"CORTEX_STEP_TYPE_USER_INPUT","status":"CORTEX_STEP_STATUS_DONE","userInput":{"items":[{"text":"WebView Log Error Analysis"}]}}""",
+                """{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"需要我现在把云端会话回退桌面 Relay 的逻辑彻底移除吗？"}}""",
+            )
+            val updatedSteps = historicalSteps + listOf(
+                """{"type":"CORTEX_STEP_TYPE_USER_INPUT","status":"CORTEX_STEP_STATUS_DONE","userInput":{"items":[{"text":"好的，彻底移除吧"}]}}""",
+                """{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"已彻底移除云端会话回退桌面 Relay 的逻辑。"}}""",
+            )
+            // Like a real Desktop, honor the JSON `stepOffset`. The mock used to return the whole trajectory
+            // for any offset; when the client asked for a delta from step 2 (it does so when a sync races the
+            // stream catch-up), steps 0-1 came back and were indexed as 2-3, so the test saw 5 steps instead of 3.
+            val stepOffsetPattern = Regex(""""stepOffset"\s*:\s*(\d+)""")
+            fun stepsJson(steps: List<String>, requestBody: String): String {
+                val offset = stepOffsetPattern.find(requestBody)?.groupValues?.get(1)?.toInt() ?: 0
+                return """{"steps":[${steps.drop(offset).joinToString(",")}]}"""
+            }
 
             val staleStreamFrame = dev.antigravity.shared.protocol.ConnectEnvelope.encode(
                 """{"update":{"status":"CASCADE_RUN_STATUS_IDLE","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[0,1],"totalLength":2,"steps":[
@@ -4843,8 +4849,10 @@ class CoreDomainStoreTest {
                         if (accept.contains("protobuf")) {
                             respond("", HttpStatusCode.NotFound)
                         } else {
+                            val requestBody = (request.body as? io.ktor.http.content.TextContent)?.text
+                                ?: (request.body as? io.ktor.http.content.ByteArrayContent)?.bytes()?.decodeToString().orEmpty()
                             respond(
-                                content = if (serverCommittedNewTurn) updatedJson else historicalJson,
+                                content = stepsJson(if (serverCommittedNewTurn) updatedSteps else historicalSteps, requestBody),
                                 status = HttpStatusCode.OK,
                                 headers = headersOf(HttpHeaders.ContentType, "application/json"),
                             )
