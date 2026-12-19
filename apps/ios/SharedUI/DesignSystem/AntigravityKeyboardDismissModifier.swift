@@ -118,7 +118,13 @@ private final class AntigravityKeyboardDismissProbeView: UIView {
         let now = CACurrentMediaTime()
         guard now - Self.lastDismissActionTimestamp >= 0.05 else { return }
         Self.lastDismissActionTimestamp = now
+        #if ANTIGRAVITY_SHARE_EXTENSION || ANTIGRAVITY_LIVE_ACTIVITY_EXTENSION
+        // `UIApplication.shared` is unavailable in app extensions (this file is also compiled into the
+        // Share and Live Activity targets, whose build broke after #620); resign through the window there.
+        recognizer.view?.window?.endEditing(true)
+        #else
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        #endif
     }
 
     fileprivate static func isInsideEditableTextInput(_ view: UIView?) -> Bool {
