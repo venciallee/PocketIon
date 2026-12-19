@@ -24,6 +24,7 @@ final class KmpKeychainSecretStore: NSObject, AntigravityShared.SyncSecretStore,
         lock.unlock()
 
         #if canImport(Security)
+        guard !AntigravityData.KeychainStore.usesInMemorySecrets else { return }
         guard let secretData = value.data(using: .utf8) else { return }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -40,6 +41,7 @@ final class KmpKeychainSecretStore: NSObject, AntigravityShared.SyncSecretStore,
 
     func readSecretSync(key: String) -> String? {
         #if canImport(Security)
+        guard !AntigravityData.KeychainStore.usesInMemorySecrets else { return lock.withLock { memoryFallback[key] } }
         for service in Self.allServiceIdentifiers {
             let query: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
@@ -57,9 +59,7 @@ final class KmpKeychainSecretStore: NSObject, AntigravityShared.SyncSecretStore,
             }
         }
         #endif
-        lock.lock()
-        defer { lock.unlock() }
-        return memoryFallback[key]
+        return lock.withLock { memoryFallback[key] }
     }
 
     func removeSecretSync(key: String) {
@@ -68,6 +68,7 @@ final class KmpKeychainSecretStore: NSObject, AntigravityShared.SyncSecretStore,
         lock.unlock()
 
         #if canImport(Security)
+        guard !AntigravityData.KeychainStore.usesInMemorySecrets else { return }
         for service in Self.allServiceIdentifiers {
             let query: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,

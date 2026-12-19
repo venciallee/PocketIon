@@ -106,6 +106,16 @@ public struct PairedHostLaunchHint: Codable, Sendable, Equatable {
 /// `x-codeium-csrf-token`, and TLS certificate SHA-256 pins) in iOS Keychain.
 /// Credentials are never written to `UserDefaults` or App Group shared containers.
 public actor KeychainStore: SecretStore {
+    // SwiftPM can launch xctest directly without Xcode's test environment.
+    // Keep the synchronous app bridge and the package on the same storage policy.
+    public static let usesInMemorySecrets: Bool = {
+        let process = ProcessInfo.processInfo
+        return process.processName == "xctest"
+            || Bundle.main.bundleURL.pathExtension == "xctest"
+            || process.environment["XCTestConfigurationFilePath"] != nil
+            || NSClassFromString("XCTestCase") != nil
+    }()
+
     public static let shared = KeychainStore()
     public static let serviceIdentifier = "com.thousandtimes.pocketion.remotecontrol"
     public static let previousServiceIdentifier = "com.thousandtimes.pocketagy.remotecontrol"
@@ -125,6 +135,7 @@ public actor KeychainStore: SecretStore {
     public func storeSecret(_ value: String, forKey key: String) {
         memoryFallback[key] = value
         #if canImport(Security)
+        guard !Self.usesInMemorySecrets else { return }
         guard let secretData = value.data(using: .utf8) else { return }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -141,6 +152,7 @@ public actor KeychainStore: SecretStore {
 
     public func readSecret(forKey key: String) -> String? {
         #if canImport(Security)
+        guard !Self.usesInMemorySecrets else { return memoryFallback[key] }
         for service in Self.allServiceIdentifiers {
             let query: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
@@ -164,6 +176,7 @@ public actor KeychainStore: SecretStore {
     public func removeSecret(forKey key: String) {
         memoryFallback.removeValue(forKey: key)
         #if canImport(Security)
+        guard !Self.usesInMemorySecrets else { return }
         for service in Self.allServiceIdentifiers {
             let query: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
@@ -217,6 +230,7 @@ public actor KeychainStore: SecretStore {
     /// immediately on Frame 0 without exposing cookies, CSRF tokens, or API keys.
     public nonisolated static func peekSavedHostLaunchHintSync() -> PairedHostLaunchHint? {
         #if canImport(Security)
+        guard !Self.usesInMemorySecrets else { return nil }
         for service in Self.allServiceIdentifiers {
             let query: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
