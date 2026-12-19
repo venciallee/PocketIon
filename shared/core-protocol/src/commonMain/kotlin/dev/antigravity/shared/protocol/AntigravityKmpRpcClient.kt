@@ -440,7 +440,7 @@ public class AntigravityKmpRpcClient(
                 AgentPermissionPreset.REQUEST_REVIEW -> {
                     put("runCommand", buildJsonObject {
                         put("autoCommandConfig", buildJsonObject {
-                            put("autoExecutionPolicy", "CASCADE_COMMANDS_AUTO_EXECUTION_OFF")
+                            put("autoExecutionPolicy", "CASCADE_COMMANDS_AUTO_EXECUTION_PROCEED_IN_SANDBOX")
                         })
                     })
                     put("notifyUser", buildJsonObject { put("artifactReviewMode", "ARTIFACT_REVIEW_MODE_ALWAYS") })
@@ -464,6 +464,11 @@ public class AntigravityKmpRpcClient(
                 AgentPermissionPreset.DEFAULT_POLICY,
                 AgentPermissionPreset.INHERIT_GLOBAL,
                 -> {
+                    put("runCommand", buildJsonObject {
+                        put("autoCommandConfig", buildJsonObject {
+                            put("autoExecutionPolicy", "CASCADE_COMMANDS_AUTO_EXECUTION_PROCEED_IN_SANDBOX")
+                        })
+                    })
                     put("notifyUser", buildJsonObject { put("artifactReviewMode", "ARTIFACT_REVIEW_MODE_AUTO") })
                 }
             }
@@ -16433,7 +16438,7 @@ public class AntigravityKmpRpcClient(
             if (agentPersona != "Default" && agentPersona.isNotEmpty()) {
                 put("agentPersona", agentPersona)
             }
-            put("permissionPreset", effectivePermission.rawValue)
+            put("permissionPreset", effectivePermission.protoEnumInt)
             if (isRemoteCloud && !isModelAlias && protoModel.startsWith("MODEL_")) {
                 put("planModel", protoModel)
             }

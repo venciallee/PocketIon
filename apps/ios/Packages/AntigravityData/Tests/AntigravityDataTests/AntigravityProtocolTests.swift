@@ -2458,7 +2458,15 @@ final class AntigravityProtocolTests: XCTestCase {
             "ARTIFACT_REVIEW_MODE_AUTO"
         )
         let defaultToolCfg = AntigravityRPCClient.buildToolConfig(for: .defaultPolicy)
-        XCTAssertNil(defaultToolCfg["runCommand"])
+        XCTAssertEqual(
+            defaultToolCfg["runCommand"]?.objectValue?["autoCommandConfig"]?.objectValue?["autoExecutionPolicy"]?.stringValue,
+            "CASCADE_COMMANDS_AUTO_EXECUTION_PROCEED_IN_SANDBOX"
+        )
+        let reviewToolCfg = AntigravityRPCClient.buildToolConfig(for: .requestReview)
+        XCTAssertEqual(
+            reviewToolCfg["runCommand"]?.objectValue?["autoCommandConfig"]?.objectValue?["autoExecutionPolicy"]?.stringValue,
+            "CASCADE_COMMANDS_AUTO_EXECUTION_PROCEED_IN_SANDBOX"
+        )
 
         // Same-name Cloud project + stale Cloud workspace selection must NEVER hijack a local file:// chat
         let cloudSameName = ProjectWorkspace(

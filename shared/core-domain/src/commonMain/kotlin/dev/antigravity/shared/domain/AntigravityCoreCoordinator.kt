@@ -7009,7 +7009,7 @@ public class AntigravityCoreCoordinator(
             val s = settingsStore.state.value
             val explicitDraft = if (effectiveIsCloud) s.draftRemotePermissionOverride else s.draftLocalPermissionOverride
             val fromDraftKey = cascadeId.takeIf { it.isNotBlank() }?.let { s.conversationPermissionPresets[it] }
-            val candidate = explicitDraft ?: fromDraftKey
+            val candidate = explicitDraft ?: fromDraftKey ?: permissionPreset
             val globalPreset = s.permissionPresetFor(isRemote = effectiveIsCloud)
             candidate?.resolveForRuntime(isRemote = effectiveIsCloud)?.takeIf { it != globalPreset }
         } else {
@@ -7172,6 +7172,7 @@ public class AntigravityCoreCoordinator(
                     }
                 }
             },
+            draftPermissionOverrideToSync = pendingDraftPermissionOverride,
             resolveClient = if (shouldAwaitClient) ({ awaitActiveClientIfConnecting() }) else null,
             isDeviceNetworkReachableProvider = { connectionStore.state.value.isDeviceNetworkReachable },
         )
@@ -7675,6 +7676,7 @@ public class AntigravityCoreCoordinator(
         }
         if (draftPermissionOverrideToSync != null &&
             outcome.dispatchedLive &&
+            !outcome.didSyncDraftPermissionBeforeSend &&
             !isVerificationMode &&
             effectiveCid.isNotBlank() &&
             !effectiveCid.startsWith("cas-") &&

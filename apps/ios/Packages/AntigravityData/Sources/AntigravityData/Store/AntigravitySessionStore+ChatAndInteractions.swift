@@ -824,6 +824,17 @@ extension AntigravitySessionStore {
                         self.migrateCascadeSession(from: targetCascadeId, to: resolvedId, fallbackSteps: effectiveStepsForPersist)
                         targetCascadeId = resolvedId
                     }
+                    if let self,
+                       let draftOverride = pendingDraftPermissionOverride,
+                       !targetCascadeId.isEmpty,
+                       !targetCascadeId.hasPrefix("cas-"),
+                       !targetCascadeId.hasPrefix("cascade-new-") {
+                        self.conversationPermissionPresets[targetCascadeId] = draftOverride
+                        if let idx = self.summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
+                            self.summaries[idx].permissionPreset = draftOverride
+                            self.summaries[idx].hasAuthoritativeAnnotations = true
+                        }
+                    }
                     if !outcome.dispatchedLive {
                         await preSendPersistTask.value
                         let allowQueuedBehindEarlier = (self?.retryingOutboxByCascadeId[targetCascadeId] != nil)

@@ -402,6 +402,7 @@ public data class SendMessageOutcome(
     public val errorMessage: String? = null,
     public val hostOfflineDetected: Boolean = false,
     public val deliveryOutcomeUnknown: Boolean = false,
+    public val didSyncDraftPermissionBeforeSend: Boolean = false,
 )
 
 public data class OutboxReplayResult(
@@ -4395,6 +4396,7 @@ public class CascadeChatDomainStore(
         clientMessageId: String? = null,
         createWorktreeBaseBranch: String? = null,
         onWorktreeCreated: ((CreateWorktreeResult) -> Unit)? = null,
+        draftPermissionOverrideToSync: AgentPermissionPreset? = null,
     ): SendMessageOutcome = sendMessageWithDeferredClient(
         client = client,
         cascadeId = cascadeId,
@@ -4422,6 +4424,7 @@ public class CascadeChatDomainStore(
         clientMessageId = clientMessageId,
         createWorktreeBaseBranch = createWorktreeBaseBranch,
         onWorktreeCreated = onWorktreeCreated,
+        draftPermissionOverrideToSync = draftPermissionOverrideToSync,
     )
 
     @Throws(Throwable::class)
@@ -4452,6 +4455,7 @@ public class CascadeChatDomainStore(
         clientMessageId: String? = null,
         createWorktreeBaseBranch: String? = null,
         onWorktreeCreated: ((CreateWorktreeResult) -> Unit)? = null,
+        draftPermissionOverrideToSync: AgentPermissionPreset? = null,
         resolveClient: (suspend () -> AntigravityKmpRpcClient?)? = null,
         isDeviceNetworkReachableProvider: (() -> Boolean)? = null,
     ): SendMessageOutcome {
@@ -4977,6 +4981,31 @@ public class CascadeChatDomainStore(
                 }
             }
 
+            var didSyncDraftPermissionBeforeSend = false
+            suspend fun syncDraftPermissionBeforeSend(cid: String) {
+                if (draftPermissionOverrideToSync == null ||
+                    didSyncDraftPermissionBeforeSend ||
+                    isVerificationMode ||
+                    directCloudAtomicSent ||
+                    cid.isEmpty() ||
+                    isOptimisticLocalDraftId(cid)
+                ) {
+                    return
+                }
+                try {
+                    resolvedClient.setConversationPermissionPresetAnnotation(
+                        cascadeId = cid,
+                        preset = draftPermissionOverrideToSync,
+                        instanceUuidOverride = instanceUuidOverride,
+                    )
+                    didSyncDraftPermissionBeforeSend = true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Best-effort before first turn; coordinator retains post-send fallback + capability error handling.
+                }
+            }
+
             suspend fun dispatchSend(cid: String) = coroutineScope {
                 val delayedStreamJob = if (onInFlightSendReadyForStream != null &&
                     cid.isNotEmpty() &&
@@ -5011,6 +5040,9 @@ public class CascadeChatDomainStore(
             }
 
             if (!directCloudAtomicSent) {
+                if (didAllocateServerCascade) {
+                    syncDraftPermissionBeforeSend(targetCascadeId)
+                }
                 try {
                     dispatchSend(targetCascadeId)
                 } catch (sendErr: CancellationException) {
@@ -5072,6 +5104,7 @@ public class CascadeChatDomainStore(
                             onCascadeIdAllocated?.invoke(previousId, freshId)
                         }
                         if (!directCloudAtomicSent) {
+                            syncDraftPermissionBeforeSend(targetCascadeId)
                             dispatchSend(targetCascadeId)
                         }
                     } else {
@@ -5101,7 +5134,12 @@ public class CascadeChatDomainStore(
                 )
             }
             refreshOutboxCount()
-            SendMessageOutcome(targetCascadeId, dispatchedLive = true, queuedInOutbox = false)
+            SendMessageOutcome(
+                resolvedCascadeId = targetCascadeId,
+                dispatchedLive = true,
+                queuedInOutbox = false,
+                didSyncDraftPermissionBeforeSend = didSyncDraftPermissionBeforeSend,
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
