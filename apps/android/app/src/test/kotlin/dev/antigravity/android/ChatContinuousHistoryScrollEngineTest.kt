@@ -650,7 +650,7 @@ class ChatContinuousHistoryScrollEngineTest {
             ),
         )
         assertEquals(ChatRemotePagingActionKind.PREFETCH_TO_CACHE, decision.action)
-        assertEquals(StepInterval(3601, 3651), decision.targetRange)
+        assertEquals(StepInterval(3531, 3651), decision.targetRange)
         assertEquals(3651, decision.beforeStepIndex)
         assertEquals(940f, decision.distanceToRemoteGapDp, 0.5f)
         assertEquals(1_600f, decision.remotePrefetchThresholdDp, 0.5f)
@@ -785,7 +785,7 @@ class ChatContinuousHistoryScrollEngineTest {
         val scope = defaultScope()
         val tracker = ChatRemoteRelaySessionTracker()
         tracker.syncScope(scope)
-        val wifiBudget = NetworkQualityBudget.forTier(NetworkQualityTier.EXCELLENT_WIFI)
+        val wifiBudget = NetworkQualityBudget.forTier(NetworkQualityTier.NORMAL_WIFI)
 
         // Page 1 speculative prefetch completes [3601, 3651)
         tracker.beginRequest(scope, beforeStepIndex = 3651, isSpeculative = true, fromIdlePreload = false)
@@ -864,7 +864,7 @@ class ChatContinuousHistoryScrollEngineTest {
             ),
         )
         assertEquals(ChatRemotePagingActionKind.PREFETCH_TO_CACHE, unlockedPage2.action)
-        assertEquals(StepInterval(3551, 3601), unlockedPage2.targetRange)
+        assertEquals(StepInterval(3511, 3601), unlockedPage2.targetRange)
 
         // Start page 2 speculative prefetch, then user reverses downward fast (-1200 dp/s <= -900 dp/s) -> CANCEL!
         tracker.beginRequest(scope, beforeStepIndex = 3601, isSpeculative = true, fromIdlePreload = false)
@@ -990,9 +990,9 @@ class ChatContinuousHistoryScrollEngineTest {
             isVerificationMode = false,
         )
 
-        assertEquals(1, depth(excellent))
+        assertEquals(2, depth(excellent))
         assertEquals(1, depth(normalWifi))
-        assertEquals(0, depth(cellular))
+        assertEquals(1, depth(cellular))
         assertEquals(0, depth(weak))
         assertEquals(0, depth(veryWeak))
         assertEquals(0, depth(excellent, lowPower = true))

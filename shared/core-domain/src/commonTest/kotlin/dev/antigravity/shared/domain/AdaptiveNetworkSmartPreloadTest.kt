@@ -331,7 +331,7 @@ class AdaptiveNetworkSmartPreloadTest {
                 coordinator.chatStore.seedCachedSteps(cid, tail)
                 coordinator.chatStore.setActiveCascade(cid)
 
-                // Cellular 5G -> adaptive page size = 20 -> requests [430, 450)
+                // Cellular 5G -> adaptive page size = 60 -> requests [390, 450)
                 coordinator.connectionStore.onNetworkStatusChanged(
                     NetworkReachabilityStatus.Satisfied(
                         interfaceFingerprint = "cell-5g",
@@ -340,9 +340,9 @@ class AdaptiveNetworkSmartPreloadTest {
                     ),
                 )
                 val pCell = coordinator.loadEarlierHistoryPage(cid, beforeStepIndex = 450, pageSize = 0, knownStepCount = totalSteps)
-                assertEquals(430, pCell.first().stepIndex)
+                assertEquals(390, pCell.first().stepIndex)
 
-                // Low Data Mode (WEAK) -> adaptive page size = 10 -> requests [420, 430)
+                // Low Data Mode (WEAK) -> adaptive page size = 10 -> requests [380, 390)
                 coordinator.connectionStore.onNetworkStatusChanged(
                     NetworkReachabilityStatus.Satisfied(
                         interfaceFingerprint = "cell-lowdata",
@@ -350,11 +350,11 @@ class AdaptiveNetworkSmartPreloadTest {
                         isConstrained = true,
                     ),
                 )
-                val pWeak = coordinator.loadEarlierHistoryPage(cid, beforeStepIndex = 430, pageSize = 0, knownStepCount = totalSteps)
-                assertEquals(420, pWeak.first().stepIndex)
+                val pWeak = coordinator.loadEarlierHistoryPage(cid, beforeStepIndex = 390, pageSize = 0, knownStepCount = totalSteps)
+                assertEquals(380, pWeak.first().stepIndex)
 
                 assertEquals(
-                    listOf(430 to 450, 420 to 430),
+                    listOf(390 to 450, 380 to 390),
                     reqMutex.withLock { requestedRanges.toList() },
                 )
             } finally {

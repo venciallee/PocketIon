@@ -216,7 +216,11 @@ struct ChatHistoryPagingPolicyTests {
 
         let engine = ChatHistoryScrollPagingEngine(latencyTracker: tracker)
         let scope = ChatPagingScopeKey(channel: "cloud_relay", hostId: "host-1", cascadeId: "cas-3701")
-        let wifiEnv = ChatPagingEnvironmentState(networkTier: .excellentWiFi, recommendedRemotePageSteps: 50)
+        let wifiEnv = ChatPagingEnvironmentState(
+            networkTier: .excellentWiFi,
+            recommendedRemotePageSteps: 50,
+            adjacentPagePrefetchDepth: 1
+        )
 
         // 1. Zero-velocity safety: stationary viewport never auto-triggers speculative remote scroll prefetch
         let zeroVel = engine.evaluate(
