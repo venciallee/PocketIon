@@ -1,35 +1,12 @@
-name: Antigravity 2.0 Official Docs Auto-Sync (Pure Cloud)
+name: Weekly Antigravity mobile triage
 
 on:
   schedule:
-    # Daily check at 08:00 UTC against official Google Antigravity 2.0 docs & changelog
-    - cron: "0 8 * * *"
+    - cron: "0 2 * * 1"
   workflow_dispatch:
-    inputs:
-      force_run:
-        description: "Run analysis even if no new version delta is detected"
-        required: false
-        default: false
-        type: boolean
-      dry_run:
-        description: "Only generate ephemeral delta triage summary without calling LLM or modifying code"
-        required: false
-        default: false
-        type: boolean
-      max_tier:
-        description: "Highest tier allowed for automated implementation (tier1 = Ready PR, tier2 = Draft PR)"
-        required: false
-        default: "tier1"
-        type: choice
-        options:
-          - tier1
-          - tier2
-  repository_dispatch:
-    types: [antigravity-docs-updated]
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
   issues: write
 
 concurrency:
@@ -37,196 +14,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  detect-upstream-delta:
-    name: "[Stage 0] Fetch Official Antigravity 2.0 Docs & Detect Semantic Delta"
+  triage:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      has_delta: ${{ steps.watch.outputs.has_delta }}
-      stale_cdn: ${{ steps.watch.outputs.stale_cdn }}
-      previous_version: ${{ steps.watch.outputs.previous_version }}
-      new_version: ${{ steps.watch.outputs.new_version }}
-      max_tier: ${{ steps.watch.outputs.max_tier }}
-      item_count: ${{ steps.watch.outputs.item_count }}
-
+    timeout-minutes: 12
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          python-version: "3.11"
-
-      - name: Self-test Doc Sync Watcher
-        run: python3 scripts/sync-antigravity-docs.py --self-test
-
-      - name: Fetch Official Antigravity 2.0 Docs & Compute Semantic Delta
-        id: watch
-        run: |
-          python3 scripts/sync-antigravity-docs.py \
-            --check \
-            --output-dir /tmp/ag-doc-sync \
-            --github-output "$GITHUB_OUTPUT"
-
-      - name: Upload Delta Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: antigravity-upstream-delta
-          path: /tmp/ag-doc-sync/
-          retention-days: 30
-
-  analyze-and-sync:
-    name: "[Stage 1-4] Triage Delta -> Implementation -> Verify & PR"
-    needs: detect-upstream-delta
-    if: >-
-      needs.detect-upstream-delta.outputs.stale_cdn != 'true' &&
-      (needs.detect-upstream-delta.outputs.has_delta == 'true' || inputs.force_run == true)
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Set up Python 3.11 & Verification Dependencies
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install Verification & Optional SDK Packages
-        run: |
-          python3 -m pip install --quiet pillow wsproto
-          if [ "${{ inputs.dry_run }}" != "true" ] && [ -n "${GEMINI_API_KEY:-}" ]; then
-            python3 -m pip install --quiet google-antigravity || true
-          fi
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-
-      - name: Download Upstream Delta Report
-        uses: actions/download-artifact@v4
-        with:
-          name: antigravity-upstream-delta
-          path: /tmp/ag-doc-sync
-
-      - name: Configure Git Identity
-        run: |
-          git config user.name "antigravity-doc-sync[bot]"
-          git config user.email "antigravity-doc-sync[bot]@users.noreply.github.com"
-
-      - name: Create Release Sync Branch & Persist Upstream Snapshots
-        id: branch
-        run: |
-          NEW_VER="${{ needs.detect-upstream-delta.outputs.new_version }}"
-          SAFE_VER="${NEW_VER:-vnext}"
-          BRANCH="feat/sync-antigravity-${SAFE_VER}"
-          echo "branch=${BRANCH}" >> "$GITHUB_OUTPUT"
-          git checkout -B "${BRANCH}"
-          python3 scripts/sync-antigravity-docs.py --apply --output-dir /tmp/ag-doc-sync
-
-      - name: Run Cloud Sync Agent (Triage -> Implementation -> PR Body)
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GOOGLE_GENAI_USE_VERTEXAI: ${{ vars.GOOGLE_GENAI_USE_VERTEXAI }}
-          GOOGLE_CLOUD_PROJECT: ${{ vars.GOOGLE_CLOUD_PROJECT }}
-          GOOGLE_CLOUD_LOCATION: ${{ vars.GOOGLE_CLOUD_LOCATION }}
-        run: |
-          if [ "${{ inputs.dry_run }}" = "true" ] || [ -z "${GEMINI_API_KEY:-}" ]; then
-            python3 scripts/run-doc-sync-agent.py \
-              --delta-json /tmp/ag-doc-sync/delta-report.json \
-              --delta-md /tmp/ag-doc-sync/delta-summary.md \
-              --max-tier "${{ inputs.max_tier || 'tier1' }}" \
-              --dry-run \
-              --dry-run-out /tmp/ag-doc-sync/triage
-          else
-            python3 scripts/run-doc-sync-agent.py \
-              --delta-json /tmp/ag-doc-sync/delta-report.json \
-              --delta-md /tmp/ag-doc-sync/delta-summary.md \
-              --max-tier "${{ inputs.max_tier || 'tier1' }}" \
-              --dry-run-out /tmp/ag-doc-sync/triage
-          fi
-
-      - name: "[Gate] Run Local Connect-RPC, v2.33 Capabilities, Compat/Doc Guardrails & 4-Gate ESDD Verification"
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          persist-credentials: false
+      - name: Check offline contracts
         run: |
           python3 scripts/sync-antigravity-docs.py --self-test
-          python3 verification/verify_doc_hygiene.py
-          python3 verification/verify_compat_guardrails.py
-          python3 verification/verify-live-rpc-flow.py
-          python3 verification/verify-v233-capabilities.py
-          python3 verification/esdd-verify.py
-          if [ "${{ inputs.dry_run }}" = "true" ] || [ -z "${GEMINI_API_KEY:-}" ]; then
-            git checkout -- verification/output || true
-          fi
-
-      - name: Commit Changes & Open Pull Request / Tier 3 RFC Issue
+          python3 scripts/smoke-core-rpcs.py --dry-run
+          python3 -m unittest discover -s scripts -p test_upstream.py
+      - name: Remember guide line hashes for this manifest
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/guide-hashes
+          key: guide-lines-v1-${{ hashFiles('docs/upstream-snapshots/manifest.json') }}
+      - name: Compare official App releases and guides with the manifest
+        run: python3 scripts/sync-antigravity-docs.py --check --mobile --line-cache "$RUNNER_TEMP/guide-hashes" --output-dir "$RUNNER_TEMP/triage"
+      - name: Maintain one issue per App version
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          NEW_VER="${{ needs.detect-upstream-delta.outputs.new_version }}"
-          MAX_TIER="${{ needs.detect-upstream-delta.outputs.max_tier }}"
-          BRANCH="${{ steps.branch.outputs.branch }}"
-
-          if [ -z "$(git status --porcelain)" ]; then
-            echo "No repository changes produced; skipping PR."
-            exit 0
-          fi
-
-          git add -A
-          git commit -m "feat(sync): align PocketIon with Google Antigravity ${NEW_VER}"
-          git fetch origin "${BRANCH}" || true
-          git push -u origin "${BRANCH}" --force-with-lease
-
-          PR_FLAG=""
-          if [ "${MAX_TIER}" = "tier2" ] || [ "${MAX_TIER}" = "tier3" ] || [ "${{ inputs.dry_run }}" = "true" ]; then
-            PR_FLAG="--draft"
-          fi
-
-          EXISTING_PR="$(gh pr list --head "${BRANCH}" --json number --jq '.[0].number // empty')"
-          if [ -z "${EXISTING_PR}" ]; then
-            PR_ERR_FILE="/tmp/gh-pr-create.err"
-            if ! gh pr create \
-              --base main \
-              --head "${BRANCH}" \
-              --title "feat(sync): Antigravity ${NEW_VER} official docs sync (${MAX_TIER})" \
-              --body-file /tmp/ag-doc-sync/delta-summary.md \
-              ${PR_FLAG} 2>"${PR_ERR_FILE}"; then
-              cat "${PR_ERR_FILE}" >&2
-              if grep -qi "not permitted to create or approve pull requests" "${PR_ERR_FILE}"; then
-                echo "::warning::GitHub Actions is not permitted to create Pull Requests in repository settings. Branch '${BRANCH}' was pushed cleanly; creating an actionable Sync Issue with a 1-click PR link."
-                COMPARE_URL="https://github.com/${GITHUB_REPOSITORY}/compare/main...${BRANCH}?expand=1"
-                ISSUE_BODY="/tmp/ag-doc-sync/pr-fallback-issue.md"
-                {
-                  echo "> ⚠️ **Branch \`${BRANCH}\` has been synced, verified (Connect-RPC + v2.33 Capabilities + 4-Gate ESDD passed), and pushed to \`origin\`.**"
-                  echo ">"
-                  echo "> GitHub Actions does not yet have repository permission to open Pull Requests automatically:"
-                  echo "> 1. **One-click PR**: [Open Pull Request for \`${BRANCH}\`](${COMPARE_URL})"
-                  echo "> 2. **Enable auto-PR permanently**: **Settings → Actions → General → Workflow permissions → ✅ Allow GitHub Actions to create and approve pull requests**"
-                  echo ""
-                  cat /tmp/ag-doc-sync/delta-summary.md
-                } > "${ISSUE_BODY}"
-                ISSUE_TITLE="[Doc-Sync] Antigravity ${NEW_VER} upstream delta ready on ${BRANCH}"
-                EXISTING_ISSUE="$(gh issue list --state open --search "\"${ISSUE_TITLE}\" in:title" --json number --jq '.[0].number // empty')"
-                if [ -z "${EXISTING_ISSUE}" ]; then
-                  gh issue create --title "${ISSUE_TITLE}" --body-file "${ISSUE_BODY}"
-                else
-                  gh issue comment "${EXISTING_ISSUE}" --body-file "${ISSUE_BODY}"
-                fi
-              else
-                exit 1
-              fi
-            fi
-          else
-            gh pr comment "${EXISTING_PR}" --body-file /tmp/ag-doc-sync/delta-summary.md
-          fi
-
-          if [ "${MAX_TIER}" = "tier3" ]; then
-            RFC_TITLE="[RFC] Antigravity ${NEW_VER} Tier 3 capabilities require architecture review"
-            EXISTING_RFC="$(gh issue list --state open --search "\"${RFC_TITLE}\" in:title" --json number --jq '.[0].number // empty')"
-            if [ -z "${EXISTING_RFC}" ]; then
-              gh issue create --title "${RFC_TITLE}" --body-file /tmp/ag-doc-sync/delta-summary.md || true
-            fi
-          fi
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/upstream_triage.py "$RUNNER_TEMP/triage/delta-report.json"
