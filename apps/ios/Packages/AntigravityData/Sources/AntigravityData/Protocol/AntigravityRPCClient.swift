@@ -4339,6 +4339,7 @@ public actor AntigravityRPCClient {
         if upper.contains("GEMINI_4_CARBON") { return "Gemini 4 Carbon" }
         if upper.contains("GEMINI_4_ARGON") { return "Gemini 4 Argon" }
         if upper.contains("GEMINI_4_HYDROGEN") { return "Gemini 4 Hydrogen" }
+        if upper.contains("GEMINI_HELIUM") || upper.contains("GEMINI_4_HELIUM") { return "Gemini Helium" }
         if upper.contains("GEMINI_2_5_PRO") { return "Gemini 2.5 Pro" }
         if upper.contains("GEMINI_2_5_FLASH") { return "Gemini 2.5 Flash" }
         return nil

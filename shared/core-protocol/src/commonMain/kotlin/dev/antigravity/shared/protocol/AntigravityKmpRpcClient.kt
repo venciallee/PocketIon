@@ -17376,6 +17376,7 @@ public class AntigravityKmpRpcClient(
             upper.contains("GEMINI_4_CARBON") -> "Gemini 4 Carbon"
             upper.contains("GEMINI_4_ARGON") -> "Gemini 4 Argon"
             upper.contains("GEMINI_4_HYDROGEN") -> "Gemini 4 Hydrogen"
+            upper.contains("GEMINI_HELIUM") || upper.contains("GEMINI_4_HELIUM") -> "Gemini Helium"
             upper.contains("GEMINI_2_5_PRO") -> "Gemini 2.5 Pro"
             upper.contains("GEMINI_2_5_FLASH") -> "Gemini 2.5 Flash"
             else -> null

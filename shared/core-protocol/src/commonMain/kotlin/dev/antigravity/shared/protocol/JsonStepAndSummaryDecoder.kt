@@ -114,6 +114,7 @@ public object JsonStepAndSummaryDecoder {
             lower.contains("carbon") -> "MODEL_GOOGLE_GEMINI_4_CARBON"
             lower.contains("argon") -> "MODEL_GOOGLE_GEMINI_4_ARGON"
             lower.contains("hydrogen") -> "MODEL_GOOGLE_GEMINI_4_HYDROGEN"
+            lower.contains("helium") -> "MODEL_GOOGLE_GEMINI_HELIUM"
             lower.contains("flash") -> "MODEL_PLACEHOLDER_M18"
             lower.contains("sonnet") -> "MODEL_PLACEHOLDER_M35"
             lower.contains("opus") -> "MODEL_PLACEHOLDER_M26"

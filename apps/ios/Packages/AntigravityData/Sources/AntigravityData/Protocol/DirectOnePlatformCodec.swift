@@ -2293,6 +2293,7 @@ public enum DirectOnePlatformCodec: Sendable {
                 || lower.contains("carbon")
                 || lower.contains("argon")
                 || lower.contains("hydrogen")
+                || lower.contains("helium")
                 || lower.contains("opus")
             let parsedEffort: ThinkingEffortLevel = {
                 if let stripped = CascadeModelConfig.stripEffortSuffix(from: opt.displayName) {
