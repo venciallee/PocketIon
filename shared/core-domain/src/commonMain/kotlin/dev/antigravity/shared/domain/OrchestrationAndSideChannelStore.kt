@@ -519,15 +519,28 @@ public class OrchestrationAndSideChannelStore(
     ): QueuedMessageItem? {
         val trimmed = text.trim()
         if (trimmed.isEmpty() && attachments.isEmpty()) return null
-        val item = QueuedMessageItem(
-            id = "queued-${currentTimeMillis()}-${Random.nextInt(100, 999)}",
-            text = trimmed,
-            attachments = attachments,
-            createdAtEpochMs = currentTimeMillis(),
-            cascadeId = cascadeId,
-        )
+        val createdAt = currentTimeMillis()
+        var item: QueuedMessageItem? = null
         _state.update { prev ->
-            prev.copy(queuedMessages = prev.queuedMessages + item)
+            // Edits, deletes and reorders address a queued message by id, so two messages queued
+            // in the same millisecond must never share one.
+            val takenIds = prev.queuedMessages.mapTo(HashSet()) { it.id }
+            var id: String
+            var attempt = 0
+            do {
+                val suffix = Random.nextInt(100, 1000)
+                id = if (attempt < 32) "queued-$createdAt-$suffix" else "queued-$createdAt-$suffix-$attempt"
+                attempt++
+            } while (id in takenIds)
+            val built = QueuedMessageItem(
+                id = id,
+                text = trimmed,
+                attachments = attachments,
+                createdAtEpochMs = createdAt,
+                cascadeId = cascadeId,
+            )
+            item = built
+            prev.copy(queuedMessages = prev.queuedMessages + built)
         }
         return item
     }

@@ -1008,6 +1008,12 @@ internal struct MarkdownTableCardView: View {
                             }
                         }
                         .frame(width: totalTableWidth, alignment: .leading)
+                        // Pin the header/row accessibility frame to the laid-out row. Without a
+                        // background (removed in the v2 redesign) the container frame was the
+                        // union of its Text children, whose accessibility frames sit 16pt outside
+                        // the glyphs, so adjacent rows reported overlapping frames to VoiceOver
+                        // and XCUITest even though they never overlap on screen.
+                        .contentShape(.accessibility, Rectangle())
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("markdown-table-header")
 
@@ -1041,6 +1047,7 @@ internal struct MarkdownTableCardView: View {
                             }
                         }
                         .frame(width: totalTableWidth, alignment: .leading)
+                        .contentShape(.accessibility, Rectangle())
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("markdown-table-row-\(rowIdx)")
 

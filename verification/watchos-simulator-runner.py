@@ -127,6 +127,7 @@ def _stream_command(
                         "warning: ",
                         "Compiling ",
                         "Linking ",
+                        "[WATCH-UITEST",
                     )
                 ):
                     sys.stdout.write(line)
@@ -540,9 +541,28 @@ def main() -> int:
         print("=== [W3/6] Skipping watchOS XCUITest Suite (--skip-uitests) ===", flush=True)
     else:
         t_uitest = time.monotonic()
+        # A freshly booted Watch simulator sat idle through the build. Its first app launch
+        # pays the whole cold-start cost and, in Batch, failed with "Failed to launch" /
+        # kAXErrorServerNotFound. Install and launch the app once before the suite.
+        warm_candidates = list((derived_sim / "Build" / "Products" / "Debug-watchsimulator").glob(WATCH_WRAPPER))
+
+        def _warm_watch_app() -> None:
+            if warm_candidates:
+                print(f"  [WARM] Installing and launching {warm_candidates[0].name} once before XCUITests", flush=True)
+                subprocess.run(["xcrun", "simctl", "install", udid, str(warm_candidates[0])], check=False)
+                warm_env = {k: v for k, v in os.environ.items() if not k.startswith("SIMCTL_CHILD_POCKETION_")}
+                warm_env["SIMCTL_CHILD_POCKETION_WATCH_VERIFY"] = "W01_SESSIONS"
+                subprocess.run(
+                    ["xcrun", "simctl", "launch", udid, WATCH_BUNDLE_ID, "--watch-verify", "W01_SESSIONS"],
+                    env=warm_env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                )
+                time.sleep(8)
+                subprocess.run(["xcrun", "simctl", "terminate", udid, WATCH_BUNDLE_ID], check=False)
+
         xcresult_path = out_dir / "PocketIonWatchUITests.xcresult"
-        shutil.rmtree(xcresult_path, ignore_errors=True)
-        print(f"=== [W3/6] Running Real watchOS XCUITest E2E Suite (PocketIonWatchUITests) on {sim_name} ===", flush=True)
         watch_uitest_cmd = [
             "xcodebuild",
             "test-without-building",
@@ -555,20 +575,69 @@ def main() -> int:
             "-derivedDataPath",
             str(derived_sim),
             "-only-testing:PocketIonWatchUITests",
+            # Same as the iPhone lane: retry a failed test once in a fresh app process.
+            "-retry-tests-on-failure",
+            "-test-iterations",
+            "2",
+            "-test-repetition-relaunch-enabled",
+            "YES",
             "-resultBundlePath",
             str(xcresult_path),
             "CODE_SIGN_IDENTITY=-",
             "CODE_SIGNING_REQUIRED=NO",
             "AD_HOC_CODE_SIGNING_ALLOWED=YES",
         ]
-        _stream_command(
-            watch_uitest_cmd,
-            repo_root,
-            out_dir / "watch-uitests.log",
-            timeout_sec=480,
-            finish_grace_sec=25,
-            watch_test_markers=True,
+        uitest_log = out_dir / "watch-uitests.log"
+        # Failures that come from the simulator itself, not from an assertion. When the whole
+        # attempt fails with one of these, reboot the simulator and run the suite once more.
+        infra_markers = (
+            "hung before establishing connection",
+            "Failed to launch",
+            "Timed out while launching",
+            "Lost connection to the test runner",
+            "Test runner exited before starting test execution",
         )
+        for attempt in (1, 2):
+            _warm_watch_app()
+            shutil.rmtree(xcresult_path, ignore_errors=True)
+            print(
+                f"=== [W3/6] Running Real watchOS XCUITest E2E Suite (PocketIonWatchUITests) on {sim_name}"
+                f" (attempt {attempt}/2) ===",
+                flush=True,
+            )
+            try:
+                _stream_command(
+                    watch_uitest_cmd,
+                    repo_root,
+                    uitest_log,
+                    # 11 tests make ~14 app launches; 480 s cut the suite off at WTC08 in Batch.
+                    # One Batch pass took ~16 min with slow launches (WTC15 190 s), and a failed
+                    # test reruns the suite, so allow 30 min.
+                    timeout_sec=1800,
+                    finish_grace_sec=25,
+                    watch_test_markers=True,
+                )
+                break
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                log_text = uitest_log.read_text(encoding="utf-8", errors="replace") if uitest_log.exists() else ""
+                infra = [m for m in infra_markers if m in log_text]
+                # Only when every failure is a launch or connection failure. An assertion that
+                # failed (even next to a launch timeout that passed on retry) is a real result.
+                error_lines = [line for line in log_text.splitlines() if ": error: -[" in line]
+                assertion_failures = [line for line in error_lines if not any(m in line for m in infra_markers)]
+                if attempt == 2 or not infra or assertion_failures:
+                    raise
+                print(
+                    f"  [RETRY] Watch suite failed on simulator errors ({', '.join(infra)}); "
+                    "rebooting the simulator and running the suite once more.",
+                    flush=True,
+                )
+                shutil.copy(uitest_log, out_dir / "watch-uitests.attempt1.log")
+                subprocess.run(["xcrun", "simctl", "shutdown", udid], check=False)
+                subprocess.run(
+                    ["xcrun", "simctl", "boot", udid], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
+                )
+                subprocess.run(["xcrun", "simctl", "bootstatus", udid, "-b"], check=True)
         timings["watchUITests"] = round(time.monotonic() - t_uitest, 2)
         print(f"  [PASS] Real watchOS XCUITest Suite succeeded in {timings['watchUITests']}s.", flush=True)
 

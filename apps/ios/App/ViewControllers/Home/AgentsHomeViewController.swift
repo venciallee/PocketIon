@@ -2546,13 +2546,43 @@ public struct AgentsSidebarDrawerPanelView: View {
             let cloudGroups = unpinnedProjects.filter { $0.isCloud }
 
             // Partition local projects into per-device sections preserving first-appearance order.
+            // One Mac can list both instance-tagged projects and legacy untagged (host name only)
+            // projects. Fold an untagged project into the tagged device with the same host name so
+            // the drawer never shows that Mac twice (same rule as the store's single-host unification).
+            var instanceKeyByHostName: [String: String] = [:]
+            for group in localGroups {
+                let instanceKey = DeviceGroupingHelper.localHostKey(
+                    originInstanceUuid: group.originInstanceUuid,
+                    hostName: nil
+                )
+                guard instanceKey != "local" else { continue }
+                let name = store.resolvedHostName(
+                    forInstanceUuid: group.originInstanceUuid,
+                    fallback: group.hostName
+                )
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+                if !name.isEmpty, instanceKeyByHostName[name] == nil {
+                    instanceKeyByHostName[name] = instanceKey
+                }
+            }
             var deviceOrder: [String] = []
             var deviceBuckets: [String: [DrawerProjectGroup]] = [:]
             for group in localGroups {
-                let key = DeviceGroupingHelper.localHostKey(
+                var key = DeviceGroupingHelper.localHostKey(
                     originInstanceUuid: group.originInstanceUuid,
                     hostName: group.hostName
                 )
+                let isUntagged = DeviceGroupingHelper.localHostKey(
+                    originInstanceUuid: group.originInstanceUuid,
+                    hostName: nil
+                ) == "local"
+                if isUntagged,
+                   let folded = instanceKeyByHostName[
+                       group.hostName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                   ] {
+                    key = folded
+                }
                 if deviceBuckets[key] == nil {
                     deviceOrder.append(key)
                 }
@@ -4861,6 +4891,11 @@ public struct AgentsSidebarDrawerPanelView: View {
                 isAnimated: isVisible && (!store.isVerificationMode || store.isLiveBackendConnected),
                 size: 14
             )
+            // The arc is drawn without an accessibility element of its own, so the identifier was
+            // dropped and VoiceOver never said the row is running. Make it one labeled element,
+            // like the failed and retrying indicators above.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(lang.t("Running", "运行中"))
             .accessibilityIdentifier("loading-four-dots-\(row.id)")
         } else if row.isUnread {
             Circle()
@@ -5706,6 +5741,9 @@ private struct HomeAutocompleteOverlay: View {
                     }
                 )
                 .padding(.horizontal, 14)
+                // Keep the popup off the dock's top edge: a ScrollView flush with the safe-area
+                // edge extends under the project bar, composer and keyboard (#492 removed the gap).
+                .padding(.bottom, PocketIonSpacing.s2)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if let mentionContext {
                 ComposerMentionAutocompleteHostView(
@@ -5740,6 +5778,9 @@ private struct HomeAutocompleteOverlay: View {
                     }
                 )
                 .padding(.horizontal, 14)
+                // Keep the popup off the dock's top edge: a ScrollView flush with the safe-area
+                // edge extends under the project bar, composer and keyboard (#492 removed the gap).
+                .padding(.bottom, PocketIonSpacing.s2)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }

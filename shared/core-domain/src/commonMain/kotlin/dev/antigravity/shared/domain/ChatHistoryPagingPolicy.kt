@@ -1885,6 +1885,34 @@ public class ChatHistoryScrollPagingEngine(
         transportCallback?.invoke(topState)
     }
 
+    /**
+     * Publishes the top state derived from the in-flight operations read inside the same atomic update.
+     * Every change to the operations is followed by a call like this one, and each update re-reads the
+     * operations when it retries, so the last state to land always matches the latest operations.
+     */
+    private fun publishTopStateFromLiveOperations(
+        cascadeId: String,
+        whenNoOperations: HistoryPaginationTopState,
+        transportCallback: ((HistoryPaginationTopState) -> Unit)? = null,
+    ) {
+        if (cascadeId.isBlank()) return
+        _topStateByCascadeId.update { prev ->
+            val ops = inFlightOperationsByCascadeId.value[cascadeId].orEmpty()
+            val topState = if (ops.isNotEmpty()) deriveTopStateFromOperations(ops) else whenNoOperations
+            val current = prev[cascadeId] ?: HistoryPaginationTopState.IDLE
+            if (current == topState) {
+                prev
+            } else if (topState == HistoryPaginationTopState.IDLE) {
+                prev - cascadeId
+            } else {
+                prev + (cascadeId to topState)
+            }
+        }
+        // Hand the platform the latest state rather than this call's own result, so a caller that
+        // lost the race doesn't overwrite the newer state on screen.
+        transportCallback?.invoke(_topStateByCascadeId.value[cascadeId] ?: HistoryPaginationTopState.IDLE)
+    }
+
     private fun nextOperationId(): Long {
         while (true) {
             val cur = nextOperationSeq.value
@@ -2652,7 +2680,6 @@ public class ChatHistoryScrollPagingEngine(
             withContext(NonCancellable) {
                 var stoppedExplicitLoading = false
                 var stoppedSilentPrefetching = false
-                var remainingOps: List<InFlightHistoryOperation> = emptyList()
                 inFlightOperationsByCascadeId.update { prev ->
                     val cur = prev[cascadeId].orEmpty()
                     val hadExplicit = cur.any { it.isUserWaiting }
@@ -2660,7 +2687,6 @@ public class ChatHistoryScrollPagingEngine(
                     val next = cur.filterNot { it.operationId == operationId }
                     stoppedExplicitLoading = hadExplicit && next.none { it.isUserWaiting }
                     stoppedSilentPrefetching = hadSilent && next.none { it.isSilentSpeculative }
-                    remainingOps = next
                     if (next.isEmpty()) prev - cascadeId else prev + (cascadeId to next)
                 }
                 if (stoppedSilentPrefetching) {
@@ -2669,12 +2695,15 @@ public class ChatHistoryScrollPagingEngine(
                 if (stoppedExplicitLoading) {
                     transport.onExplicitLoadingStateChanged(cascadeId, false)
                 }
-                val postTopState = if (remainingOps.isNotEmpty()) {
-                    deriveTopStateFromOperations(remainingOps)
-                } else {
-                    terminalErrorTopState ?: HistoryPaginationTopState.IDLE
-                }
-                publishTopState(cascadeId, postTopState) { transport.onHistoryPaginationTopStateChanged(cascadeId, it) }
+                // Derive from the operations as they are now, not from the list this call saw when it
+                // removed itself. Two requests that finish together (a promoted silent prefetch and the
+                // explicit request coalesced onto it) would otherwise race: the first to finish could
+                // publish LOADING_REMOTE from a list that still held the second, after the second had
+                // already published IDLE, and the top spinner would stay on.
+                publishTopStateFromLiveOperations(
+                    cascadeId,
+                    whenNoOperations = terminalErrorTopState ?: HistoryPaginationTopState.IDLE,
+                ) { transport.onHistoryPaginationTopStateChanged(cascadeId, it) }
                 if (isSpeculative && callerJob != null) {
                     speculativeJobsByCascadeId.update { prev ->
                         val cur = prev[cascadeId] ?: return@update prev

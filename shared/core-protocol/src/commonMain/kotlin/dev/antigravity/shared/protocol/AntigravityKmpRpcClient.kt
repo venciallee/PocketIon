@@ -1563,6 +1563,14 @@ public class AntigravityKmpRpcClient(
     )
         private set
 
+    /**
+     * The read micro-cache is off by default when a custom [HttpClient] is injected (tests). Tests that
+     * assert micro-cache reuse, such as the A->B->A device-switch regression, turn it back on here.
+     */
+    public fun setReadMicroCacheEnabledForTesting(enabled: Boolean) {
+        enableReadMicroCache = enabled
+    }
+
     public fun overrideReadRequestCoordinatorForTesting(coordinator: ReadRequestCoordinator) {
         readRequestCoordinator.shutdownNow()
         readRequestCoordinator = coordinator

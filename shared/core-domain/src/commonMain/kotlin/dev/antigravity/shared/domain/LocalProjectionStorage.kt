@@ -365,11 +365,15 @@ public class FileBackedProjectionStorage(
         var totalBytes = persistedStepMetaByCascade.values.sumOf { it.byteSize.coerceAtLeast(0L) }
         var remainingCount = persistedStepMetaByCascade.size
         if (remainingCount > maxPersistedStepFiles || totalBytes > maxPersistedStepsBytes) {
-            val sorted = persistedStepMetaByCascade.entries.sortedWith(
-                compareBy<Map.Entry<String, PersistedStepFileMeta>> { it.key in protected }
-                    .thenBy { it.value.lastAccessEpochMs }
-                    .thenBy { it.key },
-            )
+            // Snapshot (key, meta) pairs before removing from the map: Kotlin/Native HashMap entries
+            // are live views and throw ConcurrentModificationException once the map is modified.
+            val sorted = persistedStepMetaByCascade.entries
+                .map { it.key to it.value }
+                .sortedWith(
+                    compareBy<Pair<String, PersistedStepFileMeta>> { it.first in protected }
+                        .thenBy { it.second.lastAccessEpochMs }
+                        .thenBy { it.first },
+                )
             for ((cid, meta) in sorted) {
                 if (remainingCount <= maxPersistedStepFiles && totalBytes <= maxPersistedStepsBytes) break
                 if (cid == protectingCascadeId) continue

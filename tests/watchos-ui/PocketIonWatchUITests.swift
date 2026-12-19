@@ -49,6 +49,82 @@ final class PocketIonWatchUITests: XCTestCase {
         return app.descendants(matching: .any).matching(predicate).firstMatch.waitForExistence(timeout: timeout)
     }
 
+    /// The v2 changes screen title is the file count ("4 files changed"), not "Changes".
+    private func changesHeadline(in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["watch.changes.headline"]
+    }
+
+    private func waitForLabel(
+        of element: XCUIElement,
+        toDifferFrom label: String,
+        timeout: TimeInterval = 5
+    ) -> Bool {
+        let predicate = NSPredicate(format: "label != %@", label)
+        return XCTWaiter().wait(
+            for: [XCTNSPredicateExpectation(predicate: predicate, object: element)],
+            timeout: timeout
+        ) == .completed
+    }
+
+    /// The toast sits over the bottom CTA dock for a few seconds; wait for it so a tap
+    /// meant for a CTA isn't taken by the toast.
+    private func waitForToastToClear(in app: XCUIApplication, timeout: TimeInterval = 6) {
+        let toast = app.staticTexts["watch.toast.banner"]
+        guard toast.exists else { return }
+        let gone = NSPredicate(format: "exists == false")
+        _ = XCTWaiter().wait(
+            for: [XCTNSPredicateExpectation(predicate: gone, object: toast)],
+            timeout: timeout
+        )
+    }
+
+    /// The CI runner only echoes lines that carry a `[WATCH-UITEST` tag, so tag every line.
+    private func dumpHierarchy(of app: XCUIApplication) {
+        for line in app.debugDescription.split(separator: "\n").prefix(150) {
+            print("[WATCH-UITEST-HIERARCHY] \(line)")
+        }
+    }
+
+    /// v2 floats a CTA dock over the bottom of the scroll content. A control at the end of the
+    /// content sits under the dock until the content is scrolled, and a tap there lands on the
+    /// dock. Swipe the scroll view (its centre is above the dock) until the control is clear,
+    /// let the scroll settle, then tap.
+    private func tapClearOfDock(
+        _ element: XCUIElement,
+        dock: XCUIElement,
+        in app: XCUIApplication,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let scrollView = app.scrollViews.firstMatch
+        let content = scrollView.children(matching: .any).firstMatch
+        func covered() -> Bool { dock.exists && element.frame.maxY > dock.frame.minY }
+        print("[WATCH-UITEST] before scroll: \(element.identifier) \(element.frame), dock \(dock.frame), scroll view \(scrollView.frame), content \(content.frame)")
+        var swipes = 0
+        while covered() && swipes < 3 && scrollView.exists {
+            scrollView.swipeUp()
+            swipes += 1
+            Thread.sleep(forTimeInterval: 1.0)
+            print("[WATCH-UITEST] after swipe \(swipes): \(element.identifier) \(element.frame), content \(content.frame)")
+        }
+        // Swipes on a watchOS scroll view are not always delivered in the simulator; the
+        // Digital Crown scrolls the focused scroll view the way people usually do on a watch.
+        var crownTurns = 0
+        while covered() && crownTurns < 3 {
+            XCUIDevice.shared.rotateDigitalCrown(delta: 0.5)
+            crownTurns += 1
+            Thread.sleep(forTimeInterval: 1.0)
+            print("[WATCH-UITEST] after crown turn \(crownTurns): \(element.identifier) \(element.frame), content \(content.frame)")
+        }
+        XCTAssertFalse(
+            dock.exists && element.frame.maxY > dock.frame.minY,
+            "\(element.identifier) is still under the dock after \(swipes) swipes and \(crownTurns) crown turns",
+            file: file,
+            line: line
+        )
+        element.tap()
+    }
+
     private func ensureVisible(
         _ element: XCUIElement,
         in app: XCUIApplication,
@@ -111,7 +187,13 @@ final class PocketIonWatchUITests: XCTestCase {
         // Select Cloud -> returns to W01_SESSIONS and updates active device label
         tapScrollingIfNeeded(app.buttons["watch.devices.row.cloud"], in: app)
         XCTAssertTrue(app.staticTexts["Agents"].waitForExistence(timeout: 6))
-        XCTAssertTrue(waitForTextAnywhere("Cloud", in: app, timeout: 5))
+        // "Cloud" also appears in a session subtitle, so check the active device label itself.
+        let activeAfterSwitch = app.buttons["watch.home.activeDeviceLabel"]
+        XCTAssertTrue(activeAfterSwitch.waitForExistence(timeout: 5))
+        XCTAssertTrue(
+            activeAfterSwitch.label.localizedCaseInsensitiveContains("Cloud"),
+            "Active device label should read Cloud, got \(activeAfterSwitch.label)"
+        )
     }
 
     // MARK: - WTC-03 & WTC-04: Chat Stream -> Artifact Walkthrough -> See Changes
@@ -133,16 +215,32 @@ final class PocketIonWatchUITests: XCTestCase {
         XCTAssertTrue(app.buttons["watch.artifact.openOnPhone"].exists)
         XCTAssertTrue(app.buttons["watch.artifact.seeChanges"].exists)
 
-        // Trigger iPhone Handoff button -> shows toast confirmation
-        app.buttons["watch.artifact.openOnPhone"].tap()
-        XCTAssertTrue(
-            app.staticTexts["watch.toast.banner"].waitForExistence(timeout: 5)
-                || waitForTextAnywhere("Opened on iPhone", in: app, timeout: 5)
-        )
+        // Trigger iPhone Handoff button -> shows toast confirmation.
+        // v2 puts "Open on iPhone" at the end of the scroll content. At rest it sits under the
+        // floating "See changes" dock, and a tap there opens Changes instead, so scroll it
+        // clear of the dock first.
+        let openOnPhone = app.buttons["watch.artifact.openOnPhone"]
+        var sawHandoffToast = false
+        for attempt in 1...2 {
+            guard openOnPhone.waitForExistence(timeout: 2) else {
+                print("[WATCH-UITEST] Open on iPhone is gone before tap \(attempt); changes screen shown: \(changesHeadline(in: app).exists)")
+                dumpHierarchy(of: app)
+                break
+            }
+            tapClearOfDock(openOnPhone, dock: app.buttons["watch.artifact.seeChanges"], in: app)
+            sawHandoffToast = app.staticTexts["watch.toast.banner"].waitForExistence(timeout: 3)
+                || waitForTextAnywhere("Opened on iPhone", in: app, timeout: 2)
+            if sawHandoffToast { break }
+            print("[WATCH-UITEST] Open on iPhone tap \(attempt) showed no toast; button exists \(openOnPhone.exists), changes screen shown: \(changesHeadline(in: app).exists)")
+            dumpHierarchy(of: app)
+        }
+        XCTAssertTrue(sawHandoffToast, "Expected the Opened on iPhone toast after tapping Open on iPhone")
+        XCTAssertTrue(app.buttons["watch.artifact.seeChanges"].exists)
 
         // Tap See changes -> navigates to W05_CHANGED_FILES_COMPACT
+        waitForToastToClear(in: app)
         app.buttons["watch.artifact.seeChanges"].tap()
-        XCTAssertTrue(app.staticTexts["Changes"].waitForExistence(timeout: 6))
+        XCTAssertTrue(changesHeadline(in: app).waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["watch.changes.acceptAll"].waitForExistence(timeout: 5))
     }
 
@@ -151,17 +249,22 @@ final class PocketIonWatchUITests: XCTestCase {
     func testWTC05_CompactChangedFilesAndAcceptAll() {
         let app = launchWatchApp(verifyScene: "W05_CHANGED_FILES_COMPACT")
 
-        XCTAssertTrue(app.staticTexts["Changes"].waitForExistence(timeout: 8))
+        XCTAssertTrue(changesHeadline(in: app).waitForExistence(timeout: 8))
         XCTAssertTrue(
-            app.otherElements["watch.changes.file.ratelimit.go"].exists
+            app.descendants(matching: .any)["watch.changes.file.ratelimit.go"].exists
                 || waitForTextAnywhere("ratelimit.go", in: app, timeout: 5)
         )
         XCTAssertTrue(app.buttons["watch.changes.openOnPhone"].exists)
         let acceptAll = app.buttons["watch.changes.acceptAll"]
         XCTAssertTrue(acceptAll.waitForExistence(timeout: 5))
 
+        // v2: the CTA reads "Mark reviewed" and changes to "Reviewed" once tapped.
+        let labelBefore = acceptAll.label
         acceptAll.tap()
-        XCTAssertTrue(waitForTextAnywhere("Accepted", in: app, timeout: 5))
+        XCTAssertTrue(
+            waitForLabel(of: acceptAll, toDifferFrom: labelBefore),
+            "Mark reviewed should change after the tap, still \(acceptAll.label)"
+        )
     }
 
     // MARK: - WTC-06: Large / Risky Intent-Grouped Changed Files & iPhone Handoff
@@ -169,21 +272,27 @@ final class PocketIonWatchUITests: XCTestCase {
     func testWTC06_GroupedChangedFilesTriageAndPhoneHandoff() {
         let app = launchWatchApp(verifyScene: "W06_CHANGED_FILES_GROUPED")
 
-        XCTAssertTrue(app.staticTexts["Changes"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["WORTH A LOOK · 2"].waitForExistence(timeout: 5))
+        XCTAssertTrue(changesHeadline(in: app).waitForExistence(timeout: 8))
+        // v2: "Worth a look" is a collapsible section, collapsed by default.
+        let worthALookHeader = app.buttons
+            .matching(NSPredicate(format: "label BEGINSWITH[c] %@", "Worth a look"))
+            .firstMatch
+        XCTAssertTrue(ensureVisible(worthALookHeader, in: app, maxSwipes: 2, timeout: 5))
+        XCTAssertTrue(worthALookHeader.label.contains("2"), "Worth a look should count 2 files: \(worthALookHeader.label)")
+        worthALookHeader.tap()
         XCTAssertTrue(
-            app.otherElements["watch.changes.worthALook.audit/writer.go"].exists
+            app.descendants(matching: .any)["watch.changes.worthALook.audit/writer.go"].waitForExistence(timeout: 4)
                 || waitForTextAnywhere("audit/writer.go", in: app, timeout: 4)
         )
         XCTAssertTrue(
-            app.otherElements["watch.changes.worthALook.go.mod"].exists
+            app.descendants(matching: .any)["watch.changes.worthALook.go.mod"].exists
                 || waitForTextAnywhere("go.mod", in: app, timeout: 4)
         )
         XCTAssertFalse(app.buttons["watch.changes.acceptAll"].exists)
 
         let groupCard = app.buttons["watch.changes.group.grp-callsites"]
         if ensureVisible(groupCard, in: app, maxSwipes: 3, timeout: 3) {
-            XCTAssertTrue(app.staticTexts["GROUPED · 21"].exists || waitForTextAnywhere("GROUPED", in: app, timeout: 3))
+            XCTAssertTrue(waitForTextAnywhere("Call sites", in: app, timeout: 3))
             groupCard.tap()
         }
 
@@ -255,7 +364,11 @@ final class PocketIonWatchUITests: XCTestCase {
         XCTAssertTrue(acceptAll.waitForExistence(timeout: 8))
         acceptAll.tap()
         XCTAssertTrue(waitForTextAnywhere("Unlock Watch on wrist to approve", in: appLockedChanges, timeout: 5))
-        XCTAssertFalse(acceptAll.label.localizedCaseInsensitiveContains("Accepted"))
+        // Still not reviewed: the CTA keeps its "Mark reviewed" label.
+        XCTAssertTrue(
+            acceptAll.label.localizedCaseInsensitiveContains("Mark reviewed"),
+            "Locked Watch should not mark changes reviewed, label is \(acceptAll.label)"
+        )
     }
 
     // MARK: - WTC-14: Top-Right Mic Button Creates New Voice Task

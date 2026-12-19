@@ -269,6 +269,20 @@ public struct CascadeChatViewController: View {
 
     private var lang: AppLanguage { store.appearancePreferences.language }
 
+    /// Spoken host name for the header subtitle. The v3 subtitle only shows `repo · branch`, so the
+    /// VoiceOver label is the one place the runtime is announced: a paired Cloud chat would otherwise
+    /// read as plain "Antigravity" and sound like a local host. Matches the popover's "Antigravity Cloud".
+    private var activeHostAccessibilityName: String {
+        let display = activeHostDisplayName
+        guard isActiveSessionCloud else { return display }
+        let cloudName = lang.t("Antigravity Cloud", "Antigravity 云端")
+        if display == "Antigravity" { return cloudName }
+        if display.hasSuffix("· Antigravity") {
+            return String(display.dropLast("Antigravity".count)) + cloudName
+        }
+        return display
+    }
+
     private var activeHostDisplayName: String {
         if isActiveSessionCloud {
             let base = (store.hasPairedBackend || store.isLiveBackendConnected) ? "Antigravity" : lang.t("Cloud", "云端")
@@ -1134,6 +1148,13 @@ public struct CascadeChatViewController: View {
         #if canImport(UIKit)
         if forceSettle {
             scrollBookkeeping.haltScrollDeceleration()
+            // A tap on the button means no finger is on the list. If a drag ended without its end
+            // callback (seen after the keyboard was dismissed by that drag), the stale flag would make
+            // every settle pass below return early and leave the button showing above the composer.
+            if let timelineController = scrollBookkeeping.timelineController,
+               !timelineController.isFingerOnList {
+                scrollBookkeeping.isUserScrolling = false
+            }
         }
         #endif
         if forceSettle {
@@ -1180,7 +1201,9 @@ public struct CascadeChatViewController: View {
                 scrollBookkeeping.isForceSettlingAutoScroll = false
                 scrollBookkeeping.settlingSnapCount = 0
             }
-            let settleDelaysMs = shouldAnimateLive ? [60, 180] : [20, 60]
+            // An explicit tap gets one later pass too: a layout pass after the first two (rows that
+            // finish measuring, or the keyboard frame settling) can leave the tail under the composer.
+            let settleDelaysMs = (shouldAnimateLive ? [60, 180] : [20, 60]) + (forceSettle ? [300] : [])
             for (idx, delayMs) in settleDelaysMs.enumerated() {
                 try? await Task.sleep(for: .milliseconds(delayMs))
                 guard !Task.isCancelled,
@@ -4068,8 +4091,8 @@ public struct CascadeChatViewController: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(
                     branchLabel.isEmpty
-                        ? "\(projectLabel), \(activeHostDisplayName)"
-                        : "\(projectLabel), \(branchLabel), \(activeHostDisplayName)"
+                        ? "\(projectLabel), \(activeHostAccessibilityName)"
+                        : "\(projectLabel), \(branchLabel), \(activeHostAccessibilityName)"
                 )
                 .accessibilityIdentifier("btn-chat-header-host-info")
                 .popover(
@@ -6252,6 +6275,12 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             }
         }
         reportOcclusionIfNeeded(deferCallback: true)
+    }
+
+    /// True while a finger is on the list. A tap on the scroll-to-bottom button is not one.
+    var isFingerOnList: Bool {
+        guard let collectionView else { return false }
+        return collectionView.isDragging || collectionView.isTracking
     }
 
     func haltScrollDeceleration() {

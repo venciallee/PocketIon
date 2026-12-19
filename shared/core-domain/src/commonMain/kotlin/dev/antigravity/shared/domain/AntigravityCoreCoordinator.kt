@@ -2654,6 +2654,9 @@ public class AntigravityCoreCoordinator(
         if (uri.startsWith("file://") && !AntigravityCloudDetector.isPlaygroundScratchUri(uri)) {
             return false
         }
+        if (effectiveSummary == null) {
+            conversationSyncStore.sentConversationRuntime(cascadeId)?.let { return it.isCloud }
+        }
         val allProjects = (workspaceStore.state.value.projects + conversationSyncStore.state.value.projects)
             .distinctBy { it.id }
         if (effectiveSummary == null) {
@@ -5579,8 +5582,13 @@ public class AntigravityCoreCoordinator(
             allProjects.firstOrNull { !it.isNoProject && (it.id == selectedProjId || it.name == selectedProjId) }
                 ?: allProjects.firstOrNull { !it.isNoProject && (it.runtime == ProjectRuntimeTarget.CLOUD) == resolvedCloud }
         }
-        val fallbackProjectSlug = summary?.projectSlug ?: fallbackProj?.id.orEmpty()
-        val fallbackWorkspaceUri = summary?.workspaceUri ?: fallbackProj?.workspaceUri.orEmpty()
+        val sentRuntime = if (summary == null) conversationSyncStore.sentConversationRuntime(cascadeId) else null
+        val fallbackProjectSlug = summary?.projectSlug
+            ?: sentRuntime?.projectSlug?.takeIf { it.isNotBlank() }
+            ?: fallbackProj?.id.orEmpty()
+        val fallbackWorkspaceUri = summary?.workspaceUri
+            ?: sentRuntime?.workspaceUri?.takeIf { it.isNotBlank() }
+            ?: fallbackProj?.workspaceUri.orEmpty()
 
         val resolvedTargetUuid = if (resolvedCloud) {
             instanceUuidOverride
@@ -6700,6 +6708,49 @@ public class AntigravityCoreCoordinator(
             }?.localProjectId
     }
 
+    /**
+     * Remembers what a send knew about the conversation it just created, so code that finds no
+     * summary for it yet doesn't guess Cloud vs local from global selection, which may be stale.
+     * See [ConversationSyncStore.SentConversationRuntime].
+     */
+    private fun rememberSentConversationRuntime(
+        cascadeId: String,
+        workspaceUri: String,
+        projectWorkspaceUri: String,
+        isCloud: Boolean,
+        cloudProjectId: String?,
+        localProjectId: String?,
+        originInstanceUuid: String?,
+    ) {
+        val wantedUris = listOf(workspaceUri, projectWorkspaceUri)
+            .map { it.trim().trimEnd('/').lowercase() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        val allProjects = (workspaceStore.state.value.projects + conversationSyncStore.state.value.projects)
+            .distinctBy { it.id }
+            .filter { !it.isNoProject && (it.runtime == ProjectRuntimeTarget.CLOUD) == isCloud }
+        val project = allProjects.firstOrNull { !localProjectId.isNullOrBlank() && it.localProjectId == localProjectId }
+            ?: allProjects.firstOrNull { !cloudProjectId.isNullOrBlank() && it.cloudProjectId == cloudProjectId }
+            ?: wantedUris.firstNotNullOfOrNull { uri ->
+                allProjects.firstOrNull { proj ->
+                    proj.workspaceUri.trim().trimEnd('/').equals(uri, ignoreCase = true) &&
+                        (isCloud || originInstanceUuid.isNullOrBlank() || proj.originInstanceUuid.isNullOrBlank() ||
+                            proj.originInstanceUuid == originInstanceUuid)
+                }
+            }
+        conversationSyncStore.rememberSentConversationRuntime(
+            cascadeId = cascadeId,
+            runtime = ConversationSyncStore.SentConversationRuntime(
+                isCloud = isCloud,
+                workspaceUri = workspaceUri.ifBlank { project?.workspaceUri.orEmpty() },
+                projectSlug = project?.id.orEmpty(),
+                cloudProjectId = (cloudProjectId ?: project?.cloudProjectId)?.takeIf { it.isNotBlank() },
+                localProjectId = (localProjectId ?: project?.localProjectId)?.takeIf { it.isNotBlank() },
+                originInstanceUuid = originInstanceUuid?.takeIf { it.isNotBlank() },
+            ),
+        )
+    }
+
     public fun isHostOnlineForSummary(summary: CascadeSummary?): Boolean {
         val conn = connectionStore.state.value
         if (!conn.hasPairedBackend) return true
@@ -7058,6 +7109,15 @@ public class AntigravityCoreCoordinator(
             onCascadeIdAllocated = { oldId, newId ->
                 if (newId.isNotBlank() && newId != oldId) {
                     conversationSyncStore.replaceCascadeId(oldId, newId)
+                    rememberSentConversationRuntime(
+                        cascadeId = newId,
+                        workspaceUri = effectiveWorkspaceUriForSend,
+                        projectWorkspaceUri = workspaceUri,
+                        isCloud = effectiveIsCloud,
+                        cloudProjectId = cloudProjectId,
+                        localProjectId = if (resolvedWorktreeBaseBranch != null) null else effectiveLocalProjectId,
+                        originInstanceUuid = pinnedLocalInstanceUuid,
+                    )
                     orchestrationStore.migrateCascadeId(oldId, newId)
                     settingsStore.migrateConversationModelSelection(oldId, newId)
                     optimisticSendActiveUntilMsByCascadeId.update { prev ->

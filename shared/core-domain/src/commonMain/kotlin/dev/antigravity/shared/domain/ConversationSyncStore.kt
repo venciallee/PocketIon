@@ -93,6 +93,9 @@ public class ConversationSyncStore(
     private val _state = MutableStateFlow(ConversationSyncState())
     public val state: StateFlow<ConversationSyncState> = _state.asStateFlow()
 
+    /** See [SentConversationRuntime]. */
+    private val sentConversationRuntimes = MutableStateFlow<Map<String, SentConversationRuntime>>(emptyMap())
+
     private data class PendingPinOverride(
         val isPinned: Boolean,
         val expiresAtEpochMs: Long,
@@ -1925,14 +1928,18 @@ public class ConversationSyncStore(
                         cachedStepCascadeIds = nextCached,
                     )
                 }
-                val resolvedCloud = isCloudHint || AntigravityCloudDetector.isCloudWorkspaceUri(defaultWorkspaceUri, cascadeId = cascadeId)
+                val sentRuntime = sentConversationRuntime(cascadeId)
+                val synthWorkspaceUri = sentRuntime?.workspaceUri?.takeIf { it.isNotBlank() } ?: defaultWorkspaceUri
+                val resolvedCloud = sentRuntime?.isCloud
+                    ?: (isCloudHint || AntigravityCloudDetector.isCloudWorkspaceUri(defaultWorkspaceUri, cascadeId = cascadeId))
                 val synthTitle = derivedTitle?.takeIf { it.isNotBlank() } ?: CascadeSummaryTitleResolver.UNTITLED_FALLBACK
-                val synthSlug = defaultProjectSlug.ifBlank { AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME }
+                val synthSlug = (sentRuntime?.projectSlug?.takeIf { it.isNotBlank() } ?: defaultProjectSlug)
+                    .ifBlank { AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME }
                 val synthesized = CascadeSummary(
                     cascadeId = cascadeId,
                     title = synthTitle,
                     projectSlug = synthSlug,
-                    workspaceUri = defaultWorkspaceUri,
+                    workspaceUri = synthWorkspaceUri,
                     status = CortexStepStatus.DONE,
                     stepCount = coveredStepCount,
                     currentStepIndex = maxOf(1, coveredStepCount),
@@ -1940,7 +1947,9 @@ public class ConversationSyncStore(
                     updatedAtEpochMs = steps.lastOrNull()?.createdAtEpochMs?.takeIf { it > 0L } ?: currentTimeMillis(),
                     statusSubtitle = "$coveredStepCount steps",
                     isCloud = resolvedCloud,
-                    originInstanceUuid = if (resolvedCloud) null else worker?.originInstanceUuid ?: host?.instanceId,
+                    cloudProjectId = if (resolvedCloud) sentRuntime?.cloudProjectId else null,
+                    localProjectId = if (resolvedCloud) null else sentRuntime?.localProjectId,
+                    originInstanceUuid = if (resolvedCloud) null else sentRuntime?.originInstanceUuid ?: worker?.originInstanceUuid ?: host?.instanceId,
                     originHostName = if (resolvedCloud) "Antigravity" else if (worker != null) worker.originHostName else host?.hostname,
                     hasResolvedTitle = !derivedTitle.isNullOrBlank(),
                 )
@@ -2134,9 +2143,15 @@ public class ConversationSyncStore(
                         CortexStepStatus.DONE
                     }
                 isRunning = nextStatus == CortexStepStatus.IN_PROGRESS || nextStatus == CortexStepStatus.PENDING
-                val resolvedCloud = isCloudHint || AntigravityCloudDetector.isCloudWorkspaceUri(defaultWorkspaceUri, cascadeId = cascadeId)
+                // A conversation this device just created knows its own runtime; the caller's
+                // hints can come from stale global selection.
+                val sentRuntime = sentConversationRuntime(cascadeId)
+                val synthWorkspaceUri = sentRuntime?.workspaceUri?.takeIf { it.isNotBlank() } ?: defaultWorkspaceUri
+                val resolvedCloud = sentRuntime?.isCloud
+                    ?: (isCloudHint || AntigravityCloudDetector.isCloudWorkspaceUri(defaultWorkspaceUri, cascadeId = cascadeId))
                 val synthTitle = derivedTitle?.takeIf { it.isNotBlank() } ?: CascadeSummaryTitleResolver.PLACEHOLDER_TITLE
-                val synthSlug = defaultProjectSlug.ifBlank { AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME }
+                val synthSlug = (sentRuntime?.projectSlug?.takeIf { it.isNotBlank() } ?: defaultProjectSlug)
+                    .ifBlank { AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME }
                 val effectiveWaitingList = buildList {
                     waitingStep?.let { add(it) }
                     addAll(extraWaitingSteps)
@@ -2145,7 +2160,7 @@ public class ConversationSyncStore(
                     cascadeId = cascadeId,
                     title = synthTitle,
                     projectSlug = synthSlug,
-                    workspaceUri = defaultWorkspaceUri,
+                    workspaceUri = synthWorkspaceUri,
                     status = nextStatus,
                     stepCount = effectiveCount,
                     currentStepIndex = maxOf(1, effectiveCount),
@@ -2158,6 +2173,9 @@ public class ConversationSyncStore(
                     ),
                     pendingInteractionTitle = effectiveWaitingList.lastOrNull()?.let { WaitingInteractionPreviewFormatter.formatPreview(it) },
                     isCloud = resolvedCloud,
+                    cloudProjectId = if (resolvedCloud) sentRuntime?.cloudProjectId else null,
+                    localProjectId = if (resolvedCloud) null else sentRuntime?.localProjectId,
+                    originInstanceUuid = sentRuntime?.originInstanceUuid,
                     originHostName = if (resolvedCloud) "Antigravity" else null,
                     hasResolvedTitle = !derivedTitle.isNullOrBlank(),
                     pendingWaitingSteps = effectiveWaitingList,
@@ -2300,6 +2318,46 @@ public class ConversationSyncStore(
             )
             prev.copy(summaries = sorted)
         }
+    }
+
+    /**
+     * What a send on this device knew about a conversation it just created: runtime, workspace,
+     * project and host.
+     *
+     * A client can keep a brand-new draft on its own side only (iOS does), so when StartCascade
+     * hands back the server id there may be no summary here yet. Until the server's summary
+     * arrives, code that finds no summary falls back to global selection (host scope, selected
+     * project), which can be stale, for example a Cloud scope picked earlier, and would turn a new
+     * local chat into a Cloud one. Those fallbacks ask this first.
+     */
+    public data class SentConversationRuntime(
+        val isCloud: Boolean,
+        val workspaceUri: String,
+        val projectSlug: String,
+        val cloudProjectId: String? = null,
+        val localProjectId: String? = null,
+        val originInstanceUuid: String? = null,
+    )
+
+    public fun rememberSentConversationRuntime(cascadeId: String, runtime: SentConversationRuntime) {
+        if (cascadeId.isBlank()) return
+        sentConversationRuntimes.update { prev ->
+            val trimmed = if (prev.size >= MAX_SENT_CONVERSATION_RUNTIMES && cascadeId !in prev) {
+                prev - prev.keys.first()
+            } else {
+                prev
+            }
+            (trimmed - cascadeId) + (cascadeId to runtime)
+        }
+    }
+
+    public fun sentConversationRuntime(cascadeId: String): SentConversationRuntime? {
+        if (cascadeId.isBlank()) return null
+        val known = sentConversationRuntimes.value
+        known[cascadeId]?.let { return it }
+        return known.entries.firstOrNull { (id, _) ->
+            AntigravityCloudDetector.matchesCascadeIdentifier(id, cascadeId)
+        }?.value
     }
 
     public fun replaceCascadeId(oldId: String, newId: String) {
@@ -3465,6 +3523,8 @@ public class ConversationSyncStore(
     public companion object {
         public const val STALE_SYNC_RUNNING_COPY_EN: String = "Last synced while running"
         public const val STALE_SYNC_RUNNING_COPY_ZH: String = "上次同步时任务正在运行"
+
+        private const val MAX_SENT_CONVERSATION_RUNTIMES: Int = 64
 
         /**
          * Formats the subtitle for a conversation summary with stale-sync awareness:

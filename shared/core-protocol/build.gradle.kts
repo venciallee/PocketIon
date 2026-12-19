@@ -1,3 +1,5 @@
+import org.gradle.api.tasks.testing.AbstractTestTask
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -33,5 +35,16 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
             implementation("io.ktor:ktor-client-mock:${libs.versions.ktor.get()}")
         }
+    }
+}
+
+// Print assertion messages and causes for failing tests. Without this a Kotlin/Native failure
+// shows only "kotlin.AssertionError at Exceptions.kt:14" in the CI log.
+tasks.withType<AbstractTestTask>().configureEach {
+    testLogging {
+        exceptionFormat = TestExceptionFormat.FULL
+        showExceptions = true
+        showCauses = true
+        showStackTraces = true
     }
 }

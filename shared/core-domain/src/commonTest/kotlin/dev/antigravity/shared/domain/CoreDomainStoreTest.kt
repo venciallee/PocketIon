@@ -63,6 +63,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+/** Longer than the handshake sibling-harvest window (25ms; 500ms on loopback relays), shorter than its 1s minimum RPC budget. */
+private const val DEFERRED_PRIMARY_TRAJECTORY_DELAY_MS: Long = 600L
+
 class CoreDomainStoreTest {
 
     @Test
@@ -411,7 +414,8 @@ class CoreDomainStoreTest {
                     }
                     path.endsWith("/ProxyCommand") -> {
                         val bodyText = runCatching { request.body.toByteArray().decodeToString() }.getOrDefault("")
-                        val jsonPayload = countMutex.withLock {
+                        val isTrajectoryCall = bodyText.contains("GetAllCascadeTrajectories")
+                        val (jsonPayload, isFirstTrajectoryCall) = countMutex.withLock {
                             when {
                                 bodyText.contains("GetWorkspaceInfos") -> {
                                     workspaceCalls += 1
@@ -419,19 +423,25 @@ class CoreDomainStoreTest {
                                         """{"workspaces":[]}"""
                                     } else {
                                         """{"workspaces":[{"workspaceUri":"file:///Users/dev/payments","displayName":"payments"}]}"""
-                                    }
+                                    } to false
                                 }
-                                bodyText.contains("GetAllCascadeTrajectories") -> {
+                                isTrajectoryCall -> {
                                     trajectoryCalls += 1
-                                    if (trajectoryCalls <= 1) {
-                                        // Call 1 is the initial handshake's local Desktop trajectory fetch (Cloud never hits Desktop ProxyCommand)
-                                        """{"trajectorySummaries":{}}"""
-                                    } else {
-                                        """{"trajectorySummaries":{"cas-bg-1":{"summary":"Background Hydrated Chat","stepCount":6,"status":"CORTEX_STEP_STATUS_DONE","workspaces":[{"workspaceFolderAbsoluteUri":"file:///Users/dev/payments"}]}}}"""
-                                    }
+                                    """{"trajectorySummaries":{"cas-bg-1":{"summary":"Background Hydrated Chat","stepCount":6,"status":"CORTEX_STEP_STATUS_DONE","workspaces":[{"workspaceFolderAbsoluteUri":"file:///Users/dev/payments"}]}}}""" to
+                                        (trajectoryCalls == 1)
                                 }
-                                else -> """{"projects":[]}"""
+                                else -> """{"projects":[]}""" to false
                             }
+                        }
+                        if (isFirstTrajectoryCall) {
+                            // The handshake's primary GetAllCascadeTrajectories is slow: GetWorkspaceInfos wins target
+                            // verification immediately, the trajectory branch misses the sibling-harvest window
+                            // (25ms, or 500ms on loopback relays), and the handshake returns with summaries deferred.
+                            // Since #573 the post-connect hydration reuses this still in-flight primary call instead of
+                            // issuing a second RPC, so the data must come from this call. A fixed "first call empty"
+                            // mock made the test depend on whether the trajectory branch beat the 25ms harvest window,
+                            // which flaked on the slower iOS simulator.
+                            delay(DEFERRED_PRIMARY_TRAJECTORY_DELAY_MS)
                         }
                         val b64 = ByteString.of(*jsonPayload.encodeToByteArray()).base64()
                         respond(
@@ -467,7 +477,8 @@ class CoreDomainStoreTest {
                 startSummaryStream = false,
             )
             assertEquals("MacBook Pro", handshake.resolvedHostname)
-            assertTrue(handshake.summaries.isEmpty(), "Initial handshake must simulate deferred empty summaries")
+            assertTrue(handshake.summaries.isEmpty(), "Initial handshake must defer summaries while the trajectory RPC is in flight")
+            assertFalse(handshake.initialSyncCompleted, "Deferred summaries must leave the initial sync incomplete")
 
             // Wait for the deferred background sync launched by onHandshakeSucceeded to populate summaries.
             var hydrated = false
@@ -478,7 +489,13 @@ class CoreDomainStoreTest {
                 }
                 delay(50L)
             }
-            assertTrue(hydrated, "Background hydration must populate summaries when initial handshake returned empty")
+            val (wsCalls, trajCalls) = countMutex.withLock { workspaceCalls to trajectoryCalls }
+            assertTrue(
+                hydrated,
+                "Background hydration must populate summaries when initial handshake returned empty " +
+                    "(workspaceCalls=$wsCalls, trajectoryCalls=$trajCalls, " +
+                    "summaries=${coordinator.syncState.value.summaries.map { it.cascadeId }})",
+            )
         }
     }
 
@@ -1904,6 +1921,83 @@ class CoreDomainStoreTest {
         val finalSummary = syncStore.state.value.summaries.first { it.cascadeId == cid }
         assertEquals(CortexStepStatus.DONE, finalSummary.status)
         assertEquals(2, finalSummary.stepCount)
+    }
+
+    @Test
+    fun testSentConversationRuntimeWinsOverStaleCloudHintsWhenSynthesizingSummary() = runTest {
+        val syncStore = ConversationSyncStore(
+            scope = this,
+            projectionStorage = InMemoryProjectionStorage(),
+        )
+        val cid = "cid-live-created-abc-1"
+        syncStore.rememberSentConversationRuntime(
+            cascadeId = cid,
+            runtime = ConversationSyncStore.SentConversationRuntime(
+                isCloud = false,
+                workspaceUri = "file:///Users/dev/sample_app_ai",
+                projectSlug = "sample_app_ai",
+                localProjectId = "local-sample",
+                originInstanceUuid = "host-1",
+            ),
+        )
+        // Remembering adds no summary; the first one still comes from the server's steps.
+        assertTrue(syncStore.state.value.summaries.none { it.cascadeId == cid })
+
+        // The step sync for a conversation it can't find passes hints guessed from global state;
+        // here that guess is a stale Cloud project.
+        val step0 = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 0,
+            type = CortexStepType.USER_INPUT,
+            status = CortexStepStatus.DONE,
+            userInput = "Read the README",
+        )
+        syncStore.reconcileLiveRunStatus(
+            cid,
+            listOf(step0),
+            runStatus = "CASCADE_RUN_STATUS_RUNNING",
+            isCloudHint = true,
+            defaultProjectSlug = "cloud:iOSAntigravity",
+            defaultWorkspaceUri = "cloud://venciallee/iOSAntigravity",
+        )
+        val synthesized = syncStore.state.value.summaries.single { it.cascadeId == cid }
+        assertFalse(synthesized.isCloud)
+        assertEquals("file:///Users/dev/sample_app_ai", synthesized.workspaceUri)
+        assertEquals("sample_app_ai", synthesized.projectSlug)
+        assertEquals("local-sample", synthesized.localProjectId)
+        assertEquals("host-1", synthesized.originInstanceUuid)
+        assertEquals(null, synthesized.cloudProjectId)
+        assertEquals(null, synthesized.originHostName)
+    }
+
+    @Test
+    fun testReconcileWithoutSentRuntimeStillUsesCallerHints() = runTest {
+        val syncStore = ConversationSyncStore(
+            scope = this,
+            projectionStorage = InMemoryProjectionStorage(),
+        )
+        val cid = "cid-opened-from-elsewhere-1"
+        assertEquals(null, syncStore.sentConversationRuntime(cid))
+        assertEquals(null, syncStore.sentConversationRuntime(" "))
+        val step0 = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 0,
+            type = CortexStepType.USER_INPUT,
+            status = CortexStepStatus.DONE,
+            userInput = "Hello",
+        )
+        syncStore.reconcileLiveRunStatus(
+            cid,
+            listOf(step0),
+            runStatus = "CASCADE_RUN_STATUS_RUNNING",
+            isCloudHint = true,
+            defaultProjectSlug = "cloud:iOSAntigravity",
+            defaultWorkspaceUri = "cloud://venciallee/iOSAntigravity",
+        )
+        val synthesized = syncStore.state.value.summaries.single { it.cascadeId == cid }
+        assertTrue(synthesized.isCloud)
+        assertEquals("cloud://venciallee/iOSAntigravity", synthesized.workspaceUri)
+        assertEquals("cloud:iOSAntigravity", synthesized.projectSlug)
     }
 
     @Test

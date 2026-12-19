@@ -18,9 +18,65 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
     private var recordedFeedbackEvents: [[String: String]] = []
     private var automationsRefreshCount = 0
     private var searchWorkspaceFilesRequests: [[String: String]] = []
+    private let cascadeIdRunToken = String(UUID().uuidString.prefix(8)).lowercased()
+    /// Live mutations must move `lastModifiedTime` forward like a real Desktop. The fixed values
+    /// used before went backwards (approval 09:07, then PC messages 09:05); in Batch #38 the turns
+    /// injected after the approval never reached the chat, while the first PC message (time moving
+    /// forward) did. Caller holds `lock`.
+    private var liveModificationTick = 0
+    private func nextLiveModifiedTime() -> String {
+        liveModificationTick += 1
+        let totalSeconds = 5 * 60 + liveModificationTick
+        return String(format: "2026-11-11T09:%02d:%02d.000000000Z", totalSeconds / 60, totalSeconds % 60)
+    }
     private var searchWorkspaceFilesServerError = false
     private var searchWorkspaceFilesUnsupported = false
     private var recordedSentMessageBodies: [String] = []
+    /// Ring buffer of recent requests for `[UITEST-DIAG]` output. Batch E2E only exposes the text
+    /// log, so when a live-sync assertion fails this shows which RPCs the app actually made.
+    private var requestLog: [String] = []
+    private let requestLogStart = Date()
+
+    func requestLogSnapshot(matching filter: String? = nil, last count: Int = 40) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        let rows = filter.map { needle in requestLog.filter { $0.contains(needle) } } ?? requestLog
+        return rows.suffix(count).joined(separator: " | ")
+    }
+
+    private func recordRequest(path: String, bodyData: Data, statusCode: Int, responseBody: Data) {
+        let method = path.split(separator: "/").last.map(String.init) ?? path
+        let body = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+        var fields: [String] = []
+        let interaction = body["interaction"] as? [String: Any]
+        if let cid = (body["cascadeId"] as? String) ?? (interaction?["trajectoryId"] as? String) {
+            fields.append("cid=\(cid)")
+        }
+        if method == "StreamAgentStateUpdates", bodyData.count > 5,
+           let streamBody = try? JSONSerialization.jsonObject(with: bodyData.dropFirst(5)) as? [String: Any],
+           let cid = streamBody["conversationId"] as? String {
+            fields.append("cid=\(cid) bytes=\(responseBody.count)")
+        }
+        if let start = body["startIndex"] { fields.append("start=\(start)") }
+        if let end = body["endIndex"] { fields.append("end=\(end)") }
+        if let uris = body["workspaceUris"] { fields.append("ws=\(uris)") }
+        if method == "GetCascadeTrajectorySteps",
+           let resp = try? JSONSerialization.jsonObject(with: responseBody) as? [String: Any],
+           let steps = resp["steps"] as? [Any] {
+            fields.append("got=\(steps.count)")
+        }
+        if method == "JetboxSubscribeToSummaries" || method == "GetAllCascadeTrajectories" {
+            let counts = summariesMap.keys.sorted().compactMap { key -> String? in
+                guard key.hasPrefix("cid-sample-review") || key.hasPrefix("cid-live-created") else { return nil }
+                return "\(key)#\(summariesMap[key]?["stepCount"] ?? "?")"
+            }
+            fields.append("sum=\(counts.joined(separator: ","))")
+        }
+        let elapsed = String(format: "%.1f", Date().timeIntervalSince(requestLogStart))
+        let row = "t+\(elapsed) \(method) \(statusCode)" + (fields.isEmpty ? "" : " " + fields.joined(separator: " "))
+        requestLog.append(row)
+        if requestLog.count > 400 { requestLog.removeFirst(requestLog.count - 400) }
+    }
 
     func searchWorkspaceFilesCount() -> Int {
         lock.lock()
@@ -356,7 +412,7 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         if var summary = summariesMap[cascadeId] {
             summary["stepCount"] = steps.count
             summary["status"] = "CASCADE_RUN_STATUS_DONE"
-            summary["lastModifiedTime"] = "2026-11-11T09:05:00.000000000Z"
+            summary["lastModifiedTime"] = nextLiveModifiedTime()
             summariesMap[cascadeId] = summary
         }
     }
@@ -387,7 +443,7 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         if var summary = summariesMap[cascadeId] {
             summary["stepCount"] = steps.count
             summary["status"] = "CASCADE_RUN_STATUS_WAITING_FOR_USER"
-            summary["lastModifiedTime"] = "2026-11-11T09:06:00.000000000Z"
+            summary["lastModifiedTime"] = nextLiveModifiedTime()
             summariesMap[cascadeId] = summary
         }
         return waitingIdx
@@ -457,6 +513,9 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         let bodyData = rawData.subdata(in: bodyStart..<min(rawData.count, bodyStart + expectedBodyBytes))
 
         let (statusCode, contentType, responseBody) = routeRequest(path: path, bodyData: bodyData)
+        lock.lock()
+        recordRequest(path: path, bodyData: bodyData, statusCode: statusCode, responseBody: responseBody)
+        lock.unlock()
         var headerLines = "HTTP/1.1 \(statusCode) OK\r\n"
         headerLines += "Content-Type: \(contentType)\r\n"
         headerLines += "Content-Length: \(responseBody.count)\r\n"
@@ -488,6 +547,16 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
 
         let jsonBody = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
 
+        // The KMP client asks for steps as binary protobuf first. This mock only speaks JSON, so it
+        // answers the way a JSON-only Desktop does: 415. The app then records proto as unsupported for
+        // this host and retries with JSON. Answering 200 with an empty JSON body (Batch #40) decoded as
+        // "no steps", so a long thread kept showing "Syncing latest messages..." forever.
+        if path.hasSuffix("/GetCascadeTrajectorySteps"),
+           !bodyData.isEmpty,
+           (try? JSONSerialization.jsonObject(with: bodyData)) == nil {
+            return (415, "text/plain", Data("unsupported media type: application/proto".utf8))
+        }
+
         if path.hasSuffix("/JetboxSubscribeToSummaries") {
             lock.lock()
             let payloadDict: [String: Any] = ["updates": summariesMap, "deletes": []]
@@ -497,6 +566,48 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
             var lenBE = UInt32(jsonBytes.count).bigEndian
             withUnsafeBytes(of: &lenBE) { frame.append(contentsOf: $0) }
             frame.append(jsonBytes)
+            frame.append(contentsOf: [0x02, 0x00, 0x00, 0x00, 0x02])
+            frame.append(contentsOf: "{}".utf8)
+            return (200, "application/connect+json", frame)
+        }
+
+        // A real Desktop answers StreamAgentStateUpdates with a snapshot of the conversation's steps.
+        // This mock used to answer `200 {"ok":true}`, which is not a Connect frame, so every stream
+        // ended with nothing. After three such streams the app stopped streaming and, with the chat
+        // idle, never fetched again: in Batch #43 the long-thread replies injected after approval
+        // never arrived. Send one snapshot frame and end the stream, as Desktop does on open.
+        if path.hasSuffix("/StreamAgentStateUpdates") {
+            var requestJson = bodyData
+            if requestJson.count >= 5, requestJson[requestJson.startIndex] <= 0x01 {
+                requestJson = requestJson.dropFirst(5)
+            }
+            let streamRequest = (try? JSONSerialization.jsonObject(with: requestJson) as? [String: Any]) ?? [:]
+            let cid = (streamRequest["conversationId"] as? String) ?? (streamRequest["cascadeId"] as? String) ?? ""
+            lock.lock()
+            let steps = trajectoriesByCascadeId[cid] ?? []
+            let runStatus = (summariesMap[cid]?["status"] as? String) ?? "CASCADE_RUN_STATUS_IDLE"
+            lock.unlock()
+            var frame = Data()
+            if !cid.isEmpty {
+                let update: [String: Any] = [
+                    "update": [
+                        "conversationId": cid,
+                        "status": runStatus,
+                        "mainTrajectoryUpdate": [
+                            "stepsUpdate": [
+                                "indices": Array(0..<steps.count),
+                                "totalLength": steps.count,
+                                "steps": steps
+                            ]
+                        ]
+                    ]
+                ]
+                let jsonBytes = (try? JSONSerialization.data(withJSONObject: update)) ?? Data("{}".utf8)
+                frame.append(0x00)
+                var lenBE = UInt32(jsonBytes.count).bigEndian
+                withUnsafeBytes(of: &lenBE) { frame.append(contentsOf: $0) }
+                frame.append(jsonBytes)
+            }
             frame.append(contentsOf: [0x02, 0x00, 0x00, 0x00, 0x02])
             frame.append(contentsOf: "{}".utf8)
             return (200, "application/connect+json", frame)
@@ -642,7 +753,12 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
             responseDict = ["sidecarId": sid, "ok": true]
         } else if path.hasSuffix("/StartCascade") {
             createdCounter += 1
-            let newId = "cid-live-created-\(createdCounter)"
+            // Real Desktop cascade ids are UUIDs and never repeat. A per-server token keeps ids unique
+            // across tests: the app's on-disk projection cache survives relaunches, and in Batch #38 the
+            // `cid-live-created-1` that testComposeFAB made in the Cloud project was reused by the next
+            // test's new local chat, which then rendered as a Cloud session (header iOSAntigravity,
+            // no file search for `@read`).
+            let newId = "cid-live-created-\(cascadeIdRunToken)-\(createdCounter)"
             let wsUris = (jsonBody["workspaceUris"] as? [String]) ?? ["file:///Users/dev/sample_app_ai"]
             let wsUri = wsUris.first ?? "file:///Users/dev/sample_app_ai"
             summariesMap[newId] = [
@@ -723,7 +839,7 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
             if var summary = summariesMap[cid] {
                 summary["stepCount"] = steps.count
                 summary["status"] = "CASCADE_RUN_STATUS_DONE"
-                summary["lastModifiedTime"] = "2026-11-11T09:07:00.000000000Z"
+                summary["lastModifiedTime"] = nextLiveModifiedTime()
                 summariesMap[cid] = summary
             }
             responseDict = ["accepted": true]
@@ -738,6 +854,39 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
 
 @MainActor
 final class AntigravityInteractiveUITests: XCTestCase {
+
+    /// CI diagnostics: Batch E2E only exposes the text log, so dump the foreground app's
+    /// accessibility hierarchy once per test at the first recorded failure. This turns a bare
+    /// "No matches found" into the identifiers that were actually on screen.
+    /// `record(_:)` is nonisolated, so this flag is too; XCTest calls it on the main thread.
+    /// Up to three dumps per test: later failures in the same test (with continueAfterFailure)
+    /// often have a different cause than the first one.
+    nonisolated(unsafe) private var hierarchyDumpsForCurrentTest = 0
+
+    override func setUp() {
+        super.setUp()
+        hierarchyDumpsForCurrentTest = 0
+    }
+
+    override func record(_ issue: XCTIssue) {
+        if hierarchyDumpsForCurrentTest < 3 {
+            hierarchyDumpsForCurrentTest += 1
+            // Only Sendable values cross into the main-actor closure (Swift 6 region isolation).
+            let header = "=== [UITEST-HIERARCHY] \(name) — failure #\(hierarchyDumpsForCurrentTest): \(issue.compactDescription) ==="
+            MainActor.assumeIsolated {
+                Self.dumpForegroundHierarchy(header: header)
+            }
+        }
+        super.record(issue)
+    }
+
+    private static func dumpForegroundHierarchy(header: String) {
+        let app = XCUIApplication()
+        guard app.state == .runningForeground else { return }
+        print(header)
+        print(app.debugDescription)
+        print("=== [UITEST-HIERARCHY-END] ===")
+    }
 
     private func launchLiveApp(serverPort: UInt16, hostName: String = "MacBook-Pro-Live") -> XCUIApplication {
         let app = XCUIApplication()
@@ -870,16 +1019,19 @@ final class AntigravityInteractiveUITests: XCTestCase {
             heroGreeting.waitForExistence(timeout: 5),
             "New Conversation Home must render hero greeting"
         )
+        // v3 hero: the signed-in name moved to the eyebrow above the greeting ("Welcome back, <name>").
+        let heroSubtitle = app.descendants(matching: .any)["home-hero-subtitle"].firstMatch
+        XCTAssertTrue(heroSubtitle.waitForExistence(timeout: 5), "New Conversation Home must render hero eyebrow")
         let resolvedNamePredicate = NSPredicate(format: "label CONTAINS[c] %@", "Vencial")
-        let resolvedNameExpectation = XCTNSPredicateExpectation(predicate: resolvedNamePredicate, object: heroGreeting)
+        let resolvedNameExpectation = XCTNSPredicateExpectation(predicate: resolvedNamePredicate, object: heroSubtitle)
         XCTAssertEqual(
             XCTWaiter.wait(for: [resolvedNameExpectation], timeout: 10),
             .completed,
-            "Live hero greeting must display the signed-in user name from GetUserStatus (saw: \(heroGreeting.label))"
+            "Live hero eyebrow must display the signed-in user name from GetUserStatus (saw: \(heroSubtitle.label))"
         )
         XCTAssertFalse(
-            heroGreeting.label.contains("Alex"),
-            "Live hero greeting must never show hardcoded mock name 'Alex' (saw: \(heroGreeting.label))"
+            heroSubtitle.label.contains("Alex") || heroGreeting.label.contains("Alex"),
+            "Live hero must never show hardcoded mock name 'Alex' (saw: \(heroSubtitle.label) / \(heroGreeting.label))"
         )
         attachScreenshot(named: "01_Live_Agents_Home")
 
@@ -930,9 +1082,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let displayOptionsButton = app.buttons["btn-display-options"]
         XCTAssertTrue(displayOptionsButton.waitForExistence(timeout: 5))
         displayOptionsButton.tap()
-        let groupByRow = app.buttons["row-group-by"]
-        XCTAssertTrue(groupByRow.waitForExistence(timeout: 5))
-        groupByRow.tap()
+        // v3 Display Options: `row-group-by` is an inline segmented control (Project / Host / None);
+        // `Host` groups the drawer into Local (per device) and Cloud runtime sections.
+        let groupByRow = app.descendants(matching: .any)["row-group-by"].firstMatch
+        XCTAssertTrue(groupByRow.waitForExistence(timeout: 5), "Display Options must present inline Group by control")
+        let groupByHostOption = app.buttons["group-opt-host"]
+        XCTAssertTrue(groupByHostOption.waitForExistence(timeout: 4), "Group by control must expose group-opt-host")
+        groupByHostOption.tap()
         let doneButton = app.buttons["sheet-done-btn"]
         XCTAssertTrue(doneButton.waitForExistence(timeout: 5))
         doneButton.tap()
@@ -1104,8 +1260,18 @@ final class AntigravityInteractiveUITests: XCTestCase {
                 assistantReply: "第 \(turn) 轮回复完成：已确认长对话内容足够超过一屏高度，向上滑动时下方内容会被输入框遮住并触发悬浮向下箭头。"
             )
         }
+        let longThreadArrived = waitForTextContaining("第 4 轮回复完成", in: app, timeout: 12)
+        if !longThreadArrived {
+            // Tell "never streamed in" apart from "streamed but did not auto-scroll".
+            let first = waitForTextContaining("第 1 轮", in: app, timeout: 1)
+            let chatList = app.descendants(matching: .any)["chat-steps-list"].firstMatch
+            if chatList.exists { chatList.swipeUp(velocity: .fast); chatList.swipeUp(velocity: .fast) }
+            let afterManualScroll = waitForTextContaining("第 4 轮回复完成", in: app, timeout: 3)
+            print("[UITEST-DIAG] long-thread miss: turn1Visible=\(first) foundAfterManualScroll=\(afterManualScroll) chatListExists=\(chatList.exists)")
+            print("[UITEST-DIAG] long-thread requests: \(server.requestLogSnapshot(last: 80))")
+        }
         XCTAssertTrue(
-            waitForTextContaining("第 4 轮回复完成", in: app, timeout: 12),
+            longThreadArrived,
             "Injected long-thread replies must stream in and auto-scroll to the bottom"
         )
         let scrollToBottomButton = app.buttons["btn-scroll-to-bottom"]
@@ -1552,20 +1718,28 @@ final class AntigravityInteractiveUITests: XCTestCase {
             app.buttons["chat-diff-pill"].exists,
             "UE v3 chat header must not show standalone +128/-14 nav diff pill"
         )
-        let chatMoreButton = app.buttons["btn-chat-more"]
+        // UE v3 Simple: the overflow button is `btn-chat-more-menu` and opens the custom
+        // `chat-more-menu-popover`; each row carries a stable `chat-menu-*` identifier.
+        let chatMoreButton = app.buttons["btn-chat-more-menu"]
         XCTAssertTrue(
             chatMoreButton.waitForExistence(timeout: 5),
             "Chat header must expose top-right overflow menu button"
         )
         chatMoreButton.tap()
-        let renameMenuItem = app.buttons["Rename"]
+        let chatMenuPopover = app.descendants(matching: .any)["chat-more-menu-popover"].firstMatch
+        XCTAssertTrue(chatMenuPopover.waitForExistence(timeout: 4), "Tapping ••• must open the chat overflow popover")
+        let renameMenuItem = app.buttons["chat-menu-rename"]
+        let pinMenuItem = app.buttons["chat-menu-pin"]
+        let archiveMenuItem = app.buttons["chat-menu-archive"]
+        let copyIdMenuItem = app.buttons["chat-menu-copy-id"]
         XCTAssertTrue(
             renameMenuItem.waitForExistence(timeout: 4),
             "Chat overflow menu must include Rename"
         )
-        XCTAssertTrue(app.buttons["Pin"].exists || app.buttons["Unpin"].exists, "Chat overflow menu must include Pin/Unpin")
-        XCTAssertTrue(app.buttons["Archive"].exists || app.buttons["Unarchive"].exists, "Chat overflow menu must include Archive/Unarchive")
-        XCTAssertTrue(app.buttons["Copy ID"].exists, "Chat overflow menu must include concise single-line Copy ID")
+        XCTAssertTrue(pinMenuItem.exists, "Chat overflow menu must include Pin/Unpin")
+        XCTAssertTrue(archiveMenuItem.exists, "Chat overflow menu must include Archive/Unarchive")
+        XCTAssertTrue(copyIdMenuItem.exists, "Chat overflow menu must include concise single-line Copy ID")
+        XCTAssertEqual(copyIdMenuItem.label, "Copy ID", "Copy ID row must keep its concise single-line title")
         for removedTitle in [
             "Conversation Overview",
             "Copy Conversation ID",
@@ -1577,30 +1751,29 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Refresh Trajectory Steps",
         ] {
             XCTAssertFalse(
-                app.buttons[removedTitle].exists,
+                chatMenuPopover.buttons[removedTitle].exists,
                 "Simplified chat overflow menu must not contain '\(removedTitle)'"
             )
         }
-        // Toggle Pin -> reopen menu and verify it flips to Unpin, then open Artifacts via `•••` (or header fallback) and close cleanly
-        if app.buttons["Pin"].exists {
-            app.buttons["Pin"].tap()
+        // Toggle Pin -> reopen menu and verify it flips to Unpin, then open Artifacts (first row of `•••`) and close cleanly
+        if pinMenuItem.label == "Pin" {
+            pinMenuItem.tap()
             XCTAssertTrue(waitForNonExistence(renameMenuItem, timeout: 3))
             chatMoreButton.tap()
+            XCTAssertTrue(pinMenuItem.waitForExistence(timeout: 4))
+            // Poll the live label: an NSPredicate expectation on an XCUIElement can miss the
+            // change and time out even though the menu already shows "Unpin" (Batch #37).
             XCTAssertTrue(
-                app.buttons["Unpin"].waitForExistence(timeout: 4),
-                "Tapping Pin in chat overflow menu must flip the action to Unpin"
+                waitForLabel(of: pinMenuItem, toEqual: "Unpin", timeout: 4),
+                "Tapping Pin in chat overflow menu must flip the action to Unpin (saw: \(pinMenuItem.label))"
             )
         }
-        let artifactsMenuItem = app.buttons.matching(NSPredicate(format: "identifier == 'btn-chat-menu-artifacts' OR label BEGINSWITH 'Artifacts'")).firstMatch
-        if artifactsMenuItem.waitForExistence(timeout: 2) {
-            artifactsMenuItem.tap()
-        } else {
-            app.buttons["Copy ID"].tap()
-            XCTAssertTrue(waitForNonExistence(renameMenuItem, timeout: 3))
-            let chatArtifactsFallback = app.buttons["btn-chat-artifacts"]
-            XCTAssertTrue(chatArtifactsFallback.waitForExistence(timeout: 4), "Artifacts entry must be accessible from chat menu or header")
-            chatArtifactsFallback.tap()
-        }
+        let artifactsMenuItem = app.buttons["chat-menu-artifacts"]
+        XCTAssertTrue(
+            artifactsMenuItem.waitForExistence(timeout: 4),
+            "Artifacts entry must be the first row of the chat overflow menu"
+        )
+        artifactsMenuItem.tap()
         let artifactsSheet = app.descendants(matching: .any)["sheet_conversation_overview"].firstMatch
         XCTAssertTrue(
             artifactsSheet.waitForExistence(timeout: 5),
@@ -1994,8 +2167,9 @@ final class AntigravityInteractiveUITests: XCTestCase {
             closeAddContextButton.waitForExistence(timeout: 5),
             "Tapping composer '+' button must present AddContextSheetView responsively without freezing"
         )
-        XCTAssertTrue(app.buttons["ctx-menu-model"].waitForExistence(timeout: 5), "AddContextSheetView must expose ctx-menu-model")
         XCTAssertTrue(app.buttons["ctx-menu-permission"].waitForExistence(timeout: 5), "AddContextSheetView must expose ctx-menu-permission")
+        // #517 moved Model out of `+` into the expanded composer's inline chip (`composer-btn-model`, checked below once typing expands it).
+        XCTAssertFalse(app.buttons["ctx-menu-model"].exists, "Model now lives in the inline composer-btn-model chip, not in AddContextSheetView")
         closeAddContextButton.tap()
         let micButton = app.buttons["composer-btn-mic"]
         XCTAssertTrue(micButton.waitForExistence(timeout: 5))
@@ -2035,9 +2209,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         if voiceErrorBanner.exists {
             voiceErrorBanner.tap()
         }
+        // Two-state composer (#517): an empty draft shows Mic in the trailing slot, and Send only appears once there is something to send.
         let sendButton = app.buttons["composer-btn-send"]
-        XCTAssertTrue(sendButton.waitForExistence(timeout: 5))
-        XCTAssertFalse(sendButton.isEnabled, "Send button must stay disabled when draft text is empty")
+        XCTAssertTrue(micButton.waitForExistence(timeout: 5), "Empty Home draft must show composer-btn-mic in the trailing slot")
+        XCTAssertFalse(sendButton.exists, "Send must not be offered while the draft is empty")
         XCTAssertFalse(
             app.buttons["home-runtime-toggle"].exists,
             "Redundant top-right cloud/local toggle button must not appear in Home composer"
@@ -2077,10 +2252,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Selecting 'No Project' must hide home-branch-selector"
         )
 
-        projectSelector.tap()
-        let localProjectOption = app.buttons["sample_app_ai"].firstMatch
-        XCTAssertTrue(localProjectOption.waitForExistence(timeout: 5), "Local project sample_app_ai must appear in project selector menu")
-        localProjectOption.tap()
+        selectHomeProject("sample_app_ai", selector: projectSelector, in: app)
         XCTAssertTrue(
             homeBranchSelector.waitForExistence(timeout: 4),
             "Selecting a named project must restore home-branch-selector"
@@ -2088,9 +2260,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         addContextButton.tap()
         XCTAssertTrue(homePermRow.waitForExistence(timeout: 5))
+        // v2 UE: the local default preset is titled "Request Review" (Settings marks it with a "Default" chip).
         XCTAssertTrue(
-            homePermRow.label.localizedCaseInsensitiveContains("Default"),
-            "Switching to a local project must update AddContext Permission row to Default (got '\(homePermRow.label)')"
+            homePermRow.label.localizedCaseInsensitiveContains("Request Review")
+                || homePermRow.label.localizedCaseInsensitiveContains("Default"),
+            "Switching to a local project must update AddContext Permission row to the local default preset (got '\(homePermRow.label)')"
         )
         homePermRow.tap()
         let homeAutoRow = app.buttons["permission-row-auto"]
@@ -2112,14 +2286,22 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Selecting Auto in PermissionsSheetView must immediately update AddContext Permission row (got '\(homePermRow.label)')"
         )
 
-        // 2b. Verify v2 native Model bottom sheet & in-sheet Usage sub-page drill-down (opened via `+` -> Model)
-        let modelRow = app.buttons["ctx-menu-model"]
-        XCTAssertTrue(modelRow.waitForExistence(timeout: 5))
+        // 2b. Verify v2 native Model bottom sheet & in-sheet Usage sub-page drill-down.
+        // Since #517 the sheet opens from the expanded composer's inline model chip, not from `+`.
+        let closeAddContextForModel = app.buttons["btn-close-add-context"].firstMatch
+        if closeAddContextForModel.waitForExistence(timeout: 3) {
+            closeAddContextForModel.tap()
+        }
+        let modelChipInput = app.descendants(matching: .any)["composer-text-input"].firstMatch
+        XCTAssertTrue(modelChipInput.waitForExistence(timeout: 5))
+        focusComposerInput(modelChipInput, in: app)
+        let modelRow = app.buttons["composer-btn-model"].firstMatch
+        XCTAssertTrue(modelRow.waitForExistence(timeout: 5), "Focused Home composer must expand and show composer-btn-model")
         modelRow.tap()
         let modelSheet = app.descendants(matching: .any)["model-picker-sheet"].firstMatch
         XCTAssertTrue(
             modelSheet.waitForExistence(timeout: 5),
-            "Tapping ctx-menu-model inside '+' sheet must open the v2 native Model bottom sheet"
+            "Tapping composer-btn-model must open the v2 native Model bottom sheet"
         )
         attachScreenshot(named: "04a1_Live_Model_Sheet_Claude_Style")
 
@@ -2218,6 +2400,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
             sendButton.waitForExistence(timeout: 5) && sendButton.isEnabled,
             "Typing into the composer must enable the Send button"
         )
+        XCTAssertTrue(
+            app.buttons["composer-btn-model"].firstMatch.waitForExistence(timeout: 5),
+            "Expanded composer (holding a draft) must expose the inline composer-btn-model chip"
+        )
         attachScreenshot(named: "04b_Live_Composer_Typing_Send_Morph")
         sendButton.tap()
 
@@ -2265,12 +2451,20 @@ final class AntigravityInteractiveUITests: XCTestCase {
         }
         XCTAssertTrue(positiveDispatched, "Thumbs Up must dispatch RecordAnalyticsEvent(feedbackKind: positive)")
 
-        // Tap Thumbs Down -> switches selection & dispatches negative feedback
+        // Tap Thumbs Down -> switches selection & dispatches negative feedback.
+        // The Thumbs Up toast grows the reply row and the pinned list re-settles, which can move the
+        // buttons under a tap that lands in the same moment (Batch run on bc6e2075). Tap once more
+        // after the row settles if the first tap changed nothing.
+        let negativeSelected = {
+            (thumbsDown.value as? String) == "selected" && (thumbsUp.value as? String) == "unselected"
+        }
         thumbsDown.tap()
+        if !waitUntilCondition(timeout: 2.0, predicate: negativeSelected), (thumbsUp.value as? String) == "selected" {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+            thumbsDown.tap()
+        }
         XCTAssertTrue(
-            waitUntilCondition(timeout: 3.0) {
-                (thumbsDown.value as? String) == "selected" && (thumbsUp.value as? String) == "unselected"
-            },
+            waitUntilCondition(timeout: 3.0, predicate: negativeSelected),
             "Tapping Thumbs Down must switch selection from positive to negative"
         )
         let negativeDispatched = waitUntilCondition(timeout: 4.0) {
@@ -2289,10 +2483,17 @@ final class AntigravityInteractiveUITests: XCTestCase {
         attachScreenshot(named: "04_Live_Composed_And_Streamed_Reply")
 
         // Verify long-pressing the user bubble exposes Rewind and presents the Confirm Undo sheet
-        let sentUserBubble = app.staticTexts["Verify live Simulator tap and send"].firstMatch
+        // Target the bubble container: the nav title carries the same label as the prompt text.
+        let sentUserBubble = app.descendants(matching: .any)["step-user-0"].firstMatch
         XCTAssertTrue(sentUserBubble.waitForExistence(timeout: 5))
-        sentUserBubble.press(forDuration: 1.0)
+        sentUserBubble.press(forDuration: 1.2)
         let rewindMenuBtn = app.buttons["Rewind"].firstMatch
+        // A long press that starts while the reply is still scrolling in sometimes opens no menu
+        // (scoped run 50227697967), so press once more before failing.
+        if !rewindMenuBtn.waitForExistence(timeout: 3) {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+            sentUserBubble.press(forDuration: 1.4)
+        }
         XCTAssertTrue(
             rewindMenuBtn.waitForExistence(timeout: 5),
             "Long-pressing a user bubble must expose Rewind in the context menu"
@@ -2353,8 +2554,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertFalse(app.buttons["theme-preset-nord"].exists, "Theme swatch presets must not render in Settings")
         XCTAssertFalse(app.buttons["theme-preset-everforest"].exists, "Theme swatch presets must not render in Settings")
 
-        // 2. Switch to Light Mode, Dark Mode, and back to Light Mode
+        // 2. Switch to Light Mode, Dark Mode, and back to Light Mode.
+        // The first tap can land while the Settings push transition is still settling
+        // (Batch #34 saw it dropped once, then pass on retry), so allow one re-tap.
         lightButton.tap()
+        if !waitForAppearanceOptionSelected(lightButton, timeout: 2) {
+            lightButton.tap()
+        }
         XCTAssertTrue(
             waitForAppearanceOptionSelected(lightButton, timeout: 4),
             "Tapping appearance-mode-light must select Light Mode in Appearance"
@@ -2496,13 +2702,15 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         XCTAssertTrue(app.buttons["row-settings-permissions"].waitForExistence(timeout: 5))
         app.buttons["row-settings-permissions"].tap()
-        let permissionsDefaultButton = app.buttons["settings-permission-default"]
+        // v2/v3 UE: the local "Default" preset is Request Review (`AgentPermissionPreset.defaultPreset(isRemote: false)`);
+        // the old `default` row no longer renders on the This Mac/PC tab.
+        let permissionsDefaultButton = app.buttons["settings-permission-request_review"]
         scrollUntilHittable(permissionsDefaultButton, in: app, maxSwipes: 4, avoidBottomInset: 40)
         XCTAssertTrue(permissionsDefaultButton.waitForExistence(timeout: 5))
         permissionsDefaultButton.tap()
         XCTAssertTrue(
             waitForAppearanceOptionSelected(permissionsDefaultButton, timeout: 4),
-            "Restoring Default permission must mark settings-permission-default as selected"
+            "Restoring the default permission must mark settings-permission-request_review as selected"
         )
         app.buttons["btn-settings-subpage-back"].tap()
 
@@ -2533,9 +2741,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
         // Wait for both the NavigationStack push and sidebar drawer close settle (520ms)
         // to finish before synthesizing the interactive content-area right-swipe pop.
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-        performContentSwipeBack(in: app)
-        if !sidebarButton.waitForExistence(timeout: 2.5) {
-            performContentSwipeBack(in: app)
+        // A synthesized drag that starts on a row boundary is sometimes not recognized as a
+        // content pop (Batch #35/#37), so try up to three heights before asserting.
+        for dy in [0.5, 0.62, 0.38] where !sidebarButton.exists {
+            performContentSwipeBack(in: app, dy: dy)
+            if sidebarButton.waitForExistence(timeout: 2.5) { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         }
         XCTAssertTrue(
             sidebarButton.waitForExistence(timeout: 5),
@@ -2567,7 +2778,16 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         welcomeSettingsBtn.tap()
         XCTAssertTrue(welcomePushedSettingsBack.waitForExistence(timeout: 5))
-        performContentSwipeBack(in: welcomeApp)
+        // Same settle-and-retry as the Home path above: a swipe that lands while the push is still
+        // animating is dropped by the navigation stack.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        // Batch #40: both swipes at mid-height were swallowed, likely by a horizontal control in the
+        // Settings list under that point. Retry at other heights before failing.
+        for dy in [0.5, 0.78, 0.32] as [CGFloat] {
+            performContentSwipeBack(in: welcomeApp, dy: dy)
+            if welcomeSettingsBtn.waitForExistence(timeout: 2.5) { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        }
         XCTAssertTrue(
             welcomeSettingsBtn.waitForExistence(timeout: 5),
             "Content-area right-swipe on Settings pushed from Welcome must pop cleanly back to Welcome"
@@ -2617,9 +2837,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
         // 5. Verify Mark All as Read uses live unread count (not hardcoded 3 unread) and drops to 0 unread
         let markAllReadButton = app.buttons["btn-mark-all-read"]
         XCTAssertTrue(markAllReadButton.waitForExistence(timeout: 4))
-        XCTAssertFalse(
-            markAllReadButton.label.contains("3 unread"),
-            "Live Display Options must bind to real store.unreadCount instead of hardcoded 3 unread"
+        // The fixture can genuinely have 3 unread conversations, so "label != 3 unread" was not a
+        // binding check (it failed whenever the live count happened to be 3). The label must show a
+        // live count, and Mark All as Read must drop it to 0, which a hardcoded value cannot do.
+        XCTAssertNotNil(
+            markAllReadButton.label.range(of: #"\d+ unread"#, options: .regularExpression),
+            "Live Display Options must show the live store.unreadCount (got '\(markAllReadButton.label)')"
         )
         markAllReadButton.tap()
         XCTAssertTrue(
@@ -2631,8 +2854,9 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let resetButton = app.buttons["sheet-reset-btn"]
         XCTAssertTrue(resetButton.waitForExistence(timeout: 4))
         resetButton.tap()
+        // v3 Display Options shows the default sort as the segment `Updated` (`sort-opt-last-updated`).
         XCTAssertTrue(
-            waitForTextContaining("Last Updated", in: app, timeout: 4),
+            waitForAppearanceOptionSelected(app.buttons["sort-opt-last-updated"], timeout: 4),
             "Tapping Reset must restore default sort field 'Last Updated'"
         )
 
@@ -2713,11 +2937,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         switchHomeHostScope(in: app, toMenuItemTitle: "All Hosts (Cloud & Local)")
         let projectSelector = app.descendants(matching: .any)["home-project-selector"].firstMatch
         XCTAssertTrue(projectSelector.waitForExistence(timeout: 5))
-        projectSelector.tap()
-        let localProjectOption = app.buttons["sample_app_ai"].firstMatch
-        XCTAssertTrue(localProjectOption.waitForExistence(timeout: 5), "Local project sample_app_ai must appear in project selector menu")
-        localProjectOption.tap()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        selectHomeProject("sample_app_ai", selector: projectSelector, in: app)
 
         // 1. Home bare `/` floats above branch selector, shows Actions + enabled custom Skill, hides disabled skill & /compact & /new
         focusComposerInput(composerInput, in: app)
@@ -2728,8 +2948,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
                 softwareKeyboard.frame.minY + 4,
                 "Home composer text input must stay visible above the software keyboard"
             )
+            // Two-state composer (#517): with an empty draft the trailing slot is Mic, not Send.
+            let trailingAction = app.buttons["composer-btn-mic"].firstMatch
+            XCTAssertTrue(trailingAction.waitForExistence(timeout: 3), "Focused empty Home composer must show composer-btn-mic")
             XCTAssertLessThanOrEqual(
-                sendButton.frame.maxY,
+                trailingAction.frame.maxY,
                 softwareKeyboard.frame.minY + 4,
                 "Home composer toolbar must stay visible above the software keyboard"
             )
@@ -2925,6 +3148,16 @@ final class AntigravityInteractiveUITests: XCTestCase {
             focusComposerInput(chatInput, in: app)
             chatInput.typeText("@read")
         }
+        if !readmeRow.waitForExistence(timeout: 6) {
+            // Batch #37: the popup stayed open with no rows and no SearchWorkspaceFiles("read")
+            // reached the host. Log it, then re-type the last character so the composer emits a
+            // fresh text change, which is what a user would do.
+            let missHeader = app.buttons["btn-chat-header-host-info"].firstMatch
+            let missTitles = app.descendants(matching: .any).matching(identifier: "chat-nav-title")
+                .allElementsBoundByIndex.map(\.label)
+            print("[UITEST-DIAG] @read mention miss: header='\(missHeader.exists ? missHeader.label : "<none>")' navTitles=\(missTitles) searchReqs=\(server.searchWorkspaceFilesRequestsSnapshot()) requests=\(server.requestLogSnapshot(last: 30))")
+            chatInput.typeText(XCUIKeyboardKey.delete.rawValue + "d")
+        }
         let readmeFound = readmeRow.waitForExistence(timeout: 6)
         if !readmeFound {
             let inputVal = (chatInput.value as? String) ?? "<nil>"
@@ -2933,6 +3166,19 @@ final class AntigravityInteractiveUITests: XCTestCase {
             let visibleMentionIds = app.buttons.allElementsBoundByIndex
                 .map(\.identifier)
                 .filter { $0.hasPrefix("mention-") }
+            // Batch #43/#44: the new local chat's header read as the Cloud project. The host popover
+            // shows the resolved host and workspace path, which says which project object the chat
+            // resolved to (draft, summary or Home selection).
+            let failHeader = app.buttons["btn-chat-header-host-info"].firstMatch
+            if failHeader.exists {
+                failHeader.tap()
+                let hostPopover = app.descendants(matching: .any)["chat-host-info-popover"].firstMatch
+                let popoverTexts = hostPopover.waitForExistence(timeout: 3)
+                    ? hostPopover.staticTexts.allElementsBoundByIndex.map(\.label)
+                    : []
+                print("[UITEST-DIAG] @read miss host popover: \(popoverTexts)")
+                if hostPopover.exists { failHeader.tap() }
+            }
             XCTFail(
                 "Expected mention-row-file:README.md after typing '@read' in Active Chat "
                     + "(inputValue=\(inputVal), mentionPopupExists=\(mentionPopup.exists), "
@@ -3059,7 +3305,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
             RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         }
-        let captionSendNowBtn = app.buttons["btn-queued-send-now"].firstMatch
+        let captionSendNowBtn = app.buttons["btn-queued-inline-send-now"].firstMatch
         let sendNowFallbackBtn = app.buttons["Send now"].firstMatch
         if captionSendNowBtn.waitForExistence(timeout: 3) {
             captionSendNowBtn.tap()
@@ -3181,8 +3427,20 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(getStartedButton.waitForExistence(timeout: 8), "Disconnecting must present AntigravityWelcomeView")
 
         // 2. Open and dismiss the QR scanner modal sheet on Welcome to verify single `.sheet(item:)` lifecycle
-        getStartedButton.tap()
+        // Batch #38: right after Disconnect the Welcome screen was still in its entrance animation
+        // (welcome-screen frame scaled to 562x994) and the first Get Started tap was dropped. Wait for
+        // the layout to settle, then tap again once if the pairing options did not appear.
+        let welcomeScreen = app.descendants(matching: .any)["welcome-screen"].firstMatch
+        _ = waitUntilCondition(timeout: 3) {
+            getStartedButton.isHittable
+                && (!welcomeScreen.exists || welcomeScreen.frame.width <= app.windows.firstMatch.frame.width + 1)
+        }
         let scanQRButton = app.buttons["btn-welcome-scan-qr"]
+        getStartedButton.tap()
+        if !scanQRButton.waitForExistence(timeout: 3), getStartedButton.exists {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+            getStartedButton.tap()
+        }
         XCTAssertTrue(scanQRButton.waitForExistence(timeout: 5), "Get Started must reveal Pair via QR Code")
         scanQRButton.tap()
 
@@ -3405,16 +3663,101 @@ final class AntigravityInteractiveUITests: XCTestCase {
         }
     }
 
+    /// Taps `+` and waits for the Add Context menu. A tap that lands while Home is still settling
+    /// after a host or project switch is sometimes dropped (Batch #40), so it retries a few times.
+    @discardableResult
+    private func openAddContextMenu(_ button: XCUIElement, in app: XCUIApplication) -> Bool {
+        let menu = app.descendants(matching: .any)["add-context-live-menu"].firstMatch
+        for _ in 0..<3 {
+            button.tap()
+            if menu.waitForExistence(timeout: 3) { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        }
+        return menu.exists
+    }
+
     private func performEdgeSwipeBack(in app: XCUIApplication) {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
         start.press(forDuration: 0.02, thenDragTo: end)
     }
 
-    private func performContentSwipeBack(in app: XCUIApplication) {
-        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.5))
-        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5))
+    private func performContentSwipeBack(in app: XCUIApplication, dy: CGFloat = 0.5) {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: dy))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: dy))
         start.press(forDuration: 0.02, thenDragTo: end)
+    }
+
+    private func waitForLabel(of element: XCUIElement, toEqual expected: String, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if element.exists && element.label == expected { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        return element.exists && element.label == expected
+    }
+
+    /// Picks a project in the Home project selector menu and waits until the selector shows it.
+    /// A tap that lands while the menu is still animating in can be dropped, which left Home on
+    /// the cloud project and hid the Desktop-only Add Context rows (Batch #37).
+    private func selectHomeProject(
+        _ name: String,
+        selector projectSelector: XCUIElement,
+        in app: XCUIApplication,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let attempts = 3
+        for attempt in 0..<attempts {
+            projectSelector.tap()
+            let option = app.buttons[name].firstMatch
+            // The selector tap right after another menu closes is sometimes dropped (Batch #40), so
+            // only the last attempt fails the test when the menu row never shows.
+            guard option.waitForExistence(timeout: 5) else {
+                if attempt == attempts - 1 {
+                    XCTFail("Project \(name) must appear in Home project selector menu", file: file, line: line)
+                }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+                continue
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+            // The menu row can exist before it is laid out or while the menu still animates in:
+            // its frame is infinite or its activation point is invalid, and `tap()` then fails the
+            // test outright (Batch scoped runs 50219208043 and 50227697967). Wait for a hit point,
+            // then fall back to tapping the row's frame centre, and otherwise reopen the menu.
+            let hitDeadline = Date().addingTimeInterval(2.5)
+            while Date() < hitDeadline && !option.isHittable {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            }
+            let rowFrame = option.frame
+            if option.isHittable {
+                option.tap()
+            } else if rowFrame.width > 0, rowFrame.height > 0, rowFrame.midX.isFinite, rowFrame.midY.isFinite {
+                app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: rowFrame.midX, dy: rowFrame.midY))
+                    .tap()
+            } else {
+                if attempt == attempts - 1 {
+                    XCTFail("Project \(name) row in the Home project selector never became tappable", file: file, line: line)
+                }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+                continue
+            }
+            let deadline = Date().addingTimeInterval(3)
+            while Date() < deadline && !projectSelector.label.contains(name) {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            }
+            if projectSelector.label.contains(name) { break }
+            if attempt == attempts - 1 {
+                XCTFail(
+                    "Home project selector must switch to \(name) (still '\(projectSelector.label)')",
+                    file: file,
+                    line: line
+                )
+            }
+        }
+        // Let the menu collapse and the composer settle so the next tap gets a valid hit point.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
     }
 
     private func performSwipeCloseDrawer(in app: XCUIApplication) {
@@ -3469,13 +3812,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         let addContextButton = app.descendants(matching: .any)["composer-btn-add-context"].firstMatch
         XCTAssertTrue(addContextButton.waitForExistence(timeout: 5))
-        addContextButton.tap()
-
-        XCTAssertTrue(app.descendants(matching: .any)["add-context-live-menu"].waitForExistence(timeout: 5))
+        XCTAssertTrue(openAddContextMenu(addContextButton, in: app), "Tapping + must open the Add Context menu")
         XCTAssertTrue(app.buttons["ctx-row-pick-photos"].exists)
         XCTAssertTrue(app.buttons["ctx-row-attach-device-file"].exists)
         XCTAssertTrue(app.buttons["ctx-menu-mentions"].exists)
-        XCTAssertTrue(app.buttons["ctx-menu-actions"].exists)
+        // v2 UE board `v2-ios-sheet-context` (#482) dropped the Actions row from the iOS `+` menu; `/` is typed in the composer.
+        XCTAssertFalse(app.buttons["ctx-menu-actions"].exists, "iOS Add Context menu no longer has an Actions row")
         XCTAssertTrue(app.buttons["ctx-menu-browser"].exists)
         XCTAssertFalse(app.buttons["ctx-menu-files"].exists, "Cloud Add Context must hide Desktop Files")
         XCTAssertFalse(app.buttons["ctx-menu-folder"].exists, "Cloud Add Context must hide Desktop Folder")
@@ -3489,22 +3831,18 @@ final class AntigravityInteractiveUITests: XCTestCase {
         switchHomeHostScope(in: app, toMenuItemTitle: "All Hosts (Cloud & Local)")
         let projectSelector = app.descendants(matching: .any)["home-project-selector"].firstMatch
         XCTAssertTrue(projectSelector.waitForExistence(timeout: 5))
-        projectSelector.tap()
-        let localProjectOption = app.buttons["sample_app_ai"].firstMatch
-        XCTAssertTrue(localProjectOption.waitForExistence(timeout: 5), "Local project sample_app_ai must appear in project selector")
-        localProjectOption.tap()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        selectHomeProject("sample_app_ai", selector: projectSelector, in: app)
 
         // 1. Open '+' Add Context live menu on Desktop and verify all Remote Control Web-parity items
         //    (Drive stays hidden while the Google Drive plugin is unconfigured on the host; PR #337)
-        addContextButton.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["add-context-live-menu"].waitForExistence(timeout: 5))
+        XCTAssertTrue(openAddContextMenu(addContextButton, in: app), "Tapping + must open the Add Context menu")
         XCTAssertTrue(app.buttons["ctx-row-pick-photos"].exists)
         XCTAssertTrue(app.buttons["ctx-row-attach-device-file"].exists)
         XCTAssertTrue(app.buttons["ctx-menu-files"].exists)
         XCTAssertTrue(app.buttons["ctx-menu-folder"].exists)
         XCTAssertTrue(app.buttons["ctx-menu-mentions"].exists)
-        XCTAssertTrue(app.buttons["ctx-menu-actions"].exists)
+        // v2 UE board `v2-ios-sheet-context` (#482) dropped the Actions row from the iOS `+` menu; `/` is typed in the composer.
+        XCTAssertFalse(app.buttons["ctx-menu-actions"].exists, "iOS Add Context menu no longer has an Actions row")
         XCTAssertTrue(app.buttons["ctx-menu-browser"].exists)
         XCTAssertFalse(
             app.buttons["ctx-menu-drive"].exists,
@@ -3522,7 +3860,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(server.searchWorkspaceFilesCount(), 1)
 
         // 3. Drill into Folder -> select internal/tag/ -> Add to message
-        addContextButton.tap()
+        XCTAssertTrue(openAddContextMenu(addContextButton, in: app))
         XCTAssertTrue(app.buttons["ctx-menu-folder"].waitForExistence(timeout: 5))
         app.buttons["ctx-menu-folder"].tap()
         let folderRow = app.buttons["ctx-row-file:internal/tag/"].firstMatch
@@ -3532,7 +3870,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(waitForNonExistence(app.descendants(matching: .any)["add-context-workspace-picker"].firstMatch, timeout: 4))
 
         // 4. Tap Mentions -> closes sheet & opens floating composer-mention-popup with Google Drive row -> select Conversation
-        addContextButton.tap()
+        XCTAssertTrue(openAddContextMenu(addContextButton, in: app))
         XCTAssertTrue(app.buttons["ctx-menu-mentions"].waitForExistence(timeout: 5))
         app.buttons["ctx-menu-mentions"].tap()
         let mentionPopup = app.descendants(matching: .any)["composer-mention-popup"].firstMatch
@@ -3549,19 +3887,21 @@ final class AntigravityInteractiveUITests: XCTestCase {
         convRow.tap()
         XCTAssertTrue(waitForNonExistence(mentionPopup, timeout: 4))
 
-        // 4b. Tap Actions -> closes sheet & opens floating composer-slash-popup -> select /plan
-        addContextButton.tap()
-        XCTAssertTrue(app.buttons["ctx-menu-actions"].waitForExistence(timeout: 5))
-        app.buttons["ctx-menu-actions"].tap()
+        // 4b. Type `/` in the (still empty) composer -> floating composer-slash-popup -> select /plan.
+        // This is what the old `+` -> Actions row did for an empty draft before #482 removed that row on iOS.
+        let liveComposerInput = app.descendants(matching: .any)["composer-text-input"].firstMatch
+        XCTAssertTrue(liveComposerInput.waitForExistence(timeout: 5))
+        focusComposerInput(liveComposerInput, in: app)
+        liveComposerInput.typeText("/")
         let slashPopup = app.descendants(matching: .any)["composer-slash-popup"].firstMatch
-        XCTAssertTrue(slashPopup.waitForExistence(timeout: 6), "Tapping Actions must open live floating / slash command popup")
+        XCTAssertTrue(slashPopup.waitForExistence(timeout: 6), "Typing '/' must open live floating / slash command popup")
         let planItem = app.buttons["composer-slash-item-plan"].firstMatch
         XCTAssertTrue(planItem.waitForExistence(timeout: 4))
         planItem.tap()
         XCTAssertTrue(waitForNonExistence(slashPopup, timeout: 4))
 
         // 5. Tap Browser -> attaches removable /browser workflow pill
-        addContextButton.tap()
+        XCTAssertTrue(openAddContextMenu(addContextButton, in: app))
         XCTAssertTrue(app.buttons["ctx-menu-browser"].waitForExistence(timeout: 5))
         app.buttons["ctx-menu-browser"].tap()
         XCTAssertTrue(app.buttons["composer-workflow-chip"].waitForExistence(timeout: 5), "Tapping Browser must attach /browser workflow pill")
@@ -3670,14 +4010,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
 
         // 2. Tap caption "Send now" and confirm queued messages dispatch in FIFO order
-        let captionSendNow = app.buttons["btn-queued-send-now"].firstMatch
-        let sendNowLabelBtn = app.buttons["Send now"].firstMatch
-        if captionSendNow.waitForExistence(timeout: 4) {
-            captionSendNow.tap()
-        } else {
-            XCTAssertTrue(sendNowLabelBtn.waitForExistence(timeout: 4), "Queued caption must expose Send now")
-            sendNowLabelBtn.tap()
-        }
+        // UE v3 inline queue caption (`queued-inline-caption`) exposes `btn-queued-inline-send-now`.
+        let captionSendNow = app.buttons["btn-queued-inline-send-now"].firstMatch
+        XCTAssertTrue(captionSendNow.waitForExistence(timeout: 5), "Queued caption must expose btn-queued-inline-send-now")
+        captionSendNow.tap()
 
         let dispatchedInOrder = waitUntilCondition(timeout: 8.0) {
             let bodies = server.sentMessageBodiesSnapshot()

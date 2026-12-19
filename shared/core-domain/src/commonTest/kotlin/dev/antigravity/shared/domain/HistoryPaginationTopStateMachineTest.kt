@@ -381,6 +381,70 @@ class HistoryPaginationTopStateMachineTest {
     }
 
     @Test
+    fun testPromotedPrefetchAndCoalescedExplicitFinishingTogetherAlwaysEndIdle() = runTest {
+        // The promoted silent prefetch and the explicit request coalesced onto it finish on different
+        // threads at almost the same moment. Whichever publishes last must not leave LOADING_REMOTE
+        // behind from a stale view of the in-flight operations.
+        withContext(Dispatchers.Default) {
+            repeat(40) { iteration ->
+                val clock = FakeMonotonicClock(40_000L)
+                val engine = ChatHistoryScrollPagingEngine(
+                    policy = ChatHistoryPagingPolicy(monotonicClockMs = { clock.nowMs }),
+                    monotonicClockMs = { clock.nowMs },
+                    dispatcher = Dispatchers.Default,
+                    readCoordinator = ReadRequestCoordinator(monotonicClockMs = { clock.nowMs }, dispatcher = Dispatchers.Default),
+                    taskScheduler = UnifiedTaskNetworkScheduler(clockMs = { clock.nowMs }),
+                )
+                try {
+                    val cid = "cas-finish-race-$iteration"
+                    val rpcStarted = CompletableDeferred<Unit>()
+                    val rpcGate = CompletableDeferred<Unit>()
+                    val transport = RecordingPagingTransport(
+                        scope = defaultScope(cascadeId = cid),
+                        env = healthyWifiEnv(pageSteps = 50),
+                        initialVisible = makeSteps(cid, 300 until 350),
+                    ) { interval, _ ->
+                        rpcStarted.complete(Unit)
+                        rpcGate.await()
+                        makeSteps(cid, interval.startIndex until interval.endIndexExclusive)
+                    }
+                    fun pageRequest(source: ChatHistoryTriggerSource, apply: Boolean) = ChatHistoryPageRequest(
+                        cascadeId = cid,
+                        beforeStepIndex = 300,
+                        pageSize = 50,
+                        knownStepCount = 350,
+                        triggerSource = source,
+                        applyToVisibleTimeline = apply,
+                    )
+                    val silentJob = async {
+                        engine.requestEarlierHistoryPage(pageRequest(ChatHistoryTriggerSource.POST_ENTRY_IDLE, false), transport)
+                    }
+                    rpcStarted.await()
+                    assertTrue(engine.promoteInFlightPrefetchToUserWaiting(cid, 300, revealOnCompletion = true).promoted)
+                    val explicitJob = async {
+                        engine.requestEarlierHistoryPage(pageRequest(ChatHistoryTriggerSource.EXPLICIT_TOP_OR_RETRY, true), transport)
+                    }
+                    var spins = 0
+                    while (engine.readCoordinatorStats().inFlightCoalescedHits < 1L && spins < 500) {
+                        kotlinx.coroutines.delay(5L)
+                        spins += 1
+                    }
+                    rpcGate.complete(Unit)
+                    silentJob.await()
+                    explicitJob.await()
+                    assertEquals(
+                        HistoryPaginationPhase.IDLE,
+                        engine.topStateFor(cid).phase,
+                        "iteration $iteration left the top state loading after both requests finished",
+                    )
+                } finally {
+                    engine.close()
+                }
+            }
+        }
+    }
+
+    @Test
     fun testLocalExpand150msThresholdInstantRevealZeroFlickerVsDelayedLoading() {
         val clock = FakeMonotonicClock(50_000L)
         val policy = ChatHistoryPagingPolicy(monotonicClockMs = { clock.nowMs })
