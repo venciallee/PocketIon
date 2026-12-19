@@ -210,7 +210,13 @@ jobs:
         needs.adaptive-gatekeeper.outputs.is_release == 'true'
       )
     runs-on: xcode-27
-    timeout-minutes: 75
+    # One full pass (KMP iOS tests ~15m + app/UI-test build ~22m + 15 XCUITests ~29m + device
+    # build) already takes ~75m, so the old 75m ceiling cancelled every run before the XCUITest
+    # retry pass or Gate 3b could finish. The first run that got past the XCUITests (Batch on
+    # 64599d44) reached the Apple Watch suite at ~80m and needs ~30m more for the Watch boot,
+    # build, 11 Watch XCUITests with retries and screenshots, plus Gate 3b after that.
+    # A green run still takes only as long as it needs.
+    timeout-minutes: 150
     permissions:
       contents: read
 

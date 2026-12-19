@@ -2241,6 +2241,8 @@ class AdaptiveTrajectorySyncTest {
             val ready = CompletableDeferred<Unit>()
             val subscriber = CompletableDeferred<String>()
             val update = CompletableDeferred<String>()
+            val resized = mutableListOf<String>()
+            var nowMs = 10_000L
             fun frame(index: Int) = ConnectEnvelope.encode(
                 """{"update":{"mainTrajectoryUpdate":{"stepsUpdate":{"indices":[$index],"totalLength":200,"steps":[{"type":"CORTEX_STEP_TYPE_USER_INPUT","userInput":{"items":[{"text":"demo"}]}}]}}}}""".encodeToByteArray()
             )
@@ -2250,6 +2252,9 @@ class AdaptiveTrajectorySyncTest {
                 when {
                     request.url.encodedPath.endsWith("/StreamAgentStateUpdates") -> {
                         if (!subscriber.isCompleted) {
+                            assertTrue(body.contains("\"startIndex\":-50"))
+                            assertTrue(body.contains("\"initialGeneratorMetadatasPageBounds\":{\"startIndex\":-1}"))
+                            assertTrue(body.contains("\"initialExecutorMetadatasPageBounds\":{\"startIndex\":0,\"endIndexExclusive\":0}"))
                             subscriber.complete(body.substringAfter("\"subscriberId\":\"").substringBefore('"'))
                             channel.writeFully(frame(199))
                             respond(channel, HttpStatusCode.OK, headers)
@@ -2258,8 +2263,9 @@ class AdaptiveTrajectorySyncTest {
                         }
                     }
                     request.url.encodedPath.endsWith("/RequestAgentStatePageUpdate") -> {
+                        resized.add(body)
                         update.complete(body)
-                        channel.writeFully(frame(198))
+                        channel.writeFully(frame(if (body.contains("\"startIndex\":-100")) 100 else 198))
                         respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
                     }
                     else -> respond("", HttpStatusCode.NotFound)
@@ -2268,6 +2274,7 @@ class AdaptiveTrajectorySyncTest {
             val client = AntigravityKmpRpcClient(
                 host = testHost("worker-host"), csrfToken = "test", httpClientOverride = HttpClient(engine),
             )
+            client.monotonicClockMs = { nowMs }
             val job = launch {
                 client.streamAgentStateUpdates(cid).collect { ready.complete(Unit) }
             }
@@ -2278,6 +2285,15 @@ class AdaptiveTrajectorySyncTest {
                 assertTrue(update.isCompleted)
                 assertTrue(update.await().contains("\"subscriberId\":\"${subscriber.await()}\""))
                 assertTrue(update.await().contains("\"startIndex\":-50"))
+                assertEquals(listOf(100), client.fetchBoundedHistoryPage(cid, 100, 101).map { it.stepIndex })
+                assertTrue(resized.last().contains("\"startIndex\":-100"))
+                client.trimHistorySubscription(cid, 180)
+                assertEquals(2, resized.size, "opposite-direction cooldown")
+                nowMs += 1_000L
+                client.trimHistorySubscription(cid, 180)
+                assertEquals(3, resized.size)
+                assertTrue(resized.last().contains("\"startIndex\":-50"))
+                assertTrue(resized.all { it.contains(subscriber.await()) })
             } finally {
                 channel.flushAndClose()
                 job.cancel()

@@ -1541,7 +1541,7 @@ internal fun evaluateUnifiedRemoteHistoryPaging(
         )
     }
 
-    if (distanceToRemoteGapDp > remotePrefetchThresholdDp) {
+    if (distanceToRemoteGapDp > maxOf(600f, remotePrefetchThresholdDp)) {
         return ChatRemotePagingDecision(
             action = ChatRemotePagingActionKind.NONE,
             remotePrefetchThresholdDp = remotePrefetchThresholdDp,
@@ -1574,6 +1574,14 @@ internal fun evaluateUnifiedRemoteHistoryPaging(
  * - Failed boundary pause until explicit retry, dataVersion change, or boundary change.
  */
 internal class ChatRemoteRelaySessionTracker {
+    private var lastViewportChangeMs: Long? = null
+
+    fun allowViewportChange(nowMs: Long): Boolean {
+        if (lastViewportChangeMs?.let { nowMs - it in 0L until 100L } == true) return false
+        lastViewportChangeMs = nowMs
+        return true
+    }
+
     var activeScopeKey: ChatRemotePagingScopeKey? = null
         private set
     var inFlightBeforeStepIndex: Int? = null

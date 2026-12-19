@@ -49,6 +49,30 @@ public enum ChatHistoryTriggerSource: String, Sendable, Equatable {
 
 /// Unit 1: Server absolute step indices. Never conflate with local display items or layout rows.
 public struct StepWindowMetrics: Sendable, Equatable {
+    /// Never cross a gap, an actionable step, or a readable message on a follow-up read.
+    public static func processOnlyPrefix(_ steps: [CascadeStep], before: Int, remaining: Int) -> Int? {
+        guard let start = steps.first?.stepIndex, start > 0, start < before,
+              before - start <= remaining - 5, steps.count >= before - start else { return nil }
+        for offset in 0..<(before - start) {
+            let step = steps[offset]
+            if step.stepIndex != start + offset || step.isWaitingForUser ||
+                CascadeTimelineCompleteness.hasReadableBodyStep(step) { return nil }
+        }
+        return start
+    }
+
+    /// Only a known, continuous band of process steps can justify a larger request.
+    public static func hiddenOlderEdge(_ steps: [CascadeStep], before: Int) -> Int {
+        var hidden = 0
+        for step in steps.prefix(200) {
+            if step.stepIndex != before + hidden || step.isWaitingForUser
+                || CascadeTimelineCompleteness.hasReadableBodyStep(step) { break }
+            hidden += 1
+        }
+        return hidden
+    }
+
+
     /// Oldest server step index currently visible/loaded in the active timeline.
     public let oldestLoadedStepIndex: Int
     /// Oldest server step index contiguously covered in local cache (stopping at the first gap).
@@ -1560,7 +1584,7 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
             // Trigger speculative prefetch even when `hiddenLocalPrefixItemCount > 0`
             // IF total distance to the actual remote gap is within the ETA-based threshold!
             let etaWarrantsPrefetch = (etaToRemoteGapMs ?? Int64.max) <= prepTimeMs
-            if distanceToRemoteGap <= remoteThreshold || etaWarrantsPrefetch {
+            if distanceToRemoteGap <= max(600, remoteThreshold) || etaWarrantsPrefetch {
                 return RemotePrefetchPlan(
                     action: .prefetchToCache,
                     targetRange: range,

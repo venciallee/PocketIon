@@ -243,4 +243,16 @@ class QueuedMessageEditAndApprovalFlowTest {
             coordinator.close()
         }
     }
+
+    @Test
+    fun testQueuedFollowUpsQueuedTogetherNeverShareAnId() {
+        val store = OrchestrationAndSideChannelStore()
+        // Many of these land in the same millisecond, where a random 3-digit suffix alone
+        // collides often; more than 900 also needs the fallback suffix to terminate.
+        val items = (1..1200).map { n ->
+            assertNotNull(store.enqueueFollowUp(text = "Follow-up $n", cascadeId = "cas-ids"))
+        }
+        assertEquals(items.size, items.map { it.id }.toSet().size)
+        assertEquals(items.map { it.id }, store.queuedMessagesFor("cas-ids").map { it.id })
+    }
 }

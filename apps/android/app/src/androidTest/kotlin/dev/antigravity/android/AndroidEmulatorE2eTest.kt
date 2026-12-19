@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -55,11 +56,18 @@ class AndroidEmulatorE2eTest {
     @Test
     fun emulatorChatTaskCardAndBiometricGate() {
         launchVerifyScene("UE07_CHAT_AND_COMPOSER").use {
-            composeRule.onNodeWithTag("chat-diff-pill").assertIsDisplayed()
-            composeRule.onNodeWithTag("card-task-progress-7seg").assertIsDisplayed()
+            // UE v3 Simple (#543): the +/- diff pill moved into the ••• overflow menu and the
+            // task-progress card is no longer a top-level focus; mirror AndroidInteractiveE2eTest.
+            composeRule.onNodeWithTag("chat-diff-pill").assertDoesNotExist()
+            composeRule.onNodeWithTag("btn-chat-more").assertIsDisplayed()
+            composeRule.onNodeWithTag("card-artifact-plan").assertIsDisplayed()
             composeRule.onNodeWithTag("card-command-approval").assertIsDisplayed()
             composeRule.onNodeWithTag("composer-btn-add-context").assertIsDisplayed()
-            composeRule.onNodeWithTag("composer-btn-send").assertIsDisplayed()
+            val primaryActionTags = listOf("composer-btn-send", "composer-btn-stop")
+            assertTrue(
+                "Composer must expose its primary Send/Stop action",
+                primaryActionTags.any { composeRule.onAllNodesWithTag(it).fetchSemanticsNodes().isNotEmpty() },
+            )
         }
     }
 

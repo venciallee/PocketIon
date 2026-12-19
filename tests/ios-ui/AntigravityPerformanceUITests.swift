@@ -54,7 +54,7 @@ final class AntigravityPerformanceUITests: XCTestCase {
         app.launchArguments = ["--ui-verify", "agents-home", "--ui-appearance", "dark"]
         measure(metrics: [XCTApplicationLaunchMetric(waitUntilResponsive: true)], options: makeMeasureOptions()) {
             app.launch()
-            let sidebarButton = app.buttons["btn-sidebar"]
+            let sidebarButton = app.buttons[PocketIonAccessibilityID.Home.sidebarButton]
             XCTAssertTrue(sidebarButton.waitForExistence(timeout: 8.0))
         }
     }
@@ -67,13 +67,13 @@ final class AntigravityPerformanceUITests: XCTestCase {
         app.launchArguments = ["--ui-verify", "agents-home", "--ui-appearance", "dark"]
         app.launch()
 
-        let micButton = app.buttons["composer-btn-mic"]
+        let micButton = app.buttons[PocketIonAccessibilityID.Composer.mic]
         XCTAssertTrue(micButton.waitForExistence(timeout: 8.0))
 
         measure(metrics: makePerfMetrics(), options: makeMeasureOptions()) {
             micButton.tap()
-            let cancelButton = app.buttons["composer-btn-voice-cancel"]
-            let stopButton = app.buttons["composer-btn-voice-stop"]
+            let cancelButton = app.buttons[PocketIonAccessibilityID.Composer.voiceCancel]
+            let stopButton = app.buttons[PocketIonAccessibilityID.Composer.voiceStop]
             if cancelButton.waitForExistence(timeout: 2.5) {
                 cancelButton.tap()
             } else if stopButton.waitForExistence(timeout: 1.5) {
@@ -90,7 +90,7 @@ final class AntigravityPerformanceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-verify", "agents-home", "--ui-appearance", "dark"]
         app.launch()
-        XCTAssertTrue(app.buttons["btn-sidebar"].waitForExistence(timeout: 8.0))
+        XCTAssertTrue(app.buttons[PocketIonAccessibilityID.Home.sidebarButton].waitForExistence(timeout: 8.0))
 
         measure(metrics: makePerfMetrics(), options: makeMeasureOptions()) {
             let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5))
@@ -114,10 +114,10 @@ final class AntigravityPerformanceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-verify", "agents-home", "--ui-appearance", "dark"]
         app.launch()
-        XCTAssertTrue(app.buttons["btn-sidebar"].waitForExistence(timeout: 8.0))
+        XCTAssertTrue(app.buttons[PocketIonAccessibilityID.Home.sidebarButton].waitForExistence(timeout: 8.0))
 
         measure(metrics: makePerfMetrics(), options: makeMeasureOptions()) {
-            let addContextButton = app.buttons["composer-btn-add-context"]
+            let addContextButton = app.buttons[PocketIonAccessibilityID.Composer.addContext]
             if addContextButton.waitForExistence(timeout: 3.0) {
                 addContextButton.tap()
                 let modelRow = app.buttons["ctx-menu-model"]

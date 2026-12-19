@@ -677,6 +677,18 @@ public final class AntigravitySessionStore {
         if AntigravityCloudDetector.isCloudWorkspaceURI(selectedWorkspaceUri, cascadeId: cascadeId) {
             return true
         }
+        // A conversation that has no summary yet (just started from Home, before the server id's
+        // summary arrives) runs in the workspace it was started in. When that workspace is a known
+        // local project, the session is local even if `selectedProjectId` has not been reconciled yet
+        // and `selectedProject` falls back to a Cloud project (seen in Batch E2E after a Cloud chat:
+        // a local `sample_app_ai` chat rendered with the Cloud header and lost local @ file search).
+        let selectedUri = selectedWorkspaceUri.trimmingCharacters(in: .whitespacesAndNewlines)
+        if selectedUri.hasPrefix("file://"),
+           !AntigravityCloudDetector.isPlaygroundScratchURI(selectedUri),
+           let uriProject = projects.first(where: { $0.workspaceUri == selectedUri && !$0.isNoProject }),
+           uriProject.runtime != .cloud {
+            return false
+        }
         return isHomeSelectedProjectCloud
     }
 

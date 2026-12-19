@@ -1181,6 +1181,53 @@ public struct InlineCommandApprovalCardView: View {
 /// (UE v3 `v2-ios-steps-plan` / `v2_process.py` `plan()`).
 /// Displays a single transparent hairline box with one row per item — no card fill, no header,
 /// and no progress bar or count. Tapping the box opens plan review when `onOpenPlanReview` is provided.
+private struct StepPlanFourDotIndicatorView: View {
+    let isAnimated: Bool
+    let tint: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulsePhase: Bool = false
+
+    var body: some View {
+        let dotSize: CGFloat = 3.2
+        let spacing: CGFloat = 2.6
+        let animate = isAnimated && !reduceMotion
+        VStack(spacing: spacing) {
+            HStack(spacing: spacing) {
+                Circle()
+                    .fill(tint.opacity(animate && pulsePhase ? 0.35 : 0.95))
+                    .frame(width: dotSize, height: dotSize)
+                Circle()
+                    .fill(tint.opacity(animate && !pulsePhase ? 0.35 : 0.95))
+                    .frame(width: dotSize, height: dotSize)
+            }
+            HStack(spacing: spacing) {
+                Circle()
+                    .fill(tint.opacity(animate && !pulsePhase ? 0.35 : 0.95))
+                    .frame(width: dotSize, height: dotSize)
+                Circle()
+                    .fill(tint.opacity(animate && pulsePhase ? 0.35 : 0.95))
+                    .frame(width: dotSize, height: dotSize)
+            }
+        }
+        .onAppear {
+            guard animate else { return }
+            withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true)) {
+                pulsePhase = true
+            }
+        }
+        .onChange(of: animate) { _, newValue in
+            if newValue {
+                withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true)) {
+                    pulsePhase = true
+                }
+            } else {
+                pulsePhase = false
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 public struct StepPlanCardView: View {
     public let plan: StepPlanPayload
     public let isLive: Bool
@@ -1258,22 +1305,11 @@ public struct StepPlanCardView: View {
             }
             .frame(width: 16, height: 16)
         case .inProgress:
-            if isLive {
-                PocketIonRingSpinner(
-                    isLoading: true,
-                    size: 16,
-                    tint: AntigravityTheme.inkReading,
-                    respectsShowDelay: false
-                )
-                .frame(width: 16, height: 16)
-            } else {
-                AntigravityRunningArcIndicatorView(
-                    isAnimated: false,
-                    size: 16,
-                    tint: AntigravityTheme.inkReading
-                )
-                .frame(width: 16, height: 16)
-            }
+            StepPlanFourDotIndicatorView(
+                isAnimated: isLive,
+                tint: AntigravityTheme.inkReading
+            )
+            .frame(width: 16, height: 16)
         case .pending:
             Circle()
                 .strokeBorder(AntigravityTheme.inkMuted, lineWidth: 1.4)
@@ -1970,7 +2006,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
                 if let plan {
                     StepPlanCardView(
                         plan: plan,
-                        isLive: shouldAnimateLive,
+                        isLive: shouldAnimateLive || hasActiveStep,
                         groupId: groupId,
                         onOpenPlanReview: onOpenPlanReview
                     )

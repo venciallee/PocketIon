@@ -398,7 +398,7 @@ public struct AutomationsViewController: View {
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
                     iconSize: PocketIonMetrics.IconSize.toolbar,
                     accessibilityLabel: lang.t("Open sidebar", "打开侧边栏"),
-                    accessibilityIdentifier: "btn-sidebar"
+                    accessibilityIdentifier: PocketIonAccessibilityID.Home.sidebarButton
                 ) {
                     if let onOpenSidebar {
                         onOpenSidebar()

@@ -59,6 +59,15 @@ import org.junit.Test
  * - Bounded render window under 3701 / 10000 steps & top feedback states + instrumentation hooks
  */
 class ChatContinuousHistoryScrollEngineTest {
+    @Test
+    fun viewportChangesAreThrottledPerConversation() {
+        val tracker = ChatRemoteRelaySessionTracker()
+        assertTrue(tracker.allowViewportChange(0))
+        assertFalse(tracker.allowViewportChange(99))
+        assertTrue(tracker.allowViewportChange(100))
+        assertTrue(ChatRemoteRelaySessionTracker().allowViewportChange(101))
+    }
+
 
     private fun makeStep(index: Int, type: CortexStepType = CortexStepType.USER_INPUT): CascadeStep =
         CascadeStep(

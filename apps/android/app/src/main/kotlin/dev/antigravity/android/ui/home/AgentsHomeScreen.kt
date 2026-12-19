@@ -3958,9 +3958,34 @@ fun AgentsSidebarDrawerContent(
                 val runtimeProjectSections = if (groupBy == DisplayGroupBy.HOST) {
                     val localProjectGroups = unpinnedGroups.filter { (proj, _) -> proj.runtime != ProjectRuntimeTarget.CLOUD }
                     val cloudProjectGroups = unpinnedGroups.filter { (proj, _) -> proj.runtime == ProjectRuntimeTarget.CLOUD }
+                    // One Mac can list both instance-tagged projects and legacy untagged (host name only)
+                    // projects. Fold an untagged project into the tagged device with the same host name so
+                    // the drawer never shows that Mac twice (parity with iOS).
+                    val instanceKeyByHostName = mutableMapOf<String, String>()
+                    for ((proj, _) in localProjectGroups) {
+                        val instanceKey = DeviceGroupingHelper.localHostKey(
+                            originInstanceUuid = proj.originInstanceUuid,
+                            hostName = null,
+                        )
+                        if (instanceKey == "local") continue
+                        val name = (
+                            connectionState.knownHosts.firstOrNull { it.instanceId == proj.originInstanceUuid }
+                                ?.hostname?.takeIf { it.isNotBlank() }
+                                ?: proj.hostName
+                            ).trim().lowercase()
+                        if (name.isNotEmpty()) instanceKeyByHostName.putIfAbsent(name, instanceKey)
+                    }
                     val localDeviceBuckets = linkedMapOf<String, MutableList<Pair<ProjectWorkspace, List<CascadeSummary>>>>()
                     for (entry in localProjectGroups) {
-                        val hostKey = DeviceGroupingHelper.localHostKey(
+                        val isUntagged = DeviceGroupingHelper.localHostKey(
+                            originInstanceUuid = entry.first.originInstanceUuid,
+                            hostName = null,
+                        ) == "local"
+                        val hostKey = (if (isUntagged) {
+                            instanceKeyByHostName[entry.first.hostName.trim().lowercase()]
+                        } else {
+                            null
+                        }) ?: DeviceGroupingHelper.localHostKey(
                             originInstanceUuid = entry.first.originInstanceUuid,
                             hostName = entry.first.hostName,
                         )

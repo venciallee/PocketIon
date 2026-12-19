@@ -434,6 +434,8 @@ public protocol AntigravityKmpEnginePort: Sendable {
         isCloud: Bool,
         instanceUuidOverride: String?
     )
+    func historyExpansion(windowSize: Int, hiddenAtEdge: Int) -> Int?
+    func trimHistorySubscription(cascadeId: String, keepFrom: Int)
     func stopLiveChatStream()
     func liveChatUpdatesStream() -> AsyncStream<KmpLiveChatUpdate>
 
@@ -1235,6 +1237,8 @@ public extension AntigravityKmpEnginePort {
         instanceUuidOverride: String?
     ) {}
 
+    func historyExpansion(windowSize: Int, hiddenAtEdge: Int) -> Int? { nil }
+    func trimHistorySubscription(cascadeId: String, keepFrom: Int) {}
     func stopLiveChatStream() {}
 
     func liveChatUpdatesStream() -> AsyncStream<KmpLiveChatUpdate> {

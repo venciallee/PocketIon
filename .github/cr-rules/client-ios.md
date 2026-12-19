@@ -42,11 +42,26 @@ You are reviewing Swift 6 / iOS 18 client changes. Report ONLY concrete, reachab
 - (`P1`) Flag synchronous Base64/`UIImage(data:)` decoding, `NSRegularExpression` compilation, or full-array sorting/filtering inside SwiftUI `body` or per-row builders on scrolling/streaming views without caching or off-main preparation.
 - (`P1`) Flag animated dynamic `.blur(radius:)` or dynamic `.shadow(color:)` opacity changes on dragged/scrolling surfaces (prefer constant-layer opacity fading or draw-phase transforms) and high-frequency `TimelineView` loops lacking `accessibilityReduceMotion` guards.
 
+## Test Gap Review (`TEST-GAP-*`)
+
+Input: `test_gap_audit` in `context.json` (deterministic, from `scripts/test-gap-guard.py`; the `Test Gap Guard` PR check enforces it). Report these in the review summary's **Test Gap Review** section, not as inline defect comments.
+
+### `TEST-GAP-001` — Removed or renamed accessibility identifiers (`P1`)
+- For each `stale_test_ids` entry, name the XCUITest/Compose test lines that still use the old identifier and the identifier the new UI exposes instead (read the changed view to find it).
+- Flag identifiers removed from a view without a replacement when an existing UI test drove that control; prefer a stable `accessibilityIdentifier` over label/text lookups.
+
+### `TEST-GAP-002` — Changed user flows without UI coverage (`P2`)
+- When `must_review` lists a `feat:`/`ux:` UI flow, a new screen, or a large UI diff, name the 1–3 user-visible behaviours that changed (tap path, state, empty/error case) and the `tests/ios-ui/AntigravityInteractiveUITests.swift` method that should assert each one, or the existing method that needs updating.
+- Keep iOS/Android parity: when the same flow changed on Android, name the matching Compose test too.
+
+### `TEST-GAP-003` — Waiver check (`P2`)
+- When `waiver_reason` is set (`无需新增用例：<原因>`), say whether the reason holds for the diff (e.g. copy-only, dead-code removal, CI-only). If behaviour changed, say which test is still needed.
+
 ## Do-Not-Report List (Strict Noise Suppression)
 Do NOT report:
 - Style, formatting, naming preferences, or comment nitpicks without a defect.
 - Pre-existing issues in untouched code merely moved or re-indented by this PR.
 - Speculative "future breakage" without a concrete caller/input/failure path.
-- Missing tests alone, unless a high-risk defect path is demonstrably broken.
+- Missing tests as inline comments (they belong in the Test Gap Review section above), unless a high-risk defect path is demonstrably broken.
 - Micro-optimizations without demonstrated hot-path cost.
 - Diff summaries, praise, or restating compiler/linter errors already caught by CI.

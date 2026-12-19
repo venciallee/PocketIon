@@ -381,15 +381,15 @@ public struct ChatComposerView: View {
     private func trailingActionAccessibilityId(for mode: PocketIonComposerActionMode) -> String {
         switch mode {
         case .mic:
-            return "composer-btn-mic"
+            return PocketIonAccessibilityID.Composer.mic
         case .send:
-            return "composer-btn-send"
+            return PocketIonAccessibilityID.Composer.send
         case .stop:
-            return "composer-btn-stop"
+            return PocketIonAccessibilityID.Composer.stop
         case .voiceStop:
-            return "composer-btn-voice-stop"
+            return PocketIonAccessibilityID.Composer.voiceStop
         case .confirmEdit:
-            return "composer-btn-confirm-queued-edit"
+            return PocketIonAccessibilityID.Composer.confirmQueuedEdit
         }
     }
 
@@ -715,7 +715,7 @@ public struct ChatComposerView: View {
                             )
                             .opacity(isVoiceActive ? 0.0 : 1.0)
                             .allowsHitTesting(!isVoiceActive)
-                            .accessibilityIdentifier("composer-text-input")
+                            .accessibilityIdentifier(PocketIonAccessibilityID.Composer.textInput)
 
                             if isVoiceActive {
                                 voiceLiveTranscriptRow
@@ -1422,7 +1422,7 @@ public struct ChatComposerView: View {
         PocketIonComposerPlusButton(
             isExpanded: isExpanded,
             accessibilityLabel: lang.t("Add context and permissions", "添加上下文与权限"),
-            accessibilityIdentifier: "composer-btn-add-context"
+            accessibilityIdentifier: PocketIonAccessibilityID.Composer.addContext
         ) {
             openComposerSheet(.addContext)
         }
@@ -1557,7 +1557,7 @@ public struct ChatComposerView: View {
                 iconSize: 15,
                 iconWeight: .bold,
                 accessibilityLabel: lang.t("Cancel dictation", "取消语音输入"),
-                accessibilityIdentifier: "composer-btn-voice-cancel"
+                accessibilityIdentifier: PocketIonAccessibilityID.Composer.voiceCancel
             ) {
                 triggerVoiceHaptic(.soft)
                 voiceManager.cancelRecordingAndRestoreDraft()
@@ -1590,7 +1590,7 @@ public struct ChatComposerView: View {
                 isExpanded: false,
                 isDisabled: voiceManager.isFinishingForSend,
                 accessibilityLabel: lang.t("Stop dictation and edit", "停止收音并编辑"),
-                accessibilityIdentifier: "composer-btn-voice-stop"
+                accessibilityIdentifier: PocketIonAccessibilityID.Composer.voiceStop
             ) {
                 triggerVoiceHaptic(.light)
                 voiceManager.stopRecordingAndKeepDraft()
@@ -2192,7 +2192,7 @@ private struct ComposerModelChipView: View {
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.85))
         .animation(AntigravityMotion.composerModelChipWidth(reduceMotion: reduceMotion), value: animationKey)
         .accessibilityLabel(accessibilityText)
-        .accessibilityIdentifier("composer-btn-model")
+        .accessibilityIdentifier(PocketIonAccessibilityID.Composer.model)
     }
 }
 

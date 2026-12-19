@@ -3525,7 +3525,9 @@ final class KmpEnginePortTests: XCTestCase {
             "Cached trajectory ending on unanswered userInput must never hit 0-RTT skip"
         )
 
-        // 2. Entering the conversation with only 1-step disk cache must show loading immediately and fetch remote steps
+        // 2. Entering the conversation with only 1-step disk cache must show loading immediately and fetch remote steps.
+        // Hold the remote reply so the in-flight assertions below don't race the double's 90ms delay on a slow runner.
+        await engine.holdSyncSteps()
         store.selectCascade(cid)
         XCTAssertTrue(
             store.isLoadingSteps,
@@ -3553,8 +3555,11 @@ final class KmpEnginePortTests: XCTestCase {
             "Incomplete partial slice containing only userInput must keep isLoadingSteps alive"
         )
 
-        // 4. Wait for SlowStepKmpEngineDouble (~90ms) to finish returning remote steps
-        try? await Task.sleep(nanoseconds: 140_000_000)
+        // 4. Release the held remote reply and wait for it to land.
+        await engine.releaseSyncSteps()
+        for _ in 0..<150 where store.isLoadingSteps || (store.stepsByCascadeId[cid]?.count ?? 0) < 2 {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
         let calls = await engine.syncStepsCalls.filter { $0 == cid }.count
         XCTAssertGreaterThanOrEqual(calls, 1, "Unanswered 1-step cache must invoke remote syncSteps instead of skipping")
         XCTAssertFalse(store.isLoadingSteps, "isLoadingSteps must clear once remote sync finishes")
@@ -6621,6 +6626,17 @@ private actor SlowStepKmpEngineDouble: AntigravityKmpEnginePort {
     var syncStepsCalls: [String] = []
     var syncStepsInstanceOverrides: [String?] = []
     var forceSyncStepsCalls: [String] = []
+    private var isSyncStepsHeld = false
+
+    /// Holds every `syncSteps` reply until `releaseSyncSteps()`, so tests can assert in-flight UI state without
+    /// racing the fixed 90ms delay on a loaded CI runner.
+    func holdSyncSteps() {
+        isSyncStepsHeld = true
+    }
+
+    func releaseSyncSteps() {
+        isSyncStepsHeld = false
+    }
 
     func connectDirectLan(
         endpointURLString: String,
@@ -6681,7 +6697,13 @@ private actor SlowStepKmpEngineDouble: AntigravityKmpEnginePort {
     ) async throws -> [CascadeStep] {
         syncStepsCalls.append(cascadeId)
         syncStepsInstanceOverrides.append(instanceUuidOverride)
-        try? await Task.sleep(nanoseconds: 90_000_000)
+        if isSyncStepsHeld {
+            while isSyncStepsHeld {
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+        } else {
+            try? await Task.sleep(nanoseconds: 90_000_000)
+        }
         return [
             CascadeStep(cascadeId: cascadeId, stepIndex: 0, type: .userInput, status: .done, userInput: "Hello"),
             CascadeStep(cascadeId: cascadeId, stepIndex: 1, type: .plannerResponse, status: .done, plannerResponse: PlannerResponsePayload(response: "World"))

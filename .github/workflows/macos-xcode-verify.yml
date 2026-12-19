@@ -53,17 +53,33 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Decide PR UI smoke (large iOS UI change -> XCUITest smoke subset)
+        id: smoke
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          set -euo pipefail
+          python3 scripts/test-gap-guard.py --mode report --base "${BASE_SHA}" --head "${HEAD_SHA}" \
+            --github-output "$GITHUB_OUTPUT" > /dev/null
+
       - name: Evaluate Change Scope, Blast Radius & PR-Fast / Release Triggers
         id: plan
         env:
           EVENT_NAME: ${{ github.event_name }}
           VERIFICATION_MODE_INPUT: ${{ inputs.verification_mode }}
+          UI_SMOKE: ${{ steps.smoke.outputs.ui_smoke || 'false' }}
         run: |
           set -euo pipefail
           mkdir -p verification/output
           PR_FAST_FLAG=""
           if [ "${EVENT_NAME}" = "pull_request" ]; then
             PR_FAST_FLAG="--pr-fast"
+            if [ "${UI_SMOKE}" = "true" ]; then
+              PR_FAST_FLAG="--pr-fast --ui-smoke"
+            fi
           fi
           python3 verification/e2e_impact_planner.py \
             ${PR_FAST_FLAG} \

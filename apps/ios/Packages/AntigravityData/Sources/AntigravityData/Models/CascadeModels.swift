@@ -2449,6 +2449,29 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         "edits"
     ]
 
+    private static func looksLikeRawJSONPayload(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if trimmed.hasPrefix("{\"") || trimmed.hasPrefix("[{") {
+            return true
+        }
+        if trimmed.hasPrefix("{") && trimmed.contains("\":") {
+            return true
+        }
+        if trimmed.hasPrefix("[") && trimmed.contains("{\"") {
+            return true
+        }
+        if (trimmed.hasPrefix("{") && trimmed.hasSuffix("}"))
+            || (trimmed.hasPrefix("[") && trimmed.hasSuffix("]")) {
+            if let data = trimmed.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data),
+               obj is [String: Any] || obj is [Any] {
+                return true
+            }
+        }
+        return false
+    }
+
     public static func sanitizeToolFallbackSummary(_ rawSummary: String?) -> String? {
         let trimmed = (rawSummary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -2461,6 +2484,9 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         }
         withoutTimestamp = withoutTimestamp.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !withoutTimestamp.isEmpty else { return nil }
+        if looksLikeRawJSONPayload(withoutTimestamp) {
+            return nil
+        }
         let lowerHead = withoutTimestamp.lowercased()
         if lowerHead.hasPrefix("created at:")
             && (lowerHead.contains("completed at:") || lowerHead.hasSuffix("ok")) {
@@ -2755,6 +2781,22 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
         guard step.voiceSummary == nil else { return false }
         let prose = (step.plannerResponse?.response ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return prose.isEmpty
+    }
+
+    /// Returns the ID of the active trailing work item in the current turn.
+    /// Skips trailing waiting/approval `.single` steps so the preceding `.evidenceGroup`
+    /// stays in live Plan + focus-row presentation while waiting for user approval.
+    public static func effectiveTrailingWorkItemId(in items: [CascadeDisplayItem]) -> String? {
+        guard !items.isEmpty else { return nil }
+        var idx = items.count - 1
+        while idx >= 0 {
+            if case .single(let step) = items[idx], step.isWaitingForUser {
+                idx -= 1
+                continue
+            }
+            return items[idx].id
+        }
+        return items.last?.id
     }
 
     public static func buildDisplayItems(from steps: [CascadeStep]) -> [CascadeDisplayItem] {
@@ -3280,7 +3322,7 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
         additionalEvidenceStepsByGroup: [String: Int] = [:],
         initialExpandedStepLimit: Int? = nil
     ) -> [CascadeTimelineRow] {
-        let effectiveTrailingId = trailingDisplayItemId ?? items.last?.id
+        let effectiveTrailingId = trailingDisplayItemId ?? CascadeDisplayItem.effectiveTrailingWorkItemId(in: items)
         var rows: [CascadeTimelineRow] = []
         rows.reserveCapacity(items.count)
 
@@ -3337,7 +3379,7 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                             if webGroup || step.isExploration {
                                 while end < total && visibleSteps[end].executionId == step.executionId &&
                                         (webGroup || visibleSteps[end].isExploration) { end += 1 }
-                                if end - idx > 1 && (webGroup || end - idx < total - start) {
+                                if end - idx > 1 && end - idx < total - start {
                                     let key = "tools-" + (webGroup ? step.id : visibleSteps[end - 1].id)
                                     var summary = ToolGroupSummary()
                                     for member in visibleSteps[idx..<end] {

@@ -249,7 +249,7 @@ public struct VoiceRecordingToolbarView: View {
                 iconSize: 15,
                 iconWeight: .bold,
                 accessibilityLabel: language.t("Cancel dictation", "取消语音输入"),
-                accessibilityIdentifier: "composer-btn-voice-cancel",
+                accessibilityIdentifier: PocketIonAccessibilityID.Composer.voiceCancel,
                 action: onCancel
             )
 
@@ -285,7 +285,7 @@ public struct VoiceRecordingToolbarView: View {
                 isExpanded: false,
                 isDisabled: isFinishingForSend,
                 accessibilityLabel: language.t("Stop dictation and edit", "停止收音并编辑"),
-                accessibilityIdentifier: "composer-btn-voice-stop",
+                accessibilityIdentifier: PocketIonAccessibilityID.Composer.voiceStop,
                 action: onStopToEdit
             )
         }

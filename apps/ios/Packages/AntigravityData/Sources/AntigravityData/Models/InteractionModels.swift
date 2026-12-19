@@ -445,8 +445,25 @@ public enum ApprovalDisplayFormatter: Sendable {
         "create_directory"
     ]
 
+    private static let mcpActions: Set<String> = [
+        "mcp",
+        "mcp_tool",
+        "use_mcp_tool",
+        "mcp_tool_call"
+    ]
+
     public static func isFileAction(_ action: String) -> Bool {
         fileActions.contains(action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
+    public static func isMCPAction(_ action: String) -> Bool {
+        mcpActions.contains(action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
+    public static func stripMCPPrefix(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("mcp:") else { return trimmed }
+        return String(trimmed.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public static func abbreviateHomePath(_ raw: String) -> String {
@@ -498,6 +515,8 @@ public enum ApprovalDisplayFormatter: Sendable {
             return language.t("Allow running outside sandbox?", "允许在沙箱外运行此命令？")
         case "command":
             return language.t("Run this command?", "运行此命令？")
+        case "mcp", "mcp_tool", "use_mcp_tool", "mcp_tool_call":
+            return language.t("Allow using this MCP tool?", "允许使用此 MCP 工具？")
         default:
             let desc = fallbackDescription?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if !desc.isEmpty {
@@ -516,6 +535,10 @@ public enum ApprovalDisplayFormatter: Sendable {
         let cleanTarget = target.trimmingCharacters(in: .whitespacesAndNewlines)
         if lowerAction == "command" || lowerAction == "unsandboxed" {
             return cleanTarget.isEmpty ? cleanAction : cleanTarget
+        }
+        if mcpActions.contains(lowerAction) {
+            let resolved = cleanTarget.isEmpty || cleanTarget == "*" ? cleanAction : cleanTarget
+            return stripMCPPrefix(resolved)
         }
         if fileActions.contains(lowerAction) {
             if !cleanTarget.isEmpty && cleanTarget != "*" {

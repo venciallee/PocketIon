@@ -534,7 +534,7 @@ public struct AddContextSheetView: View {
                             iconWeight: .bold,
                             iconTint: AntigravityTheme.inkReading,
                             accessibilityLabel: lang.t("Close", "关闭"),
-                            accessibilityIdentifier: "btn-close-add-context"
+                            accessibilityIdentifier: PocketIonAccessibilityID.AddContext.close
                         ) {
                             dismissSheet()
                         }
@@ -629,7 +629,7 @@ public struct AddContextSheetView: View {
                                 slot: .coral,
                                 title: lang.t("Photos", "相册"),
                                 subtitle: lang.t("Photo Library", "照片图库"),
-                                accessibilityIdentifier: "ctx-row-pick-photos",
+                                accessibilityIdentifier: PocketIonAccessibilityID.AddContext.pickPhotos,
                                 action: onPickPhotos
                             )
                             .accessibilityLabel(lang.t("Choose images from Photos", "从相册选择图片"))
@@ -641,7 +641,7 @@ public struct AddContextSheetView: View {
                                 slot: .cyan,
                                 title: lang.t("Device Files", "本地文件"),
                                 subtitle: lang.t("PDF, doc, media", "PDF、文档、媒体"),
-                                accessibilityIdentifier: "ctx-row-attach-device-file",
+                                accessibilityIdentifier: PocketIonAccessibilityID.AddContext.attachDeviceFile,
                                 action: onPickDeviceFile
                             )
                             .accessibilityLabel(lang.t("Attach file or media from device", "从设备附加文档或媒体"))
@@ -675,7 +675,7 @@ public struct AddContextSheetView: View {
                                 trailingPill: nil,
                                 trailingPillIsAttached: false,
                                 showsChevron: true,
-                                testId: "ctx-menu-files"
+                                testId: PocketIonAccessibilityID.AddContext.files
                             ) {
                                 AntigravityHaptics.selection()
                                 withAnimation(AntigravityMotion.sheetSubpage(reduceMotion: reduceMotion)) {
@@ -695,7 +695,7 @@ public struct AddContextSheetView: View {
                                 trailingPill: nil,
                                 trailingPillIsAttached: false,
                                 showsChevron: true,
-                                testId: "ctx-menu-folder"
+                                testId: PocketIonAccessibilityID.AddContext.folder
                             ) {
                                 AntigravityHaptics.selection()
                                 withAnimation(AntigravityMotion.sheetSubpage(reduceMotion: reduceMotion)) {
@@ -718,7 +718,7 @@ public struct AddContextSheetView: View {
                             trailingPill: nil,
                             trailingPillIsAttached: false,
                             showsChevron: true,
-                            testId: "ctx-menu-mentions"
+                            testId: PocketIonAccessibilityID.AddContext.mentions
                         ) {
                             AntigravityHaptics.selection()
                             if let onTriggerMentions {
@@ -742,7 +742,7 @@ public struct AddContextSheetView: View {
                             trailingPill: isBrowserAttached ? lang.t("✓ /browser", "✓ /browser") : "/browser",
                             trailingPillIsAttached: isBrowserAttached,
                             showsChevron: false,
-                            testId: "ctx-menu-browser"
+                            testId: PocketIonAccessibilityID.AddContext.browser
                         ) {
                             AntigravityHaptics.selection()
                             if let onActivateBrowserWorkflow {
@@ -764,7 +764,7 @@ public struct AddContextSheetView: View {
                                 trailingPill: nil,
                                 trailingPillIsAttached: false,
                                 showsChevron: true,
-                                testId: "ctx-menu-drive"
+                                testId: PocketIonAccessibilityID.AddContext.drive
                             ) {
                                 AntigravityHaptics.selection()
                                 if let onTriggerMentions {
@@ -806,7 +806,7 @@ public struct AddContextSheetView: View {
         }
         .antigravitySoftVerticalScrollEdges()
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("add-context-live-menu")
+        .accessibilityIdentifier(PocketIonAccessibilityID.AddContext.liveMenu)
     }
 
     private func liveMenuActionRow(
@@ -1309,35 +1309,35 @@ public struct AddContextSheetView: View {
                         .padding(.bottom, 8)
 
                     if let onPickPhotos {
-                        popoverCategoryRow(icon: "photo.on.rectangle.angled", tone: .coral, title: lang.t("Photos", "相册"), trailingLabel: nil, testId: "ctx-menu-photos") {
+                        popoverCategoryRow(icon: "photo.on.rectangle.angled", tone: .coral, title: lang.t("Photos", "相册"), trailingLabel: nil, testId: PocketIonAccessibilityID.AddContext.photos) {
                             onPickPhotos()
                         }
                     }
-                    popoverCategoryRow(icon: "doc.text.fill", tone: .violet, title: lang.t("Files", "文件"), trailingLabel: nil, testId: "ctx-menu-files") {
+                    popoverCategoryRow(icon: "doc.text.fill", tone: .violet, title: lang.t("Files", "文件"), trailingLabel: nil, testId: PocketIonAccessibilityID.AddContext.files) {
                         withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                             activeCategoryFilter = .files
                             isExpandedToPicker = true
                         }
                     }
-                    popoverCategoryRow(icon: "folder.fill", tone: .neutral, title: lang.t("Folder", "文件夹"), trailingLabel: nil, testId: "ctx-menu-folder") {
+                    popoverCategoryRow(icon: "folder.fill", tone: .neutral, title: lang.t("Folder", "文件夹"), trailingLabel: nil, testId: PocketIonAccessibilityID.AddContext.folder) {
                         withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                             activeCategoryFilter = .folder
                             isExpandedToPicker = true
                         }
                     }
-                    popoverCategoryRow(icon: "at", tone: .ionBlue, title: lang.t("Mentions", "引用"), trailingLabel: nil, testId: "ctx-menu-mentions") {
+                    popoverCategoryRow(icon: "at", tone: .ionBlue, title: lang.t("Mentions", "引用"), trailingLabel: nil, testId: PocketIonAccessibilityID.AddContext.mentions) {
                         withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                             activeCategoryFilter = .mentions
                             isExpandedToPicker = true
                         }
                     }
-                    popoverCategoryRow(icon: "slash.circle.fill", tone: .cyan, title: lang.t("Actions", "快捷指令"), trailingLabel: nil, testId: "ctx-menu-actions") {
+                    popoverCategoryRow(icon: "slash.circle.fill", tone: .cyan, title: lang.t("Actions", "快捷指令"), trailingLabel: nil, testId: PocketIonAccessibilityID.AddContext.actions) {
                         withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                             activeCategoryFilter = .actions
                             isExpandedToPicker = true
                         }
                     }
-                    popoverCategoryRow(icon: "externaldrive.fill", tone: .violet, title: lang.t("Drive", "云端硬盘"), trailingLabel: lang.t("Set up", "去配置"), testId: "ctx-menu-drive") {
+                    popoverCategoryRow(icon: "externaldrive.fill", tone: .violet, title: lang.t("Drive", "云端硬盘"), trailingLabel: lang.t("Set up", "去配置"), testId: PocketIonAccessibilityID.AddContext.drive) {
                         dismissSheet()
                         store.openGlobalCustomizations()
                     }
@@ -1426,7 +1426,7 @@ public struct AddContextSheetView: View {
                             iconWeight: .semibold,
                             iconTint: AntigravityTheme.inkReading,
                             accessibilityLabel: lang.t("Close", "关闭"),
-                            accessibilityIdentifier: "btn-close-add-context"
+                            accessibilityIdentifier: PocketIonAccessibilityID.AddContext.close
                         ) {
                             dismissSheet()
                         }
@@ -1691,7 +1691,7 @@ private struct AddContextConversationConfigCard: View {
                     }
                 }
                 .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.85))
-                .accessibilityIdentifier("ctx-menu-permission")
+                .accessibilityIdentifier(PocketIonAccessibilityID.AddContext.permission)
             }
         }
     }

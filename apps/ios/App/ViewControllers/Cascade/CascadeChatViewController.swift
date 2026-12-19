@@ -53,6 +53,7 @@ public struct CascadeChatViewController: View {
         var isAwaitingTopReveal: Bool = false
         var topRevealToken: UInt64 = 0
         var topRevealWatcherTask: Task<Void, Never>? = nil
+        var lastHistorySample: (String, TimeInterval)?
         var lastViewportHeightPts: Double = 800.0
         var lastDistanceFromBottomPts: Double = 0.0
         var lastDistanceToLocalTopPts: Double = 800.0
@@ -267,6 +268,20 @@ public struct CascadeChatViewController: View {
     }
 
     private var lang: AppLanguage { store.appearancePreferences.language }
+
+    /// Spoken host name for the header subtitle. The v3 subtitle only shows `repo · branch`, so the
+    /// VoiceOver label is the one place the runtime is announced: a paired Cloud chat would otherwise
+    /// read as plain "Antigravity" and sound like a local host. Matches the popover's "Antigravity Cloud".
+    private var activeHostAccessibilityName: String {
+        let display = activeHostDisplayName
+        guard isActiveSessionCloud else { return display }
+        let cloudName = lang.t("Antigravity Cloud", "Antigravity 云端")
+        if display == "Antigravity" { return cloudName }
+        if display.hasSuffix("· Antigravity") {
+            return String(display.dropLast("Antigravity".count)) + cloudName
+        }
+        return display
+    }
 
     private var activeHostDisplayName: String {
         if isActiveSessionCloud {
@@ -818,7 +833,7 @@ public struct CascadeChatViewController: View {
             let itemsSlice = Array(store.displayItems[expanded.hiddenPrefixCount..<min(currentHiddenPrefixCount, store.displayItems.count)])
             let expandedGroups = store.expandedEvidenceGroupIds
             let extraStepsByGroup = store.additionalEvidenceStepsByGroup
-            let trailingId = allItemIds.last
+            let trailingId = CascadeDisplayItem.effectiveTrailingWorkItemId(in: store.displayItems)
             scrollBookkeeping.localPagePrepTask = Task { @MainActor in
                 // Pre-warm flattened row metadata off-main before committing window expansion.
                 _ = await Task.detached(priority: .userInitiated) {
@@ -854,6 +869,8 @@ public struct CascadeChatViewController: View {
         pageSize: Int? = nil
     ) {
         let revealToken = scrollBookkeeping.beginTopRevealWindow()
+        let initialBoundary = store.activeSteps.first?.stepIndex ?? 0
+        let pagingScope = store.currentPagingScopeKey(for: cascadeId)
         let loadTask = store.requestEarlierHistoryPage(
             cascadeId: cascadeId,
             triggerSource: .explicitTopOrRetry,
@@ -867,6 +884,25 @@ public struct CascadeChatViewController: View {
         }
         scrollBookkeeping.topRevealWatcherTask = Task { @MainActor in
             await loadTask.value
+            var boundary = initialBoundary
+            var remaining = 400
+            // One user demand may span at most three bounded pages. Silent prefetch never loops.
+            for _ in 0..<2 {
+                guard !Task.isCancelled, scrollBookkeeping.topRevealToken == revealToken,
+                      store.activeCascadeId == cascadeId, store.isAppInForegroundForPaging,
+                      !store.isNetworkingSuspended, !scrollBookkeeping.isAutoScrollPinnedSnapshot,
+                      store.currentPagingScopeKey(for: cascadeId) == pagingScope,
+                      store.earlierHistoryLoadFailureByCascadeId[cascadeId] == nil,
+                      let start = StepWindowMetrics.processOnlyPrefix(store.activeSteps, before: boundary, remaining: remaining)
+                else { break }
+                remaining -= boundary - start
+                boundary = start
+                guard let next = store.requestEarlierHistoryPage(
+                    cascadeId: cascadeId, triggerSource: .explicitTopOrRetry,
+                    beforeStepIndex: start, applyToVisibleTimeline: true, remainingSearchSteps: remaining
+                ) else { break }
+                await next.value
+            }
             // Yield once so SwiftUI resolves any newly prepended prefix before disarming reveal,
             // and always clear on failure/cancellation/no-progress so speculative prefetches never leak.
             await Task.yield()
@@ -990,15 +1026,30 @@ public struct CascadeChatViewController: View {
                 }
                 _ = await store.revealCachedEarlierHistoryPage(
                     cascadeId: targetCid,
-                    maxSteps: env.recommendedRemotePageSteps
+                    maxSteps: min(400, bufferedSteps)
                 )
                 await Task.yield()
             }
         }
 
+        // Sample subscription changes only. Never delay local scroll work, promotion or explicit retry.
+        let now = ProcessInfo.processInfo.systemUptime
+        let previous = scrollBookkeeping.lastHistorySample
+        let canSample = previous?.0 != targetCid || now - (previous?.1 ?? 0) >= 0.1
+        #if canImport(UIKit)
+        if canSample, signals.distanceToLocalTopPts > 5_000, signals.upwardVelocityPtsPerSec < 0,
+           !signals.isProgrammaticOrBottomSnap, signals.hasSettledInitialScroll,
+           let keep = scrollBookkeeping.timelineController?.historySafetyStep() {
+            scrollBookkeeping.lastHistorySample = (targetCid, now)
+            store.kmpEngine?.trimHistorySubscription(cascadeId: targetCid, keepFrom: keep)
+        }
+        #endif
+
         // 2. Unified remote relay dispatch (silent prefetch-to-cache, zero-duplicate in-flight promotion, or explicit load).
         switch decision.remotePrefetchPlan.action {
         case .prefetchToCache:
+            guard canSample else { return }
+            scrollBookkeeping.lastHistorySample = (targetCid, now)
             if let range = decision.remotePrefetchPlan.targetRange {
                 store.requestEarlierHistoryPage(
                     cascadeId: targetCid,
@@ -1011,10 +1062,9 @@ public struct CascadeChatViewController: View {
         case .adoptInFlightAsExplicit:
             scrollBookkeeping.isAutoScrollPinnedSnapshot = false
             store.isAutoScrollPinnedToBottom = false
-            _ = store.promoteInFlightHistoryPrefetch(
-                cascadeId: targetCid,
-                beforeStepIndex: decision.remotePrefetchPlan.targetRange?.endExclusive,
-                revealOnCompletion: true
+            // The explicit entry adopts a matching in-flight task and checks the revealed page.
+            dispatchExplicitEarlierHistoryReveal(
+                cascadeId: targetCid, beforeStepIndex: decision.remotePrefetchPlan.targetRange?.endExclusive
             )
         case .explicitLoad:
             scrollBookkeeping.isAutoScrollPinnedSnapshot = false
@@ -1108,6 +1158,13 @@ public struct CascadeChatViewController: View {
         #if canImport(UIKit)
         if forceSettle {
             scrollBookkeeping.haltScrollDeceleration()
+            // A tap on the button means no finger is on the list. If a drag ended without its end
+            // callback (seen after the keyboard was dismissed by that drag), the stale flag would make
+            // every settle pass below return early and leave the button showing above the composer.
+            if let timelineController = scrollBookkeeping.timelineController,
+               !timelineController.isFingerOnList {
+                scrollBookkeeping.isUserScrolling = false
+            }
         }
         #endif
         if forceSettle {
@@ -1154,7 +1211,9 @@ public struct CascadeChatViewController: View {
                 scrollBookkeeping.isForceSettlingAutoScroll = false
                 scrollBookkeeping.settlingSnapCount = 0
             }
-            let settleDelaysMs = shouldAnimateLive ? [60, 180] : [20, 60]
+            // An explicit tap gets one later pass too: a layout pass after the first two (rows that
+            // finish measuring, or the keyboard frame settling) can leave the tail under the composer.
+            let settleDelaysMs = (shouldAnimateLive ? [60, 180] : [20, 60]) + (forceSettle ? [300] : [])
             for (idx, delayMs) in settleDelaysMs.enumerated() {
                 try? await Task.sleep(for: .milliseconds(delayMs))
                 guard !Task.isCancelled,
@@ -2018,7 +2077,7 @@ public struct CascadeChatViewController: View {
             let end = max(start, allDisplayItems.count - effectiveHiddenSuffixCount)
             return Array(allDisplayItems[start..<end])
         }()
-        let trailingDisplayItemId = allDisplayItems.last?.id
+        let trailingDisplayItemId = CascadeDisplayItem.effectiveTrailingWorkItemId(in: allDisplayItems)
         let renderedRows = CascadeTimelineRow.flatten(
             items: renderedItems,
             expandedEvidenceGroupIds: store.expandedEvidenceGroupIds,
@@ -2145,7 +2204,8 @@ public struct CascadeChatViewController: View {
                                             let isExpanded,
                                             let isTrailingItem
                                         ):
-                                            let isActivelyStreamingTrailing = isTrailingItem && store.isCascadeStreaming
+                                            let isTurnWaitingForApproval = !isTurnStopped && store.pendingWaitingStep != nil
+                                            let isActivelyStreamingTrailing = isTrailingItem && (store.isCascadeStreaming || isTurnWaitingForApproval)
                                             entries.append(
                                                 .evidenceGroupHeader(
                                                     groupId: groupId,
@@ -4044,8 +4104,8 @@ public struct CascadeChatViewController: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(
                     branchLabel.isEmpty
-                        ? "\(projectLabel), \(activeHostDisplayName)"
-                        : "\(projectLabel), \(branchLabel), \(activeHostDisplayName)"
+                        ? "\(projectLabel), \(activeHostAccessibilityName)"
+                        : "\(projectLabel), \(branchLabel), \(activeHostAccessibilityName)"
                 )
                 .accessibilityIdentifier("btn-chat-header-host-info")
                 .popover(
@@ -4086,7 +4146,7 @@ public struct CascadeChatViewController: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(lang.t("Session menu", "会话菜单"))
-                    .accessibilityIdentifier("btn-chat-more-menu")
+                    .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.moreButton)
                     .popover(
                         isPresented: $isChatMenuPopoverPresented,
                         attachmentAnchor: .rect(.bounds),
@@ -4205,7 +4265,7 @@ public struct CascadeChatViewController: View {
                     ? lang.t("Artifacts, +\(diffCounts.additions) -\(diffCounts.deletions)", "产物，+\(diffCounts.additions) -\(diffCounts.deletions)")
                     : lang.t("Artifacts", "产物")
             )
-            .accessibilityIdentifier("chat-menu-artifacts")
+            .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.artifacts)
 
             PocketIonInsetDivider(leadingInset: 0)
 
@@ -4214,7 +4274,7 @@ public struct CascadeChatViewController: View {
                 chatMenuPopoverRow(
                     title: lang.t("Rename", "重命名"),
                     systemImage: "pencil",
-                    accessibilityIdentifier: "chat-menu-rename"
+                    accessibilityIdentifier: PocketIonAccessibilityID.ChatMenu.rename
                 ) {
                     isChatMenuPopoverPresented = false
                     Task { @MainActor in
@@ -4266,13 +4326,13 @@ public struct CascadeChatViewController: View {
                         .frame(maxWidth: .infinity, minHeight: PocketIonMetrics.minTouchTargetPt)
                         .contentShape(Rectangle())
                     }
-                    .accessibilityIdentifier("chat-menu-fork")
+                    .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.fork)
                 }
 
                 chatMenuPopoverRow(
                     title: isPinned ? lang.t("Unpin", "取消置顶") : lang.t("Pin", "置顶"),
                     systemImage: isPinned ? "pin.slash" : "pin",
-                    accessibilityIdentifier: "chat-menu-pin"
+                    accessibilityIdentifier: PocketIonAccessibilityID.ChatMenu.pin
                 ) {
                     AntigravityHaptics.selection()
                     isChatMenuPopoverPresented = false
@@ -4285,7 +4345,7 @@ public struct CascadeChatViewController: View {
                 chatMenuPopoverRow(
                     title: isArchived ? lang.t("Unarchive", "取消归档") : lang.t("Archive", "归档"),
                     systemImage: isArchived ? "tray.and.arrow.up" : "archivebox",
-                    accessibilityIdentifier: "chat-menu-archive"
+                    accessibilityIdentifier: PocketIonAccessibilityID.ChatMenu.archive
                 ) {
                     AntigravityHaptics.selection()
                     isChatMenuPopoverPresented = false
@@ -4301,7 +4361,7 @@ public struct CascadeChatViewController: View {
                 chatMenuPopoverRow(
                     title: lang.t("Sync latest messages", "同步最新消息"),
                     systemImage: "arrow.clockwise",
-                    accessibilityIdentifier: "chat-menu-sync-latest"
+                    accessibilityIdentifier: PocketIonAccessibilityID.ChatMenu.syncLatest
                 ) {
                     AntigravityHaptics.selection()
                     isChatMenuPopoverPresented = false
@@ -4314,7 +4374,7 @@ public struct CascadeChatViewController: View {
                 chatMenuPopoverRow(
                     title: lang.t("Background Tasks & Swarm", "后台任务与协作"),
                     systemImage: "terminal",
-                    accessibilityIdentifier: "chat-menu-activity"
+                    accessibilityIdentifier: PocketIonAccessibilityID.ChatMenu.activity
                 ) {
                     isChatMenuPopoverPresented = false
                     Task { @MainActor in
@@ -4326,7 +4386,7 @@ public struct CascadeChatViewController: View {
                 chatMenuPopoverRow(
                     title: lang.t("Copy ID", "复制 ID"),
                     systemImage: "doc.on.doc",
-                    accessibilityIdentifier: "chat-menu-copy-id"
+                    accessibilityIdentifier: PocketIonAccessibilityID.ChatMenu.copyId
                 ) {
                     #if canImport(UIKit)
                     UIPasteboard.general.string = targetCascadeId
@@ -4338,7 +4398,7 @@ public struct CascadeChatViewController: View {
                 chatMenuPopoverRow(
                     title: lang.t("Background Tasks & Swarm", "后台任务与协作"),
                     systemImage: "terminal",
-                    accessibilityIdentifier: "chat-menu-activity"
+                    accessibilityIdentifier: PocketIonAccessibilityID.ChatMenu.activity
                 ) {
                     isChatMenuPopoverPresented = false
                     Task { @MainActor in
@@ -4351,7 +4411,7 @@ public struct CascadeChatViewController: View {
         .padding(.vertical, PocketIonSpacing.s4)
         .frame(minWidth: 248, idealWidth: 264, maxWidth: 288, alignment: .leading)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("chat-more-menu-popover")
+        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.popover)
     }
 
     private func chatMenuPopoverRow(
@@ -4417,7 +4477,7 @@ public struct CascadeChatViewController: View {
         } label: {
             Label(artifactsTitle, systemImage: "plus.forwardslash.minus")
         }
-        .accessibilityIdentifier("chat-menu-artifacts")
+        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.artifacts)
 
         Divider()
 
@@ -4428,7 +4488,7 @@ public struct CascadeChatViewController: View {
         } label: {
             Label(lang.t("Rename", "重命名"), systemImage: "pencil")
         }
-        .accessibilityIdentifier("chat-menu-rename")
+        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.rename)
 
         if let forkStep = latestForkableStepForMenu {
             Menu {
@@ -4451,7 +4511,7 @@ public struct CascadeChatViewController: View {
             } label: {
                 Label(lang.t("Fork", "分叉对话"), systemImage: "arrow.triangle.branch")
             }
-            .accessibilityIdentifier("chat-menu-fork")
+            .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.fork)
         }
 
         Button {
@@ -4466,7 +4526,7 @@ public struct CascadeChatViewController: View {
                 systemImage: isPinned ? "pin.slash" : "pin"
             )
         }
-        .accessibilityIdentifier("chat-menu-pin")
+        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.pin)
 
         Button {
             AntigravityHaptics.selection()
@@ -4480,7 +4540,7 @@ public struct CascadeChatViewController: View {
                 systemImage: isArchived ? "tray.and.arrow.up" : "archivebox"
             )
         }
-        .accessibilityIdentifier("chat-menu-archive")
+        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.archive)
 
         Divider()
 
@@ -4494,7 +4554,7 @@ public struct CascadeChatViewController: View {
         } label: {
             Label(lang.t("Sync latest messages", "同步最新消息"), systemImage: "arrow.clockwise")
         }
-        .accessibilityIdentifier("chat-menu-sync-latest")
+        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.syncLatest)
 
         Button {
             Task { @MainActor in
@@ -4504,7 +4564,7 @@ public struct CascadeChatViewController: View {
         } label: {
             Label(lang.t("Background Tasks & Swarm", "后台任务与协作"), systemImage: "terminal")
         }
-        .accessibilityIdentifier("chat-menu-activity")
+        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.activity)
 
         Button {
             #if canImport(UIKit)
@@ -4514,7 +4574,7 @@ public struct CascadeChatViewController: View {
         } label: {
             Label(lang.t("Copy ID", "复制 ID"), systemImage: "doc.on.doc")
         }
-        .accessibilityIdentifier("chat-menu-copy-id")
+        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.copyId)
     }
 
     // MARK: - Above-Composer Status Strip
@@ -5307,22 +5367,22 @@ private struct CascadeAutocompleteOverlay: View {
         let chatSlashMatches = activeChatSlashCommands
         let chatMentionContext = activeChatMentionContext(slashMatchesEmpty: chatSlashMatches.isEmpty)
         let isPopupVisible = !chatSlashMatches.isEmpty || chatMentionContext != nil
-        let popupMaxHeight = min(
-            340,
-            max(120, draftState.chatBodyHeight - max(draftState.composerHeight, 104) - 24)
-        )
-
-        let workspaceShortName: String? = {
-            let trimmed = workspaceUri
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .replacingOccurrences(of: "file://", with: "")
-                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            let last = trimmed.split(separator: "/").last.map(String.init)
-            return (last?.isEmpty ?? true) ? nil : last
-        }()
 
         ZStack(alignment: .bottom) {
             if !chatSlashMatches.isEmpty {
+                let composerHeight = draftState.composerHeight
+                let popupMaxHeight = min(
+                    340,
+                    max(120, draftState.chatBodyHeight - max(composerHeight, 104) - 24)
+                )
+                let workspaceShortName: String? = {
+                    let trimmed = workspaceUri
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                        .replacingOccurrences(of: "file://", with: "")
+                        .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                    let last = trimmed.split(separator: "/").last.map(String.init)
+                    return (last?.isEmpty ?? true) ? nil : last
+                }()
                 SlashCommandAutocompletePopupView(
                     commands: chatSlashMatches,
                     workspaceName: workspaceShortName,
@@ -5337,9 +5397,14 @@ private struct CascadeAutocompleteOverlay: View {
                     }
                 )
                 .padding(.horizontal, 14)
-                .padding(.bottom, max(draftState.composerHeight, 96) + 6)
+                .padding(.bottom, max(composerHeight, 96) + 6)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if let mentionContext = chatMentionContext {
+                let composerHeight = draftState.composerHeight
+                let popupMaxHeight = min(
+                    340,
+                    max(120, draftState.chatBodyHeight - max(composerHeight, 104) - 24)
+                )
                 ComposerMentionAutocompleteHostView(
                     store: store,
                     mentionContext: mentionContext,
@@ -5669,9 +5734,15 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
 private final class TimelineCollectionView: UICollectionView {
     private var lastReportedContentSize: CGSize = .zero
     private var lastReportedBoundsSize: CGSize = .zero
+    var onWillLayoutForBoundsChange: (@MainActor () -> Void)?
     var onLayoutMetricsChanged: (@MainActor (_ contentSizeChanged: Bool, _ boundsSizeChanged: Bool) -> Void)?
 
     override func layoutSubviews() {
+        let boundsHeightChanged = lastReportedBoundsSize.height > 0.5
+            && abs(bounds.size.height - lastReportedBoundsSize.height) > 0.5
+        if boundsHeightChanged {
+            onWillLayoutForBoundsChange?()
+        }
         super.layoutSubviews()
         let contentSizeChanged = abs(contentSize.width - lastReportedContentSize.width) > 0.5
             || abs(contentSize.height - lastReportedContentSize.height) > 0.5
@@ -5763,6 +5834,9 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         #endif
         collectionView.delegate = self
         collectionView.accessibilityIdentifier = "chat-steps-list"
+        collectionView.onWillLayoutForBoundsChange = { [weak self] in
+            self?.preAlignContentOffsetForBoundsChangeIfNeeded()
+        }
         collectionView.onLayoutMetricsChanged = { [weak self] contentSizeChanged, boundsSizeChanged in
             self?.handleLayoutMetricsChanged(
                 contentSizeChanged: contentSizeChanged,
@@ -5871,6 +5945,26 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             snapContentOffsetFlushToBottomIfNeeded()
         }
         reportOcclusionIfNeeded(deferCallback: true)
+    }
+
+    private func preAlignContentOffsetForBoundsChangeIfNeeded() {
+        guard let collectionView,
+              !isAdjustingContentOffset,
+              !isUserDragging,
+              !currentItemIds.isEmpty,
+              collectionView.bounds.height > 0,
+              (shouldPinToBottomOnLayout || isAutoScrollPinnedToBottom) else {
+            return
+        }
+        let minY = -collectionView.adjustedContentInset.top
+        let maxY = max(
+            minY,
+            collectionView.contentSize.height + collectionView.adjustedContentInset.bottom - collectionView.bounds.height
+        )
+        guard abs(collectionView.bounds.origin.y - maxY) > 0.5 else { return }
+        isAdjustingContentOffset = true
+        defer { isAdjustingContentOffset = false }
+        collectionView.bounds.origin.y = maxY
     }
 
     private func snapContentOffsetFlushToBottomIfNeeded() {
@@ -6230,6 +6324,12 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         reportOcclusionIfNeeded(deferCallback: true)
     }
 
+    /// True while a finger is on the list. A tap on the scroll-to-bottom button is not one.
+    var isFingerOnList: Bool {
+        guard let collectionView else { return false }
+        return collectionView.isDragging || collectionView.isTracking
+    }
+
     func haltScrollDeceleration() {
         guard let collectionView else { return }
         if collectionView.isDecelerating || collectionView.isDragging {
@@ -6410,13 +6510,18 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     private func reportOcclusionIfNeeded(deferCallback: Bool = false) {
         reportVisibleContentIfNeeded()
         guard let collectionView else { return }
-        let occluded = AntigravityScrollOcclusionMetrics.isContentOccludedBelow(
-            contentOffsetY: collectionView.contentOffset.y,
-            contentHeight: collectionView.contentSize.height,
-            containerHeight: collectionView.bounds.height,
-            topInset: collectionView.adjustedContentInset.top,
-            bottomInset: collectionView.adjustedContentInset.bottom
-        )
+        let occluded: Bool
+        if isAutoScrollPinnedToBottom && !isUserDragging && !currentItemIds.isEmpty {
+            occluded = false
+        } else {
+            occluded = AntigravityScrollOcclusionMetrics.isContentOccludedBelow(
+                contentOffsetY: collectionView.contentOffset.y,
+                contentHeight: collectionView.contentSize.height,
+                containerHeight: collectionView.bounds.height,
+                topInset: collectionView.adjustedContentInset.top,
+                bottomInset: collectionView.adjustedContentInset.bottom
+            )
+        }
         if lastReportedOccluded != occluded {
             lastReportedOccluded = occluded
             if deferCallback || isUpdatingFromSwiftUI {
@@ -6475,6 +6580,21 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     }
 
     // MARK: - UIScrollViewDelegate
+
+    func historySafetyStep() -> Int? {
+        guard let collectionView else { return nil }
+        let point = CGPoint(x: collectionView.bounds.midX, y: collectionView.bounds.minY - 3_000)
+        guard let path = collectionView.indexPathForItem(at: point),
+              let id = dataSource?.itemIdentifier(for: path),
+              let entry = entriesById[id] else { return nil }
+        switch entry {
+        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _),
+             .evidenceStepRow(_, let step, _, _):
+            return step.stepIndex
+        default:
+            return nil
+        }
+    }
 
     private func topmostVisibleContentRowId() -> String? {
         guard let collectionView else { return firstRenderedItemId }

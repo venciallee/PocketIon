@@ -631,15 +631,21 @@ extension AntigravitySessionStore {
         skipRelayMetadataProbe: Bool = false,
         verifyRelayEndToEnd: Bool = false,
         targetScope: AgentsHostFilterScope? = nil,
-        expectedGeneration: UInt64? = nil
+        expectedGeneration: UInt64? = nil,
+        silent: Bool = false
     ) async {
         guard !isNetworkingSuspended else { return }
         let generation = expectedGeneration ?? hostSwitchGeneration
-        activeRefreshCount += 1
-        isRefreshingSummaries = true
+        let shouldShowRefreshIndicator = !silent || summaries.isEmpty
+        if shouldShowRefreshIndicator {
+            activeRefreshCount += 1
+            isRefreshingSummaries = true
+        }
         defer {
-            activeRefreshCount = max(0, activeRefreshCount - 1)
-            isRefreshingSummaries = (activeRefreshCount > 0)
+            if shouldShowRefreshIndicator {
+                activeRefreshCount = max(0, activeRefreshCount - 1)
+                isRefreshingSummaries = (activeRefreshCount > 0)
+            }
         }
         guard let client = rpcClient else { return }
 
@@ -1206,9 +1212,13 @@ extension AntigravitySessionStore {
                     return !isAuthoritativeWorkspaceReplacedLocal(originUuid: ws.originInstanceUuid, originHostName: ws.originHostName)
                 }
                 keptWorkspaces.append(contentsOf: federated.workspaces)
-                workspaces = keptWorkspaces
+                if workspaces != keptWorkspaces {
+                    workspaces = keptWorkspaces
+                }
             } else if !federated.workspaces.isEmpty {
-                workspaces = federated.workspaces
+                if workspaces != federated.workspaces {
+                    workspaces = federated.workspaces
+                }
             }
 
             var activeHostResponded = !isRelay || federated.succeededInstanceUuids.contains(activeHost.instanceId)
@@ -1440,13 +1450,6 @@ extension AntigravitySessionStore {
                 }
             }
 
-            mergedList.sort { lhs, rhs in
-                if lhs.updatedAt != rhs.updatedAt {
-                    return lhs.updatedAt > rhs.updatedAt
-                }
-                return lhs.cascadeId < rhs.cascadeId
-            }
-
             if hasPairedBackend || isLiveBackendConnected {
                 let effectiveCloudProjects: [ProjectWorkspace] = {
                     if !federated.cloudProjects.isEmpty {
@@ -1454,16 +1457,72 @@ extension AntigravitySessionStore {
                     }
                     return projects.filter { $0.runtime == .cloud && $0.cloudProjectId != nil }
                 }()
-                projects = Self.reconcileLiveProjects(
-                    workspaces: workspaces,
-                    summaries: &mergedList,
-                    existingProjects: projects,
-                    hostName: activeHost.hostname,
-                    cloudProjects: effectiveCloudProjects
-                )
-                summaries = mergedList
-                processSummaryNotificationTransitions(pendingNotificationTransitions)
-                reconcileSelectedProjectForCurrentHostScope()
+                let currentWorkspaces = workspaces
+                let currentProjects = projects
+                let currentSummaries = summaries
+                let currentHostName = activeHost.hostname
+                let rawMerged = mergedList
+
+                let reconciled: (projects: [ProjectWorkspace], summaries: [CascadeSummary], projectsChanged: Bool, summariesChanged: Bool)
+                if !isVerificationMode && rawMerged.count > 12 {
+                    reconciled = await Task.detached(priority: .utility) {
+                        var sorted = rawMerged
+                        sorted.sort { lhs, rhs in
+                            if lhs.updatedAt != rhs.updatedAt {
+                                return lhs.updatedAt > rhs.updatedAt
+                            }
+                            return lhs.cascadeId < rhs.cascadeId
+                        }
+                        let nextProjects = AntigravitySessionStore.reconcileLiveProjects(
+                            workspaces: currentWorkspaces,
+                            summaries: &sorted,
+                            existingProjects: currentProjects,
+                            hostName: currentHostName,
+                            cloudProjects: effectiveCloudProjects
+                        )
+                        return (
+                            nextProjects,
+                            sorted,
+                            nextProjects != currentProjects,
+                            sorted != currentSummaries
+                        )
+                    }.value
+                    guard generation == hostSwitchGeneration else { return }
+                } else {
+                    var sorted = rawMerged
+                    sorted.sort { lhs, rhs in
+                        if lhs.updatedAt != rhs.updatedAt {
+                            return lhs.updatedAt > rhs.updatedAt
+                        }
+                        return lhs.cascadeId < rhs.cascadeId
+                    }
+                    let nextProjects = Self.reconcileLiveProjects(
+                        workspaces: currentWorkspaces,
+                        summaries: &sorted,
+                        existingProjects: currentProjects,
+                        hostName: currentHostName,
+                        cloudProjects: effectiveCloudProjects
+                    )
+                    reconciled = (
+                        nextProjects,
+                        sorted,
+                        nextProjects != currentProjects,
+                        sorted != currentSummaries
+                    )
+                }
+
+                if reconciled.projectsChanged {
+                    projects = reconciled.projects
+                }
+                if reconciled.summariesChanged {
+                    summaries = reconciled.summaries
+                }
+                if !pendingNotificationTransitions.isEmpty {
+                    processSummaryNotificationTransitions(pendingNotificationTransitions)
+                }
+                if reconciled.projectsChanged {
+                    reconcileSelectedProjectForCurrentHostScope()
+                }
                 if shouldResyncActiveCascade && !activeCascadeId.isEmpty {
                     syncStepsForCascade(
                         activeCascadeId,
@@ -1471,6 +1530,12 @@ extension AntigravitySessionStore {
                     )
                 }
             } else {
+                mergedList.sort { lhs, rhs in
+                    if lhs.updatedAt != rhs.updatedAt {
+                        return lhs.updatedAt > rhs.updatedAt
+                    }
+                    return lhs.cascadeId < rhs.cascadeId
+                }
                 var knownIds = Set(projects.map(\.id))
                 for ws in workspaces where !knownIds.contains(ws.displayName) {
                     knownIds.insert(ws.displayName)

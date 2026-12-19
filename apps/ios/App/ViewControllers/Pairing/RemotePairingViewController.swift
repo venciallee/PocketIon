@@ -1312,7 +1312,6 @@ public struct RemotePairingViewController: View {
                 let nextIsSelected = (idx + 1 < presets.count) && (selectedPreset == presets[idx + 1])
                 let isDefault = (preset == defaultPreset)
                 let slot = permissionAccentSlot(for: preset)
-                let idPrefix = isRemoteTab ? "settings-remote-permission" : "settings-permission"
 
                 Button {
                     AntigravityHaptics.selection()
@@ -1342,7 +1341,7 @@ public struct RemotePairingViewController: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier("\(idPrefix)-\(preset.rawValue)")
+                .accessibilityIdentifier(PocketIonAccessibilityID.Settings.permissionPreset(preset.rawValue, isRemote: isRemoteTab))
                 .accessibilityAddTraits(isSelected ? [.isSelected] : [])
 
                 if idx < presets.count - 1 {
@@ -1450,7 +1449,7 @@ public struct RemotePairingViewController: View {
                 }
             }
             .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("card-appearance-mode")
+            .accessibilityIdentifier(PocketIonAccessibilityID.Settings.appearanceCard)
 
             Text(
                 lang.t(
@@ -1542,9 +1541,9 @@ public struct RemotePairingViewController: View {
 
     private func appearanceModeAccessibilityId(for mode: AppAppearanceMode) -> String {
         switch mode {
-        case .system: return "appearance-mode-system"
-        case .dark: return "appearance-mode-dark"
-        case .light: return "appearance-mode-light"
+        case .system: return PocketIonAccessibilityID.Settings.appearanceSystem
+        case .dark: return PocketIonAccessibilityID.Settings.appearanceDark
+        case .light: return PocketIonAccessibilityID.Settings.appearanceLight
         }
     }
 

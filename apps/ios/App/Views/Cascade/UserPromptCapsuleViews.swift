@@ -722,7 +722,7 @@ public struct QueuedInlineCaptionView: View, Equatable {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(lang.t("Send queued messages now", "立即发送排队消息"))
-                        .accessibilityIdentifier("btn-queued-inline-send-now")
+                        .accessibilityIdentifier(PocketIonAccessibilityID.Queued.inlineSendNow)
                     }
 
                 case .editingInPlace:
@@ -746,7 +746,7 @@ public struct QueuedInlineCaptionView: View, Equatable {
             .padding(.trailing, PocketIonSpacing.s2)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("queued-inline-caption")
+        .accessibilityIdentifier(PocketIonAccessibilityID.Queued.inlineCaption)
     }
 }
 

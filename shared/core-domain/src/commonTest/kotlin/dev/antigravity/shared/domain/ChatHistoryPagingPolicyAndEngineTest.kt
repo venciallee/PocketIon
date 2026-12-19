@@ -62,6 +62,26 @@ import kotlin.test.assertTrue
  * - Cache-only speculative prefetch vs separate controlled reveal
  */
 class ChatHistoryPagingPolicyAndEngineTest {
+    @Test
+    fun expandsOnlyCompleteHiddenBandsAndStopsAtMessagesAndHoles() {
+        assertEquals(15, ChatViewportHistory.expansion(10, 10))
+        assertEquals(25, ChatViewportHistory.expansion(50, 24))
+        assertEquals(50, ChatViewportHistory.expansion(50, 25))
+        assertEquals(100, ChatViewportHistory.expansion(50, 50))
+        assertEquals(200, ChatViewportHistory.expansion(100, 100))
+        assertEquals(400, ChatViewportHistory.expansion(3701, 200))
+        val steps = makeSteps("demo", 501 until 841)
+        val process = steps.map { it.copy(plannerResponse = null) }
+        assertEquals(501, ChatViewportHistory.processOnlyPrefix(process, 531, 400))
+        assertEquals(null, ChatViewportHistory.processOnlyPrefix(steps, 531, 400))
+        assertEquals(null, ChatViewportHistory.processOnlyPrefix(process, 531, 30))
+        assertEquals(null, ChatViewportHistory.processOnlyPrefix(process.filterNot { it.stepIndex == 510 }, 531, 400))
+        assertEquals(400, ChatViewportHistory.olderPageSize(process, 501, 30))
+        assertEquals(50, ChatViewportHistory.olderPageSize(steps, 501, 30))
+        assertEquals(50, ChatViewportHistory.olderPageSize(process.drop(1).take(1) + process.drop(3), 502, 30))
+        assertEquals(30, ChatViewportHistory.olderPageSize(process, 499, 30))
+    }
+
 
     private class FakeMonotonicClock(var nowMs: Long = 10_000L) {
         fun advanceBy(deltaMs: Long) {

@@ -1209,6 +1209,8 @@ public struct WatchToastBanner: View {
             )
             .padding(.horizontal, WatchSpacing.mdPlus)
             .padding(.bottom, WatchMetrics.topBarTopOffset)
+            // The toast floats over the bottom CTA dock; let taps reach the buttons under it.
+            .allowsHitTesting(false)
             .accessibilityIdentifier(accessibilityId)
     }
 }

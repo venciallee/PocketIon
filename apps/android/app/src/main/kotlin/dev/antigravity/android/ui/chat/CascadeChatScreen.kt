@@ -195,6 +195,7 @@ import dev.antigravity.shared.model.CascadeTimelineRow
 import dev.antigravity.shared.model.localizedTitle
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.android.core.ui.motion.antigravityInteractiveScrollDismissIme
+import dev.antigravity.shared.domain.ChatViewportHistory
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.CortexStepStatus
@@ -3109,7 +3110,10 @@ fun CascadeChatScreen(
                 ChatRemotePagingActionKind.PREFETCH_TO_CACHE,
                 ChatRemotePagingActionKind.EXPLICIT_LOAD -> {
                     val isSpeculative = decision.action == ChatRemotePagingActionKind.PREFETCH_TO_CACHE
-                    val beforeIdx = decision.beforeStepIndex
+                    if (isSpeculative && triggerSource == ChatHistoryPagingTriggerSource.SCROLL_PROGRESS &&
+                        !remoteRelayTracker.allowViewportChange(SystemClock.elapsedRealtime())
+                    ) return
+                    var beforeIdx = decision.beforeStepIndex
                     if (beforeIdx <= 0) return
                     if (!isSpeculative && decision.reason == "supersede_incompatible_speculative") {
                         val supersededBefore = remoteRelayTracker.inFlightBeforeStepIndex
@@ -3158,11 +3162,13 @@ fun CascadeChatScreen(
                             val liveBudget = runCatching { coordinator.currentNetworkBudget() }
                                 .getOrElse { budgetNow }
                             cachedNetworkBudget = liveBudget
-                            val effectivePageSize = runCatching { coordinator.recommendedHistoryPageSize() }
-                                .getOrElse { decision.requestedPageSize }
-                                .coerceAtLeast(5)
+                            val effectivePageSize = if (triggerSource == ChatHistoryPagingTriggerSource.POST_ENTRY_IDLE ||
+                                powerStateProvider.isLowPowerModeEnabled || powerStateProvider.isThermalThrottled ||
+                                powerStateProvider.isMemoryUnderPressure
+                            ) coordinator.recommendedHistoryPageSize().coerceAtLeast(5)
+                            else coordinator.viewportHistoryPageSize(targetCid, beforeIdx, isSpeculative).coerceAtLeast(5)
                             val authoritativeKnownStepCount = summaryNow?.stepCount ?: 0
-                            val contiguousAfter: Int = if (isSpeculative) {
+                            var contiguousAfter: Int = if (isSpeculative) {
                                 // Phase 2 cache-only speculative prefetch: writes strictly to KMP range
                                 // cache without mutating `chatState.activeSteps` or dumping unrequested
                                 // rows into a scrolling list.
@@ -3210,6 +3216,27 @@ fun CascadeChatScreen(
                                     stepsAfterLoad = effectiveSteps,
                                     beforeStepIndex = beforeIdx,
                                 )
+                            }
+                            var remaining = 400
+                            for (followUp in 1..2) {
+                                if (activeExplicitEarlierPageToken != requestToken || latestPagingScopeKey != scopeKey ||
+                                    !isAppInForeground || isAutoScrollPinnedToBottom || contiguousAfter >= beforeIdx ||
+                                    coordinator.chatState.value.activeCascadeId != targetCid ||
+                                    latestQuantizedSignal?.direction == ChatScrollDirection.DOWNWARD_TOWARD_NEWER
+                                ) break
+                                val start = ChatViewportHistory.processOnlyPrefix(
+                                    coordinator.chatState.value.activeSteps, beforeIdx, remaining,
+                                ) ?: break
+                                if (start != contiguousAfter) break
+                                val size = coordinator.viewportHistoryPageSize(targetCid, start, false).coerceIn(5, remaining - (beforeIdx - start))
+                                if (!isActiveToken() || latestPagingScopeKey != scopeKey) break
+                                remoteRelayTracker.completeSuccess(scopeKey, beforeIdx, start)
+                                remaining -= beforeIdx - start
+                                beforeIdx = start
+                                remoteRelayTracker.beginRequest(scopeKey, beforeIdx, false, false, null)
+                                coordinator.loadEarlierHistoryPage(targetCid, start, size, authoritativeKnownStepCount,
+                                    isCloudNow, summaryNow?.originInstanceUuid)
+                                contiguousAfter = resolveContiguousFloorAfterEarlierPage(coordinator.chatState.value.activeSteps, start)
                             }
                             val elapsedMs = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(1L)
                             val accepted = remoteRelayTracker.completeSuccess(
@@ -4804,11 +4831,22 @@ fun CascadeChatScreen(
                                 coordinator.revealCachedEarlierHistoryPage(
                                     cascadeId = activeCascadeId,
                                     beforeStepIndex = gapStep,
-                                    pageSize = CHAT_TAIL_WINDOW_DEFAULT_PAGE_SIZE,
+                                    pageSize = (gapStep - coordinator.cachedContiguousFloorBefore(activeCascadeId, gapStep)).coerceIn(1, 400),
                                     knownStepCount = latestActiveSummary?.stepCount ?: 0,
                                 )
                                 remoteRelayTracker.onUserConsumedCachedPrefix()
                                 pagingInstrumentation.recordRemotePrefetchHit()
+                            }
+                        }
+
+                        if (signal.distanceToLocalTopDp > 5_000f && programmaticScrollDepth == 0 &&
+                            hasSettledInitialScroll && signal.direction == ChatScrollDirection.DOWNWARD_TOWARD_NEWER &&
+                            remoteRelayTracker.allowViewportChange(SystemClock.elapsedRealtime())
+                        ) {
+                            val guardRows = kotlin.math.ceil(3_000f / signal.estimatedRowHeightDp.coerceAtLeast(1f)).toInt()
+                            val row = latestRows.value.getOrNull(signal.firstVisibleContentRowIndex - guardRows)
+                            if (row is CascadeTimelineRow.SingleStep) {
+                                coordinator.trimHistorySubscription(activeCascadeId, row.step.stepIndex)
                             }
                         }
 
