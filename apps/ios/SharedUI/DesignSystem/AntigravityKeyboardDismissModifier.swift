@@ -16,7 +16,7 @@ public extension View {
 }
 
 #if canImport(UIKit) && os(iOS)
-private struct AntigravityKeyboardDismissTapProbe: UIViewRepresentable {
+private struct AntigravityKeyboardDismissTapProbe: UIViewRepresentable, Equatable {
     let isEnabled: Bool
 
     func makeUIView(context: Context) -> AntigravityKeyboardDismissProbeView {
@@ -26,7 +26,9 @@ private struct AntigravityKeyboardDismissTapProbe: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: AntigravityKeyboardDismissProbeView, context: Context) {
-        uiView.isDismissEnabled = isEnabled
+        if uiView.isDismissEnabled != isEnabled {
+            uiView.isDismissEnabled = isEnabled
+        }
         uiView.attachRecognizerIfNeeded()
     }
 
@@ -73,10 +75,10 @@ private final class AntigravityKeyboardDismissProbeView: UIView {
 
     func attachRecognizerIfNeeded() {
         guard window != nil else { return }
-        guard let hostView = resolveHostView() else { return }
-        if attachedHostView === hostView, tapRecognizer != nil {
+        if attachedHostView != nil, tapRecognizer != nil {
             return
         }
+        guard let hostView = resolveHostView() else { return }
         detachRecognizer()
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
@@ -109,9 +111,14 @@ private final class AntigravityKeyboardDismissProbeView: UIView {
         return window
     }
 
+    private static var lastDismissActionTimestamp: CFTimeInterval = 0
+
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
         guard recognizer.state == .ended, isDismissEnabled else { return }
-        window?.endEditing(true)
+        let now = CACurrentMediaTime()
+        guard now - Self.lastDismissActionTimestamp >= 0.05 else { return }
+        Self.lastDismissActionTimestamp = now
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     fileprivate static func isInsideEditableTextInput(_ view: UIView?) -> Bool {

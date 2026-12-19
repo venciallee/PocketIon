@@ -2133,8 +2133,12 @@ extension AntigravitySessionStore {
             if verifyTargetE2e || !isRelay {
                 resetSyncFailureCount(for: activeHost.instanceId)
             }
-            reconnectAttemptCount = 0
-            nextReconnectAt = nil
+            if reconnectAttemptCount != 0 {
+                reconnectAttemptCount = 0
+            }
+            if nextReconnectAt != nil {
+                nextReconnectAt = nil
+            }
             lastBackendActivityAt = Date()
 
             if wasOfflineBeforeProbe {
@@ -2157,7 +2161,8 @@ extension AntigravitySessionStore {
                 await refreshWorkspacesAndSummaries(
                     forceFullSync: true,
                     includeAutomations: false,
-                    skipRelayMetadataProbe: true
+                    skipRelayMetadataProbe: true,
+                    silent: true
                 )
             } else {
                 if let engine = kmpEngine {
@@ -2202,14 +2207,16 @@ extension AntigravitySessionStore {
                     await refreshWorkspacesAndSummaries(
                         forceFullSync: false,
                         includeAutomations: false,
-                        skipRelayMetadataProbe: true
+                        skipRelayMetadataProbe: true,
+                        silent: true
                     )
                 } else if cloudOnlyReconciliation {
                     await refreshWorkspacesAndSummaries(
                         forceFullSync: false,
                         includeAutomations: false,
                         skipRelayMetadataProbe: true,
-                        targetScope: .antigravityCloud
+                        targetScope: .antigravityCloud,
+                        silent: true
                     )
                 }
             }

@@ -5296,22 +5296,22 @@ private struct CascadeAutocompleteOverlay: View {
         let chatSlashMatches = activeChatSlashCommands
         let chatMentionContext = activeChatMentionContext(slashMatchesEmpty: chatSlashMatches.isEmpty)
         let isPopupVisible = !chatSlashMatches.isEmpty || chatMentionContext != nil
-        let popupMaxHeight = min(
-            340,
-            max(120, draftState.chatBodyHeight - max(draftState.composerHeight, 104) - 24)
-        )
-
-        let workspaceShortName: String? = {
-            let trimmed = workspaceUri
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .replacingOccurrences(of: "file://", with: "")
-                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            let last = trimmed.split(separator: "/").last.map(String.init)
-            return (last?.isEmpty ?? true) ? nil : last
-        }()
 
         ZStack(alignment: .bottom) {
             if !chatSlashMatches.isEmpty {
+                let composerHeight = draftState.composerHeight
+                let popupMaxHeight = min(
+                    340,
+                    max(120, draftState.chatBodyHeight - max(composerHeight, 104) - 24)
+                )
+                let workspaceShortName: String? = {
+                    let trimmed = workspaceUri
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                        .replacingOccurrences(of: "file://", with: "")
+                        .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                    let last = trimmed.split(separator: "/").last.map(String.init)
+                    return (last?.isEmpty ?? true) ? nil : last
+                }()
                 SlashCommandAutocompletePopupView(
                     commands: chatSlashMatches,
                     workspaceName: workspaceShortName,
@@ -5326,9 +5326,14 @@ private struct CascadeAutocompleteOverlay: View {
                     }
                 )
                 .padding(.horizontal, 14)
-                .padding(.bottom, max(draftState.composerHeight, 96) + 6)
+                .padding(.bottom, max(composerHeight, 96) + 6)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if let mentionContext = chatMentionContext {
+                let composerHeight = draftState.composerHeight
+                let popupMaxHeight = min(
+                    340,
+                    max(120, draftState.chatBodyHeight - max(composerHeight, 104) - 24)
+                )
                 ComposerMentionAutocompleteHostView(
                     store: store,
                     mentionContext: mentionContext,
@@ -5658,9 +5663,15 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
 private final class TimelineCollectionView: UICollectionView {
     private var lastReportedContentSize: CGSize = .zero
     private var lastReportedBoundsSize: CGSize = .zero
+    var onWillLayoutForBoundsChange: (@MainActor () -> Void)?
     var onLayoutMetricsChanged: (@MainActor (_ contentSizeChanged: Bool, _ boundsSizeChanged: Bool) -> Void)?
 
     override func layoutSubviews() {
+        let boundsHeightChanged = lastReportedBoundsSize.height > 0.5
+            && abs(bounds.size.height - lastReportedBoundsSize.height) > 0.5
+        if boundsHeightChanged {
+            onWillLayoutForBoundsChange?()
+        }
         super.layoutSubviews()
         let contentSizeChanged = abs(contentSize.width - lastReportedContentSize.width) > 0.5
             || abs(contentSize.height - lastReportedContentSize.height) > 0.5
@@ -5752,6 +5763,9 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         #endif
         collectionView.delegate = self
         collectionView.accessibilityIdentifier = "chat-steps-list"
+        collectionView.onWillLayoutForBoundsChange = { [weak self] in
+            self?.preAlignContentOffsetForBoundsChangeIfNeeded()
+        }
         collectionView.onLayoutMetricsChanged = { [weak self] contentSizeChanged, boundsSizeChanged in
             self?.handleLayoutMetricsChanged(
                 contentSizeChanged: contentSizeChanged,
@@ -5860,6 +5874,26 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             snapContentOffsetFlushToBottomIfNeeded()
         }
         reportOcclusionIfNeeded(deferCallback: true)
+    }
+
+    private func preAlignContentOffsetForBoundsChangeIfNeeded() {
+        guard let collectionView,
+              !isAdjustingContentOffset,
+              !isUserDragging,
+              !currentItemIds.isEmpty,
+              collectionView.bounds.height > 0,
+              (shouldPinToBottomOnLayout || isAutoScrollPinnedToBottom) else {
+            return
+        }
+        let minY = -collectionView.adjustedContentInset.top
+        let maxY = max(
+            minY,
+            collectionView.contentSize.height + collectionView.adjustedContentInset.bottom - collectionView.bounds.height
+        )
+        guard abs(collectionView.bounds.origin.y - maxY) > 0.5 else { return }
+        isAdjustingContentOffset = true
+        defer { isAdjustingContentOffset = false }
+        collectionView.bounds.origin.y = maxY
     }
 
     private func snapContentOffsetFlushToBottomIfNeeded() {
@@ -6399,13 +6433,18 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     private func reportOcclusionIfNeeded(deferCallback: Bool = false) {
         reportVisibleContentIfNeeded()
         guard let collectionView else { return }
-        let occluded = AntigravityScrollOcclusionMetrics.isContentOccludedBelow(
-            contentOffsetY: collectionView.contentOffset.y,
-            contentHeight: collectionView.contentSize.height,
-            containerHeight: collectionView.bounds.height,
-            topInset: collectionView.adjustedContentInset.top,
-            bottomInset: collectionView.adjustedContentInset.bottom
-        )
+        let occluded: Bool
+        if isAutoScrollPinnedToBottom && !isUserDragging && !currentItemIds.isEmpty {
+            occluded = false
+        } else {
+            occluded = AntigravityScrollOcclusionMetrics.isContentOccludedBelow(
+                contentOffsetY: collectionView.contentOffset.y,
+                contentHeight: collectionView.contentSize.height,
+                containerHeight: collectionView.bounds.height,
+                topInset: collectionView.adjustedContentInset.top,
+                bottomInset: collectionView.adjustedContentInset.bottom
+            )
+        }
         if lastReportedOccluded != occluded {
             lastReportedOccluded = occluded
             if deferCallback || isUpdatingFromSwiftUI {
