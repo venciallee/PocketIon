@@ -575,15 +575,20 @@ public class ConversationSyncStore(
                 preserveOlderCloudTailBeforeMs = preserveOlderCloudTailBeforeMs,
                 persistShardsAsync = persistShardsAsync,
             )
+            fun isSummarySyncSatisfiedForHost(uuid: String): Boolean =
+                uuid in authoritativeUuidSet ||
+                    (!includeJetboxSnapshot &&
+                        uuid in result.succeededInstanceUuids &&
+                        hasHealthySummaryStreamForTarget(uuid))
             val missingTargetedSummaryHost = isRelay && includeLocal && when {
                 targetUuid != null -> {
                     val targetReachable = result.availableRelayInstances.any { it.uuid == targetUuid && it.status.isReachable } ||
                         targetUuid in result.succeededInstanceUuids
-                    targetReachable && targetUuid !in authoritativeUuidSet
+                    targetReachable && !isSummarySyncSatisfiedForHost(targetUuid)
                 }
                 else -> {
-                    result.succeededInstanceUuids.any { it !in authoritativeUuidSet } ||
-                        result.availableRelayInstances.any { it.status.isReachable && it.uuid !in authoritativeUuidSet }
+                    result.succeededInstanceUuids.any { !isSummarySyncSatisfiedForHost(it) } ||
+                        result.availableRelayInstances.any { it.status.isReachable && !isSummarySyncSatisfiedForHost(it.uuid) }
                 }
             }
             val cloudExpected = !includeLocal ||
@@ -1263,7 +1268,12 @@ public class ConversationSyncStore(
 
     public fun hasActiveSummaryStream(): Boolean = summaryStreamJob?.isActive == true
 
+    internal var healthySummaryStreamTargetsOverrideForTesting: Set<String>? = null
+
     public fun hasHealthySummaryStreamForTarget(targetUuid: String?): Boolean {
+        healthySummaryStreamTargetsOverrideForTesting?.let { override ->
+            return if (targetUuid.isNullOrBlank()) override.isNotEmpty() else targetUuid in override
+        }
         if (summaryStreamJob?.isActive != true || !_state.value.isStreamHealthy) return false
         if (targetUuid.isNullOrBlank()) return true
         return targetUuid in activeSummaryStreamTargetUuids

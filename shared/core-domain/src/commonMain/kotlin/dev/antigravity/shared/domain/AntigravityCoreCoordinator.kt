@@ -11091,23 +11091,30 @@ public class AntigravityCoreCoordinator(
         if (!isVerificationMode) {
             val client = connectionStore.activeClient()
             reviewStore.hydrateFromStepsIfEmpty(activeSteps)
-            val artifacts = reviewStore.refreshArtifacts(
-                client = client,
-                cascadeId = cascadeId,
-                fallbackSteps = activeSteps,
-            )
             val matchedSummary = conversationSyncStore.state.value.summaries.firstOrNull {
                 it.cascadeId == cascadeId ||
                     AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
             }
-            val diffs = reviewStore.refreshTurnDiff(
-                client = client,
-                cascadeId = cascadeId,
-                fallbackSteps = activeSteps,
-                instanceUuidOverride = matchedSummary?.originInstanceUuid,
-                isCloudHint = matchedSummary?.isCloud == true,
-            ).ifEmpty {
-                FilePatchDiff.synthesizeFromSteps(activeSteps)
+            val (artifacts, diffs) = coroutineScope {
+                val artifactsDeferred = async {
+                    reviewStore.refreshArtifacts(
+                        client = client,
+                        cascadeId = cascadeId,
+                        fallbackSteps = activeSteps,
+                    )
+                }
+                val diffsDeferred = async {
+                    reviewStore.refreshTurnDiff(
+                        client = client,
+                        cascadeId = cascadeId,
+                        fallbackSteps = activeSteps,
+                        instanceUuidOverride = matchedSummary?.originInstanceUuid,
+                        isCloudHint = matchedSummary?.isCloud == true,
+                    ).ifEmpty {
+                        FilePatchDiff.synthesizeFromSteps(activeSteps)
+                    }
+                }
+                artifactsDeferred.await() to diffsDeferred.await()
             }
             val snapshot = ConversationOverviewSnapshot(
                 goals = emptyList(),

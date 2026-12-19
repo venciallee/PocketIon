@@ -194,9 +194,11 @@ fun ArtifactsSheet(
             val hadCachedContent = hasAnyContent
             if (!hadCachedContent) {
                 isRefreshing = true
+            } else {
+                // Only defer live refresh briefly when cached artifacts are already visible;
+                // when empty, begin fetching immediately with 0ms artificial delay.
+                delay(220L)
             }
-            // Defer live network refresh past the sheet presentation spring (~450ms)
-            delay(450L)
             try {
                 runCatching { coordinator.refreshConversationOverview(activeCascadeId) }
             } finally {

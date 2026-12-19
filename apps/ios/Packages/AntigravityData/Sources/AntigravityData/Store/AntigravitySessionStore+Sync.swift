@@ -265,7 +265,27 @@ public enum ChatTailWindowPolicy {
                 )
             }
 
-            // Anchor item is gone (e.g. optimistic step re-indexed during history backfill or reverted).
+            // Anchor item is gone (e.g. a topmost `Worked for` evidence group absorbed newly prepended
+            // tool steps and its first-step ID shifted, or an optimistic step re-indexed).
+            if revealPrependedPrefix && anchoredHiddenPrefixCount == 0 && itemIds.count >= previousTotalCount {
+                let prependedDelta = max(0, itemIds.count - previousTotalCount)
+                let startIdx = max(0, prependedDelta - safePageSize)
+                return ChatTailWindowResolution(
+                    hiddenPrefixCount: startIdx,
+                    nextAnchoredTopItemId: itemIds[startIdx],
+                    nextAnchoredHiddenPrefixCount: startIdx,
+                    didBackfillHistoryPrepend: false
+                )
+            }
+            if anchoredHiddenPrefixCount == 0 && previousTotalCount > safePageSize && itemIds.count >= previousTotalCount {
+                let startIdx = max(0, itemIds.count - previousTotalCount)
+                return ChatTailWindowResolution(
+                    hiddenPrefixCount: startIdx,
+                    nextAnchoredTopItemId: itemIds[startIdx],
+                    nextAnchoredHiddenPrefixCount: startIdx,
+                    didBackfillHistoryPrepend: false
+                )
+            }
             let startIdx = max(0, itemIds.count - safePageSize)
             let didPrepend = (itemIds.count - previousTotalCount >= 3) && (itemIds[0] != anchorId)
             return ChatTailWindowResolution(
@@ -1484,6 +1504,15 @@ extension AntigravitySessionStore {
                         }
                     } else if refreshedElapsed < heartbeatInterval * 0.8 && !needsFullSync && !needsCloudOnlySync {
                         // Pure-Swift fallback: skip redundant heartbeat if recent activity already proved freshness
+                        continue
+                    }
+
+                    // Never fire background summary/heartbeat RPCs while the user is actively
+                    // scrolling or paging earlier history — defer cleanly to eliminate contention.
+                    if self.isUiBusyForPreload
+                        || self.loadingEarlierHistoryCascadeId != nil
+                        || self.earlierHistoryPageTask != nil {
+                        try? await Task.sleep(nanoseconds: 1_200_000_000)
                         continue
                     }
 

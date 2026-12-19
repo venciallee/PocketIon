@@ -2097,11 +2097,13 @@ public struct CascadeChatViewController: View {
             && isActiveSessionHostOnline
             && (isActiveSessionCloud || store.isLiveBackendConnected)
         let isHeaderOffline = store.hasPairedBackend && (!store.isDeviceNetworkReachable || !isActiveSessionHostOnline)
+        let activePendingWaitingStep = store.pendingWaitingStep
+        let isTurnWaitingForApproval = !isTurnStopped && activePendingWaitingStep != nil
         let bottomDockedApproval: (step: CascadeStep, req: RequestedInteraction)? = {
             guard !isStaticESDDFixtureView,
                   activePendingDraft == nil,
                   !isTurnStopped,
-                  let waitingStep = store.pendingWaitingStep,
+                  let waitingStep = activePendingWaitingStep,
                   let waitingReq = waitingStep.effectiveRequestedInteraction,
                   waitingReq.kind != .askQuestion,
                   waitingReq.kind != .elicitation else { return nil }
@@ -2146,7 +2148,7 @@ public struct CascadeChatViewController: View {
                                 let subagentWaitings = store.activeSubagentWaitingSteps
                                 let dockedWaitingKey: String? = {
                                     guard !isTurnStopped,
-                                          let docked = store.pendingWaitingStep,
+                                          let docked = activePendingWaitingStep,
                                           docked.effectiveRequestedInteraction != nil else { return nil }
                                     return docked.waitingInteractionKey
                                 }()
@@ -2204,7 +2206,6 @@ public struct CascadeChatViewController: View {
                                             let isExpanded,
                                             let isTrailingItem
                                         ):
-                                            let isTurnWaitingForApproval = !isTurnStopped && store.pendingWaitingStep != nil
                                             let isActivelyStreamingTrailing = isTrailingItem && (store.isCascadeStreaming || isTurnWaitingForApproval)
                                             entries.append(
                                                 .evidenceGroupHeader(

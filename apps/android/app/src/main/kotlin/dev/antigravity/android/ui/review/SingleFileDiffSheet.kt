@@ -828,6 +828,14 @@ private fun SingleFilePlainCodeRow(
     }
 }
 
+private val DIFF_SYNTAX_KEYWORDS: Set<String> = setOf(
+    "type", "struct", "const", "func", "defer", "return", "if", "else", "for", "var", "let", "val", "fun",
+)
+
+private val DIFF_SYNTAX_TYPES: Set<String> = setOf(
+    "float64", "string", "bool", "int", "Time", "Mutex", "Limiter", "Router", "String", "Int", "Bool",
+)
+
 internal fun buildSyntaxHighlightedDiffLine(
     line: DiffLine,
     colors: AntigravityExtendedColors,
@@ -835,12 +843,19 @@ internal fun buildSyntaxHighlightedDiffLine(
     val text = line.text
     val highlight = line.wordHighlightRange
     val highlightStart = if (!highlight.isNullOrEmpty()) text.indexOf(highlight) else -1
-    val keywords = setOf("type", "struct", "const", "func", "defer", "return", "if", "else", "for", "var", "let", "val", "fun")
-    val types = setOf("float64", "string", "bool", "int", "Time", "Mutex", "Limiter", "Router", "String", "Int", "Bool")
 
     var i = 0
+    var plainStart = -1
+    fun flushPlain(end: Int) {
+        if (plainStart >= 0 && plainStart < end) {
+            append(text.substring(plainStart, end))
+        }
+        plainStart = -1
+    }
+
     while (i < text.length) {
         if (highlight != null && highlightStart >= 0 && i == highlightStart) {
+            flushPlain(i)
             val bg = when (line.kind) {
                 DiffLine.Kind.DELETION -> colors.slotCoral.copy(alpha = if (colors.isDark) 0.34f else 0.22f)
                 DiffLine.Kind.ADDITION -> colors.slotEmerald.copy(alpha = if (colors.isDark) 0.32f else 0.22f)
@@ -854,6 +869,7 @@ internal fun buildSyntaxHighlightedDiffLine(
         }
         val ch = text[i]
         if (ch == '"') {
+            flushPlain(i)
             var j = i + 1
             while (j < text.length && text[j] != '"') j++
             if (j < text.length) j++
@@ -866,18 +882,27 @@ internal fun buildSyntaxHighlightedDiffLine(
             while (j < text.length && (text[j].isLetterOrDigit() || text[j] == '_')) j++
             val token = text.substring(i, j)
             val tint = when {
-                token in keywords -> colors.syntaxKeyword
-                token in types -> colors.syntaxType
-                else -> colors.inkBody
+                token in DIFF_SYNTAX_KEYWORDS -> colors.syntaxKeyword
+                token in DIFF_SYNTAX_TYPES -> colors.syntaxType
+                else -> null
             }
-            withStyle(SpanStyle(color = tint)) { append(token) }
+            if (tint != null) {
+                flushPlain(i)
+                withStyle(SpanStyle(color = tint)) { append(token) }
+            } else if (plainStart < 0) {
+                plainStart = i
+            }
             i = j
         } else if (ch.isDigit()) {
-            withStyle(SpanStyle(color = colors.syntaxNumber)) { append(ch) }
-            i++
+            flushPlain(i)
+            var j = i + 1
+            while (j < text.length && (text[j].isDigit() || text[j] == '.')) j++
+            withStyle(SpanStyle(color = colors.syntaxNumber)) { append(text.substring(i, j)) }
+            i = j
         } else {
-            append(ch)
+            if (plainStart < 0) plainStart = i
             i++
         }
     }
+    flushPlain(text.length)
 }

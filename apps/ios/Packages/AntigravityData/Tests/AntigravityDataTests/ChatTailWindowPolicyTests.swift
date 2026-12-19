@@ -519,4 +519,43 @@ struct ChatTailWindowPolicyTests {
         #expect(ChatTailWindowPolicy.expandNewerPage(currentHiddenSuffixCount: 160, pageSize: 60) == 100)
         #expect(ChatTailWindowPolicy.expandNewerPage(currentHiddenSuffixCount: 40, pageSize: 60) == 0)
     }
+
+    @Test
+    func prependingEarlierHistoryThatShiftsTopEvidenceGroupIdNeverJumpsBackToTailWindow() {
+        // Before merge: user expanded all the way to the top (hiddenPrefixCount == 0),
+        // with a topmost `Worked for` evidence group keyed at step 528.
+        let previousTotal = 95
+        var afterIds = (0..<12).map { "earlier-\($0)" }
+        afterIds.append("evidence-group-520") // absorbed earlier tool steps; old `evidence-group-528` ID disappeared
+        afterIds.append(contentsOf: (1..<previousTotal).map { "item-\($0)" })
+
+        // Active top-reveal merge must stay at the newly prepended top without snapping to last 60 items.
+        let resolvedReveal = ChatTailWindowPolicy.resolve(
+            itemIds: afterIds,
+            anchoredTopItemId: "evidence-group-528",
+            anchoredHiddenPrefixCount: 0,
+            previousTotalCount: previousTotal,
+            pageSize: 60,
+            disableWindowing: false,
+            revealPrependedPrefix: true
+        )
+        #expect(resolvedReveal.hiddenPrefixCount == 0)
+        #expect(resolvedReveal.nextAnchoredTopItemId == "earlier-0")
+        #expect(resolvedReveal.didBackfillHistoryPrepend == false)
+
+        // Even outside an explicit top-reveal window, shifting a top evidence-group ID while
+        // already expanded beyond `pageSize` must preserve the top instead of resetting to `count - 60`.
+        let resolvedNonReveal = ChatTailWindowPolicy.resolve(
+            itemIds: afterIds,
+            anchoredTopItemId: "evidence-group-528",
+            anchoredHiddenPrefixCount: 0,
+            previousTotalCount: previousTotal,
+            pageSize: 60,
+            disableWindowing: false,
+            revealPrependedPrefix: false
+        )
+        #expect(resolvedNonReveal.hiddenPrefixCount == 12)
+        #expect(resolvedNonReveal.nextAnchoredTopItemId == "evidence-group-520")
+        #expect(resolvedNonReveal.didBackfillHistoryPrepend == false)
+    }
 }

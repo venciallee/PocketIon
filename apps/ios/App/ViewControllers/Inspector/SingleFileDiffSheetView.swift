@@ -183,23 +183,23 @@ public struct SingleFileDiffSheetView: View {
         store.isVerificationMode ? store.activeTurnDiffs.count : store.effectiveLiveTurnDiffs.count
     }
 
-    private var canToggleDiffAndContent: Bool {
-        !resolvedDiffLines.isEmpty && resolvedTextContent != nil
-    }
-
-    private var effectiveMode: DisplayMode {
-        if !resolvedDiffLines.isEmpty && (displayMode == .diff || resolvedTextContent == nil) {
+    private func effectiveMode(diffLines: [DiffLine], textContent: String?) -> DisplayMode {
+        if !diffLines.isEmpty && (displayMode == .diff || textContent == nil) {
             return .diff
         }
-        if resolvedTextContent != nil {
+        if textContent != nil {
             return .content
         }
         return .diff
     }
 
-    private var copyablePayload: String {
-        if effectiveMode == .diff, !resolvedDiffLines.isEmpty {
-            return resolvedDiffLines.map { line in
+    private func buildCopyablePayload(
+        mode: DisplayMode,
+        diffLines: [DiffLine],
+        textContent: String?
+    ) -> String {
+        if mode == .diff, !diffLines.isEmpty {
+            return diffLines.map { line in
                 switch line.kind {
                 case .addition: return "+\(line.text)"
                 case .deletion: return "-\(line.text)"
@@ -208,18 +208,30 @@ public struct SingleFileDiffSheetView: View {
                 }
             }.joined(separator: "\n")
         }
-        if let text = resolvedTextContent, !text.isEmpty {
+        if let text = textContent, !text.isEmpty {
             return text
         }
         return displayPath
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            fileSheetHeader
+        let diffLines = resolvedDiffLines
+        let textContent = resolvedTextContent
+        let canToggle = !diffLines.isEmpty && textContent != nil
+        let mode = effectiveMode(diffLines: diffLines, textContent: textContent)
+        let hasCopyable = !diffLines.isEmpty || !(textContent?.isEmpty ?? true) || !displayPath.isEmpty
 
-            if canToggleDiffAndContent {
-                modeToggleRow
+        VStack(spacing: 0) {
+            fileSheetHeader(
+                diffLines: diffLines,
+                textContent: textContent,
+                mode: mode,
+                canToggle: canToggle,
+                hasCopyable: hasCopyable
+            )
+
+            if canToggle {
+                modeToggleRow(mode: mode)
                     .padding(.horizontal, PocketIonSpacing.s14)
                     .padding(.bottom, PocketIonSpacing.s10)
             }
@@ -228,7 +240,7 @@ public struct SingleFileDiffSheetView: View {
                 .fill(AntigravityTheme.subtleDivider)
                 .frame(height: 1)
 
-            contentBody
+            contentBody(diffLines: diffLines, textContent: textContent, mode: mode)
 
             if showsReviewAllFiles && totalChangedFilesCount > 1 {
                 Rectangle()
@@ -250,7 +262,13 @@ public struct SingleFileDiffSheetView: View {
 
     // MARK: - 1. Board 108 Compact File Header & Diff/File Mode Pills
 
-    private var fileSheetHeader: some View {
+    private func fileSheetHeader(
+        diffLines: [DiffLine],
+        textContent: String?,
+        mode: DisplayMode,
+        canToggle: Bool,
+        hasCopyable: Bool
+    ) -> some View {
         HStack(spacing: PocketIonSpacing.s10) {
             if isEmbeddedInNavigationStack {
                 PocketIonSheetNestedIconButton(
@@ -274,12 +292,12 @@ public struct SingleFileDiffSheetView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
 
-                headerMetadataSubtitle
+                headerMetadataSubtitle(diffLines: diffLines)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: PocketIonSpacing.s6) {
-                if !copyablePayload.isEmpty {
+                if hasCopyable {
                     PocketIonSheetNestedIconButton(
                         systemImage: didCopy ? "checkmark" : "doc.on.doc",
                         diameter: 36,
@@ -289,7 +307,7 @@ public struct SingleFileDiffSheetView: View {
                         accessibilityLabel: didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"),
                         accessibilityIdentifier: "btn-single-file-copy"
                     ) {
-                        copyText(copyablePayload)
+                        copyText(buildCopyablePayload(mode: mode, diffLines: diffLines, textContent: textContent))
                         withAnimation(AntigravityMotion.pressFeedback(reduceMotion: reduceMotion)) {
                             didCopy = true
                         }
@@ -316,11 +334,21 @@ public struct SingleFileDiffSheetView: View {
         }
         .padding(.horizontal, PocketIonSpacing.s14)
         .padding(.top, isEmbeddedInNavigationStack ? PocketIonSpacing.s12 : PocketIonSpacing.s16)
-        .padding(.bottom, canToggleDiffAndContent ? PocketIonSpacing.s10 : PocketIonSpacing.s12)
+        .padding(.bottom, canToggle ? PocketIonSpacing.s10 : PocketIonSpacing.s12)
     }
 
     @ViewBuilder
-    private var headerMetadataSubtitle: some View {
+    private func headerMetadataSubtitle(diffLines: [DiffLine]) -> some View {
+        let adds: Int = {
+            if let ca = matchedCodeAction, ca.additions > 0 || ca.deletions > 0 { return ca.additions }
+            if let patch = matchedLivePatch { return patch.additions }
+            return diffLines.reduce(0) { $0 + ($1.kind == .addition ? 1 : 0) }
+        }()
+        let dels: Int = {
+            if let ca = matchedCodeAction, ca.additions > 0 || ca.deletions > 0 { return ca.deletions }
+            if let patch = matchedLivePatch { return patch.deletions }
+            return diffLines.reduce(0) { $0 + ($1.kind == .deletion ? 1 : 0) }
+        }()
         HStack(spacing: PocketIonSpacing.s4) {
             if !parentDirectory.isEmpty {
                 Text(parentDirectory)
@@ -330,17 +358,17 @@ public struct SingleFileDiffSheetView: View {
                     .truncationMode(.head)
             }
 
-            if additionsCount > 0 || deletionsCount > 0 {
+            if adds > 0 || dels > 0 {
                 if !parentDirectory.isEmpty {
                     Text("·")
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
-                if additionsCount > 0 {
-                    Text("+\(additionsCount)")
+                if adds > 0 {
+                    Text("+\(adds)")
                         .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
                 }
-                if deletionsCount > 0 {
-                    Text("−\(deletionsCount)")
+                if dels > 0 {
+                    Text("−\(dels)")
                         .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                 }
             } else if let vf = matchedViewFile {
@@ -356,18 +384,18 @@ public struct SingleFileDiffSheetView: View {
         .lineLimit(1)
     }
 
-    private var modeToggleRow: some View {
+    private func modeToggleRow(mode currentMode: DisplayMode) -> some View {
         HStack(spacing: PocketIonSpacing.s4) {
-            modePillButton(title: lang.t("Diff", "变更"), mode: .diff)
-            modePillButton(title: lang.t("File", "全文"), mode: .content)
+            modePillButton(title: lang.t("Diff", "变更"), mode: .diff, currentMode: currentMode)
+            modePillButton(title: lang.t("File", "全文"), mode: .content, currentMode: currentMode)
             Spacer(minLength: 0)
         }
     }
 
-    private func modePillButton(title: String, mode: DisplayMode) -> some View {
-        let isSelected = effectiveMode == mode
+    private func modePillButton(title: String, mode: DisplayMode, currentMode: DisplayMode) -> some View {
+        let isSelected = currentMode == mode
         return Button {
-            guard effectiveMode != mode else { return }
+            guard currentMode != mode else { return }
             AntigravityHaptics.selection()
             withAnimation(AntigravityMotion.pressFeedback(reduceMotion: reduceMotion)) {
                 displayMode = mode
@@ -403,7 +431,7 @@ public struct SingleFileDiffSheetView: View {
         }
         if resolvedDiffLines.isEmpty && (forceTurnDiffReload || store.activeTurnDiffs.isEmpty) {
             isLoadingRemote = true
-            await store.loadLiveArtifactsAndDiffs()
+            await store.loadLiveArtifactsAndDiffs(forceRefresh: forceTurnDiffReload)
             isLoadingRemote = false
         }
         if resolvedDiffLines.isEmpty && resolvedTextContent == nil && hasValidFilePath {
@@ -426,9 +454,12 @@ public struct SingleFileDiffSheetView: View {
     // MARK: - 3. Full-Bleed Code Canvas (Board 108)
 
     @ViewBuilder
-    private var contentBody: some View {
-        if effectiveMode == .diff && !resolvedDiffLines.isEmpty {
-            let diffLines = resolvedDiffLines
+    private func contentBody(
+        diffLines: [DiffLine],
+        textContent: String?,
+        mode: DisplayMode
+    ) -> some View {
+        if mode == .diff && !diffLines.isEmpty {
             let hiddenLineCounts = FilePatchDiff.hiddenLineCountsByHunkLineId(diffLines)
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -439,7 +470,7 @@ public struct SingleFileDiffSheetView: View {
                 .padding(.vertical, PocketIonSpacing.s6)
             }
             .background(AntigravityTheme.surfaceCode)
-        } else if effectiveMode == .content, let text = resolvedTextContent {
+        } else if mode == .content, let text = textContent {
             let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
             let startLineOffset = max(1, matchedViewFile?.startLine ?? 1)
             ScrollView(.vertical) {

@@ -1184,9 +1184,6 @@ extension AntigravitySessionStore {
 
     internal func pendingExtraWaitingSteps(for cascadeId: String) -> [CascadeStep] {
         guard !cascadeId.isEmpty else { return [] }
-        let mainKeys = Set((stepsByCascadeId[cascadeId] ?? []).filter(\.isWaitingForUser).map(\.waitingInteractionKey))
-        var out: [CascadeStep] = []
-        var seen = Set<String>()
         let fromMap = pendingSubagentWaitingStepsByCascadeId[cascadeId] ?? []
         let fromSummary: [CascadeStep]
         if cascadeId == activeCascadeId {
@@ -1196,7 +1193,22 @@ extension AntigravitySessionStore {
                 $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
             })?.pendingWaitingSteps ?? []
         }
-        for ws in (fromMap + fromSummary) where ws.isWaitingForUser {
+        guard !fromMap.isEmpty || !fromSummary.isEmpty else { return [] }
+        var mainKeys = Set<String>()
+        if let steps = stepsByCascadeId[cascadeId] {
+            for idx in steps.indices where steps[idx].isWaitingForUser {
+                mainKeys.insert(steps[idx].waitingInteractionKey)
+            }
+        }
+        var out: [CascadeStep] = []
+        var seen = Set<String>()
+        for ws in fromMap where ws.isWaitingForUser {
+            guard ws.isSubagentWaitingStep || !mainKeys.contains(ws.waitingInteractionKey) else { continue }
+            if seen.insert(ws.waitingInteractionKey).inserted {
+                out.append(ws)
+            }
+        }
+        for ws in fromSummary where ws.isWaitingForUser {
             guard ws.isSubagentWaitingStep || !mainKeys.contains(ws.waitingInteractionKey) else { continue }
             if seen.insert(ws.waitingInteractionKey).inserted {
                 out.append(ws)
@@ -1232,22 +1244,41 @@ extension AntigravitySessionStore {
     }
 
     public func pendingWaitingSteps(for cascadeId: String) -> [CascadeStep] {
-        var out: [CascadeStep] = []
-        var seen = Set<String>()
-        let summary = summaries.first(where: {
-            $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
-        })
-        let ignoredOptimisticIndices = unconfirmedOptimisticStepIndices(for: cascadeId)
-        for step in CascadeStep.activeMainWaitingSteps(
-            in: stepsByCascadeId[cascadeId] ?? [],
-            ignoringStepIndices: ignoredOptimisticIndices
-        ) {
-            if !Self.isWaitingStepSuperseded(step, by: summary),
-               seen.insert(step.waitingInteractionKey).inserted {
-                out.append(step)
+        guard !cascadeId.isEmpty else { return [] }
+        let steps = stepsByCascadeId[cascadeId] ?? []
+        var hasRawMainWaiting = false
+        for idx in steps.indices {
+            if steps[idx].isWaitingForUser {
+                hasRawMainWaiting = true
+                break
             }
         }
-        for step in pendingExtraWaitingSteps(for: cascadeId) {
+        let extraWaitings = pendingExtraWaitingSteps(for: cascadeId)
+        guard hasRawMainWaiting || !extraWaitings.isEmpty else { return [] }
+
+        var out: [CascadeStep] = []
+        var seen = Set<String>()
+        let summary: CascadeSummary?
+        if cascadeId == activeCascadeId {
+            summary = cachedActiveSummary
+        } else {
+            summary = summaries.first(where: {
+                $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
+            })
+        }
+        if hasRawMainWaiting {
+            let ignoredOptimisticIndices = unconfirmedOptimisticStepIndices(for: cascadeId)
+            for step in CascadeStep.activeMainWaitingSteps(
+                in: steps,
+                ignoringStepIndices: ignoredOptimisticIndices
+            ) {
+                if !Self.isWaitingStepSuperseded(step, by: summary),
+                   seen.insert(step.waitingInteractionKey).inserted {
+                    out.append(step)
+                }
+            }
+        }
+        for step in extraWaitings {
             if !Self.isWaitingStepSuperseded(step, by: summary),
                seen.insert(step.waitingInteractionKey).inserted {
                 out.append(step)
@@ -2106,17 +2137,22 @@ extension AntigravitySessionStore {
         }
 
         let isRelayChannel = activeHost.channel == .cloudRelay
+        let streamBackedSatisfaction = isRelayChannel && isSummaryStreamHealthy
+        func isLocalSummarySyncSatisfied(_ uuid: String) -> Bool {
+            authoritativeLocalUuids.contains(uuid)
+                || (streamBackedSatisfaction && replacedLocalUuids.contains(uuid))
+        }
         let missingLocalSummaries: Bool = {
             guard isRelayChannel else { return false }
             switch scope {
             case .antigravityCloud:
                 return false
             case .localHost(let targetId, _):
-                return result.targetReachable && !authoritativeLocalUuids.contains(targetId)
+                return result.targetReachable && !isLocalSummarySyncSatisfied(targetId)
             case .allHosts:
                 let reachableRelays = result.relayInstances.isEmpty ? availableRelayInstances : result.relayInstances
-                return replacedLocalUuids.contains(where: { !authoritativeLocalUuids.contains($0) })
-                    || reachableRelays.contains(where: { $0.status.isReachable && !authoritativeLocalUuids.contains($0.uuid) })
+                return replacedLocalUuids.contains(where: { !isLocalSummarySyncSatisfied($0) })
+                    || reachableRelays.contains(where: { $0.status.isReachable && !isLocalSummarySyncSatisfied($0.uuid) })
             }
         }()
         let cloudExpected = (scope == .antigravityCloud)

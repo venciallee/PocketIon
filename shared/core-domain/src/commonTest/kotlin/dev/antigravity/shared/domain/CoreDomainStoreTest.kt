@@ -10246,6 +10246,24 @@ class CoreDomainStoreTest {
         val secondRefresh = coordinator.refreshConversationsForDrawerIfNeeded(minIntervalMs = 60_000L)
         assertFalse(secondRefresh, "Freshly synced drawer open within minIntervalMs should be throttled")
         assertTrue(trajectoriesCallCount > callsBeforeDrawer)
+
+        // 4. When Jetbox summary push stream is already healthy and a local-host refresh intentionally
+        //    skips Jetbox snapshot (`includeJetboxSnapshot = false`), `authoritativeSummaryInstanceUuids`
+        //    remains empty (zero pruning risk) while `hasIncompleteSummarySync` clears to `false` so
+        //    heartbeat polling does not spin in an infinite 7s GetAllCascadeTrajectories loop.
+        coordinator.conversationSyncStore.healthySummaryStreamTargetsOverrideForTesting = setOf(instanceUuid)
+        val streamBackedResult = coordinator.refreshWorkspacesAndSummaries(
+            hostScope = AgentsHostFilterScope.LocalHost(id = instanceUuid, name = hostName),
+            skipRelayListRefresh = true,
+            includeJetboxSnapshot = false,
+        )
+        assertTrue(streamBackedResult.succeededInstanceUuids.contains(instanceUuid))
+        assertTrue(streamBackedResult.effectiveAuthoritativeSummaryInstanceUuids().isEmpty())
+        assertFalse(
+            coordinator.syncState.value.hasIncompleteSummarySync,
+            "Healthy-stream Jetbox-skipped refresh must not stick hasIncompleteSummarySync=true",
+        )
+        coordinator.conversationSyncStore.healthySummaryStreamTargetsOverrideForTesting = null
         coordinator.close()
         }
     }

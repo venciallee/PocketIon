@@ -1083,15 +1083,20 @@ extension AntigravitySessionStore {
                 )
             }
             cloudAgentWarmingUp = federated.cloudWarmingUp
+            let streamBackedSatisfaction = isRelay && isSummaryStreamHealthy
+            func isTargetedLocalSummarySatisfied(_ uuid: String) -> Bool {
+                federated.authoritativeSummaryInstanceUuids.contains(uuid)
+                    || (streamBackedSatisfaction && federated.succeededInstanceUuids.contains(uuid))
+            }
             let missingTargetedLocalSummaries: Bool = {
                 guard isRelay && includeLocal else { return false }
                 if let targetInstanceUuid {
                     let reachable = federated.availableRelayInstances.contains(where: { $0.uuid == targetInstanceUuid && $0.status.isReachable })
                         || federated.succeededInstanceUuids.contains(targetInstanceUuid)
-                    return reachable && !federated.authoritativeSummaryInstanceUuids.contains(targetInstanceUuid)
+                    return reachable && !isTargetedLocalSummarySatisfied(targetInstanceUuid)
                 }
-                return federated.succeededInstanceUuids.contains(where: { !federated.authoritativeSummaryInstanceUuids.contains($0) })
-                    || federated.availableRelayInstances.contains(where: { $0.status.isReachable && !federated.authoritativeSummaryInstanceUuids.contains($0.uuid) })
+                return federated.succeededInstanceUuids.contains(where: { !isTargetedLocalSummarySatisfied($0) })
+                    || federated.availableRelayInstances.contains(where: { $0.status.isReachable && !isTargetedLocalSummarySatisfied($0.uuid) })
             }()
             let cloudExpected = !includeLocal
                 || !federated.cloudProjects.isEmpty

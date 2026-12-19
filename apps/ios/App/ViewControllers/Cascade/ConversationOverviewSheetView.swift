@@ -224,10 +224,11 @@ public struct ConversationOverviewSheetView: View {
             let hadCachedContent = hasAnyOverviewContent
             if !hadCachedContent {
                 isRefreshing = true
+            } else {
+                // Only defer live refresh briefly when cached artifacts are already visible so the
+                // sheet spring finishes cleanly; when empty, begin fetching immediately (0ms delay).
+                try? await Task.sleep(for: .milliseconds(220))
             }
-            // Defer live network refresh past the sheet presentation spring (~450ms)
-            // so network responses never collide with opening or detent expansion.
-            try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled else {
                 isRefreshing = false
                 return
@@ -487,7 +488,7 @@ public struct ConversationOverviewSheetView: View {
                 }
             }
 
-            PocketIonGroupedCard(cornerRadius: 20) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 if totalAdditions > 0 || totalDeletions > 0 {
                     PocketIonDiffRatioBar(additions: totalAdditions, deletions: totalDeletions)
                         .padding(.horizontal, PocketIonSpacing.s16)
@@ -586,6 +587,12 @@ public struct ConversationOverviewSheetView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("btn-overview-open-diff-review")
             }
+            .background(AntigravityTheme.surfaceCard)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
+            )
         }
     }
 

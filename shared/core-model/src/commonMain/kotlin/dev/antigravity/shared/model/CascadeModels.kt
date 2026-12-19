@@ -1414,8 +1414,24 @@ public data class CascadeStep(
         public fun activeMainWaitingSteps(
             steps: List<CascadeStep>,
             ignoringStepIndices: Set<Int> = emptySet(),
-        ): List<CascadeStep> =
-            steps.filter { it.isWaitingForUser && !isSupersededWaitingStep(it, steps, ignoringStepIndices) }
+        ): List<CascadeStep> {
+            var hasWaiting = false
+            for (i in steps.indices) {
+                if (steps[i].isWaitingForUser) {
+                    hasWaiting = true
+                    break
+                }
+            }
+            if (!hasWaiting) return emptyList()
+            val out = ArrayList<CascadeStep>(2)
+            for (i in steps.indices) {
+                val step = steps[i]
+                if (step.isWaitingForUser && !isSupersededWaitingStep(step, steps, ignoringStepIndices)) {
+                    out.add(step)
+                }
+            }
+            return out
+        }
 
         private val HTTP_STATUS_CODE_REGEX = Regex("""\bHTTP\s+([45]\d{2})\b""", RegexOption.IGNORE_CASE)
         private val PAREN_STATUS_CODE_REGEX = Regex("""\(\s*code\s+([45]\d{2})\s*\)""", RegexOption.IGNORE_CASE)

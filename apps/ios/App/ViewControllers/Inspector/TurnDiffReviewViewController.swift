@@ -233,7 +233,7 @@ public struct TurnDiffReviewViewController: View {
     }
 
     private func retryLiveLoad() {
-        Task { await store.loadLiveArtifactsAndDiffs(includeArtifacts: false) }
+        Task { await store.loadLiveArtifactsAndDiffs(includeArtifacts: false, forceRefresh: true) }
     }
 
     public var body: some View {
@@ -492,7 +492,7 @@ public struct TurnDiffReviewViewController: View {
             .padding(.bottom, PocketIonSpacing.s8)
 
             ScrollView {
-                PocketIonGroupedCard(cornerRadius: 20) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(files.enumerated()), id: \.element.id) { index, file in
                         Button {
                             goToFile(file)
@@ -531,6 +531,12 @@ public struct TurnDiffReviewViewController: View {
                         }
                     }
                 }
+                .background(AntigravityTheme.surfaceCard)
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
+                )
                 .padding(.horizontal, PocketIonSpacing.s14)
                 .padding(.bottom, PocketIonSpacing.s24)
             }
@@ -551,23 +557,37 @@ public struct TurnDiffReviewViewController: View {
 
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     summaryHeaderStrip(fileCount: files.count, additions: totalAdd, deletions: totalDel)
+                        .padding(.bottom, PocketIonSpacing.s10)
 
                     if isLoadingLiveDiffs {
                         DiffSyncStrip(lang: lang)
+                            .padding(.bottom, PocketIonSpacing.s10)
                     } else if let failure = liveLoadFailure {
                         DiffRefreshFailedBanner(failure: failure, lang: lang, onRetry: retryLiveLoad)
+                            .padding(.bottom, PocketIonSpacing.s10)
                     }
 
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-                        ForEach(Array(files.enumerated()), id: \.element.id) { index, file in
-                            collapsibleFileCard(file, index: index)
-                                .id(file.id)
+                    ForEach(Array(files.enumerated()), id: \.element.id) { index, file in
+                        let isExpanded = expandedFileIds.contains(file.id)
+                        collapsibleFileHeaderCard(file, index: index, isExpanded: isExpanded)
+                            .id(file.id)
+
+                        if isExpanded {
+                            fileRows(file)
+
+                            diffCardBottomCap
+                        }
+
+                        if index < files.count - 1 {
+                            Color.clear
+                                .frame(height: PocketIonSpacing.s8)
                         }
                     }
 
                     tapLineHintFooter
+                        .padding(.top, PocketIonSpacing.s10)
                 }
                 .padding(.horizontal, PocketIonSpacing.s12)
                 .padding(.top, 64)
@@ -625,25 +645,56 @@ public struct TurnDiffReviewViewController: View {
         }
     }
 
-    private func collapsibleFileCard(_ file: DiffFileItem, index: Int) -> some View {
-        let isExpanded = expandedFileIds.contains(file.id)
-
-        return PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
+    private func collapsibleFileHeaderCard(_ file: DiffFileItem, index: Int, isExpanded: Bool) -> some View {
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: PocketIonRadii.card,
+            bottomLeadingRadius: isExpanded ? 0 : PocketIonRadii.card,
+            bottomTrailingRadius: isExpanded ? 0 : PocketIonRadii.card,
+            topTrailingRadius: PocketIonRadii.card,
+            style: .continuous
+        )
+        return VStack(alignment: .leading, spacing: 0) {
             fileCardHeader(file, index: index, isExpanded: isExpanded)
-
             if isExpanded {
-                VStack(alignment: .leading, spacing: 0) {
-                    Rectangle()
-                        .fill(AntigravityTheme.subtleDivider)
-                        .frame(height: 1)
-
-                    fileRows(file)
-                }
-                .padding(.vertical, PocketIonSpacing.s4)
-                .background(AntigravityTheme.surfaceCode)
-                .transition(.opacity)
+                Rectangle()
+                    .fill(AntigravityTheme.subtleDivider)
+                    .frame(height: 1)
             }
         }
+        .background(AntigravityTheme.surfaceCard)
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
+        )
+    }
+
+    private var diffCardBottomCap: some View {
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: 0,
+            bottomLeadingRadius: PocketIonRadii.card,
+            bottomTrailingRadius: PocketIonRadii.card,
+            topTrailingRadius: 0,
+            style: .continuous
+        )
+        return Rectangle()
+            .fill(AntigravityTheme.surfaceCode)
+            .frame(height: PocketIonSpacing.s8)
+            .clipShape(shape)
+            .overlay(
+                shape.strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
+            )
+    }
+
+    private func diffCodeWellRow<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(AntigravityTheme.surfaceCode)
+            .overlay(alignment: .leading) {
+                Rectangle().fill(AntigravityTheme.glassHairline).frame(width: 1)
+            }
+            .overlay(alignment: .trailing) {
+                Rectangle().fill(AntigravityTheme.glassHairline).frame(width: 1)
+            }
     }
 
     private func fileCardHeader(_ file: DiffFileItem, index: Int, isExpanded: Bool) -> some View {
@@ -755,11 +806,13 @@ public struct TurnDiffReviewViewController: View {
     private func fileRows(_ file: DiffFileItem) -> some View {
         switch file.content {
         case .fixture(let spec):
-            DiffHunkGapRow(
-                header: spec.hunkHeader,
-                hiddenLineCount: FilePatchDiff.hiddenLineCountBeforeHunk(spec.hunkHeader, previousHeader: nil),
-                lang: lang
-            )
+            diffCodeWellRow {
+                DiffHunkGapRow(
+                    header: spec.hunkHeader,
+                    hiddenLineCount: FilePatchDiff.hiddenLineCountBeforeHunk(spec.hunkHeader, previousHeader: nil),
+                    lang: lang
+                )
+            }
             ForEach(spec.rows) { row in
                 selectableCodeRow(
                     file: file,
@@ -781,42 +834,55 @@ public struct TurnDiffReviewViewController: View {
     @ViewBuilder
     private func liveFileRows(_ liveDiff: FilePatchDiff, file: DiffFileItem) -> some View {
         if !liveDiff.hunkHeader.isEmpty && liveDiff.lines.first?.kind != .hunkHeader {
-            DiffHunkGapRow(
-                header: liveDiff.hunkHeader,
-                hiddenLineCount: FilePatchDiff.hiddenLineCountBeforeHunk(liveDiff.hunkHeader, previousHeader: nil),
-                lang: lang
-            )
+            diffCodeWellRow {
+                DiffHunkGapRow(
+                    header: liveDiff.hunkHeader,
+                    hiddenLineCount: FilePatchDiff.hiddenLineCountBeforeHunk(liveDiff.hunkHeader, previousHeader: nil),
+                    lang: lang
+                )
+            }
         }
 
         if liveDiff.lines.isEmpty && isLoadingLiveDiffs {
-            HStack(spacing: PocketIonSpacing.s6) {
-                PocketIonRingSpinner(isLoading: true, size: 12, respectsShowDelay: false)
-                Text(lang.t("Fetching line changes…", "正在获取逐行变更…"))
-                    .pocketIonFont(.caption1, maxPointSize: 15)
-                    .foregroundStyle(AntigravityTheme.inkMuted)
+            diffCodeWellRow {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: PocketIonSpacing.s6) {
+                        PocketIonRingSpinner(isLoading: true, size: 12, respectsShowDelay: false)
+                        Text(lang.t("Fetching line changes…", "正在获取逐行变更…"))
+                            .pocketIonFont(.caption1, maxPointSize: 15)
+                            .foregroundStyle(AntigravityTheme.inkMuted)
+                    }
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.top, PocketIonSpacing.s10)
+                    .padding(.bottom, PocketIonSpacing.s4)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("diff-file-lines-loading")
+                    DiffSkeletonRows(rowCount: 4, seed: 2)
+                }
             }
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.top, PocketIonSpacing.s10)
-            .padding(.bottom, PocketIonSpacing.s4)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("diff-file-lines-loading")
-            DiffSkeletonRows(rowCount: 4, seed: 2)
         } else if liveDiff.lines.isEmpty {
-            Text(
-                lang.t(
-                    "Line changes are unavailable for this file.",
-                    "暂时无法显示此文件的逐行变更。"
-                )
-            )
-            .pocketIonFont(.footnote, maxPointSize: 15)
-            .foregroundStyle(AntigravityTheme.inkSecondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.vertical, PocketIonSpacing.s12)
-            if liveLoadFailure == nil && !isVerify {
-                Button(lang.t("Retry", "重试"), action: retryLiveLoad)
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.capsule)
+            diffCodeWellRow {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                    Text(
+                        lang.t(
+                            "Line changes are unavailable for this file.",
+                            "暂时无法显示此文件的逐行变更。"
+                        )
+                    )
+                    .pocketIonFont(.footnote, maxPointSize: 15)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.top, PocketIonSpacing.s12)
+                    .padding(.bottom, (liveLoadFailure == nil && !isVerify) ? 0 : PocketIonSpacing.s12)
+                    if liveLoadFailure == nil && !isVerify {
+                        Button(lang.t("Retry", "重试"), action: retryLiveLoad)
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .padding(.horizontal, PocketIonSpacing.s16)
+                            .padding(.bottom, PocketIonSpacing.s12)
+                    }
+                }
             }
         } else {
             let hiddenLineCounts = FilePatchDiff.hiddenLineCountsByHunkLineId(liveDiff.lines)
@@ -846,21 +912,25 @@ public struct TurnDiffReviewViewController: View {
                                 accessibilityId: nil
                             )
                         }
-                        DiffHunkGapRow(
-                            header: line.text,
-                            hiddenLineCount: nil,
-                            lang: lang
-                        )
+                        diffCodeWellRow {
+                            DiffHunkGapRow(
+                                header: line.text,
+                                hiddenLineCount: nil,
+                                lang: lang
+                            )
+                        }
                     } else {
-                        DiffHunkGapRow(
-                            header: line.text,
-                            hiddenLineCount: hiddenCount,
-                            lang: lang,
-                            isExpanding: loadingGapKeys.contains(gapKey),
-                            onExpand: (hiddenCount ?? 0) > 0 && !isVerify
-                                ? { expandGapInPlace(gapKey: gapKey, filePath: file.sourcePath) }
-                                : nil
-                        )
+                        diffCodeWellRow {
+                            DiffHunkGapRow(
+                                header: line.text,
+                                hiddenLineCount: hiddenCount,
+                                lang: lang,
+                                isExpanding: loadingGapKeys.contains(gapKey),
+                                onExpand: (hiddenCount ?? 0) > 0 && !isVerify
+                                    ? { expandGapInPlace(gapKey: gapKey, filePath: file.sourcePath) }
+                                    : nil
+                            )
+                        }
                     }
                 } else {
                     let rowKind: DiffRowKind = line.kind == .addition
@@ -944,26 +1014,30 @@ public struct TurnDiffReviewViewController: View {
             }
         }()
 
-        Button {
-            if let lineNumber {
-                toggleLineSelection(LineSelection(fileId: file.id, rowId: rowId, lineNumber: lineNumber))
+        diffCodeWellRow {
+            Button {
+                if let lineNumber {
+                    toggleLineSelection(LineSelection(fileId: file.id, rowId: rowId, lineNumber: lineNumber))
+                }
+            } label: {
+                DiffUnifiedCodeLineRow(
+                    lineNumberLabel: lineNumber.map(String.init) ?? "",
+                    tone: tone,
+                    code: highlightedCode(text, kind: kind, emphasizedSpan: emphasizedSpan),
+                    isSelected: isSelected
+                )
             }
-        } label: {
-            DiffUnifiedCodeLineRow(
-                lineNumberLabel: lineNumber.map(String.init) ?? "",
-                tone: tone,
-                code: highlightedCode(text, kind: kind, emphasizedSpan: emphasizedSpan),
-                isSelected: isSelected
-            )
+            .buttonStyle(.plain)
+            .modifier(OptionalAccessibilityIdentifier(id: accessibilityId))
         }
-        .buttonStyle(.plain)
-        .modifier(OptionalAccessibilityIdentifier(id: accessibilityId))
 
         if isSelected, !duoLayout.isPartiallyFolded, let lineNumber {
-            inlineLineCommentCard(filePath: file.displayPath, lineNumber: lineNumber)
-                .padding(.horizontal, PocketIonSpacing.s12)
-                .padding(.vertical, PocketIonSpacing.s8)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+            diffCodeWellRow {
+                inlineLineCommentCard(filePath: file.displayPath, lineNumber: lineNumber)
+                    .padding(.horizontal, PocketIonSpacing.s12)
+                    .padding(.vertical, PocketIonSpacing.s8)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
     }
 
@@ -1048,22 +1122,57 @@ public struct TurnDiffReviewViewController: View {
         .accessibilityIdentifier("diff-tap-line-hint")
     }
 
-    // MARK: - Lightweight Syntax Highlighting (Dark & Light Adaptive)
+    // MARK: - Cached Lightweight Syntax Highlighting (Dark & Light Adaptive)
 
     private func highlightedCode(
         _ line: String,
         kind: DiffRowKind,
         emphasizedSpan: String?
     ) -> AttributedString {
-        guard !line.isEmpty else { return AttributedString(" ") }
+        let kindTag: Int8 = (kind == .deletion) ? -1 : ((kind == .addition) ? 1 : 0)
+        return TurnDiffSyntaxHighlightCache.shared.highlight(
+            line: line,
+            kindTag: kindTag,
+            emphasizedSpan: emphasizedSpan,
+            isDark: colorScheme == .dark
+        )
+    }
+}
 
-        let keywords: Set<String> = [
-            "type", "struct", "const", "func", "defer", "return", "if", "else", "for",
-            "var", "let", "private", "public", "import", "package", "class", "val", "fun"
-        ]
-        let types: Set<String> = [
-            "float64", "string", "bool", "int", "Time", "Mutex", "Limiter", "Router", "String", "Int", "Bool"
-        ]
+@MainActor
+private final class TurnDiffSyntaxHighlightCache {
+    static let shared = TurnDiffSyntaxHighlightCache()
+
+    private final class Box: NSObject {
+        let value: AttributedString
+        init(_ value: AttributedString) { self.value = value }
+    }
+
+    private let cache: NSCache<NSString, Box> = {
+        let c = NSCache<NSString, Box>()
+        c.countLimit = 2_000
+        return c
+    }()
+
+    private static let keywords: Set<String> = [
+        "type", "struct", "const", "func", "defer", "return", "if", "else", "for",
+        "var", "let", "private", "public", "import", "package", "class", "val", "fun"
+    ]
+    private static let types: Set<String> = [
+        "float64", "string", "bool", "int", "Time", "Mutex", "Limiter", "Router", "String", "Int", "Bool"
+    ]
+
+    func highlight(
+        line: String,
+        kindTag: Int8,
+        emphasizedSpan: String?,
+        isDark: Bool
+    ) -> AttributedString {
+        guard !line.isEmpty else { return AttributedString(" ") }
+        let key = "\(isDark ? 1 : 0)|\(kindTag)|\(emphasizedSpan ?? "")|\(line)" as NSString
+        if let hit = cache.object(forKey: key) {
+            return hit.value
+        }
 
         let highlightRange: Range<String.Index>? = {
             guard let span = emphasizedSpan, !span.isEmpty else { return nil }
@@ -1072,14 +1181,27 @@ public struct TurnDiffReviewViewController: View {
 
         var result = AttributedString()
         var idx = line.startIndex
+        var plainStart: String.Index? = nil
+
+        func flushPlain(upTo end: String.Index) {
+            guard let start = plainStart, start < end else {
+                plainStart = nil
+                return
+            }
+            var seg = AttributedString(line[start..<end])
+            seg.swiftUI.foregroundColor = AntigravityTheme.inkLabel
+            result.append(seg)
+            plainStart = nil
+        }
 
         while idx < line.endIndex {
             if let hr = highlightRange, idx == hr.lowerBound {
+                flushPlain(upTo: idx)
                 var seg = AttributedString(line[hr])
                 seg.swiftUI.foregroundColor = AntigravityTheme.inkReading
-                seg.swiftUI.backgroundColor = kind == .deletion
-                    ? PocketIonAccentSlot.coral.swatchColor.opacity(colorScheme == .dark ? 0.30 : 0.22)
-                    : PocketIonAccentSlot.emerald.swatchColor.opacity(colorScheme == .dark ? 0.28 : 0.22)
+                seg.swiftUI.backgroundColor = kindTag < 0
+                    ? PocketIonAccentSlot.coral.swatchColor.opacity(isDark ? 0.30 : 0.22)
+                    : PocketIonAccentSlot.emerald.swatchColor.opacity(isDark ? 0.28 : 0.22)
                 result.append(seg)
                 idx = hr.upperBound
                 continue
@@ -1087,6 +1209,7 @@ public struct TurnDiffReviewViewController: View {
 
             let ch = line[idx]
             if ch == "\"" {
+                flushPlain(upTo: idx)
                 var end = line.index(after: idx)
                 while end < line.endIndex && line[end] != "\"" {
                     end = line.index(after: end)
@@ -1107,25 +1230,43 @@ public struct TurnDiffReviewViewController: View {
                     end = line.index(after: end)
                 }
                 let token = String(line[idx..<end])
-                var seg = AttributedString(token)
-                if keywords.contains(token) {
+                if Self.keywords.contains(token) {
+                    flushPlain(upTo: idx)
+                    var seg = AttributedString(token)
                     seg.swiftUI.foregroundColor = AntigravityTheme.syntaxKeyword
-                } else if types.contains(token) {
+                    result.append(seg)
+                } else if Self.types.contains(token) {
+                    flushPlain(upTo: idx)
+                    var seg = AttributedString(token)
                     seg.swiftUI.foregroundColor = AntigravityTheme.syntaxType
-                } else {
-                    seg.swiftUI.foregroundColor = AntigravityTheme.inkLabel
+                    result.append(seg)
+                } else if plainStart == nil {
+                    plainStart = idx
                 }
+                idx = end
+                continue
+            }
+
+            if ch.isNumber {
+                flushPlain(upTo: idx)
+                var end = line.index(after: idx)
+                while end < line.endIndex && (line[end].isNumber || line[end] == ".") {
+                    end = line.index(after: end)
+                }
+                var seg = AttributedString(line[idx..<end])
+                seg.swiftUI.foregroundColor = AntigravityTheme.syntaxNumber
                 result.append(seg)
                 idx = end
                 continue
             }
 
-            var seg = AttributedString(String(ch))
-            seg.swiftUI.foregroundColor = ch.isNumber ? AntigravityTheme.syntaxNumber : AntigravityTheme.inkLabel
-            result.append(seg)
+            if plainStart == nil {
+                plainStart = idx
+            }
             idx = line.index(after: idx)
         }
-
+        flushPlain(upTo: line.endIndex)
+        cache.setObject(Box(result), forKey: key)
         return result
     }
 }

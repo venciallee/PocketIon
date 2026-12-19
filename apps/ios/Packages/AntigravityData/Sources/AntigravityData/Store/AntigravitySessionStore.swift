@@ -766,6 +766,10 @@ public final class AntigravitySessionStore {
     public var isLoadingTurnDiffs: Bool = false
     /// Why the last live turn-diff load failed (cleared on the next attempt); `activeTurnDiffs` may still hold a fallback.
     public var turnDiffLoadFailure: DiffLoadFailure? = nil
+    @ObservationIgnored internal var lastLiveTurnDiffFetchedCascadeId: String = ""
+    @ObservationIgnored internal var lastLiveTurnDiffFetchedAt: TimeInterval = 0
+    @ObservationIgnored internal var cachedSynthesizedDiffsKey: (cascadeId: String, stepCount: Int, mergeRev: Int64) = ("", -1, -1)
+    @ObservationIgnored internal var cachedSynthesizedDiffs: [FilePatchDiff] = []
     public var pendingSelectedDiffFilePath: String? = nil
     public var selectedDiffTurn: Int = 3
     public var selectedDiffFileIndex: Int = 0

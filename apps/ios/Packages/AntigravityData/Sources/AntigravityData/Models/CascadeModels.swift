@@ -1314,7 +1314,22 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         in steps: [CascadeStep],
         ignoringStepIndices: Set<Int> = []
     ) -> [CascadeStep] {
-        steps.filter { $0.isWaitingForUser && !isSupersededWaitingStep($0, in: steps, ignoringStepIndices: ignoringStepIndices) }
+        var hasWaiting = false
+        for idx in steps.indices {
+            if steps[idx].isWaitingForUser {
+                hasWaiting = true
+                break
+            }
+        }
+        guard hasWaiting else { return [] }
+        var out: [CascadeStep] = []
+        for idx in steps.indices {
+            if steps[idx].isWaitingForUser,
+               !isSupersededWaitingStep(steps[idx], in: steps, ignoringStepIndices: ignoringStepIndices) {
+                out.append(steps[idx])
+            }
+        }
+        return out
     }
 
     public var effectiveApprovalTargetCascadeId: String {

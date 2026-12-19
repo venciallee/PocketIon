@@ -1199,7 +1199,18 @@ extension AntigravitySessionStore {
             return activeTurnDiffs
         }
         guard !isVerificationMode else { return [] }
-        return FilePatchDiff.synthesizeFromSteps(activeSteps)
+        let cid = activeCascadeId
+        let steps = activeSteps
+        let mergeRev = stepMergeRevisionByCascadeId[cid] ?? 0
+        if cachedSynthesizedDiffsKey.cascadeId == cid
+            && cachedSynthesizedDiffsKey.stepCount == steps.count
+            && cachedSynthesizedDiffsKey.mergeRev == mergeRev {
+            return cachedSynthesizedDiffs
+        }
+        let synthesized = FilePatchDiff.synthesizeFromSteps(steps)
+        cachedSynthesizedDiffsKey = (cid, steps.count, mergeRev)
+        cachedSynthesizedDiffs = synthesized
+        return synthesized
     }
 
     public func hydrateLiveTurnDiffsFromStepsIfEmpty(for cascadeId: String? = nil) {
@@ -1222,7 +1233,11 @@ extension AntigravitySessionStore {
         }
     }
 
-    public func loadLiveArtifactsAndDiffs(for cascadeId: String? = nil, includeArtifacts: Bool = true) async {
+    public func loadLiveArtifactsAndDiffs(
+        for cascadeId: String? = nil,
+        includeArtifacts: Bool = true,
+        forceRefresh: Bool = false
+    ) async {
         guard !isVerificationMode else { return }
         let cid = cascadeId ?? activeCascadeId
         guard !cid.isEmpty else { return }
@@ -1241,19 +1256,21 @@ extension AntigravitySessionStore {
             return
         }
 
+        let nowUptime = ProcessInfo.processInfo.systemUptime
+        if !forceRefresh,
+           !includeArtifacts,
+           turnDiffLoadFailure == nil,
+           !activeTurnDiffs.isEmpty,
+           lastLiveTurnDiffFetchedCascadeId == cid,
+           (nowUptime - lastLiveTurnDiffFetchedAt) < 15.0 {
+            applyPendingSelectedDiffFileSelection()
+            return
+        }
+
         isLoadingTurnDiffs = true
         turnDiffLoadFailure = nil
         defer { isLoadingTurnDiffs = false }
 
-        if includeArtifacts {
-            let remoteSnapshots = (try? await client.getArtifactSnapshots(cascadeId: cid)) ?? []
-            let mergedArtifacts = ArtifactSnapshot.mergeUserVisible(remote: remoteSnapshots, steps: fallbackSteps)
-            activeArtifacts = mergedArtifacts
-            harvestEmbedResources(from: mergedArtifacts)
-            if !mergedArtifacts.contains(where: { $0.artifactPath == selectedArtifactPath }) {
-                selectedArtifactPath = mergedArtifacts.first?.artifactPath ?? ""
-            }
-        }
         let matchedSummary = summaries.first(where: {
             $0.cascadeId == cid || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cid)
         }) ?? activeSummary
@@ -1261,6 +1278,9 @@ extension AntigravitySessionStore {
         let cloudLatestTurnStepIndex: Int? = isCloudConversation
             ? fallbackSteps.last(where: { $0.type == .userInput })?.stepIndex
             : nil
+        let targetTurnNumber = diffCompareMode == .turn && selectedDiffTurn > 0 ? selectedDiffTurn : nil
+        let targetCompareMode = diffCompareMode
+        let targetInstanceUuid = matchedSummary?.originInstanceUuid
         let started = ProcessInfo.processInfo.systemUptime
         recordConnectionDiagnostic(code: "Diff.start", detail: "cloud=\(isCloudConversation) steps=\(fallbackSteps.count)")
         var outcome = "cancelled"
@@ -1272,19 +1292,38 @@ extension AntigravitySessionStore {
                 detail: "\(outcome) files=\(activeTurnDiffs.count) lines=\(lines) elapsedMs=\(elapsed)"
             )
         }
+
+        // Run `GetArtifactSnapshots` and `GetTurnDiff` concurrently so Artifacts + Diff loading
+        // never pays a serial 2x RPC waterfall.
+        async let remoteArtifactsTask: [ArtifactSnapshot]? = {
+            guard includeArtifacts else { return nil }
+            return (try? await client.getArtifactSnapshots(cascadeId: cid)) ?? []
+        }()
+
         do {
             let diffs = try await client.getTurnDiff(
                 cascadeId: cid,
-                turnNumber: diffCompareMode == .turn && selectedDiffTurn > 0 ? selectedDiffTurn : nil,
-                compareMode: diffCompareMode,
-                instanceUuidOverride: matchedSummary?.originInstanceUuid,
+                turnNumber: targetTurnNumber,
+                compareMode: targetCompareMode,
+                instanceUuidOverride: targetInstanceUuid,
                 stepIndex: cloudLatestTurnStepIndex,
                 isCloudHint: isCloudConversation
             )
+            let remoteSnapshots = await remoteArtifactsTask
             guard !Task.isCancelled, activeCascadeId == cid else { return }
+            if let remoteSnapshots {
+                let mergedArtifacts = ArtifactSnapshot.mergeUserVisible(remote: remoteSnapshots, steps: fallbackSteps)
+                activeArtifacts = mergedArtifacts
+                harvestEmbedResources(from: mergedArtifacts)
+                if !mergedArtifacts.contains(where: { $0.artifactPath == selectedArtifactPath }) {
+                    selectedArtifactPath = mergedArtifacts.first?.artifactPath ?? ""
+                }
+            }
             outcome = diffs.isEmpty ? "remoteEmpty" : "remote"
             if !diffs.isEmpty {
                 activeTurnDiffs = diffs
+                lastLiveTurnDiffFetchedCascadeId = cid
+                lastLiveTurnDiffFetchedAt = ProcessInfo.processInfo.systemUptime
             } else {
                 let synthesized = FilePatchDiff.synthesizeFromSteps(fallbackSteps)
                 if !synthesized.isEmpty || (hasPairedBackend || isLiveBackendConnected) {
@@ -1294,9 +1333,19 @@ extension AntigravitySessionStore {
             applyPendingSelectedDiffFileSelection()
             await refreshHostCapabilitiesFromClient()
         } catch is CancellationError {
+            _ = await remoteArtifactsTask
             return
         } catch {
+            let remoteSnapshots = await remoteArtifactsTask
             guard !Task.isCancelled, activeCascadeId == cid else { return }
+            if let remoteSnapshots {
+                let mergedArtifacts = ArtifactSnapshot.mergeUserVisible(remote: remoteSnapshots, steps: fallbackSteps)
+                activeArtifacts = mergedArtifacts
+                harvestEmbedResources(from: mergedArtifacts)
+                if !mergedArtifacts.contains(where: { $0.artifactPath == selectedArtifactPath }) {
+                    selectedArtifactPath = mergedArtifacts.first?.artifactPath ?? ""
+                }
+            }
             turnDiffLoadFailure = DiffLoadFailure.from(
                 error,
                 unsupportedMessage: activeHostCapabilities.userFacingUnsupportedMessage(for: .turnDiff)
@@ -1317,7 +1366,7 @@ extension AntigravitySessionStore {
         diffCompareMode = mode
         if !isVerificationMode && (hasPairedBackend || isLiveBackendConnected) {
             Task { [weak self] in
-                await self?.loadLiveArtifactsAndDiffs()
+                await self?.loadLiveArtifactsAndDiffs(forceRefresh: true)
             }
         }
     }
