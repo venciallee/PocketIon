@@ -48,12 +48,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okio.ByteString
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -8554,9 +8556,14 @@ class CoreDomainStoreTest {
             )
             assertTrue(outcome.queuedInOutbox)
 
-            for (i in 0 until 80) {
-                if (coordinator.chatState.value.lastMigratedCascadeIds[draftId] == serverId) break
-                delay(25L)
+            // Wait for the end of the replay, not for the migration: the draft migrates to the server id
+            // as soon as StartCascade returns, but the retry status and the outbox entry are cleared only
+            // after SendUserCascadeMessage. Breaking on the migration made the asserts below race the send
+            // (Batch #66, KMP iosSimulatorArm64: retryingOutboxByCascadeId not yet empty).
+            withTimeoutOrNull(10_000L) {
+                coordinator.chatState.first { state ->
+                    state.lastMigratedCascadeIds[draftId] == serverId && state.retryingOutboxByCascadeId.isEmpty()
+                }
             }
             assertEquals(serverId, coordinator.chatState.value.lastMigratedCascadeIds[draftId])
             assertEquals(serverId, coordinator.chatState.value.activeCascadeId)
