@@ -818,7 +818,7 @@ public struct CascadeChatViewController: View {
             let itemsSlice = Array(store.displayItems[expanded.hiddenPrefixCount..<min(currentHiddenPrefixCount, store.displayItems.count)])
             let expandedGroups = store.expandedEvidenceGroupIds
             let extraStepsByGroup = store.additionalEvidenceStepsByGroup
-            let trailingId = allItemIds.last
+            let trailingId = CascadeDisplayItem.effectiveTrailingWorkItemId(in: store.displayItems)
             scrollBookkeeping.localPagePrepTask = Task { @MainActor in
                 // Pre-warm flattened row metadata off-main before committing window expansion.
                 _ = await Task.detached(priority: .userInitiated) {
@@ -2008,7 +2008,7 @@ public struct CascadeChatViewController: View {
             let end = max(start, allDisplayItems.count - effectiveHiddenSuffixCount)
             return Array(allDisplayItems[start..<end])
         }()
-        let trailingDisplayItemId = allDisplayItems.last?.id
+        let trailingDisplayItemId = CascadeDisplayItem.effectiveTrailingWorkItemId(in: allDisplayItems)
         let renderedRows = CascadeTimelineRow.flatten(
             items: renderedItems,
             expandedEvidenceGroupIds: store.expandedEvidenceGroupIds,
@@ -2135,7 +2135,8 @@ public struct CascadeChatViewController: View {
                                             let isExpanded,
                                             let isTrailingItem
                                         ):
-                                            let isActivelyStreamingTrailing = isTrailingItem && store.isCascadeStreaming
+                                            let isTurnWaitingForApproval = !isTurnStopped && store.pendingWaitingStep != nil
+                                            let isActivelyStreamingTrailing = isTrailingItem && (store.isCascadeStreaming || isTurnWaitingForApproval)
                                             entries.append(
                                                 .evidenceGroupHeader(
                                                     groupId: groupId,

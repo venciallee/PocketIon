@@ -900,6 +900,25 @@ public struct StepInlineApprovalCardView: View {
         let isMonospaced: Bool
         let supportsScopedAllow: Bool
         let isCommandApproval: Bool
+        let titleIconSystemName: String?
+
+        init(
+            title: String,
+            detail: String,
+            riskNote: String?,
+            isMonospaced: Bool,
+            supportsScopedAllow: Bool,
+            isCommandApproval: Bool,
+            titleIconSystemName: String? = nil
+        ) {
+            self.title = title
+            self.detail = detail
+            self.riskNote = riskNote
+            self.isMonospaced = isMonospaced
+            self.supportsScopedAllow = supportsScopedAllow
+            self.isCommandApproval = isCommandApproval
+            self.titleIconSystemName = titleIconSystemName
+        }
     }
 
     @State private var isCommandExpanded: Bool = false
@@ -930,6 +949,7 @@ public struct StepInlineApprovalCardView: View {
             let isUnsandboxed = (lowerAction == "unsandboxed")
             let isCommand = (lowerAction == "command" || isUnsandboxed)
             let isFile = ApprovalDisplayFormatter.isFileAction(action)
+            let isMCP = ApprovalDisplayFormatter.isMCPAction(action)
             let title = ApprovalDisplayFormatter.permissionQuestionTitle(
                 action: action,
                 fallbackDescription: spec?.actionDescription,
@@ -947,9 +967,10 @@ public struct StepInlineApprovalCardView: View {
                 title: title,
                 detail: detail.isEmpty ? action : detail,
                 riskNote: cautionNote,
-                isMonospaced: isCommand || isFile || lowerAction == "list_dir" || lowerAction == "create_directory",
+                isMonospaced: isCommand || isFile || isMCP || lowerAction == "list_dir" || lowerAction == "create_directory",
                 supportsScopedAllow: allowScopes,
-                isCommandApproval: isCommand
+                isCommandApproval: isCommand,
+                titleIconSystemName: isMCP ? "lock" : nil
             )
         case .filePermission:
             let rawPath = requested.filePermission?.absolutePathUri
@@ -1015,17 +1036,32 @@ public struct StepInlineApprovalCardView: View {
                 isCommandApproval: false
             )
         case .mcp:
-            let server = requested.mcpServerName ?? step.mcpToolCall?.serverName ?? "MCP"
-            let tool = requested.mcpToolName ?? step.mcpToolCall?.toolName ?? "tool"
-            let summary = requested.rawSummary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let detail = (!summary.isEmpty && summary != tool) ? "\(tool)\n\(summary)" : tool
+            let server = (requested.mcpServerName ?? step.mcpToolCall?.serverName ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawTool = (requested.mcpToolName ?? step.mcpToolCall?.toolName ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanTool = ApprovalDisplayFormatter.stripMCPPrefix(rawTool)
+            let cleanSummary = ApprovalDisplayFormatter.stripMCPPrefix(requested.rawSummary ?? "")
+            let targetLine: String = {
+                if !server.isEmpty && server.lowercased() != "mcp" && !cleanTool.isEmpty && !cleanTool.contains("/") {
+                    return "\(server)/\(cleanTool)"
+                }
+                if !cleanTool.isEmpty {
+                    return cleanTool
+                }
+                if !cleanSummary.isEmpty {
+                    return cleanSummary
+                }
+                return server.isEmpty ? "MCP" : server
+            }()
             return CardDescriptor(
-                title: lang.t("Allow \(server) tool action?", "允许调用 \(server) 工具？"),
-                detail: detail,
+                title: lang.t("Allow using this MCP tool?", "允许使用此 MCP 工具？"),
+                detail: targetLine,
                 riskNote: nil,
                 isMonospaced: true,
                 supportsScopedAllow: true,
-                isCommandApproval: false
+                isCommandApproval: false,
+                titleIconSystemName: "lock"
             )
         case .sendCommandInput:
             let stdinText = requested.rawSummary ?? step.runCommand?.commandLine ?? lang.t("Send input to running terminal process", "向运行中的终端进程发送输入")
@@ -1078,6 +1114,17 @@ public struct StepInlineApprovalCardView: View {
                 .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .first(where: { !$0.isEmpty })
                 ?? lang.t("Step \(step.stepIndex + 1) is waiting for your approval to continue.", "第 \(step.stepIndex + 1) 步正等待你的审批以继续。")
+            if fallbackDetail.lowercased().hasPrefix("mcp:") {
+                return CardDescriptor(
+                    title: lang.t("Allow using this MCP tool?", "允许使用此 MCP 工具？"),
+                    detail: ApprovalDisplayFormatter.stripMCPPrefix(fallbackDetail),
+                    riskNote: nil,
+                    isMonospaced: true,
+                    supportsScopedAllow: true,
+                    isCommandApproval: false,
+                    titleIconSystemName: "lock"
+                )
+            }
             let title: String = {
                 if step.type == .notifyUser {
                     return lang.t("Ready for your review", "等待你的审查")
@@ -1210,12 +1257,20 @@ public struct StepInlineApprovalCardView: View {
 
             // 1. Title row: question as title + optional muted right-aligned "1 of 3" queue counter
             HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s10) {
-                Text(info.title)
-                    .pocketIonFont(.headline, maxPointSize: 20)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(alignment: .center, spacing: PocketIonSpacing.s6) {
+                    if let iconName = info.titleIconSystemName {
+                        Image(systemName: iconName)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .accessibilityHidden(true)
+                    }
+                    Text(info.title)
+                        .pocketIonFont(.headline, maxPointSize: 20)
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 if safeTotal > 1 {
                     Text(lang.t("\(safeIndex) of \(safeTotal)", "\(safeIndex) / \(safeTotal)"))

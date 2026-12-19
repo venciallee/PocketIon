@@ -11139,10 +11139,103 @@ final class ExecutionProjectionTests: XCTestCase {
         var active = first
         active.status = .inProgress
         XCTAssertEqual(active.stepSentence().text, "Checking status")
-        let rows = CascadeTimelineRow.flatten(items: items, expandedEvidenceGroupIds: [id])
-        guard rows.count == 2, case .toolGroup(let key, let summary, false) = rows[1] else { return XCTFail("Missing folded mixed tools") }
+        // Single-execution group expands directly without redundant 1-child double-folding.
+        let singleExecRows = CascadeTimelineRow.flatten(items: items, expandedEvidenceGroupIds: [id])
+        XCTAssertEqual(singleExecRows.count, 3)
+
+        // Multi-execution group still folds the 2-step `run-a` sub-group alongside `run-b`.
+        guard case .evidenceGroup(let mergedId, _, _) = mergedItems.first else { return XCTFail("Missing merged group") }
+        let rows = CascadeTimelineRow.flatten(items: mergedItems, expandedEvidenceGroupIds: [mergedId])
+        guard rows.count == 3, case .toolGroup(let key, let summary, false) = rows[1] else { return XCTFail("Missing folded mixed tools") }
         XCTAssertEqual(summary.commands, 1)
         XCTAssertTrue(summary.other)
-        XCTAssertEqual(CascadeTimelineRow.flatten(items: items, expandedEvidenceGroupIds: [id, key]).count, 4)
+        XCTAssertEqual(CascadeTimelineRow.flatten(items: mergedItems, expandedEvidenceGroupIds: [mergedId, key]).count, 5)
+    }
+}
+
+final class StepBrowserAlignmentTests: XCTestCase {
+    func testSanitizeToolFallbackSummaryDropsRawAndTruncatedJSONPayloads() {
+        let truncatedJson = #"{"deviceId":"E6500BC9-117B-417C-AD25-1C62AEB04491","level":"all","maxLines":120,"pac..."#
+        let completeJson = #"{"deviceId":"abc","timeout":30}"#
+        let arrayJson = #"[{"id":1,"name":"demo"}]"#
+
+        XCTAssertNil(CascadeStep.sanitizeToolFallbackSummary(truncatedJson))
+        XCTAssertNil(CascadeStep.sanitizeToolFallbackSummary(completeJson))
+        XCTAssertNil(CascadeStep.sanitizeToolFallbackSummary(arrayJson))
+        XCTAssertEqual(
+            CascadeStep.sanitizeToolFallbackSummary("Profiling input box focus animation with xctrace"),
+            "Profiling input box focus animation with xctrace"
+        )
+
+        let rawJsonStep = CascadeStep(
+            cascadeId: "align-json",
+            stepIndex: 5,
+            type: .generic,
+            status: .done,
+            fallbackSummary: truncatedJson
+        )
+        XCTAssertNil(rawJsonStep.displayToolSummary)
+        XCTAssertFalse(rawJsonStep.hasRenderableChatContent)
+    }
+
+    func testEffectiveTrailingWorkItemPreservesEvidenceGroupBeforeWaitingApproval() throws {
+        let cid = "align-waiting"
+        let cmdStep = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 1,
+            type: .runCommand,
+            status: .done,
+            runCommand: RunCommandPayload(commandId: "cmd-1", commandLine: "xctrace record", cwd: ".")
+        )
+        let waitingStep = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 2,
+            type: .mcpToolCall,
+            status: .waiting,
+            requestedInteraction: RequestedInteraction(
+                kind: .permission,
+                permission: PermissionInteractionSpec(
+                    action: "mcp",
+                    target: "mobile-use_mobile-use/mobile_screenshot"
+                )
+            )
+        )
+        let items = CascadeDisplayItem.buildDisplayItems(from: [cmdStep, waitingStep])
+        guard items.count == 2, case .evidenceGroup(let groupId, _, _) = items[0] else {
+            return XCTFail("Expected evidenceGroup followed by waiting approval single step")
+        }
+        XCTAssertEqual(CascadeDisplayItem.effectiveTrailingWorkItemId(in: items), groupId)
+
+        let rows = CascadeTimelineRow.flatten(items: items, expandedEvidenceGroupIds: [])
+        guard case .evidenceGroupHeader(_, _, _, _, _, _, let isTrailing) = rows.first else {
+            return XCTFail("Expected leading evidenceGroupHeader")
+        }
+        XCTAssertTrue(isTrailing)
+    }
+
+    func testApprovalDisplayFormatterFormatsMCPPermissionsLikeBrowser() {
+        XCTAssertTrue(ApprovalDisplayFormatter.isMCPAction("mcp"))
+        XCTAssertTrue(ApprovalDisplayFormatter.isMCPAction("MCP_TOOL"))
+        XCTAssertFalse(ApprovalDisplayFormatter.isMCPAction("command"))
+
+        XCTAssertEqual(
+            ApprovalDisplayFormatter.permissionQuestionTitle(action: "mcp", language: .english),
+            "Allow using this MCP tool?"
+        )
+        XCTAssertEqual(
+            ApprovalDisplayFormatter.permissionQuestionTitle(action: "mcp", language: .zhHans),
+            "允许使用此 MCP 工具？"
+        )
+        XCTAssertEqual(
+            ApprovalDisplayFormatter.formattedPermissionTarget(
+                action: "mcp",
+                target: "mobile-use_mobile-use/mobile_screenshot"
+            ),
+            "mobile-use_mobile-use/mobile_screenshot"
+        )
+        XCTAssertEqual(
+            ApprovalDisplayFormatter.stripMCPPrefix("mcp: mobile-use_mobile-use/mobile_screenshot"),
+            "mobile-use_mobile-use/mobile_screenshot"
+        )
     }
 }
