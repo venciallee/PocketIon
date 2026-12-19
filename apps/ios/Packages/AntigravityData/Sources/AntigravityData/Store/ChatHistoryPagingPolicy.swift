@@ -277,7 +277,7 @@ public struct ChatPagingEnvironmentState: Sendable, Equatable {
         self.isPullRefreshing = isPullRefreshing
     }
 
-    /// Effective max speculative lead pages: 1 on healthy normal/excellent Wi-Fi, 0 on cellular/weak/pressure/guarded states.
+    /// Effective max speculative lead pages: up to 2 on healthy excellent Wi-Fi, 1 on normal Wi-Fi / 5G, 0 on weak/pressure/guarded states.
     public var effectiveAdjacentPagePrefetchDepth: Int {
         guard isNetworkReachable,
               isAppInForeground,
@@ -291,9 +291,11 @@ public struct ChatPagingEnvironmentState: Sendable, Equatable {
             return 0
         }
         switch networkTier {
-        case .excellentWiFi, .normalWiFi:
+        case .excellentWiFi:
+            return min(2, max(0, adjacentPagePrefetchDepth))
+        case .normalWiFi, .cellular5G:
             return min(1, max(0, adjacentPagePrefetchDepth))
-        case .cellular5G, .weak, .veryWeak, .temporarilyUnreachable:
+        case .weak, .veryWeak, .temporarilyUnreachable:
             return 0
         }
     }
@@ -1418,7 +1420,7 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
                 && steps.bufferedCachedStepsAboveLoaded == 0
                 && state.inFlightExplicitRange == nil
                 && state.inFlightSpeculativeRange == nil
-                && !isFailedAtCurrentBoundary
+                && (!isFailedAtCurrentBoundary || viewport.isPullingPastTopEdge)
                 && !env.isCloudSession
                 && env.isNetworkReachable
                 && !env.isPullRefreshing
@@ -1468,10 +1470,10 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
                 )
             }
 
-            // Enforce max lead = 1 page ahead (`adjacentPagePrefetchDepth`):
-            // If we already buffered >= 1 remote page in cache ahead of the currently loaded window,
+            // Enforce max lead = `maxLeadPages` ahead (`effectiveAdjacentPagePrefetchDepth`):
+            // If we already buffered >= maxLeadPages remote pages in cache ahead of the currently loaded window,
             // or already issued a speculative prefetch for the current loaded anchor, DO NOT sweep!
-            let alreadyHasFullLeadPageBuffered = steps.bufferedCachedStepsAboveLoaded >= remotePageSteps
+            let alreadyHasFullLeadPageBuffered = steps.bufferedCachedStepsAboveLoaded >= (remotePageSteps * maxLeadPages)
             if alreadyHasFullLeadPageBuffered {
                 return Self.noRemotePlan(
                     triggerSource: triggerSource,

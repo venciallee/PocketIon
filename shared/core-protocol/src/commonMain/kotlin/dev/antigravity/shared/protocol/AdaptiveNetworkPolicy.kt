@@ -115,14 +115,14 @@ public data class NetworkQualityBudget(
         public fun forTier(tier: NetworkQualityTier): NetworkQualityBudget = when (tier) {
             NetworkQualityTier.EXCELLENT_WIFI -> NetworkQualityBudget(
                 tier = tier,
-                initialWindowSteps = 50,
-                historyPageSteps = 50,
+                initialWindowSteps = 100,
+                historyPageSteps = 120,
                 completedUnreadPreloadSteps = 30,
                 runningPreloadSteps = 20,
                 maxPreloadCandidates = 8,
                 relayPreloadConcurrency = 1,
                 runningMinRefreshIntervalMs = 15_000L,
-                adjacentPagePrefetchDepth = 1,
+                adjacentPagePrefetchDepth = 2,
                 perPreloadMaxBytes = 1_048_576L,      // 1 MiB
                 perMinutePreloadMaxBytes = 8_388_608L, // 8 MiB / min
                 ordinaryReadConcurrency = 3,
@@ -130,8 +130,8 @@ public data class NetworkQualityBudget(
             )
             NetworkQualityTier.NORMAL_WIFI -> NetworkQualityBudget(
                 tier = tier,
-                initialWindowSteps = 40,
-                historyPageSteps = 30,
+                initialWindowSteps = 80,
+                historyPageSteps = 90,
                 completedUnreadPreloadSteps = 20,
                 runningPreloadSteps = 15,
                 maxPreloadCandidates = 5,
@@ -145,14 +145,14 @@ public data class NetworkQualityBudget(
             )
             NetworkQualityTier.CELLULAR_5G -> NetworkQualityBudget(
                 tier = tier,
-                initialWindowSteps = 30,
-                historyPageSteps = 20,
+                initialWindowSteps = 60,
+                historyPageSteps = 60,
                 completedUnreadPreloadSteps = 12,
                 runningPreloadSteps = 8,
                 maxPreloadCandidates = 2,
                 relayPreloadConcurrency = 1,
                 runningMinRefreshIntervalMs = 60_000L,
-                adjacentPagePrefetchDepth = 0,
+                adjacentPagePrefetchDepth = 1,
                 perPreloadMaxBytes = 262_144L,         // 256 KiB
                 perMinutePreloadMaxBytes = 1_048_576L, // 1 MiB / min
                 ordinaryReadConcurrency = 2,

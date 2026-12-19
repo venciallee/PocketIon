@@ -280,15 +280,18 @@ public data class ChatPagingEnvironmentState(
             isThermalThrottled ||
             isMemoryUnderPressure ||
             isCircuitBreakerOpen ||
-            isVerificationMode ||
-            networkTier == NetworkQualityTier.CELLULAR_5G ||
-            networkTier == NetworkQualityTier.WEAK ||
-            networkTier == NetworkQualityTier.VERY_WEAK ||
-            networkTier == NetworkQualityTier.TEMPORARILY_UNREACHABLE
+            isVerificationMode
         ) {
             0
         } else {
-            adjacentPagePrefetchDepth.coerceIn(0, 1)
+            when (networkTier) {
+                NetworkQualityTier.EXCELLENT_WIFI -> adjacentPagePrefetchDepth.coerceIn(0, 2)
+                NetworkQualityTier.NORMAL_WIFI,
+                NetworkQualityTier.CELLULAR_5G -> adjacentPagePrefetchDepth.coerceIn(0, 1)
+                NetworkQualityTier.WEAK,
+                NetworkQualityTier.VERY_WEAK,
+                NetworkQualityTier.TEMPORARILY_UNREACHABLE -> 0
+            }
         }
 }
 
