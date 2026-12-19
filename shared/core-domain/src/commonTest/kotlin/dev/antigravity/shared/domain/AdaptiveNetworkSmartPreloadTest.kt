@@ -88,8 +88,8 @@ class AdaptiveNetworkSmartPreloadTest {
         tracker.recordControlRttSample(120L)
         val excellent = tracker.classify(isReachable = true, isExpensiveOrCellular = false, isConstrainedLowData = false, nowMs = nowMs)
         assertEquals(NetworkQualityTier.EXCELLENT_WIFI, excellent.tier)
-        assertEquals(50, excellent.initialWindowSteps)
-        assertEquals(50, excellent.historyPageSteps)
+        assertEquals(100, excellent.initialWindowSteps)
+        assertEquals(120, excellent.historyPageSteps)
         assertEquals(30, excellent.completedUnreadPreloadSteps)
         assertEquals(20, excellent.runningPreloadSteps)
         assertEquals(8, excellent.maxPreloadCandidates)
@@ -99,8 +99,8 @@ class AdaptiveNetworkSmartPreloadTest {
         // 2. CELLULAR_5G
         val cellular = tracker.classify(isReachable = true, isExpensiveOrCellular = true, isConstrainedLowData = false, nowMs = nowMs)
         assertEquals(NetworkQualityTier.CELLULAR_5G, cellular.tier)
-        assertEquals(30, cellular.initialWindowSteps)
-        assertEquals(20, cellular.historyPageSteps)
+        assertEquals(60, cellular.initialWindowSteps)
+        assertEquals(60, cellular.historyPageSteps)
         assertEquals(12, cellular.completedUnreadPreloadSteps)
         assertEquals(8, cellular.runningPreloadSteps)
         assertEquals(2, cellular.maxPreloadCandidates)
@@ -111,8 +111,8 @@ class AdaptiveNetworkSmartPreloadTest {
         repeat(6) { tracker.recordControlRttSample(650L) }
         val normalWifi = tracker.classify(isReachable = true, isExpensiveOrCellular = false, isConstrainedLowData = false, nowMs = nowMs)
         assertEquals(NetworkQualityTier.NORMAL_WIFI, normalWifi.tier)
-        assertEquals(40, normalWifi.initialWindowSteps)
-        assertEquals(30, normalWifi.historyPageSteps)
+        assertEquals(80, normalWifi.initialWindowSteps)
+        assertEquals(90, normalWifi.historyPageSteps)
         assertEquals(20, normalWifi.completedUnreadPreloadSteps)
         assertEquals(15, normalWifi.runningPreloadSteps)
         assertEquals(5, normalWifi.maxPreloadCandidates)
@@ -331,7 +331,7 @@ class AdaptiveNetworkSmartPreloadTest {
                 coordinator.chatStore.seedCachedSteps(cid, tail)
                 coordinator.chatStore.setActiveCascade(cid)
 
-                // Cellular 5G -> adaptive page size = 20 -> requests [430, 450)
+                // Cellular 5G -> adaptive page size = 60 -> requests [390, 450)
                 coordinator.connectionStore.onNetworkStatusChanged(
                     NetworkReachabilityStatus.Satisfied(
                         interfaceFingerprint = "cell-5g",
@@ -340,9 +340,9 @@ class AdaptiveNetworkSmartPreloadTest {
                     ),
                 )
                 val pCell = coordinator.loadEarlierHistoryPage(cid, beforeStepIndex = 450, pageSize = 0, knownStepCount = totalSteps)
-                assertEquals(430, pCell.first().stepIndex)
+                assertEquals(390, pCell.first().stepIndex)
 
-                // Low Data Mode (WEAK) -> adaptive page size = 10 -> requests [420, 430)
+                // Low Data Mode (WEAK) -> adaptive page size = 10 -> requests [380, 390)
                 coordinator.connectionStore.onNetworkStatusChanged(
                     NetworkReachabilityStatus.Satisfied(
                         interfaceFingerprint = "cell-lowdata",
@@ -350,11 +350,11 @@ class AdaptiveNetworkSmartPreloadTest {
                         isConstrained = true,
                     ),
                 )
-                val pWeak = coordinator.loadEarlierHistoryPage(cid, beforeStepIndex = 430, pageSize = 0, knownStepCount = totalSteps)
-                assertEquals(420, pWeak.first().stepIndex)
+                val pWeak = coordinator.loadEarlierHistoryPage(cid, beforeStepIndex = 390, pageSize = 0, knownStepCount = totalSteps)
+                assertEquals(380, pWeak.first().stepIndex)
 
                 assertEquals(
-                    listOf(430 to 450, 420 to 430),
+                    listOf(390 to 450, 380 to 390),
                     reqMutex.withLock { requestedRanges.toList() },
                 )
             } finally {

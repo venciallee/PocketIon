@@ -440,7 +440,6 @@ class ChatHistoryPagingPolicyAndEngineTest {
         val scrollUp = ViewportScrollSignals(800.0, 200.0, 1_200.0, isDragging = true)
 
         val blockedEnvs = listOf(
-            "cellular" to healthyWifiEnv(tier = NetworkQualityTier.CELLULAR_5G, pageSteps = 20),
             "weak" to healthyWifiEnv(tier = NetworkQualityTier.WEAK, pageSteps = 10),
             "very_weak" to healthyWifiEnv(tier = NetworkQualityTier.VERY_WEAK, pageSteps = 5),
             "low_power" to healthyWifiEnv().copy(isLowPowerMode = true),
@@ -451,6 +450,11 @@ class ChatHistoryPagingPolicyAndEngineTest {
             "speculative_off" to healthyWifiEnv().copy(enableSpeculativePreload = false),
             "offline" to healthyWifiEnv().copy(isNetworkReachable = false),
         )
+
+        // Healthy Wi-Fi (depth 2 on EXCELLENT_WIFI, 1 on NORMAL_WIFI) and 5G (depth 1) permit speculative prefetch.
+        assertEquals(2, healthyWifiEnv(tier = NetworkQualityTier.EXCELLENT_WIFI).copy(adjacentPagePrefetchDepth = 2).effectiveAdjacentPagePrefetchDepth)
+        assertEquals(1, healthyWifiEnv(tier = NetworkQualityTier.NORMAL_WIFI).copy(adjacentPagePrefetchDepth = 1).effectiveAdjacentPagePrefetchDepth)
+        assertEquals(1, healthyWifiEnv(tier = NetworkQualityTier.CELLULAR_5G, pageSteps = 60).copy(adjacentPagePrefetchDepth = 1).effectiveAdjacentPagePrefetchDepth)
 
         for ((label, env) in blockedEnvs) {
             assertEquals(0, env.effectiveAdjacentPagePrefetchDepth, "$label must clamp prefetch depth to 0")

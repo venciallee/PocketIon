@@ -37,8 +37,8 @@ class UnifiedSchedulerAndBackpressureTest {
 
         // Verify exact 5-tier spec matrix.
         val excellent = NetworkQualityBudget.forTier(NetworkQualityTier.EXCELLENT_WIFI)
-        assertEquals(50, excellent.initialWindowSteps)
-        assertEquals(50, excellent.historyPageSteps)
+        assertEquals(100, excellent.initialWindowSteps)
+        assertEquals(120, excellent.historyPageSteps)
         assertEquals(30, excellent.completedUnreadPreloadSteps)
         assertEquals(20, excellent.runningPreloadSteps)
         assertEquals(8, excellent.maxPreloadCandidates)
@@ -50,8 +50,8 @@ class UnifiedSchedulerAndBackpressureTest {
         assertEquals(1, excellent.perDesktopBulkConcurrency)
 
         val normal = NetworkQualityBudget.forTier(NetworkQualityTier.NORMAL_WIFI)
-        assertEquals(40, normal.initialWindowSteps)
-        assertEquals(30, normal.historyPageSteps)
+        assertEquals(80, normal.initialWindowSteps)
+        assertEquals(90, normal.historyPageSteps)
         assertEquals(20, normal.completedUnreadPreloadSteps)
         assertEquals(15, normal.runningPreloadSteps)
         assertEquals(5, normal.maxPreloadCandidates)
@@ -62,8 +62,8 @@ class UnifiedSchedulerAndBackpressureTest {
         assertEquals(2, normal.ordinaryReadConcurrency)
 
         val cellular = NetworkQualityBudget.forTier(NetworkQualityTier.CELLULAR_5G)
-        assertEquals(30, cellular.initialWindowSteps)
-        assertEquals(20, cellular.historyPageSteps)
+        assertEquals(60, cellular.initialWindowSteps)
+        assertEquals(60, cellular.historyPageSteps)
         assertEquals(12, cellular.completedUnreadPreloadSteps)
         assertEquals(8, cellular.runningPreloadSteps)
         assertEquals(2, cellular.maxPreloadCandidates)
@@ -120,7 +120,7 @@ class UnifiedSchedulerAndBackpressureTest {
         assertEquals(NetworkQualityTier.EXCELLENT_WIFI, lowPowerBudget.tier)
         assertFalse(lowPowerBudget.allowBackgroundPreload)
         assertEquals(0, lowPowerBudget.maxPreloadCandidates)
-        assertEquals(50, lowPowerBudget.initialWindowSteps)
+        assertEquals(100, lowPowerBudget.initialWindowSteps)
 
         // Per-session bytes/step dynamic window shrink: heavy media chat shrinks without penalizing text chat.
         repeat(8) {

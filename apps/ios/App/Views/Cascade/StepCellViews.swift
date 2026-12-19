@@ -2584,15 +2584,17 @@ public struct CascadeStepCellView: View {
     }
 
     private var stepBodyContent: some View {
-        let ignoredOptimisticIndices = store.unconfirmedOptimisticStepIndices(
-            for: step.cascadeId.isEmpty ? store.activeCascadeId : step.cascadeId
-        )
-        let isActiveWaiting = step.isWaitingForUser
-            && !CascadeStep.isSupersededWaitingStep(
+        let isActiveWaiting: Bool = {
+            guard step.isWaitingForUser else { return false }
+            let ignoredOptimisticIndices = store.unconfirmedOptimisticStepIndices(
+                for: step.cascadeId.isEmpty ? store.activeCascadeId : step.cascadeId
+            )
+            return !CascadeStep.isSupersededWaitingStep(
                 step,
                 in: store.activeSteps,
                 ignoringStepIndices: ignoredOptimisticIndices
             )
+        }()
         let effectiveWaitingReq = isActiveWaiting ? step.effectiveRequestedInteraction : nil
         return VStack(alignment: .leading, spacing: 8) {
             switch step.type {

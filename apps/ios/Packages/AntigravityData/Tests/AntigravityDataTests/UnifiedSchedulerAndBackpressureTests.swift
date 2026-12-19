@@ -60,8 +60,8 @@ final class UnifiedSchedulerAndBackpressureTests: XCTestCase {
 
         // Verify all 5 tiers match spec exactly.
         let excellent = NetworkQualityBudget.forTier(.excellentWiFi)
-        XCTAssertEqual(excellent.initialWindowSteps, 50)
-        XCTAssertEqual(excellent.historyPageSteps, 50)
+        XCTAssertEqual(excellent.initialWindowSteps, 100)
+        XCTAssertEqual(excellent.historyPageSteps, 120)
         XCTAssertEqual(excellent.completedUnreadPreloadSteps, 30)
         XCTAssertEqual(excellent.runningPreloadSteps, 20)
         XCTAssertEqual(excellent.maxPreloadCandidates, 8)
@@ -73,8 +73,8 @@ final class UnifiedSchedulerAndBackpressureTests: XCTestCase {
         XCTAssertEqual(excellent.perDesktopBulkConcurrency, 1)
 
         let normal = NetworkQualityBudget.forTier(.normalWiFi)
-        XCTAssertEqual(normal.initialWindowSteps, 40)
-        XCTAssertEqual(normal.historyPageSteps, 30)
+        XCTAssertEqual(normal.initialWindowSteps, 80)
+        XCTAssertEqual(normal.historyPageSteps, 90)
         XCTAssertEqual(normal.completedUnreadPreloadSteps, 20)
         XCTAssertEqual(normal.runningPreloadSteps, 15)
         XCTAssertEqual(normal.maxPreloadCandidates, 5)
@@ -85,8 +85,8 @@ final class UnifiedSchedulerAndBackpressureTests: XCTestCase {
         XCTAssertEqual(normal.ordinaryReadConcurrency, 2)
 
         let cellular = NetworkQualityBudget.forTier(.cellular5G)
-        XCTAssertEqual(cellular.initialWindowSteps, 30)
-        XCTAssertEqual(cellular.historyPageSteps, 20)
+        XCTAssertEqual(cellular.initialWindowSteps, 60)
+        XCTAssertEqual(cellular.historyPageSteps, 60)
         XCTAssertEqual(cellular.completedUnreadPreloadSteps, 12)
         XCTAssertEqual(cellular.runningPreloadSteps, 8)
         XCTAssertEqual(cellular.maxPreloadCandidates, 2)
@@ -140,7 +140,7 @@ final class UnifiedSchedulerAndBackpressureTests: XCTestCase {
         )
         XCTAssertEqual(lowPower.tier, .excellentWiFi)
         XCTAssertFalse(lowPower.allowBackgroundPreload)
-        XCTAssertEqual(lowPower.initialWindowSteps, 50)
+        XCTAssertEqual(lowPower.initialWindowSteps, 100)
 
         // Per-session bytes/step dynamic window shrink.
         for _ in 0..<8 {

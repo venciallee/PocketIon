@@ -1562,7 +1562,14 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var runningPreloadLastFetchedAtByCascadeId: [String: Date] = [:]
     @ObservationIgnored internal var unreadablePreloadCascadeIds: Set<String> = []
     @ObservationIgnored public let adaptiveNetworkTracker = AdaptiveNetworkQualityTracker()
-    @ObservationIgnored public var isUiBusyForPreload: Bool = false
+    @ObservationIgnored public var isUiBusyForPreload: Bool = false {
+        didSet {
+            if isUiBusyForPreload {
+                conversationPreloadTask?.cancel()
+                conversationPreloadTask = nil
+            }
+        }
+    }
     @ObservationIgnored public var isMemoryUnderPressure: Bool = false
     @ObservationIgnored internal var thermalThrottledOverrideForTesting: Bool? = nil
     @ObservationIgnored internal var coldStartSettlingUntil: Date = .distantPast
@@ -2348,8 +2355,19 @@ public final class AntigravitySessionStore {
         coldStartSettlingUntil = Date().addingTimeInterval(max(0, durationSeconds))
     }
 
-    public func currentNetworkBudget(now: TimeInterval? = nil) -> NetworkQualityBudget {
+    public func currentNetworkBudget(targetId: String? = nil, now: TimeInterval? = nil) -> NetworkQualityBudget {
         let expensive = isNetworkExpensive || (isNetworkExpensiveOrConstrained && !isNetworkConstrained)
+        let cleanExplicitTarget = targetId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTarget = (cleanExplicitTarget?.isEmpty == false) ? cleanExplicitTarget : activeLocalOriginInstanceUuid
+        if let resolvedTarget, !resolvedTarget.isEmpty {
+            return adaptiveNetworkTracker.classifyForTarget(
+                targetId: resolvedTarget,
+                isReachable: isDeviceNetworkReachable && !isNetworkingSuspended,
+                isExpensiveOrCellular: expensive,
+                isConstrainedLowData: isNetworkConstrained,
+                now: now
+            )
+        }
         return adaptiveNetworkTracker.classify(
             isReachable: isDeviceNetworkReachable && !isNetworkingSuspended,
             isExpensiveOrCellular: expensive,
@@ -2358,12 +2376,23 @@ public final class AntigravitySessionStore {
         )
     }
 
-    public func recommendedHistoryPageSize() -> Int {
-        let budget = currentNetworkBudget()
+    public func recommendedInitialWindowSize(targetId: String? = nil, cascadeId: String? = nil) -> Int {
+        let budget = currentNetworkBudget(targetId: targetId)
+        return adaptiveNetworkTracker.effectiveStepWindow(
+            requestedSteps: budget.initialWindowSteps,
+            budget: budget,
+            isPreload: false,
+            cascadeId: cascadeId
+        )
+    }
+
+    public func recommendedHistoryPageSize(targetId: String? = nil, cascadeId: String? = nil) -> Int {
+        let budget = currentNetworkBudget(targetId: targetId)
         return adaptiveNetworkTracker.effectiveStepWindow(
             requestedSteps: budget.historyPageSteps,
             budget: budget,
-            isPreload: false
+            isPreload: false,
+            cascadeId: cascadeId
         )
     }
 
@@ -2397,6 +2426,8 @@ public final class AntigravitySessionStore {
         if isThermalThrottled { return false }
         if isMemoryUnderPressure { return false }
         if isUiBusyForPreload { return false }
+        if loadingEarlierHistoryCascadeId != nil { return false }
+        if earlierHistoryPageTask != nil || speculativeHistoryPrefetchTask != nil { return false }
         if activeInteractiveRequestCount > 0 { return false }
         if activeForegroundStepSyncCount > 0 { return false }
         if now < coldStartSettlingUntil { return false }
