@@ -50,7 +50,7 @@ def headline(state):
 
 
 def running_after(state):
-    running = [('Dark mode for settings page', 'Cloud · 2 of 5 done')]
+    running = [('Dark mode for settings page', 'Updating the settings screens…')]
     if state in ('done', 'failed'):
         running = [r for r in RUNNING_AFTER if not (state == 'failed' and r[0] == 'Checkout flow e2e')] + running
     return running
@@ -84,15 +84,16 @@ def ios_home(state):
     items = div_.join(ios_row(*r) for r in rows)
     more = ''
     if state in ('idle', 'approving'):
-        trail = arc(th, 16) if state == 'approving' else f'<span style="font-size: 13px; color: {SEC}">See all</span>{ic("chev_r", 16, MUT, 2.2)}'
-        more = div_ + (f'<a href="v2-ios-activity.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 50px; padding: 0 14px 0 16px; text-decoration: none"><span style="width: 34px; display: flex; justify-content: center; flex: none">{dot(AM, 8)}</span>'
+        # v3: "N more waiting ›" opens the Needs you sheet (same pattern as "N more running ›")
+        trail = arc(th, 16) if state == 'approving' else ic('chev_r', 16, MUT, 2.2)
+        more = div_ + (f'<a href="v2-ios-home-waiting-sheet.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px 0 16px; text-decoration: none"><span style="width: 34px; display: flex; justify-content: center; flex: none">{dot(AM, 8)}</span>'
                        f'<span style="flex: 1; font-size: 15px; font-weight: 600">1 more waiting</span>{trail}</a>')
     running = running_after(state)
     rrows = div_.join(f'<a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 0 14px 0 16px; text-decoration: none"><span style="width: 34px; display: flex; justify-content: center; flex: none">{arc(th, 16)}</span>'
                       f'<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{a}</span><span style="font-size: 12.5px; color: {SEC}">{b}</span></span>{ic("chev_r", 16, MUT, 2.2)}</a>'
                       for a, b in running[:3])
     if len(running) > 3:
-        rrows += div_ + f'<div style="display: flex; align-items: center; min-height: 44px; padding: 0 16px 0 62px; font-size: 14px; color: {SEC}">+{len(running) - 3} more running</div>'
+        rrows += div_ + f'<a href="v2-ios-home-running-open.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px 0 16px; text-decoration: none"><span style="width: 34px; display: flex; justify-content: center; flex: none">{arc(th, 14, 1.8, SEC)}</span><span style="flex: 1; font-size: 15px; font-weight: 600">{len(running) - 3} more running</span>{ic("chev_r", 16, MUT, 2.2)}</a>'
     return mist(th) + f'''
   <div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; justify-content: space-between; z-index: 3">
     {gbtn(th, ic('sidebar', 21), 'Open sidebar', 'v2-ios-drawer.dc.html')}
@@ -145,7 +146,9 @@ def and_home(state):
         items += and_row(*r, pos)
     if state in ('idle', 'approving'):
         trail = arc(th, 20, 2.4) if state == 'approving' else ic('chev_r', 20, SEC, 2)
-        items += A.seg_item(A.lead_box(dot(AM, 8)), '1 more waiting', 'See all in Activity', trail, 'last', '#', 60)
+        # v3: "1 more waiting ›" opens the Needs you sheet (no "See all in Activity")
+        items += A.seg_item(A.lead_box(dot(AM, 8)), '1 more waiting', '', trail, 'last', 'v2-and-home-waiting-sheet.dc.html', 56).replace(
+            f'<span style="font-size: 14px; color: {SEC}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis"></span>', '')
     running = running_after(state)
     shown = running[:3]
     ritems = ''.join(A.seg_item(A.lead_box(arc(th, 18)), a, b, ic('chev_r', 20, SEC, 2),
@@ -161,7 +164,7 @@ def and_home(state):
   </div>
   <div style="position: absolute; left: 12px; right: 12px; bottom: 92px; display: flex; gap: 8px">
     {A.m3chip(ic('folder', 18, SEC) + 'ledger-svc' + ic('chev_d', 16, SEC, 2.2), label='Project')}
-    {A.m3chip(ic('branch', 18, SEC) + 'main' + ic('chev_d', 16, SEC, 2.2), label='Branch')}
+    {A.m3chip(ic('branch', 18, SEC) + 'main' + ic('chev_d', 16, SEC, 2.2), href='v2-and-branch-picker.dc.html', label='Branch: main')}
   </div>''' + A.input_bar('Ask anything, @ files, / actions', running=False)
 
 

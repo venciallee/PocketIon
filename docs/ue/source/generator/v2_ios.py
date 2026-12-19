@@ -88,13 +88,15 @@ def home(th):
     <div style="border-radius: 18px; background: {t['card']}; border: 1px solid {t['hair']}; overflow: hidden">
       <a href="v2-ios-chat.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 0 14px 0 16px; text-decoration: none">
         {badge(th, 'amber', 'terminal')}
-        <span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Add rate limiter to /transfers</span><span style="font-size: 12.5px; color: {tone(th,'amber',True)}">Approve a command · 3m</span></span>
+        <span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Add rate limiter to /transfers</span><span style="font-size: 12.5px; color: {tone(th,'amber',True)}">Run a command · 3m</span></span>
         {ic('chev_r', 16, t['muted'], 2.2)}
       </a>
-      <div style="height: 1px; background: {t['hair']}; margin-left: 60px"></div>
+    </div>
+    {eyebrow(th, 'Running · 1')}
+    <div style="border-radius: 18px; background: {t['card']}; border: 1px solid {t['hair']}; overflow: hidden">
       <a href="v2-ios-typing.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 0 14px 0 16px; text-decoration: none">
         <span style="width: 34px; height: 28px; display: flex; align-items: center; justify-content: center; flex: none">{arc(th, 16)}</span>
-        <span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Dark mode for settings page</span><span style="font-size: 12.5px; color: {t['sec']}">Cloud · 2 of 5 done</span></span>
+        <span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Dark mode for settings page</span><span style="font-size: 12.5px; color: {t['sec']}">Updating the settings screens…</span></span>
         {ic('chev_r', 16, t['muted'], 2.2)}
       </a>
     </div>

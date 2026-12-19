@@ -171,7 +171,10 @@ public enum InteractionBuilder: Sendable {
                 let shouldGrant = (decision == .alwaysAllowInTurn || decision == .allowInConversation || decision == .alwaysAllow)
                 if shouldGrant && spec.persistSuggestionType != .blocked {
                     let rawPattern = spec.suggestedPersistPattern?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let patternTarget = (rawPattern?.isEmpty == false) ? rawPattern! : spec.target.trimmingCharacters(in: .whitespacesAndNewlines)
+                    var patternTarget = (rawPattern?.isEmpty == false) ? rawPattern! : spec.target.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if ApprovalDisplayFormatter.isMCPAction(spec.action) {
+                        patternTarget = ApprovalDisplayFormatter.stripMCPPrefix(patternTarget)
+                    }
                     if !patternTarget.isEmpty {
                         if patternTarget.hasPrefix("\(spec.action)(") && patternTarget.hasSuffix(")") {
                             grants = [patternTarget]
@@ -286,6 +289,61 @@ public enum InteractionBuilder: Sendable {
                 trajectoryId: resolvedTrajectoryId
             )
         }
+    }
+
+    /// Returns `true` ONLY when `HandleCascadeUserInteraction` carries a `PermissionScope`
+    /// on the wire for this interaction kind (matching Antigravity's `cortex.proto`).
+    /// Never advertise "Allow in this chat" / "Always allow" for legacy kinds whose wire message
+    /// only carries a single boolean confirm.
+    public static func supportsWireScope(for requested: RequestedInteraction) -> Bool {
+        switch requested.kind {
+        case .permission:
+            return requested.permission?.persistSuggestionType != .blocked
+        case .filePermission, .executeUrl, .downloadUrl:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Returns `true` when a remembered permission approval (`Allow in this chat` / `Always allow`)
+    /// covers another pending waiting permission ask in the same conversation.
+    public static func permissionGrantCovers(
+        grantSpec: PermissionInteractionSpec,
+        candidateSpec: PermissionInteractionSpec
+    ) -> Bool {
+        guard grantSpec.persistSuggestionType != .blocked else { return false }
+        let grantAction = grantSpec.action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let candAction = candidateSpec.action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !grantAction.isEmpty, grantAction == candAction else { return false }
+
+        let normalize: (String) -> String = { raw in
+            var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let prefix = "\(grantAction)("
+            if s.lowercased().hasPrefix(prefix), s.hasSuffix(")") {
+                s = String(s.dropFirst(prefix.count).dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if ApprovalDisplayFormatter.isMCPAction(grantAction) {
+                s = ApprovalDisplayFormatter.stripMCPPrefix(s)
+            }
+            return s
+        }
+
+        let candTarget = normalize(candidateSpec.target)
+        guard !candTarget.isEmpty else { return false }
+
+        let rawPattern = grantSpec.suggestedPersistPattern?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pattern = normalize((rawPattern?.isEmpty == false) ? rawPattern! : grantSpec.target)
+        guard !pattern.isEmpty else { return false }
+
+        if pattern == "*" || pattern == candTarget {
+            return true
+        }
+        if pattern.hasSuffix("*") {
+            let prefix = String(pattern.dropLast())
+            return !prefix.isEmpty && candTarget.hasPrefix(prefix)
+        }
+        return false
     }
 
     /// Evaluates whether a `WAITING` step is eligible for Safe Auto-Accept on mobile.

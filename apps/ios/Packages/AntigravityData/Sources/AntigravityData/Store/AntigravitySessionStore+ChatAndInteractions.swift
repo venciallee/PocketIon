@@ -3928,6 +3928,23 @@ extension AntigravitySessionStore {
                         isSubagentTarget: isSubagentTarget,
                         isLive: true
                     )
+                    if (decision == .allowInConversation || decision == .alwaysAllow),
+                       let grantSpec = targetStep.effectiveRequestedInteraction?.permission {
+                        let siblingWaitings = self.pendingWaitingSteps(for: cid).filter { candidate in
+                            candidate.waitingInteractionKey != targetStep.waitingInteractionKey
+                                && candidate.effectiveRequestedInteraction?.kind == .permission
+                                && candidate.effectiveRequestedInteraction?.permission.map {
+                                    InteractionBuilder.permissionGrantCovers(grantSpec: grantSpec, candidateSpec: $0)
+                                } == true
+                        }
+                        for sibling in siblingWaitings {
+                            self.resolveWaitingStep(
+                                stepIndex: sibling.stepIndex,
+                                decision: .allowOnce,
+                                stepOverride: sibling
+                            )
+                        }
+                    }
                     if interactionExpiredOnHost {
                         self.optimisticActiveUntilByCascadeId.removeValue(forKey: cid)
                         if self.activeCascadeId == cid, self.stepLoadErrorText?.hasPrefix("Approval failed:") == true {

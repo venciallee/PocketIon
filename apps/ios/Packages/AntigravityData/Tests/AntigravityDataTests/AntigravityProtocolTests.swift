@@ -11240,7 +11240,44 @@ final class StepBrowserAlignmentTests: XCTestCase {
 
         XCTAssertEqual(
             ApprovalDisplayFormatter.permissionQuestionTitle(action: "mcp", language: .english),
-            "Allow using this MCP tool?"
+            "Allow this MCP tool?"
+        )
+        let subject = ApprovalDisplayFormatter.parseMCPToolSubject(target: "mobile-use_mobile-use/mobile_screenshot")
+        XCTAssertEqual(subject.tool, "mobile_screenshot")
+        XCTAssertEqual(subject.server, "mobile-use")
+
+        let prefixed = ApprovalDisplayFormatter.parseMCPToolSubject(target: "mcp: simulator_simulator/screenshot")
+        XCTAssertEqual(prefixed.tool, "screenshot")
+        XCTAssertEqual(prefixed.server, "simulator")
+
+        let cmdSpec = PermissionInteractionSpec(
+            action: "command",
+            target: "go test -race ./internal/ratelimit",
+            suggestedPersistPattern: "go test *",
+            persistSuggestionType: .suggested
+        )
+        XCTAssertEqual(
+            ApprovalDisplayFormatter.remembersPatternLabel(spec: cmdSpec, displayedSubject: "go test -race ./internal/ratelimit"),
+            "go test *"
+        )
+        let mcpSpec = PermissionInteractionSpec(
+            action: "mcp",
+            target: "mobile-use_mobile-use/mobile_screenshot",
+            suggestedPersistPattern: "mcp(mobile-use_mobile-use/mobile_screenshot)",
+            persistSuggestionType: .suggested
+        )
+        XCTAssertNil(
+            ApprovalDisplayFormatter.remembersPatternLabel(spec: mcpSpec, displayedSubject: "mobile-use_mobile-use/mobile_screenshot")
+        )
+        XCTAssertTrue(InteractionBuilder.supportsWireScope(for: RequestedInteraction(kind: .permission, permission: mcpSpec)))
+        XCTAssertFalse(InteractionBuilder.supportsWireScope(for: RequestedInteraction(kind: .runCommand)))
+        XCTAssertFalse(InteractionBuilder.supportsWireScope(for: RequestedInteraction(kind: .mcp)))
+        XCTAssertTrue(InteractionBuilder.permissionGrantCovers(grantSpec: mcpSpec, candidateSpec: mcpSpec))
+        XCTAssertTrue(
+            InteractionBuilder.permissionGrantCovers(
+                grantSpec: cmdSpec,
+                candidateSpec: PermissionInteractionSpec(action: "command", target: "go test ./...")
+            )
         )
         XCTAssertEqual(
             ApprovalDisplayFormatter.permissionQuestionTitle(action: "mcp", language: .zhHans),

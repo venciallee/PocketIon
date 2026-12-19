@@ -5,10 +5,13 @@
   ┌ vegeta attack -rate=2000/s … ┐           <- the subject, whole, wrapped at spaces (never mid-word)
   [ Deny ]  [        Allow        ]
 
+  Allow in this chat      Always allow        <- only when the host can remember the answer (see scope_row)
+
 Not drawn (如无必要，勿增实体): icon badge, host / mode line, Edit / Details, "waiting below" divider, top
-status strip, Face ID / fingerprint, a "Show all 1 line" toggle. Long-press Allow for "Allow for this chat /
-Always allow". Typing in the composer instead = deny and tell the agent what to do (placeholder says so).
-Subjects longer than 8 lines show 8 + "Show all N lines"."""
+status strip, Face ID / fingerprint, a "Show all 1 line" toggle. Nothing hides behind a long-press: the same
+answers as Antigravity desktop (this time / always in this conversation / always / no, tell the agent what to do
+instead) are each one tap. Typing in the composer instead = deny and tell the agent what to do (placeholder says
+so). Subjects longer than 8 lines show 8 + "Show all N lines"."""
 from v2common import *
 
 PLACEHOLDER = 'Or tell the agent what to do instead…'
@@ -42,10 +45,36 @@ def buttons(th, plat, allow='Allow', deny='Deny'):
     if plat == 'ios':
         return (f'<div role="group" aria-label="Approve or deny" style="display: flex; gap: 8px">'
                 f'<button style="width: 104px; height: 50px; border-radius: 25px; {glass_in(th)}; color: {t["ink"]}; font-size: 17px; font-weight: 600; flex: none; display: flex; align-items: center; justify-content: center">{deny}</button>'
-                f'<button aria-label="{allow}. Long-press for more" style="flex: 1; height: 50px; border-radius: 25px; {glass_prominent(th)}; font-size: 17px; font-weight: 600; display: flex; align-items: center; justify-content: center">{allow}</button></div>')
+                f'<button style="flex: 1; height: 50px; border-radius: 25px; {glass_prominent(th)}; font-size: 17px; font-weight: 600; display: flex; align-items: center; justify-content: center">{allow}</button></div>')
     return (f'<div role="group" aria-label="Approve or deny" style="display: flex; gap: 8px">'
             f'<button style="width: 120px; height: 48px; border-radius: 24px; border: 1px solid rgba(255,255,255,0.16); font-size: 15px; font-weight: 500; color: {t["ink"]}; flex: none; display: flex; align-items: center; justify-content: center">{deny}</button>'
-            f'<button aria-label="{allow}. Long-press for more" style="flex: 1; height: 48px; border-radius: 24px; background: {t["cta_bg"]}; color: {t["cta_fg"]}; font-size: 15px; font-weight: 500; display: flex; align-items: center; justify-content: center">{allow}</button></div>')
+            f'<button style="flex: 1; height: 48px; border-radius: 24px; background: {t["cta_bg"]}; color: {t["cta_fg"]}; font-size: 15px; font-weight: 500; display: flex; align-items: center; justify-content: center">{allow}</button></div>')
+
+
+def scope_row(th, plat, remembers=None, always=True):
+    """Remembered answers, one tap each, under Deny · Allow (Allow = this time). Same answers and order as desktop:
+    "Allow in this chat" (PERMISSION_SCOPE_CONVERSATION) and "Always allow" (PERMISSION_SCOPE_GLOBAL). Shown only when
+    the host can remember it; "Always allow" is left out for risky asks. `remembers`: the host's pattern when it is
+    broader than the subject ("go test *"), so the user sees what they agree to."""
+    t = T[th]
+    fs, h = (15, 44) if plat == 'ios' else (14, 40)
+    fw = 600 if plat == 'ios' else 500
+    btn = lambda label: (f'<button style="flex: 1; height: {h}px; border-radius: {h // 2}px; font-size: {fs}px; font-weight: {fw}; color: {t["ink"]}; '
+                         f'display: flex; align-items: center; justify-content: center">{label}</button>')
+    row = f'<div role="group" aria-label="Remember this answer" style="display: flex; gap: 8px; margin-top: -6px">{btn("Allow in this chat")}' + (btn('Always allow') if always else '') + '</div>'
+    if remembers:
+        row += (f'<div style="margin-top: -8px; text-align: center; font-size: 12px; color: {t["muted"]}">Remembers '
+                f'<span style="{MONO}; font-size: 11.5px; color: {t["sec"]}">{remembers}</span></div>')
+    return row
+
+
+def tool_subject(th, plat, tool, server):
+    """An MCP tool ask: the tool in mono, its server in grey on the right. Never "mcp: server_server/tool"."""
+    t = T[th]
+    fs = 13 if plat == 'ios' else 14
+    return (f'<div style="border-radius: 14px; background: {t["code"]}; padding: 10px 12px; display: flex; align-items: baseline; gap: 10px">'
+            f'<span style="flex: 1; min-width: 0; {MONO}; font-size: {fs - 0.5}px; color: {t["body"]}">{tool}</span>'
+            f'<span style="flex: none; font-size: {fs - 1}px; color: {t["muted"]}">{server}</span></div>')
 
 
 def _title(th, plat, title, count=''):
@@ -71,10 +100,14 @@ def _surface(th, plat, label, inner, bottom=None, z=3, inline=False, gap=12, qui
             f'{inner}</section>')
 
 
-def panel(th, plat, title, lines, risk=None, mono=True, show=None, allow='Allow', bottom=None, z=3, inline=False, count=''):
+def panel(th, plat, title, lines, risk=None, mono=True, show=None, allow='Allow', bottom=None, z=3, inline=False, count='',
+          scopes=False, remembers=None, always=True, subject=None):
     """The docked panel (or, inline=True, the same content without positioning for spec boards).
-    count="1 of 3": several asks wait; they come one at a time, the next one slides in after an answer."""
-    inner = _title(th, plat, title, count) + (risk_line(th, risk, plat) if risk else '') + _code(th, lines, plat, mono, show) + buttons(th, plat, allow)
+    count="1 of 3": several asks wait; they come one at a time, the next one slides in after an answer.
+    scopes=True adds the remembered answers (scope_row); subject= replaces the code well (e.g. tool_subject)."""
+    body = subject if subject is not None else _code(th, lines, plat, mono, show)
+    inner = (_title(th, plat, title, count) + (risk_line(th, risk, plat) if risk else '') + body + buttons(th, plat, allow)
+             + (scope_row(th, plat, remembers, always) if scopes else ''))
     return _surface(th, plat, f'Approval: {title}', inner, bottom, z, inline)
 
 

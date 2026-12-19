@@ -900,7 +900,8 @@ public struct StepInlineApprovalCardView: View {
         let isMonospaced: Bool
         let supportsScopedAllow: Bool
         let isCommandApproval: Bool
-        let titleIconSystemName: String?
+        let mcpSubject: ApprovalDisplayFormatter.MCPToolSubject?
+        let remembersPattern: String?
 
         init(
             title: String,
@@ -909,7 +910,8 @@ public struct StepInlineApprovalCardView: View {
             isMonospaced: Bool,
             supportsScopedAllow: Bool,
             isCommandApproval: Bool,
-            titleIconSystemName: String? = nil
+            mcpSubject: ApprovalDisplayFormatter.MCPToolSubject? = nil,
+            remembersPattern: String? = nil
         ) {
             self.title = title
             self.detail = detail
@@ -917,7 +919,8 @@ public struct StepInlineApprovalCardView: View {
             self.isMonospaced = isMonospaced
             self.supportsScopedAllow = supportsScopedAllow
             self.isCommandApproval = isCommandApproval
-            self.titleIconSystemName = titleIconSystemName
+            self.mcpSubject = mcpSubject
+            self.remembersPattern = remembersPattern
         }
     }
 
@@ -937,7 +940,7 @@ public struct StepInlineApprovalCardView: View {
                     : resolvedCmd,
                 riskNote: nil,
                 isMonospaced: !resolvedCmd.isEmpty,
-                supportsScopedAllow: true,
+                supportsScopedAllow: InteractionBuilder.supportsWireScope(for: requested),
                 isCommandApproval: true
             )
         case .permission:
@@ -945,7 +948,7 @@ public struct StepInlineApprovalCardView: View {
             let action = spec?.action ?? "action"
             let lowerAction = action.lowercased()
             let target = spec?.target ?? "*"
-            let allowScopes = (spec?.persistSuggestionType != .blocked)
+            let allowScopes = InteractionBuilder.supportsWireScope(for: requested)
             let isUnsandboxed = (lowerAction == "unsandboxed")
             let isCommand = (lowerAction == "command" || isUnsandboxed)
             let isFile = ApprovalDisplayFormatter.isFileAction(action)
@@ -957,6 +960,12 @@ public struct StepInlineApprovalCardView: View {
                 language: lang
             )
             let detail = ApprovalDisplayFormatter.formattedPermissionTarget(action: action, target: target)
+            let mcpSubject = isMCP
+                ? ApprovalDisplayFormatter.parseMCPToolSubject(target: target, serverHint: spec?.pluginName)
+                : nil
+            let remembers = allowScopes
+                ? ApprovalDisplayFormatter.remembersPatternLabel(spec: spec, displayedSubject: detail)
+                : nil
             let cautionNote = isUnsandboxed
                 ? lang.t(
                     "Runs outside the sandbox with full network and disk access",
@@ -970,7 +979,8 @@ public struct StepInlineApprovalCardView: View {
                 isMonospaced: isCommand || isFile || isMCP || lowerAction == "list_dir" || lowerAction == "create_directory",
                 supportsScopedAllow: allowScopes,
                 isCommandApproval: isCommand,
-                titleIconSystemName: isMCP ? "lock" : nil
+                mcpSubject: mcpSubject,
+                remembersPattern: remembers
             )
         case .filePermission:
             let rawPath = requested.filePermission?.absolutePathUri
@@ -1002,7 +1012,7 @@ public struct StepInlineApprovalCardView: View {
                 detail: detail.isEmpty ? lang.t("Allow agent to continue browser action", "允许 Agent 继续执行浏览器操作") : detail,
                 riskNote: nil,
                 isMonospaced: requested.executeUrl?.url != nil,
-                supportsScopedAllow: true,
+                supportsScopedAllow: InteractionBuilder.supportsWireScope(for: requested),
                 isCommandApproval: false
             )
         case .downloadUrl:
@@ -1040,28 +1050,16 @@ public struct StepInlineApprovalCardView: View {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let rawTool = (requested.mcpToolName ?? step.mcpToolCall?.toolName ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            let cleanTool = ApprovalDisplayFormatter.stripMCPPrefix(rawTool)
-            let cleanSummary = ApprovalDisplayFormatter.stripMCPPrefix(requested.rawSummary ?? "")
-            let targetLine: String = {
-                if !server.isEmpty && server.lowercased() != "mcp" && !cleanTool.isEmpty && !cleanTool.contains("/") {
-                    return "\(server)/\(cleanTool)"
-                }
-                if !cleanTool.isEmpty {
-                    return cleanTool
-                }
-                if !cleanSummary.isEmpty {
-                    return cleanSummary
-                }
-                return server.isEmpty ? "MCP" : server
-            }()
+            let rawSubject = !rawTool.isEmpty ? rawTool : (requested.rawSummary ?? server)
+            let mcpSubject = ApprovalDisplayFormatter.parseMCPToolSubject(target: rawSubject, serverHint: server)
             return CardDescriptor(
-                title: lang.t("Allow using this MCP tool?", "允许使用此 MCP 工具？"),
-                detail: targetLine,
+                title: lang.t("Allow this MCP tool?", "允许使用此 MCP 工具？"),
+                detail: mcpSubject.tool,
                 riskNote: nil,
                 isMonospaced: true,
-                supportsScopedAllow: true,
+                supportsScopedAllow: InteractionBuilder.supportsWireScope(for: requested),
                 isCommandApproval: false,
-                titleIconSystemName: "lock"
+                mcpSubject: mcpSubject
             )
         case .sendCommandInput:
             let stdinText = requested.rawSummary ?? step.runCommand?.commandLine ?? lang.t("Send input to running terminal process", "向运行中的终端进程发送输入")
@@ -1115,14 +1113,15 @@ public struct StepInlineApprovalCardView: View {
                 .first(where: { !$0.isEmpty })
                 ?? lang.t("Step \(step.stepIndex + 1) is waiting for your approval to continue.", "第 \(step.stepIndex + 1) 步正等待你的审批以继续。")
             if fallbackDetail.lowercased().hasPrefix("mcp:") {
+                let mcpSubject = ApprovalDisplayFormatter.parseMCPToolSubject(target: fallbackDetail)
                 return CardDescriptor(
-                    title: lang.t("Allow using this MCP tool?", "允许使用此 MCP 工具？"),
-                    detail: ApprovalDisplayFormatter.stripMCPPrefix(fallbackDetail),
+                    title: lang.t("Allow this MCP tool?", "允许使用此 MCP 工具？"),
+                    detail: mcpSubject.tool,
                     riskNote: nil,
                     isMonospaced: true,
-                    supportsScopedAllow: true,
+                    supportsScopedAllow: InteractionBuilder.supportsWireScope(for: requested),
                     isCommandApproval: false,
-                    titleIconSystemName: "lock"
+                    mcpSubject: mcpSubject
                 )
             }
             let title: String = {
@@ -1257,20 +1256,12 @@ public struct StepInlineApprovalCardView: View {
 
             // 1. Title row: question as title + optional muted right-aligned "1 of 3" queue counter
             HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s10) {
-                HStack(alignment: .center, spacing: PocketIonSpacing.s6) {
-                    if let iconName = info.titleIconSystemName {
-                        Image(systemName: iconName)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .accessibilityHidden(true)
-                    }
-                    Text(info.title)
-                        .pocketIonFont(.headline, maxPointSize: 20)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(info.title)
+                    .pocketIonFont(.headline, maxPointSize: 20)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                 if safeTotal > 1 {
                     Text(lang.t("\(safeIndex) of \(safeTotal)", "\(safeIndex) / \(safeTotal)"))
@@ -1319,8 +1310,32 @@ public struct StepInlineApprovalCardView: View {
                 .accessibilityIdentifier("label-approval-risk-\(step.stepIndex)")
             }
 
-            // 3. Subject / Code well: always wrapped at spaces and slashes; collapses at 8 lines ONLY when >= 2 lines hidden
-            if !info.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // 3. Subject / Code well: MCP tool well (mono tool + muted server) or wrapped code well
+            if let mcpSubject = info.mcpSubject {
+                HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s10) {
+                    Text(ApprovalDisplayFormatter.wrappableCodeWellText(mcpSubject.tool))
+                        .font(.system(size: 12.5, design: .monospaced))
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let server = mcpSubject.server, !server.isEmpty {
+                        Text(server)
+                            .font(.system(size: 12, weight: .regular))
+                            .foregroundStyle(AntigravityTheme.inkMuted)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.vertical, PocketIonSpacing.s10)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(AntigravityTheme.surfaceSecondary)
+                )
+                .accessibilityIdentifier("card-approval-mcp-subject-\(step.stepIndex)")
+            } else if !info.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 ApprovalScrollableCodeBox(
                     text: info.detail,
                     isMonospaced: info.isMonospaced,
@@ -1348,7 +1363,7 @@ public struct StepInlineApprovalCardView: View {
                 )
             }
 
-            // 4. Action buttons: Deny (104pt inner glass) + Allow (flex-1 prominent monochrome, no icon, long-press menu)
+            // 4. Action buttons: Deny + Allow (this time), followed by one-tap remembered scope row when supported on the wire
             if store.approvalNeedsCheck(store.activeCascadeId) {
                 Button(lang.t("Approval unconfirmed · Check status", "审批结果待核对 · 查询状态")) {
                     let cid = store.activeCascadeId
@@ -1367,33 +1382,71 @@ public struct StepInlineApprovalCardView: View {
                     buttonSize: isDocked ? .large : .compact,
                     denyAccessibilityIdentifier: denyAccessibilityId,
                     allowAccessibilityIdentifier: allowAccessibilityId,
-                    allowAccessibilityHint: info.supportsScopedAllow
-                        ? lang.t("Long-press for more options", "长按查看更多允许选项")
-                        : nil,
-                    hasAllowContextMenu: info.supportsScopedAllow,
+                    allowAccessibilityHint: nil,
+                    hasAllowContextMenu: false,
                     onDeny: {
                         resolve(decision: .reject)
                     },
                     onAllow: {
                         resolve(decision: .allowOnce)
                     }
-                ) {
-                    Button {
-                        resolve(decision: .allowInConversation)
-                    } label: {
-                        Label(
-                            lang.t("Allow for this chat", "本会话内允许"),
-                            systemImage: "checkmark.circle"
-                        )
+                )
+
+                if info.supportsScopedAllow {
+                    let allowAlways = (riskLine == nil)
+                    VStack(spacing: 4) {
+                        HStack(spacing: PocketIonSpacing.s8) {
+                            Button {
+                                AntigravityHaptics.selection()
+                                resolve(decision: .allowInConversation)
+                            } label: {
+                                Text(lang.t("Allow in this chat", "本会话内允许"))
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(AntigravityTheme.inkReading)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isSubmitting)
+                            .accessibilityIdentifier("btn-step-allow-chat-\(step.stepIndex)")
+
+                            if allowAlways {
+                                Button {
+                                    AntigravityHaptics.selection()
+                                    resolve(decision: .alwaysAllow)
+                                } label: {
+                                    Text(lang.t("Always allow", "始终允许"))
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(AntigravityTheme.inkReading)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.85)
+                                        .frame(maxWidth: .infinity, minHeight: 44)
+                                        .contentShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(isSubmitting)
+                                .accessibilityIdentifier("btn-step-allow-always-\(step.stepIndex)")
+                            }
+                        }
+
+                        if let remembers = info.remembersPattern, !remembers.isEmpty {
+                            HStack(spacing: 4) {
+                                Text(lang.t("Remembers", "将记住"))
+                                    .font(.system(size: 12, weight: .regular))
+                                    .foregroundStyle(AntigravityTheme.inkMuted)
+                                Text(remembers)
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .accessibilityIdentifier("label-approval-remembers-\(step.stepIndex)")
+                        }
                     }
-                    Button {
-                        resolve(decision: .alwaysAllow)
-                    } label: {
-                        Label(
-                            lang.t("Always allow", "始终允许"),
-                            systemImage: "checkmark.shield"
-                        )
-                    }
+                    .padding(.top, -6)
                 }
             }
         }

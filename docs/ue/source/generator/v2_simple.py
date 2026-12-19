@@ -85,7 +85,7 @@ rem_html = ''.join(f'<div style="display: flex; gap: 10px; padding: 6px 0; borde
 
 rules = [
     ('One focus per state', 'Running → the live line. Needs you → the approval panel. Idle → the composer. Nothing at the top of the screen, nothing said twice.'),
-    ('Ask', 'Question as title · risk line only if risky · the subject whole, wrapped at spaces (8 lines, then “Show all N lines”) · Deny · Allow. Long-press Allow: this chat / always. Typing = deny + tell the agent. Several asks: one at a time, “1 of 3”. A question from the agent uses the same panel: choices + Submit; typing = your own answer.'),
+    ('Ask', 'Question as title · risk line only if risky · the subject whole, wrapped at spaces (8 lines, then “Show all N lines”) · Deny · Allow, and when the host can remember it “Allow in this chat · Always allow” under them, one tap each (nothing behind a long-press). Typing = deny + tell the agent. Several asks: one at a time, “1 of 3”. A question from the agent uses the same panel: choices + Submit; typing = your own answer.'),
     ('Queue', 'A message sent while it runs is your own bubble at the end of the chat, dimmed, “Sends after this turn · Send now”. Several stay several. Tap one to take it back. Stop sends them next.'),
     ('Work', 'Each step is one grey sentence in the agent’s words. Finished turn = “Worked for 4m ›”. Opened command = whole command + last lines + Copy · Full screen.'),
     ('Plan', 'Latest update_steps of the turn, right above the live line. It is the progress.'),

@@ -152,8 +152,15 @@ public object InteractionBuilder {
                     decision == InteractionDecision.AllowInConversation ||
                     decision == InteractionDecision.AlwaysAllow
                 val grants = if (spec != null && shouldGrant && spec.persistSuggestionType != PersistSuggestionType.BLOCKED) {
-                    val rawPattern = spec.suggestedPersistPattern?.trim()?.takeIf { it.isNotEmpty() }
+                    val rawPattern0 = spec.suggestedPersistPattern?.trim()?.takeIf { it.isNotEmpty() }
                         ?: spec.target.trim()
+                    val rawPattern = if (spec.action.trim().lowercase() in setOf("mcp", "mcp_tool", "use_mcp_tool", "mcp_tool_call") &&
+                        rawPattern0.lowercase().startsWith("mcp:")
+                    ) {
+                        rawPattern0.drop(4).trim()
+                    } else {
+                        rawPattern0
+                    }
                     if (rawPattern.isNotEmpty()) {
                         val formatted = if (rawPattern.startsWith("${spec.action}(") && rawPattern.endsWith(")")) {
                             rawPattern

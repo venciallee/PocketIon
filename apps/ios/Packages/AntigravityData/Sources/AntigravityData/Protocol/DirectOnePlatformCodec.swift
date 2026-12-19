@@ -1718,7 +1718,7 @@ public enum DirectOnePlatformCodec: Sendable {
             var sub = ProtoWriter()
             sub.writeBoolField(1, perm.allow)
             sub.writeInt32Field(2, permissionScopeEnumNumber(perm.scope))
-            if !perm.grantPatterns.isEmpty {
+            if !perm.grantPatterns.isEmpty && perm.scope != "PERMISSION_SCOPE_ONCE" {
                 var grants = ProtoWriter()
                 for g in perm.grantPatterns { grants.writeStringField(1, g) }
                 sub.writeMessageField(4, grants.data)

@@ -466,6 +466,82 @@ public enum ApprovalDisplayFormatter: Sendable {
         return String(trimmed.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Structured MCP tool subject for Claude Design v3 approval well:
+    /// monospace `tool` on the left, deduplicated muted `server` on the right.
+    public struct MCPToolSubject: Equatable, Sendable {
+        public let tool: String
+        public let server: String?
+
+        public init(tool: String, server: String?) {
+            self.tool = tool
+            self.server = server
+        }
+    }
+
+    public static func deduplicateMCPServerName(_ rawServer: String) -> String {
+        let trimmed = rawServer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        // Antigravity often encodes server names as `<name>_<name>` (e.g. `mobile-use_mobile-use`).
+        let count = trimmed.count
+        if count >= 3, count % 2 == 1 {
+            let mid = trimmed.index(trimmed.startIndex, offsetBy: count / 2)
+            if trimmed[mid] == "_" {
+                let lhs = trimmed[..<mid]
+                let rhs = trimmed[trimmed.index(after: mid)...]
+                if lhs == rhs {
+                    return String(lhs)
+                }
+            }
+        }
+        return trimmed
+    }
+
+    public static func parseMCPToolSubject(target: String, serverHint: String? = nil) -> MCPToolSubject {
+        let clean = stripMCPPrefix(target)
+        let hinted = deduplicateMCPServerName(serverHint ?? "")
+        if let slashIdx = clean.lastIndex(of: "/") {
+            let rawServer = String(clean[..<slashIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawTool = String(clean[clean.index(after: slashIdx)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedServer = deduplicateMCPServerName(rawServer.isEmpty ? hinted : rawServer)
+            let serverOut = (resolvedServer.isEmpty || resolvedServer.lowercased() == "mcp") ? nil : resolvedServer
+            let toolOut = rawTool.isEmpty ? clean : rawTool
+            return MCPToolSubject(tool: toolOut, server: serverOut)
+        }
+        let serverOut = (hinted.isEmpty || hinted.lowercased() == "mcp") ? nil : hinted
+        return MCPToolSubject(tool: clean.isEmpty ? (serverOut ?? "MCP") : clean, server: serverOut)
+    }
+
+    /// Returns the human-readable remembered pattern (e.g. `go test *`) ONLY when the host's
+    /// suggested persist pattern is broader/different than the displayed subject.
+    public static func remembersPatternLabel(
+        spec: PermissionInteractionSpec?,
+        displayedSubject: String
+    ) -> String? {
+        guard let spec,
+              spec.persistSuggestionType != .blocked,
+              let raw = spec.suggestedPersistPattern?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        var clean = raw
+        let actionPrefix = "\(spec.action)("
+        if clean.lowercased().hasPrefix(actionPrefix.lowercased()), clean.hasSuffix(")") {
+            clean = String(clean.dropFirst(actionPrefix.count).dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if isMCPAction(spec.action) {
+            clean = stripMCPPrefix(clean)
+        }
+        guard !clean.isEmpty else { return nil }
+        let cleanSubject = displayedSubject.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean == cleanSubject { return nil }
+        if clean == spec.target.trimmingCharacters(in: .whitespacesAndNewlines) { return nil }
+        if isMCPAction(spec.action) {
+            let parsed = parseMCPToolSubject(target: spec.target)
+            if clean == parsed.tool { return nil }
+        }
+        return clean
+    }
+
     public static func abbreviateHomePath(_ raw: String) -> String {
         let trimmed = raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -516,7 +592,7 @@ public enum ApprovalDisplayFormatter: Sendable {
         case "command":
             return language.t("Run this command?", "运行此命令？")
         case "mcp", "mcp_tool", "use_mcp_tool", "mcp_tool_call":
-            return language.t("Allow using this MCP tool?", "允许使用此 MCP 工具？")
+            return language.t("Allow this MCP tool?", "允许使用此 MCP 工具？")
         default:
             let desc = fallbackDescription?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if !desc.isEmpty {

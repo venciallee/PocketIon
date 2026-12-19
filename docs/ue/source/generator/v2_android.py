@@ -127,8 +127,9 @@ def home():
   </div>
   <div style="position: absolute; left: 12px; right: 12px; bottom: 156px; display: flex; flex-direction: column; gap: 2px">
     <span style="padding: 0 4px 8px; font-size: 14px; font-weight: 600; color: {t['sec']}">Needs you</span>
-    {seg_item(lead_box(fi('terminal', 20, tone(th,'amber')), rgba(tone(th,'amber'), 0.14)), 'Add rate limiter to /transfers', 'Approve a command · 3m', ic('chev_r', 20, t['sec'], 2), 'first', 'v2-and-chat.dc.html')}
-    {seg_item(lead_box(arc(th, 18)), 'Dark mode for settings page', 'Cloud · 2 of 5 done', ic('chev_r', 20, t['sec'], 2), 'last')}
+    {seg_item(lead_box(fi('terminal', 20, tone(th,'amber')), rgba(tone(th,'amber'), 0.14)), 'Add rate limiter to /transfers', f'<span style="color: {tone(th, "amber", True)}">Run a command · 3m</span>', ic('chev_r', 20, t['sec'], 2), 'only', 'v2-and-chat.dc.html')}
+    <span style="padding: 14px 4px 8px; font-size: 14px; font-weight: 600; color: {t['sec']}">Running · 1</span>
+    {seg_item(lead_box(arc(th, 18)), 'Dark mode for settings page', 'Updating the settings screens…', ic('chev_r', 20, t['sec'], 2), 'only')}
   </div>
   <div style="position: absolute; left: 12px; right: 12px; bottom: 92px; display: flex; gap: 8px">
     {m3chip(ic('folder', 18, t['sec']) + 'ledger-svc' + ic('chev_d', 16, t['sec'], 2.2), label='Project')}

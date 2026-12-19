@@ -1690,7 +1690,7 @@ public object DirectOnePlatformCodec {
                     writeMessageField(5, sub, writeIfEmpty = true)
                 }
                 perm != null -> {
-                    val grants = if (perm.grantPatterns.isNotEmpty()) {
+                    val grants = if (perm.grantPatterns.isNotEmpty() && perm.scope != "PERMISSION_SCOPE_ONCE") {
                         ProtoWriter().apply {
                             for (g in perm.grantPatterns) writeStringField(1, g)
                         }.toByteArray()

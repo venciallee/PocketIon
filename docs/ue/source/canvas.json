@@ -626,7 +626,7 @@
       "is_interactive": true,
       "page": "v2",
       "radius": 36,
-      "title": "Android · 活动 · Tasks",
+      "title": "Android · 后台任务（Tasks，从 “2 tasks running” 打开）",
       "w": 412,
       "x": 3936,
       "y": 11820
@@ -1334,7 +1334,7 @@
       "is_interactive": true,
       "page": "v2",
       "radius": 52,
-      "title": "iOS · 活动 · Tasks",
+      "title": "iOS · 后台任务（Tasks，从 “2 tasks running” 打开）",
       "w": 390,
       "x": 3936,
       "y": 10856
@@ -2466,6 +2466,214 @@
       "w": 412,
       "x": 26960,
       "y": 1940
+    },
+    "v2-ds-home-lists.dc.html": {
+      "h": 1100,
+      "w": 1240,
+      "x": 25120,
+      "y": 0,
+      "title": "v3 · 首页列表：3 条 + “N more ›” → 弹窗（两个分区同一套）",
+      "page": "v2"
+    },
+    "v2-ds-steps-levels.dc.html": {
+      "h": 1440,
+      "w": 1720,
+      "x": 26840,
+      "y": 0,
+      "title": "v3 · 步骤多级展开 + 后台任务（对齐桌面）",
+      "page": "v2"
+    },
+    "v2-ios-home-running.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 27452,
+      "y": 1940,
+      "title": "iOS · 首页 · 每区 3 条 + “N more ›”",
+      "page": "v2"
+    },
+    "v2-ios-home-running-open.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 27922,
+      "y": 1940,
+      "title": "iOS · 首页 · Running 弹窗（列表在弹窗里滚动）",
+      "page": "v2"
+    },
+    "v2-ios-steps-nested.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 28862,
+      "y": 1940,
+      "title": "iOS · 步骤 · 段 → 任务 → 步骤",
+      "page": "v2"
+    },
+    "v2-ios-steps-bg.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 29332,
+      "y": 1940,
+      "title": "iOS · 步骤 · “2 tasks running” 后台任务",
+      "page": "v2"
+    },
+    "v2-ios-bg-task-output.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 29802,
+      "y": 1940,
+      "title": "iOS · 后台任务输出（全屏）",
+      "page": "v2"
+    },
+    "v2-and-home-running.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 30272,
+      "y": 1940,
+      "title": "Android · 首页 · 每区 3 条 + “N more ›”",
+      "page": "v2"
+    },
+    "v2-and-home-running-open.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 30764,
+      "y": 1940,
+      "title": "Android · 首页 · Running 弹窗（列表在弹窗里滚动）",
+      "page": "v2"
+    },
+    "v2-and-steps-nested.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 31748,
+      "y": 1940,
+      "title": "Android · 步骤 · 段 → 任务 → 步骤",
+      "page": "v2"
+    },
+    "v2-and-steps-bg.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 32240,
+      "y": 1940,
+      "title": "Android · 步骤 · “2 tasks running” 后台任务",
+      "page": "v2"
+    },
+    "v2-and-bg-task-output.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 32732,
+      "y": 1940,
+      "title": "Android · 后台任务输出（全屏）",
+      "page": "v2"
+    },
+    "v2-ios-home-waiting-sheet.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 28392,
+      "y": 1940,
+      "title": "iOS · 首页 · Needs you 弹窗（含 Approve all）",
+      "page": "v2"
+    },
+    "v2-and-home-waiting-sheet.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 31256,
+      "y": 1940,
+      "title": "Android · 首页 · Needs you 弹窗（含 Approve all）",
+      "page": "v2"
+    },
+    "v2-ds-steps-running.dc.html": {
+      "h": 1200,
+      "w": 1720,
+      "x": 28640,
+      "y": 0,
+      "title": "v3 · 长回合的步骤：最新在眼前、每行说做了什么（修 #579）",
+      "page": "v2"
+    },
+    "v2-ios-steps-running.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 33224,
+      "y": 1940,
+      "title": "iOS · 步骤 · 长回合运行中（较早的折在上面）",
+      "page": "v2"
+    },
+    "v2-ios-steps-earlier.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 33694,
+      "y": 1940,
+      "title": "iOS · 步骤 · 展开较早的 30 步",
+      "page": "v2"
+    },
+    "v2-ios-steps-finished.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 34164,
+      "y": 1940,
+      "title": "iOS · 步骤 · 长回合完成后展开",
+      "page": "v2"
+    },
+    "v2-and-steps-running.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 34634,
+      "y": 1940,
+      "title": "Android · 步骤 · 长回合运行中（较早的折在上面）",
+      "page": "v2"
+    },
+    "v2-and-steps-earlier.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 35126,
+      "y": 1940,
+      "title": "Android · 步骤 · 展开较早的 30 步",
+      "page": "v2"
+    },
+    "v2-and-steps-finished.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 35618,
+      "y": 1940,
+      "title": "Android · 步骤 · 长回合完成后展开",
+      "page": "v2"
+    },
+    "v2-ds-approve-scopes.dc.html": {
+      "h": 1300,
+      "w": 1400,
+      "x": 30440,
+      "y": 0,
+      "title": "v3 · 审批记住选择：本次 / 本会话 / 始终（一键，不藏长按）",
+      "page": "v2"
+    },
+    "v2-ios-approve-scopes.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 36110,
+      "y": 1940,
+      "title": "iOS · 审批 · Allow 下面一行：本会话允许 / 始终允许",
+      "page": "v2"
+    },
+    "v2-ios-approve-scoped.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 36580,
+      "y": 1940,
+      "title": "iOS · 审批 · 选了“本会话允许”之后",
+      "page": "v2"
+    },
+    "v2-and-approve-scopes.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 37050,
+      "y": 1940,
+      "title": "Android · 审批 · Allow 下面一行：本会话允许 / 始终允许",
+      "page": "v2"
+    },
+    "v2-and-approve-scoped.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 37542,
+      "y": 1940,
+      "title": "Android · 审批 · 选了“本会话允许”之后",
+      "page": "v2"
     }
   },
   "createdOnFiles": {
@@ -3033,7 +3241,33 @@
     "v2-ios-branch-search.dc.html",
     "v2-and-branch-picker.dc.html",
     "v2-and-branch-more.dc.html",
-    "v2-and-branch-search.dc.html"
+    "v2-and-branch-search.dc.html",
+    "v2-ds-home-lists.dc.html",
+    "v2-ds-steps-levels.dc.html",
+    "v2-ds-steps-running.dc.html",
+    "v2-ds-approve-scopes.dc.html",
+    "v2-ios-home-running.dc.html",
+    "v2-ios-home-running-open.dc.html",
+    "v2-ios-home-waiting-sheet.dc.html",
+    "v2-ios-steps-nested.dc.html",
+    "v2-ios-steps-bg.dc.html",
+    "v2-ios-bg-task-output.dc.html",
+    "v2-and-home-running.dc.html",
+    "v2-and-home-running-open.dc.html",
+    "v2-and-home-waiting-sheet.dc.html",
+    "v2-and-steps-nested.dc.html",
+    "v2-and-steps-bg.dc.html",
+    "v2-and-bg-task-output.dc.html",
+    "v2-ios-steps-running.dc.html",
+    "v2-ios-steps-earlier.dc.html",
+    "v2-ios-steps-finished.dc.html",
+    "v2-and-steps-running.dc.html",
+    "v2-and-steps-earlier.dc.html",
+    "v2-and-steps-finished.dc.html",
+    "v2-ios-approve-scopes.dc.html",
+    "v2-ios-approve-scoped.dc.html",
+    "v2-and-approve-scopes.dc.html",
+    "v2-and-approve-scoped.dc.html"
   ],
   "pages": [
     {

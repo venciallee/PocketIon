@@ -521,16 +521,86 @@ B({'id': 'image-preview', 'name': 'Image preview', 'custom': image_preview})
 
 
 # ================================================================== 10 · Activity center (Tasks / Swarm)
-B({'id': 'activity', 'name': 'Activity · Tasks', 'kind': 'sheet', 'title_text': 'Activity',
-   'sheet': {'top': 108, 'right': 'close', 'and_top': 80},
-   'blocks': [('seg', ['Tasks 5', 'Swarm 3'], 0), ('eyebrow', 'Needs you'),
-              ('group', [(('ring', 4/7, AM), 'Add rate limiter', 'ledger-svc · Run this command?', ('btn', 'Review', 'mono'))]),
-              ('eyebrow', 'Running'),
-              ('group', [(('ring', 2/6), 'Bundle size regression', 'web-console · step 2 of 6 · 1:12', ('text', 'Cloud')),
-                         (('ring', 5/9), 'Nightly dependency audit', 'Automation · step 5 of 9', ('text', 'MBP'))]),
-              ('eyebrow', 'Finished today'),
-              ('group', [(('badge', 'emerald', 'check'), 'Flaky retry test', 'ledger-svc · 2 files · 41 min', 'chev'),
-                         (('badge', 'coral', 'xmark'), 'Migrate to Vite 7', 'web-console · failed at build', 'chev')])]})
+# v3: this conversation's background tasks (long commands the agent left running, e.g. watching CI).
+# Opened from the line "2 tasks running ›" at the end of the turn; never shown as spinner rows in the steps.
+BG = [('Watching the iOS CI run', '3m', True), ('Watching the Android CI run', '3m', True), ('Watched the Go CI run', 'Passed · 4m', False)]
+
+
+def bg_row(plat, ttl, sub, running, href='#'):
+    ios = plat == 'ios'
+    lead = arc(th, 16) if running else ic('check', 16, t['muted'], 2.4)
+    if ios:
+        return (f'<a href="{href}" style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 14px 0 16px; text-decoration: none">'
+                f'<span style="width: 22px; display: flex; justify-content: center; flex: none">{lead}</span>'
+                f'<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600; color: {t["ink"] if running else t["sec"]}">{ttl}</span>'
+                f'<span style="font-size: 13px; color: {t["sec"]}">{sub}</span></span>{ic("chev_r", 16, t["muted"], 2.2)}</a>')
+    return (f'<a href="{href}" style="display: flex; align-items: center; gap: 16px; min-height: 64px; padding: 0 16px; text-decoration: none; color: {t["ink"]}">'
+            f'<span style="width: 24px; display: flex; justify-content: center; flex: none">{lead}</span>'
+            f'<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 16px; color: {t["ink"] if running else t["sec"]}">{ttl}</span>'
+            f'<span style="font-size: 14px; color: {t["sec"]}">{sub}</span></span>{ic("chev_r", 20, t["sec"], 2)}</a>')
+
+
+def bg_tasks(plat):
+    """Tasks sheet: running first (spinner, what it is doing, how long), then finished (grey ✓, result).
+    Tap a task: its live output. Swipe left (iOS) / long-press (Android) on a running task: Stop."""
+    ios = plat == 'ios'
+    close = gbtn(th, ic('close', 17, sw=2.4), 'Close', size=36, nested=True) if ios else A.icon_btn(ic('close', 22, sw=2), 'Close')
+    head_ = (f'<div style="display: flex; align-items: center; gap: 12px"><span style="flex: 1; font-size: {17 if ios else 22}px; font-weight: {600 if ios else 400}">Tasks</span>{close}</div>')
+    href = f'v2-{plat}-bg-task-output.dc.html'
+    div_ = f'<div style="height: 1px; background: {t["hair"]}; margin-left: {50 if ios else 56}px"></div>'
+    run = div_.join(bg_row(plat, a, b, c, href) for a, b, c in BG if c)
+    done = div_.join(bg_row(plat, a, b, c, href) for a, b, c in BG if not c)
+    card = (lambda x: f'<div style="border-radius: 18px; {lg_card(th)}; overflow: hidden">{x}</div>') if ios else (lambda x: f'<div style="border-radius: 20px; background: #26272A; overflow: hidden">{x}</div>')
+    eb = lambda x: f'<span style="padding: 0 4px; font-size: 13px; font-weight: 600; color: {t["sec"]}">{x}</span>'
+    inner = head_ + eb('Running · 2') + card(run) + eb('Finished') + card(done)
+    if ios:
+        return ios_page_behind(th, 'chat') + ios_sheet_shell(380, inner, 'Tasks')
+    return head('and', None) + run_stream('and', 120) + scrim(0.4) + and_sheet_shell(420, inner, 'Tasks')
+
+
+B({'id': 'activity', 'name': 'Tasks (background)', 'custom': bg_tasks})
+
+BG_CMD = 'gh run watch 1204 --interval 45'
+BG_OUT = ['$ gh run watch 1204 --interval 45', 'Refreshing run status every 45 seconds. Press Ctrl+C to quit.', '',
+          '* feat/rate-limiter  iOS build & tests  ledger-svc#42 · 1204', 'Triggered via pull_request about 2 minutes ago', '', 'JOBS',
+          '* Lint & unit tests (ID 5519)', '  ✓ Set up job', '  * Checkout repository', '', 'ANNOTATIONS',
+          '! actions/cache@v3 is deprecated; use actions/cache@v4.', '',
+          'Refreshing run status every 45 seconds. Press Ctrl+C to quit.', '', '* feat/rate-limiter  iOS build & tests  ledger-svc#42 · 1204',
+          'Triggered via pull_request about 3 minutes ago', '', 'JOBS', '✓ Lint & unit tests in 41s', '  ✓ Set up job', '  ✓ Checkout repository',
+          '  ✓ go vet ./...', '  ✓ go test -race ./...', '* iOS client build (ID 5521)', '  ✓ Set up job', '  ✓ Resolve Swift packages',
+          '  * Build app for simulator', '  - Run UI tests', '', 'ANNOTATIONS', '! actions/cache@v3 is deprecated; use actions/cache@v4.']
+
+
+def bg_output(plat):
+    """A background task, full screen: what it is doing and for how long, the command (wrapped, Copy), then the
+    live output with line numbers, following the end. Stop only when the host allows it."""
+    ios = plat == 'ios'
+    first = 12
+    nums = ''.join(f'<div style="display: flex; gap: 10px"><span style="width: 22px; flex: none; text-align: right; color: {t["muted"]}; opacity: .7">{first + i}</span>'
+                   f'<span style="flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere">{l or " "}</span></div>' for i, l in enumerate(BG_OUT))
+    out = (f'<div style="position: absolute; left: 16px; right: 12px; top: {178 if ios else 186}px; bottom: 24px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; '
+           f'{MONO}; font-size: 11.5px; line-height: 1.55; color: {t["body"]}">{nums}</div>')
+    cmd = (f'<div style="position: absolute; left: 12px; right: 12px; top: {112 if ios else 116}px; border-radius: 14px; background: {t["code"]}; padding: 10px 12px; display: flex; gap: 10px; align-items: flex-start; z-index: 2">'
+           f'<span style="flex: 1; min-width: 0; {MONO}; font-size: 12.5px; line-height: 1.5; color: {t["ink"]}; overflow-wrap: anywhere">{BG_CMD}</span>'
+           f'<span aria-label="Copy command" style="color: {t["sec"]}">{ic("copy", 16, t["sec"])}</span></div>')
+    coral = tone(th, 'coral', True)
+    if ios:
+        nav = (f'<div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; gap: 8px; z-index: 3">'
+               f'{gbtn(th, ic("back", 20, sw=2.4), "Back", "v2-ios-activity.dc.html")}'
+               f'<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; padding-left: 4px"><span style="font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Watching the iOS CI run</span>'
+               f'<span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: {t["sec"]}">{arc(th, 10, 1.6, t["sec"])}Running · 3m 12s</span></span>'
+               f'{gpill(th, "Stop", "Stop task", h=36, pad="0 14px", fs=14, extra="color: " + coral)}</div>')
+        fade = f'<div aria-hidden="true" style="position: absolute; left: 0; right: 0; top: 160px; height: 40px; background: linear-gradient(180deg, {t["canvas"]}, rgba(8,9,10,0)); z-index: 1"></div>'
+        return mist(th, 110) + out + fade + cmd + nav
+    nav = (f'<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px; z-index: 3">'
+           f'{A.icon_btn(ic("arrow_back", 24, sw=2), "Back", "v2-and-activity.dc.html")}'
+           f'<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Watching the iOS CI run</span>'
+           f'<span style="display: flex; align-items: center; gap: 6px; font-size: 13px; color: {t["sec"]}">{arc(th, 10, 1.6, t["sec"])}Running · 3m 12s</span></span>'
+           f'<button style="height: 40px; padding: 0 14px; font-size: 14px; font-weight: 500; color: {coral}">Stop</button></div>')
+    return out + cmd + nav
+
+
+B({'id': 'bg-task-output', 'name': 'Background task output', 'custom': bg_output})
 
 
 def swarm_card(name, role, frac, status, tn, plat):
