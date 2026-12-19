@@ -4,7 +4,8 @@ import re
 import sys
 from pathlib import Path
 
-from upstream_tasks import END, LABEL, START, Task, gh, issues, replace_tasks, save, tasks
+from upstream_design import LABELS, VISIBLE
+from upstream_tasks import END, LABEL, START, Task, design_labels, gh, issues, replace_tasks, save, tasks
 
 DESKTOP = re.compile(r"keyboard shortcuts?|keybindings?|hotkeys?|shortcuts?|editor (?:layout|tabs?|panels?)|"
                      r"(?:ide|desktop|app) windows?|extension (?:panels?|sidebar)|window (?:layout|management|resiz)|electron", re.I)
@@ -20,7 +21,7 @@ def tier(line):
         return "tier3"
     if CORE.search(line):
         return "tier1"
-    return "tier2" if UX.search(line) else "tier3"
+    return "tier2" if UX.search(line) or VISIBLE.search(line) else "tier3"
 
 
 def mobile_items(text):
@@ -78,7 +79,7 @@ def issue(report):
     body += [
         "Tier 1 · Swift AntigravityData / HostCapabilityRegistry · KMP core-protocol, core-domain",
         "Tier 2 · Swift SharedUI, AntigravityData · KMP core-model, core-domain",
-        "Apply upstream-implement to retry Tier 1 or upstream-tier2 to authorize a Draft PR. "
+        "For technical tasks only, apply upstream-implement to retry Tier 1 or upstream-tier2 for a Draft PR. "
         "Check an item to resolve or waive it. Keep notes outside the managed list.",
         START + "\n" + END,
     ]
@@ -106,9 +107,9 @@ def publish(report):
     if existing:
         save(existing, rows)
         return
-    for label in (LABEL, "upstream-implement", "upstream-tier2"):
+    for label in (LABEL, "upstream-implement", "upstream-tier2", *LABELS):
         gh("label", "create", label, "--color", "1264CC", "--force")
-    gh("issue", "create", "--label", LABEL, "--title", title, "--body", replace_tasks(body, rows))
+    gh("issue", "create", "--label", ",".join(sorted({LABEL} | design_labels(rows))), "--title", title, "--body", replace_tasks(body, rows))
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import upstream_design as design
 import upstream_delivery as delivery
 import upstream_tasks as queue
 import upstream_triage as triage
@@ -140,8 +141,8 @@ class DeliveryTests(unittest.TestCase):
     def setUp(self):
         self.report = dict(stale_cdn_detected=False, detected_app_version="v2.42.0",
                            previous_app_version="v2.41.0", errors=[], items=[
-                               dict(tier="tier1", source="changelog", summary="Quota refresh"),
-                               dict(tier="tier2", source="changelog", summary="Settings groups")])
+                               dict(tier="tier1", source="changelog", summary="Quota API refresh"),
+                               dict(tier="tier2", source="changelog", summary="Optional protocol schema")])
         title, body = triage.issue(self.report)
         self.issue = dict(title=title, body=body + "\nManual notes", number=7, state="open")
         self.first, self.second = queue.tasks(body)
@@ -274,3 +275,124 @@ class DeliveryTests(unittest.TestCase):
         gh.return_value = json.dumps(self.issue)
         queue.save(self.issue, rows)
         api.assert_called_once_with("issues/7", state="closed")
+
+
+class DesignTests(unittest.TestCase):
+    def setUp(self):
+        self.report = dict(stale_cdn_detected=False, detected_app_version="v2.42.0",
+                           previous_app_version="v2.41.0", errors=[], items=[
+                               dict(tier="tier1", source="changelog", summary="Automation cards"),
+                               dict(tier="tier2", source="changelog", summary="Settings groups"),
+                               dict(tier="tier1", source="changelog", summary="Quota RPC")])
+        title, body = triage.issue(self.report)
+        self.issue = dict(title=title, body=body + "\nLocal design notes", number=8, state="open")
+        self.card, self.settings, self.rpc = queue.tasks(body)
+        self.comments = []
+        self.enterContext(patch.dict("os.environ", GITHUB_REPOSITORY_OWNER="dev"))
+        self.enterContext(patch("upstream_delivery.api", return_value=self.comments))
+        self.gh = self.enterContext(patch("upstream_delivery.gh"))
+        self.enterContext(patch("upstream_delivery.save", side_effect=lambda i, r:
+                                i.update(body=queue.replace_tasks(i["body"], r))))
+        self.pr = dict(user={"login": "dev"}, head={"ref": f"design/8-{self.card}"},
+                       state="open", draft=False, body="")
+
+    def command(self, action, key, user="dev"):
+        self.comments.append({"user": {"login": user}, "body": f"/design {action} {key}\nDesign notes"})
+
+    def sync(self, status="In progress", done=False):
+        return delivery.sync(self.issue, {21: self.pr}, {21: (status, done)}, reconcile=True)
+
+    def test_offline_brief_and_routing(self):
+        body = self.issue["body"]
+        for text in ("Claude Design", "Automation cards", "Settings groups", "AutomationsScreen.kt",
+                     "AutomationsViewController.swift", "dark mode", "iOS and Android"):
+            self.assertIn(text, body)
+        rows = queue.tasks(body)
+        self.assertEqual(list(delivery.pending(rows, "tier1")), [self.rpc])
+        self.assertFalse(delivery.pending(rows, "tier2"))
+        self.assertEqual(queue.design_labels(rows), {"design-needed", "manual-implementation"})
+        self.assertEqual(body, queue.replace_tasks(body, rows))
+        for text in ("RPC approval dialog", "Model picker", "New behavior", "Quota refresh button",
+                     "New model with swipe actions", "New thinking level selector"):
+            self.assertTrue(design.requires_design(text))
+        self.assertEqual(triage.tier("New swipe gesture"), "tier2")
+        for text in ("Gemini Helium", "New model", "Protobuf field", "Quota API", "Thinking depth"):
+            self.assertFalse(design.requires_design(text))
+
+    def test_block_then_confirm_and_merge(self):
+        self.command("approve", self.card, "other")
+        rows = self.sync()
+        self.gh.assert_called_once_with("pr", "ready", 21, "--undo")
+        self.assertIn("design-needed", rows[self.card].status)
+        self.command("review", self.card)
+        self.assertIn("design-review", self.sync()[self.card].status)
+        self.command("approve", self.card)
+        rows = self.sync("CI failed")
+        self.assertIn("PR #21 · design-approved · CI failed", rows[self.card].status)
+        self.assertIn("design-needed", rows[self.settings].status)
+        self.assertEqual(list(delivery.pending(rows, "tier1")), [self.rpc])
+        rows = self.sync("Merged 1234", True)
+        self.assertTrue(rows[self.card].done)
+        self.assertFalse(rows[self.settings].done)
+        self.assertIn("Local design notes", self.issue["body"])
+        self.assertEqual(self.gh.call_count, 1)
+
+    def test_multi_task_reference_revocation_and_close(self):
+        self.pr.update(head={"ref": "feat/mobile"}, body=f"Upstream: #8 {self.settings} {self.card}")
+        for key in (self.card, self.settings):
+            self.command("approve", key)
+        self.sync()
+        self.gh.assert_not_called()
+        self.command("needed", self.settings)
+        self.sync()
+        self.gh.assert_called_once()
+        rows = self.sync("Pending")
+        self.assertEqual(rows[self.card].status, "design-approved")
+        self.assertEqual(rows[self.settings].status, "design-needed")
+        self.assertFalse(delivery.pending(rows, "tier2"))
+        self.assertEqual(list(delivery.pending(rows, "tier1")), [self.rpc])
+
+    def test_unapproved_merge_stays_open(self):
+        self.pr["state"] = "closed"
+        row = self.sync("Merged 1234", True)[self.card]
+        self.assertFalse(row.done)
+        self.assertIn("missing owner confirmation", row.status)
+
+    def test_no_guessing_or_bot_claims(self):
+        self.pr.update(head={"ref": "feat/chat"}, body=f"Refs #8\nUpstream: #9 {self.card}")
+        self.assertEqual(self.sync()[self.card].status, "design-needed")
+        self.pr.update(user={"login": queue.BOT}, body=f"<!-- upstream:8 {self.card} -->")
+        self.assertEqual(self.sync()[self.card].status, "design-needed")
+        self.gh.assert_not_called()
+
+    def test_approved_tasks_cannot_be_published_by_agent(self):
+        self.command("approve", self.card)
+        with patch("upstream_delivery.issues", return_value=[self.issue]), \
+                patch("upstream_delivery.open_prs", return_value={}), \
+                tempfile.TemporaryDirectory() as root, patch("upstream_delivery.ROOT", Path(root)):
+            delivery.sync(self.issue, {}, {})
+            Path(root, "result.json").write_text(json.dumps({self.card: "change"}))
+            with self.assertRaises(ValueError):
+                delivery.publish(8, "tier1", [self.card])
+            self.gh.assert_not_called()
+
+    def test_group_similar_briefs_but_approve_individually(self):
+        rows = queue.tasks(self.issue["body"])
+        added = queue.Task.new(dict(tier="tier1", source="changelog", summary="Automation status card"))
+        rows[added.key] = added
+        brief = design.brief(rows)
+        self.assertEqual(brief.count("Show task progress"), 1)
+        self.assertIn(self.card, brief)
+        self.assertIn(added.key, brief)
+        self.assertNotIn(self.rpc, brief)
+
+    @patch("upstream_tasks.gh")
+    @patch("upstream_tasks.api")
+    def test_labels_preserve_unrelated_labels(self, api, gh):
+        self.issue["labels"] = [{"name": queue.LABEL}, {"name": "custom"}]
+        gh.return_value = json.dumps(self.issue)
+        rows = queue.tasks(self.issue["body"])
+        rows[self.settings].status = "design-approved"
+        queue.save(self.issue, rows)
+        self.assertEqual(set(api.call_args.kwargs["labels"]),
+                         {queue.LABEL, "custom", "design-needed", "design-approved", "manual-implementation"})

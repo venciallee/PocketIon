@@ -7,6 +7,8 @@ import re
 import subprocess
 from dataclasses import dataclass
 
+from upstream_design import LABELS, brief, requires_design
+
 LABEL = "upstream-triage"
 BOT = "github-actions[bot]"
 START = "<!-- pocketion:tasks -->"
@@ -41,12 +43,20 @@ class Task:
     status: str = "Pending"
     done: bool = False
 
+    @property
+    def design(self):
+        # An existing handoff stays manual even if the routing keywords change.
+        return any(label in self.status for label in LABELS[:3]) or requires_design(self.text.split("`", 1)[-1])
+
     @classmethod
     def new(cls, item):
         summary = " ".join(item["summary"].split()).replace("@", "＠").replace("`", "'").replace("<", "‹")
         text = f"{item['source']} · `{summary}`"
         key = hashlib.sha256(summary.casefold().encode()).hexdigest()[:12]
-        return cls(key, item["tier"], text)
+        task = cls(key, item["tier"], text)
+        if task.design:
+            task.status = "design-needed"
+        return task
 
     def render(self):
         return f"- [{'x' if self.done else ' '}] `{self.key}` {self.tier} · {self.text} — {self.status}"
@@ -66,7 +76,20 @@ def tasks(body):
 def replace_tasks(body, rows):
     before, rest = body.split(START, 1)
     _, after = rest.split(END, 1)
-    return "\n".join([before + START, *(t.render() for t in rows.values()), END + after])
+    block = [before + START, *(t.render() for t in rows.values())]
+    design = brief(rows)
+    if design:
+        block.append("\n" + design + "\n")
+    return "\n".join([*block, END + after])
+
+
+def design_labels(rows):
+    states = set()
+    for task in rows.values():
+        if task.design and not task.done:
+            states.add("manual-implementation")
+            states.add(next((label for label in LABELS[:3] if label in task.status), "design-needed"))
+    return states
 
 
 def save(issue, rows):
@@ -76,9 +99,15 @@ def save(issue, rows):
         changes["body"] = body
     if rows and all(t.done for t in rows.values()):
         changes["state"] = "closed"
+    if "labels" in issue:
+        labels = {label["name"] for label in issue["labels"]}
+        target = (labels - set(LABELS)) | design_labels(rows)
+        if labels != target:
+            changes["labels"] = sorted(target)
     if changes:
         number = issue["number"]
         current = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/issues/{number}"))
-        if current["body"] != issue["body"] or current["state"] != "open":
+        if (current["body"] != issue["body"] or current["state"] != "open"
+                or current.get("labels") != issue.get("labels")):
             raise RuntimeError("Issue changed during sync. Retry against the latest checklist.")
         api(f"issues/{number}", **changes)
