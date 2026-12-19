@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from upstream_design import decisions, references
 from upstream_tasks import BOT, api, gh, issues, save, tasks
 
 ROOT = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "delivery"
@@ -35,8 +36,29 @@ def lifecycle(pr):
     return "In progress", False
 
 
-def sync(issue, pulls, cache):
+def sync(issue, pulls, cache, *, reconcile=False):
     rows = tasks(issue["body"])
+    manual = {k: t for k, t in rows.items() if t.design and not t.done}
+    states = {}
+    if manual:
+        comments = api(f"issues/{issue['number']}/comments?per_page=100")
+        states = decisions(comments, os.getenv("GITHUB_REPOSITORY_OWNER"))
+        for key, task in manual.items():
+            if not LINK.match(task.status):
+                task.status = states.get(key, "design-needed")
+    for number, pr in pulls.items():
+        if pr["user"]["login"].endswith("[bot]"):
+            continue
+        for key in references(pr, issue["number"]) & rows.keys():
+            task = rows[key]
+            if task.done:
+                continue
+            if not LINK.match(task.status):
+                task.status = f"PR #{number}" + (" · design-needed" if key in manual else "")
+            if (reconcile and key in manual and states.get(key) != "design-approved"
+                    and pr["state"] == "open" and not pr["draft"]):
+                gh("pr", "ready", number, "--undo")
+                pr["draft"] = True
     # Recover a PR created just before a failed Issue write.
     for number, pr in pulls.items():
         if pr["user"]["login"] != BOT:
@@ -44,7 +66,7 @@ def sync(issue, pulls, cache):
         marker = re.search(rf"<!-- upstream:{issue['number']} ([a-f0-9 ]+) -->", pr.get("body") or "")
         if marker:
             for key in marker[1].split():
-                if key in rows and not rows[key].done and not LINK.match(rows[key].status):
+                if key in rows and not rows[key].design and not rows[key].done and not LINK.match(rows[key].status):
                     rows[key].status = f"PR #{number}"
     for task in rows.values():
         match = LINK.match(task.status)
@@ -55,14 +77,26 @@ def sync(issue, pulls, cache):
             pr = json.loads(gh("pr", "view", number, "--json", "state,isDraft,mergeCommit,statusCheckRollup"))
             cache[number] = lifecycle(pr)
         status, task.done = cache[number]
-        task.status = status if status == "Pending" else f"PR #{number} · {status}"
+        if task.design:
+            state = states.get(task.key, "design-needed")
+            if status == "Pending":
+                task.status = state
+                continue
+            if not task.done and state != "design-approved" and status.startswith("CI passed"):
+                status = "CI passed · waiting for design"
+            if task.done and state != "design-approved":
+                task.done = False
+                status += " · missing owner confirmation"
+            task.status = f"PR #{number} · {state} · {status}"
+        else:
+            task.status = status if status == "Pending" else f"PR #{number} · {status}"
     save(issue, rows)
     return rows
 
 
 def pending(rows, tier):
     return {key: t.text for key, t in rows.items()
-            if not t.done and t.tier == tier and not LINK.match(t.status)}
+            if not t.design and not t.done and t.tier == tier and not LINK.match(t.status)}
 
 
 def fingerprint(items, pulls):
@@ -75,9 +109,15 @@ def plan(number, tier):
     if not queue:
         return
     pulls = open_prs()
+    # A quick merge can precede the first open-event refresh.
+    if tier == "sync" and os.getenv("GITHUB_EVENT_NAME") == "pull_request_target":
+        pr = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["pull_request"]
+        if (pr["state"] == "closed" and pr["base"]["ref"] == "main"
+                and pr["head"]["repo"] and pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"]):
+            pulls.setdefault(pr["number"], pr)
     cache = {}
     for issue in reversed(queue):
-        rows = sync(issue, pulls, cache)
+        rows = sync(issue, pulls, cache, reconcile=tier == "sync")
         if tier == "sync":
             continue
         items = pending(rows, tier)
