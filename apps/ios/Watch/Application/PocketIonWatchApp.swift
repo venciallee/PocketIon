@@ -103,6 +103,11 @@ public struct WatchRootContainerView: View {
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             }
         }
+        .overlay(alignment: .topLeading) {
+            if store.isVerificationMode {
+                WatchVerificationToastLog(messages: store.verificationToastLog)
+            }
+        }
         .watchBackdrop()
         .animation(
             WatchMotion.adaptive(WatchMotion.sheetSpring, reduceMotion: reduceMotion),
@@ -122,5 +127,23 @@ public struct WatchRootContainerView: View {
         if !store.navigationPath.isEmpty {
             store.navigationPath.removeLast()
         }
+    }
+}
+
+/// Invisible record of the toasts shown in verification mode. A toast clears after a few seconds,
+/// and on a loaded simulator XCUITest can spend that long between a tap and its first query, so
+/// tests read the toast text from this element's accessibility value instead.
+private struct WatchVerificationToastLog: View {
+    let messages: [String]
+
+    var body: some View {
+        Text(" ")
+            .font(.system(size: 1))
+            .opacity(0.01)
+            .frame(width: 1, height: 1)
+            .allowsHitTesting(false)
+            .accessibilityLabel("Toast log")
+            .accessibilityValue(messages.joined(separator: "\n"))
+            .accessibilityIdentifier("watch.toast.log")
     }
 }

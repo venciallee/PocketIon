@@ -32,6 +32,9 @@ public final class WatchAppStore {
     public var isVerificationMode: Bool = false
     public var activeVerifyScene: WatchVerifySceneCase? = nil
     public var statusToastMessage: String? = nil
+    /// Every toast shown in this launch, oldest first. Only kept in verification mode: the banner
+    /// clears after a few seconds, so UI tests read this log instead of racing the banner.
+    public private(set) var verificationToastLog: [String] = []
 
     // MARK: - Navigation & Sheet State
     public var navigationPath: [WatchNavigationDestination] = []
@@ -874,6 +877,9 @@ public final class WatchAppStore {
     public func showToast(_ message: String) {
         toastClearTask?.cancel()
         statusToastMessage = message
+        if isVerificationMode {
+            verificationToastLog.append(message)
+        }
         let duration: Double = isVerificationMode ? 4.0 : 2.2
         toastClearTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(duration))

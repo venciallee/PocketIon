@@ -66,6 +66,33 @@ final class PocketIonWatchUITests: XCTestCase {
         ) == .completed
     }
 
+    /// Toasts clear after a few seconds, which a loaded runner can spend between a tap and the
+    /// first query. In verification mode the app also records every toast in `watch.toast.log`,
+    /// so check that record as well as the banner on screen.
+    private func waitForToast(
+        _ text: String,
+        in app: XCUIApplication,
+        timeout: TimeInterval = 5
+    ) -> Bool {
+        let log = app.staticTexts["watch.toast.log"]
+        let banner = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", text)).firstMatch
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if log.exists, let value = log.value as? String,
+               value.range(of: text, options: .caseInsensitive) != nil {
+                print("[WATCH-UITEST] toast \"\(text)\" seen in toast log")
+                return true
+            }
+            if banner.exists {
+                print("[WATCH-UITEST] toast \"\(text)\" seen on banner; toast log exists \(log.exists)")
+                return true
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        } while Date() < deadline
+        print("[WATCH-UITEST] toast \"\(text)\" not seen; toast log exists \(log.exists), value \(String(describing: log.exists ? log.value : nil))")
+        return false
+    }
+
     /// The toast sits over the bottom CTA dock for a few seconds; wait for it so a tap
     /// meant for a CTA isn't taken by the toast.
     private func waitForToastToClear(in app: XCUIApplication, timeout: TimeInterval = 6) {
@@ -228,8 +255,7 @@ final class PocketIonWatchUITests: XCTestCase {
                 break
             }
             tapClearOfDock(openOnPhone, dock: app.buttons["watch.artifact.seeChanges"], in: app)
-            sawHandoffToast = app.staticTexts["watch.toast.banner"].waitForExistence(timeout: 3)
-                || waitForTextAnywhere("Opened on iPhone", in: app, timeout: 2)
+            sawHandoffToast = waitForToast("Opened on iPhone", in: app)
             if sawHandoffToast { break }
             print("[WATCH-UITEST] Open on iPhone tap \(attempt) showed no toast; button exists \(openOnPhone.exists), changes screen shown: \(changesHeadline(in: app).exists)")
             dumpHierarchy(of: app)
@@ -299,10 +325,7 @@ final class PocketIonWatchUITests: XCTestCase {
         let phoneButton = app.buttons["watch.changes.handoffIPhone"]
         XCTAssertTrue(phoneButton.waitForExistence(timeout: 5))
         phoneButton.tap()
-        XCTAssertTrue(
-            app.staticTexts["watch.toast.banner"].waitForExistence(timeout: 5)
-                || waitForTextAnywhere("Opened on iPhone", in: app, timeout: 5)
-        )
+        XCTAssertTrue(waitForToast("Opened on iPhone", in: app))
     }
 
     // MARK: - WTC-07: Voice Input Target Cycling, Stop & Send
@@ -354,7 +377,7 @@ final class PocketIonWatchUITests: XCTestCase {
         let appLockedApproval = launchWatchApp(verifyScene: "W08_APPROVAL_NOTIFICATION", wristLocked: true)
         XCTAssertTrue(appLockedApproval.staticTexts["watch.approval.title"].waitForExistence(timeout: 8))
         tapScrollingIfNeeded(appLockedApproval.buttons["watch.approval.allow"], in: appLockedApproval)
-        XCTAssertTrue(waitForTextAnywhere("Unlock Watch on wrist to approve", in: appLockedApproval, timeout: 5))
+        XCTAssertTrue(waitForToast("Unlock Watch on wrist to approve", in: appLockedApproval))
         // Pending approval sheet stays open (not dismissed!)
         XCTAssertTrue(appLockedApproval.buttons["watch.approval.allow"].exists)
 
@@ -363,7 +386,7 @@ final class PocketIonWatchUITests: XCTestCase {
         let acceptAll = appLockedChanges.buttons["watch.changes.acceptAll"]
         XCTAssertTrue(acceptAll.waitForExistence(timeout: 8))
         acceptAll.tap()
-        XCTAssertTrue(waitForTextAnywhere("Unlock Watch on wrist to approve", in: appLockedChanges, timeout: 5))
+        XCTAssertTrue(waitForToast("Unlock Watch on wrist to approve", in: appLockedChanges))
         // Still not reviewed: the CTA keeps its "Mark reviewed" label.
         XCTAssertTrue(
             acceptAll.label.localizedCaseInsensitiveContains("Mark reviewed"),
