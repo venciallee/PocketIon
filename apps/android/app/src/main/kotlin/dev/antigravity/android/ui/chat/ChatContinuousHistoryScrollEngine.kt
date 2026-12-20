@@ -1,6 +1,7 @@
 package dev.antigravity.android.ui.chat
 
 import dev.antigravity.android.core.platform.AntigravityPerfTrace
+import dev.antigravity.shared.domain.CascadeChatState
 import dev.antigravity.shared.domain.ChatHistoryPagingConstants
 import dev.antigravity.shared.domain.ChatPagingFailureBoundary
 import dev.antigravity.shared.domain.HistoryPaginationPhase
@@ -12,6 +13,12 @@ import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.StepInterval
 import dev.antigravity.shared.protocol.NetworkQualityBudget
 import dev.antigravity.shared.protocol.NetworkQualityTier
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -684,29 +691,47 @@ private fun CascadeDisplayItem.maxStepIndexOrNull(): Int? = when (this) {
         .maxOrNull()
 }
 
+internal data class ContiguousLocalPrefixStructure(
+    val oldestLoadedStepIndex: Int,
+    val oldestContiguousCachedStepIndex: Int,
+    val contiguousHiddenDisplayItemCount: Int,
+    val contiguousHiddenRowEstimate: Int,
+    val hasRemoteGapBeforeContiguousLocal: Boolean,
+) {
+    fun toMetrics(estimatedRowHeightDp: Float): ContiguousLocalPrefixMetrics {
+        val safeRowHeightDp = estimatedRowHeightDp.coerceIn(
+            AndroidChatHistoryPagingConstants.MIN_ESTIMATED_ROW_HEIGHT_DP,
+            AndroidChatHistoryPagingConstants.MAX_ESTIMATED_ROW_HEIGHT_DP,
+        )
+        return ContiguousLocalPrefixMetrics(
+            oldestLoadedStepIndex = oldestLoadedStepIndex,
+            oldestContiguousCachedStepIndex = oldestContiguousCachedStepIndex,
+            contiguousHiddenDisplayItemCount = contiguousHiddenDisplayItemCount,
+            contiguousHiddenRowEstimate = contiguousHiddenRowEstimate,
+            estimatedHiddenPrefixHeightDp = contiguousHiddenRowEstimate * safeRowHeightDp,
+            hasRemoteGapBeforeContiguousLocal = hasRemoteGapBeforeContiguousLocal,
+        )
+    }
+}
+
 /**
- * Computes contiguous cached-but-hidden local prefix height in dp, strictly stopping at the first
- * server step-index gap so items on the far side of a cache hole never delay remote gap prefetch.
+ * Computes the row-height-independent structural prefix metrics (step interval continuity +
+ * contiguous hidden display-item count), so EMA row-height ticks during active scroll never
+ * re-run `CascadeStep.coveredStepIntervals(allSteps)`.
  */
-internal fun estimateContiguousHiddenLocalHeightDp(
+internal fun computeContiguousHiddenLocalStructure(
     allSteps: List<CascadeStep>,
     displayItems: List<CascadeDisplayItem>,
     hiddenPrefixCount: Int,
-    estimatedRowHeightDp: Float,
     expandedEvidenceGroupIds: Set<String> = emptySet(),
     initialExpandedStepLimit: Int = 30,
-): ContiguousLocalPrefixMetrics {
-    val safeRowHeightDp = estimatedRowHeightDp.coerceIn(
-        AndroidChatHistoryPagingConstants.MIN_ESTIMATED_ROW_HEIGHT_DP,
-        AndroidChatHistoryPagingConstants.MAX_ESTIMATED_ROW_HEIGHT_DP,
-    )
+): ContiguousLocalPrefixStructure {
     if (allSteps.isEmpty() || displayItems.isEmpty()) {
-        return ContiguousLocalPrefixMetrics(
+        return ContiguousLocalPrefixStructure(
             oldestLoadedStepIndex = 0,
             oldestContiguousCachedStepIndex = 0,
             contiguousHiddenDisplayItemCount = 0,
             contiguousHiddenRowEstimate = 0,
-            estimatedHiddenPrefixHeightDp = 0f,
             hasRemoteGapBeforeContiguousLocal = false,
         )
     }
@@ -753,15 +778,33 @@ internal fun estimateContiguousHiddenLocalHeightDp(
         }
     }
 
-    return ContiguousLocalPrefixMetrics(
+    return ContiguousLocalPrefixStructure(
         oldestLoadedStepIndex = oldestLoaded,
         oldestContiguousCachedStepIndex = contiguousBlockStartStep,
         contiguousHiddenDisplayItemCount = contiguousItems,
         contiguousHiddenRowEstimate = estimatedRows,
-        estimatedHiddenPrefixHeightDp = estimatedRows * safeRowHeightDp,
         hasRemoteGapBeforeContiguousLocal = hasGapBefore,
     )
 }
+
+/**
+ * Computes contiguous cached-but-hidden local prefix height in dp, strictly stopping at the first
+ * server step-index gap so items on the far side of a cache hole never delay remote gap prefetch.
+ */
+internal fun estimateContiguousHiddenLocalHeightDp(
+    allSteps: List<CascadeStep>,
+    displayItems: List<CascadeDisplayItem>,
+    hiddenPrefixCount: Int,
+    estimatedRowHeightDp: Float,
+    expandedEvidenceGroupIds: Set<String> = emptySet(),
+    initialExpandedStepLimit: Int = 30,
+): ContiguousLocalPrefixMetrics = computeContiguousHiddenLocalStructure(
+    allSteps = allSteps,
+    displayItems = displayItems,
+    hiddenPrefixCount = hiddenPrefixCount,
+    expandedEvidenceGroupIds = expandedEvidenceGroupIds,
+    initialExpandedStepLimit = initialExpandedStepLimit,
+).toMetrics(estimatedRowHeightDp)
 
 internal data class ChatBoundedRenderWindow(
     val visibleStartIndex: Int,
@@ -1596,6 +1639,8 @@ internal class ChatRemoteRelaySessionTracker {
         private set
     var prefetchedAheadPagesCount: Int = 0
         private set
+    var lastSpeculativeCachedBeforeStepIndex: Int? = null
+        private set
     var failedBoundaryStepIndex: Int? = null
         private set
     var errorMessage: String? = null
@@ -1639,6 +1684,7 @@ internal class ChatRemoteRelaySessionTracker {
         inFlightRange = null
         wasPromotedFromSilentPrefetch = false
         prefetchedAheadPagesCount = 0
+        lastSpeculativeCachedBeforeStepIndex = null
         failedBoundaryStepIndex = null
         errorMessage = null
         hasAlreadyIdlePreloaded = false
@@ -1689,7 +1735,11 @@ internal class ChatRemoteRelaySessionTracker {
         if (prefetchedAheadPagesCount > 0) {
             prefetchedAheadPagesCount = (prefetchedAheadPagesCount - 1).coerceAtLeast(0)
         }
+        lastSpeculativeCachedBeforeStepIndex = null
     }
+
+    fun isBoundaryAlreadySpeculativelyCached(beforeStepIndex: Int): Boolean =
+        lastSpeculativeCachedBeforeStepIndex != null && lastSpeculativeCachedBeforeStepIndex == beforeStepIndex
 
     /**
      * Completes an in-flight request. Returns `false` and discards state updates if the completion
@@ -1726,9 +1776,13 @@ internal class ChatRemoteRelaySessionTracker {
         failedBoundaryStepIndex = null
         errorMessage = null
         if (wasSpeculative) {
-            // Stop-no-sweep: speculative arrival consumes the 1-page lead slot until user advances!
-            prefetchedAheadPagesCount = (prefetchedAheadPagesCount + 1).coerceAtMost(1)
+            // Stop-no-sweep: speculative arrival consumes a lead slot (up to EXCELLENT_WIFI depth 2)
+            // and marks this boundary as cached so scroll events never spin re-prefetching the same boundary.
+            prefetchedAheadPagesCount = (prefetchedAheadPagesCount + 1).coerceAtMost(2)
+            lastSpeculativeCachedBeforeStepIndex = beforeStepIndex
             pendingRevealOnExplicitCompletion = false
+        } else if (lastSpeculativeCachedBeforeStepIndex == beforeStepIndex) {
+            lastSpeculativeCachedBeforeStepIndex = null
         }
         return true
     }
@@ -1893,5 +1947,223 @@ internal class ChatHistoryPagingInstrumentation(
         val sorted = prepLatenciesMs.sorted()
         val idx = ((sorted.size - 1) * 0.9).roundToInt().coerceIn(0, sorted.lastIndex)
         return sorted[idx]
+    }
+}
+
+/**
+ * Returns `true` when two [CascadeChatState] emissions are identical from the perspective of the
+ * currently displayed chat screen — ignoring mutations to inactive conversations (e.g. background
+ * preloads into `stepsByCascadeId`) and `historyPaginationTopStateByCascadeId` writebacks.
+ */
+internal fun areActiveChatStatesEquivalentForScreen(
+    previous: CascadeChatState,
+    incoming: CascadeChatState,
+): Boolean {
+    if (previous === incoming) return true
+    if (previous.activeCascadeId != incoming.activeCascadeId) return false
+    val cid = incoming.activeCascadeId
+    val prevSteps = previous.stepsByCascadeId[cid]
+    val nextSteps = incoming.stepsByCascadeId[cid]
+    val prevItems = previous.displayItemsByCascadeId[cid]
+    val nextItems = incoming.displayItemsByCascadeId[cid]
+    return prevSteps === nextSteps &&
+        prevItems === nextItems &&
+        previous.timelineRevisionByCascadeId[cid] == incoming.timelineRevisionByCascadeId[cid] &&
+        previous.isLoadingSteps == incoming.isLoadingSteps &&
+        previous.isSyncingLatestSteps == incoming.isSyncingLatestSteps &&
+        previous.stepLoadErrorText == incoming.stepLoadErrorText &&
+        previous.pendingOutboxCount == incoming.pendingOutboxCount &&
+        previous.structuredQuestions == incoming.structuredQuestions &&
+        previous.expandedThinkingStepIds == incoming.expandedThinkingStepIds &&
+        previous.expandedEvidenceGroupIds == incoming.expandedEvidenceGroupIds &&
+        previous.additionalEvidenceStepsByGroup == incoming.additionalEvidenceStepsByGroup &&
+        previous.expandedStepPlanGroupIds == incoming.expandedStepPlanGroupIds &&
+        previous.draftInputText == incoming.draftInputText &&
+        previous.pendingDraftConversation == incoming.pendingDraftConversation &&
+        previous.composerWorkflowCommand == incoming.composerWorkflowCommand &&
+        previous.lastFailedSendByCascadeId[cid] == incoming.lastFailedSendByCascadeId[cid] &&
+        previous.retryingOutboxByCascadeId[cid] == incoming.retryingOutboxByCascadeId[cid] &&
+        (cid in previous.inFlightForegroundSyncCascadeIds) == (cid in incoming.inFlightForegroundSyncCascadeIds) &&
+        (cid in previous.inFlightSendCascadeIds) == (cid in incoming.inFlightSendCascadeIds) &&
+        previous.stepFeedbackByStepId == incoming.stepFeedbackByStepId &&
+        previous.pendingOptimisticStepIndicesByCascadeId[cid] == incoming.pendingOptimisticStepIndicesByCascadeId[cid] &&
+        previous.isForkingConversation == incoming.isForkingConversation &&
+        previous.pendingSubagentWaitingStepsByCascadeId[cid] == incoming.pendingSubagentWaitingStepsByCascadeId[cid] &&
+        previous.submittingApprovalKeys == incoming.submittingApprovalKeys &&
+        previous.approvalFailureByKey == incoming.approvalFailureByKey
+}
+
+/**
+ * Mirrors iOS scroll-deferred live-chat gating: while the user is actively dragging or flinging
+ * through history (`isScrollInProgress && !isAutoScrollPinnedToBottom`), defer pure tail
+ * streaming updates so Compose never recomposes the full chat screen mid-fling, flushing
+ * immediately as soon as scrolling settles or on any user interaction / history prepend.
+ */
+internal fun shouldDeferStreamingChatStateDuringScroll(
+    current: CascadeChatState,
+    incoming: CascadeChatState,
+    isScrollInProgress: Boolean,
+    isAutoScrollPinnedToBottom: Boolean,
+    isVerificationMode: Boolean,
+    isExplicitRemoteRevealPending: Boolean,
+): Boolean {
+    if (!isScrollInProgress || isAutoScrollPinnedToBottom || isVerificationMode || isExplicitRemoteRevealPending) {
+        return false
+    }
+    if (current.activeCascadeId != incoming.activeCascadeId || incoming.activeCascadeId.isBlank()) {
+        return false
+    }
+    val cid = incoming.activeCascadeId
+    // Never defer history prepends (oldest loaded step index moved earlier) or empty -> populated hydration.
+    val prevSteps = current.stepsByCascadeId[cid].orEmpty()
+    val nextSteps = incoming.stepsByCascadeId[cid].orEmpty()
+    if (prevSteps.isEmpty() != nextSteps.isEmpty()) return false
+    val prevOldest = prevSteps.firstOrNull()?.stepIndex
+    val nextOldest = nextSteps.firstOrNull()?.stepIndex
+    if (prevOldest != nextOldest) return false
+
+    // Only defer when all non-streaming interactive UI fields are unchanged.
+    return current.isLoadingSteps == incoming.isLoadingSteps &&
+        current.stepLoadErrorText == incoming.stepLoadErrorText &&
+        current.pendingOutboxCount == incoming.pendingOutboxCount &&
+        current.structuredQuestions == incoming.structuredQuestions &&
+        current.expandedThinkingStepIds == incoming.expandedThinkingStepIds &&
+        current.expandedEvidenceGroupIds == incoming.expandedEvidenceGroupIds &&
+        current.additionalEvidenceStepsByGroup == incoming.additionalEvidenceStepsByGroup &&
+        current.expandedStepPlanGroupIds == incoming.expandedStepPlanGroupIds &&
+        current.draftInputText == incoming.draftInputText &&
+        current.pendingDraftConversation == incoming.pendingDraftConversation &&
+        current.composerWorkflowCommand == incoming.composerWorkflowCommand &&
+        current.lastFailedSendByCascadeId[cid] == incoming.lastFailedSendByCascadeId[cid] &&
+        current.retryingOutboxByCascadeId[cid] == incoming.retryingOutboxByCascadeId[cid] &&
+        (cid in current.inFlightSendCascadeIds) == (cid in incoming.inFlightSendCascadeIds) &&
+        current.stepFeedbackByStepId == incoming.stepFeedbackByStepId &&
+        current.pendingOptimisticStepIndicesByCascadeId[cid] == incoming.pendingOptimisticStepIndicesByCascadeId[cid] &&
+        current.isForkingConversation == incoming.isForkingConversation &&
+        current.pendingSubagentWaitingStepsByCascadeId[cid] == incoming.pendingSubagentWaitingStepsByCascadeId[cid] &&
+        current.submittingApprovalKeys == incoming.submittingApprovalKeys &&
+        current.approvalFailureByKey == incoming.approvalFailureByKey
+}
+
+/**
+ * Scroll-aware upstream Flow gate for [CascadeChatScreen]:
+ * 1. Filters out `CascadeChatState` emissions that only changed unrelated conversations or
+ *    `historyPaginationTopStateByCascadeId` BEFORE Compose ever schedules a recomposition.
+ * 2. Defers pure tail streaming updates while the user is actively dragging/flinging through
+ *    history (`isScrolling && !isPinnedToBottom`), coalescing them into a single emission the
+ *    moment scrolling settles or any interactive state / history prepend arrives.
+ */
+internal class ChatScrollLiveUpdateGate {
+    @Volatile
+    private var isScrolling: Boolean = false
+
+    @Volatile
+    private var isPinnedToBottom: Boolean = true
+
+    @Volatile
+    private var isExplicitRevealPending: Boolean = false
+
+    private val flushNonce = MutableStateFlow(0L)
+
+    fun setScrolling(scrolling: Boolean) {
+        if (isScrolling == scrolling) return
+        isScrolling = scrolling
+        if (!scrolling) {
+            flushNonce.value = flushNonce.value + 1L
+        }
+    }
+
+    fun setPinnedToBottom(pinned: Boolean) {
+        if (isPinnedToBottom == pinned) return
+        isPinnedToBottom = pinned
+        if (pinned) {
+            flushNonce.value = flushNonce.value + 1L
+        }
+    }
+
+    fun setExplicitRevealPending(pending: Boolean) {
+        if (isExplicitRevealPending == pending) return
+        isExplicitRevealPending = pending
+        if (pending) {
+            flushNonce.value = flushNonce.value + 1L
+        }
+    }
+
+    fun gatedFlow(
+        source: StateFlow<CascadeChatState>,
+        isVerificationMode: () -> Boolean,
+    ): Flow<CascadeChatState> = channelFlow {
+        val lock = Any()
+        var lastEmitted = source.value
+        var pendingDeferred: CascadeChatState? = null
+
+        suspend fun emitIfChanged(candidate: CascadeChatState) {
+            val shouldSend = synchronized(lock) {
+                if (areActiveChatStatesEquivalentForScreen(lastEmitted, candidate)) {
+                    false
+                } else {
+                    lastEmitted = candidate
+                    pendingDeferred = null
+                    true
+                }
+            }
+            if (shouldSend) {
+                send(candidate)
+            }
+        }
+
+        val flushJob = launch {
+            flushNonce.collect {
+                val toFlush = synchronized(lock) {
+                    val pending = pendingDeferred ?: return@synchronized null
+                    if (shouldDeferStreamingChatStateDuringScroll(
+                            current = lastEmitted,
+                            incoming = pending,
+                            isScrollInProgress = isScrolling,
+                            isAutoScrollPinnedToBottom = isPinnedToBottom,
+                            isVerificationMode = isVerificationMode(),
+                            isExplicitRemoteRevealPending = isExplicitRevealPending,
+                        )
+                    ) {
+                        null
+                    } else {
+                        pendingDeferred = null
+                        pending
+                    }
+                }
+                if (toFlush != null) {
+                    emitIfChanged(toFlush)
+                }
+            }
+        }
+
+        try {
+            source
+                .distinctUntilChanged(::areActiveChatStatesEquivalentForScreen)
+                .collect { incoming ->
+                    val deferred = synchronized(lock) {
+                        if (shouldDeferStreamingChatStateDuringScroll(
+                                current = lastEmitted,
+                                incoming = incoming,
+                                isScrollInProgress = isScrolling,
+                                isAutoScrollPinnedToBottom = isPinnedToBottom,
+                                isVerificationMode = isVerificationMode(),
+                                isExplicitRemoteRevealPending = isExplicitRevealPending,
+                            )
+                        ) {
+                            pendingDeferred = incoming
+                            true
+                        } else {
+                            pendingDeferred = null
+                            false
+                        }
+                    }
+                    if (!deferred) {
+                        emitIfChanged(incoming)
+                    }
+                }
+        } finally {
+            flushJob.cancel()
+        }
     }
 }

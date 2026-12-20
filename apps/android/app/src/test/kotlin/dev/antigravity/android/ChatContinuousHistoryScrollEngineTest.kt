@@ -1,5 +1,9 @@
 package dev.antigravity.android
 
+import androidx.compose.ui.text.AnnotatedString
+import dev.antigravity.android.core.ui.components.AndroidHighlightedCodeCache
+import dev.antigravity.android.core.ui.components.AndroidMarkdownTableWidthCache
+import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.ui.chat.AndroidChatHistoryPagingConstants
 import dev.antigravity.android.ui.chat.CHAT_TOP_SENTINEL_KEY
 import dev.antigravity.android.ui.chat.CHAT_TOP_STATUS_SLOT_KEY
@@ -14,12 +18,14 @@ import dev.antigravity.android.ui.chat.ChatRemotePagingScopeKey
 import dev.antigravity.android.ui.chat.ChatRemotePrepLatencyTracker
 import dev.antigravity.android.ui.chat.ChatRemoteRelaySessionTracker
 import dev.antigravity.android.ui.chat.ChatScrollDirection
+import dev.antigravity.android.ui.chat.ChatScrollLiveUpdateGate
 import dev.antigravity.android.ui.chat.ChatScrollVelocityBand
 import dev.antigravity.android.ui.chat.ChatViewportScrollTracker
 import dev.antigravity.android.ui.chat.ChatViewportSnapshot
 import dev.antigravity.android.ui.chat.ChatVisibleItemSnapshot
 import dev.antigravity.android.ui.chat.ContiguousLocalPrefixMetrics
 import dev.antigravity.android.ui.chat.LocalExpansionTriggerReason
+import dev.antigravity.android.ui.chat.areActiveChatStatesEquivalentForScreen
 import dev.antigravity.android.ui.chat.captureCommitTimeAnchor
 import dev.antigravity.android.ui.chat.estimateContiguousHiddenLocalHeightDp
 import dev.antigravity.android.ui.chat.evaluateLocalHistoryExpansion
@@ -30,14 +36,23 @@ import dev.antigravity.android.ui.chat.resolveBoundedRenderWindow
 import dev.antigravity.android.ui.chat.resolveChatTailWindow
 import dev.antigravity.android.ui.chat.resolveEffectiveAdjacentPagePrefetchDepth
 import dev.antigravity.android.ui.chat.resolveHistoryPaginationTopState
+import dev.antigravity.android.ui.chat.shouldDeferStreamingChatStateDuringScroll
+import dev.antigravity.android.ui.review.AndroidDiffLineHighlightCache
+import dev.antigravity.shared.domain.CascadeChatState
 import dev.antigravity.shared.domain.HistoryPaginationPhase
+import dev.antigravity.shared.domain.HistoryPaginationTopState
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
+import dev.antigravity.shared.model.DiffLine
 import dev.antigravity.shared.model.StepInterval
 import dev.antigravity.shared.protocol.NetworkQualityBudget
 import dev.antigravity.shared.protocol.NetworkQualityTier
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -1797,5 +1812,188 @@ class ChatContinuousHistoryScrollEngineTest {
         assertEquals(ChatRemotePagingActionKind.EXPLICIT_LOAD, decision.action)
         assertEquals(198, decision.beforeStepIndex)
         assertEquals("supersede_incompatible_speculative", decision.reason)
+    }
+
+    @Test
+    fun activeChatStateEquivalenceIgnoresOtherConversationPreloadsAndTopPaginationWritebacks() {
+        val activeSteps = listOf(makeStep(10), makeStep(11))
+        val base = CascadeChatState(
+            activeCascadeId = "cas-active",
+            stepsByCascadeId = mapOf("cas-active" to activeSteps),
+            timelineRevisionByCascadeId = mapOf("cas-active" to 1L),
+        )
+        // Background preload of another conversation MUST NOT trigger active chat recomposition.
+        val afterOtherPreload = base.copy(
+            stepsByCascadeId = base.stepsByCascadeId + ("cas-other" to listOf(makeStep(0))),
+            timelineRevisionByCascadeId = base.timelineRevisionByCascadeId + ("cas-other" to 1L),
+        )
+        assertTrue(areActiveChatStatesEquivalentForScreen(base, afterOtherPreload))
+
+        // Writeback to historyPaginationTopStateByCascadeId MUST NOT trigger self-recomposition loop.
+        val afterTopStateWrite = base.copy(
+            historyPaginationTopStateByCascadeId = mapOf(
+                "cas-active" to HistoryPaginationTopState(phase = HistoryPaginationPhase.LOADING_REMOTE),
+            ),
+        )
+        assertTrue(areActiveChatStatesEquivalentForScreen(base, afterTopStateWrite))
+
+        // Real active timeline update MUST be detected.
+        val afterActiveStream = base.copy(
+            stepsByCascadeId = mapOf("cas-active" to (activeSteps + makeStep(12))),
+            timelineRevisionByCascadeId = mapOf("cas-active" to 2L),
+        )
+        assertFalse(areActiveChatStatesEquivalentForScreen(base, afterActiveStream))
+    }
+
+    @Test
+    fun scrollLiveUpdateGateDefersStreamingTailUpdatesDuringScrollAndFlushesOnSettle() = runTest {
+        val tail1 = listOf(makeStep(100), makeStep(101))
+        val tail2 = listOf(makeStep(100), makeStep(101), makeStep(102))
+        val tail3 = listOf(makeStep(100), makeStep(101), makeStep(102), makeStep(103))
+        val prepended = listOf(makeStep(80), makeStep(81)) + tail3
+
+        val initial = CascadeChatState(
+            activeCascadeId = "cas-stream",
+            stepsByCascadeId = mapOf("cas-stream" to tail1),
+            timelineRevisionByCascadeId = mapOf("cas-stream" to 1L),
+        )
+        val streamTick1 = initial.copy(
+            stepsByCascadeId = mapOf("cas-stream" to tail2),
+            timelineRevisionByCascadeId = mapOf("cas-stream" to 2L),
+        )
+        val streamTick2 = initial.copy(
+            stepsByCascadeId = mapOf("cas-stream" to tail3),
+            timelineRevisionByCascadeId = mapOf("cas-stream" to 3L),
+        )
+        val historyPrepend = streamTick2.copy(
+            stepsByCascadeId = mapOf("cas-stream" to prepended),
+            timelineRevisionByCascadeId = mapOf("cas-stream" to 4L),
+        )
+
+        // Policy checks:
+        assertTrue(
+            shouldDeferStreamingChatStateDuringScroll(
+                current = initial,
+                incoming = streamTick1,
+                isScrollInProgress = true,
+                isAutoScrollPinnedToBottom = false,
+                isVerificationMode = false,
+                isExplicitRemoteRevealPending = false,
+            ),
+        )
+        // Never defer when pinned to bottom, in verification mode, or when older history prepends!
+        assertFalse(
+            shouldDeferStreamingChatStateDuringScroll(
+                current = initial,
+                incoming = streamTick1,
+                isScrollInProgress = true,
+                isAutoScrollPinnedToBottom = true,
+                isVerificationMode = false,
+                isExplicitRemoteRevealPending = false,
+            ),
+        )
+        assertFalse(
+            shouldDeferStreamingChatStateDuringScroll(
+                current = streamTick2,
+                incoming = historyPrepend,
+                isScrollInProgress = true,
+                isAutoScrollPinnedToBottom = false,
+                isVerificationMode = false,
+                isExplicitRemoteRevealPending = false,
+            ),
+        )
+
+        // End-to-end gatedFlow test: coalesces ticks during scroll and flushes latest on settle.
+        val source = MutableStateFlow(initial)
+        val gate = ChatScrollLiveUpdateGate()
+        gate.setPinnedToBottom(false)
+        gate.setScrolling(true)
+
+        val emitted = mutableListOf<Long>()
+        val collector = launch {
+            gate.gatedFlow(source = source, isVerificationMode = { false }).collect { state ->
+                emitted.add(state.activeTimelineRevision)
+            }
+        }
+        advanceUntilIdle()
+        source.value = streamTick1
+        advanceUntilIdle()
+        source.value = streamTick2
+        advanceUntilIdle()
+        // Zero mid-scroll emissions!
+        assertEquals(emptyList<Long>(), emitted)
+
+        // Settling scroll flushes the latest coalesced revision (3L) immediately!
+        gate.setScrolling(false)
+        advanceUntilIdle()
+        assertEquals(listOf(3L), emitted)
+        collector.cancel()
+    }
+
+    @Test
+    fun remoteRelayTrackerMarksSpeculativelyCachedBoundaryToPreventDuplicatePrefetchSpin() {
+        val scope = defaultScope()
+        val tracker = ChatRemoteRelaySessionTracker()
+        tracker.beginRequest(
+            scopeKey = scope,
+            beforeStepIndex = 500,
+            isSpeculative = true,
+            fromIdlePreload = true,
+            targetRange = StepInterval(380, 500),
+        )
+        assertTrue(tracker.completeSuccess(scope, beforeStepIndex = 500, newOldestContiguousStepIndex = 380))
+        assertTrue(tracker.isBoundaryAlreadySpeculativelyCached(500))
+        assertFalse(tracker.isBoundaryAlreadySpeculativelyCached(380))
+
+        tracker.onUserConsumedCachedPrefix()
+        assertFalse(tracker.isBoundaryAlreadySpeculativelyCached(500))
+    }
+
+    @Test
+    fun diffLineHighlightCacheAndMarkdownCachesReuseEntriesAndClearOnMemoryTrim() {
+        val darkColors = AntigravityDesignTokens.extendedColors(darkTheme = true)
+        val diffLine = DiffLine(
+            id = 42,
+            kind = DiffLine.Kind.ADDITION,
+            oldLineNumber = null,
+            newLineNumber = 42,
+            text = "fun computeFast(limit: Int): String = \"ok\"",
+        )
+        AndroidDiffLineHighlightCache.clearAll()
+        assertEquals(null, AndroidDiffLineHighlightCache.peekForTesting(diffLine, darkColors))
+        val first = AndroidDiffLineHighlightCache.getOrCompute(diffLine, darkColors)
+        val second = AndroidDiffLineHighlightCache.getOrCompute(diffLine, darkColors)
+        assertTrue(first === second)
+        AndroidDiffLineHighlightCache.clearAll()
+        assertEquals(null, AndroidDiffLineHighlightCache.peekForTesting(diffLine, darkColors))
+
+        AndroidMarkdownTableWidthCache.clearAll()
+        var widthComputations = 0
+        val w1 = AndroidMarkdownTableWidthCache.getOrCompute("tbl-key-1") {
+            widthComputations += 1
+            listOf(96f, 140f)
+        }
+        val w2 = AndroidMarkdownTableWidthCache.getOrCompute("tbl-key-1") {
+            widthComputations += 1
+            listOf(96f, 140f)
+        }
+        assertEquals(1, widthComputations)
+        assertEquals(w1, w2)
+        AndroidMarkdownTableWidthCache.clearAll()
+        assertEquals(null, AndroidMarkdownTableWidthCache.peekForTesting("tbl-key-1"))
+
+        AndroidHighlightedCodeCache.clearAll()
+        var codeComputations = 0
+        val c1 = AndroidHighlightedCodeCache.getOrCompute("val x = 1", "kotlin", true) {
+            codeComputations += 1
+            AnnotatedString("val x = 1")
+        }
+        val c2 = AndroidHighlightedCodeCache.getOrCompute("val x = 1", "kotlin", true) {
+            codeComputations += 1
+            AnnotatedString("val x = 1")
+        }
+        assertEquals(1, codeComputations)
+        assertTrue(c1 === c2)
+        AndroidHighlightedCodeCache.clearAll()
     }
 }

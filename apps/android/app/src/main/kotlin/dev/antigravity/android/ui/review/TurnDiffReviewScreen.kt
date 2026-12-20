@@ -110,6 +110,8 @@ import dev.antigravity.shared.protocol.HostCapability
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -132,18 +134,37 @@ fun TurnDiffReviewScreen(
     val lang = LocalAppLanguage.current
     val context = LocalContext.current
     val reviewState by coordinator.reviewStore.state.collectAsStateWithLifecycle()
-    val chatState by coordinator.chatState.collectAsStateWithLifecycle()
-    val syncState by coordinator.syncState.collectAsStateWithLifecycle()
+    val chatSlice by remember(coordinator) {
+        coordinator.chatState
+            .map { it.activeCascadeId to it.activeSteps }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = remember(coordinator) {
+            coordinator.chatState.value.let { it.activeCascadeId to it.activeSteps }
+        },
+    )
     val scope = rememberCoroutineScope()
 
     val isVerify = coordinator.isVerificationMode
-    val activeCascadeId = chatState.activeCascadeId.ifBlank { if (isVerify) "cas-rate-limiter" else "" }
-    val activeSummary = remember(syncState.summaries, activeCascadeId) {
-        syncState.summaries.firstOrNull {
-            it.cascadeId == activeCascadeId ||
-                AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, activeCascadeId)
-        }
-    }
+    val activeCascadeId = chatSlice.first.ifBlank { if (isVerify) "cas-rate-limiter" else "" }
+    val activeSteps = chatSlice.second
+    val activeSummary by remember(coordinator, activeCascadeId) {
+        coordinator.syncState
+            .map { sync ->
+                sync.summaries.firstOrNull {
+                    it.cascadeId == activeCascadeId ||
+                        AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, activeCascadeId)
+                }
+            }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = remember(coordinator, activeCascadeId) {
+            coordinator.syncState.value.summaries.firstOrNull {
+                it.cascadeId == activeCascadeId ||
+                    AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, activeCascadeId)
+            }
+        },
+    )
     val headerSubtitle = if (isVerify) {
         "Add rate limiter"
     } else {
@@ -158,18 +179,19 @@ fun TurnDiffReviewScreen(
         val started = android.os.SystemClock.elapsedRealtime()
         var outcome = "cancelled"
         try {
-            coordinator.reviewStore.hydrateFromStepsIfEmpty(chatState.activeSteps)
+            val latestSteps = coordinator.chatState.value.activeSteps
+            coordinator.reviewStore.hydrateFromStepsIfEmpty(latestSteps)
             val client = coordinator.connectionStore.activeClient()
             hostSupportsGitVcs = client?.capabilityProfile()?.supportState(HostCapability.GIT_VCS) ==
                 CapabilitySupportState.SUPPORTED
             coordinator.connectionStore.recordDiagnosticEvent(
                 "Diff.start",
-                "client=${client != null} steps=${chatState.activeSteps.size}",
+                "client=${client != null} steps=${latestSteps.size}",
             )
             coordinator.reviewStore.refreshTurnDiff(
                 client = client,
                 cascadeId = activeCascadeId,
-                fallbackSteps = chatState.activeSteps,
+                fallbackSteps = latestSteps,
                 instanceUuidOverride = activeSummary?.originInstanceUuid,
                 isCloudHint = activeSummary?.isCloud == true,
             )
@@ -204,11 +226,11 @@ fun TurnDiffReviewScreen(
         (reviewState.isLoadingTurnDiff || !hasFinishedInitialLoad)
     val loadFailure = reviewState.turnDiffLoadFailure?.takeIf { !isVerify && !reviewState.isLoadingTurnDiff }
 
-    val diffs = remember(reviewState.diffs, chatState.activeSteps, isVerify) {
+    val diffs = remember(reviewState.diffs, activeSteps, isVerify) {
         if (reviewState.diffs.isNotEmpty() || isVerify) {
             reviewState.diffs
         } else {
-            FilePatchDiff.synthesizeFromSteps(chatState.activeSteps)
+            FilePatchDiff.synthesizeFromSteps(activeSteps)
         }
     }
     val totalAdditions = remember(diffs) { diffs.sumOf { it.additions.coerceAtLeast(0) } }
@@ -504,7 +526,7 @@ fun TurnDiffReviewScreen(
                                     contentType = "code",
                                 ) {
                                     val line = listItem.line
-                                    val displayPath = FilePatchDiff.cleanDisplayFilePath(listItem.diff.filePath)
+                                    val displayPath = listItem.cleanDisplayPath
                                     val lineNum = line.displayLineNumber
                                     Box(
                                         modifier = Modifier
@@ -690,6 +712,7 @@ private sealed interface DiffListItem {
         val fileIndex: Int,
         val lineIndex: Int,
         val diff: FilePatchDiff,
+        val cleanDisplayPath: String,
         val line: DiffLine,
     ) : DiffListItem {
         override val key: String get() = "line-$fileIndex-$lineIndex"
@@ -739,11 +762,12 @@ private fun buildDiffListItems(
                 !hasCodeLines && !isVerify -> add(DiffListItem.LinesMissing(fileIndex))
                 else -> {
                     val hiddenLineCounts = FilePatchDiff.hiddenLineCountsByHunkLineId(diff.lines)
+                    val cleanDisplayPath = FilePatchDiff.cleanDisplayFilePath(diff.filePath)
                     diff.lines.forEachIndexed { lineIndex, line ->
                         if (line.kind == DiffLine.Kind.HUNK_HEADER) {
                             add(DiffListItem.HunkGap(fileIndex, "$lineIndex", line.text, hiddenLineCounts[line.id]))
                         } else {
-                            add(DiffListItem.Code(fileIndex, lineIndex, diff, line))
+                            add(DiffListItem.Code(fileIndex, lineIndex, diff, cleanDisplayPath, line))
                         }
                     }
                 }

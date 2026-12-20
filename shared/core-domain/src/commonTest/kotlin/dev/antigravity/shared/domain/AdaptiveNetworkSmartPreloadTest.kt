@@ -362,4 +362,85 @@ class AdaptiveNetworkSmartPreloadTest {
             }
         }
     }
+
+    @Test
+    fun viewportHistoryPageSizeNeverShrinksFastWifiBelowTierBudgetAndStillWidensProcessOnlyPrefix() = runTest {
+        withContext(Dispatchers.Default) {
+            val cid = "cas-viewport-page-size"
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("/GetWorkspaceInfos") -> respond("""{"workspaceInfos":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    path.endsWith("/GetAllCascadeTrajectories") -> respond("""{"trajectorySummaries":{}}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+            val coordinator = AntigravityCoreCoordinator(
+                projectionStorage = InMemoryProjectionStorage(),
+                preferencesStore = InMemoryPreferencesStore(),
+                secretStore = InMemorySecretStore(),
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(engine),
+                    )
+                },
+            )
+            try {
+                coordinator.connectDirectLan("http://127.0.0.1:42122", "csrf-vp", "demo-mac", startSummaryStream = false)
+                val client = coordinator.connectionStore.activeClient()!!
+                // Seed readable tail steps [500, 560) — normal chat where first step is readable.
+                val readableTail = (500 until 560).map { idx ->
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = idx,
+                        type = CortexStepType.PLANNER_RESPONSE,
+                        status = CortexStepStatus.DONE,
+                        plannerResponse = dev.antigravity.shared.model.PlannerResponsePayload(response = "Reply #$idx"),
+                    )
+                }
+                coordinator.chatStore.seedCachedSteps(cid, readableTail)
+                coordinator.chatStore.setActiveCascade(cid)
+
+                // EXCELLENT_WIFI (fast mock RTT) -> must preserve full 120-step budget (NEVER shrink to 30!).
+                repeat(6) { client.recordTestEwmaSampleMs(40L) }
+                assertEquals(120, coordinator.viewportHistoryPageSize(cid, before = 500, speculative = false))
+                assertEquals(120, coordinator.viewportHistoryPageSize(cid, before = 500, speculative = true))
+
+                // NORMAL_WIFI (slower Wi-Fi RTT) -> must preserve full 90-step budget!
+                repeat(16) { client.recordTestEwmaSampleMs(750L) }
+                assertEquals(90, coordinator.viewportHistoryPageSize(cid, before = 500, speculative = false))
+                assertEquals(90, coordinator.viewportHistoryPageSize(cid, before = 500, speculative = true))
+
+                // Promote back to EXCELLENT_WIFI and verify sparse process-only leading band widens > 120!
+                repeat(16) { client.recordTestEwmaSampleMs(40L) }
+                val cidSparse = "cas-viewport-page-size-sparse"
+                val processOnlyBand = (500 until 700).map { idx ->
+                    CascadeStep(
+                        cascadeId = cidSparse,
+                        stepIndex = idx,
+                        type = CortexStepType.VIEW_FILE,
+                        status = CortexStepStatus.DONE,
+                    )
+                }
+                coordinator.chatStore.seedCachedSteps(cidSparse, processOnlyBand)
+                coordinator.chatStore.setActiveCascade(cidSparse)
+                val widened = coordinator.viewportHistoryPageSize(cidSparse, before = 500, speculative = false)
+                assertTrue(
+                    widened > 120,
+                    "Process-only leading edge must widen beyond 120-step EXCELLENT_WIFI baseline, got $widened",
+                )
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
 }

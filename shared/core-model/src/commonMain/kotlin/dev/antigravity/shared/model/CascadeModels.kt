@@ -1925,8 +1925,42 @@ public data class CascadeStep(
         /**
          * Computes maximal contiguous `[startIndex, endIndexExclusive)` intervals covered by
          * confirmed server steps (`stepIndex >= 0 && !isQueuedInOutbox`).
+         *
+         * Fast-paths already-sorted step lists in a single O(N) pass with zero intermediate
+         * collections/sorting; falls back to distinct+sort only if an out-of-order index is seen.
          */
         public fun coveredStepIntervals(steps: List<CascadeStep>): List<StepInterval> {
+            if (steps.isEmpty()) return emptyList()
+            val fastOut = mutableListOf<StepInterval>()
+            var start = -1
+            var prev = -1
+            var outOfOrder = false
+            for (i in steps.indices) {
+                val step = steps[i]
+                if (step.isQueuedInOutbox || step.stepIndex < 0) continue
+                val cur = step.stepIndex
+                if (start < 0) {
+                    start = cur
+                    prev = cur
+                } else if (cur == prev) {
+                    continue
+                } else if (cur == prev + 1) {
+                    prev = cur
+                } else if (cur > prev + 1) {
+                    fastOut.add(StepInterval(start, prev + 1))
+                    start = cur
+                    prev = cur
+                } else {
+                    outOfOrder = true
+                    break
+                }
+            }
+            if (!outOfOrder) {
+                if (start >= 0) {
+                    fastOut.add(StepInterval(start, prev + 1))
+                }
+                return fastOut
+            }
             val indices = steps
                 .asSequence()
                 .filter { !it.isQueuedInOutbox && it.stepIndex >= 0 }
@@ -1936,19 +1970,19 @@ public data class CascadeStep(
                 .toList()
             if (indices.isEmpty()) return emptyList()
             val out = mutableListOf<StepInterval>()
-            var start = indices[0]
-            var prev = indices[0]
+            var s = indices[0]
+            var p = indices[0]
             for (i in 1 until indices.size) {
                 val cur = indices[i]
-                if (cur == prev + 1) {
-                    prev = cur
+                if (cur == p + 1) {
+                    p = cur
                 } else {
-                    out.add(StepInterval(start, prev + 1))
-                    start = cur
-                    prev = cur
+                    out.add(StepInterval(s, p + 1))
+                    s = cur
+                    p = cur
                 }
             }
-            out.add(StepInterval(start, prev + 1))
+            out.add(StepInterval(s, p + 1))
             return out
         }
 

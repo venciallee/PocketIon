@@ -1800,4 +1800,54 @@ class CoreModelParityTest {
             "Distinct subagent trajectories at the same stepIndex must keep distinct keys",
         )
     }
+
+    @Test
+    fun testCoveredStepIntervalsSortedFastPathAndOutOfOrderFallback() {
+        val sortedSteps = listOf(
+            CascadeStep(cascadeId = "cas-1", stepIndex = 10, type = CortexStepType.USER_INPUT, status = CortexStepStatus.DONE),
+            CascadeStep(cascadeId = "cas-1", stepIndex = 11, type = CortexStepType.PLANNER_RESPONSE, status = CortexStepStatus.DONE),
+            // Duplicate confirmed index + outbox step must be ignored/deduped cleanly.
+            CascadeStep(cascadeId = "cas-1", stepIndex = 11, type = CortexStepType.PLANNER_RESPONSE, status = CortexStepStatus.DONE),
+            CascadeStep(cascadeId = "cas-1", stepIndex = 12, type = CortexStepType.USER_INPUT, status = CortexStepStatus.PENDING, isQueuedInOutbox = true),
+            CascadeStep(cascadeId = "cas-1", stepIndex = 20, type = CortexStepType.USER_INPUT, status = CortexStepStatus.DONE),
+            CascadeStep(cascadeId = "cas-1", stepIndex = 21, type = CortexStepType.PLANNER_RESPONSE, status = CortexStepStatus.DONE),
+        )
+        assertEquals(
+            listOf(StepInterval(10, 12), StepInterval(20, 22)),
+            CascadeStep.coveredStepIntervals(sortedSteps),
+        )
+        // Out-of-order steps must fall back cleanly to the exact same merged intervals.
+        assertEquals(
+            listOf(StepInterval(10, 12), StepInterval(20, 22)),
+            CascadeStep.coveredStepIntervals(sortedSteps.reversed()),
+        )
+    }
+
+    @Test
+    fun testStepDisplayPathFormatterOutputSourceMapLookupParity() {
+        val cmdStep = CascadeStep(
+            cascadeId = "cas-cmd",
+            stepIndex = 4,
+            type = CortexStepType.RUN_COMMAND,
+            status = CortexStepStatus.DONE,
+            runCommand = RunCommandPayload(
+                commandId = "cmd-4",
+                commandLine = "git status --short",
+                cwd = "/Users/dev/workspace/demo",
+            ),
+        )
+        val viewOutputStep = CascadeStep(
+            cascadeId = "cas-cmd",
+            stepIndex = 5,
+            type = CortexStepType.VIEW_FILE,
+            status = CortexStepStatus.DONE,
+            viewFile = ViewFilePayload(fileUri = "file:///Users/dev/.antigravity/brain/cas-cmd/step_4/output.txt"),
+        )
+        val steps = listOf(cmdStep, viewOutputStep)
+        val stepsByIndex = steps.associateBy { it.stepIndex }
+        assertEquals(
+            StepDisplayPathFormatter.outputSource(viewOutputStep, steps),
+            StepDisplayPathFormatter.outputSource(viewOutputStep, stepsByIndex),
+        )
+    }
 }

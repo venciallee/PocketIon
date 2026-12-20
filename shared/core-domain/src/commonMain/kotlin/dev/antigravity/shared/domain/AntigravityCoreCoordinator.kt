@@ -520,12 +520,34 @@ public class AntigravityCoreCoordinator(
     @Throws(Throwable::class)
     public suspend fun viewportHistoryPageSize(cascadeId: String, before: Int, speculative: Boolean): Int {
         val budget = currentNetworkBudget()
-        val requested = if (budget.tier.rank <= NetworkQualityTier.NORMAL_WIFI.rank && budget.allowBackgroundPreload) {
-            ChatViewportHistory.olderPageSize(chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty(), before, budget.historyPageSteps)
-        } else budget.historyPageSteps
-        return connectionStore.activeClient()?.networkQualityTracker?.effectiveStepWindow(
-            requested, budget, speculative, cascadeId,
-        ) ?: minOf(requested, budget.historyPageSteps)
+        val tracker = connectionStore.activeClient()?.networkQualityTracker
+        // Mirror iOS parity: start from the adaptive tier's full interactive page size
+        // (120 / 90 / 60 / 10 / 5, byte-budgeted) and ONLY widen via ChatViewportHistory
+        // when the leading edge is a sparse process-only band — never shrink fast Wi-Fi
+        // pages down to 15..50 steps.
+        val baseSteps = tracker?.effectiveStepWindow(
+            requestedSteps = budget.historyPageSteps,
+            budget = budget,
+            isPreload = false,
+            cascadeId = cascadeId,
+        ) ?: budget.historyPageSteps
+        if (budget.tier.rank <= NetworkQualityTier.NORMAL_WIFI.rank && budget.allowBackgroundPreload) {
+            val expandedRequested = ChatViewportHistory.olderPageSize(
+                chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty(),
+                before,
+                budget.historyPageSteps,
+            )
+            if (expandedRequested > budget.historyPageSteps) {
+                val expandedSteps = tracker?.effectiveStepWindow(
+                    requestedSteps = expandedRequested,
+                    budget = budget,
+                    isPreload = speculative,
+                    cascadeId = cascadeId,
+                ) ?: expandedRequested
+                return maxOf(baseSteps, expandedSteps)
+            }
+        }
+        return baseSteps
     }
 
     /**

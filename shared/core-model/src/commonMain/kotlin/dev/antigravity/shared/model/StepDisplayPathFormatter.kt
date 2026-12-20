@@ -149,7 +149,22 @@ public object StepDisplayPathFormatter {
         val ref = parseAgentStepFile(step.viewFile?.fileUri ?: return null) ?: return null
         if (ref.fileName != "output.txt" || ref.stepNumber >= step.stepIndex) return null
         val command = steps.lastOrNull { it.cascadeId == step.cascadeId && it.stepIndex == ref.stepNumber }?.runCommand ?: return null
-        val words = command.commandLine.trim().split(Regex("\\s+"), limit = 3)
+        return formatCommandOutputSource(command.commandLine)
+    }
+
+    /** O(1) lookup variant backed by a precomputed `stepIndex -> CascadeStep` map for list rendering. */
+    public fun outputSource(step: CascadeStep, stepsByIndex: Map<Int, CascadeStep>): String? {
+        if (step.activityLabel != null) return null
+        val ref = parseAgentStepFile(step.viewFile?.fileUri ?: return null) ?: return null
+        if (ref.fileName != "output.txt" || ref.stepNumber >= step.stepIndex) return null
+        val matched = stepsByIndex[ref.stepNumber] ?: return null
+        if (matched.cascadeId != step.cascadeId) return null
+        val command = matched.runCommand ?: return null
+        return formatCommandOutputSource(command.commandLine)
+    }
+
+    private fun formatCommandOutputSource(commandLine: String): String? {
+        val words = commandLine.trim().split(Regex("\\s+"), limit = 3)
         val name = words.first().substringAfterLast('/')
         if (name.isBlank() || !name.all { it.isLetterOrDigit() || it in "._-" }) return null
         val sub = words.getOrNull(1)

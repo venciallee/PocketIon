@@ -222,7 +222,12 @@ fun AntigravityAppRoot(
     val inFlightForegroundSyncCascadeIds by remember(coordinator) {
         coordinator.chatState.map { it.inFlightForegroundSyncCascadeIds }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.chatState.value.inFlightForegroundSyncCascadeIds })
-    val syncState by coordinator.syncState.collectAsStateWithLifecycle()
+    val hasAnySummaries by remember(coordinator) {
+        coordinator.syncState.map { it.summaries.isNotEmpty() }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.syncState.value.summaries.isNotEmpty() })
+    val syncProjects by remember(coordinator) {
+        coordinator.syncState.map { it.projects }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.syncState.value.projects })
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
     val capabilityNotice by coordinator.capabilityNotice.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -245,8 +250,8 @@ fun AntigravityAppRoot(
             coordinator.markLaunchResumeMilestone("onlineVisible", connectionState.activeHost?.instanceId)
         }
     }
-    LaunchedEffect(syncState.summaries.isNotEmpty(), connectionState.knownHosts.isNotEmpty()) {
-        if (!coordinator.isVerificationMode && (syncState.summaries.isNotEmpty() || connectionState.knownHosts.isNotEmpty())) {
+    LaunchedEffect(hasAnySummaries, connectionState.knownHosts.isNotEmpty()) {
+        if (!coordinator.isVerificationMode && (hasAnySummaries || connectionState.knownHosts.isNotEmpty())) {
             coordinator.markLaunchResumeMilestone("firstContent", connectionState.activeHost?.instanceId)
             coordinator.markLaunchResumeMilestone("interactive", connectionState.activeHost?.instanceId)
         }
@@ -272,12 +277,12 @@ fun AntigravityAppRoot(
 
     val startsWithSidebarOpen = initialVerifyScene == EsddVerifySceneCase.SIDEBAR_DRAWER
     var lastCloudRelayTargetUrl by rememberSaveable { mutableStateOf<String?>(null) }
-    val defaultStartRoute = remember(initialVerifyScene, initialShowcaseScene, connectionState.hasPairedBackend, syncState.summaries.isEmpty()) {
+    val defaultStartRoute = remember(initialVerifyScene, initialShowcaseScene, connectionState.hasPairedBackend, hasAnySummaries) {
         if (initialVerifyScene != null) {
             routeForVerifyScene(initialVerifyScene)
         } else if (initialShowcaseScene != null) {
             routeForShowcaseScene(initialShowcaseScene)
-        } else if (!connectionState.hasPairedBackend && !coordinator.isVerificationMode && syncState.summaries.isEmpty()) {
+        } else if (!connectionState.hasPairedBackend && !coordinator.isVerificationMode && !hasAnySummaries) {
             AppRoute.Pairing
         } else {
             AppRoute.NewConversationHome
@@ -418,13 +423,13 @@ fun AntigravityAppRoot(
         initialShowcaseScene,
         connectionState.hasPairedBackend,
         connectionState.isConnected,
-        syncState.summaries.isNotEmpty(),
+        hasAnySummaries,
     ) {
         if (initialVerifyScene == null &&
             initialShowcaseScene == null &&
             !userExplicitlyOpenedPairing &&
             currentRoute == AppRoute.Pairing &&
-            (connectionState.isConnected || connectionState.hasPairedBackend || syncState.summaries.isNotEmpty())
+            (connectionState.isConnected || connectionState.hasPairedBackend || hasAnySummaries)
         ) {
             showRemoteLinkDialog = false
             currentRoute = AppRoute.NewConversationHome
@@ -513,14 +518,23 @@ fun AntigravityAppRoot(
     }
 
     val activeChatRouteId = (currentRoute as? AppRoute.CascadeChat)?.cascadeId
-    val activeChatSummary = remember(activeChatRouteId, syncState.summaries) {
-        if (activeChatRouteId.isNullOrBlank()) null
-        else coordinator.routingSummary(activeChatRouteId)
-    }
+    val activeChatSummary by remember(coordinator, activeChatRouteId) {
+        coordinator.syncState
+            .map {
+                if (activeChatRouteId.isNullOrBlank()) null
+                else coordinator.routingSummary(activeChatRouteId)
+            }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = remember(coordinator, activeChatRouteId) {
+            if (activeChatRouteId.isNullOrBlank()) null
+            else coordinator.routingSummary(activeChatRouteId)
+        },
+    )
     val hasAnyReachableRelayHost = remember(connectionState.availableRelayInstances) {
         connectionState.availableRelayInstances.any { it.status.isReachable }
     }
-    val isCloudChatActive = remember(activeChatRouteId, activeChatSummary, syncState.projects) {
+    val isCloudChatActive = remember(activeChatRouteId, activeChatSummary, syncProjects) {
         activeChatRouteId != null && isCloudConversation(activeChatRouteId, activeChatSummary)
     }
     val canSyncCloudDirectly = isCloudChatActive &&
@@ -1568,7 +1582,12 @@ fun AntigravityAppRoot(
                     }
 
                     AppRoute.LiveUpdatesSpec -> {
-                        val liveSnapshot = remember(syncState.summaries) {
+                        val liveSummaries by remember(coordinator) {
+                            coordinator.syncState.map { it.summaries }.distinctUntilChanged()
+                        }.collectAsStateWithLifecycle(
+                            initialValue = remember(coordinator) { coordinator.syncState.value.summaries },
+                        )
+                        val liveSnapshot = remember(liveSummaries) {
                             coordinator.liveProgressSnapshot() ?: defaultLiveProgressSpecSnapshot()
                         }
                         AndroidLiveUpdatesSpecGallery(snapshot = liveSnapshot)
@@ -1844,7 +1863,7 @@ fun AntigravityAppRoot(
                             },
                             onOpenProjectCustomizations = { projectId, projectName ->
                                 closeDrawer(immediate = true)
-                                val matchedProject = (workspaceState.projects + syncState.projects)
+                                val matchedProject = (workspaceState.projects + syncProjects)
                                     .firstOrNull { it.id == projectId || it.name == projectName }
                                 val isCloud = matchedProject?.runtime == ProjectRuntimeTarget.CLOUD ||
                                     (matchedProject?.workspaceUri?.let(AntigravityCloudDetector::isCloudWorkspaceUri) == true)

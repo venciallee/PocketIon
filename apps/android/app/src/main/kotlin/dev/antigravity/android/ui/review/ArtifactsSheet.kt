@@ -89,6 +89,8 @@ import dev.antigravity.shared.model.ArtifactKind
 import dev.antigravity.shared.model.ArtifactSnapshot
 import dev.antigravity.shared.model.FilePatchDiff
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 private enum class ArtifactsSheetFilterTab(val tag: String) {
     ALL("all"),
@@ -131,33 +133,56 @@ fun ArtifactsSheet(
 
     val orchState by coordinator.orchestrationStore.state.collectAsStateWithLifecycle()
     val reviewState by coordinator.reviewStore.state.collectAsStateWithLifecycle()
-    val chatState by coordinator.chatState.collectAsStateWithLifecycle()
-    val syncState by coordinator.syncState.collectAsStateWithLifecycle()
+    val chatSlice by remember(coordinator) {
+        coordinator.chatState
+            .map { it.activeCascadeId to it.activeSteps }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = remember(coordinator) {
+            coordinator.chatState.value.let { it.activeCascadeId to it.activeSteps }
+        },
+    )
     val overview = orchState.overview
     val isVerify = coordinator.isVerificationMode
-    val activeCascadeId = chatState.activeCascadeId.ifBlank {
+    val activeCascadeId = chatSlice.first.ifBlank {
         if (isVerify) "cas-rate-limiter" else ""
     }
-    val conversationTitle = remember(syncState.summaries, activeCascadeId, isVerify) {
-        if (isVerify) {
-            "Add rate limiter"
-        } else {
-            syncState.summaries.firstOrNull {
-                it.cascadeId == activeCascadeId ||
-                    AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, activeCascadeId)
-            }?.title?.trim().orEmpty()
-        }
-    }
+    val activeSteps = chatSlice.second
+    val conversationTitle by remember(coordinator, activeCascadeId, isVerify) {
+        coordinator.syncState
+            .map { sync ->
+                if (isVerify) {
+                    "Add rate limiter"
+                } else {
+                    sync.summaries.firstOrNull {
+                        it.cascadeId == activeCascadeId ||
+                            AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, activeCascadeId)
+                    }?.title?.trim().orEmpty()
+                }
+            }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = remember(coordinator, activeCascadeId, isVerify) {
+            if (isVerify) {
+                "Add rate limiter"
+            } else {
+                coordinator.syncState.value.summaries.firstOrNull {
+                    it.cascadeId == activeCascadeId ||
+                        AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, activeCascadeId)
+                }?.title?.trim().orEmpty()
+            }
+        },
+    )
 
     var isRefreshing by remember(activeCascadeId) { mutableStateOf(false) }
     var selectedTab by remember(activeCascadeId) { mutableStateOf(ArtifactsSheetFilterTab.ALL) }
     var drilldownTarget by remember(activeCascadeId) { mutableStateOf<ArtifactsSheetDrilldown?>(null) }
 
-    val diffs = remember(reviewState.diffs, chatState.activeSteps, isVerify) {
+    val diffs = remember(reviewState.diffs, activeSteps, isVerify) {
         if (reviewState.diffs.isNotEmpty() || isVerify) {
             reviewState.diffs
         } else {
-            FilePatchDiff.synthesizeFromSteps(chatState.activeSteps)
+            FilePatchDiff.synthesizeFromSteps(activeSteps)
         }
     }
     val changedFilePaths = remember(diffs, overview.modifiedFiles) {

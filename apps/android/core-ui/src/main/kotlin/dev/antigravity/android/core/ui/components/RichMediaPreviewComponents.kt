@@ -77,6 +77,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -133,6 +134,56 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/**
+ * Signals to inline rich-media embeds (e.g., pooled HTML/SVG WebViews) that their enclosing
+ * `LazyColumn` is actively dragging or flinging so cold WebView content loads defer until scroll
+ * settles, while warm pooled signature hits still attach immediately with 0ms delay.
+ */
+val LocalIsParentListScrolling = compositionLocalOf { false }
+
+/**
+ * Bounded in-memory cache of rendered inline PDF thumbnail strips so scrolling off-screen and back
+ * never re-writes temp files or re-runs `PdfRenderer` on the same PDF bytes.
+ */
+object AndroidPdfThumbnailCache {
+    private const val MAX_ENTRIES = 24
+
+    internal data class Entry(
+        val thumbnails: List<ImageBitmap>,
+        val totalPages: Int,
+    )
+
+    private val cache = object : LinkedHashMap<String, Entry>(MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean =
+            size > MAX_ENTRIES
+    }
+
+    internal fun keyFor(bytes: ByteArray): String {
+        val sampleStep = (bytes.size / 64).coerceAtLeast(1)
+        var h = bytes.size
+        var i = 0
+        while (i < bytes.size) {
+            h = h * 31 + bytes[i].toInt()
+            i += sampleStep
+        }
+        return "${bytes.size}:$h"
+    }
+
+    internal fun peek(key: String): Entry? = synchronized(cache) { cache[key] }
+
+    internal fun put(key: String, entry: Entry) {
+        synchronized(cache) {
+            cache[key] = entry
+        }
+    }
+
+    fun clearAll() {
+        synchronized(cache) {
+            cache.clear()
+        }
+    }
+}
 
 /**
  * Injects adaptive Light/Dark Antigravity theme CSS variables and responsive viewport meta
@@ -361,6 +412,7 @@ fun SandboxedHtmlWidgetWebView(
 ) {
     val context = LocalContext.current
     val style = LocalPocketIonStyle.current
+    val isParentListScrolling = LocalIsParentListScrolling.current
     var pooledEntryRef by remember { mutableStateOf<AndroidInlineWebViewPool.PooledEntry?>(null) }
     var standaloneWebViewRef by remember { mutableStateOf<WebView?>(null) }
     val signature = remember(htmlContent, remoteUrl, isDarkMode) {
@@ -466,7 +518,7 @@ fun SandboxedHtmlWidgetWebView(
                 client.allowedRemoteUrl = remoteUrl
                 client.onExternalUrl = openExternalUrl
             }
-            if (lastLoadedSignature != signature) {
+            if (lastLoadedSignature != signature && (allowInternalScroll || !isParentListScrolling)) {
                 lastLoadedSignature = signature
                 when {
                     !htmlContent.isNullOrEmpty() -> {
@@ -767,14 +819,23 @@ private fun PdfInlineThumbnailStrip(
     val context = LocalContext.current
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    var thumbnails by remember(pdfBytes) { mutableStateOf<List<ImageBitmap>>(emptyList()) }
-    var totalPages by remember(pdfBytes) { mutableIntStateOf(0) }
-    var isRendering by remember(pdfBytes) { mutableStateOf(true) }
+    val pdfCacheKey = remember(pdfBytes) { AndroidPdfThumbnailCache.keyFor(pdfBytes) }
+    val initialCached = remember(pdfCacheKey) { AndroidPdfThumbnailCache.peek(pdfCacheKey) }
+    var thumbnails by remember(pdfCacheKey) { mutableStateOf(initialCached?.thumbnails ?: emptyList()) }
+    var totalPages by remember(pdfCacheKey) { mutableIntStateOf(initialCached?.totalPages ?: 0) }
+    var isRendering by remember(pdfCacheKey) { mutableStateOf(initialCached == null) }
     val sizeLabel = remember(pdfBytes.size) {
         Formatter.formatShortFileSize(context, pdfBytes.size.toLong())
     }
 
-    LaunchedEffect(pdfBytes) {
+    LaunchedEffect(pdfCacheKey) {
+        val cached = AndroidPdfThumbnailCache.peek(pdfCacheKey)
+        if (cached != null) {
+            thumbnails = cached.thumbnails
+            totalPages = cached.totalPages
+            isRendering = false
+            return@LaunchedEffect
+        }
         isRendering = true
         val (thumbs, count) = withContext(Dispatchers.IO) {
             var tempFile: File? = null
@@ -810,6 +871,9 @@ private fun PdfInlineThumbnailStrip(
                 runCatching { pfd?.close() }
                 runCatching { tempFile?.delete() }
             }
+        }
+        if (thumbs.isNotEmpty() && count > 0) {
+            AndroidPdfThumbnailCache.put(pdfCacheKey, AndroidPdfThumbnailCache.Entry(thumbs, count))
         }
         thumbnails = thumbs
         totalPages = count

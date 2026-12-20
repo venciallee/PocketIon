@@ -165,6 +165,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceMoreLoader
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
 import dev.antigravity.android.core.ui.components.LocalEmbedWorkspaceUri
+import dev.antigravity.android.core.ui.components.LocalIsParentListScrolling
 import dev.antigravity.android.core.ui.components.LocalOpenSwarmBoardHandler
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
@@ -571,7 +572,13 @@ fun CascadeChatScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
-    val chatState by coordinator.chatState.collectAsStateWithLifecycle()
+    val chatScrollGate = remember(coordinator) { ChatScrollLiveUpdateGate() }
+    val chatState by remember(coordinator, chatScrollGate) {
+        chatScrollGate.gatedFlow(
+            source = coordinator.chatState,
+            isVerificationMode = { coordinator.isVerificationMode },
+        )
+    }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.chatState.value })
     val pendingApprovalChecks by coordinator.pendingApprovalChecks.collectAsStateWithLifecycle()
     val syncProjects by remember(coordinator) {
         coordinator.syncState.map { it.projects }.distinctUntilChanged()
@@ -781,6 +788,9 @@ fun CascadeChatScreen(
     val permissionLabel = activePermissionPreset.localizedTitle(lang)
     val voiceController = rememberVoiceDictationController()
     var isAutoScrollPinnedToBottom by remember(activeCascadeId) { mutableStateOf(true) }
+    LaunchedEffect(isAutoScrollPinnedToBottom) {
+        chatScrollGate.setPinnedToBottom(isAutoScrollPinnedToBottom)
+    }
     var userSendScrollNonce by remember(activeCascadeId) { mutableIntStateOf(0) }
     var pendingRevertStepIndex by remember(activeCascadeId) { mutableStateOf<Int?>(null) }
     var revertConversationOnlyPref by remember { mutableStateOf(false) }
@@ -1050,9 +1060,12 @@ fun CascadeChatScreen(
 
     // Automatically flush the next queued follow-up once the active turn finishes and target host is online,
     // without touching any in-progress draft in the composer.
+    val hasQueuedOutboxSteps = remember(chatState.activeSteps) {
+        chatState.activeSteps.any { it.isQueuedInOutbox }
+    }
     val hasPendingOrFailedSendForActive = chatState.retryingOutboxByCascadeId.containsKey(activeCascadeId) ||
         chatState.lastFailedSendByCascadeId.containsKey(activeCascadeId) ||
-        chatState.activeSteps.any { it.isQueuedInOutbox }
+        hasQueuedOutboxSteps
     LaunchedEffect(
         activeCascadeId,
         isCascadeStreaming,
@@ -2613,6 +2626,9 @@ fun CascadeChatScreen(
         var wasPromotedFromSilentPrefetch by remember(activeCascadeId) { mutableStateOf(false) }
         var activeRemoteRequestRange by remember(activeCascadeId) { mutableStateOf<StepInterval?>(null) }
         var isExplicitRemoteRevealPending by remember(activeCascadeId) { mutableStateOf(false) }
+        LaunchedEffect(isExplicitRemoteRevealPending) {
+            chatScrollGate.setExplicitRevealPending(isExplicitRemoteRevealPending)
+        }
         var failedEarlierServerHistoryBeforeStepIndex by remember(activeCascadeId) { mutableStateOf<Int?>(null) }
         var earlierServerHistoryErrorMessage by remember(activeCascadeId) { mutableStateOf<String?>(null) }
         var hasConfirmedReachedEarliestInSession by remember(activeCascadeId) { mutableStateOf(false) }
@@ -2824,21 +2840,22 @@ fun CascadeChatScreen(
             (activeStepsSnapshot.isEmpty() ||
                 (activeStepsSnapshot.firstOrNull()?.stepIndex ?: 0) > 0 ||
                 activeStepsSnapshot.all { it.type == CortexStepType.USER_INPUT })
-        val contiguousLocalPrefix = remember(
+        val contiguousLocalPrefixStructure = remember(
             projectionVersionKey,
             hiddenPrefixCount,
             chatState.expandedEvidenceGroupIds,
-            viewportScrollTracker.currentEstimatedRowHeightDp,
         ) {
-            estimateContiguousHiddenLocalHeightDp(
+            computeContiguousHiddenLocalStructure(
                 allSteps = activeStepsSnapshot,
                 displayItems = displayItems,
                 hiddenPrefixCount = hiddenPrefixCount,
-                estimatedRowHeightDp = viewportScrollTracker.currentEstimatedRowHeightDp,
                 expandedEvidenceGroupIds = chatState.expandedEvidenceGroupIds,
                 initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
             )
         }
+        val contiguousLocalPrefix = contiguousLocalPrefixStructure.toMetrics(
+            estimatedRowHeightDp = viewportScrollTracker.currentEstimatedRowHeightDp,
+        )
         val hasUnloadedServerHistoryPrefix = activePendingDraft == null &&
             !coordinator.isVerificationMode &&
             !isUnsentLocalDraft &&
@@ -3115,6 +3132,13 @@ fun CascadeChatScreen(
                     ) return
                     var beforeIdx = decision.beforeStepIndex
                     if (beforeIdx <= 0) return
+                    if (isSpeculative && (
+                            remoteRelayTracker.isBoundaryAlreadySpeculativelyCached(beforeIdx) ||
+                                coordinator.cachedContiguousFloorBefore(targetCid, beforeIdx) < beforeIdx
+                            )
+                    ) {
+                        return
+                    }
                     if (!isSpeculative && decision.reason == "supersede_incompatible_speculative") {
                         val supersededBefore = remoteRelayTracker.inFlightBeforeStepIndex
                         val supersededScope = remoteRelayTracker.inFlightScopeKey
@@ -4018,6 +4042,20 @@ fun CascadeChatScreen(
                 }
             } else {
                 val listState = rememberLazyListState()
+                var isChatListScrollingForMedia by remember(activeCascadeId, listState) { mutableStateOf(false) }
+                LaunchedEffect(activeCascadeId, listState) {
+                    snapshotFlow { listState.isScrollInProgress }
+                        .distinctUntilChanged()
+                        .collect { scrolling ->
+                            isChatListScrollingForMedia = scrolling
+                            chatScrollGate.setScrolling(scrolling)
+                        }
+                }
+                DisposableEffect(activeCascadeId, listState) {
+                    onDispose {
+                        chatScrollGate.setScrolling(false)
+                    }
+                }
                 var anchoredCascadeId by remember { mutableStateOf<String?>(null) }
                 val isContentOccludedBelowComposer by rememberIsLazyListContentOccludedBelow(listState)
                 val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
@@ -5017,12 +5055,56 @@ fun CascadeChatScreen(
                 val activeTurnStartedAtEpochMs = remember(projectionVersionKey) {
                     CascadeDisplayItem.activeTurnStartedAtEpochMs(displayItems)
                 }
+                val runCommandStepsByIndex = remember(projectionVersionKey) {
+                    val steps = chatState.activeSteps
+                    val map = HashMap<Int, CascadeStep>()
+                    for (s in steps) {
+                        if (s.runCommand != null) {
+                            map[s.stepIndex] = s
+                        }
+                    }
+                    map
+                }
+                val terminalErrorStepIndex = remember(projectionVersionKey) {
+                    val lastRenderable = chatState.activeSteps.lastOrNull { it.hasRenderableChatContent }
+                    if (lastRenderable != null &&
+                        (lastRenderable.isErrorMessageStep || lastRenderable.status == CortexStepStatus.ERROR)
+                    ) {
+                        lastRenderable.stepIndex
+                    } else {
+                        null
+                    }
+                }
+                val supersededWaitingStepIds = remember(projectionVersionKey, pendingOptimisticStepIndices) {
+                    val steps = chatState.activeSteps
+                    var hasWaiting = false
+                    for (s in steps) {
+                        if (s.isWaitingForUser && !s.isSubagentWaitingStep) {
+                            hasWaiting = true
+                            break
+                        }
+                    }
+                    if (!hasWaiting) {
+                        emptySet()
+                    } else {
+                        val out = HashSet<String>()
+                        for (s in steps) {
+                            if (s.isWaitingForUser && !s.isSubagentWaitingStep &&
+                                CascadeStep.isSupersededWaitingStep(s, steps, pendingOptimisticStepIndices)
+                            ) {
+                                out.add(s.id)
+                            }
+                        }
+                        out
+                    }
+                }
 
                 CompositionLocalProvider(
                     LocalEmbedResourceResolver provides embedResourceResolver,
                     LocalEmbedResourceMoreLoader provides embedResourceMoreLoader,
                     LocalEmbedWorkspaceUri provides activeSummary?.workspaceUri,
                     LocalOpenSwarmBoardHandler provides onOpenSwarmBoard,
+                    LocalIsParentListScrolling provides isChatListScrollingForMedia,
                 ) {
                 LazyColumn(
                     state = listState,
@@ -5153,7 +5235,7 @@ fun CascadeChatScreen(
                                 }
                                 EvidenceStepVirtualizedRow(
                                     step = row.step,
-                                    outputSource = dev.antigravity.shared.model.StepDisplayPathFormatter.outputSource(row.step, chatState.activeSteps),
+                                    outputSource = dev.antigravity.shared.model.StepDisplayPathFormatter.outputSource(row.step, runCommandStepsByIndex),
                                     position = row.position,
                                     onOpenFileDiff = onOpenFileDiff,
                                     onOpenPlanReview = onOpenPlanReview,
@@ -5241,16 +5323,12 @@ fun CascadeChatScreen(
                                         }
                                     },
                                     isTerminalError = (step.isErrorMessageStep || step.showsStepError) &&
-                                        CascadeStep.isTerminalErrorStep(chatState.activeSteps, step.stepIndex),
+                                        terminalErrorStepIndex == step.stepIndex,
                                     canRetryError = !isCascadeStreaming &&
                                         (step.isErrorMessageStep || step.showsStepError) &&
-                                        CascadeStep.canRetryErrorStep(chatState.activeSteps, step.stepIndex),
+                                        terminalErrorStepIndex == step.stepIndex,
                                     isVerificationMode = coordinator.isVerificationMode,
-                                    isSupersededWaiting = CascadeStep.isSupersededWaitingStep(
-                                        step,
-                                        chatState.activeSteps,
-                                        pendingOptimisticStepIndices,
-                                    ),
+                                    isSupersededWaiting = step.id in supersededWaitingStepIds,
                                     isDockedLiveApproval = !coordinator.isVerificationMode &&
                                         step.effectiveRequestedInteraction != null,
                                     onRetryErrorTurn = {

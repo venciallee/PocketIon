@@ -81,6 +81,8 @@ import dev.antigravity.shared.model.DiffLine
 import dev.antigravity.shared.model.FilePatchDiff
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private enum class SingleFileDisplayMode {
@@ -111,18 +113,28 @@ fun SingleFileDiffSheet(
     val spacing = style.spacing
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val chatState by coordinator.chatState.collectAsStateWithLifecycle()
+    val chatSlice by remember(coordinator) {
+        coordinator.chatState
+            .map { it.activeCascadeId to it.activeSteps }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = remember(coordinator) {
+            coordinator.chatState.value.let { it.activeCascadeId to it.activeSteps }
+        },
+    )
+    val activeCascadeId = chatSlice.first
+    val activeSteps = chatSlice.second
     val reviewState by coordinator.reviewStore.state.collectAsStateWithLifecycle()
 
-    val matchedStep = remember(chatState.activeSteps, filePath, stepIndex) {
+    val matchedStep = remember(activeSteps, filePath, stepIndex) {
         if (stepIndex != null) {
-            chatState.activeSteps.firstOrNull { it.stepIndex == stepIndex }
+            activeSteps.firstOrNull { it.stepIndex == stepIndex }
         } else {
             null
         } ?: if (CodeActionPayload.isPlaceholderUri(filePath)) {
             null
         } else {
-            chatState.activeSteps.lastOrNull { step ->
+            activeSteps.lastOrNull { step ->
                 step.codeAction?.let { it.hasResolvedFilePath && FilePatchDiff.matchesFilePath(it.targetFileUri, filePath) } == true ||
                     step.viewFile?.let { FilePatchDiff.matchesFilePath(it.fileUri, filePath) } == true
             }
@@ -156,27 +168,27 @@ fun SingleFileDiffSheet(
             }
         }
     }
-    val matchedCodeAction = remember(matchedStep, chatState.activeSteps, effectiveFilePath, hasValidFilePath) {
+    val matchedCodeAction = remember(matchedStep, activeSteps, effectiveFilePath, hasValidFilePath) {
         matchedStep?.codeAction ?: if (!hasValidFilePath) {
             null
         } else {
-            chatState.activeSteps.asReversed()
+            activeSteps.asReversed()
                 .mapNotNull { it.codeAction }
                 .firstOrNull { it.hasResolvedFilePath && FilePatchDiff.matchesFilePath(it.targetFileUri, effectiveFilePath) }
         }
     }
-    val matchedViewFile = remember(matchedStep, chatState.activeSteps, effectiveFilePath, hasValidFilePath) {
+    val matchedViewFile = remember(matchedStep, activeSteps, effectiveFilePath, hasValidFilePath) {
         matchedStep?.viewFile ?: if (!hasValidFilePath) {
             null
         } else {
-            chatState.activeSteps.asReversed()
+            activeSteps.asReversed()
                 .mapNotNull { it.viewFile }
                 .firstOrNull { FilePatchDiff.matchesFilePath(it.fileUri, effectiveFilePath) }
         }
     }
 
-    val synthesizedDiffs = remember(chatState.activeSteps) {
-        FilePatchDiff.synthesizeFromSteps(chatState.activeSteps)
+    val synthesizedDiffs = remember(activeSteps) {
+        FilePatchDiff.synthesizeFromSteps(activeSteps)
     }
     val effectiveDiffs = remember(reviewState.diffs, synthesizedDiffs, coordinator.isVerificationMode) {
         if (reviewState.diffs.isNotEmpty() || coordinator.isVerificationMode) {
@@ -248,7 +260,7 @@ fun SingleFileDiffSheet(
     val latestResolvedTextContent by rememberUpdatedState(resolvedTextContent)
     val latestHasValidFilePath by rememberUpdatedState(hasValidFilePath)
     val loadIfNeeded: suspend (Boolean) -> Unit = { forceTurnDiffReload ->
-        val cascadeId = chatState.activeCascadeId
+        val cascadeId = activeCascadeId
         try {
             if (!coordinator.isVerificationMode && cascadeId.isNotBlank()) {
                 loadFailure = null
@@ -274,7 +286,7 @@ fun SingleFileDiffSheet(
                     coordinator.reviewStore.refreshTurnDiff(
                         client = coordinator.connectionStore.activeClient(),
                         cascadeId = cascadeId,
-                        fallbackSteps = chatState.activeSteps,
+                        fallbackSteps = coordinator.chatState.value.activeSteps,
                         instanceUuidOverride = matchedSummary?.originInstanceUuid,
                         isCloudHint = matchedSummary?.isCloud == true,
                     )
@@ -293,7 +305,7 @@ fun SingleFileDiffSheet(
         }
     }
 
-    LaunchedEffect(filePath, stepIndex, chatState.activeCascadeId) {
+    LaunchedEffect(filePath, stepIndex, activeCascadeId) {
         loadIfNeeded(false)
     }
     val isLoading = isLoadingRemote || reviewState.isLoadingTurnDiff ||
@@ -613,7 +625,7 @@ fun SingleFileDiffSheet(
                         .fillMaxWidth()
                         .background(colors.surfaceElevated)
                         .clickable {
-                            coordinator.reviewStore.hydrateFromStepsIfEmpty(chatState.activeSteps)
+                            coordinator.reviewStore.hydrateFromStepsIfEmpty(coordinator.chatState.value.activeSteps)
                             coordinator.reviewStore.selectDiffFileByPath(displayPath)
                             onDismiss()
                             onOpenFullReview()
@@ -734,7 +746,7 @@ internal fun UnifiedDiffCodeRow(
     }
 
     val highlightedCode = remember(line.text, line.wordHighlightRange, line.kind, colors) {
-        buildSyntaxHighlightedDiffLine(line, colors)
+        AndroidDiffLineHighlightCache.getOrCompute(line, colors)
     }
 
     Row(
@@ -821,6 +833,48 @@ private val DIFF_SYNTAX_KEYWORDS: Set<String> = setOf(
 private val DIFF_SYNTAX_TYPES: Set<String> = setOf(
     "float64", "string", "bool", "int", "Time", "Mutex", "Limiter", "Router", "String", "Int", "Bool",
 )
+
+/**
+ * Bounded cross-scroll cache for syntax-highlighted diff lines shared by [TurnDiffReviewScreen]
+ * and [SingleFileDiffSheet] (parity with iOS `DiffLineHighlightCache`), preventing per-row
+ * re-tokenization while flinging through multi-file code diffs.
+ */
+internal object AndroidDiffLineHighlightCache {
+    private const val MAX_ENTRIES = 2_048
+    private val cache = object : LinkedHashMap<String, AnnotatedString>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AnnotatedString>?): Boolean =
+            size > MAX_ENTRIES
+    }
+
+    fun getOrCompute(
+        line: DiffLine,
+        colors: AntigravityExtendedColors,
+    ): AnnotatedString {
+        if (line.text.length > 2_048) {
+            return buildSyntaxHighlightedDiffLine(line, colors)
+        }
+        val key = "${colors.isDark}|${line.kind.ordinal}|${line.wordHighlightRange.orEmpty()}|${line.text}"
+        synchronized(cache) {
+            cache[key]?.let { return it }
+        }
+        val built = buildSyntaxHighlightedDiffLine(line, colors)
+        synchronized(cache) {
+            cache[key] = built
+        }
+        return built
+    }
+
+    fun peekForTesting(line: DiffLine, colors: AntigravityExtendedColors): AnnotatedString? {
+        val key = "${colors.isDark}|${line.kind.ordinal}|${line.wordHighlightRange.orEmpty()}|${line.text}"
+        return synchronized(cache) { cache[key] }
+    }
+
+    fun clearAll() {
+        synchronized(cache) {
+            cache.clear()
+        }
+    }
+}
 
 internal fun buildSyntaxHighlightedDiffLine(
     line: DiffLine,

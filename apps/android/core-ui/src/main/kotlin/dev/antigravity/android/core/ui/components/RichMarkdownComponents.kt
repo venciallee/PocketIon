@@ -125,6 +125,76 @@ object AndroidMarkdownAstCache {
     }
 }
 
+/**
+ * Bounded cross-recomposition cache for Markdown table column widths (in dp) so scrolling
+ * back past Markdown tables in `LazyColumn` avoids synchronous multi-cell `TextMeasurer` passes.
+ */
+object AndroidMarkdownTableWidthCache {
+    private const val MAX_ENTRIES = 128
+    private val cache = object : LinkedHashMap<String, List<Float>>(MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Float>>?): Boolean =
+            size > MAX_ENTRIES
+    }
+
+    fun getOrCompute(key: String, compute: () -> List<Float>): List<Float> {
+        synchronized(cache) {
+            cache[key]?.let { return it }
+        }
+        val computed = compute()
+        synchronized(cache) {
+            cache[key] = computed
+        }
+        return computed
+    }
+
+    fun peekForTesting(key: String): List<Float>? = synchronized(cache) { cache[key] }
+
+    fun clearAll() {
+        synchronized(cache) {
+            cache.clear()
+        }
+    }
+}
+
+/**
+ * Bounded cross-recomposition cache for syntax-highlighted Markdown code blocks so scrolling
+ * back past code cards in `LazyColumn` skips repeated regex tokenization on the main thread.
+ */
+object AndroidHighlightedCodeCache {
+    private const val MAX_ENTRIES = 128
+    private val cache = object : LinkedHashMap<String, AnnotatedString>(MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AnnotatedString>?): Boolean =
+            size > MAX_ENTRIES
+    }
+
+    fun getOrCompute(
+        code: String,
+        language: String,
+        isDark: Boolean,
+        compute: () -> AnnotatedString,
+    ): AnnotatedString {
+        // Skip caching massive multi-megabyte dumps to preserve memory headroom.
+        if (code.length > 32_768) return compute()
+        val key = "$isDark|$language|${code.length}|${code.hashCode()}"
+        synchronized(cache) {
+            cache[key]?.let { cached ->
+                if (cached.text == code) return cached
+            }
+        }
+        val computed = compute()
+        synchronized(cache) {
+            cache[key] = computed
+        }
+        return computed
+    }
+
+    fun clearAll() {
+        synchronized(cache) {
+            cache.clear()
+        }
+    }
+}
+
 @Composable
 fun PocketIonMarkdownContentView(
     markdown: String,
@@ -564,19 +634,46 @@ fun PocketIonMarkdownTableCard(
         }
     }
 
-    val columnWidths = remember(headerTexts, rowTexts, density) {
-        List(columnCount) { col ->
-            val headerW = measureAnnotatedWidthPx(textMeasurer, headerTexts[col], headerStyle)
-            val bodyW = rowTexts.maxOfOrNull { row ->
-                measureAnnotatedWidthPx(
-                    textMeasurer,
-                    row[col],
-                    if (numericColumns[col]) monoCellStyle else cellStyle,
-                )
-            } ?: 0f
-            val contentDp = with(density) { maxOf(headerW, bodyW).toDp() }
-            (contentDp + cellHorizontalPadding * 2 + 8.dp).coerceIn(minColWidth, maxColWidth)
+    val tableWidthCacheKey = remember(table.headers, table.rows, columnCount, density.density, density.fontScale) {
+        buildString {
+            append(columnCount)
+            append('|')
+            append(density.density)
+            append('|')
+            append(density.fontScale)
+            append('|')
+            append(table.headers.size)
+            append('|')
+            append(table.rows.size)
+            append('|')
+            for (h in table.headers) {
+                for (inline in h) append(inline.plainText)
+                append('\u001F')
+            }
+            for (row in table.rows) {
+                for (cell in row) {
+                    for (inline in cell) append(inline.plainText)
+                    append('\u001F')
+                }
+                append('\u001E')
+            }
         }
+    }
+    val columnWidths = remember(tableWidthCacheKey, headerTexts, rowTexts, density) {
+        AndroidMarkdownTableWidthCache.getOrCompute(tableWidthCacheKey) {
+            List(columnCount) { col ->
+                val headerW = measureAnnotatedWidthPx(textMeasurer, headerTexts[col], headerStyle)
+                val bodyW = rowTexts.maxOfOrNull { row ->
+                    measureAnnotatedWidthPx(
+                        textMeasurer,
+                        row[col],
+                        if (numericColumns[col]) monoCellStyle else cellStyle,
+                    )
+                } ?: 0f
+                val contentDp = with(density) { maxOf(headerW, bodyW).toDp() }
+                (contentDp + cellHorizontalPadding * 2 + 8.dp).coerceIn(minColWidth, maxColWidth).value
+            }
+        }.map { it.dp }
     }
     val totalTableWidth = columnWidths.fold(0.dp) { acc, w -> acc + w }
 
@@ -677,7 +774,13 @@ fun PocketIonMarkdownCodeBlockCard(
     val syntheticFilePath = remember(normalizedLang) { syntheticFilePathForLanguage(normalizedLang) }
     val trimmedCode = remember(code) { code.trimEnd('\n') }
     val highlighted = remember(trimmedCode, normalizedLang, colors) {
-        highlightCodeAnnotatedString(trimmedCode, normalizedLang, colors)
+        AndroidHighlightedCodeCache.getOrCompute(
+            code = trimmedCode,
+            language = normalizedLang,
+            isDark = colors.isDark,
+        ) {
+            highlightCodeAnnotatedString(trimmedCode, normalizedLang, colors)
+        }
     }
 
     var wrapLines by remember { mutableStateOf(false) }

@@ -75,6 +75,10 @@ object AppGraph {
         )
         if (pressureCode >= 1) {
             dev.antigravity.android.core.ui.components.AndroidMarkdownAstCache.clearAll()
+            dev.antigravity.android.core.ui.components.AndroidMarkdownTableWidthCache.clearAll()
+            dev.antigravity.android.core.ui.components.AndroidHighlightedCodeCache.clearAll()
+            dev.antigravity.android.core.ui.components.AndroidPdfThumbnailCache.clearAll()
+            dev.antigravity.android.ui.review.AndroidDiffLineHighlightCache.clearAll()
         }
         coordinatorInstance?.handleMemoryPressure(pressureCode)
     }
