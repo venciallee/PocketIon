@@ -92,6 +92,7 @@ public struct RemotePairingViewController: View {
     @State private var didCopyDiagnostics: Bool = false
     @State private var isShowingAboutLocal: Bool = false
     @State private var activeSubpage: SettingsSubpage? = nil
+    @State private var showVersionsGuideSheet: Bool = false
     @State private var liveActivitiesEnabled: Bool = true
     @State private var showCommandInDynamicIsland: Bool = false
     @State private var didLoadLiveActivityDefaults: Bool = false
@@ -258,26 +259,8 @@ public struct RemotePairingViewController: View {
                     settingsConnectionRecoveryStrip(conn: conn)
                 }
 
-                // 1. Connection (`Hosts & Connection` — Boards 121–123)
-                PocketIonSectionEyebrow(lang.t("Connection", "连接与主机"))
-                PocketIonGroupedCard {
-                    Button {
-                        AntigravityHaptics.selection()
-                        activeSubpage = .hosts
-                    } label: {
-                        hostsRootSummaryRow(
-                            symbol: hostLeadingSymbol,
-                            slot: conn.heroSlot,
-                            subtitle: hostSubtitleValue
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("row-settings-hosts")
-                }
-
-                // 2. General (`Appearance` + `Language`)
-                PocketIonSectionEyebrow(lang.t("General", "通用"))
-                    .padding(.top, PocketIonSpacing.s2)
+                // 1. Preferences (`Appearance`, `Language`, `Notifications & live progress` — UE v2-ds-settings-3)
+                PocketIonSectionEyebrow(lang.t("Preferences", "偏好设置"))
                 PocketIonGroupedCard {
                     settingsNavigationRow(
                         title: lang.t("Appearance", "外观"),
@@ -298,10 +281,21 @@ public struct RemotePairingViewController: View {
                     ) {
                         activeSubpage = .language
                     }
+
+                    PocketIonInsetDivider()
+
+                    settingsNavigationRow(
+                        title: lang.t("Notifications & live progress", "通知与实时进度"),
+                        value: notificationsSummary,
+                        leading: .badge(systemName: "bell.fill", slot: .coral),
+                        accessibilityId: "row-settings-notifications"
+                    ) {
+                        activeSubpage = .notifications
+                    }
                 }
 
-                // 3. Agent & alerts (`Permissions`, `Notifications & live progress`, `Mid-turn messages`)
-                PocketIonSectionEyebrow(lang.t("Agent & alerts", "代理与提醒"))
+                // 2. Agent (`Permissions`, `Mid-turn messages` — UE v2-ds-settings-3)
+                PocketIonSectionEyebrow(lang.t("Agent", "代理"))
                     .padding(.top, PocketIonSpacing.s2)
                 PocketIonGroupedCard {
                     settingsNavigationRow(
@@ -316,17 +310,6 @@ public struct RemotePairingViewController: View {
                     PocketIonInsetDivider()
 
                     settingsNavigationRow(
-                        title: lang.t("Notifications & live progress", "通知与实时进度"),
-                        value: notificationsSummary,
-                        leading: .badge(systemName: "bell.fill", slot: .coral),
-                        accessibilityId: "row-settings-notifications"
-                    ) {
-                        activeSubpage = .notifications
-                    }
-
-                    PocketIonInsetDivider()
-
-                    settingsNavigationRow(
                         title: lang.t("Mid-turn messages", "运行中消息"),
                         value: midTurnSummary,
                         leading: .badge(systemName: "clock.arrow.circlepath", slot: .ionBlue),
@@ -336,7 +319,28 @@ public struct RemotePairingViewController: View {
                     }
                 }
 
-                // 4. Help & about (`Feedback`, `Rate PocketIon`, `About PocketIon`)
+                // 3. System (`Hosts & Connection`, `Versions`, `Help & about` — UE v2-ds-settings-3)
+                PocketIonSectionEyebrow(lang.t("System", "系统"))
+                    .padding(.top, PocketIonSpacing.s2)
+                PocketIonGroupedCard {
+                    Button {
+                        AntigravityHaptics.selection()
+                        activeSubpage = .hosts
+                    } label: {
+                        hostsRootSummaryRow(
+                            symbol: hostLeadingSymbol,
+                            slot: conn.heroSlot,
+                            subtitle: hostSubtitleValue
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("row-settings-hosts")
+
+                    PocketIonInsetDivider()
+
+                    settingsVersionsRow
+                }
+
                 aboutPocketIonEntryCard
                     .padding(.top, PocketIonSpacing.s2)
 
@@ -1728,6 +1732,83 @@ public struct RemotePairingViewController: View {
     }
 
     // MARK: - Help & About Section (Boards 121–123)
+
+    private var settingsVersionsRow: some View {
+        let assessment = store.desktopVersionCompatibility
+        let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        let subtitle: String = {
+            switch assessment.settingsStatus {
+            case .compatible:
+                return lang.t(
+                    "Antigravity \(assessment.serverVersion ?? "–") · app \(appVer)",
+                    "Antigravity \(assessment.serverVersion ?? "–") · 手机端 \(appVer)"
+                )
+            case .updatePC:
+                return lang.t(
+                    "Antigravity \(assessment.serverVersion ?? "–") · recommended \(assessment.range.maxVerifiedDesktopVersion)",
+                    "Antigravity \(assessment.serverVersion ?? "–") · 建议 \(assessment.range.maxVerifiedDesktopVersion)"
+                )
+            case .updateApp:
+                return lang.t(
+                    "Antigravity \(assessment.serverVersion ?? "–") · newer than tested",
+                    "Antigravity \(assessment.serverVersion ?? "–") · 高于已验证版本"
+                )
+            case .checkVersions:
+                return lang.t("Antigravity version unknown", "桌面端版本未知")
+            }
+        }()
+        let statusLabel: String = {
+            switch assessment.settingsStatus {
+            case .compatible: return lang.t("Compatible", "兼容")
+            case .updatePC: return lang.t("Update PC", "升级电脑端")
+            case .updateApp: return lang.t("Update app", "更新手机端")
+            case .checkVersions: return lang.t("Check versions", "检查版本")
+            }
+        }()
+        let statusColor: Color = {
+            switch assessment.settingsStatus {
+            case .compatible: return Color(red: 0.06, green: 0.73, blue: 0.51)
+            case .updatePC: return Color(red: 0.96, green: 0.62, blue: 0.04)
+            case .updateApp: return AntigravityTheme.inkPrimary
+            case .checkVersions: return AntigravityTheme.inkSecondary
+            }
+        }()
+        return Button {
+            AntigravityHaptics.selection()
+            showVersionsGuideSheet = true
+        } label: {
+            PocketIonListRow(
+                leading: .badge(systemName: "info.circle.fill", slot: .neutral),
+                title: lang.t("Versions", "版本兼容"),
+                subtitle: subtitle
+            ) {
+                HStack(spacing: 6) {
+                    Text(statusLabel)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(statusColor)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkMuted)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("row-settings-versions")
+        .sheet(isPresented: $showVersionsGuideSheet) {
+            DesktopCompatUpdateGuideSheet(
+                assessment: store.desktopVersionCompatibility,
+                hostName: store.activeHost.hostname,
+                appVersion: appVer,
+                lang: lang,
+                onRetryCheck: {
+                    Task { await store.refreshHostCapabilitiesFromClient() }
+                }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
 
     private var aboutPocketIonEntryCard: some View {
         let hasUpdate = store.latestAppUpdateResult?.isUpdateAvailable == true

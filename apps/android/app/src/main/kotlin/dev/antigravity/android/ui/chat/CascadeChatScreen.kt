@@ -180,6 +180,8 @@ import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTa
 import dev.antigravity.android.core.ui.components.rememberIsLazyListContentOccludedBelow
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.shared.protocol.DesktopVersionCompatibilityEvaluator
+import dev.antigravity.android.BuildConfig
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
@@ -603,6 +605,8 @@ fun CascadeChatScreen(
     // Keep per-keystroke composer edits local and debounce store writes (180ms) so typing
     // never forces full-store StateFlow emissions across unrelated chat observers on every key.
     var localDraftText by remember(activeCascadeId) { mutableStateOf(chatState.draftInputText) }
+    var dismissedCompatKeys by remember { mutableStateOf(setOf<String>()) }
+    var showCompatGuideSheet by remember { mutableStateOf(false) }
     var hasPendingLocalDraftEdit by remember(activeCascadeId) { mutableStateOf(false) }
     LaunchedEffect(chatState.draftInputText) {
         if (chatState.draftInputText != localDraftText) {
@@ -2274,6 +2278,53 @@ fun CascadeChatScreen(
                             )
                         }
                     }
+                }
+                val compatAssessment = remember(
+                    connectionState.activeHost?.version,
+                    connectionState.activeHost?.isOnline,
+                    connectionState.isLiveBackendConnected,
+                    chatState.stepLoadErrorText,
+                ) {
+                    DesktopVersionCompatibilityEvaluator.evaluate(
+                        serverVersion = connectionState.activeHost?.version,
+                        isHostOffline = !(connectionState.activeHost?.isOnline ?: false) && !connectionState.isLiveBackendConnected,
+                        triggerError = chatState.stepLoadErrorText,
+                    )
+                }
+                if (!coordinator.isVerificationMode &&
+                    compatAssessment.shouldPresent &&
+                    compatAssessment.dismissKey !in dismissedCompatKeys
+                ) {
+                    val clipboardManager = LocalClipboardManager.current
+                    DesktopCompatBanner(
+                        assessment = compatAssessment,
+                        hostName = connectionState.activeHost?.hostname ?: "MacBook Pro",
+                        lang = LocalAppLanguage.current,
+                        onOpenGuide = { showCompatGuideSheet = true },
+                        onRetry = {
+                            scope.launch { coordinator.reconnectNow() }
+                        },
+                        onCopyDiagnostics = {
+                            val diag = "PocketIon Android ${BuildConfig.VERSION_NAME} | Host ${connectionState.activeHost?.hostname ?: "PC"} (${compatAssessment.serverVersion ?: "unknown"}) | Error: ${compatAssessment.activeProtocolError ?: "none"}"
+                            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(diag))
+                        },
+                        onDismiss = {
+                            dismissedCompatKeys = dismissedCompatKeys + compatAssessment.dismissKey
+                        },
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                    )
+                }
+                if (showCompatGuideSheet) {
+                    DesktopCompatUpdateGuideSheet(
+                        assessment = compatAssessment,
+                        hostName = connectionState.activeHost?.hostname ?: "MacBook Pro",
+                        appVersion = BuildConfig.VERSION_NAME,
+                        lang = LocalAppLanguage.current,
+                        onDismiss = { showCompatGuideSheet = false },
+                        onRetry = {
+                            scope.launch { coordinator.reconnectNow() }
+                        },
+                    )
                 }
                 if (!chatState.forkWarningText.isNullOrBlank()) {
                     Surface(
@@ -5353,6 +5404,42 @@ fun CascadeChatScreen(
                                         }
                                     },
                                     isBackendOnline = canReplayQueuedNow,
+                                    automations = workspaceState.automations,
+                                    onTurnOnAutomation = { autoItem ->
+                                        scope.launch {
+                                            val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
+                                            coordinator.workspaceStore.resumeAutomation(client = rpc, automationId = autoItem.id)
+                                        }
+                                    },
+                                    onPauseAutomation = { autoItem ->
+                                        scope.launch {
+                                            val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
+                                            coordinator.workspaceStore.pauseAutomation(client = rpc, automationId = autoItem.id)
+                                        }
+                                    },
+                                    onRunAutomationNow = { autoItem ->
+                                        scope.launch {
+                                            val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
+                                            coordinator.workspaceStore.runAutomationNow(client = rpc, automationId = autoItem.id)
+                                        }
+                                    },
+                                    onOpenAutomationRun = { autoItem ->
+                                        val runCascadeId = autoItem.recentRuns.firstOrNull()?.cascadeId
+                                        if (!runCascadeId.isNullOrBlank()) {
+                                            onOpenConversation(runCascadeId)
+                                        }
+                                    },
+                                    onCancelAutomationRun = { autoItem ->
+                                        val runCascadeId = autoItem.recentRuns.firstOrNull()?.cascadeId
+                                        if (!runCascadeId.isNullOrBlank()) {
+                                            scope.launch {
+                                                val rpc = coordinator.connectionStore.activeClient()
+                                                if (rpc != null) {
+                                                    runCatching { rpc.cancelCascadeInvocation(runCascadeId) }
+                                                }
+                                            }
+                                        }
+                                    },
                                     onFlushQueuedOutbox = {
                                         scope.launch {
                                             try {

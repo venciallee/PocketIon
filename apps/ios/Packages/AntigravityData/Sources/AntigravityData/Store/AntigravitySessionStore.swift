@@ -1361,8 +1361,13 @@ public final class AntigravitySessionStore {
         )
     }
 
+    /// Per-version dismissed compatibility banner keys (reset automatically when PC or app version changes).
+    public var dismissedCompatibilityKeys: Set<String> = []
+    /// Most recent protocol/send failure message (cleared on successful send/refresh) used for non-blocking version diagnosis.
+    public var lastProtocolCompatibilityError: String? = nil
+
     /// Bidirectional Desktop <-> Mobile version compatibility assessment for the active host.
-    /// Ready for Phase 2 banner/modal UI binding; returns `.compatible` in verification mode or when offline.
+    /// Strictly non-blocking: never locks out chat or approvals by version number alone.
     public var desktopVersionCompatibility: DesktopCompatibilityAssessment {
         guard !isVerificationMode, (hasPairedBackend || isLiveBackendConnected) else {
             return DesktopCompatibilityAssessment(
@@ -1378,9 +1383,28 @@ public final class AntigravitySessionStore {
             serverVersion: activeHost.version,
             isHostOffline: hostOffline,
             capabilityProfile: activeHostCapabilities,
-            recentProtocolError: nil,
+            recentProtocolError: lastProtocolCompatibilityError,
             range: .current
         )
+    }
+
+    public var shouldPresentCompatibilityBanner: Bool {
+        DesktopVersionCompatibilityEvaluator.shouldPresent(
+            desktopVersionCompatibility,
+            dismissedKeys: dismissedCompatibilityKeys
+        )
+    }
+
+    public func dismissCurrentCompatibilityBanner() {
+        if let key = desktopVersionCompatibility.dismissKey {
+            dismissedCompatibilityKeys.insert(key)
+        }
+        lastProtocolCompatibilityError = nil
+    }
+
+    public func recordProtocolCompatibilityError(_ message: String?) {
+        let trimmed = message?.trimmingCharacters(in: .whitespacesAndNewlines)
+        lastProtocolCompatibilityError = (trimmed?.isEmpty == false) ? trimmed : nil
     }
 
     /// Returns `false` once runtime discovery has confirmed the active live Desktop host does not support `capability`.

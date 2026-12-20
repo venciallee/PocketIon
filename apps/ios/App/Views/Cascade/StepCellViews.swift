@@ -2993,9 +2993,25 @@ public struct CascadeStepCellView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                 } else if let prose = step.plannerResponse?.response, !prose.isEmpty {
-                    AntigravityMarkdownView(markdown: prose, variant: .assistant, store: store)
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier("step-prose-\(step.stepIndex)")
+                    VStack(alignment: .leading, spacing: 10) {
+                        AntigravityMarkdownView(markdown: prose, variant: .assistant, store: store)
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("step-prose-\(step.stepIndex)")
+
+                        let referencedAutomations = InChatAutomationMatcher.matchedAutomations(
+                            in: prose,
+                            from: store.automations
+                        )
+                        if !referencedAutomations.isEmpty {
+                            ForEach(referencedAutomations) { automation in
+                                InChatAutomationCardView(
+                                    item: automation,
+                                    store: store,
+                                    lang: store.appearancePreferences.language
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

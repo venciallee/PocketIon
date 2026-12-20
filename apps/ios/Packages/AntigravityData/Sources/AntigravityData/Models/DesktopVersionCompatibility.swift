@@ -20,50 +20,83 @@ public struct DesktopCompatibilityRange: Sendable, Equatable, Codable {
     )
 }
 
+/// Trailing status badge for `Settings › System › Versions` (UE `v2-ds-settings-3`).
+public enum DesktopVersionSettingsStatus: String, Sendable, Equatable {
+    case compatible
+    case updatePC
+    case updateApp
+    case checkVersions
+}
+
 /// Bidirectional version compatibility guidance produced by comparing the connected Desktop host
 /// version, runtime capability profile, and observed protocol errors against PocketIon's verified window.
+///
+/// Product invariant: PocketIon NEVER hard-locks or blocks the user based on version numbers alone.
+/// Chat and approvals always remain usable; version hints are dismissible and protocol errors surface
+/// inline on the failed action.
 public enum DesktopCompatibilityAction: Sendable, Equatable {
     /// Host is compatible (or offline, which is surfaced via connection status rather than version prompts).
     case compatible
-    /// Desktop host is inside the supported window but lacks one or more newer optional capabilities.
+    /// Desktop host is inside the supported window but lacks one or more newer optional capabilities (State A).
     case recommendDesktopUpgrade(serverVersion: String?, missingCapabilities: [HostCapability])
-    /// Desktop host is older than `minSupportedDesktopVersion`; core RPC contract may fail.
+    /// Desktop host is older than `minSupportedDesktopVersion` (State B — non-blocking advisory; escalates
+    /// to an actionable failure explanation only if a core RPC actually fails).
     case requireDesktopUpgrade(serverVersion: String, minRequiredVersion: String)
-    /// Desktop host is newer than `maxVerifiedDesktopVersion`; user should update PocketIon on mobile.
+    /// Desktop host is newer than `maxVerifiedDesktopVersion` (State C — silent in chat when `triggerError == nil`;
+    /// surfaced in `Settings › System › Versions`, or inline if a core RPC fails to decode).
     case recommendMobileUpgrade(serverVersion: String, maxVerifiedVersion: String, triggerError: String?)
-    /// A protocol/handshake error occurred while version is unknown or within range; ask user to verify both sides.
+    /// A protocol/handshake error occurred while version is unknown or within range (State D — neutral Retry + Copy).
     case verifyBothSides(serverVersion: String?, errorSummary: String)
 }
 
-/// Complete compatibility assessment ready for Phase 2 UI binding (banner, modal, or settings diagnostics).
+/// Complete compatibility assessment bound to Settings › System › Versions and non-blocking chat banners/sheets.
 public struct DesktopCompatibilityAssessment: Sendable, Equatable {
     public let action: DesktopCompatibilityAction
+    /// Always `false` under PocketIon's non-blocking policy: version numbers never lock out the user.
     public let isBlocking: Bool
     public let serverVersion: String?
     public let range: DesktopCompatibilityRange
     /// Stable per-version key so non-blocking banners can be dismissed for the current version pair
-    /// and automatically resurface if either side upgrades to a different incompatible version.
+    /// and automatically resurface if either side upgrades to a different version.
     public let dismissKey: String?
+    /// Non-nil when an actual runtime protocol/send error triggered or accompanied this assessment.
+    public let activeProtocolError: String?
 
     public init(
         action: DesktopCompatibilityAction,
-        isBlocking: Bool,
+        isBlocking: Bool = false,
         serverVersion: String?,
         range: DesktopCompatibilityRange,
-        dismissKey: String?
+        dismissKey: String?,
+        activeProtocolError: String? = nil
     ) {
         self.action = action
         self.isBlocking = isBlocking
         self.serverVersion = serverVersion
         self.range = range
         self.dismissKey = dismissKey
+        self.activeProtocolError = activeProtocolError
+    }
+
+    /// Quiet summary badge for `Settings › System › Versions`.
+    public var settingsStatus: DesktopVersionSettingsStatus {
+        switch action {
+        case .compatible:
+            return serverVersion == nil ? .checkVersions : .compatible
+        case .recommendDesktopUpgrade, .requireDesktopUpgrade:
+            return .updatePC
+        case .recommendMobileUpgrade:
+            return .updateApp
+        case .verifyBothSides:
+            return .checkVersions
+        }
     }
 }
 
 /// Pure, deterministic evaluator for bidirectional PC <-> Mobile version compatibility.
 public enum DesktopVersionCompatibilityEvaluator {
 
-    /// Evaluates whether the user should be prompted to upgrade Desktop, upgrade Mobile, check both, or stay silent.
+    /// Evaluates whether to show a non-blocking version hint, an inline failure explanation, or stay silent.
     public static func evaluate(
         serverVersion: String?,
         isHostOffline: Bool = false,
@@ -78,7 +111,8 @@ public enum DesktopVersionCompatibilityEvaluator {
                 isBlocking: false,
                 serverVersion: HostCapabilityProfile.normalizedVersionString(serverVersion),
                 range: range,
-                dismissKey: nil
+                dismissKey: nil,
+                activeProtocolError: nil
             )
         }
 
@@ -101,26 +135,29 @@ public enum DesktopVersionCompatibilityEvaluator {
                         serverVersion: versionStr,
                         minRequiredVersion: range.minSupportedDesktopVersion
                     ),
-                    isBlocking: true,
+                    isBlocking: false,
                     serverVersion: versionStr,
                     range: range,
-                    dismissKey: nil
+                    dismissKey: "pc-old:\(versionStr):\(range.minSupportedDesktopVersion)",
+                    activeProtocolError: effectiveError
                 )
             }
 
             if let maxVer = AntigravitySemVer.parse(range.maxVerifiedDesktopVersion),
                parsedServer > maxVer {
-                let blocking = effectiveError != nil
                 return DesktopCompatibilityAssessment(
                     action: .recommendMobileUpgrade(
                         serverVersion: versionStr,
                         maxVerifiedVersion: range.maxVerifiedDesktopVersion,
                         triggerError: effectiveError
                     ),
-                    isBlocking: blocking,
+                    isBlocking: false,
                     serverVersion: versionStr,
                     range: range,
-                    dismissKey: blocking ? nil : "mobile-upgrade:\(versionStr):\(range.maxVerifiedDesktopVersion)"
+                    dismissKey: effectiveError == nil
+                        ? nil
+                        : "mobile-upgrade:\(versionStr):\(range.maxVerifiedDesktopVersion)",
+                    activeProtocolError: effectiveError
                 )
             }
 
@@ -130,7 +167,8 @@ public enum DesktopVersionCompatibilityEvaluator {
                     isBlocking: false,
                     serverVersion: versionStr,
                     range: range,
-                    dismissKey: "verify-both:\(versionStr)"
+                    dismissKey: "verify-both:\(versionStr)",
+                    activeProtocolError: err
                 )
             }
 
@@ -143,7 +181,8 @@ public enum DesktopVersionCompatibilityEvaluator {
                     isBlocking: false,
                     serverVersion: versionStr,
                     range: range,
-                    dismissKey: "pc-upgrade:\(versionStr):\(missingCapabilities.map(\.rawValue).sorted().joined(separator: ","))"
+                    dismissKey: "pc-upgrade:\(versionStr):\(missingCapabilities.map(\.rawValue).sorted().joined(separator: ","))",
+                    activeProtocolError: nil
                 )
             }
 
@@ -152,7 +191,8 @@ public enum DesktopVersionCompatibilityEvaluator {
                 isBlocking: false,
                 serverVersion: versionStr,
                 range: range,
-                dismissKey: nil
+                dismissKey: nil,
+                activeProtocolError: nil
             )
         }
 
@@ -163,7 +203,8 @@ public enum DesktopVersionCompatibilityEvaluator {
                 isBlocking: false,
                 serverVersion: normalizedVersion,
                 range: range,
-                dismissKey: "verify-both:unknown"
+                dismissKey: "verify-both:unknown",
+                activeProtocolError: err
             )
         }
 
@@ -176,7 +217,8 @@ public enum DesktopVersionCompatibilityEvaluator {
                 isBlocking: false,
                 serverVersion: normalizedVersion,
                 range: range,
-                dismissKey: "pc-upgrade:unknown:\(missingCapabilities.map(\.rawValue).sorted().joined(separator: ","))"
+                dismissKey: "pc-upgrade:unknown:\(missingCapabilities.map(\.rawValue).sorted().joined(separator: ","))",
+                activeProtocolError: nil
             )
         }
 
@@ -185,24 +227,37 @@ public enum DesktopVersionCompatibilityEvaluator {
             isBlocking: false,
             serverVersion: normalizedVersion,
             range: range,
-            dismissKey: nil
+            dismissKey: nil,
+            activeProtocolError: nil
         )
     }
 
-    /// Returns `true` when an assessment should be surfaced to the user given previously dismissed keys.
+    /// Returns `true` when an assessment should surface a non-blocking banner in chat.
+    /// - `.compatible`: never shown.
+    /// - `.recommendMobileUpgrade` without a real `triggerError`: silent in chat (lives quietly in Settings › System › Versions).
+    /// - `.requireDesktopUpgrade`: only shown if not dismissed for this version pair, or when a real protocol error occurred.
     public static func shouldPresent(
         _ assessment: DesktopCompatibilityAssessment,
         dismissedKeys: Set<String>
     ) -> Bool {
-        if case .compatible = assessment.action {
+        switch assessment.action {
+        case .compatible:
             return false
-        }
-        if assessment.isBlocking {
+        case .recommendMobileUpgrade(_, _, let triggerError):
+            guard triggerError != nil else { return false }
+            if let key = assessment.dismissKey {
+                return !dismissedKeys.contains(key)
+            }
             return true
+        case .requireDesktopUpgrade:
+            if assessment.activeProtocolError != nil {
+                return true
+            }
+            guard let key = assessment.dismissKey else { return true }
+            return !dismissedKeys.contains(key)
+        case .recommendDesktopUpgrade, .verifyBothSides:
+            guard let key = assessment.dismissKey else { return true }
+            return !dismissedKeys.contains(key)
         }
-        guard let key = assessment.dismissKey else {
-            return true
-        }
-        return !dismissedKeys.contains(key)
     }
 }

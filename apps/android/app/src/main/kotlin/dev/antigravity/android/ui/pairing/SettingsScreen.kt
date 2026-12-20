@@ -39,6 +39,11 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
+import dev.antigravity.android.ui.chat.DesktopCompatUpdateGuideSheet
+import dev.antigravity.android.ui.chat.versionStatusColor
+import dev.antigravity.shared.protocol.DesktopVersionCompatibilityEvaluator
+import dev.antigravity.shared.protocol.DesktopVersionSettingsStatus
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.NorthEast
@@ -201,6 +206,7 @@ fun SettingsAndCustomizationsScreen(
     var diagnosticsExpanded by rememberSaveable { mutableStateOf(false) }
     var didCopyDiagnostics by remember { mutableStateOf(false) }
     var showRateFallbackSheet by remember { mutableStateOf(false) }
+    var showVersionsGuideSheet by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val distributionChannel = remember(context) { detectAndroidDistributionChannel(context) }
     val clipboardManager = LocalClipboardManager.current
@@ -498,22 +504,8 @@ fun SettingsAndCustomizationsScreen(
                             )
                         }
 
-                        // 1. Connection (Boards 133/134: single 72dp card with inline status dot subtitle)
-                        SettingsSectionHeader(tr("Connection", "连接与主机"))
-                        PocketIonSegmentedGroup {
-                            SettingsHostsSummaryRow(
-                                title = tr("Hosts & Connection", "主机与连接"),
-                                subtitle = hostSubtitleText,
-                                statusDotColor = heroTint,
-                                icon = hostIcon,
-                                iconSlot = heroSlot,
-                                onClick = { activeSubpage = AndroidSettingsSubpage.HOSTS },
-                                modifier = Modifier.testTag("row-settings-hosts"),
-                            )
-                        }
-
-                        // 2. General (Boards 133/134: Violet Appearance + Cyan Language)
-                        SettingsSectionHeader(tr("General", "通用"))
+                        // 1. Preferences (Appearance, Language, Notifications — UE v2-ds-settings-3)
+                        SettingsSectionHeader(tr("Preferences", "偏好设置"))
                         PocketIonSegmentedGroup {
                             PocketIonListRow(
                                 title = tr("Appearance", "外观"),
@@ -533,7 +525,7 @@ fun SettingsAndCustomizationsScreen(
                                 PocketIonListRow(
                                     title = tr("Language", "语言"),
                                     trailingValue = appearance.language.displayTitle,
-                                    segmentPosition = PocketIonSegmentedPosition.BOTTOM,
+                                    segmentPosition = PocketIonSegmentedPosition.MIDDLE,
                                     showChevron = true,
                                     leadingContent = {
                                         PocketIonLeadingIconBox(
@@ -577,10 +569,25 @@ fun SettingsAndCustomizationsScreen(
                                     }
                                 }
                             }
+                        
+                            PocketIonListRow(
+                                title = tr("Notifications & live progress", "通知与实时进度"),
+                                trailingValue = notificationsSummary,
+                                segmentPosition = PocketIonSegmentedPosition.BOTTOM,
+                                showChevron = true,
+                                leadingContent = {
+                                    PocketIonLeadingIconBox(
+                                        icon = Icons.Rounded.Notifications,
+                                        slot = PocketIonAccentSlot.CORAL,
+                                    )
+                                },
+                                onClick = { activeSubpage = AndroidSettingsSubpage.NOTIFICATIONS },
+                                modifier = Modifier.testTag("row-settings-notifications"),
+                            )
                         }
 
-                        // 3. Agent & alerts (Boards 133/134: Ion Blue Permissions, Coral Notifications, Ion Blue Mid-turn)
-                        SettingsSectionHeader(tr("Agent & alerts", "代理与提醒"))
+                        // 2. Agent (Permissions, Mid-turn messages — UE v2-ds-settings-3)
+                        SettingsSectionHeader(tr("Agent", "代理"))
                         PocketIonSegmentedGroup {
                             PocketIonListRow(
                                 title = tr("Permissions", "权限策略"),
@@ -597,20 +604,6 @@ fun SettingsAndCustomizationsScreen(
                                 modifier = Modifier.testTag("row-settings-permissions"),
                             )
                             PocketIonListRow(
-                                title = tr("Notifications & live progress", "通知与实时进度"),
-                                trailingValue = notificationsSummary,
-                                segmentPosition = PocketIonSegmentedPosition.MIDDLE,
-                                showChevron = true,
-                                leadingContent = {
-                                    PocketIonLeadingIconBox(
-                                        icon = Icons.Rounded.Notifications,
-                                        slot = PocketIonAccentSlot.CORAL,
-                                    )
-                                },
-                                onClick = { activeSubpage = AndroidSettingsSubpage.NOTIFICATIONS },
-                                modifier = Modifier.testTag("row-settings-notifications"),
-                            )
-                            PocketIonListRow(
                                 title = tr("Mid-turn messages", "运行中消息"),
                                 trailingValue = midTurnSummary,
                                 segmentPosition = PocketIonSegmentedPosition.BOTTOM,
@@ -623,6 +616,63 @@ fun SettingsAndCustomizationsScreen(
                                 },
                                 onClick = { activeSubpage = AndroidSettingsSubpage.MID_TURN },
                                 modifier = Modifier.testTag("row-settings-midturn"),
+                            )
+                        }
+
+                        // 3. System (Hosts & Connection, Versions, Help & about — UE v2-ds-settings-3)
+                        val versionAssessment = DesktopVersionCompatibilityEvaluator.evaluate(
+                            serverVersion = activeHost?.version,
+                            isHostOffline = !(activeHost?.isOnline ?: false) && !connectionState.isLiveBackendConnected,
+                        )
+                        val versionStatusText = when (versionAssessment.settingsStatus) {
+                            DesktopVersionSettingsStatus.COMPATIBLE -> tr("Compatible", "兼容")
+                            DesktopVersionSettingsStatus.UPDATE_PC -> tr("Update PC", "升级电脑端")
+                            DesktopVersionSettingsStatus.UPDATE_APP -> tr("Update app", "更新手机端")
+                            DesktopVersionSettingsStatus.CHECK_VERSIONS -> tr("Check versions", "检查版本")
+                        }
+                        val versionSubtitle = when (versionAssessment.settingsStatus) {
+                            DesktopVersionSettingsStatus.COMPATIBLE -> tr(
+                                "Antigravity ${versionAssessment.serverVersion ?: "–"} · app ${BuildConfig.VERSION_NAME}",
+                                "Antigravity ${versionAssessment.serverVersion ?: "–"} · 手机端 ${BuildConfig.VERSION_NAME}",
+                            )
+                            DesktopVersionSettingsStatus.UPDATE_PC -> tr(
+                                "Antigravity ${versionAssessment.serverVersion ?: "–"} · recommended ${versionAssessment.range.maxVerifiedDesktopVersion}",
+                                "Antigravity ${versionAssessment.serverVersion ?: "–"} · 建议 ${versionAssessment.range.maxVerifiedDesktopVersion}",
+                            )
+                            DesktopVersionSettingsStatus.UPDATE_APP -> tr(
+                                "Antigravity ${versionAssessment.serverVersion ?: "–"} · newer than tested",
+                                "Antigravity ${versionAssessment.serverVersion ?: "–"} · 高于已验证版本",
+                            )
+                            DesktopVersionSettingsStatus.CHECK_VERSIONS -> tr(
+                                "Antigravity version unknown",
+                                "桌面端版本未知",
+                            )
+                        }
+                        SettingsSectionHeader(tr("System", "系统"))
+                        PocketIonSegmentedGroup {
+                            SettingsHostsSummaryRow(
+                                title = tr("Hosts & Connection", "主机与连接"),
+                                subtitle = hostSubtitleText,
+                                statusDotColor = heroTint,
+                                icon = hostIcon,
+                                iconSlot = heroSlot,
+                                onClick = { activeSubpage = AndroidSettingsSubpage.HOSTS },
+                                modifier = Modifier.testTag("row-settings-hosts"),
+                            )
+                            PocketIonListRow(
+                                title = tr("Versions", "版本兼容"),
+                                subtitle = versionSubtitle,
+                                trailingValue = versionStatusText,
+                                segmentPosition = PocketIonSegmentedPosition.BOTTOM,
+                                showChevron = true,
+                                leadingContent = {
+                                    PocketIonLeadingIconBox(
+                                        icon = Icons.Rounded.Info,
+                                        slot = PocketIonAccentSlot.NEUTRAL,
+                                    )
+                                },
+                                onClick = { showVersionsGuideSheet = true },
+                                modifier = Modifier.testTag("row-settings-versions"),
                             )
                         }
 
@@ -1223,6 +1273,24 @@ fun SettingsAndCustomizationsScreen(
         }
 
         // Bottom Sheet: Rate Fallback for Sideload APK builds
+        if (showVersionsGuideSheet && activeSubpage == AndroidSettingsSubpage.NONE) {
+            val modalAssessment = DesktopVersionCompatibilityEvaluator.evaluate(
+                serverVersion = activeHost?.version,
+                isHostOffline = !(activeHost?.isOnline ?: false) && !connectionState.isLiveBackendConnected,
+            )
+            DesktopCompatUpdateGuideSheet(
+                assessment = modalAssessment,
+                hostName = activeHost?.hostname ?: "MacBook Pro",
+                appVersion = BuildConfig.VERSION_NAME,
+                lang = lang,
+                onRetryCheck = {
+                    scope.launch {
+                        runCatching { coordinator.refreshWorkspaceData() }
+                    }
+                },
+                onDismiss = { showVersionsGuideSheet = false },
+            )
+        }
         if (showRateFallbackSheet && activeSubpage == AndroidSettingsSubpage.NONE) {
             PocketIonModalSheet(
                 title = tr("Enjoying PocketIon?", "喜欢 PocketIon 吗？"),

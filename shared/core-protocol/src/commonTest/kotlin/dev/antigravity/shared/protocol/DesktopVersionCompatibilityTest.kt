@@ -1,0 +1,82 @@
+package dev.antigravity.shared.protocol
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class DesktopVersionCompatibilityTest {
+
+    private val range = DesktopCompatibilityRange(
+        minSupportedDesktopVersion = "2.34.0",
+        maxVerifiedDesktopVersion = "2.42.0",
+    )
+
+    @Test
+    fun compatibleWithinWindow() {
+        val res = DesktopVersionCompatibilityEvaluator.evaluate(
+            serverVersion = "v2.42.0",
+            isHostOffline = false,
+            range = range,
+        )
+        assertEquals(DesktopCompatibilityAction.Compatible, res.action)
+        assertFalse(res.isBlocking)
+        assertEquals(DesktopVersionSettingsStatus.COMPATIBLE, res.settingsStatus)
+        assertFalse(DesktopVersionCompatibilityEvaluator.shouldPresent(res, emptySet()))
+    }
+
+    @Test
+    fun offlineHostNeverShowsVersionPrompt() {
+        val res = DesktopVersionCompatibilityEvaluator.evaluate(
+            serverVersion = "2.20.0",
+            isHostOffline = true,
+            recentProtocolError = "UNIMPLEMENTED",
+            range = range,
+        )
+        assertEquals(DesktopCompatibilityAction.Compatible, res.action)
+        assertFalse(res.isBlocking)
+    }
+
+    @Test
+    fun pcOlderThanMinIsNeverHardBlockingAndDismissibleWithoutError() {
+        val res = DesktopVersionCompatibilityEvaluator.evaluate(
+            serverVersion = "2.31.4",
+            isHostOffline = false,
+            range = range,
+        )
+        assertEquals(
+            DesktopCompatibilityAction.RequireDesktopUpgrade("2.31.4", "2.34.0"),
+            res.action,
+        )
+        assertFalse(res.isBlocking)
+        assertEquals(DesktopVersionSettingsStatus.UPDATE_PC, res.settingsStatus)
+        val key = res.dismissKey!!
+        assertTrue(DesktopVersionCompatibilityEvaluator.shouldPresent(res, emptySet()))
+        assertFalse(DesktopVersionCompatibilityEvaluator.shouldPresent(res, setOf(key)))
+    }
+
+    @Test
+    fun pcNewerThanVerifiedIsSilentInChatWhenWorkingAndVisibleInSettings() {
+        val res = DesktopVersionCompatibilityEvaluator.evaluate(
+            serverVersion = "2.45.0",
+            isHostOffline = false,
+            recentProtocolError = null,
+            range = range,
+        )
+        assertFalse(res.isBlocking)
+        assertEquals(DesktopVersionSettingsStatus.UPDATE_APP, res.settingsStatus)
+        assertFalse(DesktopVersionCompatibilityEvaluator.shouldPresent(res, emptySet()))
+    }
+
+    @Test
+    fun pcNewerWithProtocolErrorSurfacesNonBlockingNotice() {
+        val res = DesktopVersionCompatibilityEvaluator.evaluate(
+            serverVersion = "2.46.0",
+            isHostOffline = false,
+            recentProtocolError = "decode failed",
+            range = range,
+        )
+        assertFalse(res.isBlocking)
+        assertTrue(DesktopVersionCompatibilityEvaluator.shouldPresent(res, emptySet()))
+    }
+}

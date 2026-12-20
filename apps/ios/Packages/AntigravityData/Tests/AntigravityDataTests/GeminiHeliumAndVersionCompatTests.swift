@@ -77,7 +77,7 @@ final class GeminiHeliumAndVersionCompatTests: XCTestCase {
         XCTAssertFalse(result.isBlocking)
     }
 
-    func testRequireDesktopUpgradeWhenServerOlderThanMinSupported() {
+    func testRequireDesktopUpgradeIsNeverHardBlockingAndIsDismissibleWithoutError() {
         let result = DesktopVersionCompatibilityEvaluator.evaluate(
             serverVersion: "2.31.4",
             isHostOffline: false,
@@ -89,8 +89,12 @@ final class GeminiHeliumAndVersionCompatTests: XCTestCase {
             result.action,
             .requireDesktopUpgrade(serverVersion: "2.31.4", minRequiredVersion: "2.34.0")
         )
-        XCTAssertTrue(result.isBlocking)
-        XCTAssertTrue(DesktopVersionCompatibilityEvaluator.shouldPresent(result, dismissedKeys: ["anything"]))
+        XCTAssertFalse(result.isBlocking, "Client must never hard-lock by version number alone")
+        XCTAssertEqual(result.settingsStatus, .updatePC)
+        if let key = result.dismissKey {
+            XCTAssertTrue(DesktopVersionCompatibilityEvaluator.shouldPresent(result, dismissedKeys: []))
+            XCTAssertFalse(DesktopVersionCompatibilityEvaluator.shouldPresent(result, dismissedKeys: [key]))
+        }
     }
 
     func testRecommendDesktopUpgradeNonBlockingWhenOptionalCapabilitiesUnsupported() {
@@ -118,7 +122,7 @@ final class GeminiHeliumAndVersionCompatTests: XCTestCase {
         }
     }
 
-    func testRecommendMobileUpgradeSoftWhenServerNewerWithoutProtocolError() {
+    func testRecommendMobileUpgradeSilentInChatWhenWorkingAndSurfacedInSettings() {
         let result = DesktopVersionCompatibilityEvaluator.evaluate(
             serverVersion: "2.45.0",
             isHostOffline: false,
@@ -135,10 +139,11 @@ final class GeminiHeliumAndVersionCompatTests: XCTestCase {
             )
         )
         XCTAssertFalse(result.isBlocking)
-        XCTAssertNotNil(result.dismissKey)
+        XCTAssertEqual(result.settingsStatus, .updateApp)
+        XCTAssertFalse(DesktopVersionCompatibilityEvaluator.shouldPresent(result, dismissedKeys: []))
     }
 
-    func testRecommendMobileUpgradeBlockingWhenServerNewerWithProtocolError() {
+    func testRecommendMobileUpgradeSurfacesNonBlockingErrorWhenDecodeFails() {
         let result = DesktopVersionCompatibilityEvaluator.evaluate(
             serverVersion: "2.46.0",
             isHostOffline: false,
@@ -154,8 +159,8 @@ final class GeminiHeliumAndVersionCompatTests: XCTestCase {
                 triggerError: "unknown field automationCard in response"
             )
         )
-        XCTAssertTrue(result.isBlocking)
-        XCTAssertNil(result.dismissKey)
+        XCTAssertFalse(result.isBlocking, "Never hard-lock the client even when decode fails")
+        XCTAssertTrue(DesktopVersionCompatibilityEvaluator.shouldPresent(result, dismissedKeys: []))
     }
 
     func testVerifyBothSidesWhenUnknownVersionAndProtocolError() {

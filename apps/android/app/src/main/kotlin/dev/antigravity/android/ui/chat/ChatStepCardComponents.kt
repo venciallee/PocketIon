@@ -169,6 +169,7 @@ import dev.antigravity.shared.model.ApprovalCodeWellMetrics
 import dev.antigravity.shared.model.ApprovalDisplayFormatter
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.DynamicWorkflowPayload
@@ -260,6 +261,12 @@ internal fun CascadeStepItemView(
     onOpenActivity: (() -> Unit)? = null,
     isLatestAssistantReply: Boolean = true,
     onEditUserMessage: (String) -> Unit = {},
+    automations: List<AutomationItem> = emptyList(),
+    onTurnOnAutomation: (AutomationItem) -> Unit = {},
+    onPauseAutomation: (AutomationItem) -> Unit = {},
+    onRunAutomationNow: (AutomationItem) -> Unit = {},
+    onOpenAutomationRun: (AutomationItem) -> Unit = {},
+    onCancelAutomationRun: (AutomationItem) -> Unit = {},
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -558,28 +565,55 @@ internal fun CascadeStepItemView(
             }
         }
 
-        // 6. Planner Response (Thought + v2 Markdown Prose + Footer Actions + Plan Card + PR Pills)
+        // 6. Planner Response (Thought + v2 Markdown Prose + Footer Actions + Plan Card + PR Pills + In-Chat Automation Cards)
         step.type == CortexStepType.PLANNER_RESPONSE || step.type == CortexStepType.NOTIFY_USER -> {
-            PlannerResponseStepView(
-                step = step,
-                isThinkingExpanded = isThinkingExpanded,
-                onToggleThinking = onToggleThinking,
-                onOpenPlanReview = onOpenPlanReview,
-                resolvePullRequest = resolvePullRequest,
-                onResolvePullRequests = onResolvePullRequests,
-                onOpenPullRequest = onOpenPullRequest,
-                showFooterActions = showFooterActions,
-                selectedFeedback = selectedFeedback,
-                onSelectFeedback = onSelectFeedback,
-                forkTargets = forkTargets,
-                isHistoricalFork = isHistoricalFork,
-                isForkingConversation = isForkingConversation,
-                onForkConversation = onForkConversation,
-                isVerificationMode = isVerificationMode,
-                isTrailingItem = isTrailingItem,
-                isSessionStreaming = isSessionStreaming,
-                isLatestAssistantReply = isLatestAssistantReply,
-            )
+            val matchedAutomations = remember(step.plannerResponse?.response, automations) {
+                InChatAutomationMatcher.matchedAutomations(
+                    prose = step.plannerResponse?.response.orEmpty(),
+                    automations = automations,
+                )
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PlannerResponseStepView(
+                    step = step,
+                    isThinkingExpanded = isThinkingExpanded,
+                    onToggleThinking = onToggleThinking,
+                    onOpenPlanReview = onOpenPlanReview,
+                    resolvePullRequest = resolvePullRequest,
+                    onResolvePullRequests = onResolvePullRequests,
+                    onOpenPullRequest = onOpenPullRequest,
+                    showFooterActions = showFooterActions,
+                    selectedFeedback = selectedFeedback,
+                    onSelectFeedback = onSelectFeedback,
+                    forkTargets = forkTargets,
+                    isHistoricalFork = isHistoricalFork,
+                    isForkingConversation = isForkingConversation,
+                    onForkConversation = onForkConversation,
+                    isVerificationMode = isVerificationMode,
+                    isTrailingItem = isTrailingItem,
+                    isSessionStreaming = isSessionStreaming,
+                    isLatestAssistantReply = isLatestAssistantReply,
+                )
+                if (matchedAutomations.isNotEmpty()) {
+                    val currentLang = LocalAppLanguage.current
+                    matchedAutomations.forEach { autoItem ->
+                        InChatAutomationCard(
+                            item = autoItem,
+                            hostName = hostLabel ?: "PC",
+                            lang = currentLang,
+                            onTurnOn = { onTurnOnAutomation(autoItem) },
+                            onPause = { onPauseAutomation(autoItem) },
+                            onRunNow = { onRunAutomationNow(autoItem) },
+                            onEdit = { onOpenAutomationRun(autoItem) },
+                            onOpenRun = { onOpenAutomationRun(autoItem) },
+                            onCancelRun = { onCancelAutomationRun(autoItem) },
+                        )
+                    }
+                }
+            }
         }
 
         // 6b. Generated Image Step
