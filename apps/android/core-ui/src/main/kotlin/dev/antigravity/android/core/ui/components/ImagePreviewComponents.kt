@@ -292,6 +292,14 @@ object AntigravityAndroidImageCache {
         return decodeBytesSync(cacheKey = key, bytes = bytes, isThumbnail = isThumbnail, maxSidePx = maxSidePx)
     }
 
+    fun peekCachedKey(
+        cacheKey: String,
+        isThumbnail: Boolean,
+    ): ImageBitmap? {
+        val cache = if (isThumbnail) thumbnailCache else fullCache
+        return cache.get(cacheKey)
+    }
+
     fun peekCachedUri(
         rawUri: String?,
         isThumbnail: Boolean,
@@ -650,17 +658,7 @@ internal fun MarkdownInlineImageCard(
         val initial = AntigravityAndroidImageCache.peekCachedUri(
             rawUri = src,
             isThumbnail = true,
-        ) ?: if (src.startsWith("data:", ignoreCase = true)) {
-            ResolvedEmbedResource.decodeDataUri(src)?.binaryData?.let { bytes ->
-                AntigravityAndroidImageCache.decodeBytesSync(
-                    cacheKey = "uri:$src:420",
-                    bytes = bytes,
-                    isThumbnail = true,
-                )
-            }
-        } else {
-            null
-        }
+        )
         mutableStateOf(initial)
     }
     var isLoading by remember(src) { mutableStateOf(loadedBitmap == null && src.isNotBlank()) }

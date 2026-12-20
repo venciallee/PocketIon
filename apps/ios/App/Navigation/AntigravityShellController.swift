@@ -1465,6 +1465,8 @@ public struct AntigravityRootContainerView: View {
                 .onAppear {
                     LiveActivityCoordinator.shared.startShowcaseDemoActivity()
                 }
+        case .richMediaStress:
+            CascadeChatViewController(store: store)
         }
     }
 }

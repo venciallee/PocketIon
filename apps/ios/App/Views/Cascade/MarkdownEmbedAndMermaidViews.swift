@@ -367,9 +367,10 @@ internal struct MarkdownAgentEmbedCardView: View {
                     Text("· \(kind.displayBadge)")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .fixedSize()
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
-                .layoutPriority(1)
+                .layoutPriority(0)
                 .contextMenu {
                     if !displayPath.isEmpty {
                         Button {
@@ -392,6 +393,8 @@ internal struct MarkdownAgentEmbedCardView: View {
                         Text(showSourceCode ? lang.t("Preview", "预览") : lang.t("Source", "源码"))
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.inkReading)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, PocketIonSpacing.s10)
                             .frame(height: 30)
                             .background(AntigravityTheme.attachmentChipFill, in: Capsule())
@@ -401,6 +404,8 @@ internal struct MarkdownAgentEmbedCardView: View {
                             )
                     }
                     .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(2)
                 }
 
                 if !expandedSheetMode && canPresentInteractivePreview {
@@ -413,7 +418,9 @@ internal struct MarkdownAgentEmbedCardView: View {
                                 .font(.system(size: 11.5, weight: .semibold))
                             Text(lang.t("Open Preview", "全屏预览"))
                                 .font(.system(size: 12.5, weight: .semibold))
+                                .lineLimit(1)
                         }
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .padding(.horizontal, PocketIonSpacing.s10)
                         .frame(height: 30)
@@ -424,6 +431,8 @@ internal struct MarkdownAgentEmbedCardView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(2)
                 }
             }
             .padding(.leading, PocketIonSpacing.s14)
@@ -532,20 +541,13 @@ internal struct MarkdownAgentEmbedCardView: View {
                 #endif
             } else if let res = resolved, res.isImage, let data = res.binaryData {
                 #if canImport(UIKit)
-                if let uiImage = AntigravityImageCache.thumbnail(
+                InlineEmbedImageView(
                     cacheKey: "embed-img:\(src):\(data.count)",
                     binaryData: data,
-                    maxPixelSide: 960
-                ) {
-                    Image(uiImage: uiImage)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: 320)
-                        .background(AntigravityTheme.surfaceCodeBlock)
-                        .onTapGesture { showFullScreenSheet = true }
-                } else {
-                    unavailableEmbedFooter(reason: lang.t("Could not decode image data.", "无法解码图片数据。"))
-                }
+                    maxPixelSide: 960,
+                    onTap: { showFullScreenSheet = true },
+                    unavailableReason: lang.t("Could not decode image data.", "无法解码图片数据。")
+                )
                 #else
                 unavailableEmbedFooter(reason: lang.t("Image preview is available on iOS.", "图片预览仅在 iOS 上可用。"))
                 #endif
@@ -657,6 +659,7 @@ internal struct MarkdownAgentEmbedCardView: View {
                 allowInternalScroll: false,
                 scaleToFitWidth: true,
                 isDarkMode: isDarkMode,
+                isScrollingActive: { [weak store] in store?.isUiBusyForPreload == true },
                 measuredHeight: $webViewHeight
             )
             .frame(height: displayHeight)
@@ -1691,7 +1694,114 @@ internal struct SandboxedPDFPreviewView: UIViewRepresentable {
 }
 #endif
 
+#if canImport(UIKit)
+/// Off-main-thread downsampled inline embed image card: checks `AntigravityImageCache` synchronously
+/// on init for zero-flash reuse, and decodes misses on a detached task so fast chat flings never
+/// block `@MainActor` inside `CGImageSourceCreateThumbnailAtIndex`.
+private struct InlineEmbedImageView: View {
+    let cacheKey: String
+    let binaryData: Data
+    let maxPixelSide: CGFloat
+    let onTap: () -> Void
+    let unavailableReason: String
+
+    @State private var image: UIImage?
+    @State private var didFailDecode: Bool = false
+
+    init(
+        cacheKey: String,
+        binaryData: Data,
+        maxPixelSide: CGFloat,
+        onTap: @escaping () -> Void,
+        unavailableReason: String
+    ) {
+        self.cacheKey = cacheKey
+        self.binaryData = binaryData
+        self.maxPixelSide = maxPixelSide
+        self.onTap = onTap
+        self.unavailableReason = unavailableReason
+        self._image = State(initialValue: AntigravityImageCache.cachedThumbnail(cacheKey: cacheKey, maxPixelSide: maxPixelSide))
+    }
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: 320)
+                    .background(AntigravityTheme.surfaceCodeBlock)
+                    .onTapGesture { onTap() }
+            } else if didFailDecode {
+                Text(unavailableReason)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+            } else {
+                AntigravityTheme.surfaceCodeBlock
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 200)
+            }
+        }
+        .task(id: cacheKey) {
+            if let hit = AntigravityImageCache.cachedThumbnail(cacheKey: cacheKey, maxPixelSide: maxPixelSide) {
+                image = hit
+                didFailDecode = false
+                return
+            }
+            let data = binaryData
+            let maxSide = maxPixelSide
+            let decoded = await Task.detached(priority: .userInitiated) {
+                AntigravityImageCache.decodeDownsampledThumbnail(binaryData: data, maxPixelSide: maxSide)
+            }.value
+            guard !Task.isCancelled else { return }
+            if let decoded {
+                AntigravityImageCache.storeThumbnail(decoded, cacheKey: cacheKey, maxPixelSide: maxSide)
+                image = decoded
+                didFailDecode = false
+            } else {
+                didFailDecode = true
+            }
+        }
+    }
+}
+#endif
+
 #if canImport(AVKit) && canImport(UIKit)
+/// Bounded `@MainActor` cache for extracted inline video poster frames and formatted durations
+/// so scrolling back across video cards never re-writes multi-MB MP4s to `/tmp` or re-runs `AVAssetImageGenerator`.
+@MainActor
+private enum InlineVideoPosterCache {
+    final class Entry: NSObject {
+        let image: UIImage?
+        let durationText: String?
+        init(image: UIImage?, durationText: String?) {
+            self.image = image
+            self.durationText = durationText
+        }
+    }
+
+    private static let cache: NSCache<NSString, Entry> = {
+        let c = NSCache<NSString, Entry>()
+        c.countLimit = 48
+        c.totalCostLimit = 12 * 1024 * 1024
+        return c
+    }()
+
+    static func entry(for key: String) -> Entry? {
+        cache.object(forKey: key as NSString)
+    }
+
+    static func store(image: UIImage?, durationText: String?, for key: String) {
+        let cost: Int = {
+            guard let cg = image?.cgImage else { return 4_096 }
+            return max(4_096, cg.bytesPerRow * cg.height)
+        }()
+        cache.setObject(Entry(image: image, durationText: durationText), forKey: key as NSString, cost: cost)
+    }
+}
+
 /// Board 074 lightweight inline video poster card (`120pt`, `r=12` inside `r=18` card, `46×46` frosted Play button).
 private struct InlineVideoPosterCardView: View {
     let title: String
@@ -1699,8 +1809,28 @@ private struct InlineVideoPosterCardView: View {
     let remoteURL: URL?
     let onTapPlay: () -> Void
 
-    @State private var posterImage: UIImage? = nil
-    @State private var durationText: String? = nil
+    @State private var posterImage: UIImage?
+    @State private var durationText: String?
+
+    private var posterCacheKey: String {
+        "\(title)|\(binaryData?.count ?? 0)|\(remoteURL?.absoluteString ?? "")"
+    }
+
+    init(
+        title: String,
+        binaryData: Data?,
+        remoteURL: URL?,
+        onTapPlay: @escaping () -> Void
+    ) {
+        self.title = title
+        self.binaryData = binaryData
+        self.remoteURL = remoteURL
+        self.onTapPlay = onTapPlay
+        let key = "\(title)|\(binaryData?.count ?? 0)|\(remoteURL?.absoluteString ?? "")"
+        let cached = InlineVideoPosterCache.entry(for: key)
+        self._posterImage = State(initialValue: cached?.image)
+        self._durationText = State(initialValue: cached?.durationText)
+    }
 
     var body: some View {
         Button {
@@ -1770,7 +1900,13 @@ private struct InlineVideoPosterCardView: View {
             .contentShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.94))
-        .task(id: "\(title)|\(binaryData?.count ?? 0)|\(remoteURL?.absoluteString ?? "")") {
+        .task(id: posterCacheKey) {
+            let key = posterCacheKey
+            if let cached = InlineVideoPosterCache.entry(for: key) {
+                posterImage = cached.image
+                durationText = cached.durationText
+                return
+            }
             let data = binaryData
             let url = remoteURL
             let hint = title
@@ -1811,6 +1947,7 @@ private struct InlineVideoPosterCardView: View {
                 return (cgImage.map(UIImage.init(cgImage:)), formattedDur)
             }.value
             guard !Task.isCancelled else { return }
+            InlineVideoPosterCache.store(image: extracted.0, durationText: extracted.1, for: key)
             posterImage = extracted.0
             durationText = extracted.1
         }
@@ -2140,6 +2277,7 @@ private final class InlineWKWebViewPool {
         let webView: WKWebView
         let messageProxy: WeakEmbedScriptMessageHandler
         let scaleToFitWidth: Bool
+        var lastSignature: SandboxedHTMLWidgetWebView.ContentSignature?
     }
 
     private let sharedProcessPool = WKProcessPool()
@@ -2147,7 +2285,7 @@ private final class InlineWKWebViewPool {
     private var idleScaledPool: [PooledEntry] = []
     private var idleUnscaledPool: [PooledEntry] = []
     private var activeProxies: [ObjectIdentifier: WeakEmbedScriptMessageHandler] = [:]
-    private let maxScaledIdle = 4
+    private let maxScaledIdle = 6
     private let maxUnscaledIdle = 2
     private var memoryWarningObserver: NSObjectProtocol?
 
@@ -2165,49 +2303,79 @@ private final class InlineWKWebViewPool {
 
     func acquire(
         scaleToFitWidth: Bool,
+        preferredSignature: SandboxedHTMLWidgetWebView.ContentSignature?,
         coordinator: SandboxedHTMLWidgetWebView.Coordinator
-    ) -> WKWebView {
+    ) -> (webView: WKWebView, matchedWarmSignature: Bool) {
         let entry: PooledEntry
-        if scaleToFitWidth, let reused = idleScaledPool.popLast() {
-            entry = reused
-        } else if !scaleToFitWidth, let reused = idleUnscaledPool.popLast() {
-            entry = reused
+        var matchedWarmSignature = false
+        if scaleToFitWidth {
+            if let sig = preferredSignature,
+               let matchIdx = idleScaledPool.lastIndex(where: { $0.lastSignature == sig }) {
+                entry = idleScaledPool.remove(at: matchIdx)
+                matchedWarmSignature = true
+            } else if !idleScaledPool.isEmpty {
+                // Evict oldest idle entry (FIFO) so recently-scrolled HTML cards stay warm.
+                entry = idleScaledPool.removeFirst()
+            } else {
+                entry = makeEntry(scaleToFitWidth: true)
+            }
         } else {
-            entry = makeEntry(scaleToFitWidth: scaleToFitWidth)
+            if let sig = preferredSignature,
+               let matchIdx = idleUnscaledPool.lastIndex(where: { $0.lastSignature == sig }) {
+                entry = idleUnscaledPool.remove(at: matchIdx)
+                matchedWarmSignature = true
+            } else if !idleUnscaledPool.isEmpty {
+                entry = idleUnscaledPool.removeFirst()
+            } else {
+                entry = makeEntry(scaleToFitWidth: false)
+            }
         }
         entry.messageProxy.target = coordinator
         activeProxies[ObjectIdentifier(entry.webView)] = entry.messageProxy
         entry.webView.navigationDelegate = coordinator
-        return entry.webView
+        return (entry.webView, matchedWarmSignature)
     }
 
-    func release(_ webView: WKWebView, scaleToFitWidth: Bool) {
+    func release(
+        _ webView: WKWebView,
+        scaleToFitWidth: Bool,
+        loadedSignature: SandboxedHTMLWidgetWebView.ContentSignature?
+    ) {
         let id = ObjectIdentifier(webView)
         let proxy = activeProxies.removeValue(forKey: id)
         proxy?.target = nil
-        webView.stopLoading()
         webView.navigationDelegate = nil
 
         if let proxy {
-            let canPool = scaleToFitWidth
-                ? (idleScaledPool.count < maxScaledIdle)
-                : (idleUnscaledPool.count < maxUnscaledIdle)
-            if canPool {
-                // Clear document DOM/JS timers while keeping the WebContent process & WKWebView warm.
-                webView.loadHTMLString("", baseURL: nil)
-                let entry = PooledEntry(
-                    webView: webView,
-                    messageProxy: proxy,
-                    scaleToFitWidth: scaleToFitWidth
-                )
-                if scaleToFitWidth {
-                    idleScaledPool.append(entry)
-                } else {
-                    idleUnscaledPool.append(entry)
+            let maxCount = scaleToFitWidth ? maxScaledIdle : maxUnscaledIdle
+            // Preserve the rendered DOM & IOSurface for warm re-attach across up/down flings;
+            // only blank/tear down when evicting overflow or handling memory pressure.
+            let entry = PooledEntry(
+                webView: webView,
+                messageProxy: proxy,
+                scaleToFitWidth: scaleToFitWidth,
+                lastSignature: loadedSignature
+            )
+            if scaleToFitWidth {
+                if idleScaledPool.count >= maxCount {
+                    let evicted = idleScaledPool.removeFirst()
+                    evicted.webView.stopLoading()
+                    evicted.webView.loadHTMLString("", baseURL: nil)
+                    evicted.webView.configuration.userContentController.removeScriptMessageHandler(forName: "embedHeight")
                 }
-                return
+                idleScaledPool.append(entry)
+            } else {
+                if idleUnscaledPool.count >= maxCount {
+                    let evicted = idleUnscaledPool.removeFirst()
+                    evicted.webView.stopLoading()
+                    evicted.webView.loadHTMLString("", baseURL: nil)
+                    evicted.webView.configuration.userContentController.removeScriptMessageHandler(forName: "embedHeight")
+                }
+                idleUnscaledPool.append(entry)
             }
+            return
         }
+        webView.stopLoading()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "embedHeight")
     }
 
@@ -2215,12 +2383,14 @@ private final class InlineWKWebViewPool {
         for entry in idleScaledPool {
             entry.messageProxy.target = nil
             entry.webView.stopLoading()
+            entry.webView.loadHTMLString("", baseURL: nil)
             entry.webView.configuration.userContentController.removeScriptMessageHandler(forName: "embedHeight")
         }
         idleScaledPool.removeAll()
         for entry in idleUnscaledPool {
             entry.messageProxy.target = nil
             entry.webView.stopLoading()
+            entry.webView.loadHTMLString("", baseURL: nil)
             entry.webView.configuration.userContentController.removeScriptMessageHandler(forName: "embedHeight")
         }
         idleUnscaledPool.removeAll()
@@ -2240,7 +2410,7 @@ private final class InlineWKWebViewPool {
         )
         config.userContentController.addUserScript(bridgeScript)
         let webView = WKWebView(frame: .zero, configuration: config)
-        return PooledEntry(webView: webView, messageProxy: proxy, scaleToFitWidth: scaleToFitWidth)
+        return PooledEntry(webView: webView, messageProxy: proxy, scaleToFitWidth: scaleToFitWidth, lastSignature: nil)
     }
 }
 
@@ -2257,8 +2427,18 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
     let allowInternalScroll: Bool
     var scaleToFitWidth: Bool = false
     let isDarkMode: Bool
+    var isScrollingActive: (@MainActor () -> Bool)? = nil
     @Binding var measuredHeight: CGFloat
     @Environment(\.openURL) private var openURL
+
+    private var currentSignature: ContentSignature {
+        ContentSignature(
+            isDarkMode: isDarkMode,
+            scaleToFitWidth: scaleToFitWidth,
+            htmlContent: htmlContent,
+            remoteURL: remoteURL
+        )
+    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
@@ -2275,10 +2455,13 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> WKWebView {
-        let webView = InlineWKWebViewPool.shared.acquire(
+        let sig = currentSignature
+        let acquired = InlineWKWebViewPool.shared.acquire(
             scaleToFitWidth: scaleToFitWidth,
+            preferredSignature: sig,
             coordinator: context.coordinator
         )
+        let webView = acquired.webView
         // Solid opaque surface eliminates per-frame offscreen alpha compositing during chat scroll.
         webView.isOpaque = true
         webView.backgroundColor = AntigravityTheme.canvasObsidianUIColor
@@ -2287,7 +2470,12 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
         webView.scrollView.bounces = allowInternalScroll
         webView.scrollView.panGestureRecognizer.isEnabled = allowInternalScroll
         webView.scrollView.pinchGestureRecognizer?.isEnabled = allowInternalScroll
-        loadContent(into: webView, coordinator: context.coordinator)
+        if acquired.matchedWarmSignature {
+            // Re-attached already-rendered DOM & IOSurface with zero re-parse or white flash.
+            context.coordinator.lastLoadedSignature = sig
+        } else {
+            loadContent(into: webView, coordinator: context.coordinator)
+        }
         return webView
     }
 
@@ -2311,24 +2499,47 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        coordinator.pendingLoadTask?.cancel()
+        coordinator.pendingLoadTask = nil
+        let loadedSig = coordinator.lastLoadedSignature
         coordinator.lastLoadedSignature = nil
-        InlineWKWebViewPool.shared.release(uiView, scaleToFitWidth: coordinator.scaleToFitWidth)
+        InlineWKWebViewPool.shared.release(
+            uiView,
+            scaleToFitWidth: coordinator.scaleToFitWidth,
+            loadedSignature: loadedSig
+        )
     }
 
     private func loadContent(into webView: WKWebView, coordinator: Coordinator) {
-        let signature = ContentSignature(
-            isDarkMode: isDarkMode,
-            scaleToFitWidth: scaleToFitWidth,
-            htmlContent: htmlContent,
-            remoteURL: remoteURL
-        )
+        let signature = currentSignature
         guard coordinator.lastLoadedSignature != signature else { return }
-        coordinator.lastLoadedSignature = signature
-        if let htmlContent {
-            webView.loadHTMLString(htmlContent, baseURL: URL(string: "https://antigravity.local/"))
-        } else if let remoteURL {
-            webView.load(URLRequest(url: remoteURL))
+        coordinator.pendingLoadTask?.cancel()
+        coordinator.pendingLoadTask = nil
+
+        let performLoad: @MainActor () -> Void = {
+            coordinator.lastLoadedSignature = signature
+            if let htmlContent {
+                webView.loadHTMLString(htmlContent, baseURL: URL(string: "https://antigravity.local/"))
+            } else if let remoteURL {
+                webView.load(URLRequest(url: remoteURL))
+            }
         }
+
+        // On cold misses during an active fast fling, defer WebContent HTML parsing & IOSurface
+        // upload briefly until scroll settles so scrolling frames stay near 60fps.
+        if !allowInternalScroll, let isScrollingActive, isScrollingActive() {
+            coordinator.pendingLoadTask = Task { @MainActor [weak webView] in
+                for _ in 0..<8 {
+                    try? await Task.sleep(nanoseconds: 90_000_000)
+                    guard !Task.isCancelled, webView != nil else { return }
+                    if !isScrollingActive() { break }
+                }
+                guard !Task.isCancelled, webView != nil else { return }
+                performLoad()
+            }
+            return
+        }
+        performLoad()
     }
 
     @MainActor
@@ -2337,6 +2548,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
         var onHeightChange: @MainActor (CGFloat) -> Void
         var onExternalLink: @MainActor (URL) -> Void
         fileprivate var lastLoadedSignature: ContentSignature? = nil
+        fileprivate var pendingLoadTask: Task<Void, Never>? = nil
 
         init(
             scaleToFitWidth: Bool,

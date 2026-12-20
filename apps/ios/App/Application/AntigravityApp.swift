@@ -24,7 +24,9 @@ public struct AntigravityApp: App {
             initialStore = AntigravitySessionStore.makeESDDVerificationStore()
             initialStore.configureForVerifyScene(launchCase)
         } else if let showcaseCase {
-            initialStore = AntigravitySessionStore.makeESDDVerificationStore()
+            initialStore = showcaseCase == .richMediaStress
+                ? AntigravitySessionStore.makeRichMediaStressVerificationStore()
+                : AntigravitySessionStore.makeESDDVerificationStore()
             initialStore.isInitialSessionCheckComplete = true
             if showcaseCase == .conversationOverview || showcaseCase == .liveActivityLive {
                 initialStore.configureForVerifyScene(.chatAndComposer)
@@ -393,6 +395,21 @@ public struct AntigravityApp: App {
             }
             launchAppearanceOverride = deepLinkAppearance
             activeVerifyCase = sceneCase
+            activeShowcaseCase = nil
+            return
+        }
+        if let showcaseCase = DebugSceneFactory.resolveShowcaseDeepLink(url) {
+            let deepLinkAppearance = DebugSceneFactory.resolveDeepLinkAppearance(url)
+            let showcaseStore = showcaseCase == .richMediaStress
+                ? AntigravitySessionStore.makeRichMediaStressVerificationStore()
+                : AntigravitySessionStore.makeESDDVerificationStore()
+            if let deepLinkAppearance {
+                showcaseStore.appearancePreferences.appearanceMode = deepLinkAppearance
+            }
+            store = showcaseStore
+            launchAppearanceOverride = deepLinkAppearance
+            activeVerifyCase = nil
+            activeShowcaseCase = showcaseCase
             return
         }
         if let scheme = url.scheme?.lowercased(),

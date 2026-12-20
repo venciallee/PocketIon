@@ -1590,7 +1590,9 @@ public final class AntigravitySessionStore {
     @ObservationIgnored public let adaptiveNetworkTracker = AdaptiveNetworkQualityTracker()
     @ObservationIgnored internal var deferredKmpSummaryUpdatesById: [String: CascadeSummary] = [:]
     @ObservationIgnored internal var deferredKmpSummaryGeneration: UInt64 = 0
+    @ObservationIgnored internal var deferredKmpLiveChatUpdates: [(generation: UInt64, update: KmpLiveChatUpdate)] = []
     @ObservationIgnored internal var deferredKmpSummaryFlushTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var coveredStepIntervalsCacheByCascadeId: [String: CoveredStepIntervalsCacheEntry] = [:]
     @ObservationIgnored internal var scrollSummaryCooldownUntil: Date = .distantPast
     @ObservationIgnored internal var deferredSummarySettleDelayNs: UInt64 = 650_000_000
     internal var shouldDeferKmpSummaryMergeForScroll: Bool {
@@ -2762,6 +2764,7 @@ public final class AntigravitySessionStore {
         if includeLiveChat {
             kmpLiveChatStreamTask?.cancel()
             kmpLiveChatStreamTask = nil
+            deferredKmpLiveChatUpdates.removeAll()
             kmpEngine?.stopLiveChatStream()
         }
         flushPendingStepsPersistence()
@@ -3240,6 +3243,7 @@ public final class AntigravitySessionStore {
     internal func startKmpLiveChatSubscriptionIfNeeded() {
         guard let engine = kmpEngine, !isVerificationMode, !isNetworkingSuspended else { return }
         if kmpLiveChatStreamTask != nil { return }
+        deferredKmpLiveChatUpdates.removeAll()
         let generation = summaryStreamGeneration
         let stream = engine.liveChatUpdatesStream()
         kmpLiveChatStreamTask = Task { [weak self] in
@@ -3250,8 +3254,68 @@ public final class AntigravitySessionStore {
             }
             for await update in stream {
                 guard let self, !Task.isCancelled, self.summaryStreamGeneration == generation else { break }
+                if self.shouldDeferKmpSummaryMergeForScroll {
+                    self.enqueueDeferredKmpLiveChatUpdate(update, generation: generation)
+                    if !self.isUiBusyForPreload {
+                        self.scheduleDeferredKmpSummaryFlushIfNeeded()
+                    }
+                    continue
+                }
+                if !self.deferredKmpLiveChatUpdates.isEmpty {
+                    self.flushDeferredKmpLiveChatUpdatesSynchronously(expectedGeneration: generation)
+                }
                 self.applyKmpLiveChatUpdate(update)
             }
+        }
+    }
+
+    internal func enqueueDeferredKmpLiveChatUpdate(_ update: KmpLiveChatUpdate, generation: UInt64) {
+        if update.isSnapshotComplete {
+            deferredKmpLiveChatUpdates.removeAll { $0.update.cascadeId == update.cascadeId }
+        } else if deferredKmpLiveChatUpdates.count >= 24 {
+            // Merge older incremental frames for the same cascade by stepIndex to stay bounded.
+            var mergedByIndex: [Int: CascadeStep] = [:]
+            var latestTotalLength: Int? = nil
+            var latestRunStatus: String? = nil
+            var latestWaitingSteps: [CascadeStep] = []
+            var hadWaitingUpdate = false
+            var retainedOthers: [(generation: UInt64, update: KmpLiveChatUpdate)] = []
+            for entry in deferredKmpLiveChatUpdates {
+                if entry.update.cascadeId == update.cascadeId && entry.generation == generation {
+                    for s in entry.update.steps { mergedByIndex[s.stepIndex] = s }
+                    if let len = entry.update.totalLength { latestTotalLength = len }
+                    if let status = entry.update.runStatus { latestRunStatus = status }
+                    if entry.update.hasWaitingStepsUpdate {
+                        hadWaitingUpdate = true
+                        latestWaitingSteps = entry.update.pendingWaitingSteps
+                    }
+                } else {
+                    retainedOthers.append(entry)
+                }
+            }
+            for s in update.steps { mergedByIndex[s.stepIndex] = s }
+            let mergedUpdate = KmpLiveChatUpdate(
+                cascadeId: update.cascadeId,
+                steps: mergedByIndex.values.sorted { $0.stepIndex < $1.stepIndex },
+                totalLength: update.totalLength ?? latestTotalLength,
+                runStatus: update.runStatus ?? latestRunStatus,
+                isSnapshotComplete: false,
+                pendingWaitingSteps: update.hasWaitingStepsUpdate ? update.pendingWaitingSteps : latestWaitingSteps,
+                hasWaitingStepsUpdate: update.hasWaitingStepsUpdate || hadWaitingUpdate
+            )
+            deferredKmpLiveChatUpdates = retainedOthers
+            deferredKmpLiveChatUpdates.append((generation: generation, update: mergedUpdate))
+            return
+        }
+        deferredKmpLiveChatUpdates.append((generation: generation, update: update))
+    }
+
+    internal func flushDeferredKmpLiveChatUpdatesSynchronously(expectedGeneration: UInt64) {
+        guard !deferredKmpLiveChatUpdates.isEmpty else { return }
+        let queued = deferredKmpLiveChatUpdates
+        deferredKmpLiveChatUpdates.removeAll()
+        for entry in queued where entry.generation == expectedGeneration {
+            applyKmpLiveChatUpdate(entry.update)
         }
     }
 
@@ -3832,12 +3896,14 @@ public final class AntigravitySessionStore {
     }
 
     internal func scheduleDeferredKmpSummaryFlushIfNeeded() {
-        guard !isUiBusyForPreload, !deferredKmpSummaryUpdatesById.isEmpty else { return }
-        let generation = deferredKmpSummaryGeneration
-        guard generation == summaryStreamGeneration else {
+        guard !isUiBusyForPreload,
+              (!deferredKmpSummaryUpdatesById.isEmpty || !deferredKmpLiveChatUpdates.isEmpty) else { return }
+        let generation = summaryStreamGeneration
+        if !deferredKmpSummaryUpdatesById.isEmpty && deferredKmpSummaryGeneration != generation {
             deferredKmpSummaryUpdatesById.removeAll()
-            return
         }
+        deferredKmpLiveChatUpdates.removeAll { $0.generation != generation }
+        guard !deferredKmpSummaryUpdatesById.isEmpty || !deferredKmpLiveChatUpdates.isEmpty else { return }
         guard deferredKmpSummaryFlushTask == nil else { return }
         let remainingDelayNs: UInt64 = {
             let remainingSec = scrollSummaryCooldownUntil.timeIntervalSinceNow
@@ -3856,10 +3922,14 @@ public final class AntigravitySessionStore {
                 return
             }
             self.scrollSummaryCooldownUntil = .distantPast
-            guard !self.deferredKmpSummaryUpdatesById.isEmpty else { return }
-            let pendingBatch = Array(self.deferredKmpSummaryUpdatesById.values)
-            self.deferredKmpSummaryUpdatesById.removeAll()
-            await self.applyKmpSummaryUpdatesBatch(pendingBatch, generation: generation)
+            if !self.deferredKmpLiveChatUpdates.isEmpty {
+                self.flushDeferredKmpLiveChatUpdatesSynchronously(expectedGeneration: generation)
+            }
+            if !self.deferredKmpSummaryUpdatesById.isEmpty && self.deferredKmpSummaryGeneration == generation {
+                let pendingBatch = Array(self.deferredKmpSummaryUpdatesById.values)
+                self.deferredKmpSummaryUpdatesById.removeAll()
+                await self.applyKmpSummaryUpdatesBatch(pendingBatch, generation: generation)
+            }
         }
     }
 

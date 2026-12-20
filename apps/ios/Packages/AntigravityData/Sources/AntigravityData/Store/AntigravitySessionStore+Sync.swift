@@ -4907,14 +4907,83 @@ extension AntigravitySessionStore {
         )
     }
 
+    internal struct CoveredStepIntervalsCacheEntry {
+        struct LoadedSignature: Equatable {
+            let count: Int
+            let firstStepIndex: Int
+            let lastStepIndex: Int
+            let midStepIndex: Int
+            let quarterStepIndex: Int
+            let threeQuarterStepIndex: Int
+        }
+        struct PrefetchSignature: Equatable {
+            let count: Int
+            let firstKey: Int
+            let lastKey: Int
+        }
+        let loadedSignature: LoadedSignature
+        let prefetchedSignature: PrefetchSignature
+        let loadedIntervals: [CascadeStep.StepInterval]
+        let combinedIntervals: [CascadeStep.StepInterval]
+        let interiorGaps: [StepInterval]
+    }
+
+    private func computeCoveredStepIntervalsCacheEntry(
+        for cascadeId: String,
+        loaded: [CascadeStep],
+        prefetchedMap: [Int: CascadeStep]
+    ) -> CoveredStepIntervalsCacheEntry {
+        let count = loaded.count
+        let loadedSig = CoveredStepIntervalsCacheEntry.LoadedSignature(
+            count: count,
+            firstStepIndex: count > 0 ? loaded[0].stepIndex : -1,
+            lastStepIndex: count > 0 ? loaded[count - 1].stepIndex : -1,
+            midStepIndex: count > 0 ? loaded[count / 2].stepIndex : -1,
+            quarterStepIndex: count > 0 ? loaded[count / 4].stepIndex : -1,
+            threeQuarterStepIndex: count > 0 ? loaded[(count * 3) / 4].stepIndex : -1
+        )
+        let prefetchedCount = prefetchedMap.count
+        let prefetchedSig = CoveredStepIntervalsCacheEntry.PrefetchSignature(
+            count: prefetchedCount,
+            firstKey: prefetchedMap.keys.first ?? -1,
+            lastKey: prefetchedCount > 0 ? (prefetchedMap.keys.reduce(0, ^)) : 0
+        )
+        if let cached = coveredStepIntervalsCacheByCascadeId[cascadeId],
+           cached.loadedSignature == loadedSig && cached.prefetchedSignature == prefetchedSig {
+            return cached
+        }
+        let loadedIntervals = CascadeStep.coveredStepIntervals(in: loaded)
+        let combinedIntervals: [CascadeStep.StepInterval]
+        if prefetchedCount == 0 {
+            combinedIntervals = loadedIntervals
+        } else {
+            combinedIntervals = CascadeStep.coveredStepIntervals(in: loaded + Array(prefetchedMap.values))
+        }
+        let interiorGaps = StepHistoryMergePolicy.computeMissingGaps(coveredIntervals: loadedIntervals)
+            .map { StepInterval(startInclusive: $0.startIndex, endExclusive: $0.endIndexExclusive) }
+        let entry = CoveredStepIntervalsCacheEntry(
+            loadedSignature: loadedSig,
+            prefetchedSignature: prefetchedSig,
+            loadedIntervals: loadedIntervals,
+            combinedIntervals: combinedIntervals,
+            interiorGaps: interiorGaps
+        )
+        if coveredStepIntervalsCacheByCascadeId.count >= 24 {
+            coveredStepIntervalsCacheByCascadeId.removeAll(keepingCapacity: true)
+        }
+        coveredStepIntervalsCacheByCascadeId[cascadeId] = entry
+        return entry
+    }
+
     /// Returns all covered step intervals combining active visible steps and speculatively prefetched cache steps.
     public func cachedCoveredStepIntervals(for cascadeId: String) -> [CascadeStep.StepInterval] {
         let loaded = stepsByCascadeId[cascadeId] ?? []
-        let prefetched = prefetchedHistoryStepsByCascadeId[cascadeId]?.values.map { $0 } ?? []
-        if prefetched.isEmpty {
-            return CascadeStep.coveredStepIntervals(in: loaded)
-        }
-        return CascadeStep.coveredStepIntervals(in: loaded + prefetched)
+        let prefetchedMap = prefetchedHistoryStepsByCascadeId[cascadeId] ?? [:]
+        return computeCoveredStepIntervalsCacheEntry(
+            for: cascadeId,
+            loaded: loaded,
+            prefetchedMap: prefetchedMap
+        ).combinedIntervals
     }
 
     /// Returns the oldest server step index contiguously covered in local cache immediately preceding
@@ -4952,15 +5021,36 @@ extension AntigravitySessionStore {
         hasUnloadedServerHistoryPrefix: Bool
     ) -> StepWindowMetrics {
         let existingSteps = stepsByCascadeId[cascadeId] ?? []
+        let prefetchedMap = prefetchedHistoryStepsByCascadeId[cascadeId] ?? [:]
+        let cachedEntry = computeCoveredStepIntervalsCacheEntry(
+            for: cascadeId,
+            loaded: existingSteps,
+            prefetchedMap: prefetchedMap
+        )
         let oldestLoaded = existingSteps.first?.stepIndex ?? 0
-        let contiguousFloor = cachedContiguousFloorBefore(cascadeId: cascadeId, beforeStepIndex: oldestLoaded)
-        let summary = summaries.first(where: {
-            $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
-        })
+        let contiguousFloor: Int = {
+            let clampedBefore = max(0, oldestLoaded)
+            guard clampedBefore > 0 else { return 0 }
+            var floor = clampedBefore
+            for interval in cachedEntry.combinedIntervals.reversed() {
+                if interval.startIndex <= floor && interval.endIndexExclusive >= floor {
+                    floor = interval.startIndex
+                } else if interval.endIndexExclusive < floor {
+                    break
+                }
+            }
+            return floor
+        }()
+        let summary: CascadeSummary?
+        if cascadeId == activeCascadeId, let active = activeSummary {
+            summary = active
+        } else {
+            summary = summaries.first(where: {
+                $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
+            })
+        }
         let knownTotal = max(0, summary?.stepCount ?? 0)
-        let coveredIntervals = CascadeStep.coveredStepIntervals(in: existingSteps)
-        let interiorGaps = StepHistoryMergePolicy.computeMissingGaps(coveredIntervals: coveredIntervals)
-            .map { StepInterval(startInclusive: $0.startIndex, endExclusive: $0.endIndexExclusive) }
+        let interiorGaps = cachedEntry.interiorGaps
         let loadedNotEmpty = !existingSteps.isEmpty
         let confirmedBeginning = loadedNotEmpty
             && oldestLoaded == 0

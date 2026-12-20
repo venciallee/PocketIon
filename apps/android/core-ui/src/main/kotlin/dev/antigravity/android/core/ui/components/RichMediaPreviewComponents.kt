@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.text.format.Formatter
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -223,8 +224,131 @@ object AndroidEmbedHtmlWrapper {
 }
 
 /**
+ * Bounded warm pool of sandboxed inline Android `WebView` instances keyed by content signature,
+ * eliminating synchronous Chromium `WebView(ctx)` creation and `destroy()` main-thread hitches
+ * when scrolling past multiple `<agent-embed>` HTML/SVG widgets in Compose `LazyColumn`.
+ */
+object AndroidInlineWebViewPool {
+    private const val MAX_IDLE = 4
+
+    internal class DelegatingSandboxWebViewClient : WebViewClient() {
+        var onExternalUrl: ((String) -> Unit)? = null
+        var allowedRemoteUrl: String? = null
+
+        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+            val url = request?.url?.toString() ?: return false
+            val lower = url.lowercase()
+            if (lower.startsWith("https://antigravity.local") || lower == "about:blank") {
+                return false
+            }
+            if (allowedRemoteUrl != null && url == allowedRemoteUrl) {
+                return false
+            }
+            if (lower.startsWith("https://") || lower.startsWith("http://")) {
+                onExternalUrl?.invoke(url)
+                return true
+            }
+            return true
+        }
+    }
+
+    internal data class PooledEntry(
+        val webView: WebView,
+        val client: DelegatingSandboxWebViewClient,
+        var lastSignature: String? = null,
+    )
+
+    private val idlePool = ArrayDeque<PooledEntry>()
+
+    @SuppressLint("SetJavaScriptEnabled")
+    internal fun acquire(
+        context: Context,
+        preferredSignature: String?,
+        surfaceBgColor: Int,
+        remoteUrl: String?,
+        onExternalUrl: (String) -> Unit,
+    ): Pair<PooledEntry, Boolean> {
+        val matchIdx = if (preferredSignature != null) {
+            idlePool.indexOfLast { it.lastSignature == preferredSignature }
+        } else {
+            -1
+        }
+        val (entry, matchedWarm) = when {
+            matchIdx >= 0 -> idlePool.removeAt(matchIdx) to true
+            idlePool.isNotEmpty() -> idlePool.removeFirst() to false
+            else -> createEntry(context.applicationContext) to false
+        }
+        (entry.webView.parent as? ViewGroup)?.removeView(entry.webView)
+        entry.webView.setBackgroundColor(surfaceBgColor)
+        entry.client.allowedRemoteUrl = remoteUrl
+        entry.client.onExternalUrl = onExternalUrl
+        return entry to matchedWarm
+    }
+
+    internal fun release(entry: PooledEntry, loadedSignature: String?) {
+        entry.client.onExternalUrl = null
+        entry.client.allowedRemoteUrl = null
+        (entry.webView.parent as? ViewGroup)?.removeView(entry.webView)
+        entry.lastSignature = loadedSignature
+        if (idlePool.size >= MAX_IDLE) {
+            val evicted = idlePool.removeFirst()
+            destroyEntry(evicted)
+        }
+        idlePool.addLast(entry)
+    }
+
+    fun trimMemory(clearAll: Boolean) {
+        val targetSize = if (clearAll) 0 else (MAX_IDLE / 2)
+        while (idlePool.size > targetSize) {
+            destroyEntry(idlePool.removeFirst())
+        }
+    }
+
+    internal fun idleCountForTesting(): Int = idlePool.size
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createEntry(appContext: Context): PooledEntry {
+        val client = DelegatingSandboxWebViewClient()
+        val wv = WebView(appContext).apply {
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            isNestedScrollingEnabled = false
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                allowFileAccess = false
+                allowContentAccess = false
+                @Suppress("DEPRECATION")
+                allowFileAccessFromFileURLs = false
+                @Suppress("DEPRECATION")
+                allowUniversalAccessFromFileURLs = false
+                builtInZoomControls = false
+                displayZoomControls = false
+                loadWithOverviewMode = true
+                useWideViewPort = true
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            }
+            webViewClient = client
+        }
+        return PooledEntry(webView = wv, client = client, lastSignature = null)
+    }
+
+    private fun destroyEntry(entry: PooledEntry) {
+        runCatching {
+            entry.client.onExternalUrl = null
+            (entry.webView.parent as? ViewGroup)?.removeView(entry.webView)
+            entry.webView.stopLoading()
+            entry.webView.loadUrl("about:blank")
+            entry.webView.destroy()
+        }
+    }
+}
+
+/**
  * Sandboxed Android `WebView` for interactive HTML/SVG widgets and remote URL previews.
- * Disables local file/content URI access and routes top-level external links to the system browser.
+ * Disables local file/content URI access, routes top-level external links to the system browser,
+ * and reuses warm pooled inline `WebView` instances via [AndroidInlineWebViewPool] during chat scroll.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -237,70 +361,100 @@ fun SandboxedHtmlWidgetWebView(
 ) {
     val context = LocalContext.current
     val style = LocalPocketIonStyle.current
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var pooledEntryRef by remember { mutableStateOf<AndroidInlineWebViewPool.PooledEntry?>(null) }
+    var standaloneWebViewRef by remember { mutableStateOf<WebView?>(null) }
     val signature = remember(htmlContent, remoteUrl, isDarkMode) {
-        "$isDarkMode|${htmlContent.orEmpty().hashCode()}|${remoteUrl.orEmpty()}"
+        "$isDarkMode|${htmlContent.orEmpty().length}|${htmlContent.orEmpty().hashCode()}|${remoteUrl.orEmpty()}"
     }
     val surfaceBgColor = style.colors.canvasObsidian.toArgb()
     var lastLoadedSignature by remember { mutableStateOf("") }
+    val openExternalUrl: (String) -> Unit = { url ->
+        runCatching {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(allowInternalScroll) {
         onDispose {
-            runCatching {
-                webViewRef?.stopLoading()
-                webViewRef?.loadUrl("about:blank")
-                webViewRef?.destroy()
+            val pooled = pooledEntryRef
+            if (pooled != null) {
+                pooledEntryRef = null
+                AndroidInlineWebViewPool.release(
+                    entry = pooled,
+                    loadedSignature = lastLoadedSignature.takeIf { it.isNotEmpty() },
+                )
             }
-            webViewRef = null
+            val standalone = standaloneWebViewRef
+            if (standalone != null) {
+                standaloneWebViewRef = null
+                runCatching {
+                    standalone.stopLoading()
+                    standalone.loadUrl("about:blank")
+                    standalone.destroy()
+                }
+            }
         }
     }
 
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
-            WebView(ctx).apply {
-                setBackgroundColor(surfaceBgColor)
-                overScrollMode = View.OVER_SCROLL_NEVER
-                isVerticalScrollBarEnabled = allowInternalScroll
-                isHorizontalScrollBarEnabled = allowInternalScroll
-                isNestedScrollingEnabled = allowInternalScroll
-                settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = true
-                    allowFileAccess = false
-                    allowContentAccess = false
-                    @Suppress("DEPRECATION")
-                    allowFileAccessFromFileURLs = false
-                    @Suppress("DEPRECATION")
-                    allowUniversalAccessFromFileURLs = false
-                    builtInZoomControls = allowInternalScroll
-                    displayZoomControls = false
-                    loadWithOverviewMode = true
-                    useWideViewPort = true
-                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            if (!allowInternalScroll) {
+                val (entry, matchedWarm) = AndroidInlineWebViewPool.acquire(
+                    context = ctx,
+                    preferredSignature = signature,
+                    surfaceBgColor = surfaceBgColor,
+                    remoteUrl = remoteUrl,
+                    onExternalUrl = openExternalUrl,
+                )
+                pooledEntryRef = entry
+                if (matchedWarm) {
+                    lastLoadedSignature = signature
                 }
-                webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                        val url = request?.url?.toString() ?: return false
-                        val lower = url.lowercase()
-                        if (lower.startsWith("https://antigravity.local") || lower == "about:blank") {
-                            return false
-                        }
-                        if (remoteUrl != null && url == remoteUrl) {
-                            return false
-                        }
-                        if (lower.startsWith("https://") || lower.startsWith("http://")) {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                )
+                entry.webView
+            } else {
+                WebView(ctx).apply {
+                    setBackgroundColor(surfaceBgColor)
+                    overScrollMode = View.OVER_SCROLL_NEVER
+                    isVerticalScrollBarEnabled = true
+                    isHorizontalScrollBarEnabled = true
+                    isNestedScrollingEnabled = true
+                    settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        allowFileAccess = false
+                        allowContentAccess = false
+                        @Suppress("DEPRECATION")
+                        allowFileAccessFromFileURLs = false
+                        @Suppress("DEPRECATION")
+                        allowUniversalAccessFromFileURLs = false
+                        builtInZoomControls = true
+                        displayZoomControls = false
+                        loadWithOverviewMode = true
+                        useWideViewPort = true
+                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    }
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                            val url = request?.url?.toString() ?: return false
+                            val lower = url.lowercase()
+                            if (lower.startsWith("https://antigravity.local") || lower == "about:blank") {
+                                return false
+                            }
+                            if (remoteUrl != null && url == remoteUrl) {
+                                return false
+                            }
+                            if (lower.startsWith("https://") || lower.startsWith("http://")) {
+                                openExternalUrl(url)
+                                return true
                             }
                             return true
                         }
-                        return true
                     }
+                    standaloneWebViewRef = this
                 }
-                webViewRef = this
             }
         },
         update = { wv ->
@@ -308,6 +462,10 @@ fun SandboxedHtmlWidgetWebView(
             wv.isVerticalScrollBarEnabled = allowInternalScroll
             wv.isHorizontalScrollBarEnabled = allowInternalScroll
             wv.isNestedScrollingEnabled = allowInternalScroll
+            pooledEntryRef?.client?.let { client ->
+                client.allowedRemoteUrl = remoteUrl
+                client.onExternalUrl = openExternalUrl
+            }
             if (lastLoadedSignature != signature) {
                 lastLoadedSignature = signature
                 when {
@@ -1389,16 +1547,38 @@ fun MarkdownAgentEmbedCard(
                 }
 
                 res != null && res.isImage && res.binaryData != null -> {
-                    val bitmap = remember(res.binaryData) {
-                        AntigravityAndroidImageCache.decodeBytesSync(
-                            cacheKey = "embed:${src}:${res.binaryData?.size ?: 0}",
-                            bytes = res.binaryData,
-                            isThumbnail = false,
+                    val imgBytes = res.binaryData!!
+                    val imgCacheKey = "embed:${src}:${imgBytes.size}"
+                    var bitmap by remember(imgCacheKey) {
+                        mutableStateOf(
+                            AntigravityAndroidImageCache.peekCachedKey(
+                                cacheKey = imgCacheKey,
+                                isThumbnail = false,
+                            ),
                         )
                     }
-                    if (bitmap != null) {
+                    var decodeFailed by remember(imgCacheKey) { mutableStateOf(false) }
+                    LaunchedEffect(imgCacheKey) {
+                        if (bitmap == null) {
+                            val decoded = withContext(Dispatchers.Default) {
+                                AntigravityAndroidImageCache.decodeBytesSync(
+                                    cacheKey = imgCacheKey,
+                                    bytes = imgBytes,
+                                    isThumbnail = false,
+                                )
+                            }
+                            if (decoded != null) {
+                                bitmap = decoded
+                                decodeFailed = false
+                            } else {
+                                decodeFailed = true
+                            }
+                        }
+                    }
+                    val renderedBitmap = bitmap
+                    if (renderedBitmap != null) {
                         Image(
-                            bitmap = bitmap,
+                            bitmap = renderedBitmap,
                             contentDescription = displayTitle,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
@@ -1407,13 +1587,20 @@ fun MarkdownAgentEmbedCard(
                                 .background(colors.surfaceCodeBlock)
                                 .clickable { showImageLightbox = true },
                         )
-                    } else {
+                    } else if (decodeFailed) {
                         EmbedUnavailableFooter(
                             src = src,
                             reason = tr("Could not decode image data.", "无法解码图片数据。"),
                             canRetry = resolver != null,
                             onRetry = { reloadNonce += 1 },
                             onCopyPath = copyFullPath,
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(if (expandedHeightMode) 280.dp else 180.dp)
+                                .background(colors.surfaceCodeBlock),
                         )
                     }
                 }

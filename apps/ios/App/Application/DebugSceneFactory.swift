@@ -184,6 +184,17 @@ public enum DebugSceneFactory {
         }
     }
 
+    /// Resolves optional `pocketion://verify/<showcase-case>` deep links for extra non-ESDD
+    /// showcase & performance stress scenes (e.g. `rich-media-stress`).
+    public static func resolveShowcaseDeepLink(_ url: URL) -> ShowcaseSceneCase? {
+        guard let scheme = url.scheme?.lowercased(),
+              (scheme == "pocketion" || scheme == "pocketagy" || scheme == "antigravity"),
+              url.host?.lowercased() == "verify" else {
+            return nil
+        }
+        return ShowcaseSceneCase.resolve(url.lastPathComponent)
+    }
+
     /// Resolves optional `--ui-showcase <case>` CLI argument for extra non-ESDD feature captures
     /// (Welcome, Connect to Remote Host, Global Search, Conversation Overview, Model Usage, Real Dynamic Island).
     public static func launchShowcaseCase(
@@ -213,6 +224,7 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
     case conversationOverview = "UE07C_CONVERSATION_OVERVIEW"
     case modelUsage = "UE09B_MODEL_USAGE"
     case liveActivityLive = "UE13B_LIVE_ACTIVITY_LIVE"
+    case richMediaStress = "UE07D_RICH_MEDIA_STRESS"
 
     public static func resolve(_ raw: String) -> ShowcaseSceneCase? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -232,6 +244,8 @@ public enum ShowcaseSceneCase: String, CaseIterable, Sendable {
             return .modelUsage
         case "ue13b", "live-activity-live", "dynamic-island":
             return .liveActivityLive
+        case "ue07d", "rich-media-stress", "rich-media":
+            return .richMediaStress
         default:
             return nil
         }

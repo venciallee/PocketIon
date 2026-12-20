@@ -960,6 +960,73 @@ internal struct MarkdownBlockquoteCardView: View {
 
 // MARK: - GFM Pipe & HTML Table Card (Board 069 — Clean Transparent Header, No Zebra Striping)
 
+/// Bounded `@MainActor` cache of measured natural column widths per Markdown table so
+/// scrolling past dense multi-column tables skips repeated `UIKitInlineAttributedBuilder`
+/// & Unicode NFC hashing on `UICollectionView` cell reuse and `onGeometryChange` passes.
+@MainActor
+private enum MarkdownTableWidthCache {
+    private static var storage: [Int: [CGFloat]] = [:]
+    private static var order: [Int] = []
+    private static let maxEntries = 128
+
+    static func cacheKey(
+        headers: [[MarkdownInline]],
+        rows: [[[MarkdownInline]]],
+        alignments: [MarkdownTableAlignment],
+        columnCount: Int,
+        isDark: Bool
+    ) -> Int {
+        var hasher = Hasher()
+        hasher.combine(isDark)
+        hasher.combine(columnCount)
+        hasher.combine(headers.count)
+        hasher.combine(rows.count)
+        for align in alignments {
+            switch align {
+            case .leading: hasher.combine(0)
+            case .center: hasher.combine(1)
+            case .trailing: hasher.combine(2)
+            }
+        }
+        for cell in headers {
+            hasher.combine(cell.count)
+            for inline in cell {
+                hasher.combine(inline.plainText.utf8.count)
+                if let firstByte = inline.plainText.utf8.first { hasher.combine(firstByte) }
+                if let lastByte = inline.plainText.utf8.last { hasher.combine(lastByte) }
+            }
+        }
+        for row in rows.prefix(40) {
+            hasher.combine(row.count)
+            for cell in row {
+                hasher.combine(cell.count)
+                for inline in cell {
+                    let utf8 = inline.plainText.utf8
+                    hasher.combine(utf8.count)
+                    if let b0 = utf8.first { hasher.combine(b0) }
+                    if let b1 = utf8.last { hasher.combine(b1) }
+                }
+            }
+        }
+        return hasher.finalize()
+    }
+
+    static func widths(for key: Int) -> [CGFloat]? {
+        storage[key]
+    }
+
+    static func store(_ widths: [CGFloat], for key: Int) {
+        if storage[key] == nil {
+            order.append(key)
+            if order.count > maxEntries, let evicted = order.first {
+                order.removeFirst()
+                storage.removeValue(forKey: evicted)
+            }
+        }
+        storage[key] = widths
+    }
+}
+
 internal struct MarkdownTableCardView: View {
     let headers: [[MarkdownInline]]
     let alignments: [MarkdownTableAlignment]
@@ -1081,33 +1148,46 @@ internal struct MarkdownTableCardView: View {
 
     private func resolvedColumnContentWidths(columnCount cols: Int, availableCardWidth: CGFloat) -> [CGFloat] {
         guard cols > 0 else { return [] }
-        let sampleRows = rows.prefix(40)
-        var widths: [CGFloat] = []
-        widths.reserveCapacity(cols)
+        let cacheKey = MarkdownTableWidthCache.cacheKey(
+            headers: headers,
+            rows: rows,
+            alignments: alignments,
+            columnCount: cols,
+            isDark: colorScheme == .dark
+        )
+        var widths: [CGFloat]
+        if let cached = MarkdownTableWidthCache.widths(for: cacheKey), cached.count == cols {
+            widths = cached
+        } else {
+            let sampleRows = rows.prefix(40)
+            widths = []
+            widths.reserveCapacity(cols)
 
-        for colIdx in 0..<cols {
-            var naturalWidth = Self.minColumnContentWidth
-            if colIdx < headers.count {
-                naturalWidth = max(
-                    naturalWidth,
-                    measureCellNaturalWidth(
-                        inlines: headers[colIdx],
-                        isHeader: true,
-                        alignment: textAlignment(for: colIdx)
+            for colIdx in 0..<cols {
+                var naturalWidth = Self.minColumnContentWidth
+                if colIdx < headers.count {
+                    naturalWidth = max(
+                        naturalWidth,
+                        measureCellNaturalWidth(
+                            inlines: headers[colIdx],
+                            isHeader: true,
+                            alignment: textAlignment(for: colIdx)
+                        )
                     )
-                )
-            }
-            for row in sampleRows where colIdx < row.count {
-                naturalWidth = max(
-                    naturalWidth,
-                    measureCellNaturalWidth(
-                        inlines: row[colIdx],
-                        isHeader: false,
-                        alignment: textAlignment(for: colIdx)
+                }
+                for row in sampleRows where colIdx < row.count {
+                    naturalWidth = max(
+                        naturalWidth,
+                        measureCellNaturalWidth(
+                            inlines: row[colIdx],
+                            isHeader: false,
+                            alignment: textAlignment(for: colIdx)
+                        )
                     )
-                )
+                }
+                widths.append(min(Self.maxColumnContentWidth, max(Self.minColumnContentWidth, ceil(naturalWidth))))
             }
-            widths.append(min(Self.maxColumnContentWidth, max(Self.minColumnContentWidth, ceil(naturalWidth))))
+            MarkdownTableWidthCache.store(widths, for: cacheKey)
         }
 
         // Expand narrow tables proportionally to fill the card cleanly without trailing dead space.

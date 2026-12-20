@@ -70,6 +70,9 @@ object AppGraph {
         dev.antigravity.android.core.ui.components.AntigravityAndroidImageCache.trimMemory(
             clearAll = pressureCode >= 2,
         )
+        dev.antigravity.android.core.ui.components.AndroidInlineWebViewPool.trimMemory(
+            clearAll = pressureCode >= 2,
+        )
         if (pressureCode >= 1) {
             dev.antigravity.android.core.ui.components.AndroidMarkdownAstCache.clearAll()
         }

@@ -29,6 +29,7 @@ private actor PagedHistoryMockEngineRecorder {
 private final class PagedHistoryMockKmpEngine: AntigravityKmpEnginePort, @unchecked Sendable {
     let recorder = PagedHistoryMockEngineRecorder()
     var summaryStreamProvider: (@Sendable () -> AsyncStream<[CascadeSummary]>)? = nil
+    var liveChatStreamProvider: (@Sendable () -> AsyncStream<KmpLiveChatUpdate>)? = nil
     var earlierPageHandler: (@Sendable (String, Int, Int) throws -> [CascadeStep])? = nil
     var binaryDeltaHandler: (@Sendable (String, Int) -> [CascadeStep])? = nil
     var syncStepsHandler: (@Sendable (String) throws -> [CascadeStep])? = nil
@@ -156,7 +157,9 @@ private final class PagedHistoryMockKmpEngine: AntigravityKmpEnginePort, @unchec
         liveStreamLock.unlock()
     }
     func stopLiveChatStream() {}
-    func liveChatUpdatesStream() -> AsyncStream<KmpLiveChatUpdate> { AsyncStream { $0.finish() } }
+    func liveChatUpdatesStream() -> AsyncStream<KmpLiveChatUpdate> {
+        liveChatStreamProvider?() ?? AsyncStream { $0.finish() }
+    }
     func startConversation(workspaceUri: String, initialPrompt: String, modelId: String, cloudProjectId: String?, isCloud: Bool, instanceUuidOverride: String?) async throws -> String { "" }
     func startConversation(workspaceUri: String, initialPrompt: String, modelId: String, cloudProjectId: String?, isCloud: Bool, instanceUuidOverride: String?, localProjectId: String?) async throws -> String { "" }
     func sendMessage(cascadeId: String, message: String, workspaceUri: String, attachments: [ComposerAttachmentChip], modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode, agentPersona: String, isCloud: Bool, cloudProjectId: String?, permissionPreset: AgentPermissionPreset?, instanceUuidOverride: String?, isOptimisticDraft: Bool) async throws -> KmpSendMessageResult {
@@ -550,6 +553,125 @@ struct ChatScrollAndPagedHistoryTests {
 
         streamContinuation?.finish()
         await store.kmpSummaryStreamTask?.value
+    }
+
+    @Test("KMP live chat stream defers @MainActor merges while scrolling and flushes on idle")
+    @MainActor
+    func kmpLiveChatStreamDefersUpdatesWhileScrollingAndFlushesOnIdle() async {
+        let host = RemoteHostInstance(
+            instanceId: "host-livechat-defer-1",
+            hostname: "Demo Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/host-livechat-defer-1")!,
+            isOnline: true
+        )
+        let cid = "cascade-livechat-defer-1"
+        let baseDate = Date(timeIntervalSince1970: 1_750_002_000)
+        let initialStep = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 0,
+            type: .plannerResponse,
+            status: .done,
+            createdAt: baseDate,
+            plannerResponse: PlannerResponsePayload(response: "Initial response")
+        )
+        let streamedStep = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 1,
+            type: .plannerResponse,
+            status: .inProgress,
+            createdAt: baseDate.addingTimeInterval(2),
+            plannerResponse: PlannerResponsePayload(response: "Streaming chunk")
+        )
+
+        let engine = PagedHistoryMockKmpEngine()
+        var liveChatContinuation: AsyncStream<KmpLiveChatUpdate>.Continuation?
+        let liveChatStream = AsyncStream<KmpLiveChatUpdate> { cont in
+            liveChatContinuation = cont
+        }
+        engine.liveChatStreamProvider = { liveChatStream }
+
+        let store = AntigravitySessionStore(
+            activeHost: host,
+            kmpEngine: engine,
+            createInitialRPCClient: false
+        )
+        store.isVerificationMode = false
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.deferredSummarySettleDelayNs = 50_000_000
+        store.activeCascadeId = cid
+        store.activeRoute = .cascadeChat(cid)
+        store.stepsByCascadeId[cid] = [initialStep]
+        store.confirmedServerStepsByCascadeId[cid] = [initialStep]
+        store.startKmpLiveChatSubscriptionIfNeeded()
+
+        store.isUiBusyForPreload = true
+        liveChatContinuation?.yield(
+            KmpLiveChatUpdate(
+                cascadeId: cid,
+                steps: [initialStep, streamedStep],
+                totalLength: 2,
+                isSnapshotComplete: true
+            )
+        )
+        let waitDefer = ContinuousClock.now + .seconds(2)
+        while store.deferredKmpLiveChatUpdates.isEmpty && ContinuousClock.now < waitDefer {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.deferredKmpLiveChatUpdates.count == 1)
+        #expect(store.stepsByCascadeId[cid]?.count == 1)
+
+        // End scrolling and await cooldown flush.
+        store.isUiBusyForPreload = false
+        await store.deferredKmpSummaryFlushTask?.value
+        #expect(store.deferredKmpLiveChatUpdates.isEmpty)
+        #expect(store.stepsByCascadeId[cid]?.count == 2)
+
+        liveChatContinuation?.finish()
+        await store.kmpLiveChatStreamTask?.value
+    }
+
+    @Test("Covered step intervals cache returns accurate gaps and invalidates cleanly on step or prefetch mutation")
+    @MainActor
+    func cachedCoveredStepIntervalsTracksStepAndPrefetchMutations() {
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        let cid = "cas-interval-cache"
+        let baseDate = Date(timeIntervalSince1970: 1_750_003_000)
+        let loaded = [10, 11, 12, 20, 21].map { idx in
+            CascadeStep(cascadeId: cid, stepIndex: idx, type: .plannerResponse, status: .done, createdAt: baseDate)
+        }
+        store.stepsByCascadeId[cid] = loaded
+        let intervals1 = store.cachedCoveredStepIntervals(for: cid)
+        #expect(intervals1.count == 2)
+        #expect(intervals1[0].startIndex == 10 && intervals1[0].endIndexExclusive == 13)
+        #expect(intervals1[1].startIndex == 20 && intervals1[1].endIndexExclusive == 22)
+
+        // Add contiguous prefetched prefix [5..9] -> cache must invalidate and stitch [5..13).
+        var prefetched: [Int: CascadeStep] = [:]
+        for idx in 5..<10 {
+            prefetched[idx] = CascadeStep(cascadeId: cid, stepIndex: idx, type: .plannerResponse, status: .done, createdAt: baseDate)
+        }
+        store.prefetchedHistoryStepsByCascadeId[cid] = prefetched
+        let intervals2 = store.cachedCoveredStepIntervals(for: cid)
+        #expect(intervals2.count == 2)
+        #expect(intervals2[0].startIndex == 5 && intervals2[0].endIndexExclusive == 13)
+        #expect(store.cachedContiguousFloorBefore(cascadeId: cid, beforeStepIndex: 10) == 5)
+    }
+
+    @Test("Offline rich-media stress fixture seeds 6 HTML widgets, 6 MP4 videos, and 10 HD images")
+    @MainActor
+    func richMediaStressFixtureSeedsAllArtifactCategories() {
+        let store = AntigravitySessionStore.makeRichMediaStressVerificationStore()
+        #expect(store.activeCascadeId == "stress-rich-media-cascade")
+        #expect(store.activeSteps.count == 12)
+        for i in 1...6 {
+            #expect(store.cachedEmbedResource(for: "file:///Users/dev/.pocketion/stress/chart-\(i).html")?.isHTML == true)
+            #expect(store.cachedEmbedResource(for: "file:///Users/dev/.pocketion/stress/clip-\(i).mp4")?.isVideo == true)
+        }
+        for i in 1...10 {
+            #expect(store.cachedEmbedResource(for: "file:///Users/dev/.pocketion/stress/frame-\(i).jpg")?.isImage == true)
+        }
     }
 
     @Test
