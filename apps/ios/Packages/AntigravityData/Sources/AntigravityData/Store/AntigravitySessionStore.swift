@@ -1588,11 +1588,29 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var runningPreloadLastFetchedAtByCascadeId: [String: Date] = [:]
     @ObservationIgnored internal var unreadablePreloadCascadeIds: Set<String> = []
     @ObservationIgnored public let adaptiveNetworkTracker = AdaptiveNetworkQualityTracker()
+    @ObservationIgnored internal var deferredKmpSummaryUpdatesById: [String: CascadeSummary] = [:]
+    @ObservationIgnored internal var deferredKmpSummaryGeneration: UInt64 = 0
+    @ObservationIgnored internal var deferredKmpSummaryFlushTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var scrollSummaryCooldownUntil: Date = .distantPast
+    @ObservationIgnored internal var deferredSummarySettleDelayNs: UInt64 = 650_000_000
+    internal var shouldDeferKmpSummaryMergeForScroll: Bool {
+        !isVerificationMode && (isUiBusyForPreload || Date() < scrollSummaryCooldownUntil)
+    }
     @ObservationIgnored public var isUiBusyForPreload: Bool = false {
         didSet {
             if isUiBusyForPreload {
                 conversationPreloadTask?.cancel()
                 conversationPreloadTask = nil
+                deferredKmpSummaryFlushTask?.cancel()
+                deferredKmpSummaryFlushTask = nil
+                scrollSummaryCooldownUntil = .distantPast
+            } else if oldValue {
+                if deferredSummarySettleDelayNs > 0 {
+                    scrollSummaryCooldownUntil = Date().addingTimeInterval(Double(deferredSummarySettleDelayNs) / 1_000_000_000.0)
+                } else {
+                    scrollSummaryCooldownUntil = .distantPast
+                }
+                scheduleDeferredKmpSummaryFlushIfNeeded()
             }
         }
     }
@@ -2737,6 +2755,9 @@ public final class AntigravitySessionStore {
         activeSummaryStreamTargetKey = nil
         kmpSummaryStreamTask?.cancel()
         kmpSummaryStreamTask = nil
+        deferredKmpSummaryFlushTask?.cancel()
+        deferredKmpSummaryFlushTask = nil
+        deferredKmpSummaryUpdatesById.removeAll()
         kmpEngine?.stopSummaryStream()
         if includeLiveChat {
             kmpLiveChatStreamTask?.cancel()
@@ -3810,11 +3831,47 @@ public final class AntigravitySessionStore {
         }
     }
 
+    internal func scheduleDeferredKmpSummaryFlushIfNeeded() {
+        guard !isUiBusyForPreload, !deferredKmpSummaryUpdatesById.isEmpty else { return }
+        let generation = deferredKmpSummaryGeneration
+        guard generation == summaryStreamGeneration else {
+            deferredKmpSummaryUpdatesById.removeAll()
+            return
+        }
+        guard deferredKmpSummaryFlushTask == nil else { return }
+        let remainingDelayNs: UInt64 = {
+            let remainingSec = scrollSummaryCooldownUntil.timeIntervalSinceNow
+            if remainingSec > 0.005 {
+                return UInt64(remainingSec * 1_000_000_000.0)
+            }
+            return 0
+        }()
+        deferredKmpSummaryFlushTask = Task { @MainActor [weak self] in
+            if remainingDelayNs > 0 {
+                try? await Task.sleep(nanoseconds: remainingDelayNs)
+            }
+            guard let self else { return }
+            self.deferredKmpSummaryFlushTask = nil
+            guard !Task.isCancelled, !self.isUiBusyForPreload, self.summaryStreamGeneration == generation else {
+                return
+            }
+            self.scrollSummaryCooldownUntil = .distantPast
+            guard !self.deferredKmpSummaryUpdatesById.isEmpty else { return }
+            let pendingBatch = Array(self.deferredKmpSummaryUpdatesById.values)
+            self.deferredKmpSummaryUpdatesById.removeAll()
+            await self.applyKmpSummaryUpdatesBatch(pendingBatch, generation: generation)
+        }
+    }
+
     internal func startKmpSummarySubscriptionIfNeeded() {
         guard let engine = kmpEngine, !isVerificationMode, !isNetworkingSuspended else { return }
         startKmpConnectionStateSubscriptionIfNeeded()
         startKmpLiveChatSubscriptionIfNeeded()
         kmpSummaryStreamTask?.cancel()
+        deferredKmpSummaryFlushTask?.cancel()
+        deferredKmpSummaryFlushTask = nil
+        deferredKmpSummaryUpdatesById.removeAll()
+        scrollSummaryCooldownUntil = .distantPast
         let generation = summaryStreamGeneration
         let stream = engine.summaryUpdatesStream()
         kmpSummaryStreamTask = Task { [weak self] in
@@ -3822,9 +3879,49 @@ public final class AntigravitySessionStore {
                 guard let self, !Task.isCancelled, self.summaryStreamGeneration == generation else { break }
                 guard !updatedSummaries.isEmpty else { continue }
                 self.hasReceivedLocalStreamEvent = true
-                let now = Date()
-                self.lastBackendActivityAt = now
-                var byId = Dictionary(
+                self.lastBackendActivityAt = Date()
+                // Defer 400+-item `@MainActor` summary merges while the user is actively
+                // scrolling or within the post-scroll settle cooldown; the latest coalesced
+                // batch flushes once scrolling genuinely settles.
+                if self.shouldDeferKmpSummaryMergeForScroll {
+                    if self.deferredKmpSummaryGeneration != generation {
+                        self.deferredKmpSummaryUpdatesById.removeAll()
+                        self.deferredKmpSummaryGeneration = generation
+                    }
+                    for summary in updatedSummaries {
+                        self.deferredKmpSummaryUpdatesById[summary.cascadeId] = summary
+                    }
+                    if !self.isUiBusyForPreload {
+                        self.scheduleDeferredKmpSummaryFlushIfNeeded()
+                    }
+                    continue
+                }
+                let batchToApply: [CascadeSummary]
+                if !self.deferredKmpSummaryUpdatesById.isEmpty && self.deferredKmpSummaryGeneration == generation {
+                    var combined = self.deferredKmpSummaryUpdatesById
+                    self.deferredKmpSummaryUpdatesById.removeAll()
+                    for summary in updatedSummaries {
+                        combined[summary.cascadeId] = summary
+                    }
+                    batchToApply = Array(combined.values)
+                } else {
+                    self.deferredKmpSummaryUpdatesById.removeAll()
+                    batchToApply = updatedSummaries
+                }
+                await self.applyKmpSummaryUpdatesBatch(batchToApply, generation: generation)
+            }
+        }
+    }
+
+    internal func applyKmpSummaryUpdatesBatch(
+        _ updatedSummaries: [CascadeSummary],
+        generation: UInt64
+    ) async {
+        guard !Task.isCancelled, self.summaryStreamGeneration == generation, !updatedSummaries.isEmpty else { return }
+        self.hasReceivedLocalStreamEvent = true
+        let now = Date()
+        self.lastBackendActivityAt = now
+        var byId = Dictionary(
                     self.summaries.map { ($0.cascadeId, $0) },
                     uniquingKeysWith: { lhs, rhs in rhs.updatedAt >= lhs.updatedAt ? rhs : lhs }
                 )
@@ -4058,7 +4155,20 @@ public final class AntigravitySessionStore {
                             projectsChanged: nextProjects != projectsSnapshot
                         )
                     }.value
-                    guard !Task.isCancelled, self.summaryStreamGeneration == generation else { break }
+                    guard !Task.isCancelled, self.summaryStreamGeneration == generation else { return }
+                    if self.shouldDeferKmpSummaryMergeForScroll {
+                        if self.deferredKmpSummaryGeneration != generation {
+                            self.deferredKmpSummaryUpdatesById.removeAll()
+                            self.deferredKmpSummaryGeneration = generation
+                        }
+                        for summary in updatedSummaries where self.deferredKmpSummaryUpdatesById[summary.cascadeId] == nil {
+                            self.deferredKmpSummaryUpdatesById[summary.cascadeId] = summary
+                        }
+                        if !self.isUiBusyForPreload {
+                            self.scheduleDeferredKmpSummaryFlushIfNeeded()
+                        }
+                        return
+                    }
                 } else {
                     var nextSummaries = snapshotValues.sorted { lhs, rhs in
                         if lhs.updatedAt != rhs.updatedAt {
@@ -4109,8 +4219,6 @@ public final class AntigravitySessionStore {
                         cancelInFlight: false
                     )
                 }
-            }
-        }
     }
 
     public var isLowPowerModeEnabled: Bool {

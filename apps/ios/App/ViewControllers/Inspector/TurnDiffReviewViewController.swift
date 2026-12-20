@@ -339,6 +339,9 @@ public struct TurnDiffReviewViewController: View {
             }
             hasFinishedInitialLoad = true
         }
+        .onDisappear {
+            store.isUiBusyForPreload = false
+        }
     }
 
     private func seedDefaultExpansionIfNeeded(_ files: [DiffFileItem]) {
@@ -551,6 +554,427 @@ public struct TurnDiffReviewViewController: View {
 
     // MARK: - 3. Summary Header, Diff Bar & Collapsible File Cards (Board 107)
 
+    #if canImport(UIKit)
+    private enum TurnDiffRow {
+        struct CodeLinePayload {
+            let id: String
+            let fileId: String
+            let rowId: String
+            let lineNumber: Int?
+            let lineNumLabel: String
+            let text: String
+            let emphasizedSpan: String?
+            let kind: DiffRowKind
+            let isSelected: Bool
+            let accessibilityId: String?
+        }
+
+        case summaryHeader(fileCount: Int, additions: Int, deletions: Int)
+        case syncBanner
+        case failureBanner(DiffLoadFailure)
+        case fileHeader(file: DiffFileItem, index: Int, isExpanded: Bool)
+        case hunkGap(
+            id: String,
+            header: String,
+            hiddenCount: Int?,
+            isExpanding: Bool,
+            gapKey: String?,
+            sourcePath: String?
+        )
+        case linesLoading(fileId: String)
+        case linesMissing(fileId: String, showRetry: Bool)
+        case codeLine(CodeLinePayload)
+        case inlineComment(fileId: String, filePath: String, lineNumber: Int)
+        case cardBottomCap(fileId: String)
+        case cardSpacer(fileId: String)
+        case tapLineHint
+
+        var id: String {
+            switch self {
+            case .summaryHeader: return "summary-header"
+            case .syncBanner: return "sync-banner"
+            case .failureBanner: return "failure-banner"
+            case .fileHeader(let file, _, _): return "file-header:\(file.id)"
+            case .hunkGap(let id, _, _, _, _, _): return id
+            case .linesLoading(let fileId): return "lines-loading:\(fileId)"
+            case .linesMissing(let fileId, _): return "lines-missing:\(fileId)"
+            case .codeLine(let payload): return payload.id
+            case .inlineComment(let fileId, _, let lineNumber): return "comment:\(fileId):\(lineNumber)"
+            case .cardBottomCap(let fileId): return "bottom-cap:\(fileId)"
+            case .cardSpacer(let fileId): return "spacer:\(fileId)"
+            case .tapLineHint: return "tap-line-hint"
+            }
+        }
+
+        var isCodeLine: Bool {
+            if case .codeLine = self { return true }
+            return false
+        }
+
+        func contentFingerprint(isDark: Bool, lang: AppLanguage) -> Int {
+            var hasher = Hasher()
+            hasher.combine(isDark)
+            hasher.combine(lang.rawValue)
+            switch self {
+            case .summaryHeader(let count, let add, let del):
+                hasher.combine(0)
+                hasher.combine(count)
+                hasher.combine(add)
+                hasher.combine(del)
+            case .syncBanner:
+                hasher.combine(1)
+            case .failureBanner(let failure):
+                hasher.combine(2)
+                hasher.combine(failure.kind)
+                hasher.combine(failure.detail)
+            case .fileHeader(let file, let index, let isExpanded):
+                hasher.combine(3)
+                hasher.combine(file.id)
+                hasher.combine(file.displayPath)
+                hasher.combine(file.additions)
+                hasher.combine(file.deletions)
+                hasher.combine(index)
+                hasher.combine(isExpanded)
+            case .hunkGap(let id, let header, let hiddenCount, let isExpanding, let gapKey, _):
+                hasher.combine(4)
+                hasher.combine(id)
+                hasher.combine(header)
+                hasher.combine(hiddenCount)
+                hasher.combine(isExpanding)
+                hasher.combine(gapKey)
+            case .linesLoading(let fileId):
+                hasher.combine(5)
+                hasher.combine(fileId)
+            case .linesMissing(let fileId, let showRetry):
+                hasher.combine(6)
+                hasher.combine(fileId)
+                hasher.combine(showRetry)
+            case .codeLine(let payload):
+                hasher.combine(7)
+                hasher.combine(payload.id)
+                hasher.combine(payload.lineNumLabel)
+                hasher.combine(payload.text)
+                hasher.combine(payload.emphasizedSpan)
+                hasher.combine(payload.kind == .addition ? 1 : (payload.kind == .deletion ? -1 : 0))
+                hasher.combine(payload.isSelected)
+                hasher.combine(payload.accessibilityId)
+            case .inlineComment(let fileId, let filePath, let lineNumber):
+                // Deliberately exclude `commentDraft` so typing inside TextField never triggers snapshot reconfigure.
+                hasher.combine(8)
+                hasher.combine(fileId)
+                hasher.combine(filePath)
+                hasher.combine(lineNumber)
+            case .cardBottomCap(let fileId):
+                hasher.combine(9)
+                hasher.combine(fileId)
+            case .cardSpacer(let fileId):
+                hasher.combine(10)
+                hasher.combine(fileId)
+            case .tapLineHint:
+                hasher.combine(11)
+            }
+            return hasher.finalize()
+        }
+    }
+
+    private func buildFlatDiffRows(_ files: [DiffFileItem]) -> [TurnDiffRow] {
+        let totalAdd = files.reduce(0) { $0 + max(0, $1.additions) }
+        let totalDel = files.reduce(0) { $0 + max(0, $1.deletions) }
+        var rows: [TurnDiffRow] = []
+        rows.reserveCapacity(max(32, files.count * 24))
+
+        rows.append(.summaryHeader(fileCount: files.count, additions: totalAdd, deletions: totalDel))
+        if isLoadingLiveDiffs {
+            rows.append(.syncBanner)
+        } else if let failure = liveLoadFailure {
+            rows.append(.failureBanner(failure))
+        }
+
+        for (index, file) in files.enumerated() {
+            let isExpanded = expandedFileIds.contains(file.id)
+            rows.append(.fileHeader(file: file, index: index, isExpanded: isExpanded))
+            if isExpanded {
+                appendFileDetailRows(for: file, into: &rows)
+                rows.append(.cardBottomCap(fileId: file.id))
+            }
+            if index < files.count - 1 {
+                rows.append(.cardSpacer(fileId: file.id))
+            }
+        }
+        rows.append(.tapLineHint)
+        return rows
+    }
+
+    private func appendFileDetailRows(for file: DiffFileItem, into rows: inout [TurnDiffRow]) {
+        switch file.content {
+        case .fixture(let spec):
+            rows.append(
+                .hunkGap(
+                    id: "gap:\(file.id):fixture-head",
+                    header: spec.hunkHeader,
+                    hiddenCount: FilePatchDiff.hiddenLineCountBeforeHunk(spec.hunkHeader, previousHeader: nil),
+                    isExpanding: false,
+                    gapKey: nil,
+                    sourcePath: nil
+                )
+            )
+            for row in spec.rows {
+                let isSelected = selectedLine?.fileId == file.id && selectedLine?.rowId == row.id
+                let accessibilityId = (spec.filePath.hasSuffix("ratelimit.go") && row.lineNumber == 29)
+                    ? "diff-line-29"
+                    : nil
+                rows.append(
+                    .codeLine(
+                        TurnDiffRow.CodeLinePayload(
+                            id: "code:\(file.id):\(row.id)",
+                            fileId: file.id,
+                            rowId: row.id,
+                            lineNumber: row.lineNumber,
+                            lineNumLabel: row.lineNumber.map(String.init) ?? "",
+                            text: row.text,
+                            emphasizedSpan: row.emphasizedSpan,
+                            kind: row.kind,
+                            isSelected: isSelected,
+                            accessibilityId: accessibilityId
+                        )
+                    )
+                )
+                if isSelected, !duoLayout.isPartiallyFolded, let lineNumber = row.lineNumber {
+                    rows.append(.inlineComment(fileId: file.id, filePath: file.displayPath, lineNumber: lineNumber))
+                }
+            }
+
+        case .live(let liveDiff):
+            if !liveDiff.hunkHeader.isEmpty && liveDiff.lines.first?.kind != .hunkHeader {
+                rows.append(
+                    .hunkGap(
+                        id: "gap:\(file.id):live-head",
+                        header: liveDiff.hunkHeader,
+                        hiddenCount: FilePatchDiff.hiddenLineCountBeforeHunk(liveDiff.hunkHeader, previousHeader: nil),
+                        isExpanding: false,
+                        gapKey: nil,
+                        sourcePath: nil
+                    )
+                )
+            }
+            if liveDiff.lines.isEmpty && isLoadingLiveDiffs {
+                rows.append(.linesLoading(fileId: file.id))
+            } else if liveDiff.lines.isEmpty {
+                rows.append(.linesMissing(fileId: file.id, showRetry: liveLoadFailure == nil && !isVerify))
+            } else {
+                let hiddenLineCounts = FilePatchDiff.hiddenLineCountsByHunkLineId(liveDiff.lines)
+                for (lineIndex, line) in liveDiff.lines.enumerated() {
+                    if line.kind == .hunkHeader {
+                        let gapKey = "\(file.id)#\(line.id)"
+                        let hiddenCount = hiddenLineCounts[line.id]
+                        let isGapExpanded = expandedGapKeys.contains(gapKey)
+                        let revealedLines = isGapExpanded
+                            ? revealedContextLines(
+                                filePath: file.sourcePath,
+                                allDiffLines: liveDiff.lines,
+                                hunkLineIndex: lineIndex,
+                                hiddenCount: hiddenCount ?? 0
+                            )
+                            : []
+
+                        if isGapExpanded && !revealedLines.isEmpty {
+                            for item in revealedLines {
+                                let rowId = "ctx-\(line.id)-\(item.lineNumber)"
+                                let isSelected = selectedLine?.fileId == file.id && selectedLine?.rowId == rowId
+                                rows.append(
+                                    .codeLine(
+                                        TurnDiffRow.CodeLinePayload(
+                                            id: "code:\(file.id):\(rowId)",
+                                            fileId: file.id,
+                                            rowId: rowId,
+                                            lineNumber: item.lineNumber,
+                                            lineNumLabel: String(item.lineNumber),
+                                            text: item.text,
+                                            emphasizedSpan: nil,
+                                            kind: .context,
+                                            isSelected: isSelected,
+                                            accessibilityId: nil
+                                        )
+                                    )
+                                )
+                                if isSelected, !duoLayout.isPartiallyFolded {
+                                    rows.append(.inlineComment(fileId: file.id, filePath: file.displayPath, lineNumber: item.lineNumber))
+                                }
+                            }
+                            rows.append(
+                                .hunkGap(
+                                    id: "gap:\(file.id):\(line.id):post",
+                                    header: line.text,
+                                    hiddenCount: nil,
+                                    isExpanding: false,
+                                    gapKey: nil,
+                                    sourcePath: nil
+                                )
+                            )
+                        } else {
+                            let canExpand = (hiddenCount ?? 0) > 0 && !isVerify
+                            rows.append(
+                                .hunkGap(
+                                    id: "gap:\(file.id):\(line.id)",
+                                    header: line.text,
+                                    hiddenCount: hiddenCount,
+                                    isExpanding: loadingGapKeys.contains(gapKey),
+                                    gapKey: canExpand ? gapKey : nil,
+                                    sourcePath: canExpand ? file.sourcePath : nil
+                                )
+                            )
+                        }
+                    } else {
+                        let rowId = String(line.id)
+                        let rowKind: DiffRowKind = line.kind == .addition
+                            ? .addition
+                            : (line.kind == .deletion ? .deletion : .context)
+                        let isSelected = selectedLine?.fileId == file.id && selectedLine?.rowId == rowId
+                        rows.append(
+                            .codeLine(
+                                TurnDiffRow.CodeLinePayload(
+                                    id: "code:\(file.id):\(rowId)",
+                                    fileId: file.id,
+                                    rowId: rowId,
+                                    lineNumber: line.displayLineNumber,
+                                    lineNumLabel: line.displayLineNumber.map(String.init) ?? "",
+                                    text: line.text,
+                                    emphasizedSpan: line.wordHighlightRange,
+                                    kind: rowKind,
+                                    isSelected: isSelected,
+                                    accessibilityId: nil
+                                )
+                            )
+                        )
+                        if isSelected, !duoLayout.isPartiallyFolded, let lineNumber = line.displayLineNumber {
+                            rows.append(.inlineComment(fileId: file.id, filePath: file.displayPath, lineNumber: lineNumber))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func structuralRowView(for row: TurnDiffRow) -> some View {
+        switch row {
+        case .summaryHeader(let fileCount, let additions, let deletions):
+            summaryHeaderStrip(fileCount: fileCount, additions: additions, deletions: deletions)
+                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.bottom, PocketIonSpacing.s10)
+        case .syncBanner:
+            DiffSyncStrip(lang: lang)
+                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.bottom, PocketIonSpacing.s10)
+        case .failureBanner(let failure):
+            DiffRefreshFailedBanner(failure: failure, lang: lang, onRetry: retryLiveLoad)
+                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.bottom, PocketIonSpacing.s10)
+        case .fileHeader(let file, let index, let isExpanded):
+            collapsibleFileHeaderCard(file, index: index, isExpanded: isExpanded)
+                .padding(.horizontal, PocketIonSpacing.s12)
+        case .hunkGap(_, let header, let hiddenCount, let isExpanding, let gapKey, let sourcePath):
+            diffCodeWellRow {
+                DiffHunkGapRow(
+                    header: header,
+                    hiddenLineCount: hiddenCount,
+                    lang: lang,
+                    isExpanding: isExpanding,
+                    onExpand: (gapKey != nil && sourcePath != nil)
+                        ? { expandGapInPlace(gapKey: gapKey!, filePath: sourcePath!) }
+                        : nil
+                )
+            }
+            .padding(.horizontal, PocketIonSpacing.s12)
+        case .linesLoading:
+            diffCodeWellRow {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: PocketIonSpacing.s6) {
+                        PocketIonRingSpinner(isLoading: true, size: 12, respectsShowDelay: false)
+                        Text(lang.t("Fetching line changes…", "正在获取逐行变更…"))
+                            .pocketIonFont(.caption1, maxPointSize: 15)
+                            .foregroundStyle(AntigravityTheme.inkMuted)
+                    }
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.top, PocketIonSpacing.s10)
+                    .padding(.bottom, PocketIonSpacing.s4)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("diff-file-lines-loading")
+                    DiffSkeletonRows(rowCount: 4, seed: 2)
+                }
+            }
+            .padding(.horizontal, PocketIonSpacing.s12)
+        case .linesMissing(_, let showRetry):
+            diffCodeWellRow {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                    Text(
+                        lang.t(
+                            "Line changes are unavailable for this file.",
+                            "暂时无法显示此文件的逐行变更。"
+                        )
+                    )
+                    .pocketIonFont(.footnote, maxPointSize: 15)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.top, PocketIonSpacing.s12)
+                    .padding(.bottom, showRetry ? 0 : PocketIonSpacing.s12)
+                    if showRetry {
+                        Button(lang.t("Retry", "重试"), action: retryLiveLoad)
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .padding(.horizontal, PocketIonSpacing.s16)
+                            .padding(.bottom, PocketIonSpacing.s12)
+                    }
+                }
+            }
+            .padding(.horizontal, PocketIonSpacing.s12)
+        case .inlineComment(_, let filePath, let lineNumber):
+            diffCodeWellRow {
+                inlineLineCommentCard(filePath: filePath, lineNumber: lineNumber)
+                    .padding(.horizontal, PocketIonSpacing.s12)
+                    .padding(.vertical, PocketIonSpacing.s8)
+            }
+            .padding(.horizontal, PocketIonSpacing.s12)
+        case .cardBottomCap:
+            diffCardBottomCap
+                .padding(.horizontal, PocketIonSpacing.s12)
+        case .cardSpacer:
+            Color.clear
+                .frame(height: PocketIonSpacing.s8)
+        case .tapLineHint:
+            tapLineHintFooter
+                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.top, PocketIonSpacing.s10)
+        case .codeLine:
+            EmptyView()
+        }
+    }
+
+    private func continuousDiffScroll(_ files: [DiffFileItem]) -> some View {
+        let rows = buildFlatDiffRows(files)
+        return TurnDiffCollectionView(
+            rows: rows,
+            isDark: colorScheme == .dark,
+            lang: lang,
+            reduceMotion: reduceMotion,
+            scrollTargetRowId: scrollTargetFileId.map { "file-header:\($0)" },
+            onConsumeScrollTarget: {
+                scrollTargetFileId = nil
+            },
+            onTapCodeLine: { fileId, rowId, lineNumber in
+                toggleLineSelection(LineSelection(fileId: fileId, rowId: rowId, lineNumber: lineNumber))
+            },
+            onUserScrollingChanged: { scrolling in
+                store.isUiBusyForPreload = scrolling
+            },
+            structuralRowBuilder: { row in
+                AnyView(structuralRowView(for: row))
+            }
+        )
+        .ignoresSafeArea(.container, edges: .bottom)
+    }
+    #else
     private func continuousDiffScroll(_ files: [DiffFileItem]) -> some View {
         let totalAdd = files.reduce(0) { $0 + max(0, $1.additions) }
         let totalDel = files.reduce(0) { $0 + max(0, $1.deletions) }
@@ -609,6 +1033,7 @@ public struct TurnDiffReviewViewController: View {
             }
         }
     }
+    #endif
 
     private func summaryHeaderStrip(fileCount: Int, additions: Int, deletions: Int) -> some View {
         let countText = fileCount == 1
@@ -1154,6 +1579,200 @@ private final class TurnDiffSyntaxHighlightCache {
         return c
     }()
 
+    #if canImport(UIKit)
+    private let uiKitCache: NSCache<NSString, NSAttributedString> = {
+        let c = NSCache<NSString, NSAttributedString>()
+        c.countLimit = 3_000
+        return c
+    }()
+
+    fileprivate struct UIKitPalette {
+        let codeFont: UIFont
+        let inkLabel: UIColor
+        let inkReading: UIColor
+        let inkMuted: UIColor
+        let surfaceCode: UIColor
+        let glassHairline: UIColor
+        let selectionTint: UIColor
+        let addRowBg: UIColor
+        let delRowBg: UIColor
+        let addAccent: UIColor
+        let delAccent: UIColor
+        let selectAccent: UIColor
+        let addSign: UIColor
+        let delSign: UIColor
+        let selectLineNum: UIColor
+        let syntaxString: UIColor
+        let syntaxKeyword: UIColor
+        let syntaxType: UIColor
+        let syntaxNumber: UIColor
+        let addWordBg: UIColor
+        let delWordBg: UIColor
+
+        static func make(isDark: Bool) -> UIKitPalette {
+            let traits = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
+            func resolve(_ color: Color) -> UIColor {
+                UIColor(color).resolvedColor(with: traits)
+            }
+            let emeraldSwatch = resolve(PocketIonAccentSlot.emerald.swatchColor)
+            let coralSwatch = resolve(PocketIonAccentSlot.coral.swatchColor)
+            return UIKitPalette(
+                codeFont: .monospacedSystemFont(ofSize: 12.5, weight: .regular),
+                inkLabel: resolve(AntigravityTheme.inkLabel),
+                inkReading: resolve(AntigravityTheme.inkReading),
+                inkMuted: resolve(AntigravityTheme.inkMuted),
+                surfaceCode: resolve(AntigravityTheme.surfaceCode),
+                glassHairline: resolve(AntigravityTheme.glassHairline),
+                selectionTint: resolve(AntigravityTheme.surfaceSelectionTint),
+                addRowBg: emeraldSwatch.withAlphaComponent(isDark ? 0.09 : 0.10),
+                delRowBg: coralSwatch.withAlphaComponent(0.10),
+                addAccent: emeraldSwatch,
+                delAccent: coralSwatch,
+                selectAccent: resolve(PocketIonAccentSlot.ionBlue.swatchColor),
+                addSign: resolve(PocketIonAccentSlot.emerald.textColor),
+                delSign: resolve(PocketIonAccentSlot.coral.textColor),
+                selectLineNum: resolve(PocketIonAccentSlot.ionBlue.textColor),
+                syntaxString: resolve(AntigravityTheme.syntaxString),
+                syntaxKeyword: resolve(AntigravityTheme.syntaxKeyword),
+                syntaxType: resolve(AntigravityTheme.syntaxType),
+                syntaxNumber: resolve(AntigravityTheme.syntaxNumber),
+                addWordBg: emeraldSwatch.withAlphaComponent(isDark ? 0.28 : 0.22),
+                delWordBg: coralSwatch.withAlphaComponent(isDark ? 0.30 : 0.22)
+            )
+        }
+    }
+
+    private lazy var darkPalette = UIKitPalette.make(isDark: true)
+    private lazy var lightPalette = UIKitPalette.make(isDark: false)
+
+    fileprivate func palette(isDark: Bool) -> UIKitPalette {
+        isDark ? darkPalette : lightPalette
+    }
+
+    func highlightUIKit(
+        line: String,
+        kindTag: Int8,
+        emphasizedSpan: String?,
+        isDark: Bool
+    ) -> NSAttributedString {
+        let pal = palette(isDark: isDark)
+        guard !line.isEmpty else {
+            return NSAttributedString(
+                string: " ",
+                attributes: [.font: pal.codeFont, .foregroundColor: pal.inkLabel]
+            )
+        }
+        let key = "\(isDark ? 1 : 0)|\(kindTag)|\(emphasizedSpan ?? "")|\(line)" as NSString
+        if let hit = uiKitCache.object(forKey: key) {
+            return hit
+        }
+
+        let highlightRange: Range<String.Index>? = {
+            guard let span = emphasizedSpan, !span.isEmpty else { return nil }
+            return line.range(of: span)
+        }()
+
+        let plainAttrs: [NSAttributedString.Key: Any] = [
+            .font: pal.codeFont,
+            .foregroundColor: pal.inkLabel
+        ]
+        let result = NSMutableAttributedString()
+        var idx = line.startIndex
+        var plainStart: String.Index? = nil
+
+        func flushPlain(upTo end: String.Index) {
+            guard let start = plainStart, start < end else {
+                plainStart = nil
+                return
+            }
+            result.append(NSAttributedString(string: String(line[start..<end]), attributes: plainAttrs))
+            plainStart = nil
+        }
+
+        while idx < line.endIndex {
+            if let hr = highlightRange, idx == hr.lowerBound {
+                flushPlain(upTo: idx)
+                result.append(NSAttributedString(
+                    string: String(line[hr]),
+                    attributes: [
+                        .font: pal.codeFont,
+                        .foregroundColor: pal.inkReading,
+                        .backgroundColor: kindTag < 0 ? pal.delWordBg : pal.addWordBg
+                    ]
+                ))
+                idx = hr.upperBound
+                continue
+            }
+
+            let ch = line[idx]
+            if ch == "\"" {
+                flushPlain(upTo: idx)
+                var end = line.index(after: idx)
+                while end < line.endIndex && line[end] != "\"" {
+                    end = line.index(after: end)
+                }
+                if end < line.endIndex {
+                    end = line.index(after: end)
+                }
+                result.append(NSAttributedString(
+                    string: String(line[idx..<end]),
+                    attributes: [.font: pal.codeFont, .foregroundColor: pal.syntaxString]
+                ))
+                idx = end
+                continue
+            }
+
+            if ch.isLetter || ch == "_" {
+                var end = idx
+                while end < line.endIndex && (line[end].isLetter || line[end].isNumber || line[end] == "_") {
+                    end = line.index(after: end)
+                }
+                let token = String(line[idx..<end])
+                if Self.keywords.contains(token) {
+                    flushPlain(upTo: idx)
+                    result.append(NSAttributedString(
+                        string: token,
+                        attributes: [.font: pal.codeFont, .foregroundColor: pal.syntaxKeyword]
+                    ))
+                } else if Self.types.contains(token) {
+                    flushPlain(upTo: idx)
+                    result.append(NSAttributedString(
+                        string: token,
+                        attributes: [.font: pal.codeFont, .foregroundColor: pal.syntaxType]
+                    ))
+                } else if plainStart == nil {
+                    plainStart = idx
+                }
+                idx = end
+                continue
+            }
+
+            if ch.isNumber {
+                flushPlain(upTo: idx)
+                var end = line.index(after: idx)
+                while end < line.endIndex && (line[end].isNumber || line[end] == ".") {
+                    end = line.index(after: end)
+                }
+                result.append(NSAttributedString(
+                    string: String(line[idx..<end]),
+                    attributes: [.font: pal.codeFont, .foregroundColor: pal.syntaxNumber]
+                ))
+                idx = end
+                continue
+            }
+
+            if plainStart == nil {
+                plainStart = idx
+            }
+            idx = line.index(after: idx)
+        }
+        flushPlain(upTo: line.endIndex)
+        let immutable = NSAttributedString(attributedString: result)
+        uiKitCache.setObject(immutable, forKey: key)
+        return immutable
+    }
+    #endif
+
     private static let keywords: Set<String> = [
         "type", "struct", "const", "func", "defer", "return", "if", "else", "for",
         "var", "let", "private", "public", "import", "package", "class", "val", "fun"
@@ -1283,3 +1902,397 @@ private struct OptionalAccessibilityIdentifier: ViewModifier {
         }
     }
 }
+
+#if canImport(UIKit)
+extension TurnDiffReviewViewController {
+    private struct TurnDiffCollectionView: UIViewControllerRepresentable {
+        let rows: [TurnDiffRow]
+        let isDark: Bool
+        let lang: AppLanguage
+        let reduceMotion: Bool
+        let scrollTargetRowId: String?
+        let onConsumeScrollTarget: @MainActor () -> Void
+        let onTapCodeLine: @MainActor (String, String, Int) -> Void
+        let onUserScrollingChanged: @MainActor (Bool) -> Void
+        let structuralRowBuilder: @MainActor (TurnDiffRow) -> AnyView
+
+        func makeUIViewController(context: Context) -> TurnDiffCollectionViewController {
+            TurnDiffCollectionViewController()
+        }
+
+        func updateUIViewController(_ uiViewController: TurnDiffCollectionViewController, context: Context) {
+            uiViewController.onTapCodeLine = onTapCodeLine
+            uiViewController.onUserScrollingChanged = onUserScrollingChanged
+            uiViewController.structuralRowBuilder = structuralRowBuilder
+            uiViewController.apply(
+                rows: rows,
+                isDark: isDark,
+                lang: lang,
+                reduceMotion: reduceMotion,
+                scrollTargetRowId: scrollTargetRowId,
+                onConsumeScrollTarget: onConsumeScrollTarget
+            )
+        }
+    }
+
+    /// Native UIKit `UICollectionView` backing `TurnDiffReviewViewController` so large multi-file diffs
+    /// recycle pure-UIKit `DiffCodeLineCollectionCell`s (cached `NSAttributedString` syntax highlighting,
+    /// zero per-row SwiftUI layout/button overhead) and scroll at native 60/120fps.
+    @MainActor
+    private final class TurnDiffCollectionViewController: UIViewController, UICollectionViewDelegate {
+        private var collectionView: UICollectionView!
+        private var dataSource: UICollectionViewDiffableDataSource<Int, String>!
+        private var rowsById: [String: TurnDiffRow] = [:]
+        private var fingerprintsById: [String: Int] = [:]
+        private var currentIds: [String] = []
+        private var currentIsDark: Bool = false
+        private var isUserDrivingScroll: Bool = false
+
+        var onTapCodeLine: (@MainActor (String, String, Int) -> Void)?
+        var onUserScrollingChanged: (@MainActor (Bool) -> Void)?
+        var structuralRowBuilder: (@MainActor (TurnDiffRow) -> AnyView)?
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.backgroundColor = .clear
+
+            let itemSize = NSCollectionLayoutSize(
+                widthDimension: .fractionalWidth(1.0),
+                heightDimension: .estimated(26)
+            )
+            let item = NSCollectionLayoutItem(layoutSize: itemSize)
+            let group = NSCollectionLayoutGroup.vertical(layoutSize: itemSize, subitems: [item])
+            let section = NSCollectionLayoutSection(group: group)
+            section.interGroupSpacing = 0
+
+            let layout = UICollectionViewCompositionalLayout(section: section)
+            collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+            collectionView.translatesAutoresizingMaskIntoConstraints = false
+            collectionView.backgroundColor = .clear
+            collectionView.alwaysBounceVertical = true
+            collectionView.keyboardDismissMode = .interactive
+            collectionView.delaysContentTouches = false
+            collectionView.contentInset = UIEdgeInsets(top: 64, left: 0, bottom: 28, right: 0)
+            collectionView.verticalScrollIndicatorInsets = UIEdgeInsets(top: 56, left: 0, bottom: 0, right: 0)
+            collectionView.selfSizingInvalidation = .enabledIncludingConstraints
+            collectionView.delegate = self
+
+            view.addSubview(collectionView)
+            NSLayoutConstraint.activate([
+                collectionView.topAnchor.constraint(equalTo: view.topAnchor),
+                collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            ])
+
+            let codeLineRegistration = UICollectionView.CellRegistration<DiffCodeLineCollectionCell, String> { [weak self] cell, _, rowId in
+                guard let self, case .codeLine(let payload) = self.rowsById[rowId] else { return }
+                cell.configure(payload: payload, isDark: self.currentIsDark)
+            }
+
+            let structuralRegistration = UICollectionView.CellRegistration<UICollectionViewCell, String> { [weak self] cell, _, rowId in
+                guard let self, let row = self.rowsById[rowId], let builder = self.structuralRowBuilder else { return }
+                cell.backgroundConfiguration = UIBackgroundConfiguration.clear()
+                cell.contentConfiguration = UIHostingConfiguration {
+                    builder(row)
+                }
+                .margins(.all, 0)
+                .background(.clear)
+            }
+
+            dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: collectionView) { [weak self] collectionView, indexPath, rowId in
+                guard let self, let row = self.rowsById[rowId] else {
+                    return collectionView.dequeueConfiguredReusableCell(using: structuralRegistration, for: indexPath, item: rowId)
+                }
+                if row.isCodeLine {
+                    return collectionView.dequeueConfiguredReusableCell(using: codeLineRegistration, for: indexPath, item: rowId)
+                }
+                return collectionView.dequeueConfiguredReusableCell(using: structuralRegistration, for: indexPath, item: rowId)
+            }
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            if isUserDrivingScroll {
+                isUserDrivingScroll = false
+                onUserScrollingChanged?(false)
+            }
+        }
+
+        func apply(
+            rows: [TurnDiffRow],
+            isDark: Bool,
+            lang: AppLanguage,
+            reduceMotion: Bool,
+            scrollTargetRowId: String?,
+            onConsumeScrollTarget: @escaping @MainActor () -> Void
+        ) {
+            loadViewIfNeeded()
+
+            var nextIds: [String] = []
+            nextIds.reserveCapacity(rows.count)
+            var nextRowsById: [String: TurnDiffRow] = Dictionary(minimumCapacity: rows.count)
+            var nextFingerprints: [String: Int] = Dictionary(minimumCapacity: rows.count)
+            var changedExistingIds: [String] = []
+
+            for row in rows {
+                let id = row.id
+                guard nextRowsById[id] == nil else { continue }
+                let fp = row.contentFingerprint(isDark: isDark, lang: lang)
+                nextIds.append(id)
+                nextRowsById[id] = row
+                nextFingerprints[id] = fp
+                if let oldFp = fingerprintsById[id], oldFp != fp {
+                    changedExistingIds.append(id)
+                }
+            }
+
+            let idsChanged = (nextIds != currentIds)
+            currentIsDark = isDark
+            rowsById = nextRowsById
+            fingerprintsById = nextFingerprints
+
+            if idsChanged || !changedExistingIds.isEmpty {
+                currentIds = nextIds
+                var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
+                snapshot.appendSections([0])
+                snapshot.appendItems(nextIds, toSection: 0)
+                if !changedExistingIds.isEmpty {
+                    snapshot.reconfigureItems(changedExistingIds)
+                }
+                dataSource.apply(snapshot, animatingDifferences: false)
+            }
+
+            if let targetId = scrollTargetRowId,
+               let targetIndex = currentIds.firstIndex(of: targetId) {
+                let indexPath = IndexPath(item: targetIndex, section: 0)
+                collectionView.scrollToItem(at: indexPath, at: .top, animated: !reduceMotion)
+                Task { @MainActor in
+                    onConsumeScrollTarget()
+                }
+            }
+        }
+
+        func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
+            guard let rowId = dataSource.itemIdentifier(for: indexPath),
+                  case .codeLine(let payload) = rowsById[rowId],
+                  payload.lineNumber != nil else {
+                return false
+            }
+            return true
+        }
+
+        func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+            collectionView.deselectItem(at: indexPath, animated: false)
+            guard let rowId = dataSource.itemIdentifier(for: indexPath),
+                  case .codeLine(let payload) = rowsById[rowId],
+                  let lineNumber = payload.lineNumber else {
+                return
+            }
+            onTapCodeLine?(payload.fileId, payload.rowId, lineNumber)
+        }
+
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            if !isUserDrivingScroll {
+                isUserDrivingScroll = true
+                onUserScrollingChanged?(true)
+            }
+        }
+
+        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+            if !decelerate && isUserDrivingScroll {
+                isUserDrivingScroll = false
+                onUserScrollingChanged?(false)
+            }
+        }
+
+        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+            if isUserDrivingScroll {
+                isUserDrivingScroll = false
+                onUserScrollingChanged?(false)
+            }
+        }
+    }
+
+    /// Pure UIKit recycled unified diff code line cell matching `DiffUnifiedCodeLineRow` + `diffCodeWellRow`
+    /// pixel-for-pixel (`24pt`/`32pt` min height, `2pt`/`3pt` leading stripe, `36pt` right-aligned line number,
+    /// `14pt` sign column, `12.5pt` monospaced syntax-highlighted `UILabel`, `1pt` side hairlines).
+    @MainActor
+    private final class DiffCodeLineCollectionCell: UICollectionViewCell {
+        private let wellView = UIView()
+        private let tintView = UIView()
+        private let leftHairline = UIView()
+        private let rightHairline = UIView()
+        private let leadingAccentView = UIView()
+        private let lineNumberLabel = UILabel()
+        private let signLabel = UILabel()
+        private let codeLabel = UILabel()
+
+        private var accentWidthConstraint: NSLayoutConstraint!
+        private var codeTopConstraint: NSLayoutConstraint!
+        private var codeBottomConstraint: NSLayoutConstraint!
+        private var minHeightConstraint: NSLayoutConstraint!
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            contentView.backgroundColor = .clear
+
+            wellView.translatesAutoresizingMaskIntoConstraints = false
+            wellView.isOpaque = true
+            contentView.addSubview(wellView)
+
+            tintView.translatesAutoresizingMaskIntoConstraints = false
+            tintView.isUserInteractionEnabled = false
+            wellView.addSubview(tintView)
+
+            leftHairline.translatesAutoresizingMaskIntoConstraints = false
+            leftHairline.isUserInteractionEnabled = false
+            wellView.addSubview(leftHairline)
+
+            rightHairline.translatesAutoresizingMaskIntoConstraints = false
+            rightHairline.isUserInteractionEnabled = false
+            wellView.addSubview(rightHairline)
+
+            leadingAccentView.translatesAutoresizingMaskIntoConstraints = false
+            leadingAccentView.isUserInteractionEnabled = false
+            wellView.addSubview(leadingAccentView)
+
+            lineNumberLabel.translatesAutoresizingMaskIntoConstraints = false
+            lineNumberLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+            lineNumberLabel.textAlignment = .right
+            lineNumberLabel.numberOfLines = 1
+            wellView.addSubview(lineNumberLabel)
+
+            signLabel.translatesAutoresizingMaskIntoConstraints = false
+            signLabel.font = .monospacedSystemFont(ofSize: 12.5, weight: .semibold)
+            signLabel.textAlignment = .left
+            signLabel.numberOfLines = 1
+            wellView.addSubview(signLabel)
+
+            codeLabel.translatesAutoresizingMaskIntoConstraints = false
+            codeLabel.numberOfLines = 0
+            codeLabel.lineBreakMode = .byWordWrapping
+            codeLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+            codeLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            wellView.addSubview(codeLabel)
+
+            accentWidthConstraint = leadingAccentView.widthAnchor.constraint(equalToConstant: 2)
+            codeTopConstraint = codeLabel.topAnchor.constraint(equalTo: wellView.topAnchor, constant: 3)
+            codeBottomConstraint = wellView.bottomAnchor.constraint(equalTo: codeLabel.bottomAnchor, constant: 3)
+            minHeightConstraint = wellView.heightAnchor.constraint(greaterThanOrEqualToConstant: 24)
+            minHeightConstraint.priority = UILayoutPriority(999)
+
+            let horizontalInset = PocketIonSpacing.s12
+            NSLayoutConstraint.activate([
+                wellView.topAnchor.constraint(equalTo: contentView.topAnchor),
+                wellView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+                wellView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: horizontalInset),
+                wellView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -horizontalInset),
+                minHeightConstraint,
+
+                tintView.topAnchor.constraint(equalTo: wellView.topAnchor),
+                tintView.bottomAnchor.constraint(equalTo: wellView.bottomAnchor),
+                tintView.leadingAnchor.constraint(equalTo: wellView.leadingAnchor),
+                tintView.trailingAnchor.constraint(equalTo: wellView.trailingAnchor),
+
+                leftHairline.topAnchor.constraint(equalTo: wellView.topAnchor),
+                leftHairline.bottomAnchor.constraint(equalTo: wellView.bottomAnchor),
+                leftHairline.leadingAnchor.constraint(equalTo: wellView.leadingAnchor),
+                leftHairline.widthAnchor.constraint(equalToConstant: 1),
+
+                rightHairline.topAnchor.constraint(equalTo: wellView.topAnchor),
+                rightHairline.bottomAnchor.constraint(equalTo: wellView.bottomAnchor),
+                rightHairline.trailingAnchor.constraint(equalTo: wellView.trailingAnchor),
+                rightHairline.widthAnchor.constraint(equalToConstant: 1),
+
+                leadingAccentView.topAnchor.constraint(equalTo: wellView.topAnchor),
+                leadingAccentView.bottomAnchor.constraint(equalTo: wellView.bottomAnchor),
+                leadingAccentView.leadingAnchor.constraint(equalTo: wellView.leadingAnchor),
+                accentWidthConstraint,
+
+                lineNumberLabel.leadingAnchor.constraint(equalTo: wellView.leadingAnchor),
+                lineNumberLabel.widthAnchor.constraint(equalToConstant: 36),
+                lineNumberLabel.firstBaselineAnchor.constraint(equalTo: codeLabel.firstBaselineAnchor),
+
+                signLabel.leadingAnchor.constraint(equalTo: lineNumberLabel.trailingAnchor, constant: PocketIonSpacing.s10),
+                signLabel.widthAnchor.constraint(equalToConstant: 14),
+                signLabel.firstBaselineAnchor.constraint(equalTo: codeLabel.firstBaselineAnchor),
+
+                codeLabel.leadingAnchor.constraint(equalTo: signLabel.trailingAnchor),
+                codeLabel.trailingAnchor.constraint(equalTo: wellView.trailingAnchor, constant: -PocketIonSpacing.s12),
+                codeTopConstraint,
+                codeBottomConstraint,
+            ])
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        func configure(payload: TurnDiffRow.CodeLinePayload, isDark: Bool) {
+            let pal = TurnDiffSyntaxHighlightCache.shared.palette(isDark: isDark)
+            let isSelected = payload.isSelected
+            wellView.backgroundColor = pal.surfaceCode
+            leftHairline.backgroundColor = pal.glassHairline
+            rightHairline.backgroundColor = pal.glassHairline
+
+            if isSelected {
+                tintView.backgroundColor = pal.selectionTint
+                leadingAccentView.backgroundColor = pal.selectAccent
+                accentWidthConstraint.constant = 3
+                codeTopConstraint.constant = 6
+                codeBottomConstraint.constant = 6
+                minHeightConstraint.constant = 32
+            } else {
+                switch payload.kind {
+                case .addition:
+                    tintView.backgroundColor = pal.addRowBg
+                    leadingAccentView.backgroundColor = pal.addAccent
+                case .deletion:
+                    tintView.backgroundColor = pal.delRowBg
+                    leadingAccentView.backgroundColor = pal.delAccent
+                case .context:
+                    tintView.backgroundColor = .clear
+                    leadingAccentView.backgroundColor = .clear
+                }
+                accentWidthConstraint.constant = 2
+                codeTopConstraint.constant = 3
+                codeBottomConstraint.constant = 3
+                minHeightConstraint.constant = 24
+            }
+
+            lineNumberLabel.text = payload.lineNumLabel
+            lineNumberLabel.textColor = isSelected ? pal.selectLineNum : pal.inkMuted
+
+            let signText: String
+            switch payload.kind {
+            case .addition:
+                signText = "+"
+                signLabel.textColor = pal.addSign
+            case .deletion:
+                signText = "−"
+                signLabel.textColor = pal.delSign
+            case .context:
+                signText = ""
+                signLabel.textColor = .clear
+            }
+            signLabel.text = signText
+
+            let kindTag: Int8 = (payload.kind == .deletion) ? -1 : ((payload.kind == .addition) ? 1 : 0)
+            codeLabel.attributedText = TurnDiffSyntaxHighlightCache.shared.highlightUIKit(
+                line: payload.text,
+                kindTag: kindTag,
+                emphasizedSpan: payload.emphasizedSpan,
+                isDark: isDark
+            )
+
+            isAccessibilityElement = true
+            accessibilityIdentifier = payload.accessibilityId
+            accessibilityLabel = "\(payload.lineNumLabel) \(signText) \(payload.text)"
+            accessibilityTraits = payload.lineNumber != nil ? [.button] : []
+        }
+    }
+}
+#endif
