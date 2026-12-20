@@ -32,7 +32,7 @@
      5. Once all checks pass and the PR is conflict-free, squash-merge (`gh pr merge <pr> -R venciallee/PocketIon --squash --delete-branch`), fast-forward local `main`, and report the PR link, `main` SHA, and CI run link.
 
 4. **Hard Guardrails (Compatibility, Runtime & Docs)**:
-   - **Performance & Network Reliability**: Follow [.agents/skills/pocketion-performance-reliability/SKILL.md](.agents/skills/pocketion-performance-reliability/SKILL.md) when implementing, diagnosing, or reviewing launch, rendering, caching, device state, Relay, retries, message delivery, approval, sync, or paging changes.
+   - **Performance & Network Reliability**: Follow `.agents/skills/pocketion-performance-reliability/SKILL.md` when implementing, diagnosing, or reviewing performance, networking, device state, or sync changes.
    - **Bidirectional Compat & Upstream RPCs**: Follow `.agents/skills/upstream-rpc-verification/SKILL.md` for any RPC/protocol change (never guess RPC names; keep Swift ↔ KMP ↔ Companion Bridge parity and resilient enums; never silently swallow live write RPC errors).
    - **KMP/SKIE & Runtime Safety**: Annotate every exported `shared/` `suspend fun` with `@Throws(Throwable::class)` (uncaught Kotlin exceptions terminate the iOS process); attach a `CoroutineExceptionHandler` to background scopes and rethrow `CancellationException`.
    - **Networking & Launch Baseline**: Keep Cloud Relay cookie isolation disabled on both Darwin and OkHttp, never swallow `401`/`403` into empty state, and keep Frame 0 zero-blocking (no main-thread Keychain/Keystore XPC or disk I/O on startup).
