@@ -499,14 +499,10 @@ public struct TurnDiffReviewViewController: View {
     private enum TurnDiffRow {
         struct CodeLinePayload {
             let id: String
-            let fileId: String
-            let rowId: String
-            let lineNumber: Int?
             let lineNumLabel: String
             let text: String
             let emphasizedSpan: String?
             let kind: DiffRowKind
-            let isSelected: Bool
             let accessibilityId: String?
         }
 
@@ -525,10 +521,8 @@ public struct TurnDiffReviewViewController: View {
         case linesLoading(fileId: String)
         case linesMissing(fileId: String, showRetry: Bool)
         case codeLine(CodeLinePayload)
-        case inlineComment(fileId: String, filePath: String, lineNumber: Int)
         case cardBottomCap(fileId: String)
         case cardSpacer(fileId: String)
-        case tapLineHint
 
         var id: String {
             switch self {
@@ -540,10 +534,8 @@ public struct TurnDiffReviewViewController: View {
             case .linesLoading(let fileId): return "lines-loading:\(fileId)"
             case .linesMissing(let fileId, _): return "lines-missing:\(fileId)"
             case .codeLine(let payload): return payload.id
-            case .inlineComment(let fileId, _, let lineNumber): return "comment:\(fileId):\(lineNumber)"
             case .cardBottomCap(let fileId): return "bottom-cap:\(fileId)"
             case .cardSpacer(let fileId): return "spacer:\(fileId)"
-            case .tapLineHint: return "tap-line-hint"
             }
         }
 
@@ -597,22 +589,13 @@ public struct TurnDiffReviewViewController: View {
                 hasher.combine(payload.text)
                 hasher.combine(payload.emphasizedSpan)
                 hasher.combine(payload.kind == .addition ? 1 : (payload.kind == .deletion ? -1 : 0))
-                hasher.combine(payload.isSelected)
                 hasher.combine(payload.accessibilityId)
-            case .inlineComment(let fileId, let filePath, let lineNumber):
-                // Deliberately exclude `commentDraft` so typing inside TextField never triggers snapshot reconfigure.
+            case .cardBottomCap(let fileId):
                 hasher.combine(8)
                 hasher.combine(fileId)
-                hasher.combine(filePath)
-                hasher.combine(lineNumber)
-            case .cardBottomCap(let fileId):
+            case .cardSpacer(let fileId):
                 hasher.combine(9)
                 hasher.combine(fileId)
-            case .cardSpacer(let fileId):
-                hasher.combine(10)
-                hasher.combine(fileId)
-            case .tapLineHint:
-                hasher.combine(11)
             }
             return hasher.finalize()
         }
@@ -642,7 +625,6 @@ public struct TurnDiffReviewViewController: View {
                 rows.append(.cardSpacer(fileId: file.id))
             }
         }
-        rows.append(.tapLineHint)
         return rows
     }
 
@@ -660,7 +642,6 @@ public struct TurnDiffReviewViewController: View {
                 )
             )
             for row in spec.rows {
-                let isSelected = selectedLine?.fileId == file.id && selectedLine?.rowId == row.id
                 let accessibilityId = (spec.filePath.hasSuffix("ratelimit.go") && row.lineNumber == 29)
                     ? "diff-line-29"
                     : nil
@@ -668,21 +649,14 @@ public struct TurnDiffReviewViewController: View {
                     .codeLine(
                         TurnDiffRow.CodeLinePayload(
                             id: "code:\(file.id):\(row.id)",
-                            fileId: file.id,
-                            rowId: row.id,
-                            lineNumber: row.lineNumber,
                             lineNumLabel: row.lineNumber.map(String.init) ?? "",
                             text: row.text,
                             emphasizedSpan: row.emphasizedSpan,
                             kind: row.kind,
-                            isSelected: isSelected,
                             accessibilityId: accessibilityId
                         )
                     )
                 )
-                if isSelected, !duoLayout.isPartiallyFolded, let lineNumber = row.lineNumber {
-                    rows.append(.inlineComment(fileId: file.id, filePath: file.displayPath, lineNumber: lineNumber))
-                }
             }
 
         case .live(let liveDiff):
@@ -721,26 +695,18 @@ public struct TurnDiffReviewViewController: View {
                         if isGapExpanded && !revealedLines.isEmpty {
                             for item in revealedLines {
                                 let rowId = "ctx-\(line.id)-\(item.lineNumber)"
-                                let isSelected = selectedLine?.fileId == file.id && selectedLine?.rowId == rowId
                                 rows.append(
                                     .codeLine(
                                         TurnDiffRow.CodeLinePayload(
                                             id: "code:\(file.id):\(rowId)",
-                                            fileId: file.id,
-                                            rowId: rowId,
-                                            lineNumber: item.lineNumber,
                                             lineNumLabel: String(item.lineNumber),
                                             text: item.text,
                                             emphasizedSpan: nil,
                                             kind: .context,
-                                            isSelected: isSelected,
                                             accessibilityId: nil
                                         )
                                     )
                                 )
-                                if isSelected, !duoLayout.isPartiallyFolded {
-                                    rows.append(.inlineComment(fileId: file.id, filePath: file.displayPath, lineNumber: item.lineNumber))
-                                }
                             }
                             rows.append(
                                 .hunkGap(
@@ -770,26 +736,18 @@ public struct TurnDiffReviewViewController: View {
                         let rowKind: DiffRowKind = line.kind == .addition
                             ? .addition
                             : (line.kind == .deletion ? .deletion : .context)
-                        let isSelected = selectedLine?.fileId == file.id && selectedLine?.rowId == rowId
                         rows.append(
                             .codeLine(
                                 TurnDiffRow.CodeLinePayload(
                                     id: "code:\(file.id):\(rowId)",
-                                    fileId: file.id,
-                                    rowId: rowId,
-                                    lineNumber: line.displayLineNumber,
                                     lineNumLabel: line.displayLineNumber.map(String.init) ?? "",
                                     text: line.text,
                                     emphasizedSpan: line.wordHighlightRange,
                                     kind: rowKind,
-                                    isSelected: isSelected,
                                     accessibilityId: nil
                                 )
                             )
                         )
-                        if isSelected, !duoLayout.isPartiallyFolded, let lineNumber = line.displayLineNumber {
-                            rows.append(.inlineComment(fileId: file.id, filePath: file.displayPath, lineNumber: lineNumber))
-                        }
                     }
                 }
             }
@@ -870,23 +828,12 @@ public struct TurnDiffReviewViewController: View {
                 }
             }
             .padding(.horizontal, PocketIonSpacing.s12)
-        case .inlineComment(_, let filePath, let lineNumber):
-            diffCodeWellRow {
-                inlineLineCommentCard(filePath: filePath, lineNumber: lineNumber)
-                    .padding(.horizontal, PocketIonSpacing.s12)
-                    .padding(.vertical, PocketIonSpacing.s8)
-            }
-            .padding(.horizontal, PocketIonSpacing.s12)
         case .cardBottomCap:
             diffCardBottomCap
                 .padding(.horizontal, PocketIonSpacing.s12)
         case .cardSpacer:
             Color.clear
                 .frame(height: PocketIonSpacing.s8)
-        case .tapLineHint:
-            tapLineHintFooter
-                .padding(.horizontal, PocketIonSpacing.s12)
-                .padding(.top, PocketIonSpacing.s10)
         case .codeLine:
             EmptyView()
         }
@@ -902,9 +849,6 @@ public struct TurnDiffReviewViewController: View {
             scrollTargetRowId: scrollTargetFileId.map { "file-header:\($0)" },
             onConsumeScrollTarget: {
                 scrollTargetFileId = nil
-            },
-            onTapCodeLine: { fileId, rowId, lineNumber in
-                toggleLineSelection(LineSelection(fileId: fileId, rowId: rowId, lineNumber: lineNumber))
             },
             onUserScrollingChanged: { scrolling in
                 store.isUiBusyForPreload = scrolling
@@ -1422,15 +1366,12 @@ private final class TurnDiffSyntaxHighlightCache {
         let inkMuted: UIColor
         let surfaceCode: UIColor
         let glassHairline: UIColor
-        let selectionTint: UIColor
         let addRowBg: UIColor
         let delRowBg: UIColor
         let addAccent: UIColor
         let delAccent: UIColor
-        let selectAccent: UIColor
         let addSign: UIColor
         let delSign: UIColor
-        let selectLineNum: UIColor
         let syntaxString: UIColor
         let syntaxKeyword: UIColor
         let syntaxType: UIColor
@@ -1452,15 +1393,12 @@ private final class TurnDiffSyntaxHighlightCache {
                 inkMuted: resolve(AntigravityTheme.inkMuted),
                 surfaceCode: resolve(AntigravityTheme.surfaceCode),
                 glassHairline: resolve(AntigravityTheme.glassHairline),
-                selectionTint: resolve(AntigravityTheme.surfaceSelectionTint),
                 addRowBg: emeraldSwatch.withAlphaComponent(isDark ? 0.09 : 0.10),
                 delRowBg: coralSwatch.withAlphaComponent(0.10),
                 addAccent: emeraldSwatch,
                 delAccent: coralSwatch,
-                selectAccent: resolve(PocketIonAccentSlot.ionBlue.swatchColor),
                 addSign: resolve(PocketIonAccentSlot.emerald.textColor),
                 delSign: resolve(PocketIonAccentSlot.coral.textColor),
-                selectLineNum: resolve(PocketIonAccentSlot.ionBlue.textColor),
                 syntaxString: resolve(AntigravityTheme.syntaxString),
                 syntaxKeyword: resolve(AntigravityTheme.syntaxKeyword),
                 syntaxType: resolve(AntigravityTheme.syntaxType),
@@ -1741,7 +1679,6 @@ extension TurnDiffReviewViewController {
         let reduceMotion: Bool
         let scrollTargetRowId: String?
         let onConsumeScrollTarget: @MainActor () -> Void
-        let onTapCodeLine: @MainActor (String, String, Int) -> Void
         let onUserScrollingChanged: @MainActor (Bool) -> Void
         let structuralRowBuilder: @MainActor (TurnDiffRow) -> AnyView
 
@@ -1750,7 +1687,6 @@ extension TurnDiffReviewViewController {
         }
 
         func updateUIViewController(_ uiViewController: TurnDiffCollectionViewController, context: Context) {
-            uiViewController.onTapCodeLine = onTapCodeLine
             uiViewController.onUserScrollingChanged = onUserScrollingChanged
             uiViewController.structuralRowBuilder = structuralRowBuilder
             uiViewController.apply(
@@ -1777,7 +1713,6 @@ extension TurnDiffReviewViewController {
         private var currentIsDark: Bool = false
         private var isUserDrivingScroll: Bool = false
 
-        var onTapCodeLine: (@MainActor (String, String, Int) -> Void)?
         var onUserScrollingChanged: (@MainActor (Bool) -> Void)?
         var structuralRowBuilder: (@MainActor (TurnDiffRow) -> AnyView)?
 
@@ -1799,6 +1734,7 @@ extension TurnDiffReviewViewController {
             collectionView.translatesAutoresizingMaskIntoConstraints = false
             collectionView.backgroundColor = .clear
             collectionView.alwaysBounceVertical = true
+            collectionView.allowsSelection = false
             collectionView.keyboardDismissMode = .interactive
             collectionView.delaysContentTouches = false
             collectionView.contentInset = UIEdgeInsets(top: 64, left: 0, bottom: 28, right: 0)
@@ -1902,25 +1838,6 @@ extension TurnDiffReviewViewController {
             }
         }
 
-        func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
-            guard let rowId = dataSource.itemIdentifier(for: indexPath),
-                  case .codeLine(let payload) = rowsById[rowId],
-                  payload.lineNumber != nil else {
-                return false
-            }
-            return true
-        }
-
-        func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-            collectionView.deselectItem(at: indexPath, animated: false)
-            guard let rowId = dataSource.itemIdentifier(for: indexPath),
-                  case .codeLine(let payload) = rowsById[rowId],
-                  let lineNumber = payload.lineNumber else {
-                return
-            }
-            onTapCodeLine?(payload.fileId, payload.rowId, lineNumber)
-        }
-
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             if !isUserDrivingScroll {
                 isUserDrivingScroll = true
@@ -1944,7 +1861,7 @@ extension TurnDiffReviewViewController {
     }
 
     /// Pure UIKit recycled unified diff code line cell matching `DiffUnifiedCodeLineRow` + `diffCodeWellRow`
-    /// pixel-for-pixel (`24pt`/`32pt` min height, `2pt`/`3pt` leading stripe, `36pt` right-aligned line number,
+    /// pixel-for-pixel (`24pt` min height, `2pt` leading stripe, `36pt` right-aligned line number,
     /// `14pt` sign column, `12.5pt` monospaced syntax-highlighted `UILabel`, `1pt` side hairlines).
     @MainActor
     private final class DiffCodeLineCollectionCell: UICollectionViewCell {
@@ -1956,11 +1873,6 @@ extension TurnDiffReviewViewController {
         private let lineNumberLabel = UILabel()
         private let signLabel = UILabel()
         private let codeLabel = UILabel()
-
-        private var accentWidthConstraint: NSLayoutConstraint!
-        private var codeTopConstraint: NSLayoutConstraint!
-        private var codeBottomConstraint: NSLayoutConstraint!
-        private var minHeightConstraint: NSLayoutConstraint!
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -2006,10 +1918,7 @@ extension TurnDiffReviewViewController {
             codeLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
             wellView.addSubview(codeLabel)
 
-            accentWidthConstraint = leadingAccentView.widthAnchor.constraint(equalToConstant: 2)
-            codeTopConstraint = codeLabel.topAnchor.constraint(equalTo: wellView.topAnchor, constant: 3)
-            codeBottomConstraint = wellView.bottomAnchor.constraint(equalTo: codeLabel.bottomAnchor, constant: 3)
-            minHeightConstraint = wellView.heightAnchor.constraint(greaterThanOrEqualToConstant: 24)
+            let minHeightConstraint = wellView.heightAnchor.constraint(greaterThanOrEqualToConstant: 24)
             minHeightConstraint.priority = UILayoutPriority(999)
 
             let horizontalInset = PocketIonSpacing.s12
@@ -2038,7 +1947,7 @@ extension TurnDiffReviewViewController {
                 leadingAccentView.topAnchor.constraint(equalTo: wellView.topAnchor),
                 leadingAccentView.bottomAnchor.constraint(equalTo: wellView.bottomAnchor),
                 leadingAccentView.leadingAnchor.constraint(equalTo: wellView.leadingAnchor),
-                accentWidthConstraint,
+                leadingAccentView.widthAnchor.constraint(equalToConstant: 2),
 
                 lineNumberLabel.leadingAnchor.constraint(equalTo: wellView.leadingAnchor),
                 lineNumberLabel.widthAnchor.constraint(equalToConstant: 36),
@@ -2050,8 +1959,8 @@ extension TurnDiffReviewViewController {
 
                 codeLabel.leadingAnchor.constraint(equalTo: signLabel.trailingAnchor),
                 codeLabel.trailingAnchor.constraint(equalTo: wellView.trailingAnchor, constant: -PocketIonSpacing.s12),
-                codeTopConstraint,
-                codeBottomConstraint,
+                codeLabel.topAnchor.constraint(equalTo: wellView.topAnchor, constant: 3),
+                wellView.bottomAnchor.constraint(equalTo: codeLabel.bottomAnchor, constant: 3),
             ])
         }
 
@@ -2062,38 +1971,24 @@ extension TurnDiffReviewViewController {
 
         func configure(payload: TurnDiffRow.CodeLinePayload, isDark: Bool) {
             let pal = TurnDiffSyntaxHighlightCache.shared.palette(isDark: isDark)
-            let isSelected = payload.isSelected
             wellView.backgroundColor = pal.surfaceCode
             leftHairline.backgroundColor = pal.glassHairline
             rightHairline.backgroundColor = pal.glassHairline
 
-            if isSelected {
-                tintView.backgroundColor = pal.selectionTint
-                leadingAccentView.backgroundColor = pal.selectAccent
-                accentWidthConstraint.constant = 3
-                codeTopConstraint.constant = 6
-                codeBottomConstraint.constant = 6
-                minHeightConstraint.constant = 32
-            } else {
-                switch payload.kind {
-                case .addition:
-                    tintView.backgroundColor = pal.addRowBg
-                    leadingAccentView.backgroundColor = pal.addAccent
-                case .deletion:
-                    tintView.backgroundColor = pal.delRowBg
-                    leadingAccentView.backgroundColor = pal.delAccent
-                case .context:
-                    tintView.backgroundColor = .clear
-                    leadingAccentView.backgroundColor = .clear
-                }
-                accentWidthConstraint.constant = 2
-                codeTopConstraint.constant = 3
-                codeBottomConstraint.constant = 3
-                minHeightConstraint.constant = 24
+            switch payload.kind {
+            case .addition:
+                tintView.backgroundColor = pal.addRowBg
+                leadingAccentView.backgroundColor = pal.addAccent
+            case .deletion:
+                tintView.backgroundColor = pal.delRowBg
+                leadingAccentView.backgroundColor = pal.delAccent
+            case .context:
+                tintView.backgroundColor = .clear
+                leadingAccentView.backgroundColor = .clear
             }
 
             lineNumberLabel.text = payload.lineNumLabel
-            lineNumberLabel.textColor = isSelected ? pal.selectLineNum : pal.inkMuted
+            lineNumberLabel.textColor = pal.inkMuted
 
             let signText: String
             switch payload.kind {
@@ -2120,7 +2015,7 @@ extension TurnDiffReviewViewController {
             isAccessibilityElement = true
             accessibilityIdentifier = payload.accessibilityId
             accessibilityLabel = "\(payload.lineNumLabel) \(signText) \(payload.text)"
-            accessibilityTraits = payload.lineNumber != nil ? [.button] : []
+            accessibilityTraits = []
         }
     }
 }
