@@ -200,7 +200,7 @@
     },
     {
       "id": "UE12_TURN_DIFF_REVIEW",
-      "title": "Changed Files & Unified Diff with On-Demand Line Comments",
+      "title": "Changed Files & Unified Diff Review",
       "androidReferencePng": "docs/ue/android/v2-and-diff-review.png",
       "iosReferencePng": "docs/ue/ios/v2-ios-diff-review.png",
       "composeScreen": "TurnDiffReviewScreen",
@@ -208,8 +208,7 @@
         "diff-summary-pill",
         "diff-file-header-0",
         "btn-open-file-0",
-        "diff-line-29",
-        "diff-tap-line-hint"
+        "diff-line-29"
       ]
     },
     {

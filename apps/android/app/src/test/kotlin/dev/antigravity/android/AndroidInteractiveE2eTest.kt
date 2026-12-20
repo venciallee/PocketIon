@@ -635,25 +635,26 @@ class AndroidInteractiveE2eTest {
         // Verification mode has no live host, so there is no revert menu.
         composeRule.onNodeWithTag("btn-file-menu-0").assertDoesNotExist()
 
-        // Non-protocol clutter & default-open comment card must NOT exist
+        // Non-protocol clutter & inline diff send-to-agent controls must NOT exist
         composeRule.onNodeWithTag("btn-accept-all-diffs").assertDoesNotExist()
         composeRule.onNodeWithTag("turn-pill-3-latest").assertDoesNotExist()
         composeRule.onNodeWithTag("checkbox-viewed").assertDoesNotExist()
         composeRule.onNodeWithTag("btn-accept-file").assertDoesNotExist()
-        composeRule.onNodeWithTag("line-comment-composer").assertDoesNotExist()
+        composeRule.onNodeWithText("Send to agent", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Ask agent about this line…", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Tap any line to comment and send to agent", useUnmergedTree = true).assertDoesNotExist()
 
-        // Tap line 29 -> reveals inline comment card -> Send to agent
-        composeRule.onNodeWithTag("diff-line-29").performClick()
+        // Tapping a diff line is read-only: never opens an inline comment card or sends to agent
+        composeRule.onNodeWithTag("diff-line-29").performTouchInput { click() }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("line-comment-composer").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-send-to-agent").performClick()
-        composeRule.waitForIdle()
-        assertTrue(coordinator.reviewStore.state.value.diffLineComments.any { it.lineNumber == 29 && it.sentToAgent })
+        composeRule.onNodeWithText("Send to agent", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Ask agent about this line…", useUnmergedTree = true).assertDoesNotExist()
+        assertTrue(coordinator.reviewStore.state.value.diffLineComments.isEmpty())
 
-        // All files are in one list; the tap hint closes it.
+        // All files are in one list; the last file header is reachable by scrolling without a tap-line hint.
         composeRule.onNodeWithTag("diff-file-list").performScrollToNode(hasTestTag("diff-file-header-3"))
-        composeRule.onNodeWithTag("diff-file-list").performScrollToNode(hasTestTag("diff-tap-line-hint"))
-        composeRule.onNodeWithTag("diff-tap-line-hint").assertIsDisplayed()
+        composeRule.onNodeWithTag("diff-file-header-3").assertIsDisplayed()
+        composeRule.onNodeWithText("Tap any line to comment and send to agent", useUnmergedTree = true).assertDoesNotExist()
 
         // Go to file: summary pill -> list -> row 1 scrolls to that file's header.
         composeRule.onNodeWithTag("diff-summary-pill").performClick()
@@ -5036,7 +5037,8 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("turn-pill-3-latest").assertDoesNotExist()
         composeRule.onNodeWithTag("btn-accept-all-diffs").assertDoesNotExist()
         composeRule.onNodeWithTag("checkbox-viewed").assertDoesNotExist()
-        composeRule.onNodeWithTag("line-comment-composer").assertDoesNotExist()
+        composeRule.onNodeWithText("Send to agent", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Tap any line to comment and send to agent", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test

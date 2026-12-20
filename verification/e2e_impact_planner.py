@@ -41,6 +41,7 @@ ALL_XCUITESTS: list[str] = [
     "testLiveAddContextWebParityEndToEnd",
     "testQueuedMessagesInlineBubblesAndSendNowOrder",
     "testExpandedComposerModelChipShowsFullNameWithoutClipping",
+    "testTurnDiffReviewDisablesInlineLineCommentAndSendToAgent",
 ]
 
 # PR smoke subset for large UI/UE PRs (`--ui-smoke`, set by scripts/test-gap-guard.py):
@@ -671,6 +672,7 @@ def classify_file(path: str) -> dict[str, Any]:
     if norm == "apps/ios/App/ViewControllers/Inspector/TurnDiffReviewViewController.swift":
         res = _empty_impact("ui-diff-review", "Turn Diff Review (UE12) changed")
         res["gate3_ios_build"] = True
+        res["xcuitests"] = ["testTurnDiffReviewDisablesInlineLineCommentAndSendToAgent"]
         res["simulator_screens"] = ["UE12_TURN_DIFF_REVIEW"]
         res["esdd_stages"] = [1, 3, 4]
         res["esdd_tcs"] = ["TC-13"]
@@ -1372,12 +1374,12 @@ def run_self_tests() -> None:
     assert p5["esdd"]["testCases"] == ["TC-06"]
     assert p5["esdd"]["screens"] == ["UE06_AUTOMATIONS"]
 
-    # 6. TurnDiffReview only -> build + UE12 screenshot only, zero XCUITests!
+    # 6. TurnDiffReview only -> build + UE12 screenshot + TurnDiff XCUITest
     p6 = build_verification_plan(changed_files=["apps/ios/App/ViewControllers/Inspector/TurnDiffReviewViewController.swift"])
     assert p6["mode"] == "scoped"
     assert p6["gates"]["gate0CompatGuardrails"] is False
     assert p6["gates"]["iosSimulatorMode"] == "scoped"
-    assert p6["xcuitests"] == []
+    assert p6["xcuitests"] == ["testTurnDiffReviewDisablesInlineLineCommentAndSendToAgent"]
     assert p6["simulatorScreens"] == ["UE12_TURN_DIFF_REVIEW"]
 
     # 7. Live Activity widget only -> build + UE13 screenshot only

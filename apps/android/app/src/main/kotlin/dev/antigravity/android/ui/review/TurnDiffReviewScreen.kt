@@ -4,9 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,23 +18,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
@@ -66,7 +59,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -94,7 +86,6 @@ import dev.antigravity.android.core.ui.components.PocketIonGroupedCard
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonModalDialog
 import dev.antigravity.android.core.ui.components.PocketIonModalSheet
-import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
@@ -107,7 +98,6 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
-import dev.antigravity.shared.domain.EsddVerificationFixtures
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ArtifactKind
 import dev.antigravity.shared.model.ArtifactSnapshot
@@ -118,7 +108,6 @@ import dev.antigravity.shared.model.JupyterNotebookDocument
 import dev.antigravity.shared.protocol.CapabilitySupportState
 import dev.antigravity.shared.protocol.HostCapability
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -129,14 +118,12 @@ import kotlinx.coroutines.launch
  * - Summary metadata line (`N files · +A −D · since your first message`) + 4dp proportional Emerald/Coral bar
  * - Collapsible `r16` file cards emitted as flat `LazyColumn` items (40×40 r12 MIT file icon, filename + dir,
  *   `+A −D`, `⋯` actions, rotating chevron) with `#0B0C0E` diff well and 2dp left accent stripes
- * - On-demand tap-any-line inline comment composer (`SendUserCascadeMessage`)
  * - Board 117 Revert File modal dialog gated strictly on `HostCapability.GIT_VCS` with truthful copy.
  */
 @Composable
 fun TurnDiffReviewScreen(
     coordinator: AntigravityCoreCoordinator,
     onBack: () -> Unit,
-    sendScope: CoroutineScope? = null,
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
@@ -147,9 +134,7 @@ fun TurnDiffReviewScreen(
     val reviewState by coordinator.reviewStore.state.collectAsStateWithLifecycle()
     val chatState by coordinator.chatState.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
-    val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    val effectiveSendScope = sendScope ?: scope
 
     val isVerify = coordinator.isVerificationMode
     val activeCascadeId = chatState.activeCascadeId.ifBlank { if (isVerify) "cas-rate-limiter" else "" }
@@ -251,8 +236,6 @@ fun TurnDiffReviewScreen(
     }
     val listState = rememberLazyListState()
 
-    var selectedLine by remember(activeCascadeId) { mutableStateOf<SelectedDiffLine?>(null) }
-    var lineCommentDraft by remember(activeCascadeId) { mutableStateOf("") }
     var feedbackBanner by remember { mutableStateOf<String?>(null) }
     var revertTarget by remember { mutableStateOf<FilePatchDiff?>(null) }
     var showGoToFile by remember { mutableStateOf(false) }
@@ -288,49 +271,6 @@ fun TurnDiffReviewScreen(
         val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         mgr?.setPrimaryClip(ClipData.newPlainText(clean, clean))
         feedbackBanner = lang.t("Copied $clean", "已复制 $clean")
-    }
-
-    val sendLineComment: (String, Int) -> Unit = { displayPath, targetLine ->
-        val trimmed = lineCommentDraft.trim()
-        if (trimmed.isNotEmpty()) {
-            coordinator.reviewStore.addDiffLineComment(
-                filePath = displayPath,
-                lineNumber = targetLine,
-                body = trimmed,
-                sentToAgent = true,
-            )
-            if (!isVerify && activeCascadeId.isNotBlank()) {
-                val formattedPrompt = "$displayPath:$targetLine — $trimmed"
-                effectiveSendScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                    try {
-                        coordinator.sendMessage(
-                            cascadeId = activeCascadeId,
-                            message = formattedPrompt,
-                            workspaceUri = activeSummary?.workspaceUri.orEmpty(),
-                            modelId = settingsState.selectedModelId,
-                            effort = settingsState.selectedEffort,
-                            mode = settingsState.selectedMode,
-                            agentPersona = settingsState.selectedAgentPersona,
-                            isCloud = activeSummary?.isCloud == true,
-                            cloudProjectId = activeSummary?.cloudProjectId,
-                            instanceUuidOverride = activeSummary?.originInstanceUuid,
-                            localProjectId = if (activeSummary?.isCloud == true) null else activeSummary?.localProjectId,
-                            preserveDraftInput = true,
-                        )
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Throwable) {
-                        // Surfaced via chatStore.stepLoadErrorText
-                    }
-                }
-            }
-            feedbackBanner = lang.t(
-                "Sent line $targetLine comment to agent",
-                "已将第 $targetLine 行的评论发送给智能体",
-            )
-            lineCommentDraft = ""
-            selectedLine = null
-        }
     }
 
     BackHandler(enabled = openedFilePath != null) { openedFilePath = null }
@@ -440,8 +380,7 @@ fun TurnDiffReviewScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .navigationBarsPadding()
-                    .imePadding(),
+                    .navigationBarsPadding(),
             ) {
                 if (diffs.isNotEmpty()) {
                     DiffSummaryProportionalHeader(
@@ -567,10 +506,7 @@ fun TurnDiffReviewScreen(
                                     val line = listItem.line
                                     val displayPath = FilePatchDiff.cleanDisplayFilePath(listItem.diff.filePath)
                                     val lineNum = line.displayLineNumber
-                                    val isSelectedLine = selectedLine?.let {
-                                        it.filePath == listItem.diff.filePath && it.lineIndex == listItem.lineIndex
-                                    } == true
-                                    Column(
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = spacing.s12)
@@ -578,52 +514,12 @@ fun TurnDiffReviewScreen(
                                     ) {
                                         UnifiedDiffCodeRow(
                                             line = line,
-                                            isSelected = isSelectedLine,
-                                            onClick = {
-                                                if (lineNum != null) {
-                                                    if (isSelectedLine) {
-                                                        selectedLine = null
-                                                    } else {
-                                                        coordinator.reviewStore.selectDiffLine(lineNum)
-                                                        selectedLine = SelectedDiffLine(
-                                                            filePath = listItem.diff.filePath,
-                                                            lineIndex = listItem.lineIndex,
-                                                        )
-                                                        if (isVerify && lineNum == 29 && lineCommentDraft.isBlank()) {
-                                                            lineCommentDraft = EsddVerificationFixtures.INITIAL_LINE_COMMENT_DRAFT
-                                                        } else if (!isVerify) {
-                                                            lineCommentDraft = ""
-                                                        }
-                                                    }
-                                                }
-                                            },
                                             modifier = if (displayPath == "middleware/ratelimit.go" && lineNum == 29) {
                                                 Modifier.testTag("diff-line-29")
                                             } else {
                                                 Modifier
                                             },
                                         )
-
-                                        AnimatedVisibility(
-                                            visible = isSelectedLine && lineNum != null,
-                                            enter = AntigravityMotion.Disclosure.expandEnterTransition(
-                                                profile = style.profile,
-                                                reducedMotion = style.reducedMotion,
-                                            ),
-                                            exit = AntigravityMotion.Disclosure.collapseExitTransition(
-                                                reducedMotion = style.reducedMotion,
-                                            ),
-                                        ) {
-                                            val targetLine = lineNum ?: 0
-                                            InlineLineCommentComposerCard(
-                                                lineNumber = targetLine,
-                                                draftText = lineCommentDraft,
-                                                onDraftChange = { lineCommentDraft = it },
-                                                onDismiss = { selectedLine = null },
-                                                onSendToAgent = { sendLineComment(displayPath, targetLine) },
-                                                modifier = Modifier.padding(horizontal = spacing.s12, vertical = spacing.s8),
-                                            )
-                                        }
                                     }
                                 }
 
@@ -661,33 +557,6 @@ fun TurnDiffReviewScreen(
                                     title = banner,
                                     tone = PocketIonBannerTone.INFO,
                                     modifier = Modifier.padding(horizontal = spacing.s12, vertical = spacing.s8),
-                                )
-                            }
-                        }
-
-                        item(key = "tap-line-hint", contentType = "hint") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = spacing.s16, vertical = spacing.s16)
-                                    .testTag("diff-tap-line-hint"),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ChatBubbleOutline,
-                                    contentDescription = null,
-                                    tint = colors.inkMuted,
-                                    modifier = Modifier.size(style.iconSizes.inline),
-                                )
-                                Spacer(modifier = Modifier.width(spacing.s6))
-                                Text(
-                                    text = tr(
-                                        "Tap any line to comment and send to agent",
-                                        "轻点任意代码行即可评论并发送给智能体",
-                                    ),
-                                    style = style.typography.bodySmall,
-                                    color = colors.inkMuted,
                                 )
                             }
                         }
@@ -796,11 +665,6 @@ fun TurnDiffReviewScreen(
         }
     }
 }
-
-private data class SelectedDiffLine(
-    val filePath: String,
-    val lineIndex: Int,
-)
 
 private sealed interface DiffListItem {
     val key: String
@@ -1238,99 +1102,6 @@ private fun GoToFileSheet(
                             }
                         }
                     },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun InlineLineCommentComposerCard(
-    lineNumber: Int,
-    draftText: String,
-    onDraftChange: (String) -> Unit,
-    onDismiss: () -> Unit,
-    onSendToAgent: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val spacing = style.spacing
-    val canSend = draftText.isNotBlank()
-
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("line-comment-composer"),
-        shape = RoundedCornerShape(style.radii.lg16),
-        color = colors.surfaceElevated,
-        border = BorderStroke(
-            style.metrics.dividerThickness,
-            colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.45f else 0.55f),
-        ),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(spacing.s14),
-            verticalArrangement = Arrangement.spacedBy(spacing.s8),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = tr("Line $lineNumber", "第 $lineNumber 行"),
-                    style = style.typography.mono12.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.slotIonBlueText,
-                )
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .size(spacing.s28)
-                        .testTag("btn-close-line-comment"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = tr("Close", "关闭"),
-                        tint = colors.inkSecondary,
-                        modifier = Modifier.size(style.iconSizes.badge),
-                    )
-                }
-            }
-
-            Box(modifier = Modifier.fillMaxWidth()) {
-                if (draftText.isEmpty()) {
-                    Text(
-                        text = tr("Ask agent about this line…", "针对此行向智能体提问或提出建议…"),
-                        style = style.typography.bodyMedium,
-                        color = colors.inkMuted,
-                    )
-                }
-                BasicTextField(
-                    value = draftText,
-                    onValueChange = onDraftChange,
-                    textStyle = style.typography.bodyMedium.copy(color = colors.inkReading),
-                    cursorBrush = SolidColor(colors.slotIonBlue),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("line-comment-input"),
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PocketIonPrimaryButton(
-                    text = tr("Send to agent", "发送给智能体"),
-                    onClick = onSendToAgent,
-                    size = PocketIonButtonSize.SMALL_40,
-                    enabled = canSend,
-                    leadingIcon = Icons.Rounded.ArrowUpward,
-                    modifier = Modifier.testTag("btn-send-to-agent"),
                 )
             }
         }

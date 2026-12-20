@@ -4065,4 +4065,44 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Model chip accessibility label must preserve full model name (got: \(modelChip.label))"
         )
     }
+
+    /// Domain: Turn Diff Review (`UE12`) — Diff lines are read-only; tapping a line must not reveal an inline
+    /// comment composer or "Send to agent" action, and the footer tap-line hint is removed.
+    func testTurnDiffReviewDisablesInlineLineCommentAndSendToAgent() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-verify", "UE12_TURN_DIFF_REVIEW"]
+        app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
+        app.launch()
+
+        let summaryPill = app.buttons["diff-summary-pill"].firstMatch
+        let firstHeader = app.descendants(matching: .any)["diff-file-header-0"].firstMatch
+        let line29 = app.descendants(matching: .any)["diff-line-29"].firstMatch
+        XCTAssertTrue(summaryPill.waitForExistence(timeout: 8), "Go to file pill must exist on TurnDiffReview")
+        XCTAssertTrue(firstHeader.waitForExistence(timeout: 5), "First diff file header must exist")
+        XCTAssertTrue(line29.waitForExistence(timeout: 5), "Line 29 must be visible in the expanded first file")
+
+        XCTAssertEqual(app.textFields.count, 0, "Diff review must not render an inline comment input")
+        XCTAssertEqual(app.textViews.count, 0, "Diff review must not render an inline comment editor")
+        XCTAssertFalse(app.buttons["Send to agent"].firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["Tap any line to comment and send to agent"].firstMatch.exists)
+
+        line29.tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+
+        XCTAssertEqual(
+            app.textFields.count + app.textViews.count,
+            0,
+            "Tapping a diff line must not open an inline comment composer"
+        )
+        XCTAssertFalse(
+            app.buttons["Send to agent"].firstMatch.exists,
+            "Diff review must not expose a Send to agent button"
+        )
+
+        summaryPill.tap()
+        XCTAssertTrue(
+            app.descendants(matching: .any)["diff-file-switcher"].firstMatch.waitForExistence(timeout: 5),
+            "Go to file sheet must still open from the top-bar pill"
+        )
+    }
 }

@@ -15,8 +15,7 @@ import UIKit
 ///   live `.gitVcs`-only `Revert file`), and `#0B0C0E`/`#F6F7F9` unified diff wells with `2pt` leading stripes
 /// - In-place `"N unchanged lines"` expansion when full file text can be fetched via `resolveEmbedResource`
 /// - Board 110 floating Liquid Glass confirmation dialog wired to verified `store.discardDiffFile(at:)`
-///   (`LanguageServerService/GitDiscard` / Companion Bridge `GitDiscardFile`, gated on `.gitVcs`, hidden on Cloud Direct)
-/// - On-demand tap-any-line inline comment composer sending directly to agent via `SendUserCascadeMessage`.
+///   (`LanguageServerService/GitDiscard` / Companion Bridge `GitDiscardFile`, gated on `.gitVcs`, hidden on Cloud Direct).
 public struct TurnDiffReviewViewController: View {
     private enum DiffRowKind {
         case context
@@ -69,13 +68,6 @@ public struct TurnDiffReviewViewController: View {
         }
     }
 
-    /// The tapped row. Keyed by row id, because a deleted and an added line can share a line number.
-    private struct LineSelection: Equatable {
-        let fileId: String
-        let rowId: String
-        let lineNumber: Int
-    }
-
     private enum ReviewSheet: Identifiable {
         case goToFile
         case file(DiffFileItem)
@@ -91,24 +83,18 @@ public struct TurnDiffReviewViewController: View {
     @Bindable public var store: AntigravitySessionStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
 
     @State private var expandedFileIds: Set<String> = []
     @State private var hasSeededInitialExpansion: Bool = false
     @State private var expandedGapKeys: Set<String> = []
     @State private var loadingGapKeys: Set<String> = []
     @State private var fullFileLinesByPath: [String: [String]] = [:]
-    @State private var selectedLine: LineSelection? = nil
-    @State private var commentDraft: String = ""
     @State private var revertTarget: DiffFileItem? = nil
     @State private var presentedSheet: ReviewSheet? = nil
     @State private var scrollTargetFileId: String? = nil
     @State private var requestedFilePath: String? = nil
     /// `false` until the first load pass ends, so the first frame shows a skeleton, not "No changed files".
     @State private var hasFinishedInitialLoad: Bool = false
-
-    private static let verificationLine29DefaultDraft =
-        "Use l.clock.Now() — inject the clock so tests stay deterministic."
 
     private let verificationFiles: [DiffFilePageSpec] = [
         DiffFilePageSpec(
@@ -243,23 +229,7 @@ public struct TurnDiffReviewViewController: View {
 
             VStack(spacing: 0) {
                 if !files.isEmpty {
-                    if duoLayout.isPartiallyFolded,
-                       let activeLine = selectedLine,
-                       let activeFile = files.first(where: { $0.id == activeLine.fileId }) {
-                        AntigravityDuoFoldedSplitContainer {
-                            continuousDiffScroll(files)
-                        } secondary: {
-                            inlineLineCommentCard(
-                                filePath: activeFile.displayPath,
-                                lineNumber: activeLine.lineNumber
-                            )
-                            .padding(.horizontal, PocketIonSpacing.s14)
-                            .padding(.vertical, PocketIonSpacing.s10)
-                            .antigravityReadableContentWidth()
-                        }
-                    } else {
-                        continuousDiffScroll(files)
-                    }
+                    continuousDiffScroll(files)
                 } else if isLoadingLiveDiffs {
                     ScrollView {
                         DiffLoadingCard(lang: lang, rowCount: 3)
@@ -398,35 +368,6 @@ public struct TurnDiffReviewViewController: View {
                 expandedFileIds.insert(fileId)
             }
         }
-    }
-
-    private func toggleLineSelection(_ selection: LineSelection) {
-        AntigravityHaptics.selection()
-        withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-            if selectedLine == selection {
-                selectedLine = nil
-            } else {
-                selectedLine = selection
-                if isVerify && selection.lineNumber == 29 && commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    commentDraft = Self.verificationLine29DefaultDraft
-                } else if !isVerify {
-                    commentDraft = ""
-                }
-            }
-        }
-    }
-
-    private func sendLineComment(filePath: String, lineNumber: Int) {
-        let trimmed = commentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        store.addDiffComment(filePath: filePath, lineNumber: lineNumber, text: trimmed)
-        store.composerDraftText = "\(filePath):\(lineNumber) — \(trimmed)"
-        store.sendCurrentDraft()
-        withAnimation(AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)) {
-            commentDraft = ""
-            selectedLine = nil
-        }
-        store.currentRoute = .chatAndComposer
     }
 
     // MARK: - 1. Floating Top Bar (Board 107)
@@ -585,9 +526,6 @@ public struct TurnDiffReviewViewController: View {
                                 .frame(height: PocketIonSpacing.s8)
                         }
                     }
-
-                    tapLineHintFooter
-                        .padding(.top, PocketIonSpacing.s10)
                 }
                 .padding(.horizontal, PocketIonSpacing.s12)
                 .padding(.top, 64)
@@ -814,9 +752,7 @@ public struct TurnDiffReviewViewController: View {
                 )
             }
             ForEach(spec.rows) { row in
-                selectableCodeRow(
-                    file: file,
-                    rowId: row.id,
+                codeRow(
                     lineNumber: row.lineNumber,
                     text: row.text,
                     emphasizedSpan: row.emphasizedSpan,
@@ -902,9 +838,7 @@ public struct TurnDiffReviewViewController: View {
 
                     if isGapExpanded && !revealedLines.isEmpty {
                         ForEach(revealedLines, id: \.lineNumber) { item in
-                            selectableCodeRow(
-                                file: file,
-                                rowId: "ctx-\(line.id)-\(item.lineNumber)",
+                            codeRow(
                                 lineNumber: item.lineNumber,
                                 text: item.text,
                                 emphasizedSpan: nil,
@@ -936,9 +870,7 @@ public struct TurnDiffReviewViewController: View {
                     let rowKind: DiffRowKind = line.kind == .addition
                         ? .addition
                         : (line.kind == .deletion ? .deletion : .context)
-                    selectableCodeRow(
-                        file: file,
-                        rowId: String(line.id),
+                    codeRow(
                         lineNumber: line.displayLineNumber,
                         text: line.text,
                         emphasizedSpan: line.wordHighlightRange,
@@ -994,18 +926,13 @@ public struct TurnDiffReviewViewController: View {
         }
     }
 
-    /// A code row plus, when it is the tapped row, the inline comment composer under it.
-    @ViewBuilder
-    private func selectableCodeRow(
-        file: DiffFileItem,
-        rowId: String,
+    private func codeRow(
         lineNumber: Int?,
         text: String,
         emphasizedSpan: String?,
         kind: DiffRowKind,
         accessibilityId: String?
     ) -> some View {
-        let isSelected = selectedLine?.fileId == file.id && selectedLine?.rowId == rowId
         let tone: DiffUnifiedCodeLineRow.LineTone = {
             switch kind {
             case .addition: return .addition
@@ -1014,112 +941,14 @@ public struct TurnDiffReviewViewController: View {
             }
         }()
 
-        diffCodeWellRow {
-            Button {
-                if let lineNumber {
-                    toggleLineSelection(LineSelection(fileId: file.id, rowId: rowId, lineNumber: lineNumber))
-                }
-            } label: {
-                DiffUnifiedCodeLineRow(
-                    lineNumberLabel: lineNumber.map(String.init) ?? "",
-                    tone: tone,
-                    code: highlightedCode(text, kind: kind, emphasizedSpan: emphasizedSpan),
-                    isSelected: isSelected
-                )
-            }
-            .buttonStyle(.plain)
+        return diffCodeWellRow {
+            DiffUnifiedCodeLineRow(
+                lineNumberLabel: lineNumber.map(String.init) ?? "",
+                tone: tone,
+                code: highlightedCode(text, kind: kind, emphasizedSpan: emphasizedSpan)
+            )
             .modifier(OptionalAccessibilityIdentifier(id: accessibilityId))
         }
-
-        if isSelected, !duoLayout.isPartiallyFolded, let lineNumber {
-            diffCodeWellRow {
-                inlineLineCommentCard(filePath: file.displayPath, lineNumber: lineNumber)
-                    .padding(.horizontal, PocketIonSpacing.s12)
-                    .padding(.vertical, PocketIonSpacing.s8)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-    }
-
-    private func inlineLineCommentCard(filePath: String, lineNumber: Int) -> some View {
-        let canSend = !commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return PocketIonGroupedCard(cornerRadius: PocketIonRadii.card, isHighlighted: true) {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
-                HStack {
-                    Text(lang.t("Line \(lineNumber)", "第 \(lineNumber) 行"))
-                        .pocketIonFont(.monoSmall, maxPointSize: 15)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(PocketIonAccentSlot.ionBlue.textColor)
-
-                    Spacer()
-
-                    Button {
-                        AntigravityHaptics.selection()
-                        withAnimation(AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)) {
-                            selectedLine = nil
-                        }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkMuted)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(lang.t("Close comment", "关闭评论"))
-                    .accessibilityIdentifier("btn-close-line-comment")
-                }
-
-                TextField(
-                    lang.t("Ask agent about this line…", "针对此行向智能体提问或提出建议…"),
-                    text: $commentDraft,
-                    axis: .vertical
-                )
-                .lineLimit(1...4)
-                .pocketIonFont(.subhead, maxPointSize: 17)
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .accessibilityIdentifier("line-comment-input")
-
-                HStack {
-                    Spacer()
-
-                    PocketIonCapsuleButton(
-                        lang.t("Send to agent", "发送给智能体"),
-                        systemImage: "arrow.up",
-                        role: .prominent,
-                        size: .compact,
-                        accessibilityIdentifier: "btn-send-to-agent"
-                    ) {
-                        sendLineComment(filePath: filePath, lineNumber: lineNumber)
-                    }
-                    .disabled(!canSend)
-                }
-            }
-            .padding(.horizontal, PocketIonSpacing.s14)
-            .padding(.vertical, PocketIonSpacing.s12)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("line-comment-composer")
-    }
-
-    private var tapLineHintFooter: some View {
-        HStack(spacing: PocketIonSpacing.s6) {
-            Image(systemName: "text.bubble")
-                .font(.system(size: 12))
-            Text(
-                lang.t(
-                    "Tap any line to comment and send to agent",
-                    "轻点任意代码行即可评论并发送给智能体"
-                )
-            )
-            .pocketIonFont(.caption1, maxPointSize: 15)
-        }
-        .foregroundStyle(AntigravityTheme.inkMuted)
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, PocketIonSpacing.s16)
-        .padding(.horizontal, PocketIonSpacing.s16)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("diff-tap-line-hint")
     }
 
     // MARK: - Cached Lightweight Syntax Highlighting (Dark & Light Adaptive)

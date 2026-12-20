@@ -1564,7 +1564,6 @@ fun AntigravityAppRoot(
                         TurnDiffReviewScreen(
                             coordinator = coordinator,
                             onBack = { navigateBack() },
-                            sendScope = scope,
                         )
                     }
 

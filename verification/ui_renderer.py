@@ -1746,22 +1746,7 @@ def render_scene_html(state_id: str, selectors: list, rpc_port: int = 0) -> str:
                 <div style="padding:0 14px; color:#C8CCD8; white-space:nowrap;"><span style="color:#656976; margin-right:16px;">26</span><span style="color:#C594F6;">func</span> (l *Limiter) Allow(tenant <span style="color:#8DB8FF;">string</span>) <span style="color:#8DB8FF;">bool</span> {{</div>
                 <div style="padding:0 14px; background:rgba(111,216,166,0.14); color:#E5E7EF;"><span style="color:#6FD8A6; margin-right:6px;">27 +</span>&nbsp;&nbsp;&nbsp;&nbsp;b := l.bucketFor(tenant)</div>
                 <div style="padding:0 14px; background:rgba(111,216,166,0.14); color:#E5E7EF;"><span style="color:#6FD8A6; margin-right:6px;">28 +</span>&nbsp;&nbsp;&nbsp;&nbsp;b.mu.Lock(); <span style="color:#C594F6;">defer</span> b.mu.Unlock()</div>
-                <div data-testid="diff-line-29" style="padding:1px 14px; background:rgba(111,216,166,0.14); color:#E5E7EF; cursor:pointer;"><span style="color:#6FD8A6; margin-right:6px;">29 +</span>&nbsp;&nbsp;&nbsp;&nbsp;now := time.Now()</div>
-              </div>
-
-              <!-- On-Demand Inline Comment Composer (Collapsed by default until a line is tapped) -->
-              <div data-testid="line-comment-composer" id="line29-composer-card" style="display:none; margin:8px 12px; background:#141416; border:1px solid rgba(141,184,255,0.45); border-radius:16px; padding:12px 14px;">
-                <div style="display:flex; align-items:center; justify-content:space-between;">
-                  <span class="mono" style="font-size:12px; font-weight:600; color:#8DB8FF;">Line 29</span>
-                  <button data-testid="btn-close-line-comment" style="color:#636772; font-size:14px; cursor:pointer;">✕</button>
-                </div>
-                <textarea id="line29-comment-input" rows="2" style="width:100%; resize:none; margin-top:6px; font-size:14px; line-height:20px; color:#F5F7FA;">Use l.clock.Now() — inject the clock so tests stay deterministic.</textarea>
-                <div style="display:flex; justify-content:flex-end; margin-top:8px;">
-                  <button data-testid="btn-send-to-agent" style="min-height:40px; padding:0 16px; border-radius:20px; background:#8DB8FF; color:#0A0E17; font-size:13px; font-weight:700; cursor:pointer;">Send to agent</button>
-                </div>
-              </div>
-
-              <div class="mono" style="font-size:12.5px; line-height:25px; overflow:hidden;">
+                <div data-testid="diff-line-29" style="padding:1px 14px; background:rgba(111,216,166,0.14); color:#E5E7EF;"><span style="color:#6FD8A6; margin-right:6px;">29 +</span>&nbsp;&nbsp;&nbsp;&nbsp;now := time.Now()</div>
                 <div style="padding:0 14px; background:rgba(111,216,166,0.14); color:#E5E7EF; white-space:nowrap;"><span style="color:#6FD8A6; margin-right:6px;">30 +</span>&nbsp;&nbsp;&nbsp;&nbsp;elapsed := now.Sub(b.last).Seconds()</div>
                 <div style="padding:0 14px; background:rgba(111,216,166,0.14); color:#E5E7EF; white-space:nowrap;"><span style="color:#6FD8A6; margin-right:6px;">31 +</span>&nbsp;&nbsp;&nbsp;&nbsp;b.tokens = min(l.burst, b.tokens+elapsed*l</div>
               </div>
@@ -1798,11 +1783,6 @@ def render_scene_html(state_id: str, selectors: list, rpc_port: int = 0) -> str:
                 <div style="padding:0 14px; background:rgba(111,216,166,0.14); color:#D8F3E3;"><span style="color:#6FD8A6; margin-right:6px;">10 +</span>&nbsp;&nbsp;bucket_ttl: <span style="background:rgba(111,216,166,0.30); padding:1px 3px; border-radius:3px;">10m</span></div>
               </div>
             </section>
-
-            <!-- Subtle Tap-a-Line Footer Hint -->
-            <div data-testid="diff-tap-line-hint" style="padding:20px 16px; text-align:center; font-size:12.5px; color:#636772;">
-              Tap any line to comment and send to agent
-            </div>
           </div>
 
           <!-- Go-to-file list (opened from the summary pill) -->
@@ -1816,7 +1796,6 @@ def render_scene_html(state_id: str, selectors: list, rpc_port: int = 0) -> str:
         """
         file_paths = [directory + name for directory, name, _, _ in files]
         js = f"""
-        const composerCard = document.getElementById('line29-composer-card');
         const fileSwitcher = document.querySelector("[data-testid='diff-file-switcher']");
         const fileSwitcherBackdrop = document.getElementById('goto-file-backdrop');
         const filePaths = {json.dumps(file_paths)};
@@ -1824,27 +1803,6 @@ def render_scene_html(state_id: str, selectors: list, rpc_port: int = 0) -> str:
           fileSwitcher.style.display = open ? 'block' : 'none';
           fileSwitcherBackdrop.style.display = open ? 'block' : 'none';
         }};
-        document.querySelector("[data-testid='diff-line-29']").addEventListener('click', () => {{
-          const open = composerCard.style.display !== 'block';
-          composerCard.style.display = open ? 'block' : 'none';
-          if (open) {{
-            document.getElementById('line29-comment-input').focus();
-            document.body.dataset.line29Selected = 'true';
-          }}
-        }});
-        document.querySelector("[data-testid='btn-close-line-comment']").addEventListener('click', () => {{
-          composerCard.style.display = 'none';
-        }});
-        document.querySelector("[data-testid='btn-send-to-agent']").addEventListener('click', async () => {{
-          const txt = document.getElementById('line29-comment-input').value.trim();
-          await window.__AGY_RPC('SubmitReviewComments', {{
-            file: 'middleware/ratelimit.go',
-            line: 29,
-            comments: [txt]
-          }});
-          document.body.dataset.lineCommentSent = 'true';
-          composerCard.style.display = 'none';
-        }});
         document.querySelector("[data-testid='diff-summary-pill']").addEventListener('click', () => setFileSwitcherOpen(true));
         fileSwitcherBackdrop.addEventListener('click', () => setFileSwitcherOpen(false));
         filePaths.forEach((path, idx) => {{

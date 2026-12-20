@@ -44,14 +44,6 @@ def unchanged(n, plat):
     return f'<button style="width: 100%; height: 30px; display: flex; align-items: center; justify-content: center; gap: 6px; color: {t["sec"]}; font-size: 12px">{ic("chev_d", 13, sw=2.4)}{n} unchanged lines</button>'
 
 
-def comment_box(plat):
-    bg = '#1E1F22' if plat == 'ios' else A_HI
-    return f'''<div style="margin: 6px 8px 8px; border-radius: {16 if plat == 'ios' else 12}px; background: {bg}; border: 1px solid rgba(255,255,255,0.16); padding: 10px 10px 8px 12px; display: flex; flex-direction: column; gap: 8px; font-family: Inter, system-ui, sans-serif">
-      <span style="font-size: 12px; color: {t['sec']}">Line 18 · ratelimit.go</span>
-      <span style="font-size: 14.5px; line-height: 1.4">What happens if the tenant has no entry in limits?<span style="display: inline-block; width: 2px; height: 16px; background: {t['ink']}; vertical-align: -3px; margin-left: 1px"></span></span>
-      <div style="display: flex; align-items: center; justify-content: flex-end; gap: 6px">{btn('Cancel', 'text', plat, h=32, fs=13)}{btn('Send to agent', 'mono', plat, h=32, fs=13, icon='up')}</div></div>'''
-
-
 def file_head(key, name, d, a, r, plat, open_=True, more=True):
     chev = ic('chev_u' if open_ else 'chev_d', 16, t['sec'], 2.2)
     lead_ = (f'<span style="width: 34px; height: 28px; border-radius: 14px; background: {t["well"]}; border: 1px solid {t["hair"]}; box-sizing: border-box; display: flex; align-items: center; justify-content: center; flex: none">{lang(key, 18, th)}</span>' if plat == 'ios'

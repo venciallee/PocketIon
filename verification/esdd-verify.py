@@ -872,22 +872,24 @@ def run_interactive_e2e_suite(
         assert page.evaluate("document.body.dataset.planCommentsSent") == "true"
         cases.append({"id": "TC-12", "screen": "UE11_PLAN_REVIEW", "passed": True, "detail": "Inline selection Comment incremented badge [2->3] and dispatched plan review feedback"})
 
-    # TC-13: UE12_TURN_DIFF_REVIEW continuous changed files, tap-a-line comment & Go-to-file list
+    # TC-13: UE12_TURN_DIFF_REVIEW continuous changed files, read-only diff lines & Go-to-file list
     if should_run("TC-13"):
         assert page is not None
         page.goto(scene_url("UE12_TURN_DIFF_REVIEW"))
         switcher_display = "getComputedStyle(document.querySelector(\"[data-testid='diff-file-switcher']\")).display"
-        # Line comment composer and Go-to-file list start collapsed by default
-        assert page.evaluate("getComputedStyle(document.querySelector(\"[data-testid='line-comment-composer']\")).display === 'none'")
+        # Go-to-file list starts collapsed and inline comment composer / send-to-agent controls are absent
         assert page.evaluate(f"{switcher_display} === 'none'")
+        assert page.evaluate(
+            "document.querySelector(\"[data-testid='line-comment-composer']\") === null && "
+            "document.querySelector(\"[data-testid='btn-send-to-agent']\") === null && "
+            "document.querySelector(\"[data-testid='diff-tap-line-hint']\") === null"
+        )
         page.click("[data-testid='diff-line-29']")
-        assert page.evaluate("getComputedStyle(document.querySelector(\"[data-testid='line-comment-composer']\")).display === 'block'")
-        page.click("[data-testid='btn-send-to-agent']")
+        assert page.evaluate("document.querySelector(\"[data-testid='line-comment-composer']\") === null")
         page.click("[data-testid='diff-summary-pill']")
         assert page.evaluate(f"{switcher_display} === 'block'")
         page.click("[data-testid='diff-file-row-1']")
         assert page.evaluate(
-            "document.body.dataset.lineCommentSent === 'true' && "
             "document.body.dataset.activeDiffFile === 'router/transfers.go' && "
             f"{switcher_display} === 'none'"
         )
@@ -900,7 +902,7 @@ def run_interactive_e2e_suite(
               return list.scrollTop > 0 && header.top >= view.top - 1 && header.bottom <= view.bottom + 1;
             })()"""
         )
-        cases.append({"id": "TC-13", "screen": "UE12_TURN_DIFF_REVIEW", "passed": True, "detail": "Continuous changed files view: line comment collapsed by default, Line 29 comment sent to agent & Go-to-file list scrolls to router/transfers.go"})
+        cases.append({"id": "TC-13", "screen": "UE12_TURN_DIFF_REVIEW", "passed": True, "detail": "Continuous changed files view: read-only lines without inline send-to-agent composer & Go-to-file list scrolls to router/transfers.go"})
 
     # TC-14: UE13_LIVE_ACTIVITY_SPEC all 7 Dynamic Island & Lock Screen variants
     if should_run("TC-14"):

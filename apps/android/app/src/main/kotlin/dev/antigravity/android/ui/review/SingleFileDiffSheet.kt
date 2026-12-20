@@ -486,11 +486,7 @@ fun SingleFileDiffSheet(
                                         hiddenLineCount = hiddenLineCounts[line.id],
                                     )
                                 } else {
-                                    UnifiedDiffCodeRow(
-                                        line = line,
-                                        isSelected = false,
-                                        onClick = null,
-                                    )
+                                    UnifiedDiffCodeRow(line = line)
                                 }
                             }
                         }
@@ -701,15 +697,13 @@ private fun SingleFileModePill(
 
 /**
  * Shared Board 114 / 115 unified diff code row:
- * - 2dp left inset accent stripe (`slotEmerald` addition / `slotCoral` deletion / `slotIonBlue` selected)
+ * - 2dp left inset accent stripe (`slotEmerald` addition / `slotCoral` deletion)
  * - Subtle 9% / 10% row tint wash
  * - `36dp` right-aligned line-number gutter + `14dp` sign (`+` / `−`) + syntax-highlighted monospace code.
  */
 @Composable
 internal fun UnifiedDiffCodeRow(
     line: DiffLine,
-    isSelected: Boolean,
-    onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
@@ -719,13 +713,11 @@ internal fun UnifiedDiffCodeRow(
     val isDel = line.kind == DiffLine.Kind.DELETION
 
     val rowBg = when {
-        isSelected -> colors.surfaceSelectionTint
         isAdd -> colors.slotEmerald.copy(alpha = if (colors.isDark) 0.09f else 0.11f)
         isDel -> colors.slotCoral.copy(alpha = if (colors.isDark) 0.10f else 0.11f)
         else -> Color.Transparent
     }
     val stripeColor = when {
-        isSelected -> colors.slotIonBlue
         isAdd -> colors.slotEmerald
         isDel -> colors.slotCoral
         else -> Color.Transparent
@@ -740,10 +732,6 @@ internal fun UnifiedDiffCodeRow(
         isDel -> colors.diffDeletionText
         else -> Color.Transparent
     }
-    val lineNumColor = when {
-        isSelected -> colors.slotIonBlueText
-        else -> colors.inkMuted
-    }
 
     val highlightedCode = remember(line.text, line.wordHighlightRange, line.kind, colors) {
         buildSyntaxHighlightedDiffLine(line, colors)
@@ -752,28 +740,26 @@ internal fun UnifiedDiffCodeRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = if (isSelected) spacing.s32 else spacing.s24)
+            .defaultMinSize(minHeight = spacing.s24)
             .background(colors.surfaceCodeBlock)
             .background(rowBg)
             .drawBehind {
                 if (stripeColor.alpha > 0f) {
-                    val stripeWidth = if (isSelected) 3.dp.toPx() else 2.dp.toPx()
-                    drawRect(color = stripeColor, size = Size(stripeWidth, size.height))
+                    drawRect(color = stripeColor, size = Size(2.dp.toPx(), size.height))
                 }
             }
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(
                 start = spacing.s4,
                 end = spacing.s12,
-                top = if (isSelected) spacing.s6 else spacing.s2,
-                bottom = if (isSelected) spacing.s6 else spacing.s2,
+                top = spacing.s2,
+                bottom = spacing.s2,
             ),
         verticalAlignment = Alignment.Top,
     ) {
         Text(
             text = line.displayLineNumber?.toString().orEmpty(),
             style = style.typography.monoCompact,
-            color = lineNumColor,
+            color = colors.inkMuted,
             textAlign = TextAlign.End,
             modifier = Modifier
                 .width(36.dp)

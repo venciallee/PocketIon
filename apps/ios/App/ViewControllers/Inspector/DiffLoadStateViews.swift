@@ -456,12 +456,8 @@ struct DiffUnifiedCodeLineRow: View {
     let lineNumberLabel: String
     let tone: LineTone
     let code: AttributedString
-    var isSelected: Bool = false
 
     private var rowBackground: Color {
-        if isSelected {
-            return AntigravityTheme.surfaceSelectionTint
-        }
         switch tone {
         case .addition:
             return PocketIonAccentSlot.emerald.swatchColor.opacity(colorScheme == .dark ? 0.09 : 0.10)
@@ -473,9 +469,6 @@ struct DiffUnifiedCodeLineRow: View {
     }
 
     private var leadingAccentColor: Color {
-        if isSelected {
-            return PocketIonAccentSlot.ionBlue.swatchColor
-        }
         switch tone {
         case .addition:
             return PocketIonAccentSlot.emerald.swatchColor
@@ -506,7 +499,7 @@ struct DiffUnifiedCodeLineRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text(lineNumberLabel)
                 .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(isSelected ? PocketIonAccentSlot.ionBlue.textColor : AntigravityTheme.inkMuted)
+                .foregroundStyle(AntigravityTheme.inkMuted)
                 .frame(width: 36, alignment: .trailing)
                 .padding(.trailing, PocketIonSpacing.s10)
 
@@ -522,14 +515,15 @@ struct DiffUnifiedCodeLineRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.trailing, PocketIonSpacing.s12)
-        .padding(.vertical, isSelected ? 6 : 3)
-        .frame(minHeight: isSelected ? 32 : 24)
+        .padding(.vertical, 3)
+        .frame(minHeight: 24)
         .background(rowBackground)
         .overlay(alignment: .leading) {
             Rectangle()
                 .fill(leadingAccentColor)
-                .frame(width: isSelected ? 3 : 2)
+                .frame(width: 2)
         }
         .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
