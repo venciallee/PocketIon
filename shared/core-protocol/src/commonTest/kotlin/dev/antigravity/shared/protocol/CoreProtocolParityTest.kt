@@ -3,11 +3,13 @@ package dev.antigravity.shared.protocol
 import dev.antigravity.shared.model.AskQuestionInteractionSpec
 import dev.antigravity.shared.model.CascadeExecutionMode
 import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.CascadeUserInteractionPayload
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.FilePermissionInteractionSpec
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.PermissionInteractionSpec
+import dev.antigravity.shared.model.PersistSuggestionType
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.RunCommandInteractionSpec
@@ -2322,5 +2324,76 @@ class CoreProtocolParityTest {
         assertTrue(subStep.isSubagentWaitingStep, "Delta subtrajectory waiting step must still be classified as subagent")
         assertNull(subStep.subagentRole, "Fallback classification must not pollute display subagentRole")
         assertEquals("traj-sub-delta-1", subStep.sourceTrajectoryId)
+    }
+
+    @Test
+    fun testPermissionGrantStripsMcpPrefixAndCodecOmitsPersistGrantsForOnceScope() {
+        val mcpStep = CascadeStep(
+            cascadeId = "cas-mcp-scope",
+            stepIndex = 7,
+            type = CortexStepType.MCP_TOOL_CALL,
+            status = CortexStepStatus.WAITING,
+            requestedInteraction = RequestedInteraction(
+                kind = RequestedInteraction.MemberKind.PERMISSION,
+                permission = PermissionInteractionSpec(
+                    action = "mcp",
+                    target = "mcp: mobile-use_mobile-use/mobile_screenshot",
+                    suggestedPersistPattern = "mcp: mobile-use_mobile-use/mobile_screenshot",
+                    persistSuggestionType = PersistSuggestionType.SUGGESTED,
+                ),
+            ),
+        )
+
+        val chatPayload = assertNotNull(
+            InteractionBuilder.buildPayload(mcpStep, InteractionDecision.AllowInConversation),
+        )
+        assertEquals("PERMISSION_SCOPE_CONVERSATION", chatPayload.permission?.scope)
+        assertEquals(
+            listOf("mcp(mobile-use_mobile-use/mobile_screenshot)"),
+            chatPayload.permission?.grantPatterns,
+        )
+
+        val alwaysPayload = assertNotNull(
+            InteractionBuilder.buildPayload(mcpStep, InteractionDecision.AlwaysAllow),
+        )
+        assertEquals("PERMISSION_SCOPE_GLOBAL", alwaysPayload.permission?.scope)
+        assertEquals(
+            listOf("mcp(mobile-use_mobile-use/mobile_screenshot)"),
+            alwaysPayload.permission?.grantPatterns,
+        )
+
+        val oncePayload = assertNotNull(
+            InteractionBuilder.buildPayload(mcpStep, InteractionDecision.AllowOnce),
+        )
+        assertEquals("PERMISSION_SCOPE_ONCE", oncePayload.permission?.scope)
+        assertEquals(emptyList<String>(), oncePayload.permission?.grantPatterns)
+
+        // DirectOnePlatformCodec must omit persistGrants (field 4) whenever scope is PERMISSION_SCOPE_ONCE,
+        // even if a caller passes non-empty grantPatterns, while emitting it for CONVERSATION / GLOBAL.
+        val onceWithGrant = CascadeUserInteractionPayload(
+            cascadeId = "cas-mcp-scope",
+            stepIndex = 7,
+            kind = RequestedInteraction.MemberKind.PERMISSION,
+            permission = CascadeUserInteractionPayload.PermissionAnswer(
+                allow = true,
+                grantPatterns = listOf("mcp(mobile-use_mobile-use/mobile_screenshot)"),
+                scope = "PERMISSION_SCOPE_ONCE",
+            ),
+        )
+        val onceWire = DirectOnePlatformCodec
+            .encodeHandleCascadeUserInteractionRequest("cas-mcp-scope", onceWithGrant)
+            .decodeToString()
+        assertFalse(
+            onceWire.contains("mcp(mobile-use_mobile-use/mobile_screenshot)"),
+            "PERMISSION_SCOPE_ONCE must not serialize persistGrants on OnePlatform wire",
+        )
+
+        val chatWire = DirectOnePlatformCodec
+            .encodeHandleCascadeUserInteractionRequest("cas-mcp-scope", chatPayload)
+            .decodeToString()
+        assertTrue(
+            chatWire.contains("mcp(mobile-use_mobile-use/mobile_screenshot)"),
+            "PERMISSION_SCOPE_CONVERSATION must serialize persistGrants on OnePlatform wire",
+        )
     }
 }

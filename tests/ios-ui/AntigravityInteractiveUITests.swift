@@ -1237,6 +1237,18 @@ final class AntigravityInteractiveUITests: XCTestCase {
             inlineApproveButton.waitForExistence(timeout: 12),
             "Waiting permission step must render its docked Submit approval button above the composer"
         )
+        XCTAssertTrue(
+            app.buttons["btn-step-allow-chat-\(waitingStepIdx)"].waitForExistence(timeout: 3),
+            "Permission step supporting wire scopes must surface one-tap Allow in this chat button"
+        )
+        XCTAssertFalse(
+            app.buttons["btn-step-allow-always-\(waitingStepIdx)"].exists,
+            "Permission step carrying a caution/risk note must omit Always allow"
+        )
+        XCTAssertTrue(
+            app.descendants(matching: .any)["label-approval-remembers-\(waitingStepIdx)"].firstMatch.waitForExistence(timeout: 2),
+            "Broader suggestedPersistPattern must display the Remembers pattern hint"
+        )
         XCTAssertFalse(
             app.staticTexts["Waiting for your approval below"].exists,
             "Live approval must not render a duplicate 'Waiting for your approval below' divider"

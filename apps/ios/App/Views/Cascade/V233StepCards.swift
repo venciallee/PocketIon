@@ -998,7 +998,7 @@ public struct StepInlineApprovalCardView: View {
                     : cleanedPath,
                 riskNote: requested.filePermission?.blockReason,
                 isMonospaced: !cleanedPath.isEmpty,
-                supportsScopedAllow: true,
+                supportsScopedAllow: InteractionBuilder.supportsWireScope(for: requested),
                 isCommandApproval: false
             )
         case .executeUrl, .openBrowserUrl, .browserAction, .executeBrowserJavascript,
@@ -1023,7 +1023,7 @@ public struct StepInlineApprovalCardView: View {
                 detail: lang.t("From \(origin) → \(requested.downloadUrl?.destinationFolder ?? "~/Downloads")", "从 \(origin) → \(requested.downloadUrl?.destinationFolder ?? "~/Downloads")"),
                 riskNote: nil,
                 isMonospaced: true,
-                supportsScopedAllow: true,
+                supportsScopedAllow: InteractionBuilder.supportsWireScope(for: requested),
                 isCommandApproval: false
             )
         case .browserUpload:
@@ -1078,7 +1078,7 @@ public struct StepInlineApprovalCardView: View {
                 detail: rawUrl.isEmpty ? lang.t("Allow agent to fetch external web content", "允许 Agent 读取外部网页内容") : rawUrl,
                 riskNote: nil,
                 isMonospaced: !rawUrl.isEmpty,
-                supportsScopedAllow: true,
+                supportsScopedAllow: InteractionBuilder.supportsWireScope(for: requested),
                 isCommandApproval: false
             )
         case .deploy:
@@ -1332,7 +1332,7 @@ public struct StepInlineApprovalCardView: View {
                 .padding(.vertical, PocketIonSpacing.s10)
                 .background(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(AntigravityTheme.surfaceSecondary)
+                        .fill(AntigravityTheme.surfaceCodeBlock)
                 )
                 .accessibilityIdentifier("card-approval-mcp-subject-\(step.stepIndex)")
             } else if !info.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1383,7 +1383,6 @@ public struct StepInlineApprovalCardView: View {
                     denyAccessibilityIdentifier: denyAccessibilityId,
                     allowAccessibilityIdentifier: allowAccessibilityId,
                     allowAccessibilityHint: nil,
-                    hasAllowContextMenu: false,
                     onDeny: {
                         resolve(decision: .reject)
                     },
