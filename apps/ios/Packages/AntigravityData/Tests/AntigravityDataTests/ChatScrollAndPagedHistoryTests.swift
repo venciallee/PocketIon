@@ -437,6 +437,121 @@ struct ChatScrollAndPagedHistoryTests {
         #expect(forceCalls.isEmpty)
     }
 
+    @Test("KMP summary stream defers @MainActor merges while scrolling and flushes latest coalesced batch on idle")
+    @MainActor
+    func kmpSummaryStreamDefersUpdatesWhileScrollingAndFlushesOnIdle() async {
+        let host = RemoteHostInstance(
+            instanceId: "host-scroll-defer-1",
+            hostname: "Demo Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/host-scroll-defer-1")!,
+            isOnline: true
+        )
+        let cid = "cascade-scroll-defer-1"
+        let baseDate = Date(timeIntervalSince1970: 1_750_001_000)
+        let initialSummary = CascadeSummary(
+            cascadeId: cid,
+            title: "Initial Title",
+            projectSlug: "demo",
+            workspaceUri: "file:///Users/dev/demo",
+            status: .done,
+            stepCount: 20,
+            currentStepIndex: 20,
+            totalSteps: 20,
+            updatedAt: baseDate,
+            statusSubtitle: "Done · 20 steps",
+            isUnread: false,
+            originInstanceUuid: host.instanceId,
+            originHostName: host.hostname,
+            hasResolvedTitle: true
+        )
+        let updatedSummary1 = CascadeSummary(
+            cascadeId: cid,
+            title: "Mid-Scroll Update 1",
+            projectSlug: "demo",
+            workspaceUri: "file:///Users/dev/demo",
+            status: .done,
+            stepCount: 24,
+            currentStepIndex: 24,
+            totalSteps: 24,
+            updatedAt: baseDate.addingTimeInterval(5),
+            statusSubtitle: "Done · 24 steps",
+            isUnread: false,
+            originInstanceUuid: host.instanceId,
+            originHostName: host.hostname,
+            hasResolvedTitle: true
+        )
+        let updatedSummary2 = CascadeSummary(
+            cascadeId: cid,
+            title: "Latest Coalesced Update",
+            projectSlug: "demo",
+            workspaceUri: "file:///Users/dev/demo",
+            status: .done,
+            stepCount: 28,
+            currentStepIndex: 28,
+            totalSteps: 28,
+            updatedAt: baseDate.addingTimeInterval(10),
+            statusSubtitle: "Done · 28 steps",
+            isUnread: false,
+            originInstanceUuid: host.instanceId,
+            originHostName: host.hostname,
+            hasResolvedTitle: true
+        )
+
+        let engine = PagedHistoryMockKmpEngine()
+        var streamContinuation: AsyncStream<[CascadeSummary]>.Continuation?
+        let stream = AsyncStream<[CascadeSummary]> { cont in
+            streamContinuation = cont
+        }
+        engine.summaryStreamProvider = { stream }
+
+        let store = AntigravitySessionStore(
+            activeHost: host,
+            kmpEngine: engine,
+            createInitialRPCClient: false
+        )
+        store.isVerificationMode = false
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.deferredSummarySettleDelayNs = 80_000_000 // 80ms fast test cooldown
+        store.summaries = [initialSummary]
+        store.activeCascadeId = cid
+        store.activeRoute = .cascadeChat(cid)
+        store.startKmpSummarySubscriptionIfNeeded()
+
+        // Simulate active user scroll: incoming summary pushes must coalesce without mutating `summaries`.
+        store.isUiBusyForPreload = true
+        let revisionBeforeScroll = store.sidebarSnapshotRevision
+        streamContinuation?.yield([updatedSummary1])
+        streamContinuation?.yield([updatedSummary2])
+
+        let deferDeadline = ContinuousClock.now + .seconds(2)
+        while store.deferredKmpSummaryUpdatesById[cid]?.stepCount != 28 && ContinuousClock.now < deferDeadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.deferredKmpSummaryUpdatesById[cid]?.stepCount == 28)
+        #expect(store.summaries.first(where: { $0.cascadeId == cid })?.stepCount == 20)
+        #expect(store.sidebarSnapshotRevision == revisionBeforeScroll)
+
+        // End scroll #1 briefly, then immediately start scroll #2 before cooldown elapses:
+        // flush must remain deferred so back-to-back swipes never trigger mid-scroll merges.
+        store.isUiBusyForPreload = false
+        #expect(store.shouldDeferKmpSummaryMergeForScroll)
+        store.isUiBusyForPreload = true
+        #expect(store.deferredKmpSummaryFlushTask == nil)
+        #expect(store.summaries.first(where: { $0.cascadeId == cid })?.stepCount == 20)
+
+        // Truly stop scrolling and await cooldown flush: latest coalesced batch applies cleanly.
+        store.isUiBusyForPreload = false
+        await store.deferredKmpSummaryFlushTask?.value
+        #expect(store.deferredKmpSummaryUpdatesById.isEmpty)
+        #expect(store.summaries.first(where: { $0.cascadeId == cid })?.stepCount == 28)
+        #expect(store.summaries.first(where: { $0.cascadeId == cid })?.title == "Latest Coalesced Update")
+
+        streamContinuation?.finish()
+        await store.kmpSummaryStreamTask?.value
+    }
+
     @Test
     func markdownParserHandlesNativeLFAndCRLFForeignStringsIdentically() {
         let lfInput = "# Heading\n\nParagraph with `inlineCode` and **bold**.\n\n- Item 1\n- Item 2"
