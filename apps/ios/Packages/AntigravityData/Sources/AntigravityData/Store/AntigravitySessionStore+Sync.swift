@@ -34,7 +34,8 @@ public struct ChatPullToRefreshPolicy: Equatable, Sendable {
         isCascadeStreaming: Bool,
         isConnectingToBackend: Bool,
         isRefreshingRelayHosts: Bool,
-        isPullRefreshing: Bool
+        isPullRefreshing: Bool,
+        hasUnloadedPrefixOnShortList: Bool = false
     ) -> ChatPullToRefreshPolicy {
         let canSupport = !isVerificationOrFixture
             && !hasPendingDraft
@@ -45,6 +46,7 @@ public struct ChatPullToRefreshPolicy: Equatable, Sendable {
             || hasInFlightStepSync
             || isLoadingOlderMessages
             || hiddenPrefixCount > 0
+            || hasUnloadedPrefixOnShortList
             || isCascadeStreaming
             || isConnectingToBackend
             || isRefreshingRelayHosts
@@ -492,6 +494,10 @@ extension AntigravitySessionStore {
         if let cascadeId {
             box.historyPageUxHintCascadeIds.remove(cascadeId)
             box.latestDataWaitHintCascadeIds.remove(cascadeId)
+            if activeCascadeId == cascadeId {
+                processOnlyInitialBackfillTask?.cancel()
+                processOnlyInitialBackfillTask = nil
+            }
             if loadingEarlierHistoryCascadeId == cascadeId {
                 earlierHistoryExplicitTaskToken &+= 1
                 earlierHistoryPageTask?.cancel()
@@ -503,6 +509,8 @@ extension AntigravitySessionStore {
         } else {
             box.historyPageUxHintCascadeIds.removeAll()
             box.latestDataWaitHintCascadeIds.removeAll()
+            processOnlyInitialBackfillTask?.cancel()
+            processOnlyInitialBackfillTask = nil
             if loadingEarlierHistoryCascadeId != nil || earlierHistoryPageTask != nil {
                 earlierHistoryExplicitTaskToken &+= 1
                 earlierHistoryPageTask?.cancel()
@@ -4552,6 +4560,16 @@ extension AntigravitySessionStore {
                         self.recordChatOpenStage("remoteConfirmedCaughtUp", for: cascadeId)
                         self.flushNextQueuedMessageIfIdle()
                     }
+                    if self.stepSyncGeneration == generation && self.activeCascadeId == cascadeId {
+                        let storedForBackfill = self.stepsByCascadeId[cascadeId] ?? []
+                        if StepWindowMetrics.needsProcessOnlyInitialBackfill(storedForBackfill) {
+                            self.scheduleInitialWindowBackfillIfNeeded(
+                                cascadeId: cascadeId,
+                                loadedSteps: storedForBackfill,
+                                summary: self.routingSummary(for: cascadeId)
+                            )
+                        }
+                    }
                     if let stepsToPersist {
                         self.markStepsPersistedToDisk(stepsToPersist, for: cascadeId)
                         self.enqueueSerializedStepsPersist(
@@ -5341,9 +5359,11 @@ extension AntigravitySessionStore {
     /// - Writes speculative prefetches (`applyToVisibleTimeline == false`) into `prefetchedHistoryStepsByCascadeId`
     ///   without mutating `stepsByCascadeId` or dumping unrequested rows into a scrolling list.
     /// - Rejects stale responses on conversation switch, host switch, or data version rollback.
-    /// When entering an idle cached conversation that only holds a small background-preloaded
-    /// tail slice (e.g., 20 steps), silently backfills up to `recommendedInitialWindowSize` after
-    /// 0-RTT first paint so the user immediately sees a full screen of messages.
+    /// When entering a conversation that only holds a small preloaded tail slice (e.g., 20 steps)
+    /// OR a bounded tail consisting solely of process/tool steps (`oldestLoaded > 0` with no readable
+    /// body text yet), performs a bounded backward backfill (at most 3 pages / 400 steps, deduped per
+    /// history generation) so the user immediately sees their prompt and prior messages instead of a
+    /// lone collapsed `Worked for …` row.
     internal func scheduleInitialWindowBackfillIfNeeded(
         cascadeId: String,
         loadedSteps: [CascadeStep],
@@ -5357,6 +5377,67 @@ extension AntigravitySessionStore {
               !resolveEffectiveCloudRuntime(for: cascadeId, summary: summary),
               let oldestLoaded = loadedSteps.first?.stepIndex,
               oldestLoaded > 0 else {
+            return
+        }
+        if StepWindowMetrics.needsProcessOnlyInitialBackfill(loadedSteps) {
+            let scope = currentPagingScopeKey(for: cascadeId)
+            let dedupKey = "\(scope.conversationKey)|v:\(scope.dataVersion)|gen:\(scope.connectionGeneration)"
+            guard !processOnlyInitialBackfillAttemptedKeys.contains(dedupKey) else { return }
+            processOnlyInitialBackfillAttemptedKeys.insert(dedupKey)
+            if processOnlyInitialBackfillAttemptedKeys.count > 64 {
+                processOnlyInitialBackfillAttemptedKeys.removeAll(keepingCapacity: true)
+                processOnlyInitialBackfillAttemptedKeys.insert(dedupKey)
+            }
+            processOnlyInitialBackfillTask?.cancel()
+            processOnlyInitialBackfillTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer {
+                    if !Task.isCancelled {
+                        self.processOnlyInitialBackfillTask = nil
+                    }
+                }
+                var boundary = oldestLoaded
+                var remaining = 400
+                for _ in 0..<3 {
+                    guard !Task.isCancelled,
+                          self.activeCascadeId == cascadeId,
+                          self.isAppInForegroundForPaging,
+                          !self.isNetworkingSuspended,
+                          self.isDeviceNetworkReachable,
+                          self.currentPagingScopeKey(for: cascadeId) == scope,
+                          self.earlierHistoryLoadFailureByCascadeId[cascadeId] == nil,
+                          boundary > 0,
+                          remaining >= 5 else {
+                        break
+                    }
+                    let currentSteps = self.stepsByCascadeId[cascadeId] ?? []
+                    guard StepWindowMetrics.needsProcessOnlyInitialBackfill(currentSteps) else { break }
+                    let effectiveBoundary = currentSteps.first?.stepIndex ?? boundary
+                    guard effectiveBoundary > 0 else { break }
+                    guard let pageTask = self.requestEarlierHistoryPage(
+                        cascadeId: cascadeId,
+                        triggerSource: .explicitTopOrRetry,
+                        beforeStepIndex: effectiveBoundary,
+                        applyToVisibleTimeline: true,
+                        remainingSearchSteps: remaining
+                    ) else {
+                        break
+                    }
+                    await pageTask.value
+                    guard !Task.isCancelled, self.activeCascadeId == cascadeId else { break }
+                    let updatedSteps = self.stepsByCascadeId[cascadeId] ?? []
+                    guard StepWindowMetrics.needsProcessOnlyInitialBackfill(updatedSteps) else { break }
+                    guard let nextBoundary = StepWindowMetrics.processOnlyPrefix(
+                        updatedSteps,
+                        before: effectiveBoundary,
+                        remaining: remaining
+                    ), nextBoundary < effectiveBoundary else {
+                        break
+                    }
+                    remaining -= (effectiveBoundary - nextBoundary)
+                    boundary = nextBoundary
+                }
+            }
             return
         }
         let targetWindow = recommendedInitialWindowSize(

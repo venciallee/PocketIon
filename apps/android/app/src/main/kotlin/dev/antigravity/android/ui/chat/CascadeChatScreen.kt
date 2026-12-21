@@ -287,6 +287,7 @@ internal fun evaluateChatPullToRefreshPolicy(
     isConnectingToBackend: Boolean,
     isRefreshingRelayHosts: Boolean,
     isPullRefreshing: Boolean,
+    hasUnloadedPrefixOnShortList: Boolean = false,
 ): ChatPullToRefreshPolicy {
     val canSupport = !isVerificationMode &&
         !hasPendingDraft &&
@@ -297,6 +298,7 @@ internal fun evaluateChatPullToRefreshPolicy(
         hasInFlightStepSync ||
         isLoadingOlderMessages ||
         hiddenPrefixCount > 0 ||
+        hasUnloadedPrefixOnShortList ||
         isCascadeStreaming ||
         isConnectingToBackend ||
         isRefreshingRelayHosts
@@ -2687,6 +2689,8 @@ fun CascadeChatScreen(
         var earlierServerHistoryErrorMessage by remember(activeCascadeId) { mutableStateOf<String?>(null) }
         var hasConfirmedReachedEarliestInSession by remember(activeCascadeId) { mutableStateOf(false) }
         var isPullRefreshing by remember(activeCascadeId) { mutableStateOf(false) }
+        var isTimelineContentScrollable by remember(activeCascadeId) { mutableStateOf(true) }
+        val processOnlyInitialBackfillAttemptedScopes = remember { mutableSetOf<ChatRemotePagingScopeKey>() }
         var hasSettledInitialScroll by remember(activeCascadeId) { mutableStateOf(false) }
         val commandProbe = remember(chatState.activeSteps, hasSettledInitialScroll) {
             if (hasSettledInitialScroll) chatState.activeSteps.takeLast(50).lastOrNull {
@@ -2998,6 +3002,12 @@ fun CascadeChatScreen(
                 coordinator.chatStore.setHistoryPaginationTopState(activeCascadeId, topPaginationState)
             }
         }
+        val showExplicitLoadEarlierPill = ChatViewportHistory.shouldOfferExplicitLoadEarlierPill(
+            hasUnloadedServerHistoryPrefix = hasUnloadedServerHistoryPrefix,
+            hasReadableBody = bodyCompleteness.hasReadableBody,
+            visibleDisplayItemCount = renderedItems.size,
+            isContentScrollable = isTimelineContentScrollable,
+        )
         val pullToRefreshPolicy = evaluateChatPullToRefreshPolicy(
             isVerificationMode = coordinator.isVerificationMode,
             hasPendingDraft = activePendingDraft != null,
@@ -3012,6 +3022,8 @@ fun CascadeChatScreen(
             isConnectingToBackend = !connectionState.isConnected && connectionState.isConnecting,
             isRefreshingRelayHosts = connectionState.isRefreshingRelayHosts,
             isPullRefreshing = isPullRefreshing,
+            hasUnloadedPrefixOnShortList = hasUnloadedServerHistoryPrefix &&
+                (!bodyCompleteness.hasReadableBody || !isTimelineContentScrollable),
         )
 
         val latestPullToRefreshPolicy by rememberUpdatedState(pullToRefreshPolicy)
@@ -3323,7 +3335,7 @@ fun CascadeChatScreen(
                             var remaining = initialRemainingSearchSteps.coerceAtLeast(1)
                             for (followUp in 1..ChatHistoryPagingConstants.MAX_PROCESS_SPAN_FOLLOW_UP_PAGES) {
                                 if (activeExplicitEarlierPageToken != requestToken || latestPagingScopeKey != scopeKey ||
-                                    !isAppInForeground || isAutoScrollPinnedToBottom || contiguousAfter >= beforeIdx ||
+                                    !isAppInForeground || (isAutoScrollPinnedToBottom && isTimelineContentScrollable) || contiguousAfter >= beforeIdx ||
                                     coordinator.chatState.value.activeCascadeId != targetCid ||
                                     latestQuantizedSignal?.direction == ChatScrollDirection.DOWNWARD_TOWARD_NEWER
                                 ) break
@@ -4166,6 +4178,13 @@ fun CascadeChatScreen(
                         .collect { scrolling ->
                             isChatListScrollingForMedia = scrolling
                             chatScrollGate.setScrolling(scrolling)
+                        }
+                }
+                LaunchedEffect(activeCascadeId, listState) {
+                    snapshotFlow { listState.canScrollBackward || listState.canScrollForward }
+                        .distinctUntilChanged()
+                        .collect { scrollable ->
+                            isTimelineContentScrollable = scrollable
                         }
                 }
                 DisposableEffect(activeCascadeId, listState) {
@@ -5101,6 +5120,48 @@ fun CascadeChatScreen(
                     )
                 }
 
+                // Bounded automatic initial backfill when the first loaded tail window starts after
+                // step 0 and contains only process/tool steps (no readable prompt or assistant text).
+                // Deduped per paging scope so a completed or ultra-long tool turn never loops.
+                LaunchedEffect(
+                    currentPagingScopeKey,
+                    activeFirstStepIndex,
+                    bodyCompleteness.hasReadableBody,
+                    hasUnloadedServerHistoryPrefix,
+                    hasSettledInitialScroll,
+                    isAwaitingHistoricalPrefix,
+                    chatState.isLoadingSteps,
+                    isLoadingEarlierServerHistory,
+                    isPullRefreshing,
+                    isAppInForeground,
+                ) {
+                    if (coordinator.isVerificationMode ||
+                        activeCascadeId.isBlank() ||
+                        !isAppInForeground ||
+                        !hasSettledInitialScroll ||
+                        !hasUnloadedServerHistoryPrefix ||
+                        bodyCompleteness.hasReadableBody ||
+                        isAwaitingHistoricalPrefix ||
+                        chatState.isLoadingSteps ||
+                        isLoadingEarlierServerHistory ||
+                        isPullRefreshing ||
+                        failedEarlierServerHistoryBeforeStepIndex != null ||
+                        !ChatViewportHistory.needsProcessOnlyInitialBackfill(activeStepsSnapshot)
+                    ) {
+                        return@LaunchedEffect
+                    }
+                    if (!processOnlyInitialBackfillAttemptedScopes.add(currentPagingScopeKey)) {
+                        return@LaunchedEffect
+                    }
+                    if (processOnlyInitialBackfillAttemptedScopes.size > 64) {
+                        processOnlyInitialBackfillAttemptedScopes.clear()
+                        processOnlyInitialBackfillAttemptedScopes.add(currentPagingScopeKey)
+                    }
+                    requestRemoteHistoryPaging(
+                        triggerSource = ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY,
+                    )
+                }
+
                 // When a background/speculative remote prefetch lands in hiddenPrefixCount while the
                 // user is already inside the local expansion trigger zone, expand it smoothly.
                 LaunchedEffect(activeCascadeId, hiddenPrefixCount, hasSettledInitialScroll) {
@@ -5312,10 +5373,12 @@ fun CascadeChatScreen(
                             ChatHistoryTopStatusSlot(
                                 topState = topPaginationState,
                                 hiddenPrefixCount = hiddenPrefixCount,
+                                showExplicitLoadEarlierPill = showExplicitLoadEarlierPill,
                                 isPreparingLocalBatch = isPreparingLocalBatch,
                                 isPullRefreshing = isPullRefreshing,
                                 onLoadEarlierLocal = { olderMessagesLoadNonce += 1 },
                                 onRetryEarlierRemote = {
+                                    isAutoScrollPinnedToBottom = false
                                     remoteRelayTracker.clearFailureBoundary()
                                     failedEarlierServerHistoryBeforeStepIndex = null
                                     earlierServerHistoryErrorMessage = null
@@ -7286,6 +7349,7 @@ private fun OfflineReconnectingLiveLine(
 private fun ChatHistoryTopStatusSlot(
     topState: HistoryPaginationTopState,
     hiddenPrefixCount: Int,
+    showExplicitLoadEarlierPill: Boolean = false,
     isPreparingLocalBatch: Boolean,
     isPullRefreshing: Boolean,
     onLoadEarlierLocal: () -> Unit,
@@ -7300,7 +7364,65 @@ private fun ChatHistoryTopStatusSlot(
     ) {
         when (topState.phase) {
             HistoryPaginationPhase.IDLE -> {
-                if (hiddenPrefixCount > 0) {
+                if (showExplicitLoadEarlierPill) {
+                    val loadLabel = tr("Load earlier messages", "加载更早消息")
+                    val buttonTag = if (hiddenPrefixCount > 0) {
+                        "btn-load-earlier-messages"
+                    } else {
+                        "btn-load-earlier-server-history"
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag(
+                                if (hiddenPrefixCount > 0) CHAT_TOP_SENTINEL_KEY else CHAT_TOP_SERVER_HISTORY_KEY,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f),
+                            border = BorderStroke(
+                                width = 0.75.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                            ),
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(
+                                    enabled = !isPreparingLocalBatch && !isPullRefreshing,
+                                    role = Role.Button,
+                                ) {
+                                    if (hiddenPrefixCount > 0) {
+                                        onLoadEarlierLocal()
+                                    } else {
+                                        onRetryEarlierRemote()
+                                    }
+                                }
+                                .testTag(buttonTag),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ArrowUpward,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = loadLabel,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                } else if (hiddenPrefixCount > 0) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()

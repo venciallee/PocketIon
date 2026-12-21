@@ -388,6 +388,355 @@ struct ChatScrollAndPagedHistoryTests {
     }
 
 
+    @Test("Process-only initial tail predicates, explicit Load Earlier pill eligibility, and short-list pull-to-refresh guard")
+    func processOnlyTailPredicatesAndShortListGuards() {
+        #expect(!StepWindowMetrics.needsProcessOnlyInitialBackfill([]))
+        let fromZero = (0..<20).map { CascadeStep(cascadeId: "demo", stepIndex: $0, type: .viewFile, status: .done) }
+        #expect(!StepWindowMetrics.needsProcessOnlyInitialBackfill(fromZero))
+
+        let processTail = (319..<419).map { CascadeStep(cascadeId: "demo", stepIndex: $0, type: .viewFile, status: .done) }
+        #expect(StepWindowMetrics.needsProcessOnlyInitialBackfill(processTail))
+
+        var withUserPrompt = processTail
+        withUserPrompt.insert(
+            CascadeStep(cascadeId: "demo", stepIndex: 201, type: .userInput, status: .done, userInput: "Fix paging"),
+            at: 0
+        )
+        #expect(!StepWindowMetrics.needsProcessOnlyInitialBackfill(withUserPrompt))
+
+        #expect(!StepWindowMetrics.shouldOfferExplicitLoadEarlierPill(
+            hasUnloadedServerHistoryPrefix: false,
+            hasReadableBody: false,
+            visibleDisplayItemCount: 1,
+            isContentScrollable: false
+        ))
+        #expect(StepWindowMetrics.shouldOfferExplicitLoadEarlierPill(
+            hasUnloadedServerHistoryPrefix: true,
+            hasReadableBody: false,
+            visibleDisplayItemCount: 1,
+            isContentScrollable: false
+        ))
+        #expect(StepWindowMetrics.shouldOfferExplicitLoadEarlierPill(
+            hasUnloadedServerHistoryPrefix: true,
+            hasReadableBody: true,
+            visibleDisplayItemCount: 2,
+            isContentScrollable: false
+        ))
+        #expect(!StepWindowMetrics.shouldOfferExplicitLoadEarlierPill(
+            hasUnloadedServerHistoryPrefix: true,
+            hasReadableBody: true,
+            visibleDisplayItemCount: 12,
+            isContentScrollable: true
+        ))
+
+        let ptrBlockedOnShortList = ChatPullToRefreshPolicy.evaluate(
+            isVerificationOrFixture: false,
+            hasPendingDraft: false,
+            activeCascadeId: "demo",
+            isUnsentLocalNewConversation: false,
+            hasPairedOrConnectedBackend: true,
+            isLoadingSteps: false,
+            hasInFlightStepSync: false,
+            isLoadingOlderMessages: false,
+            hiddenPrefixCount: 0,
+            isCascadeStreaming: false,
+            isConnectingToBackend: false,
+            isRefreshingRelayHosts: false,
+            isPullRefreshing: false,
+            hasUnloadedPrefixOnShortList: true
+        )
+        #expect(ptrBlockedOnShortList.isBusy)
+        #expect(!ptrBlockedOnShortList.canStartRefresh)
+        #expect(!ptrBlockedOnShortList.isRefreshControlEnabled)
+    }
+
+    @Test("Opening a conversation with a 200+ step process-only tail automatically backfills until readable body appears")
+    @MainActor
+    func processOnlyInitialTailAutomaticallyBackfillsUntilReadableBodyAppears() async {
+        let host = RemoteHostInstance(
+            instanceId: "host-process-tail",
+            hostname: "Demo Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/host-process-tail")!,
+            isOnline: true
+        )
+        let engine = PagedHistoryMockKmpEngine()
+        let cid = "cascade-process-only-tail-419"
+        let baseEpoch: TimeInterval = 1_750_000_000
+        let allSteps: [CascadeStep] = (0..<419).map { idx in
+            if idx == 200 {
+                return CascadeStep(
+                    cascadeId: cid,
+                    stepIndex: idx,
+                    type: .plannerResponse,
+                    status: .done,
+                    createdAt: Date(timeIntervalSince1970: baseEpoch + Double(idx)),
+                    plannerResponse: PlannerResponsePayload(response: "Prior readable assistant reply")
+                )
+            }
+            if idx == 201 {
+                return CascadeStep(
+                    cascadeId: cid,
+                    stepIndex: idx,
+                    type: .userInput,
+                    status: .done,
+                    createdAt: Date(timeIntervalSince1970: baseEpoch + Double(idx)),
+                    userInput: "Run the long Watch offline implementation"
+                )
+            }
+            return CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .viewFile,
+                status: .done,
+                createdAt: Date(timeIntervalSince1970: baseEpoch + Double(idx)),
+                viewFile: ViewFilePayload(fileUri: "file:///Users/dev/demo/File\(idx).swift", startLine: 1, endLine: 40)
+            )
+        }
+        engine.syncStepsHandler = { requestedCid in
+            guard requestedCid == cid else { return [] }
+            return Array(allSteps[319..<419])
+        }
+        engine.earlierPageHandler = { requestedCid, beforeIdx, pageSize in
+            guard requestedCid == cid else { return [] }
+            let start = max(0, beforeIdx - pageSize)
+            return Array(allSteps[start..<beforeIdx])
+        }
+
+        let store = AntigravitySessionStore(
+            hosts: [host],
+            activeHost: host,
+            kmpEngine: engine,
+            createInitialRPCClient: false
+        )
+        store.isLiveBackendConnected = true
+        store.hasPairedBackend = true
+        store.isDeviceNetworkReachable = true
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Long Tool Chain Session",
+                projectSlug: "demo",
+                workspaceUri: "file:///Users/dev/demo",
+                branchName: "main",
+                status: .done,
+                stepCount: 419,
+                currentStepIndex: 419,
+                totalSteps: 419,
+                updatedAt: Date(),
+                relativeTimeLabel: "now",
+                originInstanceUuid: host.instanceId,
+                originHostName: host.hostname
+            )
+        ]
+        store.activeCascadeId = cid
+
+        store.syncStepsForCascade(cid, pollUntilIdle: false, forceRefresh: false)
+        // Wait for live sync + bounded process-only backfill task to finish deterministically.
+        for _ in 0..<60 {
+            let stepsNow = store.stepsByCascadeId[cid] ?? []
+            if stepsNow.contains(where: { CascadeTimelineCompleteness.hasReadableBodyStep($0) }),
+               store.processOnlyInitialBackfillTask == nil {
+                break
+            }
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+        if let backfillTask = store.processOnlyInitialBackfillTask {
+            await backfillTask.value
+        }
+
+        let finalSteps = store.stepsByCascadeId[cid] ?? []
+        let hasUserPrompt201 = finalSteps.contains { $0.stepIndex == 201 && $0.type == .userInput }
+        let hasReply200 = finalSteps.contains { $0.stepIndex == 200 && $0.type == .plannerResponse }
+        #expect(hasUserPrompt201)
+        #expect(hasReply200)
+        #expect(finalSteps.contains(where: { CascadeTimelineCompleteness.hasReadableBodyStep($0) }))
+        // Must stop immediately once readable body arrives — never sweeping all the way to step 0!
+        #expect((finalSteps.first?.stepIndex ?? 0) > 0)
+        let earlierCalls = await engine.recorder.loadEarlierCalls
+        #expect(earlierCalls.count >= 1 && earlierCalls.count <= 3)
+    }
+
+    @Test("Ultra-long 500+ step process-only tail stops at bounded 3-page cap without looping")
+    @MainActor
+    func processOnlyInitialTailStopsAtBoundedCapOnUltraLongToolChain() async {
+        let host = RemoteHostInstance(
+            instanceId: "host-cap-tail",
+            hostname: "Demo Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/host-cap-tail")!,
+            isOnline: true
+        )
+        let engine = PagedHistoryMockKmpEngine()
+        let cid = "cascade-process-only-cap-700"
+        let baseEpoch: TimeInterval = 1_750_000_000
+        let allSteps: [CascadeStep] = (0..<700).map { idx in
+            if idx == 0 {
+                return CascadeStep(
+                    cascadeId: cid,
+                    stepIndex: 0,
+                    type: .userInput,
+                    status: .done,
+                    createdAt: Date(timeIntervalSince1970: baseEpoch),
+                    userInput: "Start huge migration"
+                )
+            }
+            return CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .viewFile,
+                status: .done,
+                createdAt: Date(timeIntervalSince1970: baseEpoch + Double(idx)),
+                viewFile: ViewFilePayload(fileUri: "file:///Users/dev/demo/File\(idx).swift", startLine: 1, endLine: 20)
+            )
+        }
+        engine.syncStepsHandler = { requestedCid in
+            guard requestedCid == cid else { return [] }
+            return Array(allSteps[600..<700])
+        }
+        engine.earlierPageHandler = { requestedCid, beforeIdx, pageSize in
+            guard requestedCid == cid else { return [] }
+            let start = max(0, beforeIdx - pageSize)
+            return Array(allSteps[start..<beforeIdx])
+        }
+
+        let store = AntigravitySessionStore(
+            hosts: [host],
+            activeHost: host,
+            kmpEngine: engine,
+            createInitialRPCClient: false
+        )
+        store.isLiveBackendConnected = true
+        store.hasPairedBackend = true
+        store.isDeviceNetworkReachable = true
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Ultra Long Tool Chain",
+                projectSlug: "demo",
+                workspaceUri: "file:///Users/dev/demo",
+                branchName: "main",
+                status: .done,
+                stepCount: 700,
+                currentStepIndex: 700,
+                totalSteps: 700,
+                updatedAt: Date(),
+                relativeTimeLabel: "now",
+                originInstanceUuid: host.instanceId,
+                originHostName: host.hostname
+            )
+        ]
+        store.activeCascadeId = cid
+
+        store.syncStepsForCascade(cid, pollUntilIdle: false, forceRefresh: false)
+        for _ in 0..<60 {
+            if store.processOnlyInitialBackfillTask != nil { break }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        if let backfillTask = store.processOnlyInitialBackfillTask {
+            await backfillTask.value
+        }
+
+        let earlierCalls = await engine.recorder.loadEarlierCalls
+        #expect(earlierCalls.count >= 1 && earlierCalls.count <= 3)
+        let finalSteps = store.stepsByCascadeId[cid] ?? []
+        #expect((finalSteps.first?.stepIndex ?? 0) > 0, "Bounded cap must stop before sweeping to step 0")
+        #expect(StepWindowMetrics.shouldOfferExplicitLoadEarlierPill(
+            hasUnloadedServerHistoryPrefix: true,
+            hasReadableBody: false,
+            visibleDisplayItemCount: 1,
+            isContentScrollable: false
+        ))
+    }
+
+    @Test("Running conversation receiving a live-stream process-only tail automatically backfills user prompt")
+    @MainActor
+    func runningSessionLiveStreamProcessOnlyTailBackfillsPrompt() async {
+        let host = RemoteHostInstance(
+            instanceId: "host-running-tail",
+            hostname: "Demo Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/host-running-tail")!,
+            isOnline: true
+        )
+        let engine = PagedHistoryMockKmpEngine()
+        let cid = "cascade-running-process-tail"
+        let baseEpoch: TimeInterval = 1_750_000_000
+        let allSteps: [CascadeStep] = (0..<380).map { idx in
+            if idx == 201 {
+                return CascadeStep(
+                    cascadeId: cid,
+                    stepIndex: idx,
+                    type: .userInput,
+                    status: .done,
+                    createdAt: Date(timeIntervalSince1970: baseEpoch + Double(idx)),
+                    userInput: "Implement Watch offline mode"
+                )
+            }
+            return CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .viewFile,
+                status: idx == 379 ? .inProgress : .done,
+                createdAt: Date(timeIntervalSince1970: baseEpoch + Double(idx)),
+                viewFile: ViewFilePayload(fileUri: "file:///Users/dev/demo/SettingsScreen.kt", startLine: 1, endLine: 80)
+            )
+        }
+        engine.earlierPageHandler = { requestedCid, beforeIdx, pageSize in
+            guard requestedCid == cid else { return [] }
+            let start = max(0, beforeIdx - pageSize)
+            return Array(allSteps[start..<beforeIdx])
+        }
+
+        let store = AntigravitySessionStore(
+            hosts: [host],
+            activeHost: host,
+            kmpEngine: engine,
+            createInitialRPCClient: false
+        )
+        store.isLiveBackendConnected = true
+        store.hasPairedBackend = true
+        store.isDeviceNetworkReachable = true
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Running Long Tool Chain",
+                projectSlug: "demo",
+                workspaceUri: "file:///Users/dev/demo",
+                branchName: "main",
+                status: .inProgress,
+                stepCount: 380,
+                currentStepIndex: 380,
+                totalSteps: 380,
+                updatedAt: Date(),
+                relativeTimeLabel: "now",
+                originInstanceUuid: host.instanceId,
+                originHostName: host.hostname
+            )
+        ]
+        store.activeCascadeId = cid
+
+        // Live stream delivers only the last 30 running tool steps [350..<380).
+        store.applyKmpLiveChatUpdate(
+            KmpLiveChatUpdate(
+                cascadeId: cid,
+                steps: Array(allSteps[350..<380]),
+                totalLength: 380,
+                runStatus: "CASCADE_RUN_STATUS_RUNNING",
+                isSnapshotComplete: false
+            )
+        )
+        if let backfillTask = store.processOnlyInitialBackfillTask {
+            await backfillTask.value
+        }
+
+        let finalSteps = store.stepsByCascadeId[cid] ?? []
+        let hasPrompt201 = finalSteps.contains { $0.stepIndex == 201 && $0.type == .userInput }
+        #expect(hasPrompt201)
+        #expect(store.isCascadeStreaming)
+    }
+
+
     @Test
     @MainActor
     func loadFullHistoryForCascadeUsesPagedEarlierHistoryOnHydratedTail() async {

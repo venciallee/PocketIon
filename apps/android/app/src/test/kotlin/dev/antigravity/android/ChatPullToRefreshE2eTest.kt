@@ -93,6 +93,14 @@ class ChatPullToRefreshE2eTest {
                 hiddenPrefixCount = 0, isCascadeStreaming = true, isConnectingToBackend = false,
                 isRefreshingRelayHosts = false, isPullRefreshing = false,
             ),
+            evaluateChatPullToRefreshPolicy(
+                isVerificationMode = false, hasPendingDraft = false, activeCascadeId = "cascade-live-1",
+                isUnsentLocalNewConversation = false, hasPairedOrConnectedBackend = true,
+                isLoadingSteps = false, hasInFlightStepSync = false, isLoadingOlderMessages = false,
+                hiddenPrefixCount = 0, isCascadeStreaming = false, isConnectingToBackend = false,
+                isRefreshingRelayHosts = false, isPullRefreshing = false,
+                hasUnloadedPrefixOnShortList = true,
+            ),
         )
         busyVariants.forEach { policy ->
             assertTrue(policy.isBusy)

@@ -110,6 +110,31 @@ public object ChatViewportHistory {
         }
         return expansion(steps.size + contiguousCachedCount, hidden)
     }
+
+    /**
+     * True when the initially loaded bounded tail starts after step 0 (`oldest > 0`) and contains
+     * only tool/thinking/process steps with no readable user prompt or assistant prose yet.
+     */
+    public fun needsProcessOnlyInitialBackfill(steps: List<CascadeStep>): Boolean {
+        val firstIndex = steps.firstOrNull()?.stepIndex ?: return false
+        if (firstIndex <= 0) return false
+        return steps.none { CascadeStep.hasReadableBodyStep(it) }
+    }
+
+    /**
+     * True when the constant-height top status slot should show an explicit, tappable
+     * "Load earlier messages" capsule while idle (short/unscrollable lists or process-only tails
+     * where the user cannot scroll upward away from bottom to trigger scroll-based paging).
+     */
+    public fun shouldOfferExplicitLoadEarlierPill(
+        hasUnloadedServerHistoryPrefix: Boolean,
+        hasReadableBody: Boolean,
+        visibleDisplayItemCount: Int,
+        isContentScrollable: Boolean,
+    ): Boolean {
+        if (!hasUnloadedServerHistoryPrefix) return false
+        return !hasReadableBody || !isContentScrollable || visibleDisplayItemCount <= 2
+    }
 }
 
 internal object DomainMonotonicClock {

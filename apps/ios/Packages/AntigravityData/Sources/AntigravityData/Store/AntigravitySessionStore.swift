@@ -1172,6 +1172,9 @@ public final class AntigravitySessionStore {
     /// Dedicated task handle for explicit earlier-history loads (decoupled from tail live `stepPollingTask`).
     @ObservationIgnored public var earlierHistoryPageTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var earlierHistoryExplicitTaskToken: UInt64 = 0
+    /// Bounded auto-backfill task chasing past a process-only initial tail until a readable message lands.
+    @ObservationIgnored internal var processOnlyInitialBackfillTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var processOnlyInitialBackfillAttemptedKeys: Set<String> = []
     /// Dedicated task handle for speculative earlier-history prefetches (`POST_ENTRY_IDLE` / `SCROLL_PROGRESS`).
     @ObservationIgnored public var speculativeHistoryPrefetchTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var speculativeHistoryPrefetchCascadeId: String? = nil
@@ -3785,6 +3788,14 @@ public final class AntigravitySessionStore {
             )
             self.summaries.insert(synth, at: 0)
             self.scheduleDebouncedHostProjectionPersist(for: synth)
+        }
+        if cid == self.activeCascadeId,
+           StepWindowMetrics.needsProcessOnlyInitialBackfill(currentSteps) {
+            self.scheduleInitialWindowBackfillIfNeeded(
+                cascadeId: cid,
+                loadedSteps: currentSteps,
+                summary: self.routingSummary(for: cid)
+            )
         }
     }
 

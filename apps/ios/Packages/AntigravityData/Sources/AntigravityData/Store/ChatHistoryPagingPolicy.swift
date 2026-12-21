@@ -141,6 +141,26 @@ public struct StepWindowMetrics: Sendable, Equatable {
         return idx == oldestLoaded ? (oldestLoaded - before) : 0
     }
 
+    /// True when the initially loaded bounded tail starts after step 0 (`oldest > 0`) and contains
+    /// only tool/thinking/process steps with no readable user prompt or assistant prose yet.
+    public static func needsProcessOnlyInitialBackfill(_ steps: [CascadeStep]) -> Bool {
+        guard let firstIndex = steps.first?.stepIndex, firstIndex > 0 else { return false }
+        return !steps.contains(where: { CascadeTimelineCompleteness.hasReadableBodyStep($0) })
+    }
+
+    /// True when the constant-height top status slot should show an explicit, tappable
+    /// "Load earlier messages" capsule while idle (short/unscrollable lists or process-only tails
+    /// where the user cannot scroll upward away from bottom to trigger scroll-based paging).
+    public static func shouldOfferExplicitLoadEarlierPill(
+        hasUnloadedServerHistoryPrefix: Bool,
+        hasReadableBody: Bool,
+        visibleDisplayItemCount: Int,
+        isContentScrollable: Bool
+    ) -> Bool {
+        guard hasUnloadedServerHistoryPrefix else { return false }
+        return !hasReadableBody || !isContentScrollable || visibleDisplayItemCount <= 2
+    }
+
 
     /// Oldest server step index currently visible/loaded in the active timeline.
     public let oldestLoadedStepIndex: Int

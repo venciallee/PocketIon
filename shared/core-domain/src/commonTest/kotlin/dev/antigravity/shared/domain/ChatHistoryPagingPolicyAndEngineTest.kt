@@ -119,6 +119,62 @@ class ChatHistoryPagingPolicyAndEngineTest {
         assertEquals(90, ChatViewportHistory.olderPageSize(loaded, cachedWithHole, before = 316, fallback = 90))
     }
 
+    @Test
+    fun detectsProcessOnlyInitialTailAndExplicitLoadEarlierPillEligibility() {
+        assertFalse(ChatViewportHistory.needsProcessOnlyInitialBackfill(emptyList()))
+
+        val fromZeroProcess = makeSteps("demo", 0 until 20).map { it.copy(plannerResponse = null) }
+        assertFalse(ChatViewportHistory.needsProcessOnlyInitialBackfill(fromZeroProcess))
+
+        val processOnlyTail = makeSteps("demo", 319 until 419).map { it.copy(plannerResponse = null) }
+        assertTrue(ChatViewportHistory.needsProcessOnlyInitialBackfill(processOnlyTail))
+
+        val tailWithReadablePrompt = listOf(
+            CascadeStep(
+                cascadeId = "demo",
+                stepIndex = 201,
+                type = CortexStepType.USER_INPUT,
+                status = CortexStepStatus.DONE,
+                userInput = "Fix the paging deadlock",
+            ),
+        ) + processOnlyTail
+        assertFalse(ChatViewportHistory.needsProcessOnlyInitialBackfill(tailWithReadablePrompt))
+
+        // Explicit Load Earlier pill shows on short/unscrollable or process-only lists, hidden on tall scrollable chats.
+        assertFalse(
+            ChatViewportHistory.shouldOfferExplicitLoadEarlierPill(
+                hasUnloadedServerHistoryPrefix = false,
+                hasReadableBody = false,
+                visibleDisplayItemCount = 1,
+                isContentScrollable = false,
+            ),
+        )
+        assertTrue(
+            ChatViewportHistory.shouldOfferExplicitLoadEarlierPill(
+                hasUnloadedServerHistoryPrefix = true,
+                hasReadableBody = false,
+                visibleDisplayItemCount = 1,
+                isContentScrollable = false,
+            ),
+        )
+        assertTrue(
+            ChatViewportHistory.shouldOfferExplicitLoadEarlierPill(
+                hasUnloadedServerHistoryPrefix = true,
+                hasReadableBody = true,
+                visibleDisplayItemCount = 2,
+                isContentScrollable = false,
+            ),
+        )
+        assertFalse(
+            ChatViewportHistory.shouldOfferExplicitLoadEarlierPill(
+                hasUnloadedServerHistoryPrefix = true,
+                hasReadableBody = true,
+                visibleDisplayItemCount = 12,
+                isContentScrollable = true,
+            ),
+        )
+    }
+
 
     private class FakeMonotonicClock(var nowMs: Long = 10_000L) {
         fun advanceBy(deltaMs: Long) {
