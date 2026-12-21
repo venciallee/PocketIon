@@ -1379,8 +1379,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
             }
         }
 
-        // 2e. Re-enter a long rich-Markdown historical conversation from Home -> MUST settle 100% flush at the bottom
-        // without leaving trailing messages occluded below the composer or showing btn-scroll-to-bottom.
+        // 2e. Inject a single waiting permission step, return to Home, and verify Approve all shows for 1 item and resolves it
+        // before re-entering a long rich-Markdown historical conversation from Home.
+        let homeWaitingStepIdx = server.injectWaitingPermissionStep(cascadeId: "cid-sample-review")
+        XCTAssertTrue(
+            app.buttons["btn-step-approve-\(homeWaitingStepIdx)"].waitForExistence(timeout: 12),
+            "Injected waiting permission step must sync before returning to Agents Home"
+        )
         let backToSessionsBtn = app.buttons["btn-back-sessions"]
         XCTAssertTrue(
             backToSessionsBtn.waitForExistence(timeout: 5),
@@ -1394,6 +1399,16 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(
             waitForNonExistence(app.keyboards.firstMatch, timeout: 4),
             "Exiting conversation back to Home must collapse the software keyboard"
+        )
+        let homeApproveAllButton = app.buttons["btn-approve-all-home"]
+        XCTAssertTrue(
+            homeApproveAllButton.waitForExistence(timeout: 10),
+            "Agents Home must display Approve all even when only 1 approvable item is waiting"
+        )
+        homeApproveAllButton.tap()
+        XCTAssertTrue(
+            waitForNonExistence(homeApproveAllButton, timeout: 10),
+            "Tapping Approve all on Home for a single waiting approval must resolve it and hide the button"
         )
 
         let markdownTableTurnReply = """
