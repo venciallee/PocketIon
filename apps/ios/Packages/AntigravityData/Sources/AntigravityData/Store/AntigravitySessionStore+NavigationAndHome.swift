@@ -702,9 +702,20 @@ extension AntigravitySessionStore {
             || approvalSyncCoordinator.hasPendingApproval(cascadeId: existing.cascadeId, hostId: effectiveHost)
         let isStepConfirmedWaiting = stepConfirmedWaitingCascadeIds.contains(cid)
             || stepConfirmedWaitingCascadeIds.contains(existing.cascadeId)
+        let loadedSteps = stepsByCascadeId[cid] ?? stepsByCascadeId[existing.cascadeId] ?? []
+        let ignoredOptimistic = unconfirmedOptimisticStepIndices(for: cid)
+            .union(unconfirmedOptimisticStepIndices(for: existing.cascadeId))
+        let activeExistingPendingSteps = existing.pendingWaitingSteps.filter { ws in
+            ws.isWaitingForUser
+                && !CascadeStep.isResolvedOrSupersededMainWaitingStep(
+                    ws,
+                    in: loadedSteps,
+                    ignoringStepIndices: ignoredOptimistic
+                )
+        }
         let existingHadWaiting = existing.status == .waiting
             || existing.status == .blocked
-            || !existing.pendingWaitingSteps.isEmpty
+            || !activeExistingPendingSteps.isEmpty
             || isTrackedByCoordinator
         let incomingIsNonTerminalRunningOrUnspecified = incoming.status == .unspecified
             || incoming.status == .inProgress
@@ -714,7 +725,7 @@ extension AntigravitySessionStore {
             || incoming.status == .cancelled
 
         let preserveWaiting = existingHadWaiting
-            && (isTrackedByCoordinator || isStepConfirmedWaiting || !existing.pendingWaitingSteps.isEmpty)
+            && (isTrackedByCoordinator || isStepConfirmedWaiting || !activeExistingPendingSteps.isEmpty)
             && incomingIsNonTerminalRunningOrUnspecified
 
         if preserveWaiting {
@@ -725,8 +736,11 @@ extension AntigravitySessionStore {
         }
 
         if merged.pendingWaitingSteps.isEmpty && (merged.status == .waiting || merged.status == .blocked) {
-            merged.pendingWaitingSteps = existing.pendingWaitingSteps
-            merged.blockedSubagentCount = max(merged.blockedSubagentCount, existing.blockedSubagentCount)
+            merged.pendingWaitingSteps = activeExistingPendingSteps
+            merged.blockedSubagentCount = max(
+                merged.blockedSubagentCount,
+                activeExistingPendingSteps.filter(\.isSubagentWaitingStep).count
+            )
         }
         if merged.status == .waiting || merged.status == .blocked {
             merged.pendingInteractionTitle = incoming.pendingInteractionTitle
@@ -1150,10 +1164,20 @@ extension AntigravitySessionStore {
         var changed = false
         for summary in updatedSummaries where !summary.cascadeId.isEmpty {
             let cid = summary.cascadeId
-            let mainKeys = Set((stepsByCascadeId[cid] ?? []).filter(\.isWaitingForUser).map(\.waitingInteractionKey))
+            let loadedSteps = stepsByCascadeId[cid] ?? []
+            let ignoredOptimistic = unconfirmedOptimisticStepIndices(for: cid)
+            let mainKeys = Set(
+                CascadeStep.activeMainWaitingSteps(in: loadedSteps, ignoringStepIndices: ignoredOptimistic)
+                    .map(\.waitingInteractionKey)
+            )
             var deduped: [CascadeStep] = []
             var seenKeys = Set<String>()
             for ws in summary.pendingWaitingSteps where ws.isWaitingForUser {
+                guard !CascadeStep.isResolvedOrSupersededMainWaitingStep(
+                    ws,
+                    in: loadedSteps,
+                    ignoringStepIndices: ignoredOptimistic
+                ) else { continue }
                 guard ws.isSubagentWaitingStep || !mainKeys.contains(ws.waitingInteractionKey) else { continue }
                 if seenKeys.insert(ws.waitingInteractionKey).inserted {
                     deduped.append(ws)
@@ -1174,6 +1198,23 @@ extension AntigravitySessionStore {
                 if isAuthoritativeTerminal && !trackedByCoordinator {
                     next.removeValue(forKey: cid)
                     changed = true
+                } else {
+                    let prunedExisting = existing.filter { ws in
+                        ws.isWaitingForUser
+                            && !CascadeStep.isResolvedOrSupersededMainWaitingStep(
+                                ws,
+                                in: loadedSteps,
+                                ignoringStepIndices: ignoredOptimistic
+                            )
+                    }
+                    if prunedExisting != existing {
+                        if prunedExisting.isEmpty {
+                            next.removeValue(forKey: cid)
+                        } else {
+                            next[cid] = prunedExisting
+                        }
+                        changed = true
+                    }
                 }
             }
         }
@@ -1194,21 +1235,31 @@ extension AntigravitySessionStore {
             })?.pendingWaitingSteps ?? []
         }
         guard !fromMap.isEmpty || !fromSummary.isEmpty else { return [] }
+        let loadedSteps = stepsByCascadeId[cascadeId] ?? []
+        let ignoredOptimistic = unconfirmedOptimisticStepIndices(for: cascadeId)
         var mainKeys = Set<String>()
-        if let steps = stepsByCascadeId[cascadeId] {
-            for idx in steps.indices where steps[idx].isWaitingForUser {
-                mainKeys.insert(steps[idx].waitingInteractionKey)
-            }
+        for step in CascadeStep.activeMainWaitingSteps(in: loadedSteps, ignoringStepIndices: ignoredOptimistic) {
+            mainKeys.insert(step.waitingInteractionKey)
         }
         var out: [CascadeStep] = []
         var seen = Set<String>()
         for ws in fromMap where ws.isWaitingForUser {
+            guard !CascadeStep.isResolvedOrSupersededMainWaitingStep(
+                ws,
+                in: loadedSteps,
+                ignoringStepIndices: ignoredOptimistic
+            ) else { continue }
             guard ws.isSubagentWaitingStep || !mainKeys.contains(ws.waitingInteractionKey) else { continue }
             if seen.insert(ws.waitingInteractionKey).inserted {
                 out.append(ws)
             }
         }
         for ws in fromSummary where ws.isWaitingForUser {
+            guard !CascadeStep.isResolvedOrSupersededMainWaitingStep(
+                ws,
+                in: loadedSteps,
+                ignoringStepIndices: ignoredOptimistic
+            ) else { continue }
             guard ws.isSubagentWaitingStep || !mainKeys.contains(ws.waitingInteractionKey) else { continue }
             if seen.insert(ws.waitingInteractionKey).inserted {
                 out.append(ws)

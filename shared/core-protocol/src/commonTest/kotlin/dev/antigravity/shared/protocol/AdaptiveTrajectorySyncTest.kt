@@ -2348,6 +2348,99 @@ class AdaptiveTrajectorySyncTest {
     }
 
     @Test
+    fun testStreamAgentStateUpdatesClearsMainWaitingStepWhenProto3OmitsEmptyWaitingSteps() = runTest {
+        val cid = "cas-stale-waiting-omitted"
+        // Frame 1: step 5 (MCP tool) enters WAITING and is also present in waitingSteps.
+        val frame1 = ConnectEnvelope.encode(
+            """{"update":{"status":"CASCADE_RUN_STATUS_WAITING_FOR_USER","mainTrajectoryUpdate":{"waitingSteps":[{"stepIndex":5,"step":{"type":"CORTEX_STEP_TYPE_MCP_TOOL","status":"CORTEX_STEP_STATUS_WAITING","requestedInteraction":{"permission":{"resource":{"action":"mcp","target":"sample-mcp/check_health"}}}}}],"stepsUpdate":{"indices":[5],"totalLength":6,"steps":[{"type":"CORTEX_STEP_TYPE_MCP_TOOL","status":"CORTEX_STEP_STATUS_WAITING","requestedInteraction":{"permission":{"resource":{"action":"mcp","target":"sample-mcp/check_health"}}}}]}}}}""".encodeToByteArray()
+        )
+        // Frame 2: sibling tool step 6 runs while step 5 is NOT updated and waitingSteps is omitted -> step 5 stays waiting.
+        val frame2 = ConnectEnvelope.encode(
+            """{"update":{"status":"CASCADE_RUN_STATUS_RUNNING","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[6],"totalLength":7,"steps":[{"type":"CORTEX_STEP_TYPE_RUN_COMMAND","status":"CORTEX_STEP_STATUS_RUNNING","runCommand":{"commandLine":"echo sibling"}}]}}}}""".encodeToByteArray()
+        )
+        // Frame 3: step 5 transitions to DONE and Proto3 omits empty waitingSteps -> MUST clear latestMainWaiting
+        // instead of resurrecting step 5 as WAITING or forcing runStatus=CASCADE_RUN_STATUS_WAITING_FOR_USER.
+        val frame3 = ConnectEnvelope.encode(
+            """{"update":{"status":"CASCADE_RUN_STATUS_RUNNING","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[5],"totalLength":7,"steps":[{"type":"CORTEX_STEP_TYPE_MCP_TOOL","status":"CORTEX_STEP_STATUS_DONE","mcpTool":{"serverName":"sample-mcp","toolCall":{"name":"check_health"}}}]}}}}""".encodeToByteArray()
+        )
+        val endFrame = ConnectEnvelope.encode("{}".encodeToByteArray(), flags = ConnectEnvelopeFlags.END_STREAM)
+        val combined = frame1 + frame2 + frame3 + endFrame
+
+        val engine = MockEngine { request ->
+            if (request.url.encodedPath.endsWith("/StreamAgentStateUpdates")) {
+                respond(
+                    content = combined,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/connect+json"),
+                )
+            } else {
+                respond("", HttpStatusCode.NotFound)
+            }
+        }
+
+        val client = AntigravityKmpRpcClient(
+            host = testHost("mac-stale-waiting"),
+            csrfToken = "test-csrf",
+            httpClientOverride = HttpClient(engine),
+        )
+        val updates = mutableListOf<AgentStateLiveUpdate>()
+        client.streamAgentStateUpdates(cascadeId = cid).collect { updates.add(it) }
+
+        assertEquals(3, updates.size)
+        // Frame 1: step 5 is waiting in main steps
+        assertTrue(updates[0].steps.any { it.stepIndex == 5 && it.isWaitingForUser })
+        // Frame 2: sibling tool running does not prematurely clear step 5
+        assertTrue(updates[1].steps.any { it.stepIndex == 5 && it.isWaitingForUser })
+        // Frame 3: step 5 is now DONE -> pendingWaitingSteps MUST be empty, hasWaitingStepsUpdate MUST be true,
+        // and runStatus MUST NOT be forged back to WAITING_FOR_USER.
+        assertTrue(updates[2].steps.none { it.isWaitingForUser })
+        assertTrue(updates[2].pendingWaitingSteps.isEmpty(), "Resolved step 5 must never resurrect in pendingWaitingSteps")
+        assertTrue(updates[2].hasWaitingStepsUpdate, "Clearing latestMainWaiting must emit hasWaitingStepsUpdate=true")
+        assertEquals("CASCADE_RUN_STATUS_RUNNING", updates[2].runStatus)
+    }
+
+    @Test
+    fun testStreamAgentStateUpdatesClearsMainWaitingStepWhenSupersededByLaterPlannerResponse() = runTest {
+        val cid = "cas-stale-waiting-superseded"
+        // Frame 1: waitingSteps reports step 5 waiting (even when stepsUpdate slice doesn't include step 5 yet).
+        val frame1 = ConnectEnvelope.encode(
+            """{"update":{"status":"CASCADE_RUN_STATUS_WAITING_FOR_USER","mainTrajectoryUpdate":{"waitingSteps":[{"stepIndex":5,"step":{"type":"CORTEX_STEP_TYPE_MCP_TOOL","status":"CORTEX_STEP_STATUS_WAITING","requestedInteraction":{"permission":{"resource":{"action":"mcp","target":"sample-mcp/check_health"}}}}}],"stepsUpdate":{"indices":[4],"totalLength":6,"steps":[{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"Calling health check"}}]}}}}""".encodeToByteArray()
+        )
+        // Frame 2: conversation advances to step 8 (PLANNER_RESPONSE) with waitingSteps omitted (Proto3 empty repeated).
+        val frame2 = ConnectEnvelope.encode(
+            """{"update":{"status":"CASCADE_RUN_STATUS_RUNNING","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[8],"totalLength":9,"steps":[{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"Health check succeeded, continuing"}}]}}}}""".encodeToByteArray()
+        )
+        val endFrame = ConnectEnvelope.encode("{}".encodeToByteArray(), flags = ConnectEnvelopeFlags.END_STREAM)
+        val combined = frame1 + frame2 + endFrame
+
+        val engine = MockEngine { request ->
+            if (request.url.encodedPath.endsWith("/StreamAgentStateUpdates")) {
+                respond(
+                    content = combined,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/connect+json"),
+                )
+            } else {
+                respond("", HttpStatusCode.NotFound)
+            }
+        }
+
+        val client = AntigravityKmpRpcClient(
+            host = testHost("mac-stale-superseded"),
+            csrfToken = "test-csrf",
+            httpClientOverride = HttpClient(engine),
+        )
+        val updates = mutableListOf<AgentStateLiveUpdate>()
+        client.streamAgentStateUpdates(cascadeId = cid).collect { updates.add(it) }
+
+        assertEquals(2, updates.size)
+        assertEquals(1, updates[0].pendingWaitingSteps.size)
+        assertTrue(updates[1].pendingWaitingSteps.isEmpty(), "Superseded waiting step 5 must be pruned on later PLANNER_RESPONSE")
+        assertTrue(updates[1].hasWaitingStepsUpdate)
+        assertEquals("CASCADE_RUN_STATUS_RUNNING", updates[1].runStatus)
+    }
+
+    @Test
     fun testZeroBoxingConnectAndCloudRelayStreamParsersHandleChunkedMultiFramePayloads() {
         val payloadA = """{"step":1,"msg":"${"A".repeat(4096)}"}""".encodeToByteArray()
         val payloadB = """{"step":2,"msg":"${"B".repeat(2048)}"}""".encodeToByteArray()

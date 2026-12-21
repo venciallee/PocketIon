@@ -10,6 +10,7 @@ import dev.antigravity.shared.model.ConversationNotificationEvent
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.InteractionDecision
+import dev.antigravity.shared.model.PermissionInteractionSpec
 import dev.antigravity.shared.model.PlannerResponsePayload
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
@@ -12531,6 +12532,118 @@ class CoreDomainStoreTest {
             )
             rpcClient.close()
         }
+    }
+
+    @Test
+    fun staleMainWaitingFallbackIsPrunedWhenMainStepsResolveOrSupersedeWhileSubagentWaitingSurvives() = runTest {
+        val storage = InMemoryProjectionStorage()
+        val chatStore = CascadeChatDomainStore(projectionStorage = storage)
+        val syncStore = ConversationSyncStore(scope = this, projectionStorage = storage)
+        val cid = "cas-kmp-stale-mcp-waiting"
+
+        val mainMcpWaiting = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 110,
+            type = CortexStepType.MCP_TOOL_CALL,
+            status = CortexStepStatus.WAITING,
+            requestedInteraction = RequestedInteraction(
+                kind = RequestedInteraction.MemberKind.PERMISSION,
+                permission = PermissionInteractionSpec(
+                    action = "mcp",
+                    target = "sample-mcp/check_health",
+                ),
+            ),
+        )
+        val subagentWaiting = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 2,
+            type = CortexStepType.RUN_COMMAND,
+            status = CortexStepStatus.WAITING,
+            requestedInteraction = RequestedInteraction(
+                kind = RequestedInteraction.MemberKind.RUN_COMMAND,
+                runCommand = RunCommandInteractionSpec("echo subagent", "/Users/dev/demo-app"),
+            ),
+            sourceTrajectoryId = "traj-sub-1",
+            sourceStepIndex = 2,
+            subagentRole = "Verifier",
+        )
+
+        chatStore.setActiveCascade(cid)
+        chatStore.applySubagentWaitingSteps(cid, listOf(mainMcpWaiting, subagentWaiting))
+        assertEquals(2, chatStore.state.value.pendingWaitingStepsFor(cid).size)
+
+        // When main step 110 transitions to DONE and later planner response arrives,
+        // the stale main fallback MUST be pruned while the genuine subagent waiting step survives.
+        val doneMainStep = mainMcpWaiting.copy(status = CortexStepStatus.DONE, requestedInteraction = null)
+        val laterResponse = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 347,
+            type = CortexStepType.PLANNER_RESPONSE,
+            status = CortexStepStatus.DONE,
+            plannerResponse = PlannerResponsePayload(response = "Running warm trace"),
+        )
+        chatStore.applyLiveSteps(
+            cascadeId = cid,
+            steps = listOf(doneMainStep, laterResponse),
+            totalLengthHint = 350,
+            isSnapshotComplete = false,
+        )
+
+        val remaining = chatStore.state.value.pendingWaitingStepsFor(cid)
+        assertEquals(1, remaining.size, "Only genuine subagent waiting step should remain")
+        assertTrue(remaining.single().isSubagentWaitingStep)
+        assertEquals("traj-sub-1", remaining.single().sourceTrajectoryId)
+
+        // Reconciling summary with live steps must NOT re-inject the resolved main waiting step as WAITING.
+        syncStore.reconcileLiveRunStatus(
+            cascadeId = cid,
+            steps = listOf(doneMainStep, laterResponse),
+            runStatus = "CASCADE_RUN_STATUS_RUNNING",
+            totalLengthHint = 350,
+            pendingWaitingSteps = listOf(mainMcpWaiting),
+            hasWaitingStepsUpdate = false,
+        )
+        val reconciledSummary = syncStore.state.value.summaries.first { it.cascadeId == cid }
+        assertEquals(CortexStepStatus.IN_PROGRESS, reconciledSummary.status)
+        assertTrue(reconciledSummary.pendingWaitingSteps.isEmpty())
+    }
+
+    @Test
+    fun resolvingMainWaitingStepAlsoClearsFallbackCopyInPendingSubagentMap() = runTest {
+        val storage = InMemoryProjectionStorage()
+        val chatStore = CascadeChatDomainStore(projectionStorage = storage)
+        val cid = "cas-kmp-resolve-main-clears-extra"
+
+        val mainMcpWaiting = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 110,
+            type = CortexStepType.MCP_TOOL_CALL,
+            status = CortexStepStatus.WAITING,
+            requestedInteraction = RequestedInteraction(
+                kind = RequestedInteraction.MemberKind.PERMISSION,
+                permission = PermissionInteractionSpec(
+                    action = "mcp",
+                    target = "sample-mcp/check_health",
+                ),
+            ),
+        )
+        chatStore.setActiveCascade(cid)
+        chatStore.applyLiveSteps(cid, listOf(mainMcpWaiting), totalLengthHint = 111, isSnapshotComplete = true)
+        chatStore.applySubagentWaitingSteps(cid, listOf(mainMcpWaiting))
+
+        chatStore.resolveWaitingInteraction(
+            client = null,
+            cascadeId = cid,
+            stepIndex = 110,
+            decision = InteractionDecision.AlwaysAllow,
+            workspaceUri = "file:///Users/dev/demo-app",
+        )
+
+        assertTrue(
+            chatStore.state.value.pendingSubagentWaitingStepsByCascadeId[cid].isNullOrEmpty(),
+            "Resolving a main waiting step must also clear any fallback copy in pendingSubagentWaitingStepsByCascadeId",
+        )
+        assertTrue(chatStore.state.value.pendingWaitingStepsFor(cid).isEmpty())
     }
 }
 

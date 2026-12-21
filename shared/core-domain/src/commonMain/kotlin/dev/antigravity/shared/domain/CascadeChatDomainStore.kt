@@ -317,14 +317,18 @@ public data class CascadeChatState(
         authoritativeSummary: CascadeSummary? = null,
     ): List<CascadeStep> {
         val merged = linkedMapOf<String, CascadeStep>()
+        val mainSteps = stepsByCascadeId[cascadeId].orEmpty()
         val unconfirmedIndices = pendingOptimisticStepIndicesByCascadeId[cascadeId].orEmpty()
-        for (step in CascadeStep.activeMainWaitingSteps(stepsByCascadeId[cascadeId].orEmpty(), unconfirmedIndices)) {
+        for (step in CascadeStep.activeMainWaitingSteps(mainSteps, unconfirmedIndices)) {
             if (!isWaitingStepSupersededBySummary(step, authoritativeSummary)) {
                 merged[step.waitingInteractionKey] = step
             }
         }
         for (step in pendingSubagentWaitingStepsByCascadeId[cascadeId].orEmpty()) {
-            if (step.isWaitingForUser && !isWaitingStepSupersededBySummary(step, authoritativeSummary)) {
+            if (step.isWaitingForUser &&
+                !CascadeStep.isResolvedOrSupersededMainWaitingStep(step, mainSteps, unconfirmedIndices) &&
+                !isWaitingStepSupersededBySummary(step, authoritativeSummary)
+            ) {
                 merged[step.waitingInteractionKey] = step
             }
         }
@@ -2144,12 +2148,16 @@ public class CascadeChatDomainStore(
             for (summary in summaries) {
                 val cid = summary.cascadeId
                 if (cid.isBlank()) continue
-                val mainKeys = prev.stepsByCascadeId[cid]
-                    .orEmpty()
-                    .filter { it.isWaitingForUser }
+                val mainSteps = prev.stepsByCascadeId[cid].orEmpty()
+                val unconfirmedIndices = prev.pendingOptimisticStepIndicesByCascadeId[cid].orEmpty()
+                val mainKeys = CascadeStep.activeMainWaitingSteps(mainSteps, unconfirmedIndices)
                     .mapTo(HashSet()) { it.waitingInteractionKey }
                 val summaryExtra = summary.pendingWaitingSteps
-                    .filter { it.isWaitingForUser && (it.isSubagentWaitingStep || it.waitingInteractionKey !in mainKeys) }
+                    .filter { ws ->
+                        ws.isWaitingForUser &&
+                            !CascadeStep.isResolvedOrSupersededMainWaitingStep(ws, mainSteps, unconfirmedIndices) &&
+                            (ws.isSubagentWaitingStep || ws.waitingInteractionKey !in mainKeys)
+                    }
                     .distinctBy { it.waitingInteractionKey }
                 val existing = nextMap[cid].orEmpty()
                 if (summaryExtra.isNotEmpty()) {
@@ -2157,12 +2165,22 @@ public class CascadeChatDomainStore(
                         nextMap[cid] = summaryExtra
                         changed = true
                     }
-                } else if (existing.isNotEmpty() &&
-                    summary.status != CortexStepStatus.WAITING &&
-                    summary.status != CortexStepStatus.BLOCKED
-                ) {
-                    nextMap.remove(cid)
-                    changed = true
+                } else if (existing.isNotEmpty()) {
+                    if (summary.status != CortexStepStatus.WAITING &&
+                        summary.status != CortexStepStatus.BLOCKED
+                    ) {
+                        nextMap.remove(cid)
+                        changed = true
+                    } else {
+                        val prunedExisting = existing.filter { ws ->
+                            ws.isWaitingForUser &&
+                                !CascadeStep.isResolvedOrSupersededMainWaitingStep(ws, mainSteps, unconfirmedIndices)
+                        }
+                        if (prunedExisting != existing) {
+                            if (prunedExisting.isEmpty()) nextMap.remove(cid) else nextMap[cid] = prunedExisting
+                            changed = true
+                        }
+                    }
                 }
             }
             if (changed) prev.copy(pendingSubagentWaitingStepsByCascadeId = nextMap) else prev
@@ -5695,12 +5713,14 @@ public class CascadeChatDomainStore(
             } else {
                 CortexStepStatus.DONE
             }
-            if (isSubagentTarget) {
-                val remaining = _state.value.pendingSubagentWaitingStepsByCascadeId[targetCascadeId]
-                    .orEmpty()
-                    .filterNot { it.waitingInteractionKey == targetStep.waitingInteractionKey }
-                applySubagentWaitingSteps(targetCascadeId, remaining)
-            } else if (currentSteps.isNotEmpty()) {
+            val remainingExtra = _state.value.pendingSubagentWaitingStepsByCascadeId[targetCascadeId]
+                .orEmpty()
+                .filterNot { ws ->
+                    ws.waitingInteractionKey == targetStep.waitingInteractionKey ||
+                        (!isSubagentTarget && !ws.isSubagentWaitingStep && ws.stepIndex == targetStep.stepIndex)
+                }
+            applySubagentWaitingSteps(targetCascadeId, remainingExtra)
+            if (!targetStep.isSubagentWaitingStep && currentSteps.isNotEmpty()) {
                 if (client != null) {
                     rememberAcknowledgedApproval(targetCascadeId, targetStep, nextStatus)
                 }
@@ -5719,12 +5739,14 @@ public class CascadeChatDomainStore(
             // already expired or moved past on the host. Settle it cleanly instead of rolling back
             // into an un-dismissible WAITING + HTTP 500 error loop.
             if (ProtocolCompatibilityEngine.isInteractionInputNotRegisteredError(e)) {
-                if (isSubagentTarget) {
-                    val remaining = _state.value.pendingSubagentWaitingStepsByCascadeId[targetCascadeId]
-                        .orEmpty()
-                        .filterNot { it.waitingInteractionKey == targetStep.waitingInteractionKey }
-                    applySubagentWaitingSteps(targetCascadeId, remaining)
-                } else {
+                val remainingExtra = _state.value.pendingSubagentWaitingStepsByCascadeId[targetCascadeId]
+                    .orEmpty()
+                    .filterNot { ws ->
+                        ws.waitingInteractionKey == targetStep.waitingInteractionKey ||
+                            (!isSubagentTarget && !ws.isSubagentWaitingStep && ws.stepIndex == targetStep.stepIndex)
+                    }
+                applySubagentWaitingSteps(targetCascadeId, remainingExtra)
+                if (!targetStep.isSubagentWaitingStep) {
                     val latestSteps = _state.value.stepsByCascadeId[targetCascadeId].orEmpty()
                     if (latestSteps.isNotEmpty()) {
                         val settled = latestSteps.map { step ->
@@ -6790,6 +6812,20 @@ public class CascadeChatDomainStore(
                 } else {
                     prev.lastChangedIntervalByCascadeId
                 }
+                val existingExtra = prev.pendingSubagentWaitingStepsByCascadeId[cascadeId]
+                val nextSubagentWaitingsMap = if (!existingExtra.isNullOrEmpty()) {
+                    val prunedExtra = existingExtra.filter { ws ->
+                        ws.isWaitingForUser &&
+                            !CascadeStep.isResolvedOrSupersededMainWaitingStep(ws, merged, pendingIndices)
+                    }
+                    when {
+                        prunedExtra == existingExtra -> prev.pendingSubagentWaitingStepsByCascadeId
+                        prunedExtra.isEmpty() -> prev.pendingSubagentWaitingStepsByCascadeId - cascadeId
+                        else -> prev.pendingSubagentWaitingStepsByCascadeId + (cascadeId to prunedExtra)
+                    }
+                } else {
+                    prev.pendingSubagentWaitingStepsByCascadeId
+                }
                 prev.copy(
                     stepsByCascadeId = prev.stepsByCascadeId + (cascadeId to merged),
                     displayItemsByCascadeId = prev.displayItemsByCascadeId + (cascadeId to displayItems),
@@ -6797,6 +6833,7 @@ public class CascadeChatDomainStore(
                     contentRevisionByCascadeId = prev.contentRevisionByCascadeId + (cascadeId to nextContentRev),
                     lastChangedIntervalByCascadeId = nextChangedMap,
                     pendingOptimisticStepIndicesByCascadeId = nextPendingMap,
+                    pendingSubagentWaitingStepsByCascadeId = nextSubagentWaitingsMap,
                 )
             }
             if (!racedWithNewOptimisticTurn) break

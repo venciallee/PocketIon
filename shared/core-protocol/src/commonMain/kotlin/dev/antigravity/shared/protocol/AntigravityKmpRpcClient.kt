@@ -11375,7 +11375,10 @@ public class AntigravityKmpRpcClient(
                             .mapTo(HashSet()) { it.waitingInteractionKey }
                         val merged = linkedMapOf<String, CascadeStep>()
                         for (ws in latestMainWaiting) {
-                            if (ws.isWaitingForUser && ws.waitingInteractionKey !in existingMainKeys) {
+                            if (ws.isWaitingForUser &&
+                                ws.waitingInteractionKey !in existingMainKeys &&
+                                !CascadeStep.isResolvedOrSupersededMainWaitingStep(ws, sortedSteps)
+                            ) {
                                 merged[ws.waitingInteractionKey] = ws
                             }
                         }
@@ -11427,6 +11430,7 @@ public class AntigravityKmpRpcClient(
                                             s
                                         }
                                     }
+                                    val prevMainWaitingKeys = latestMainWaiting.map { it.waitingInteractionKey }
                                     if (upd.mainWaitingSteps.isNotEmpty() || upd.sawMainTrajectory) {
                                         latestMainWaiting = upd.mainWaitingSteps
                                     }
@@ -11439,13 +11443,29 @@ public class AntigravityKmpRpcClient(
                                     if (totalLen != null && totalLen >= 0) {
                                         stepsByIndex.keys.removeAll { it >= totalLen }
                                     }
-                                    val waitingUpdated = upd.hasSubtrajectoryUpdates || upd.mainWaitingSteps.isNotEmpty()
+                                    val sortedNow = stepsByIndex.values.sortedBy { it.stepIndex }
+                                    if (latestMainWaiting.isNotEmpty()) {
+                                        val isTerminalDirectRun = upd.fullyIdle ||
+                                            upd.runStatus == CortexStepStatus.DONE ||
+                                            upd.runStatus == CortexStepStatus.CANCELLED ||
+                                            upd.runStatus == CortexStepStatus.ERROR
+                                        latestMainWaiting = if (isTerminalDirectRun) {
+                                            emptyList()
+                                        } else {
+                                            latestMainWaiting.filter { ws ->
+                                                ws.isWaitingForUser &&
+                                                    !CascadeStep.isResolvedOrSupersededMainWaitingStep(ws, sortedNow)
+                                            }
+                                        }
+                                    }
+                                    val mainWaitingChanged = latestMainWaiting.map { it.waitingInteractionKey } != prevMainWaitingKeys
+                                    val waitingUpdated = upd.hasSubtrajectoryUpdates || upd.mainWaitingSteps.isNotEmpty() || mainWaitingChanged
                                     if (upd.steps.isNotEmpty() || upd.sawMainTrajectory || upd.runStatus != null || waitingUpdated) {
                                         if (!emittedAnyFrame) {
                                             emittedAnyFrame = true
                                             recordDirectCloudConversationMatch(cascadeId, candidate)
                                         }
-                                        val sorted = stepsByIndex.values.sortedBy { it.stepIndex }
+                                        val sorted = sortedNow
                                         val complete = (totalLen != null && sorted.size >= totalLen) ||
                                             (upd.sawMainTrajectory && (totalLen == 0 || (totalLen == null && sorted.isEmpty())))
                                         val pendingWaiting = buildMergedPendingWaiting(sorted)
@@ -14590,6 +14610,7 @@ public class AntigravityKmpRpcClient(
                                 step
                             }
                         }
+                        val prevMainWaitingKeys = latestMainWaiting.map { it.waitingInteractionKey }
                         if (decoded.hasMainWaitingStepsField) {
                             latestMainWaiting = decoded.mainWaitingSteps
                         }
@@ -14606,20 +14627,53 @@ public class AntigravityKmpRpcClient(
                         if (totalLen != null && totalLen >= 0) {
                             stepsByIndex.keys.removeAll { it >= totalLen }
                         }
-                        val waitingUpdated = decoded.hasSubtrajectoryUpdates || decoded.hasMainWaitingStepsField
+                        val sorted = stepsByIndex.values.sortedBy { it.stepIndex }
+                        // Proto3 JSON omits empty repeated `waitingSteps` once all approvals settle.
+                        // Prune cached `latestMainWaiting` entries proven non-waiting or superseded by
+                        // main-trajectory steps (or terminal runStatus) so resolved approvals never
+                        // resurrect as phantom WAITING prompts on subsequent frames.
+                        if (latestMainWaiting.isNotEmpty()) {
+                            val upperRun = decoded.runStatus?.uppercase().orEmpty()
+                            val isTerminalRun = upperRun.isNotEmpty() &&
+                                !upperRun.contains("WAITING") &&
+                                !upperRun.contains("BLOCKED") &&
+                                !upperRun.contains("RUNNING") &&
+                                !upperRun.contains("IN_PROGRESS") &&
+                                !upperRun.contains("PENDING") &&
+                                (
+                                    upperRun.contains("IDLE") ||
+                                        upperRun.contains("DONE") ||
+                                        upperRun.contains("COMPLETED") ||
+                                        upperRun.contains("CANCEL") ||
+                                        upperRun.contains("ERROR") ||
+                                        upperRun.contains("FAIL")
+                                    )
+                            latestMainWaiting = if (isTerminalRun) {
+                                emptyList()
+                            } else {
+                                latestMainWaiting.filter { ws ->
+                                    ws.isWaitingForUser &&
+                                        !CascadeStep.isResolvedOrSupersededMainWaitingStep(ws, sorted)
+                                }
+                            }
+                        }
+                        val mainWaitingChanged = latestMainWaiting.map { it.waitingInteractionKey } != prevMainWaitingKeys
+                        val waitingUpdated = decoded.hasSubtrajectoryUpdates || decoded.hasMainWaitingStepsField || mainWaitingChanged
                         if (decoded.steps.isNotEmpty() || decoded.hasMainTrajectoryUpdate || decoded.runStatus != null || waitingUpdated) {
                             if (!emittedAnyFrame) {
                                 emittedAnyFrame = true
                                 mutateCapabilityProfile(targetUuid) { it.recordMethodSupported("StreamAgentStateUpdates") }
                                 recordPinnedInstanceForCascade(cascadeId, targetUuid)
                             }
-                            val sorted = stepsByIndex.values.sortedBy { it.stepIndex }
                             val existingMainKeys = sorted
                                 .filter { it.isWaitingForUser }
                                 .mapTo(HashSet()) { it.waitingInteractionKey }
                             val mergedWaiting = linkedMapOf<String, CascadeStep>()
                             for (ws in latestMainWaiting) {
-                                if (ws.isWaitingForUser && ws.waitingInteractionKey !in existingMainKeys) {
+                                if (ws.isWaitingForUser &&
+                                    ws.waitingInteractionKey !in existingMainKeys &&
+                                    !CascadeStep.isResolvedOrSupersededMainWaitingStep(ws, sorted)
+                                ) {
                                     mergedWaiting[ws.waitingInteractionKey] = ws
                                 }
                             }

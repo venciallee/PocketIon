@@ -1308,6 +1308,29 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         }
     }
 
+    /// Returns `true` when a main-trajectory `WAITING`/`BLOCKED` step (including fallback copies
+    /// stored in `pendingWaitingSteps` / `pendingSubagentWaitingStepsByCascadeId`) is already
+    /// proven resolved or superseded by authoritative main-trajectory `steps`.
+    ///
+    /// Subagent waiting steps live in their own trajectory index space and always return `false`.
+    public static func isResolvedOrSupersededMainWaitingStep(
+        _ step: CascadeStep,
+        in steps: [CascadeStep],
+        ignoringStepIndices: Set<Int> = []
+    ) -> Bool {
+        if step.isSubagentWaitingStep { return false }
+        guard step.isWaitingForUser else { return true }
+        if steps.contains(where: { candidate in
+            candidate.stepIndex == step.stepIndex
+                && !candidate.isQueuedInOutbox
+                && !ignoringStepIndices.contains(candidate.stepIndex)
+                && !candidate.isWaitingForUser
+        }) {
+            return true
+        }
+        return isSupersededWaitingStep(step, in: steps, ignoringStepIndices: ignoringStepIndices)
+    }
+
     /// Returns main-trajectory steps that are genuinely still waiting for user input, excluding
     /// stale waiting steps already superseded by later turns or responses.
     public static func activeMainWaitingSteps(

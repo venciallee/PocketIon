@@ -3619,17 +3619,50 @@ public final class AntigravitySessionStore {
             }
         }
 
+        let currentSteps = self.stepsByCascadeId[cid] ?? incomingSteps
+        let ignoredOptimistic = self.unconfirmedOptimisticStepIndices(for: cid)
+        var prunedStaleExtraWaitings = false
         if update.hasWaitingStepsUpdate {
-            let filtered = update.pendingWaitingSteps.filter(\.isWaitingForUser)
+            let filtered = update.pendingWaitingSteps.filter { ws in
+                ws.isWaitingForUser
+                    && !CascadeStep.isResolvedOrSupersededMainWaitingStep(
+                        ws,
+                        in: currentSteps,
+                        ignoringStepIndices: ignoredOptimistic
+                    )
+            }
             if filtered.isEmpty {
-                self.pendingSubagentWaitingStepsByCascadeId.removeValue(forKey: cid)
+                prunedStaleExtraWaitings = self.pendingSubagentWaitingStepsByCascadeId.removeValue(forKey: cid) != nil
             } else {
                 self.pendingSubagentWaitingStepsByCascadeId[cid] = filtered
             }
+        } else if let existingExtra = self.pendingSubagentWaitingStepsByCascadeId[cid], !existingExtra.isEmpty {
+            let pruned = existingExtra.filter { ws in
+                ws.isWaitingForUser
+                    && !CascadeStep.isResolvedOrSupersededMainWaitingStep(
+                        ws,
+                        in: currentSteps,
+                        ignoringStepIndices: ignoredOptimistic
+                    )
+            }
+            if pruned != existingExtra {
+                prunedStaleExtraWaitings = true
+                if pruned.isEmpty {
+                    self.pendingSubagentWaitingStepsByCascadeId.removeValue(forKey: cid)
+                } else {
+                    self.pendingSubagentWaitingStepsByCascadeId[cid] = pruned
+                }
+            }
         }
 
-        let currentSteps = self.stepsByCascadeId[cid] ?? incomingSteps
-        let activeExtraWaitings = self.pendingSubagentWaitingStepsByCascadeId[cid]?.filter(\.isWaitingForUser) ?? []
+        let activeExtraWaitings = (self.pendingSubagentWaitingStepsByCascadeId[cid] ?? []).filter { ws in
+            ws.isWaitingForUser
+                && !CascadeStep.isResolvedOrSupersededMainWaitingStep(
+                    ws,
+                    in: currentSteps,
+                    ignoringStepIndices: ignoredOptimistic
+                )
+        }
         let turnTail: ArraySlice<CascadeStep> = {
             if let lastUserIdx = currentSteps.lastIndex(where: { $0.type == .userInput }) {
                 return currentSteps[(lastUserIdx + 1)...]
@@ -3706,10 +3739,25 @@ public final class AntigravitySessionStore {
                     self.summaries[sumIdx].blockedSubagentCount = activeExtraWaitings.filter(\.isSubagentWaitingStep).count
                     summaryDidMutate = true
                 }
-            } else if update.hasWaitingStepsUpdate && !self.summaries[sumIdx].pendingWaitingSteps.isEmpty {
-                self.summaries[sumIdx].pendingWaitingSteps = []
-                self.summaries[sumIdx].blockedSubagentCount = 0
-                summaryDidMutate = true
+            } else if !self.summaries[sumIdx].pendingWaitingSteps.isEmpty {
+                let retainedSummaryWaitings: [CascadeStep] = (update.hasWaitingStepsUpdate || prunedStaleExtraWaitings)
+                    ? []
+                    : self.summaries[sumIdx].pendingWaitingSteps.filter { ws in
+                        ws.isWaitingForUser
+                            && !CascadeStep.isResolvedOrSupersededMainWaitingStep(
+                                ws,
+                                in: currentSteps,
+                                ignoringStepIndices: ignoredOptimistic
+                            )
+                    }
+                if retainedSummaryWaitings != self.summaries[sumIdx].pendingWaitingSteps {
+                    self.summaries[sumIdx].pendingWaitingSteps = retainedSummaryWaitings
+                    self.summaries[sumIdx].blockedSubagentCount = retainedSummaryWaitings.filter(\.isSubagentWaitingStep).count
+                    if retainedSummaryWaitings.isEmpty && self.summaries[sumIdx].status != .waiting && self.summaries[sumIdx].status != .blocked {
+                        self.summaries[sumIdx].pendingInteractionTitle = nil
+                    }
+                    summaryDidMutate = true
+                }
             }
             if !reconciled.stillActive {
                 self.optimisticActiveUntilByCascadeId.removeValue(forKey: cid)

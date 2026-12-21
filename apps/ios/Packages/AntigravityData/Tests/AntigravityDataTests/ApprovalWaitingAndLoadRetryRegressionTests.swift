@@ -804,4 +804,200 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
         XCTAssertTrue(AntigravitySessionStore.isStepAnchorMatch(cached: cached, remote: matchingRemote))
         XCTAssertFalse(AntigravitySessionStore.isStepAnchorMatch(cached: cached, remote: differentRemote))
     }
+
+    func testStaleMainMcpWaitingStepEvictedOnLiveDeltaAndRunningSummaryMerge() async throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: dir),
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore()
+        )
+        defer { store.suspendNetworkingForBackground() }
+
+        let cid = "cas-ios-stale-mcp-waiting"
+        let staleMcpWaiting = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 110,
+            type: .mcpToolCall,
+            status: .waiting,
+            requestedInteraction: RequestedInteraction(
+                kind: .permission,
+                permission: PermissionInteractionSpec(
+                    action: "mcp",
+                    target: "sample-mcp/check_health"
+                )
+            )
+        )
+        let genuineSubagentWaiting = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 2,
+            type: .runCommand,
+            status: .waiting,
+            requestedInteraction: RequestedInteraction(
+                kind: .runCommand,
+                runCommand: RunCommandInteractionSpec(proposedCommandLine: "echo sub", cwd: "/Users/dev/demo-app")
+            ),
+            sourceTrajectoryId: "traj-sub-keep",
+            sourceStepIndex: 2,
+            subagentRole: "Verifier"
+        )
+        let existingSummary = CascadeSummary(
+            cascadeId: cid,
+            title: "Long Running Session",
+            projectSlug: "sample-repo",
+            workspaceUri: "file:///Users/dev/sample-repo",
+            branchName: "main",
+            status: .waiting,
+            stepCount: 111,
+            updatedAt: Date(),
+            relativeTimeLabel: "now",
+            statusSubtitle: "Waiting for approval",
+            pendingInteractionTitle: "check_health",
+            pendingWaitingSteps: [staleMcpWaiting]
+        )
+
+        store.activeCascadeId = cid
+        store.summaries = [existingSummary]
+        store.stepsByCascadeId[cid] = [staleMcpWaiting]
+        store.pendingSubagentWaitingStepsByCascadeId[cid] = [staleMcpWaiting, genuineSubagentWaiting]
+
+        // 1. Live update advances to step 350 (with step 110 DONE + later plannerResponse) while Proto3 omits waitingSteps (`hasWaitingStepsUpdate: false`).
+        let doneMcpStep = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 110,
+            type: .mcpToolCall,
+            status: .done
+        )
+        let laterPlanner = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 347,
+            type: .plannerResponse,
+            status: .done,
+            plannerResponse: PlannerResponsePayload(response: "Continuing warm trace")
+        )
+        let runningTail = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 350,
+            type: .runCommand,
+            status: .inProgress,
+            runCommand: RunCommandPayload(commandId: "cmd-350", commandLine: "echo running", cwd: "/Users/dev/sample-repo")
+        )
+        store.applyKmpLiveChatUpdate(
+            KmpLiveChatUpdate(
+                cascadeId: cid,
+                steps: [doneMcpStep, laterPlanner, runningTail],
+                totalLength: 351,
+                runStatus: "CASCADE_RUN_STATUS_RUNNING",
+                isSnapshotComplete: false,
+                pendingWaitingSteps: [],
+                hasWaitingStepsUpdate: false
+            )
+        )
+
+        // Stale main step 110 MUST be evicted, while genuine subagent waiting step MUST survive.
+        let pendingAfterDelta = store.pendingWaitingSteps(for: cid)
+        XCTAssertEqual(pendingAfterDelta.count, 1)
+        XCTAssertTrue(pendingAfterDelta[0].isSubagentWaitingStep)
+        XCTAssertEqual(pendingAfterDelta[0].sourceTrajectoryId, "traj-sub-keep")
+        XCTAssertEqual(store.waitingStep(forCascadeId: cid)?.sourceTrajectoryId, "traj-sub-keep")
+
+        // 2. Without any subagent waiting step, incoming RUNNING summary must NOT preserve stale main step 110.
+        store.pendingSubagentWaitingStepsByCascadeId.removeValue(forKey: cid)
+        let staleWaitingSummary = CascadeSummary(
+            cascadeId: cid,
+            title: "Long Running Session",
+            projectSlug: "sample-repo",
+            workspaceUri: "file:///Users/dev/sample-repo",
+            branchName: "main",
+            status: .waiting,
+            stepCount: 111,
+            updatedAt: Date(),
+            relativeTimeLabel: "now",
+            statusSubtitle: "Waiting for approval",
+            pendingInteractionTitle: "check_health",
+            pendingWaitingSteps: [staleMcpWaiting]
+        )
+        let incomingRunning = CascadeSummary(
+            cascadeId: cid,
+            title: "Long Running Session",
+            projectSlug: "sample-repo",
+            workspaceUri: "file:///Users/dev/sample-repo",
+            branchName: "main",
+            status: .inProgress,
+            stepCount: 351,
+            updatedAt: Date().addingTimeInterval(2),
+            relativeTimeLabel: "now",
+            statusSubtitle: "Running",
+            pendingWaitingSteps: []
+        )
+        var merged = incomingRunning
+        store.applyApprovalPreservingSummaryMerge(
+            existing: staleWaitingSummary,
+            merged: &merged,
+            incoming: incomingRunning,
+            stepCountAdvanced: true,
+            timestampAdvanced: true
+        )
+        XCTAssertEqual(merged.status, .inProgress, "RUNNING summary must clear stale WAITING once main steps prove step 110 is resolved")
+        XCTAssertTrue(merged.pendingWaitingSteps.isEmpty)
+        store.summaries = [merged]
+        XCTAssertNil(store.pendingWaitingStep)
+        XCTAssertNil(store.waitingStep(forCascadeId: cid))
+    }
+
+    func testResolvingMainWaitingStepClearsFallbackCopyInPendingSubagentMap() async throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: dir),
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore()
+        )
+        defer { store.suspendNetworkingForBackground() }
+
+        let cid = "cas-ios-resolve-clears-extra"
+        let mainMcpWaiting = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 110,
+            type: .mcpToolCall,
+            status: .waiting,
+            requestedInteraction: RequestedInteraction(
+                kind: .permission,
+                permission: PermissionInteractionSpec(
+                    action: "mcp",
+                    target: "sample-mcp/check_health"
+                )
+            )
+        )
+
+        store.activeCascadeId = cid
+        store.stepsByCascadeId[cid] = [mainMcpWaiting]
+        store.pendingSubagentWaitingStepsByCascadeId[cid] = [mainMcpWaiting]
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "MCP Approval",
+                projectSlug: "sample-repo",
+                workspaceUri: "file:///Users/dev/sample-repo",
+                branchName: "main",
+                status: .waiting,
+                stepCount: 111,
+                updatedAt: Date(),
+                relativeTimeLabel: "now",
+                statusSubtitle: "Waiting for approval",
+                pendingWaitingSteps: [mainMcpWaiting]
+            )
+        ]
+
+        store.resolveWaitingStep(stepIndex: 110, decision: .alwaysAllow)
+
+        XCTAssertTrue(
+            store.pendingSubagentWaitingStepsByCascadeId[cid]?.isEmpty ?? true,
+            "Approving a main step must also evict its fallback copy from pendingSubagentWaitingStepsByCascadeId"
+        )
+        XCTAssertTrue(store.pendingWaitingSteps(for: cid).isEmpty)
+    }
 }

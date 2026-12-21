@@ -1408,6 +1408,32 @@ public data class CascadeStep(
         }
 
         /**
+         * Returns `true` when a main-trajectory `WAITING`/`BLOCKED` step (including fallback copies
+         * stored in `pendingWaitingSteps` / `pendingSubagentWaitingStepsByCascadeId`) is already
+         * proven resolved or superseded by authoritative main-trajectory [steps].
+         *
+         * Subagent waiting steps live in their own trajectory index space and always return `false`.
+         */
+        public fun isResolvedOrSupersededMainWaitingStep(
+            step: CascadeStep,
+            steps: List<CascadeStep>,
+            ignoringStepIndices: Set<Int> = emptySet(),
+        ): Boolean {
+            if (step.isSubagentWaitingStep) return false
+            if (!step.isWaitingForUser) return true
+            if (steps.any { candidate ->
+                    candidate.stepIndex == step.stepIndex &&
+                        !candidate.isQueuedInOutbox &&
+                        candidate.stepIndex !in ignoringStepIndices &&
+                        !candidate.isWaitingForUser
+                }
+            ) {
+                return true
+            }
+            return isSupersededWaitingStep(step, steps, ignoringStepIndices)
+        }
+
+        /**
          * Returns main-trajectory steps that are genuinely still waiting for user input, excluding
          * stale waiting steps already superseded by later turns or responses.
          */

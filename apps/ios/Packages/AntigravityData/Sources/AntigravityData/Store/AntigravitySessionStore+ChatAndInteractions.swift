@@ -3157,15 +3157,27 @@ extension AntigravitySessionStore {
     ) -> CascadeStep? {
         let extraWaitings = pendingExtraWaitingSteps(for: cascadeId)
         let loadedSteps = stepsByCascadeId[cascadeId] ?? []
-        let summaryWaitings = summaries.first(where: {
+        let ignoredOptimistic = unconfirmedOptimisticStepIndices(for: cascadeId)
+        let activeLoadedWaitings = CascadeStep.activeMainWaitingSteps(
+            in: loadedSteps,
+            ignoringStepIndices: ignoredOptimistic
+        )
+        let summaryWaitings = (summaries.first(where: {
             $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
-        })?.pendingWaitingSteps ?? []
+        })?.pendingWaitingSteps ?? []).filter { ws in
+            ws.isWaitingForUser
+                && !CascadeStep.isResolvedOrSupersededMainWaitingStep(
+                    ws,
+                    in: loadedSteps,
+                    ignoringStepIndices: ignoredOptimistic
+                )
+        }
 
         if let preferredStepIndex, preferredStepIndex >= 0 {
             if let exactExtra = extraWaitings.last(where: { $0.stepIndex == preferredStepIndex && $0.isWaitingForUser }) {
                 return exactExtra
             }
-            if let exactLoaded = loadedSteps.last(where: { $0.stepIndex == preferredStepIndex && $0.isWaitingForUser }) {
+            if let exactLoaded = activeLoadedWaitings.last(where: { $0.stepIndex == preferredStepIndex && $0.isWaitingForUser }) {
                 return exactLoaded
             }
             if let exactSummary = summaryWaitings.last(where: { $0.stepIndex == preferredStepIndex && $0.isWaitingForUser }) {
@@ -3175,12 +3187,12 @@ extension AntigravitySessionStore {
         if let extra = extraWaitings.last(where: \.isWaitingForUser) {
             return extra
         }
-        if let loaded = loadedSteps.last(where: {
+        if let loaded = activeLoadedWaitings.last(where: {
             $0.isWaitingForUser && $0.effectiveRequestedInteraction != nil
         }) {
             return loaded
         }
-        if let loadedFallback = loadedSteps.last(where: \.isWaitingForUser) {
+        if let loadedFallback = activeLoadedWaitings.last(where: \.isWaitingForUser) {
             return loadedFallback
         }
         if let fromSummary = summaryWaitings.last(where: \.isWaitingForUser) {
@@ -3690,6 +3702,18 @@ extension AntigravitySessionStore {
                 summaries[sumIdx].updatedAt = Date()
             }
             return
+        }
+
+        if let existingExtra = pendingSubagentWaitingStepsByCascadeId[cid], !existingExtra.isEmpty {
+            let remainingExtra = existingExtra.filter { ws in
+                ws.waitingInteractionKey != targetStep.waitingInteractionKey
+                    && (ws.isSubagentWaitingStep || ws.stepIndex != targetStep.stepIndex)
+            }
+            if remainingExtra.isEmpty {
+                pendingSubagentWaitingStepsByCascadeId.removeValue(forKey: cid)
+            } else if remainingExtra != existingExtra {
+                pendingSubagentWaitingStepsByCascadeId[cid] = remainingExtra
+            }
         }
 
         var steps = stepsByCascadeId[cid] ?? []

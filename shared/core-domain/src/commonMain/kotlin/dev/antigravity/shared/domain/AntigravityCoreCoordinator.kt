@@ -11904,7 +11904,7 @@ public class AntigravityCoreCoordinator(
                 markLaunchResumeMilestone(LaunchResumeTimeline.STAGE_CHAT_FIRST_CONTENT, targetUuid)
                 markLaunchResumeMilestone(LaunchResumeTimeline.STAGE_LATEST_READY, targetUuid)
                 val derivedRun = derivedTerminalRunStatus(synced)
-                val syncedWaitings = synced.filter { it.isWaitingForUser }
+                val syncedWaitings = CascadeStep.activeMainWaitingSteps(synced)
                 _liveChatUpdates.tryEmit(
                     AgentStateLiveUpdate(
                         cascadeId = activeCid,

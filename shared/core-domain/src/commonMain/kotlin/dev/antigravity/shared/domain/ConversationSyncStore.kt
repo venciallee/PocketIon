@@ -2094,7 +2094,10 @@ public class ConversationSyncStore(
         } else {
             CascadeStep.activeMainWaitingSteps(steps, ignoringOptimisticStepIndices).lastOrNull()
         }
-        val extraWaitingSteps = pendingWaitingSteps.filter { it.isWaitingForUser }
+        val extraWaitingSteps = pendingWaitingSteps.filter { ws ->
+            ws.isWaitingForUser &&
+                !CascadeStep.isResolvedOrSupersededMainWaitingStep(ws, steps, ignoringOptimisticStepIndices)
+        }
         val hasActiveTrailingStep = CascadeStep.hasActiveTrailingStep(steps)
         val hasFreshActiveTrailingStep = CascadeStep.hasFreshActiveTrailingStep(steps, nowEpochMs = currentTimeMillis())
         val upperRun = runStatus?.uppercase().orEmpty()

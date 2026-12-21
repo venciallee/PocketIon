@@ -865,7 +865,11 @@ fun CascadeChatScreen(
         val fromChat = chatState.pendingSubagentWaitingStepsByCascadeId[activeCascadeId].orEmpty()
         val fromSummary = activeSummary?.pendingWaitingSteps.orEmpty()
         (fromChat + fromSummary)
-            .filter { it.isWaitingForUser && (it.isSubagentWaitingStep || it.waitingInteractionKey !in mainKeys) }
+            .filter { ws ->
+                ws.isWaitingForUser &&
+                    !CascadeStep.isResolvedOrSupersededMainWaitingStep(ws, chatState.activeSteps, pendingOptimisticStepIndices) &&
+                    (ws.isSubagentWaitingStep || ws.waitingInteractionKey !in mainKeys)
+            }
             .distinctBy { it.waitingInteractionKey }
     }
     val pendingSubagentWaitingSteps = remember(pendingExtraWaitingSteps) {
