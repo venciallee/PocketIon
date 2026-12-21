@@ -964,4 +964,27 @@ class ChatConsistencyAndProjectionPolicyTest {
         assertEquals(HistoryPaginationPhase.IDLE, topStateWithGap.phase)
         assertFalse(topStateWithGap.shouldShowExhaustedEarliest)
     }
+
+    @Test
+    fun floatingPillSuppressedDuringActiveSendOrSteerWhenMessagesVisible() {
+        val pillWhileSending = resolveAndroidChatFloatingPillKind(
+            isPullRefreshing = false,
+            isOfflineReconnectingTopLevel = false,
+            hasPendingDraft = false,
+            isVerificationMode = false,
+            isUnsentLocalDraft = false,
+            hasPairedOrConnectedBackend = true,
+            isConnected = true,
+            isConnecting = false,
+            isLoadingInitialChat = true,
+            isSyncingLatestSteps = true,
+            isCascadeStreaming = true,
+            hasPendingWaitingStep = false,
+            hasDisplayItems = true,
+            hasUnansweredLatestUserTurn = true,
+            isAwaitingHistoricalPrefix = false,
+            isSendingActiveMessage = true,
+        )
+        assertEquals(AndroidChatFloatingPillKind.NONE, pillWhileSending)
+    }
 }

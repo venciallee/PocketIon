@@ -1200,6 +1200,72 @@ final class MessageDeliveryConsistencyTests: XCTestCase {
         XCTAssertTrue(store.isInPlaceCascadeMigration(from: draftId, to: serverId))
         XCTAssertFalse(store.isInPlaceCascadeMigration(from: "other-chat", to: serverId))
     }
+
+    @MainActor
+    func testSendAndSteerOnTailHydratedSparseChatNeverFlashLoadingOrSyncingLatest() {
+        let store = makeTestStore()
+        let cid = "cas-sparse-tail-loading"
+        let tailSteps: [CascadeStep] = [
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 40,
+                type: .userInput,
+                status: .done,
+                userInput: "Earlier user message"
+            ),
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 41,
+                type: .plannerResponse,
+                status: .done,
+                plannerResponse: PlannerResponsePayload(response: "Earlier assistant reply")
+            ),
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 43, // Intentional sparse gap at 42
+                type: .plannerResponse,
+                status: .done,
+                plannerResponse: PlannerResponsePayload(response: "Follow-up reply after sparse step")
+            )
+        ]
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Tail Hydrated Chat",
+                projectSlug: "demo",
+                workspaceUri: "file:///Users/dev/demo",
+                branchName: "main",
+                status: .done,
+                stepCount: 44
+            )
+        ]
+        store.stepsByCascadeId[cid] = tailSteps
+        store.activeCascadeId = cid
+        store.pendingPrioritizedRefreshCascadeId = cid
+        store.isLoadingSteps = true
+        store.isSyncingLatestSteps = true
+
+        // 1. Send message clears stale loading/syncing & pendingPrioritizedRefreshCascadeId
+        store.composerDraftText = "Check this"
+        XCTAssertTrue(store.sendCurrentDraft(bypassStreamingQueue: true))
+        XCTAssertNil(store.pendingPrioritizedRefreshCascadeId)
+        XCTAssertFalse(store.isLoadingSteps, "Send on tail-hydrated sparse chat must clear isLoadingSteps")
+        XCTAssertFalse(store.isSyncingLatestSteps, "Send must clear isSyncingLatestSteps")
+
+        // 2. Post-send syncStepsForCascade must not re-flash loading or syncing latest
+        store.pendingPrioritizedRefreshCascadeId = cid
+        store.syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: false, showLatestSyncIndicator: true)
+        XCTAssertFalse(store.isLoadingSteps, "Post-send sync must not flash isLoadingSteps on sparse tail")
+        XCTAssertFalse(store.isSyncingLatestSteps, "Post-send sync must not flash isSyncingLatestSteps")
+        XCTAssertNil(store.pendingPrioritizedRefreshCascadeId)
+
+        // 3. Mid-turn Steer also keeps loading/syncing indicators suppressed
+        store.composerDraftText = "Steer note"
+        XCTAssertTrue(store.sendCurrentDraft(bypassStreamingQueue: true, deliveryStrategyOverride: .nextInvocation))
+        store.syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: false, showLatestSyncIndicator: true)
+        XCTAssertFalse(store.isLoadingSteps, "Post-steer sync must not flash isLoadingSteps")
+        XCTAssertFalse(store.isSyncingLatestSteps, "Post-steer sync must not flash isSyncingLatestSteps")
+    }
 }
 
 private struct SeededRandom {

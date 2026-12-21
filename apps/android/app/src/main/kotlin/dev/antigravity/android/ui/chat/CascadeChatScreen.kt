@@ -3580,6 +3580,7 @@ fun CascadeChatScreen(
             hasDisplayItems = displayItems.isNotEmpty(),
             hasUnansweredLatestUserTurn = CascadeStep.hasUnansweredLatestUserTurn(chatState.activeSteps),
             isAwaitingHistoricalPrefix = isAwaitingHistoricalPrefix,
+            isSendingActiveMessage = activeCascadeId in chatState.inFlightSendCascadeIds,
         )
         val isShowingHistoryLoadPill = floatingPillKind != AndroidChatFloatingPillKind.NONE
         val activeFloatingPillTitle: String? = when (floatingPillKind) {

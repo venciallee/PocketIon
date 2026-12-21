@@ -423,6 +423,9 @@ public struct CascadeChatViewController: View {
         if store.isUnsentLocalNewConversation(store.activeCascadeId) {
             return false
         }
+        if !store.displayItems.isEmpty && store.isSendingActiveMessage {
+            return false
+        }
         if isActivelyConnectingForChat || store.isSyncingLatestSteps {
             return true
         }

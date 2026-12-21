@@ -815,12 +815,14 @@ internal fun resolveAndroidChatFloatingPillKind(
     hasDisplayItems: Boolean,
     hasUnansweredLatestUserTurn: Boolean,
     isAwaitingHistoricalPrefix: Boolean,
+    isSendingActiveMessage: Boolean = false,
 ): AndroidChatFloatingPillKind {
     if (isPullRefreshing ||
         isOfflineReconnectingTopLevel ||
         hasPendingDraft ||
         isVerificationMode ||
-        isUnsentLocalDraft
+        isUnsentLocalDraft ||
+        (hasDisplayItems && isSendingActiveMessage)
     ) {
         return AndroidChatFloatingPillKind.NONE
     }
