@@ -4242,6 +4242,10 @@ public struct AgentsSidebarDrawerPanelView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier(isSticky ? "sticky-sidebar-section-recents" : "project-header-\(recentsGroupId)")
+            .contentShape(
+                .contextMenuPreview,
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
             .contextMenu {
                 Button {
                     if let onOpenConversation {
@@ -4253,6 +4257,13 @@ public struct AgentsSidebarDrawerPanelView: View {
                 } label: {
                     Label(lang.t("New Conversation", "新建对话"), systemImage: "plus.bubble")
                 }
+            } preview: {
+                CompactContextPreviewCard(
+                    title: recentsDisplayName,
+                    subtitle: lang.t("\(recentsCount) conversations", "\(recentsCount) 个对话"),
+                    systemImage: "clock.fill",
+                    accentSlot: .neutral
+                )
             }
 
             Button(action: toggleAction) {
@@ -4577,6 +4588,10 @@ public struct AgentsSidebarDrawerPanelView: View {
             .buttonStyle(.plain)
             .accessibilityValue(group.isCloud ? "cloud" : "local")
             .accessibilityIdentifier(isSticky ? "sticky-project-header-\(group.id)" : "project-header-\(group.id)")
+            .contentShape(
+                .contextMenuPreview,
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
             .contextMenu {
                 Button {
                     withAnimation(.snappy(duration: 0.2)) {
@@ -4626,6 +4641,15 @@ public struct AgentsSidebarDrawerPanelView: View {
                         Label(lang.t("Reveal in Finder on Mac", "在 Mac 访达中显示"), systemImage: "laptopcomputer")
                     }
                 }
+            } preview: {
+                CompactContextPreviewCard(
+                    title: group.displayName,
+                    subtitle: cleanHostSubline.isEmpty
+                        ? lang.t("\(group.conversations.count) conversations", "\(group.conversations.count) 个对话")
+                        : cleanHostSubline,
+                    systemImage: group.isCloud ? "cloud.fill" : "folder.fill",
+                    accentSlot: group.isCloud ? .ionBlue : .amber
+                )
             }
 
             if !group.conversations.isEmpty {

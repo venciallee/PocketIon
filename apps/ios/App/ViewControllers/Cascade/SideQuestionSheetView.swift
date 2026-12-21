@@ -87,12 +87,21 @@ public struct SideQuestionSheetView: View {
                                             variant: .assistant,
                                             store: store
                                         )
+                                        .contentShape(
+                                            .contextMenuPreview,
+                                            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+                                        )
                                         .contextMenu {
                                             Button {
                                                 MarkdownClipboardHelper.copyText(msg.text)
                                             } label: {
                                                 Label(lang.t("Copy", "复制"), systemImage: "doc.on.doc")
                                             }
+                                        } preview: {
+                                            ChatMessageContextPreviewCard(
+                                                style: .assistant,
+                                                text: ChatMessageContextPreviewFormatter.assistantExcerpt(from: msg.text)
+                                            )
                                         }
 
                                         if msg.id == lastAssistantId {

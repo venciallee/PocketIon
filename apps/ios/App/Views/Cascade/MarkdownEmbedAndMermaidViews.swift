@@ -371,6 +371,10 @@ internal struct MarkdownAgentEmbedCardView: View {
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 .layoutPriority(0)
+                .contentShape(
+                    .contextMenuPreview,
+                    RoundedRectangle(cornerRadius: PocketIonRadii.chip, style: .continuous)
+                )
                 .contextMenu {
                     if !displayPath.isEmpty {
                         Button {
@@ -379,6 +383,14 @@ internal struct MarkdownAgentEmbedCardView: View {
                             Label(lang.t("Copy Path", "复制路径"), systemImage: "doc.on.doc")
                         }
                     }
+                } preview: {
+                    CompactContextPreviewCard(
+                        title: displayTitle,
+                        subtitle: displayPath,
+                        subtitleIsMonospaced: true,
+                        systemImage: "doc.text.fill",
+                        accentSlot: .neutral
+                    )
                 }
 
                 Spacer(minLength: PocketIonSpacing.s6)

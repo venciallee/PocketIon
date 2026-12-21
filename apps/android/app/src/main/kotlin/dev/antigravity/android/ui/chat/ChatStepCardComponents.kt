@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -139,9 +140,11 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
@@ -697,6 +700,7 @@ private fun UserInputStepView(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     var userMenuExpanded by remember(step.id) { mutableStateOf(false) }
+    var userMenuAnchorOffset by remember(step.id) { mutableStateOf(Offset.Zero) }
 
     val imageMedia = remember(step.attachedMedia) { step.attachedMedia.filter { it.isImage } }
     val nonImageMedia = remember(step.attachedMedia) {
@@ -889,9 +893,10 @@ private fun UserInputStepView(
                                 .clip(bubbleShape)
                                 .pointerInput(isQueued, copyableText, canRevert) {
                                     detectTapGestures(
-                                        onLongPress = {
+                                        onLongPress = { offset ->
                                             if (!isQueued && (!copyableText.isNullOrBlank() || canRevert)) {
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                userMenuAnchorOffset = offset
                                                 userMenuExpanded = true
                                             }
                                         },
@@ -995,13 +1000,21 @@ private fun UserInputStepView(
                             }
                         }
                         }
-                        DropdownMenu(
-                            expanded = userMenuExpanded,
-                            onDismissRequest = { userMenuExpanded = false },
-                            containerColor = colors.surfacePopover,
-                            shape = RoundedCornerShape(style.radii.card),
-                            border = BorderStroke(1.dp, colors.cardBorder),
+                        Box(
+                            modifier = Modifier.offset {
+                                IntOffset(
+                                    userMenuAnchorOffset.x.roundToInt(),
+                                    userMenuAnchorOffset.y.roundToInt(),
+                                )
+                            },
                         ) {
+                            DropdownMenu(
+                                expanded = userMenuExpanded,
+                                onDismissRequest = { userMenuExpanded = false },
+                                containerColor = colors.surfacePopover,
+                                shape = RoundedCornerShape(style.radii.card),
+                                border = BorderStroke(1.dp, colors.cardBorder),
+                            ) {
                             if (!copyableText.isNullOrBlank()) {
                                 DropdownMenuItem(
                                     text = {
@@ -1073,6 +1086,7 @@ private fun UserInputStepView(
                                     modifier = Modifier.testTag("menu-user-rewind-${step.stepIndex}"),
                                 )
                             }
+                        }
                         }
                     }
                 }
@@ -3769,6 +3783,7 @@ private fun PlannerResponseStepView(
                 formatChatRelativeTime(epochMs = step.createdAtEpochMs, language = lang)
             }
             var olderReplyMenuExpanded by remember(step.id) { mutableStateOf(false) }
+            var olderReplyMenuAnchorOffset by remember(step.id) { mutableStateOf(Offset.Zero) }
 
             Box(
                 modifier = Modifier
@@ -3777,8 +3792,9 @@ private fun PlannerResponseStepView(
                         if (!isLatestAssistantReply && !isStepActivelyStreaming) {
                             Modifier.pointerInput(step.id) {
                                 detectTapGestures(
-                                    onLongPress = {
+                                    onLongPress = { offset ->
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        olderReplyMenuAnchorOffset = offset
                                         olderReplyMenuExpanded = true
                                     },
                                 )
@@ -3801,13 +3817,21 @@ private fun PlannerResponseStepView(
                     },
                 )
                 if (!isLatestAssistantReply && !isStepActivelyStreaming) {
-                    DropdownMenu(
-                        expanded = olderReplyMenuExpanded,
-                        onDismissRequest = { olderReplyMenuExpanded = false },
-                        containerColor = colors.surfacePopover,
-                        shape = RoundedCornerShape(style.radii.card),
-                        border = BorderStroke(1.dp, colors.cardBorder),
+                    Box(
+                        modifier = Modifier.offset {
+                            IntOffset(
+                                olderReplyMenuAnchorOffset.x.roundToInt(),
+                                olderReplyMenuAnchorOffset.y.roundToInt(),
+                            )
+                        },
                     ) {
+                        DropdownMenu(
+                            expanded = olderReplyMenuExpanded,
+                            onDismissRequest = { olderReplyMenuExpanded = false },
+                            containerColor = colors.surfacePopover,
+                            shape = RoundedCornerShape(style.radii.card),
+                            border = BorderStroke(1.dp, colors.cardBorder),
+                        ) {
                         DropdownMenuItem(
                             text = { Text(tr("Copy", "复制"), style = style.typography.bodyMedium, color = colors.inkReading) },
                             leadingIcon = { Icon(Icons.Rounded.ContentCopy, null, tint = colors.inkSecondary, modifier = Modifier.size(16.dp)) },
@@ -3848,6 +3872,7 @@ private fun PlannerResponseStepView(
                                 },
                                 modifier = Modifier.testTag("menu-assistant-bad-${step.stepIndex}"),
                             )
+                        }
                         }
                     }
                 }

@@ -2006,7 +2006,7 @@ public struct CascadeChatViewController: View {
             let isLatestAssistantReply,
             _
         ):
-            CascadeStepCellView(
+            let stepCell = CascadeStepCellView(
                 store: store,
                 step: step,
                 isTargetHostOnline: isTargetHostOnline,
@@ -2021,93 +2021,124 @@ public struct CascadeChatViewController: View {
                     pendingRevertStep = step
                 }
             )
-            .contextMenu {
-                if step.type == .userInput {
-                    if let userText = step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines), !userText.isEmpty {
-                        Button {
-                            MarkdownClipboardHelper.copyText(userText)
-                        } label: {
-                            Label(lang.t("Copy", "复制"), systemImage: "doc.on.doc")
-                        }
-                        Button {
-                            store.composerDraftText = userText
-                        } label: {
-                            Label(lang.t("Edit", "编辑"), systemImage: "pencil")
-                        }
-                    }
-                    if store.isStepRevertible(
-                        step,
-                        isCloudConversation: isCloudConversation
-                    ) {
-                        Button(role: .destructive) {
-                            pendingRevertStep = step
-                        } label: {
-                            Label(lang.t("Rewind", "回退"), systemImage: "arrow.uturn.backward")
-                        }
-                    }
-                } else {
-                    if let responseText = step.plannerResponse?.response, !responseText.isEmpty {
-                        Button {
-                            MarkdownClipboardHelper.copyText(responseText)
-                        } label: {
-                            Label(lang.t("Copy", "复制"), systemImage: "doc.on.doc")
-                        }
-                        Button {
-                            store.composerDraftText += (store.composerDraftText.isEmpty ? "" : "\n") + "> \(String(responseText.prefix(240)))\n"
-                        } label: {
-                            Label(lang.t("Quote in Reply", "引用回复"), systemImage: "text.quote")
-                        }
-                    }
-                    if showAssistantFooter,
-                       (step.type == .plannerResponse || step.type == .notifyUser),
-                       let responseText = step.plannerResponse?.response,
-                       !responseText.isEmpty,
-                       step.status != .inProgress,
-                       step.status != .pending,
-                       step.status != .error {
-                        Button {
-                            store.toggleStepFeedback(for: step, kind: .positive)
-                        } label: {
-                            Label(
-                                lang.t("Good", "赞"),
-                                systemImage: currentFeedback == .positive ? "hand.thumbsup.fill" : "hand.thumbsup"
-                            )
-                        }
-                        Button {
-                            store.toggleStepFeedback(for: step, kind: .negative)
-                        } label: {
-                            Label(
-                                lang.t("Bad", "踩"),
-                                systemImage: currentFeedback == .negative ? "hand.thumbsdown.fill" : "hand.thumbsdown"
-                            )
-                        }
-                        if store.canForkStep(
-                            step,
-                            isCloudConversation: isCloudConversation,
-                            isStepActivelyStreaming: false
-                        ) {
-                            Menu {
-                                ForEach(ForkConversationResult.availableTargets(hasWorkspace: hasWorkspace), id: \.self) { target in
+            Group {
+                if ChatMessageContextPreviewFormatter.isConversationalContextMenuStepType(step.type) {
+                    stepCell
+                        .contentShape(
+                            .contextMenuPreview,
+                            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+                        )
+                        .contextMenu {
+                            if step.type == .userInput {
+                                if let userText = step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines), !userText.isEmpty {
                                     Button {
-                                        store.forkConversation(fromStep: step, target: target)
+                                        MarkdownClipboardHelper.copyText(userText)
+                                    } label: {
+                                        Label(lang.t("Copy", "复制"), systemImage: "doc.on.doc")
+                                    }
+                                    Button {
+                                        store.composerDraftText = userText
+                                    } label: {
+                                        Label(lang.t("Edit", "编辑"), systemImage: "pencil")
+                                    }
+                                }
+                                if store.isStepRevertible(
+                                    step,
+                                    isCloudConversation: isCloudConversation
+                                ) {
+                                    Button(role: .destructive) {
+                                        pendingRevertStep = step
+                                    } label: {
+                                        Label(lang.t("Rewind", "回退"), systemImage: "arrow.uturn.backward")
+                                    }
+                                }
+                            } else {
+                                if let responseText = step.plannerResponse?.response, !responseText.isEmpty {
+                                    Button {
+                                        MarkdownClipboardHelper.copyText(responseText)
+                                    } label: {
+                                        Label(lang.t("Copy", "复制"), systemImage: "doc.on.doc")
+                                    }
+                                    Button {
+                                        store.composerDraftText += (store.composerDraftText.isEmpty ? "" : "\n") + "> \(String(responseText.prefix(240)))\n"
+                                    } label: {
+                                        Label(lang.t("Quote in Reply", "引用回复"), systemImage: "text.quote")
+                                    }
+                                }
+                                if showAssistantFooter,
+                                   (step.type == .plannerResponse || step.type == .notifyUser),
+                                   let responseText = step.plannerResponse?.response,
+                                   !responseText.isEmpty,
+                                   step.status != .inProgress,
+                                   step.status != .pending,
+                                   step.status != .error {
+                                    Button {
+                                        store.toggleStepFeedback(for: step, kind: .positive)
                                     } label: {
                                         Label(
-                                            target == .newWorktree
-                                                ? lang.t("Fork in New Git Worktree", "在新的 Git Worktree 中分叉")
-                                                : lang.t("Fork in Current Folder", "在当前文件夹中分叉"),
-                                            systemImage: target == .newWorktree ? "arrow.triangle.branch" : "folder"
+                                            lang.t("Good", "赞"),
+                                            systemImage: currentFeedback == .positive ? "hand.thumbsup.fill" : "hand.thumbsup"
                                         )
                                     }
-                                    .disabled(isForkingConversation)
+                                    Button {
+                                        store.toggleStepFeedback(for: step, kind: .negative)
+                                    } label: {
+                                        Label(
+                                            lang.t("Bad", "踩"),
+                                            systemImage: currentFeedback == .negative ? "hand.thumbsdown.fill" : "hand.thumbsdown"
+                                        )
+                                    }
+                                    if store.canForkStep(
+                                        step,
+                                        isCloudConversation: isCloudConversation,
+                                        isStepActivelyStreaming: false
+                                    ) {
+                                        Menu {
+                                            ForEach(ForkConversationResult.availableTargets(hasWorkspace: hasWorkspace), id: \.self) { target in
+                                                Button {
+                                                    store.forkConversation(fromStep: step, target: target)
+                                                } label: {
+                                                    Label(
+                                                        target == .newWorktree
+                                                            ? lang.t("Fork in New Git Worktree", "在新的 Git Worktree 中分叉")
+                                                            : lang.t("Fork in Current Folder", "在当前文件夹中分叉"),
+                                                        systemImage: target == .newWorktree ? "arrow.triangle.branch" : "folder"
+                                                    )
+                                                }
+                                                .disabled(isForkingConversation)
+                                            }
+                                        } label: {
+                                            Label(
+                                                lang.t("Fork", "分叉"),
+                                                systemImage: "arrow.triangle.branch"
+                                            )
+                                        }
+                                    }
                                 }
-                            } label: {
-                                Label(
-                                    lang.t("Fork", "分叉"),
-                                    systemImage: "arrow.triangle.branch"
+                            }
+                        } preview: {
+                            if step.type == .userInput {
+                                ChatMessageContextPreviewCard(
+                                    style: .user,
+                                    text: ChatMessageContextPreviewFormatter.userExcerpt(
+                                        promptText: step.userInput,
+                                        contextChips: step.attachedMentions,
+                                        userInputItems: step.userInputItems,
+                                        attachmentCount: step.attachedMedia.count,
+                                        isChinese: lang == .zhHans
+                                    )
+                                )
+                            } else {
+                                ChatMessageContextPreviewCard(
+                                    style: .assistant,
+                                    text: ChatMessageContextPreviewFormatter.assistantExcerpt(
+                                        from: step.plannerResponse?.response ?? ""
+                                    )
                                 )
                             }
                         }
-                    }
+                } else {
+                    stepCell
                 }
             }
             .padding(.top, isFirstRow ? 0 : 9)

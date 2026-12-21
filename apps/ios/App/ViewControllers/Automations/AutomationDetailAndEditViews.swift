@@ -546,21 +546,36 @@ public struct AutomationDetailView: View {
         .accessibilityIdentifier("automation-run-row-\(run.id)")
 
         if let cid = targetCascadeId, !cid.isEmpty {
-            Button {
+            let rowButton = Button {
                 AntigravityHaptics.selection()
                 store.selectCascade(cid)
             } label: {
                 rowView
             }
             .buttonStyle(.plain)
-            .contextMenu {
-                if run.status == .failed {
-                    Button {
-                        store.retryAutomationRun(automationId: item.id, runId: run.id)
-                    } label: {
-                        Label(lang.t("Retry", "重试"), systemImage: "arrow.clockwise")
+
+            if run.status == .failed {
+                rowButton
+                    .contentShape(
+                        .contextMenuPreview,
+                        RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+                    )
+                    .contextMenu {
+                        Button {
+                            store.retryAutomationRun(automationId: item.id, runId: run.id)
+                        } label: {
+                            Label(lang.t("Retry", "重试"), systemImage: "arrow.clockwise")
+                        }
+                    } preview: {
+                        CompactContextPreviewCard(
+                            title: rowHeader,
+                            subtitle: summaryText,
+                            systemImage: "exclamationmark.triangle.fill",
+                            accentSlot: .coral
+                        )
                     }
-                }
+            } else {
+                rowButton
             }
         } else {
             rowView

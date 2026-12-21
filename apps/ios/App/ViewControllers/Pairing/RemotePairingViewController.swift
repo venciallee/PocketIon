@@ -1270,6 +1270,10 @@ public struct RemotePairingViewController: View {
             }
         }
         .pocketIonSelectableRowBackground(isSelected: isSelected)
+        .contentShape(
+            .contextMenuPreview,
+            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+        )
         .contextMenu {
             if !isInstOnline && !isDeletingThisHost {
                 Button(role: .destructive) {
@@ -1278,6 +1282,13 @@ public struct RemotePairingViewController: View {
                     Label(lang.t("Remove Offline Host", "移除离线主机"), systemImage: "trash")
                 }
             }
+        } preview: {
+            CompactContextPreviewCard(
+                title: inst.name,
+                subtitle: subtitle,
+                systemImage: hostSymbol,
+                accentSlot: state.hostStatusSlot()
+            )
         }
     }
 

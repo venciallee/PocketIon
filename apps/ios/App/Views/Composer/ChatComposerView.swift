@@ -1158,6 +1158,7 @@ public struct ChatComposerView: View {
                 ) {
                     openComposerSheet(.queuedMessages)
                 }
+                .contentShape(.contextMenuPreview, Capsule())
                 .contextMenu {
                     Button {
                         AntigravityHaptics.selection()
@@ -1476,6 +1477,7 @@ public struct ChatComposerView: View {
         ) {
             handleTrailingAction()
         }
+        .contentShape(.contextMenuPreview, Circle())
         .contextMenu {
             if mode == .mic {
                 Section(lang.t("Voice Dictation Language", "语音识别语言")) {

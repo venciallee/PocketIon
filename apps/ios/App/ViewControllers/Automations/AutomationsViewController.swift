@@ -858,6 +858,10 @@ public struct AutomationsViewController: View {
             }
         }
         .buttonStyle(.plain)
+        .contentShape(
+            .contextMenuPreview,
+            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+        )
         .contextMenu {
             Button {
                 store.triggerAutomationNow(item.id)
@@ -875,6 +879,13 @@ public struct AutomationsViewController: View {
             } label: {
                 Label(lang.t("Delete", "删除"), systemImage: "trash")
             }
+        } preview: {
+            CompactContextPreviewCard(
+                title: item.title,
+                subtitle: compactScheduleSubtitle(for: item),
+                systemImage: "clock.fill",
+                accentSlot: .violet
+            )
         }
         .accessibilityIdentifier("automation-card-\(item.id)")
     }
@@ -891,6 +902,10 @@ public struct AutomationsViewController: View {
             )
         }
         .buttonStyle(.plain)
+        .contentShape(
+            .contextMenuPreview,
+            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+        )
         .contextMenu {
             Button {
                 store.restartAutomation(item.id)
@@ -908,6 +923,13 @@ public struct AutomationsViewController: View {
             } label: {
                 Label(lang.t("Delete", "删除"), systemImage: "trash")
             }
+        } preview: {
+            CompactContextPreviewCard(
+                title: item.title,
+                subtitle: compactScheduleSubtitle(for: item),
+                systemImage: "bolt.fill",
+                accentSlot: item.needsReview ? .amber : .emerald
+            )
         }
         .accessibilityIdentifier("automation-card-\(item.id)")
     }
@@ -934,6 +956,10 @@ public struct AutomationsViewController: View {
             }
             .buttonStyle(.plain)
         }
+        .contentShape(
+            .contextMenuPreview,
+            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+        )
         .contextMenu {
             Button {
                 store.resumeAutomation(item.id)
@@ -946,6 +972,13 @@ public struct AutomationsViewController: View {
             } label: {
                 Label(lang.t("Delete", "删除"), systemImage: "trash")
             }
+        } preview: {
+            CompactContextPreviewCard(
+                title: item.title,
+                subtitle: compactScheduleSubtitle(for: item),
+                systemImage: "clock.fill",
+                accentSlot: .neutral
+            )
         }
         .accessibilityIdentifier("automation-card-\(item.id)")
     }
