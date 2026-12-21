@@ -1636,7 +1636,9 @@ public struct CascadeChatViewController: View {
                 let isExpanded,
                 let isTrailingItem
             ):
-                let isActivelyStreamingTrailing = isTrailingItem && (store.isCascadeStreamingForDisplay || isTurnWaitingForApproval)
+                // Waiting turns are paused for user approval: keep prior steps folded behind the
+                // "Worked for" header directly above the amber "Waiting for you" row (Android parity).
+                let isActivelyStreamingTrailing = isTrailingItem && store.isCascadeStreamingForDisplay && !isTurnWaitingForApproval
                 entries.append(
                     .evidenceGroupHeader(
                         groupId: groupId,
