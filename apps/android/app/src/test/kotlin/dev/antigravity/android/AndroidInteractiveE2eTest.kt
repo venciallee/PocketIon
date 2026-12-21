@@ -12832,4 +12832,158 @@ class AndroidInteractiveE2eTest {
             kotlinx.coroutines.runBlocking { coordinator.close() }
         }
     }
+
+    @Test
+    fun atc_homeHostMenuHidesSyncNowWhenOnlineAndPullToRefreshSyncsHome() {
+        val server = java.net.ServerSocket(0)
+        val serverRunning = java.util.concurrent.atomic.AtomicBoolean(true)
+        val returnRunningTask = java.util.concurrent.atomic.AtomicBoolean(false)
+        val trajectoryCalls = java.util.concurrent.atomic.AtomicInteger(0)
+
+        val serverThread = Thread {
+            while (serverRunning.get()) {
+                val socket = try {
+                    server.accept()
+                } catch (_: Throwable) {
+                    break
+                }
+                Thread {
+                    socket.use { conn ->
+                        try {
+                            conn.soTimeout = 5_000
+                            val input = java.io.BufferedInputStream(conn.getInputStream())
+                            val headerBytes = java.io.ByteArrayOutputStream()
+                            var prev3 = 0
+                            var prev2 = 0
+                            var prev1 = 0
+                            while (true) {
+                                val b = input.read()
+                                if (b == -1) return@use
+                                headerBytes.write(b)
+                                if (prev3 == '\r'.code && prev2 == '\n'.code && prev1 == '\r'.code && b == '\n'.code) {
+                                    break
+                                }
+                                prev3 = prev2
+                                prev2 = prev1
+                                prev1 = b
+                            }
+                            val headerText = headerBytes.toString("UTF-8")
+                            val firstLine = headerText.lineSequence().firstOrNull().orEmpty()
+                            val path = firstLine.split(" ").getOrNull(1).orEmpty().substringBefore('?')
+                            var contentLength = 0
+                            for (line in headerText.lineSequence().drop(1)) {
+                                if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                                    contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                                }
+                            }
+                            if (contentLength > 0) {
+                                var remaining = contentLength
+                                val sink = ByteArray(minOf(remaining, 4096))
+                                while (remaining > 0) {
+                                    val read = input.read(sink, 0, minOf(remaining, sink.size))
+                                    if (read <= 0) break
+                                    remaining -= read
+                                }
+                            }
+
+                            val bodyText = when {
+                                path.endsWith("/GetAllCascadeTrajectories") -> {
+                                    trajectoryCalls.incrementAndGet()
+                                    if (returnRunningTask.get()) {
+                                        """{"trajectorySummaries":{"cascade-home-pull-1":{"summary":"Home pull synced task","stepCount":2,"status":"CASCADE_RUN_STATUS_RUNNING","workspaces":[{"workspaceFolderAbsoluteUri":"file:///Users/dev/sample-svc"}]}}}"""
+                                    } else {
+                                        """{"trajectorySummaries":{}}"""
+                                    }
+                                }
+                                path.endsWith("/GetWorkspaceInfos") ->
+                                    """{"workspaceInfos":[{"workspaceUri":"file:///Users/dev/sample-svc","gitRootUri":"file:///Users/dev/sample-svc"}]}"""
+                                path.endsWith("/GetUserStatus") ->
+                                    """{"serverInfo":{"version":"v2.38.0"}}"""
+                                path.endsWith("/ListProjects") ->
+                                    """{"projects":[]}"""
+                                else -> """{}"""
+                            }
+                            val bodyBytes = bodyText.toByteArray(Charsets.UTF_8)
+                            val responseHeaders = (
+                                "HTTP/1.1 200 OK\r\n" +
+                                    "Content-Type: application/json\r\n" +
+                                    "Content-Length: ${bodyBytes.size}\r\n" +
+                                    "Connection: close\r\n\r\n"
+                                ).toByteArray(Charsets.UTF_8)
+                            val out = conn.getOutputStream()
+                            out.write(responseHeaders)
+                            out.write(bodyBytes)
+                            out.flush()
+                        } catch (_: Throwable) {
+                            // Ignore transient socket close during test teardown
+                        }
+                    }
+                }.apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        val coordinator = AntigravityCoreCoordinator(
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+        try {
+            coordinator.isVerificationMode = false
+            val handshake = kotlinx.coroutines.runBlocking {
+                coordinator.connectDirectLan(
+                    endpointUrlString = "http://127.0.0.1:${server.localPort}",
+                    csrfToken = "test-csrf",
+                    hostName = "Dev Studio",
+                    startSummaryStream = false,
+                )
+            }
+            assertTrue("Direct LAN handshake must succeed", handshake.isSelectedHostOnline)
+
+            composeRule.setContent {
+                AntigravityTheme {
+                    dev.antigravity.android.ui.home.AgentsHomeScreen(
+                        coordinator = coordinator,
+                        onOpenSidebar = {},
+                        onOpenConversation = {},
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            // 1. Top Host Switcher menu must NOT show "Sync Now" when online
+            composeRule.onNodeWithTag("host-switcher-pill").assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Sync Now", substring = true, useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithText("立即同步", substring = true, useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithTag("host-option-reconnect", useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithTag("host-option-all", useUnmergedTree = true).assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
+
+            // 2. Native pull-to-refresh on Home syncs fresh summaries even from calm Home state
+            val callsBeforePull = trajectoryCalls.get()
+            returnRunningTask.set(true)
+
+            composeRule.onNodeWithTag("home-pull-refresh").performTouchInput {
+                swipeDown(startY = height * 0.25f, endY = height * 0.90f, durationMillis = 300L)
+            }
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                trajectoryCalls.get() > callsBeforePull &&
+                    coordinator.syncState.value.summaries.any { it.cascadeId == "cascade-home-pull-1" }
+            }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("home-running-item-cascade-home-pull-1").assertIsDisplayed()
+            composeRule.onNodeWithText("Home pull synced task", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        } finally {
+            serverRunning.set(false)
+            runCatching { server.close() }
+            serverThread.join(1_000L)
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
 }

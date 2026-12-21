@@ -114,6 +114,12 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         return automationsRefreshCount
     }
 
+    func trajectoriesRefreshRequestCount() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return requestLog.filter { $0.contains(" GetAllCascadeTrajectories ") }.count
+    }
+
     func feedbackEventsSnapshot() -> [[String: String]] {
         lock.lock()
         defer { lock.unlock() }
@@ -4240,6 +4246,41 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(
             waitForTextContaining("Run this command?", in: app, timeout: 5),
             "Waiting rail must surface the approval panel"
+        )
+    }
+
+    /// Verifies that the online Home top Host Switcher menu omits "Sync ... Now"
+    /// and that native pull-to-refresh on Home triggers a live host sync.
+    func testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+
+        let app = launchLiveApp(serverPort: server.port)
+        let hostPill = app.buttons["host-switcher-pill"].firstMatch
+        XCTAssertTrue(hostPill.waitForExistence(timeout: 8), "Home host-switcher-pill must appear on launch")
+
+        // 1. Online top host menu omits "Sync ... Now" while keeping host scope choices.
+        hostPill.tap()
+        let allHostsOption = app.buttons["All Hosts (Cloud & Local)"].firstMatch
+        XCTAssertTrue(allHostsOption.waitForExistence(timeout: 5), "Host switcher menu must expose All Hosts")
+        let syncNowPredicate = NSPredicate(format: "label CONTAINS[c] %@ OR label CONTAINS %@", "Sync ", "立即同步")
+        XCTAssertFalse(
+            app.buttons.matching(syncNowPredicate).firstMatch.exists,
+            "Online Host Switcher menu must not show a Sync Now button"
+        )
+        allHostsOption.tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+
+        // 2. Platform-native pull-to-refresh on Home triggers a live trajectories sync.
+        let countBeforePull = server.trajectoriesRefreshRequestCount()
+        let pullStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.30))
+        let pullEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78))
+        pullStart.press(forDuration: 0.05, thenDragTo: pullEnd)
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 6.0) {
+                server.trajectoriesRefreshRequestCount() > countBeforePull
+            },
+            "Pull-to-refresh on Home must trigger a live GetAllCascadeTrajectories sync"
         )
     }
 }

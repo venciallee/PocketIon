@@ -147,4 +147,34 @@ extension AntigravitySessionStore {
         let ms = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
         refreshJournal.record("\(gesture) pull-end \(outcome) ms=\(ms) cancelled=\(Task.isCancelled) \(refreshEvidence(selectedHostScope))")
     }
+
+    /// Handles pull-to-refresh on the Home screen inside a store-owned task so SwiftUI
+    /// `.refreshable` gesture cancellation never aborts an in-flight sync or reconnect.
+    /// Uses the selected host scope's live sync state so pulling while offline triggers reconnect,
+    /// and pulling while online triggers a coalesced full sync.
+    public func refreshFromHomePull() async {
+        guard !isVerificationMode || hasPairedBackend || isLiveBackendConnected else { return }
+        guard hasPairedBackend else { return }
+        let scope = selectedHostScope
+        let gesture = String(UUID().uuidString.prefix(8))
+        let start = ProcessInfo.processInfo.systemUptime
+        refreshJournal.record("\(gesture) home-pull \(refreshEvidence(scope))")
+        let isScopeOnline = displaySyncState(for: scope) != .unavailable
+        let outcome: String
+        if isScopeOnline {
+            let task = ensureInFlightHostRefreshTask(scope, forceFullSync: true, gesture: gesture)
+            let reachable = await task.value
+            outcome = "reachable=\(reachable)"
+        } else {
+            refreshJournal.record("\(gesture) home-reconnect-start")
+            let reconnectTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.reconnectNow(userInitiated: true)
+            }
+            await reconnectTask.value
+            outcome = "reconnect-return"
+        }
+        let ms = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
+        refreshJournal.record("\(gesture) home-pull-end \(outcome) ms=\(ms) cancelled=\(Task.isCancelled) \(refreshEvidence(selectedHostScope))")
+    }
 }

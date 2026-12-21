@@ -126,6 +126,10 @@ public struct AgentsHomeViewController: View {
         !store.isVerificationMode || store.hasPairedBackend || store.isLiveBackendConnected
     }
 
+    private var isHomePullToRefreshEnabled: Bool {
+        usesLiveStoreData && store.hasPairedBackend
+    }
+
     private var waitingApprovalConversations: [CascadeSummary] {
         store.waitingApprovalSummaries(for: selectedHost, applyHostScope: usesLiveStoreData)
     }
@@ -415,8 +419,12 @@ public struct AgentsHomeViewController: View {
                     .padding(.horizontal, PocketIonSpacing.s16)
                     .padding(.bottom, PocketIonSpacing.s16)
                     .antigravityReadableContentWidth()
+                    .antigravityPullToRefreshStyle(isEnabled: isHomePullToRefreshEnabled)
                 }
-                .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+                .scrollBounceBehavior(isHomePullToRefreshEnabled ? .always : .basedOnSize, axes: .vertical)
+                .antigravityRefreshable(isEnabled: isHomePullToRefreshEnabled) {
+                    await store.refreshFromHomePull()
+                }
                 .antigravitySoftVerticalScrollEdges()
                 .antigravityDismissKeyboardOnTap(isEnabled: !isAutocompleteOpen)
                 .overlay(alignment: .bottom) {
@@ -1364,6 +1372,10 @@ private struct HomeComposerProjectSelectorBarView: View {
         !store.isVerificationMode || store.hasPairedBackend || store.isLiveBackendConnected
     }
 
+    private var isHomePullToRefreshEnabled: Bool {
+        usesLiveStoreData && store.hasPairedBackend
+    }
+
     private var selectedHostDisplayName: String {
         switch selectedHost {
         case .antigravityCloud:
@@ -1917,9 +1929,21 @@ private struct HomeHostSwitcherMenuView: View {
 
     var body: some View {
         Menu {
-            Section {
-                if store.hasPairedBackend {
-                    if !isSelectedHostOnline && store.isCloudReauthRequired {
+            if !store.hasPairedBackend {
+                Section {
+                    Button {
+                        if let onOpenSettings {
+                            onOpenSettings()
+                        } else {
+                            store.activeRoute = .pairingSettings
+                        }
+                    } label: {
+                        Label(lang.t("Pair Mac / Cloud Host...", "配对 Mac / 云端主机..."), systemImage: "qrcode.viewfinder")
+                    }
+                }
+            } else if !isSelectedHostOnline {
+                Section {
+                    if store.isCloudReauthRequired {
                         Button {
                             onOpenGoogleSignIn()
                         } label: {
@@ -1931,36 +1955,18 @@ private struct HomeHostSwitcherMenuView: View {
                     }
                     Button {
                         Task {
-                            if isSelectedHostOnline {
-                                _ = await store.refreshConversationsForHostScope(selectedHost, forceFullSync: true)
-                            } else {
-                                await store.reconnectNow(userInitiated: true)
-                            }
+                            await store.reconnectNow(userInitiated: true)
                         }
                     } label: {
                         Label(
-                            isSelectedHostOnline
-                                ? (selectedHost == .allHosts
-                                    ? lang.t("Sync Desktop & Cloud Now", "立即同步桌面端与云端")
-                                    : lang.t("Sync \(selectedHostDisplayName) Now", "立即同步 \(selectedHostDisplayName)"))
-                                : lang.t("Reconnect \(selectedHostDisplayName)", "重新连接 \(selectedHostDisplayName)"),
-                            systemImage: isSelectedHostOnline ? "arrow.clockwise" : "bolt.horizontal.circle"
+                            lang.t("Reconnect \(selectedHostDisplayName)", "重新连接 \(selectedHostDisplayName)"),
+                            systemImage: "bolt.horizontal.circle"
                         )
                     }
-                } else {
-                    Button {
-                        if let onOpenSettings {
-                            onOpenSettings()
-                        } else {
-                            store.activeRoute = .pairingSettings
-                        }
-                    } label: {
-                        Label(lang.t("Pair Mac / Cloud Host...", "配对 Mac / 云端主机..."), systemImage: "qrcode.viewfinder")
+                } header: {
+                    if let offlineHint = offlineMenuSummaryText {
+                        Text(offlineHint)
                     }
-                }
-            } header: {
-                if let offlineHint = offlineMenuSummaryText {
-                    Text(offlineHint)
                 }
             }
 
