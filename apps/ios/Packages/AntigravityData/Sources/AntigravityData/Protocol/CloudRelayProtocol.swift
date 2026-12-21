@@ -43,7 +43,7 @@ public struct RelayInstanceInfo: Codable, Sendable, Equatable, Identifiable {
     public init(
         uuid: String,
         name: String,
-        version: String = "v2.32.0",
+        version: String = "",
         supportsChunking: Bool = true,
         status: RelayInstanceStatus = .connected,
         updatedAt: Date? = nil

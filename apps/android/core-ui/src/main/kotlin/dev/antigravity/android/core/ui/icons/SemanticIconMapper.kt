@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.SyncAlt
+import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Visibility
@@ -104,6 +105,7 @@ fun SemanticIcon.toMaterialIcon(): ImageVector = when (this) {
     SemanticIcon.COMMAND_CONVERSATIONS -> Icons.Rounded.ChatBubbleOutline
     SemanticIcon.COMMAND_MIGRATE -> Icons.Rounded.SyncAlt
     SemanticIcon.COMMAND_CUSTOM_SKILL -> Icons.Rounded.Category
+    SemanticIcon.COMMAND_FEEDBACK -> Icons.Rounded.Sms
 }
 
 /**
@@ -163,6 +165,7 @@ fun SemanticIcon.toAccentSlot(): PocketIonAccentSlot = when (this) {
     SemanticIcon.COMMAND_CONVERSATIONS -> PocketIonAccentSlot.NEUTRAL
     SemanticIcon.COMMAND_MIGRATE -> PocketIonAccentSlot.CYAN
     SemanticIcon.COMMAND_CUSTOM_SKILL -> PocketIonAccentSlot.CYAN
+    SemanticIcon.COMMAND_FEEDBACK -> PocketIonAccentSlot.CYAN
 }
 
 /**

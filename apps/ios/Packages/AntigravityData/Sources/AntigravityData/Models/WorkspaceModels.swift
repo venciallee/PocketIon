@@ -1632,7 +1632,7 @@ public struct RemoteHostInstance: Codable, Sendable, Equatable, Identifiable {
     public init(
         instanceId: String,
         hostname: String,
-        version: String = "v2.32.0",
+        version: String = "",
         channel: RemoteConnectionChannel = .cloudRelay,
         endpointURL: URL,
         isOnline: Bool = true,
@@ -3377,6 +3377,7 @@ public enum SlashCommandCategory: String, ResilientStringEnum, CaseIterable {
     case appAndCLI = "App & CLI"
     case appOnly = "App Only"
     case customSkill = "Skill"
+    case pocketIon = "PocketIon"
 
     public static var unknownFallback: SlashCommandCategory { .featured }
 }
@@ -3415,6 +3416,11 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
     /// True when this command belongs under the `Skills` section in the `/` picker.
     public var isSkillSection: Bool {
         category == .customSkill || isBuiltInSkill
+    }
+
+    /// True when this command belongs under the dedicated `PocketIon` section (never sent to the agent).
+    public var isPocketIonSection: Bool {
+        category == .pocketIon
     }
 
     public init(
@@ -3664,6 +3670,19 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
             availableInRemoteAgent: false,
             scopeLabel: "Built-in",
             isBuiltInSkill: true
+        ),
+        SlashCommandItem(
+            command: "/feedback",
+            title: "Report an issue",
+            summary: "Open a GitHub issue for PocketIon",
+            icon: .commandFeedback,
+            category: .pocketIon,
+            availableInRemoteAgent: true,
+            aliases: ["/bug", "/issue"],
+            executionKind: .clientAction,
+            availableInNewConversation: true,
+            scopeLabel: nil,
+            isBuiltInSkill: false
         )
     ]
 
@@ -3714,9 +3733,10 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
                 )
             }
         }
-        let actions = baseCommands.filter { !$0.isSkillSection }
+        let actions = baseCommands.filter { !$0.isSkillSection && !$0.isPocketIonSection }
         let builtInSkills = baseCommands.filter { $0.isSkillSection }
-        return actions + dynamicSkills + builtInSkills
+        let pocketIonCommands = baseCommands.filter { $0.isPocketIonSection }
+        return actions + dynamicSkills + builtInSkills + pocketIonCommands
     }
 
     /// Detects an active trailing `/command` token in `draft` (including composable chains
@@ -3814,14 +3834,39 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
         return "\(prefix)\(item.command) "
     }
 
-    /// Matches an exact standalone client-action command (including aliases like `/clear` -> `/new`).
+    /// Matches an exact standalone client-action command (including aliases like `/clear` -> `/new`),
+    /// as well as `/feedback <optional title>` (and `/bug ...`, `/issue ...`) which is ALWAYS intercepted
+    /// locally and never forwarded to Antigravity.
     public static func matchImmediateClientAction(for draft: String) -> SlashCommandItem? {
-        let normalized = draft.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard normalized.hasPrefix("/"), !normalized.contains(where: \.isWhitespace) else { return nil }
-        return allCommands.first { item in
-            item.executionKind == .clientAction &&
-                (item.command.lowercased() == normalized || item.aliases.contains(where: { $0.lowercased() == normalized }))
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") else { return nil }
+        let firstToken = String(trimmed.prefix(while: { !$0.isWhitespace })).lowercased()
+        let hasRemainder = trimmed.count > firstToken.count
+        if !hasRemainder {
+            return allCommands.first { item in
+                item.executionKind == .clientAction &&
+                    (item.command.lowercased() == firstToken || item.aliases.contains(where: { $0.lowercased() == firstToken }))
+            }
         }
+        // Only `/feedback` (and its aliases) accepts inline trailing text as an initial title.
+        guard let feedbackItem = allCommands.first(where: { $0.command.lowercased() == "/feedback" }),
+              feedbackItem.command.lowercased() == firstToken
+                || feedbackItem.aliases.contains(where: { $0.lowercased() == firstToken }) else {
+            return nil
+        }
+        return feedbackItem
+    }
+
+    /// Extracts optional inline title text following `/feedback` (e.g. `"/feedback Voice stops on lock"` -> `"Voice stops on lock"`).
+    public static func extractFeedbackInitialTitle(from draft: String) -> String? {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let matched = matchImmediateClientAction(for: trimmed),
+              matched.command.lowercased() == "/feedback" else {
+            return nil
+        }
+        let firstTokenEnd = trimmed.firstIndex(where: \.isWhitespace) ?? trimmed.endIndex
+        let remainder = trimmed[firstTokenEnd...].trimmingCharacters(in: .whitespacesAndNewlines)
+        return remainder.isEmpty ? nil : remainder
     }
 }
 

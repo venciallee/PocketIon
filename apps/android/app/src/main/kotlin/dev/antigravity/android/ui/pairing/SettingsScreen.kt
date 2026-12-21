@@ -207,7 +207,12 @@ fun SettingsAndCustomizationsScreen(
     var didCopyDiagnostics by remember { mutableStateOf(false) }
     var showRateFallbackSheet by remember { mutableStateOf(false) }
     var showVersionsGuideSheet by remember { mutableStateOf(false) }
+    var showFeedbackSheet by remember { mutableStateOf(false) }
+    val githubHandle by dev.antigravity.android.ui.feedback.GitHubFeedbackClient.connectedHandle.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    LaunchedEffect(context) {
+        dev.antigravity.android.ui.feedback.GitHubFeedbackClient.refreshConnectionState(context)
+    }
     val distributionChannel = remember(context) { detectAndroidDistributionChannel(context) }
     val clipboardManager = LocalClipboardManager.current
     val uriHandler = LocalUriHandler.current
@@ -681,26 +686,46 @@ fun SettingsAndCustomizationsScreen(
                         PocketIonSegmentedGroup {
                             PocketIonListRow(
                                 title = tr("Feedback", "问题反馈"),
+                                trailingValue = "/feedback",
                                 segmentPosition = PocketIonSegmentedPosition.TOP,
+                                showChevron = true,
                                 leadingContent = {
                                     PocketIonLeadingIconBox(
                                         icon = Icons.Rounded.Sms,
                                         slot = PocketIonAccentSlot.CYAN,
                                     )
                                 },
-                                trailingContent = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.NorthEast,
-                                        contentDescription = null,
-                                        tint = colors.inkSecondary,
-                                        modifier = Modifier.size(style.iconSizes.toolbar),
-                                    )
-                                },
                                 onClick = {
-                                    runCatching { uriHandler.openUri(PocketIonAppMetadata.FEEDBACK_URL) }
+                                    showFeedbackSheet = true
                                 },
                                 modifier = Modifier.testTag("row-settings-feedback"),
                             )
+                            if (!githubHandle.isNullOrBlank()) {
+                                PocketIonListRow(
+                                    title = tr("GitHub account", "已连接 GitHub"),
+                                    subtitle = "@$githubHandle",
+                                    segmentPosition = PocketIonSegmentedPosition.MIDDLE,
+                                    leadingContent = {
+                                        PocketIonLeadingIconBox(
+                                            icon = Icons.Rounded.VerifiedUser,
+                                            slot = PocketIonAccentSlot.EMERALD,
+                                        )
+                                    },
+                                    trailingContent = {
+                                        PocketIonSecondaryButton(
+                                            text = tr("Disconnect", "断开"),
+                                            onClick = {
+                                                dev.antigravity.android.ui.feedback.GitHubFeedbackClient.disconnect(context)
+                                            },
+                                            size = PocketIonButtonSize.SMALL_40,
+                                            modifier = Modifier.testTag("btn-settings-github-disconnect"),
+                                        )
+                                    },
+                                    onClick = {
+                                        dev.antigravity.android.ui.feedback.GitHubFeedbackClient.disconnect(context)
+                                    },
+                                )
+                            }
                             PocketIonListRow(
                                 title = tr("Rate PocketIon", "去评分"),
                                 segmentPosition = PocketIonSegmentedPosition.MIDDLE,
@@ -1327,6 +1352,39 @@ fun SettingsAndCustomizationsScreen(
                         .testTag("btn-about-rate-play"),
                 )
             }
+        }
+
+        if (showFeedbackSheet) {
+            val lastErrCode by coordinator.lastRecordedErrorCode.collectAsStateWithLifecycle()
+            val lastErrTs by coordinator.lastRecordedErrorEpochMs.collectAsStateWithLifecycle()
+            val connLabel = when {
+                !connectionState.hasPairedBackend -> "Offline"
+                activeHost?.channel == dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY -> "Cloud relay"
+                else -> "LAN"
+            }
+            val relTime = lastErrTs?.let { ts ->
+                val sec = ((currentTimeMillis() - ts) / 1000L).coerceAtLeast(0L)
+                when {
+                    sec < 60L -> "${sec}s ago"
+                    sec < 3600L -> "${sec / 60L}m ago"
+                    else -> "${sec / 3600L}h ago"
+                }
+            }
+            dev.antigravity.android.ui.feedback.FeedbackIssueSheet(
+                environment = dev.antigravity.shared.model.FeedbackEnvironmentSnapshot(
+                    deviceModel = android.os.Build.MODEL ?: "Android",
+                    osVersion = "Android ${android.os.Build.VERSION.RELEASE ?: ""}".trim(),
+                    appVersion = BuildConfig.VERSION_NAME,
+                    appBuild = BuildConfig.VERSION_CODE.toString(),
+                    desktopVersion = activeHost?.version,
+                    connectionLabel = connLabel,
+                    lastErrorCode = lastErrCode,
+                    lastErrorRelativeTime = relTime,
+                ),
+                initialTitle = null,
+                onPosted = {},
+                onDismiss = { showFeedbackSheet = false },
+            )
         }
     }
 }

@@ -58,6 +58,7 @@ public enum SemanticIcon: String, ResilientStringEnum, Equatable, Hashable, Case
     case commandConversations
     case commandMigrate
     case commandCustomSkill
+    case commandFeedback
 
     public static var unknownFallback: SemanticIcon { .embedArtifact }
 }

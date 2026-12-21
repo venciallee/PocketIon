@@ -79,4 +79,19 @@ class DesktopVersionCompatibilityTest {
         assertFalse(res.isBlocking)
         assertTrue(DesktopVersionCompatibilityEvaluator.shouldPresent(res, emptySet()))
     }
+
+    @Test
+    fun handshakeAndRelayInstanceDoNotGuessDefaultServerVersion() {
+        val handshake = BackendHandshakeResult(
+            latencyMs = 12,
+            workspaces = emptyList(),
+            summaries = emptyList(),
+        )
+        assertEquals("", handshake.serverVersion)
+        val relay = RelayInstanceInfo(
+            uuid = "host-1",
+            name = "MacBook Pro",
+        )
+        assertEquals("", relay.version)
+    }
 }

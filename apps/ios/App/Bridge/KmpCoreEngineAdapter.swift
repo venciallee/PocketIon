@@ -1287,6 +1287,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                     case .featured: return .featured
                     case .appOnly: return .appOnly
                     case .customSkill: return .customSkill
+                    case .pocketIon: return .pocketIon
                     default: return .appAndCLI
                     }
                 }()

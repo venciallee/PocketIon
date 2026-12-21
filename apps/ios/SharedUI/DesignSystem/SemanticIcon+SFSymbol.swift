@@ -59,6 +59,7 @@ public extension SemanticIcon {
         case .commandConversations: return "bubble.left.and.bubble.right.fill"
         case .commandMigrate: return "arrow.triangle.2.circlepath"
         case .commandCustomSkill: return "puzzlepiece.extension.fill"
+        case .commandFeedback: return "ellipsis.message.fill"
         }
     }
 
@@ -89,7 +90,7 @@ public extension SemanticIcon {
 
         // Slash Commands
         case .commandPlan, .commandSchedule, .commandAutomation, .commandGoal: return .violet
-        case .commandPlugin, .commandCustomSkill, .commandWorkflow, .commandSideQuestion: return .cyan
+        case .commandPlugin, .commandCustomSkill, .commandWorkflow, .commandSideQuestion, .commandFeedback: return .cyan
         case .commandBrowser: return .emerald
         case .commandBoost, .commandPermissions: return .amber
         case .commandSwarm, .commandTeamwork, .commandModel, .commandLearn, .commandGenerativeUI, .commandVoice:

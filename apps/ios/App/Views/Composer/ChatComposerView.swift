@@ -31,6 +31,7 @@ public struct ChatComposerView: View {
         case modelAndMode
         case permissions
         case queuedMessages
+        case feedbackIssue
 
         var id: String { rawValue }
     }
@@ -70,6 +71,7 @@ public struct ChatComposerView: View {
     @State private var attachedChipLabels: [String]
     @State private var draftMessageText: String
     @State private var activeModalSheet: ComposerModalSheet? = nil
+    @State private var feedbackInitialTitle: String? = nil
     @State private var isShowingPhotoPicker: Bool = false
     @State private var isShowingFileImporter: Bool = false
     @State private var pendingPostSheetAction: PendingPostSheetAction? = nil
@@ -1088,6 +1090,27 @@ public struct ChatComposerView: View {
                         activeModalSheet = nil
                     }
                 )
+
+            case .feedbackIssue:
+                FeedbackIssueSheetView(
+                    initialTitle: feedbackInitialTitle,
+                    environment: composerFeedbackEnvironment,
+                    language: lang,
+                    onPosted: {
+                        setCurrentDraftText("")
+                        if externalDraftText == nil {
+                            if isHomeComposer {
+                                store.homeDraftText = ""
+                            } else {
+                                store.composerDraftText = ""
+                            }
+                        }
+                    },
+                    onClose: {
+                        activeModalSheet = nil
+                    }
+                )
+                .pocketIonModalSheetPresentation(preset: .largeOnly)
             }
         }
     }
@@ -1929,9 +1952,49 @@ public struct ChatComposerView: View {
 
     // MARK: - Actions
 
+    private var composerFeedbackEnvironment: FeedbackEnvironmentSnapshot {
+        #if canImport(UIKit)
+        let deviceName = UIDevice.current.model
+        let osVer = "iOS \(UIDevice.current.systemVersion)"
+        #else
+        let deviceName = "iPhone"
+        let osVer = "iOS"
+        #endif
+        let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.1"
+        let appBuild = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "1"
+        let connLabel: String = {
+            if !store.hasPairedBackend { return "Offline" }
+            switch store.activeHost.channel {
+            case .cloudRelay: return "Cloud relay"
+            case .directHost: return "LAN"
+            }
+        }()
+        let relTime: String? = store.lastRecordedErrorTimestamp.map { ts in
+            let sec = max(0, Int(Date().timeIntervalSince(ts)))
+            if sec < 60 { return "\(sec)s ago" }
+            if sec < 3600 { return "\(sec / 60)m ago" }
+            return "\(sec / 3600)h ago"
+        }
+        return FeedbackEnvironmentSnapshot(
+            deviceModel: deviceName,
+            osVersion: osVer,
+            appVersion: appVersion,
+            appBuild: appBuild,
+            desktopVersion: store.activeHost.version,
+            connectionLabel: connLabel,
+            lastErrorCode: store.lastRecordedErrorCode,
+            lastErrorRelativeTime: relTime
+        )
+    }
+
     private func handleSlashCommandSelection(_ cmd: SlashCommandItem) {
         isStandaloneSlashPopupForced = false
         if cmd.executionKind == .clientAction {
+            if cmd.command.lowercased() == "/feedback" {
+                feedbackInitialTitle = SlashCommandItem.extractFeedbackInitialTitle(from: currentDraftText)
+                handleImmediateClientAction(cmd)
+                return
+            }
             setCurrentDraftText("")
             handleImmediateClientAction(cmd)
             return
@@ -1947,6 +2010,8 @@ public struct ChatComposerView: View {
             openComposerSheet(.modelAndMode)
         case "/permissions":
             openComposerSheet(.permissions)
+        case "/feedback":
+            openComposerSheet(.feedbackIssue)
         case "/new":
             attachedChipLabels.removeAll()
             store.composerAttachments.removeAll()
@@ -2013,11 +2078,21 @@ public struct ChatComposerView: View {
         deliveryStrategyOverride: MessageDeliveryStrategy? = nil,
         isSendNowAction: Bool = false
     ) {
-        guard !effectiveIsSendBlocked else { return }
         voiceManager.stopRecording()
         mediaErrorMessage = nil
         let trimmed = currentDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasWorkflow = !(store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+
+        // `/feedback` (and `/feedback <title>`) MUST work even when host is offline/blocked and NEVER send to Antigravity.
+        if !hasWorkflow,
+           let clientCmd = SlashCommandItem.matchImmediateClientAction(for: trimmed),
+           clientCmd.command.lowercased() == "/feedback" {
+            feedbackInitialTitle = SlashCommandItem.extractFeedbackInitialTitle(from: trimmed)
+            handleImmediateClientAction(clientCmd)
+            return
+        }
+
+        guard !effectiveIsSendBlocked else { return }
         guard !trimmed.isEmpty || !attachedChipLabels.isEmpty || !store.composerAttachments.isEmpty || hasWorkflow else { return }
 
         if !hasWorkflow, !isWaitingForUserDecision, let clientCmd = SlashCommandItem.matchImmediateClientAction(for: trimmed) {

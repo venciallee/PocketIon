@@ -1192,7 +1192,7 @@ public object RemoteConnectionChannelSerializer : ResilientEnumSerializer<Remote
 public data class RemoteHostInstance(
     public val instanceId: String,
     public val hostname: String,
-    public val version: String = "v2.32.0",
+    public val version: String = "",
     public val channel: RemoteConnectionChannel = RemoteConnectionChannel.CLOUD_RELAY,
     public val endpointUrl: String,
     public val isOnline: Boolean = true,
@@ -2528,6 +2528,7 @@ public enum class SlashCommandCategory {
     APP_AND_CLI,
     APP_ONLY,
     CUSTOM_SKILL,
+    POCKET_ION,
 }
 
 public object SlashCommandCategorySerializer : ResilientEnumSerializer<SlashCommandCategory>(
@@ -2577,6 +2578,9 @@ public data class SlashCommandItem(
     /** True when this command belongs under the `Skills` section in the `/` picker. */
     public val isSkillSection: Boolean
         get() = category == SlashCommandCategory.CUSTOM_SKILL || isBuiltInSkill
+
+    public val isPocketIonSection: Boolean
+        get() = category == SlashCommandCategory.POCKET_ION
 
     public companion object {
         /**
@@ -2781,6 +2785,19 @@ public data class SlashCommandItem(
                 scopeLabel = "Built-in",
                 isBuiltInSkill = true,
             ),
+            SlashCommandItem(
+                command = "/feedback",
+                title = "Report an issue",
+                summary = "Open a GitHub issue for PocketIon",
+                icon = SemanticIcon.COMMAND_FEEDBACK,
+                category = SlashCommandCategory.POCKET_ION,
+                availableInRemoteAgent = true,
+                aliases = listOf("/bug", "/issue"),
+                executionKind = SlashCommandExecutionKind.CLIENT_ACTION,
+                availableInNewConversation = true,
+                scopeLabel = null,
+                isBuiltInSkill = false,
+            ),
         )
 
         public fun commands(
@@ -2828,10 +2845,11 @@ public data class SlashCommandItem(
                     )
                 }
             }
-            // Place workspace/global/plugin skills right ahead of built-in skills so user skills stay prominent.
-            val actions = baseCommands.filterNot { it.isSkillSection }
+            // Place workspace/global/plugin skills right ahead of built-in skills, and PocketIon app commands last (nearest thumb).
+            val actions = baseCommands.filterNot { it.isSkillSection || it.isPocketIonSection }
             val builtInSkills = baseCommands.filter { it.isSkillSection }
-            return actions + dynamicSkills + builtInSkills
+            val pocketIonCommands = baseCommands.filter { it.isPocketIonSection }
+            return actions + dynamicSkills + builtInSkills + pocketIonCommands
         }
 
         /**
@@ -2923,15 +2941,37 @@ public data class SlashCommandItem(
         }
 
         /**
-         * Matches an exact standalone client-action command (including aliases like `/clear` -> `/new`).
+         * Matches an exact standalone client-action command (including aliases like `/clear` -> `/new`),
+         * as well as `/feedback <optional title>` (and `/bug ...`, `/issue ...`) which is ALWAYS intercepted
+         * locally and never forwarded to Antigravity.
          */
         public fun matchImmediateClientAction(draft: String): SlashCommandItem? {
-            val normalized = draft.trim().lowercase()
-            if (!normalized.startsWith("/") || normalized.contains(' ')) return null
-            return allCommands.firstOrNull { item ->
-                item.executionKind == SlashCommandExecutionKind.CLIENT_ACTION &&
-                    (item.command.lowercase() == normalized || item.aliases.any { it.lowercase() == normalized })
+            val trimmed = draft.trim()
+            if (!trimmed.startsWith("/")) return null
+            val firstWhitespace = trimmed.indexOfFirst { it.isWhitespace() }
+            val firstToken = (if (firstWhitespace >= 0) trimmed.substring(0, firstWhitespace) else trimmed).lowercase()
+            if (firstWhitespace < 0) {
+                return allCommands.firstOrNull { item ->
+                    item.executionKind == SlashCommandExecutionKind.CLIENT_ACTION &&
+                        (item.command.lowercase() == firstToken || item.aliases.any { it.lowercase() == firstToken })
+                }
             }
+            val feedbackItem = allCommands.firstOrNull { it.command.equals("/feedback", ignoreCase = true) } ?: return null
+            val matchesFeedback = feedbackItem.command.equals(firstToken, ignoreCase = true) ||
+                feedbackItem.aliases.any { it.equals(firstToken, ignoreCase = true) }
+            return if (matchesFeedback) feedbackItem else null
+        }
+
+        /**
+         * Extracts optional inline title text following `/feedback` (e.g. `"/feedback Voice stops on lock"` -> `"Voice stops on lock"`).
+         */
+        public fun extractFeedbackInitialTitle(draft: String): String? {
+            val trimmed = draft.trim()
+            val matched = matchImmediateClientAction(trimmed) ?: return null
+            if (!matched.command.equals("/feedback", ignoreCase = true)) return null
+            val firstWhitespace = trimmed.indexOfFirst { it.isWhitespace() }
+            if (firstWhitespace < 0) return null
+            return trimmed.substring(firstWhitespace).trim().takeIf { it.isNotEmpty() }
         }
     }
 }

@@ -385,9 +385,10 @@ fun SlashCommandAutocompletePopup(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val lang = LocalAppLanguage.current
-    val actionCommands = remember(commands) { commands.filterNot { it.isSkillSection } }
+    val actionCommands = remember(commands) { commands.filterNot { it.isSkillSection || it.isPocketIonSection } }
     val skillCommands = remember(commands) { commands.filter { it.isSkillSection } }
-    val firstCommandId = actionCommands.firstOrNull()?.id ?: skillCommands.firstOrNull()?.id
+    val pocketIonCommands = remember(commands) { commands.filter { it.isPocketIonSection } }
+    val firstCommandId = actionCommands.firstOrNull()?.id ?: skillCommands.firstOrNull()?.id ?: pocketIonCommands.firstOrNull()?.id
     @Suppress("UNUSED_VARIABLE")
     val dismissCallback = onDismiss
 
@@ -442,6 +443,33 @@ fun SlashCommandAutocompletePopup(
                 items(
                     items = skillCommands,
                     key = { "skill-${it.id}" },
+                ) { cmd ->
+                    SlashCommandAutocompleteRow(
+                        cmd = cmd,
+                        isHighlighted = cmd.id == firstCommandId,
+                        lang = lang,
+                        onClick = { onSelectCommand(cmd) },
+                    )
+                }
+            }
+
+            if (pocketIonCommands.isNotEmpty()) {
+                if (actionCommands.isNotEmpty() || skillCommands.isNotEmpty()) {
+                    item(key = "slash-section-pocketion-divider") {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            color = colors.subtleDivider,
+                        )
+                    }
+                }
+                item(key = "slash-section-pocketion") {
+                    SlashSectionHeader(
+                        title = tr("PocketIon · Not sent to the agent", "PocketIon · 不会发送给代理"),
+                    )
+                }
+                items(
+                    items = pocketIonCommands,
+                    key = { "pocketion-${it.id}" },
                 ) { cmd ->
                     SlashCommandAutocompleteRow(
                         cmd = cmd,

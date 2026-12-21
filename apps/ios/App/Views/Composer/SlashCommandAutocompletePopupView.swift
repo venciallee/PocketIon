@@ -36,7 +36,7 @@ public struct SlashCommandAutocompletePopupView: View {
         self.onDismiss = onDismiss
     }
 
-    private func estimatedContentHeight(actionCount: Int, skillCount: Int) -> CGFloat {
+    private func estimatedContentHeight(actionCount: Int, skillCount: Int, pocketIonCount: Int) -> CGFloat {
         // Vertical ScrollView padding (12pt) + section headers + 52pt per row + 2pt spacing.
         var total: CGFloat = 14
         var itemCount = 0
@@ -54,14 +54,27 @@ public struct SlashCommandAutocompletePopupView: View {
             total += CGFloat(skillCount) * 52
             itemCount += 1 + skillCount
         }
+        if pocketIonCount > 0 {
+            if actionCount > 0 || skillCount > 0 {
+                total += 9
+                itemCount += 1
+            }
+            total += 28
+            total += CGFloat(pocketIonCount) * 52
+            itemCount += 1 + pocketIonCount
+        }
         if itemCount > 1 {
             total += CGFloat(itemCount - 1) * PocketIonSpacing.s2
         }
         return max(72, total)
     }
 
-    private func resolvedScrollHeight(actionCount: Int, skillCount: Int) -> CGFloat {
-        let desired = estimatedContentHeight(actionCount: actionCount, skillCount: skillCount)
+    private func resolvedScrollHeight(actionCount: Int, skillCount: Int, pocketIonCount: Int) -> CGFloat {
+        let desired = estimatedContentHeight(
+            actionCount: actionCount,
+            skillCount: skillCount,
+            pocketIonCount: pocketIonCount
+        )
         return min(desired, max(72, maxHeight))
     }
 
@@ -79,12 +92,14 @@ public struct SlashCommandAutocompletePopupView: View {
     }
 
     public var body: some View {
-        let actionCommands = commands.filter { !$0.isSkillSection }
+        let actionCommands = commands.filter { !$0.isSkillSection && !$0.isPocketIonSection }
         let skillCommands = commands.filter { $0.isSkillSection }
-        let firstCommandId = actionCommands.first?.id ?? skillCommands.first?.id
+        let pocketIonCommands = commands.filter { $0.isPocketIonSection }
+        let firstCommandId = actionCommands.first?.id ?? skillCommands.first?.id ?? pocketIonCommands.first?.id
         let scrollHeight = resolvedScrollHeight(
             actionCount: actionCommands.count,
-            skillCount: skillCommands.count
+            skillCount: skillCommands.count,
+            pocketIonCount: pocketIonCommands.count
         )
 
         ScrollView(.vertical, showsIndicators: true) {
@@ -109,6 +124,20 @@ public struct SlashCommandAutocompletePopupView: View {
                         showsDismiss: actionCommands.isEmpty
                     )
                     ForEach(skillCommands) { cmd in
+                        commandRow(cmd, isHighlighted: cmd.id == firstCommandId)
+                    }
+                }
+
+                if !pocketIonCommands.isEmpty {
+                    if !actionCommands.isEmpty || !skillCommands.isEmpty {
+                        PocketIonInsetDivider(leadingInset: PocketIonSpacing.s10, trailingInset: PocketIonSpacing.s10)
+                            .padding(.vertical, PocketIonSpacing.s4)
+                    }
+                    sectionHeader(
+                        language.t("PocketIon · Not sent to the agent", "PocketIon · 不会发送给代理"),
+                        showsDismiss: actionCommands.isEmpty && skillCommands.isEmpty
+                    )
+                    ForEach(pocketIonCommands) { cmd in
                         commandRow(cmd, isHighlighted: cmd.id == firstCommandId)
                     }
                 }
@@ -212,7 +241,7 @@ public struct SlashCommandAutocompletePopupView: View {
             return .ionBlue
         case "/swarm", "/teamwork", "/boost", "/grill-me", "/generative_ui":
             return .violet
-        case "/compact", "/browser", "/run-workflow", "/btw":
+        case "/compact", "/browser", "/run-workflow", "/btw", "/feedback":
             return .cyan
         case "/schedule", "/goal", "/automation":
             return .amber
