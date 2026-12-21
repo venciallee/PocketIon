@@ -555,6 +555,29 @@ public protocol AntigravityKmpEnginePort: Sendable {
 
     func listAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> [AutomationItem]?
 
+    func createAutomation(
+        displayName: String,
+        prompt: String,
+        cronExpression: String,
+        projectSlug: String,
+        projectId: String?,
+        allProjects: Bool,
+        modelArg: String?,
+        description: String,
+        enableImmediately: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> AutomationItem?
+
+    func triggerAutomationNow(
+        automationId: String,
+        instanceUuidOverride: String?
+    ) async throws -> Bool
+
+    func fetchSidecarRunRecords(
+        sidecarId: String,
+        instanceUuidOverride: String?
+    ) async throws -> [AutomationRunRecord]?
+
     func listCloudTriggerOptions() async throws -> CloudTriggerAuthState?
 
     func renewCloudTriggerCredentials(triggerIds: [String]) async throws -> CloudTriggerRenewCredentialsResult?
@@ -1394,6 +1417,35 @@ public extension AntigravityKmpEnginePort {
     func listAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> [AutomationItem]? {
         _ = targetInstanceUuid
         return try await listAutomations(includeAllOnlineLocalHosts: includeAllOnlineLocalHosts)
+    }
+
+    func createAutomation(
+        displayName: String,
+        prompt: String,
+        cronExpression: String,
+        projectSlug: String,
+        projectId: String?,
+        allProjects: Bool,
+        modelArg: String?,
+        description: String,
+        enableImmediately: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> AutomationItem? {
+        nil
+    }
+
+    func triggerAutomationNow(
+        automationId: String,
+        instanceUuidOverride: String?
+    ) async throws -> Bool {
+        false
+    }
+
+    func fetchSidecarRunRecords(
+        sidecarId: String,
+        instanceUuidOverride: String?
+    ) async throws -> [AutomationRunRecord]? {
+        nil
     }
 
     func resolveEmbedResource(uri: String, cascadeId: String?) async -> ResolvedEmbedResource? {

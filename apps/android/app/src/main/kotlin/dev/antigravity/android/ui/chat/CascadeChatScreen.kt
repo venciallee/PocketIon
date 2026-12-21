@@ -5688,8 +5688,7 @@ fun CascadeChatScreen(
                                     },
                                     onRunAutomationNow = { autoItem ->
                                         scope.launch {
-                                            val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-                                            coordinator.workspaceStore.runAutomationNow(client = rpc, automationId = autoItem.id)
+                                            coordinator.runAutomationNow(automationId = autoItem.id)
                                         }
                                     },
                                     onOpenAutomationRun = { autoItem ->

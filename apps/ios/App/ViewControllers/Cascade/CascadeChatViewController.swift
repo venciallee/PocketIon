@@ -1714,6 +1714,9 @@ public struct CascadeChatViewController: View {
         hasher.combine(store.queuedMessages.count)
         hasher.combine(store.editingQueuedMessageId)
         hasher.combine(store.unsentQueuedMessages.count)
+        for tombstone in store.unsentQueuedMessages {
+            hasher.combine(tombstone.id)
+        }
         hasher.combine(latestAssistantReplyStepId)
         hasher.combine(allDisplayItemsCount)
         hasher.combine(hiddenPrefixCount)

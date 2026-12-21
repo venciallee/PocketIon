@@ -322,6 +322,7 @@ public class WorkspaceAndAutomationStore(
     public companion object {
         public const val PINNED_SECTION_COLLAPSE_ID: String = "__pinned__"
         public val DEFAULT_OAUTH_POLL_BACKOFF_MS: List<Long> = listOf(2_000L, 4_000L, 8_000L, 16_000L, 30_000L)
+        public val DEFAULT_RUN_NOW_POLL_DELAYS_MS: List<Long> = listOf(350L, 650L, 1_200L, 2_000L)
         internal const val KEY_COLLAPSED_PROJECT_IDS: String = "antigravity.kmp.collapsedProjectIds.v1"
         internal const val KEY_PINNED_PROJECT_IDS: String = "antigravity.kmp.pinnedProjectIds.v1"
         internal const val KEY_DISPLAY_OPTIONS: String = "antigravity.kmp.displayOptions.v1"
@@ -445,7 +446,7 @@ public class WorkspaceAndAutomationStore(
             _state.update { it.copy(isLoadingAutomations = true) }
         }
         return try {
-            val (remote, optionsSnapshot) = coroutineScope {
+            coroutineScope {
                 val automationsDeferred = async {
                     client.listAutomations(
                         includeAllOnlineLocalHosts = includeAllOnlineLocalHosts,
@@ -461,26 +462,32 @@ public class WorkspaceAndAutomationStore(
                         null
                     }
                 }
-                automationsDeferred.await() to optionsDeferred.await()
-            }
-            _state.update { prev ->
-                val rawAuth = optionsSnapshot ?: prev.cloudTriggerAuthState
-                val nextAuth = if (prev.isAuthorizingCloudTriggers || prev.isAwaitingCloudTriggerOAuthReturn) {
-                    rawAuth.clearingOneTimeAuthorizeUri(prev.pendingCloudTriggerOAuthOptionId)
-                } else {
-                    rawAuth
+                val remote = automationsDeferred.await()
+                // Commit automations immediately once fetched so slow `ListTriggerOptions`
+                // never holds the Automations list or loading indicator hostage.
+                _state.update { prev ->
+                    prev.copy(
+                        automations = remote,
+                        selectedAutomationId = prev.selectedAutomationId.takeIf { id ->
+                            remote.any { it.id == id }
+                        } ?: remote.firstOrNull()?.id.orEmpty(),
+                        isLoadingAutomations = false,
+                        lastCapabilityError = null,
+                    )
                 }
-                prev.copy(
-                    automations = remote,
-                    selectedAutomationId = prev.selectedAutomationId.takeIf { id ->
-                        remote.any { it.id == id }
-                    } ?: remote.firstOrNull()?.id.orEmpty(),
-                    isLoadingAutomations = false,
-                    cloudTriggerAuthState = nextAuth,
-                    lastCapabilityError = null,
-                )
+                val optionsSnapshot = optionsDeferred.await()
+                if (optionsSnapshot != null) {
+                    _state.update { prev ->
+                        val nextAuth = if (prev.isAuthorizingCloudTriggers || prev.isAwaitingCloudTriggerOAuthReturn) {
+                            optionsSnapshot.clearingOneTimeAuthorizeUri(prev.pendingCloudTriggerOAuthOptionId)
+                        } else {
+                            optionsSnapshot
+                        }
+                        prev.copy(cloudTriggerAuthState = nextAuth)
+                    }
+                }
+                remote
             }
-            remote
         } catch (e: CancellationException) {
             if (!silent) {
                 _state.update { it.copy(isLoadingAutomations = false) }
@@ -1012,8 +1019,20 @@ public class WorkspaceAndAutomationStore(
     public suspend fun runAutomationNow(
         client: AntigravityKmpRpcClient?,
         automationId: String,
+        followUpPollDelaysMs: List<Long> = emptyList(),
+        onRunDetected: (suspend () -> Unit)? = null,
     ) {
         val previous = _state.value.automations
+        val targetBefore = previous.firstOrNull { it.id == automationId }
+        val baselineTopRun = targetBefore?.recentRuns?.firstOrNull {
+            it.status != dev.antigravity.shared.model.AutomationRunStatus.STARTING
+        }
+        val baselineTopRunId = baselineTopRun?.id
+        val baselineCascadeId = targetBefore?.lastRunCascadeId ?: baselineTopRun?.cascadeId
+        val baselineCount = targetBefore?.recentRuns?.count {
+            it.status != dev.antigravity.shared.model.AutomationRunStatus.STARTING
+        } ?: 0
+
         _state.update { prev ->
             prev.copy(
                 automations = prev.automations.map { item ->
@@ -1041,14 +1060,167 @@ public class WorkspaceAndAutomationStore(
                 lastCapabilityError = null,
             )
         }
-        val targetOrigin = previous.firstOrNull { it.id == automationId }?.originInstanceUuid
+        val targetOrigin = targetBefore?.originInstanceUuid
+        var writeFailed = false
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
-            onUnsupported = ::recordCapabilityError,
-            rollback = { _state.update { it.copy(automations = previous) } },
+            onUnsupported = { msg ->
+                writeFailed = true
+                recordCapabilityError(msg)
+            },
+            rollback = {
+                writeFailed = true
+                _state.update { it.copy(automations = previous) }
+            },
         ) { rpc ->
             rpc.triggerAutomationNow(automationId = automationId, instanceUuidOverride = targetOrigin)
+        }
+        if (writeFailed || client == null) return
+        pollTriggeredAutomationRun(
+            client = client,
+            automationId = automationId,
+            targetOrigin = targetOrigin,
+            baselineTopRunId = baselineTopRunId,
+            baselineCascadeId = baselineCascadeId,
+            baselineCount = baselineCount,
+            pollDelaysMs = followUpPollDelaysMs,
+            onRunDetected = onRunDetected,
+        )
+    }
+
+    /**
+     * Targeted, low-latency post-run refresh:
+     * - For local Desktop sidecars, polls ONLY `GetSidecarEvents(sidecarId)` (1 tiny RPC) with
+     *   short adaptive backoff and exits immediately as soon as the new run record appears.
+     * - For Cloud triggers, refreshes quietly and exits as soon as `recentRuns`/`lastRunCascadeId` advances.
+     */
+    private suspend fun pollTriggeredAutomationRun(
+        client: AntigravityKmpRpcClient,
+        automationId: String,
+        targetOrigin: String?,
+        baselineTopRunId: String?,
+        baselineCascadeId: String?,
+        baselineCount: Int,
+        pollDelaysMs: List<Long>,
+        onRunDetected: (suspend () -> Unit)?,
+    ) {
+        if (pollDelaysMs.isEmpty()) return
+        val isCloudTrigger = dev.antigravity.shared.protocol.DirectOnePlatformCodec.isCloudTriggerAutomationId(
+            automationId = automationId,
+            originInstanceUuid = targetOrigin,
+        )
+        var detected = false
+        for (waitMs in pollDelaysMs) {
+            if (waitMs > 0L) delay(waitMs)
+            if (!isCloudTrigger) {
+                val runs = try {
+                    client.fetchSidecarRunRecords(
+                        sidecarId = automationId,
+                        instanceUuidOverride = targetOrigin,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    continue
+                }
+                val top = runs.firstOrNull()
+                val hasNewRun = top != null && (
+                    top.id != baselineTopRunId ||
+                        (top.cascadeId != null && top.cascadeId != baselineCascadeId) ||
+                        runs.size > baselineCount
+                    )
+                if (hasNewRun) {
+                    applyTargetedAutomationRuns(automationId = automationId, runs = runs)
+                    detected = true
+                    break
+                }
+            } else {
+                val refreshed = try {
+                    refreshAutomations(
+                        client = client,
+                        silent = true,
+                        includeAllOnlineLocalHosts = false,
+                        targetInstanceUuid = targetOrigin,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    continue
+                }
+                val updated = refreshed.firstOrNull { it.id == automationId }
+                val top = updated?.recentRuns?.firstOrNull {
+                    it.status != dev.antigravity.shared.model.AutomationRunStatus.STARTING
+                }
+                val hasNewRun = top != null && (
+                    top.id != baselineTopRunId ||
+                        (updated?.lastRunCascadeId != null && updated.lastRunCascadeId != baselineCascadeId) ||
+                        (updated?.recentRuns?.size ?: 0) > baselineCount
+                    )
+                if (hasNewRun) {
+                    detected = true
+                    break
+                }
+            }
+        }
+        if (detected) {
+            try {
+                onRunDetected?.invoke()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort post-run summary refresh
+            }
+        } else {
+            // Ensure optimistic "Starting…" placeholder never stays stuck indefinitely if the host
+            // did not emit a new sidecar event within the fast poll window.
+            _state.update { prev ->
+                prev.copy(
+                    automations = prev.automations.map { item ->
+                        if (item.id == automationId && item.isRunningNow) {
+                            item.copy(
+                                isRunningNow = false,
+                                lastRunText = if (item.lastRunText == "Starting...") "Triggered · just now" else item.lastRunText,
+                                recentRuns = item.recentRuns.filterNot {
+                                    it.status == dev.antigravity.shared.model.AutomationRunStatus.STARTING
+                                },
+                            )
+                        } else {
+                            item
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    public fun applyTargetedAutomationRuns(
+        automationId: String,
+        runs: List<dev.antigravity.shared.model.AutomationRunRecord>,
+    ) {
+        val latest = runs.firstOrNull() ?: return
+        val latestErr = if (latest.status == dev.antigravity.shared.model.AutomationRunStatus.FAILED) {
+            latest.summary.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        _state.update { prev ->
+            prev.copy(
+                automations = prev.automations.map { item ->
+                    if (item.id == automationId) {
+                        item.copy(
+                            isRunningNow = latest.status == dev.antigravity.shared.model.AutomationRunStatus.RUNNING,
+                            needsReview = item.needsReview || latestErr != null,
+                            lastError = latestErr ?: item.lastError,
+                            lastRunCascadeId = latest.cascadeId ?: item.lastRunCascadeId,
+                            lastRunText = latest.timestampLabel,
+                            recentRuns = runs,
+                        )
+                    } else {
+                        item
+                    }
+                },
+            )
         }
     }
 
@@ -1275,8 +1447,20 @@ public class WorkspaceAndAutomationStore(
         client: AntigravityKmpRpcClient?,
         automationId: String,
         runId: String,
+        followUpPollDelaysMs: List<Long> = emptyList(),
+        onRunDetected: (suspend () -> Unit)? = null,
     ) {
         val previous = _state.value.automations
+        val targetBefore = previous.firstOrNull { it.id == automationId }
+        val baselineTopRun = targetBefore?.recentRuns?.firstOrNull {
+            it.status != dev.antigravity.shared.model.AutomationRunStatus.STARTING
+        }
+        val baselineTopRunId = baselineTopRun?.id
+        val baselineCascadeId = targetBefore?.lastRunCascadeId ?: baselineTopRun?.cascadeId
+        val baselineCount = targetBefore?.recentRuns?.count {
+            it.status != dev.antigravity.shared.model.AutomationRunStatus.STARTING
+        } ?: 0
+
         _state.update { prev ->
             prev.copy(
                 automations = prev.automations.map { item ->
@@ -1303,15 +1487,33 @@ public class WorkspaceAndAutomationStore(
                 lastCapabilityError = null,
             )
         }
-        val targetOrigin = previous.firstOrNull { it.id == automationId }?.originInstanceUuid
+        val targetOrigin = targetBefore?.originInstanceUuid
+        var writeFailed = false
         performLiveCapabilityWrite(
             client = client,
             capability = HostCapability.SIDECAR_AUTOMATIONS,
-            onUnsupported = ::recordCapabilityError,
-            rollback = { _state.update { it.copy(automations = previous) } },
+            onUnsupported = { msg ->
+                writeFailed = true
+                recordCapabilityError(msg)
+            },
+            rollback = {
+                writeFailed = true
+                _state.update { it.copy(automations = previous) }
+            },
         ) { rpc ->
             rpc.triggerAutomationNow(automationId = automationId, instanceUuidOverride = targetOrigin)
         }
+        if (writeFailed || client == null) return
+        pollTriggeredAutomationRun(
+            client = client,
+            automationId = automationId,
+            targetOrigin = targetOrigin,
+            baselineTopRunId = baselineTopRunId,
+            baselineCascadeId = baselineCascadeId,
+            baselineCount = baselineCount,
+            pollDelaysMs = followUpPollDelaysMs,
+            onRunDetected = onRunDetected,
+        )
     }
 
     public fun toggleContextCandidate(candidateId: String) {

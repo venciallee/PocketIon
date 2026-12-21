@@ -256,6 +256,8 @@ public class AntigravityCoreCoordinator(
     internal var proactiveExpiryRetryCooldownMs: Long = DEFAULT_EXPIRY_RETRY_COOLDOWN_MS
     private var streamErrorProbeJob: Job? = null
     private var outboxAutoReplayJob: Job? = null
+    private val unsentTombstoneDismissJobs = MutableStateFlow<Map<String, Job>>(emptyMap())
+    public var unsentTombstoneAutoDismissDelayMs: Long = DEFAULT_UNSENT_TOMBSTONE_TTL_MS
     internal var outboxBackoffDelaysMs: List<Long> = OutboxRetryPolicy.BACKOFF_DELAYS_MS
         set(value) {
             field = value
@@ -7009,19 +7011,29 @@ public class AntigravityCoreCoordinator(
         newText: String,
         attachments: List<ComposerAttachmentChip>? = null,
         id: String? = null,
-    ): QueuedMessageEditOutcome =
-        orchestrationStore.commitEditingQueuedMessage(
+    ): QueuedMessageEditOutcome {
+        val outcome = orchestrationStore.commitEditingQueuedMessage(
             newText = newText,
             attachments = attachments,
             id = id,
         )
+        if (outcome is QueuedMessageEditOutcome.Unsent) {
+            scheduleUnsentTombstoneAutoDismiss(outcome.tombstone.id)
+        }
+        return outcome
+    }
 
     public fun cancelEditingQueuedMessage() {
         orchestrationStore.cancelEditingQueuedMessage()
     }
 
-    public fun unsendQueuedMessage(id: String): UnsentQueuedTombstone? =
-        orchestrationStore.unsendQueuedMessage(id = id)
+    public fun unsendQueuedMessage(id: String): UnsentQueuedTombstone? {
+        val tombstone = orchestrationStore.unsendQueuedMessage(id = id)
+        if (tombstone != null) {
+            scheduleUnsentTombstoneAutoDismiss(tombstone.id)
+        }
+        return tombstone
+    }
 
     /**
      * Removes an ephemeral "Unsent · Re-edit" tombstone and restores its text underneath any
@@ -7032,6 +7044,7 @@ public class AntigravityCoreCoordinator(
         cascadeId: String = chatStore.state.value.activeCascadeId,
     ): UnsentQueuedTombstone? {
         val tombstone = orchestrationStore.reEditUnsentTombstone(tombstoneId) ?: return null
+        cancelUnsentTombstoneAutoDismiss(tombstone.id)
         val targetCid = cascadeId.ifBlank { tombstone.cascadeId.ifBlank { chatStore.state.value.activeCascadeId } }
         val activeCid = chatStore.state.value.activeCascadeId
         if (targetCid == activeCid || targetCid.isBlank()) {
@@ -7047,8 +7060,80 @@ public class AntigravityCoreCoordinator(
         return tombstone
     }
 
+    public fun dismissUnsentQueuedTombstone(tombstoneId: String): Boolean {
+        cancelUnsentTombstoneAutoDismiss(tombstoneId)
+        return orchestrationStore.dismissUnsentTombstone(tombstoneId)
+    }
+
     public fun clearUnsentQueuedTombstones(cascadeId: String = chatStore.state.value.activeCascadeId) {
         orchestrationStore.clearUnsentTombstones(cascadeId = cascadeId)
+        pruneInactiveUnsentTombstoneAutoDismissJobs()
+    }
+
+    private fun scheduleUnsentTombstoneAutoDismiss(tombstoneId: String) {
+        cancelUnsentTombstoneAutoDismiss(tombstoneId)
+        val delayMs = unsentTombstoneAutoDismissDelayMs
+        if (delayMs <= 0L) return
+        val job = scope.launch {
+            try {
+                delay(delayMs)
+                orchestrationStore.dismissUnsentTombstone(tombstoneId)
+                val currentJob = coroutineContext[Job]
+                unsentTombstoneDismissJobs.update { prev ->
+                    if (prev[tombstoneId] == currentJob) prev - tombstoneId else prev
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                // Best-effort ephemeral UI cleanup; never propagate uncaught exceptions.
+            }
+        }
+        unsentTombstoneDismissJobs.update { it + (tombstoneId to job) }
+    }
+
+    private fun cancelUnsentTombstoneAutoDismiss(tombstoneId: String) {
+        var existing: Job? = null
+        unsentTombstoneDismissJobs.update { prev ->
+            existing = prev[tombstoneId]
+            if (existing == null) prev else prev - tombstoneId
+        }
+        existing?.cancel()
+    }
+
+    private fun pruneInactiveUnsentTombstoneAutoDismissJobs() {
+        val activeIds = orchestrationStore.state.value.unsentQueuedTombstones
+            .asSequence()
+            .map { it.id }
+            .toHashSet()
+        var staleJobs: List<Job> = emptyList()
+        unsentTombstoneDismissJobs.update { prev ->
+            if (prev.isEmpty()) {
+                staleJobs = emptyList()
+                prev
+            } else {
+                val stale = mutableListOf<Job>()
+                val remaining = LinkedHashMap<String, Job>(prev.size)
+                for ((id, job) in prev) {
+                    if (id in activeIds) {
+                        remaining[id] = job
+                    } else {
+                        stale.add(job)
+                    }
+                }
+                staleJobs = stale
+                if (stale.isEmpty()) prev else remaining
+            }
+        }
+        staleJobs.forEach { it.cancel() }
+    }
+
+    private fun cancelAllUnsentTombstoneAutoDismissJobs() {
+        var jobs: List<Job> = emptyList()
+        unsentTombstoneDismissJobs.update { prev ->
+            jobs = prev.values.toList()
+            emptyMap()
+        }
+        jobs.forEach { it.cancel() }
     }
 
     public fun queuedSlotsFor(cascadeId: String = chatStore.state.value.activeCascadeId): List<QueuedMessageSlot> =
@@ -7436,7 +7521,7 @@ public class AntigravityCoreCoordinator(
         if (targetCid.isBlank() || orchestrationStore.isEditingQueuedMessage(targetCid)) {
             return emptyList()
         }
-        orchestrationStore.clearUnsentTombstones(targetCid)
+        clearUnsentQueuedTombstones(targetCid)
         val outcomes = mutableListOf<SendMessageOutcome>()
         while (true) {
             if (orchestrationStore.isEditingQueuedMessage(targetCid)) break
@@ -7525,7 +7610,7 @@ public class AntigravityCoreCoordinator(
             }
             if (!hostOnline) return null
         }
-        orchestrationStore.clearUnsentTombstones(targetCid)
+        clearUnsentQueuedTombstones(targetCid)
         val next = orchestrationStore.dequeueNextFollowUp(targetCid) ?: return null
         return sendMessage(
             cascadeId = targetCid,
@@ -8700,7 +8785,7 @@ public class AntigravityCoreCoordinator(
         }
         optimisticSendActiveUntilMsByCascadeId.update { it - cascadeId }
         if (cascadeId.isNotBlank()) {
-            orchestrationStore.clearUnsentTombstones(cascadeId)
+            clearUnsentQueuedTombstones(cascadeId)
         }
         val isRelayCancel = connectionStore.state.value.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
         val resolvedCancelOrigin = if (!isRelayCancel) {
@@ -8753,7 +8838,7 @@ public class AntigravityCoreCoordinator(
                     updated.status == CortexStepStatus.ERROR ||
                     updated.status == CortexStepStatus.UNSPECIFIED
                 if (wasActive && isTurnEnded) {
-                    orchestrationStore.clearUnsentTombstones(cid)
+                    clearUnsentQueuedTombstones(cid)
                 }
                 val isRunningOrWaiting = updated.status == CortexStepStatus.IN_PROGRESS ||
                     updated.status == CortexStepStatus.PENDING ||
@@ -9293,6 +9378,114 @@ public class AntigravityCoreCoordinator(
                 targetInstanceUuid = targetInstanceUuid,
             )
         }
+
+    @Throws(Throwable::class)
+    public suspend fun createAutomationRemote(
+        displayName: String,
+        prompt: String,
+        cronExpression: String,
+        projectSlug: String,
+        projectId: String? = null,
+        allProjects: Boolean = false,
+        modelArg: String? = null,
+        description: String = "",
+        enableImmediately: Boolean = true,
+        instanceUuidOverride: String? = null,
+    ): AutomationItem? =
+        withContext(workDispatcher) {
+            val client = awaitActiveClientIfConnecting() ?: return@withContext null
+            client.createAutomationStructured(
+                displayName = displayName,
+                prompt = prompt,
+                cronExpression = cronExpression,
+                projectSlug = projectSlug,
+                projectId = projectId,
+                allProjects = allProjects,
+                modelArg = modelArg,
+                description = description,
+                enableImmediately = enableImmediately,
+                instanceUuidOverride = instanceUuidOverride,
+            )
+        }
+
+    @Throws(Throwable::class)
+    public suspend fun triggerAutomationNowRemote(
+        automationId: String,
+        instanceUuidOverride: String? = null,
+    ): Boolean =
+        withContext(workDispatcher) {
+            val client = awaitActiveClientIfConnecting() ?: return@withContext false
+            client.triggerAutomationNow(
+                automationId = automationId,
+                instanceUuidOverride = instanceUuidOverride,
+            )
+            true
+        }
+
+    @Throws(Throwable::class)
+    public suspend fun fetchSidecarRunRecords(
+        sidecarId: String,
+        instanceUuidOverride: String? = null,
+    ): List<dev.antigravity.shared.model.AutomationRunRecord>? =
+        withContext(workDispatcher) {
+            val client = awaitActiveClientIfConnecting() ?: return@withContext null
+            client.fetchSidecarRunRecords(
+                sidecarId = sidecarId,
+                instanceUuidOverride = instanceUuidOverride,
+            )
+        }
+
+    /**
+     * Triggers an automation immediately at P0 priority and runs a targeted single-automation
+     * fast poll, then refreshes conversation summaries quietly once the new run is recorded.
+     */
+    @Throws(Throwable::class)
+    public suspend fun runAutomationNow(
+        automationId: String,
+        followUpPollDelaysMs: List<Long> = WorkspaceAndAutomationStore.DEFAULT_RUN_NOW_POLL_DELAYS_MS,
+    ) {
+        notifyUserTaskDispatched()
+        val rpc = if (isVerificationMode) null else connectionStore.activeClient()
+        workspaceStore.runAutomationNow(
+            client = rpc,
+            automationId = automationId,
+            followUpPollDelaysMs = followUpPollDelaysMs,
+            onRunDetected = {
+                try {
+                    refreshWorkspacesAndSummaries(skipRelayListRefresh = true)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Best-effort background summary refresh after automation run starts
+                }
+            },
+        )
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun retryAutomationRun(
+        automationId: String,
+        runId: String,
+        followUpPollDelaysMs: List<Long> = WorkspaceAndAutomationStore.DEFAULT_RUN_NOW_POLL_DELAYS_MS,
+    ) {
+        notifyUserTaskDispatched()
+        val rpc = if (isVerificationMode) null else connectionStore.activeClient()
+        workspaceStore.retryAutomationRun(
+            client = rpc,
+            automationId = automationId,
+            runId = runId,
+            followUpPollDelaysMs = followUpPollDelaysMs,
+            onRunDetected = {
+                try {
+                    refreshWorkspacesAndSummaries(skipRelayListRefresh = true)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Best-effort background summary refresh after automation retry starts
+                }
+            },
+        )
+    }
 
     @Throws(Throwable::class)
     public suspend fun refreshAutomations(
@@ -11981,6 +12174,7 @@ public class AntigravityCoreCoordinator(
         relayTopologyEpoch.update { it + 1L }
         outboxAutoReplayJob?.cancel()
         outboxAutoReplayJob = null
+        cancelAllUnsentTombstoneAutoDismissJobs()
         cloudTriggerOAuthPollJob?.cancel()
         cloudTriggerOAuthPollJob = null
         val activePostConnect = postConnectSyncJob
@@ -12021,6 +12215,8 @@ public class AntigravityCoreCoordinator(
         knownCloudCascadeIds.value = emptySet()
         conversationSyncStore.clear()
         chatStore.clear(clearPersistedDrafts = true)
+        cancelAllUnsentTombstoneAutoDismissJobs()
+        orchestrationStore.clearAllUnsentTombstones()
         orchestrationStore.clearSwarmCache()
         workspaceStore.clearPersistedSelectedProjects()
         dismissCapabilityError()
@@ -12037,6 +12233,7 @@ public class AntigravityCoreCoordinator(
         hostSwitchGeneration += 1L
         outboxAutoReplayJob?.cancel()
         outboxAutoReplayJob = null
+        cancelAllUnsentTombstoneAutoDismissJobs()
         cloudTriggerOAuthPollJob?.cancel()
         cloudTriggerOAuthPollJob = null
         stopPeriodicRepoBranchRefresh()
@@ -14195,6 +14392,7 @@ public class AntigravityCoreCoordinator(
     }
 
     public companion object {
+        public const val DEFAULT_UNSENT_TOMBSTONE_TTL_MS: Long = 5_000L
         public const val DEFAULT_AUTOMATION_GUIDED_PROMPT: String =
             "Guide me through creating an automated task"
         private const val MAX_BACKGROUND_HYDRATE_COUNT: Int = 32

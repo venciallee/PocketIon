@@ -227,6 +227,8 @@ public object ReadRequestPolicy {
         "CreateTrigger",
         "DeleteTrigger",
         "UpdateTrigger",
+        "RunTrigger",
+        "ManageSidecar",
         "DeleteWorkflow",
         "JetboxWriteState",
         "UpdatePermissionSettings",

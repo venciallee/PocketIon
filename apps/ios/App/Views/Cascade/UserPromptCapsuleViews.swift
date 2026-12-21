@@ -594,7 +594,8 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
     }
 }
 
-/// Lightweight right-aligned slot left in place when a queued message is unsent until the turn ends.
+/// Lightweight right-aligned slot left briefly in place when a queued message is unsent
+/// (auto-dismisses after a short grace window or when the turn ends).
 /// Renders `"Unsent · "` + interactive **`"Re-edit"`** (`"已撤回 · "` + **`"重新编辑"`**).
 /// Tapping `Re-edit` invokes `onReedit` with the unsent message text so the composer appends it
 /// under any existing draft.
@@ -766,6 +767,7 @@ public struct QueuedInlineBubblesView: View, Equatable {
     public let onUnsend: (QueuedMessageItem) -> Void
     public let onSendNow: () -> Void
     public let onReedit: (QueuedUnsentMessage) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
         slots: [QueuedInlineSlot],
@@ -863,10 +865,15 @@ public struct QueuedInlineBubblesView: View, Equatable {
                             }
                         )
                         .equatable()
+                        .transition(.opacity)
                     }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
+            .animation(
+                reduceMotion ? .easeOut(duration: 0.15) : .easeOut(duration: 0.22),
+                value: slots.map(\.id)
+            )
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("queued-inline-bubbles-section")
         }

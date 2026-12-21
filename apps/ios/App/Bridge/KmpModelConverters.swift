@@ -1040,33 +1040,35 @@ enum KmpModelConverters {
         )
     }
 
+    static func toSwiftAutomationRunRecord(_ run: AntigravityShared.AutomationRunRecord) -> AntigravityData.AutomationRunRecord {
+        let status = AntigravityData.AutomationRunStatus(rawValue: run.status.displayTitle) ?? .succeeded
+        let rawTimestamp = run.timestampLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedRelativeTime: String = {
+            let parts = rawTimestamp.components(separatedBy: " · ")
+            if parts.count >= 2 {
+                let prefix = parts[0].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if prefix == run.status.displayTitle.lowercased()
+                    || prefix == "succeeded"
+                    || prefix == "needs review"
+                    || prefix == "failed"
+                    || prefix == "running" {
+                    return parts.dropFirst().joined(separator: " · ")
+                }
+            }
+            return rawTimestamp
+        }()
+        return AntigravityData.AutomationRunRecord(
+            id: run.id,
+            status: status,
+            relativeTimeLabel: normalizedRelativeTime,
+            summaryText: run.summary,
+            cascadeId: run.cascadeId
+        )
+    }
+
     static func toSwiftAutomation(_ kmp: AntigravityShared.AutomationItem) -> AntigravityData.AutomationItem {
         let section = AntigravityData.AutomationSectionKind(rawValue: kmp.section.displayTitle) ?? .scheduled
-        let runs = kmp.recentRuns.map { run in
-            let status = AntigravityData.AutomationRunStatus(rawValue: run.status.displayTitle) ?? .succeeded
-            let rawTimestamp = run.timestampLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-            let normalizedRelativeTime: String = {
-                let parts = rawTimestamp.components(separatedBy: " · ")
-                if parts.count >= 2 {
-                    let prefix = parts[0].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                    if prefix == run.status.displayTitle.lowercased()
-                        || prefix == "succeeded"
-                        || prefix == "needs review"
-                        || prefix == "failed"
-                        || prefix == "running" {
-                        return parts.dropFirst().joined(separator: " · ")
-                    }
-                }
-                return rawTimestamp
-            }()
-            return AntigravityData.AutomationRunRecord(
-                id: run.id,
-                status: status,
-                relativeTimeLabel: normalizedRelativeTime,
-                summaryText: run.summary,
-                cascadeId: run.cascadeId
-            )
-        }
+        let runs = kmp.recentRuns.map(Self.toSwiftAutomationRunRecord)
         return AntigravityData.AutomationItem(
             id: kmp.id,
             title: kmp.title,

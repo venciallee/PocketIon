@@ -681,6 +681,22 @@ public class OrchestrationAndSideChannelStore(
         return popped
     }
 
+    public fun dismissUnsentTombstone(tombstoneId: String): Boolean {
+        var removed = false
+        _state.update { prev ->
+            val idx = prev.unsentQueuedTombstones.indexOfFirst { it.id == tombstoneId }
+            if (idx < 0) {
+                prev
+            } else {
+                removed = true
+                prev.copy(
+                    unsentQueuedTombstones = prev.unsentQueuedTombstones.filterIndexed { i, _ -> i != idx },
+                )
+            }
+        }
+        return removed
+    }
+
     public fun clearUnsentTombstones(cascadeId: String) {
         if (cascadeId.isBlank()) return
         _state.update { prev ->

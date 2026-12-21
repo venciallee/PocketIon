@@ -817,9 +817,14 @@ public final class AntigravitySessionStore {
     /// While non-nil, automatic queue draining (`flushNextQueuedMessageIfIdle`) is paused so
     /// the queue waits until the user saves (`✓`) or cancels (`✕`).
     public var editingQueuedMessageId: String? = nil
+    /// Default grace window before an ephemeral `"Unsent · Re-edit"` tombstone auto-dismisses.
+    public static let defaultUnsentQueuedTombstoneAutoDismissInterval: TimeInterval = 5.0
     /// Ephemeral `"Unsent · Re-edit"` tombstones left in place when a queued follow-up is unsent.
-    /// Cleared automatically when the active turn finishes or queued messages are flushed.
+    /// Auto-dismissed after `unsentQueuedTombstoneAutoDismissInterval` (5s) or earlier when the
+    /// active turn finishes, is stopped, or queued messages are flushed.
     public var unsentQueuedMessages: [UnsentQueuedMessageTombstone] = []
+    @ObservationIgnored internal var unsentQueuedTombstoneAutoDismissInterval: TimeInterval = AntigravitySessionStore.defaultUnsentQueuedTombstoneAutoDismissInterval
+    @ObservationIgnored internal var unsentQueuedTombstoneDismissTasks: [String: Task<Void, Never>] = [:]
     internal var nextQueuedMessageSlotOrder: Int = 0
     internal var hasDeferredQueueFlushWhileEditing: Bool = false
     internal var preEditQueuedComposerDraft: String? = nil
@@ -1257,6 +1262,7 @@ public final class AntigravitySessionStore {
     @ObservationIgnored public let launchResumeTimeline: LaunchResumeTimeline = LaunchResumeTimeline()
     internal var shortBackgroundGraceSeconds: TimeInterval = ConnectionPowerPolicy.shortBackgroundGraceSeconds
     internal var softOfflineConfirmDelaySeconds: TimeInterval = ConnectionPowerPolicy.softOfflineRecheckDelaySeconds
+    internal var automationRunNowPollDelaysSeconds: [TimeInterval] = [0.35, 0.65, 1.2, 2.0]
     internal var networkHandoffSettleSeconds: TimeInterval = ConnectionPowerPolicy.networkHandoffSettleSeconds
     @ObservationIgnored internal var lastPassiveOfflineRecoveryAttemptAt: Date = .distantPast
     /// Cascade IDs whose fetched/preloaded steps confirmed an unresolved `.waiting`/`.blocked` step

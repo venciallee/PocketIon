@@ -411,4 +411,159 @@ class AutomationAndCloud403RegressionTest {
             assertTrue("DeleteTrigger" in desktopTriggerMethods)
         }
     }
+
+    @Test
+    fun automationCreateAndRunNowUseFastPathWithoutProjectScanAndWithTargetedEvents() = runTest {
+        withContext(Dispatchers.Default) {
+            // 1. ManageSidecar & RunTrigger must be classified as explicit mutating writes.
+            assertTrue(ReadRequestPolicy.isMutatingWriteMethod("ManageSidecar"))
+            assertTrue(ReadRequestPolicy.isMutatingWriteMethod("RunTrigger"))
+            assertTrue(ReadRequestPolicy.isMutatingWriteMethod("CreateTrigger"))
+
+            val hostId = "11111111-2222-3333-4444-555555555555"
+            var listProjectsCalls = 0
+            var createCalls = 0
+            var enableCalls = 0
+            var runNowCalls = 0
+            var getSidecarEventsCalls = 0
+
+            fun encodeBase64Std(input: ByteArray): String {
+                val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+                val sb = StringBuilder()
+                var i = 0
+                while (i < input.size) {
+                    val b0 = input[i].toInt() and 0xFF
+                    val b1 = if (i + 1 < input.size) input[i + 1].toInt() and 0xFF else 0
+                    val b2 = if (i + 2 < input.size) input[i + 2].toInt() and 0xFF else 0
+                    sb.append(alphabet[b0 shr 2])
+                    sb.append(alphabet[((b0 and 0x03) shl 4) or (b1 shr 4)])
+                    sb.append(if (i + 1 < input.size) alphabet[((b1 and 0x0F) shl 2) or ((b2 shr 6) and 0x03)] else '=')
+                    sb.append(if (i + 2 < input.size) alphabet[b2 and 0x3F] else '=')
+                    i += 3
+                }
+                return sb.toString()
+            }
+
+            fun jspbProxyResp(jsonBody: String): String {
+                val b64 = encodeBase64Std(jsonBody.encodeToByteArray())
+                return """["$b64",[["content-type","application/json"]]]"""
+            }
+
+            fun decodeBase64Std(b64: String): String {
+                val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+                val out = mutableListOf<Byte>()
+                var buf = 0
+                var bits = 0
+                for (ch in b64) {
+                    if (ch == '=') break
+                    val v = alphabet.indexOf(ch)
+                    if (v < 0) continue
+                    buf = (buf shl 6) or v
+                    bits += 6
+                    if (bits >= 8) {
+                        bits -= 8
+                        out.add(((buf shr bits) and 0xFF).toByte())
+                    }
+                }
+                return out.toByteArray().decodeToString()
+            }
+
+            fun extractInnerJson(bodyText: String): String {
+                val arr = runCatching {
+                    kotlinx.serialization.json.Json.parseToJsonElement(bodyText) as? kotlinx.serialization.json.JsonArray
+                }.getOrNull() ?: return bodyText
+                val b64 = (arr.getOrNull(2) as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return bodyText
+                return decodeBase64Std(b64)
+            }
+
+            val engine = MockEngine { req ->
+                val path = req.url.encodedPath
+                val bodyText = when (val b = req.body) {
+                    is io.ktor.http.content.ByteArrayContent -> b.bytes().decodeToString()
+                    is io.ktor.http.content.TextContent -> b.text
+                    else -> ""
+                }
+                when {
+                    path.endsWith("/ListInstances") -> {
+                        val listJson = """[[["$hostId",["dev-mac","2.40.0",true],1,[1740000000,0]]],5]"""
+                        respond(listJson, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json+protobuf"))
+                    }
+                    path.endsWith("/ProxyCommand") || path.endsWith("/ForwardProxyCommand") -> {
+                        when {
+                            bodyText.contains("/ListProjects") -> {
+                                listProjectsCalls += 1
+                                respond(jspbProxyResp("""{"projectIds":["p1"]}"""), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json+protobuf"))
+                            }
+                            bodyText.contains("/ManageSidecar") -> {
+                                val innerJson = extractInnerJson(bodyText)
+                                when {
+                                    innerJson.contains("SIDECAR_ACTION_CREATE") -> {
+                                        createCalls += 1
+                                        respond(
+                                            jspbProxyResp("""{"sidecarId":"drink-water-01","status":"SIDECAR_STATUS_RUNNING","userConfig":{"enabled":true}}"""),
+                                            HttpStatusCode.OK,
+                                            headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                        )
+                                    }
+                                    innerJson.contains("SIDECAR_ACTION_ENABLE") -> {
+                                        enableCalls += 1
+                                        respond(jspbProxyResp("""{}"""), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json+protobuf"))
+                                    }
+                                    innerJson.contains("SIDECAR_ACTION_RUN_NOW") -> {
+                                        runNowCalls += 1
+                                        respond(jspbProxyResp("""{}"""), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json+protobuf"))
+                                    }
+                                    else -> respond(jspbProxyResp("""{}"""), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json+protobuf"))
+                                }
+                            }
+                            bodyText.contains("/GetSidecarEvents") -> {
+                                getSidecarEventsCalls += 1
+                                respond(
+                                    jspbProxyResp("""{"events":[{"timestampMs":"1797838226000","payload":{"newConversation":{"conversationId":"cas-drink-1","prompt":"Drink water"}}}]}"""),
+                                    HttpStatusCode.OK,
+                                    headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            }
+                            else -> respond(jspbProxyResp("""{}"""), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json+protobuf"))
+                        }
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+
+            val client = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = hostId,
+                    hostname = "dev-mac",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                    endpointUrl = "https://antigravity.google.com/r/$hostId",
+                    isOnline = true,
+                ),
+                sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                resolvedInstanceUuid = hostId,
+                relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
+                httpClientOverride = HttpClient(engine),
+            )
+
+            val created = client.createAutomationStructured(
+                displayName = "Drink Water",
+                prompt = "Drink water",
+                cronExpression = "CRON_TZ=UTC 0 9 * * *",
+                projectSlug = "This Computer",
+                enableImmediately = true,
+                instanceUuidOverride = hostId,
+            )
+            assertEquals("drink-water-01", created.id)
+            assertEquals(0, listProjectsCalls, "This Computer create must never trigger ListProjects scan")
+            assertEquals(1, createCalls)
+            assertEquals(0, enableCalls, "Must skip redundant ENABLE when CREATE response already reports enabled")
+
+            client.triggerAutomationNow(automationId = created.id, instanceUuidOverride = hostId)
+            val runs = client.fetchSidecarRunRecords(sidecarId = created.id, instanceUuidOverride = hostId)
+            assertEquals(1, runNowCalls)
+            assertEquals(1, getSidecarEventsCalls)
+            assertEquals(1, runs.size)
+            assertEquals("cas-drink-1", runs.first().cascadeId)
+        }
+    }
 }

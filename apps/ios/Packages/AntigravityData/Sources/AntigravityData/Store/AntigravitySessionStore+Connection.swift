@@ -1793,6 +1793,11 @@ extension AntigravitySessionStore {
         retryingOutboxByCascadeId.removeAll()
         outboxAutoReplayTask?.cancel()
         outboxAutoReplayTask = nil
+        for task in unsentQueuedTombstoneDismissTasks.values {
+            task.cancel()
+        }
+        unsentQueuedTombstoneDismissTasks.removeAll()
+        unsentQueuedMessages.removeAll()
         cancelAllSummaryStreams()
         cancelConversationPreload()
         boundedApprovalCatchUpTask?.cancel()
@@ -2194,6 +2199,11 @@ extension AntigravitySessionStore {
         kmpChatDeliveryStateTask = nil
         outboxAutoReplayTask?.cancel()
         outboxAutoReplayTask = nil
+        for task in unsentQueuedTombstoneDismissTasks.values {
+            task.cancel()
+        }
+        unsentQueuedTombstoneDismissTasks.removeAll()
+        unsentQueuedMessages.removeAll()
         cancelAllSummaryStreams()
         cancelConversationPreload()
         boundedApprovalCatchUpTask?.cancel()

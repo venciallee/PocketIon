@@ -1409,7 +1409,8 @@ private struct AutomationEditorSheetView: View {
         if selectedProjectToken == Self.defaultProjectToken {
             return ("This Computer", nil, false)
         }
-        let preservedId = (editingItem?.projectSlug == selectedProjectToken) ? editingItem?.projectId : nil
+        let matchedLocalId = localProjects.first(where: { $0.name == selectedProjectToken })?.localProjectId
+        let preservedId = matchedLocalId ?? ((editingItem?.projectSlug == selectedProjectToken) ? editingItem?.projectId : nil)
         return (selectedProjectToken, preservedId, false)
     }
 
