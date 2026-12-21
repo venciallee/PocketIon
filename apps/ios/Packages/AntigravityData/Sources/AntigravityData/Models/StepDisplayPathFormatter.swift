@@ -69,13 +69,20 @@ public enum StepDisplayPathFormatter {
             .map(String.init)
         guard components.count >= 5 else { return nil }
 
-        guard let brainIdx = components.firstIndex(where: { $0.lowercased() == "brain" }),
-              brainIdx + 1 < components.count else {
+        guard let brainIdx = components.firstIndex(where: { $0.lowercased() == "brain" }) else {
             return nil
         }
 
-        // Look for `steps/<number>/<filename>` after `brain/<id>`
-        for idx in (brainIdx + 2)..<(components.count - 2) {
+        // Look for `steps/<number>/<filename>` after `brain/<id>`.
+        // Guard `searchStart < searchEnd` so paths ending near `brain/` (for example
+        // `…/brain/<id>/implementation_plan.md`) never trap on an invalid Swift Range.
+        let searchStart = brainIdx + 2
+        let searchEnd = components.count - 2
+        guard searchStart < searchEnd else {
+            return nil
+        }
+
+        for idx in searchStart..<searchEnd {
             if components[idx].lowercased() == "steps",
                let stepNum = Int(components[idx + 1]),
                stepNum >= 0 {

@@ -68,6 +68,44 @@ class StepDisplayPathFormatterTest {
     }
 
     @Test
+    fun parseAgentStepFileHandlesShortPathsNearBrainDirectory() {
+        val nonStepBrainPaths = listOf(
+            "file:///Users/dev/.gemini/antigravity/brain",
+            "file:///Users/dev/.gemini/antigravity/brain/abc-123",
+            "file:///Users/dev/.gemini/antigravity/brain/abc-123/implementation_plan.md",
+            "file:///Users/dev/.gemini/antigravity/brain/abc-123/steps/52",
+            "file:///Users/dev/code/sample-svc/brain/index.kt",
+        )
+        for (path in nonStepBrainPaths) {
+            assertEquals(null, StepDisplayPathFormatter.parseAgentStepFile(path))
+            assertEquals(null, StepDisplayPathFormatter.formatAgentStepFileLabel(path))
+        }
+
+        val planUri = "file:///Users/dev/.gemini/antigravity/brain/abc-123/implementation_plan.md"
+        assertEquals(
+            "~/.gemini/antigravity/brain/abc-123/implementation_plan.md",
+            StepDisplayPathFormatter.sanitizeDisplayText(planUri, workspacePath = "/Users/dev/code/sample-svc"),
+        )
+
+        val planReadStep = CascadeStep(
+            cascadeId = "cas-brain-plan",
+            stepIndex = 1,
+            type = CortexStepType.VIEW_FILE,
+            status = CortexStepStatus.IN_PROGRESS,
+            viewFile = ViewFilePayload(fileUri = planUri),
+        )
+        assertEquals(
+            "Read ~/.gemini/antigravity/brain/abc-123/implementation_plan.md",
+            planReadStep.stepSentence(workspacePath = "/Users/dev/code/sample-svc").text,
+        )
+
+        assertEquals(
+            AgentStepFileReference(fileName = "output.txt", stepNumber = 52),
+            StepDisplayPathFormatter.parseAgentStepFile("brain/abc-123/steps/52/output.txt"),
+        )
+    }
+
+    @Test
     fun sanitizeDisplayTextRemovesRawFileUrlsAndHomePaths() {
         val workspace = "/Users/dev/code/sample-svc"
         assertEquals(

@@ -59,6 +59,43 @@ final class StepDisplayPathFormatterTests: XCTestCase {
         XCTAssertTrue(parts.isAgentStepFile)
     }
 
+    func testParseAgentStepFileDoesNotCrashOnShortPathsNearBrainDirectory() {
+        let nonStepBrainPaths = [
+            "file:///Users/dev/.gemini/antigravity/brain",
+            "file:///Users/dev/.gemini/antigravity/brain/abc-123",
+            "file:///Users/dev/.gemini/antigravity/brain/abc-123/implementation_plan.md",
+            "file:///Users/dev/.gemini/antigravity/brain/abc-123/steps/52",
+            "file:///Users/dev/code/sample-svc/brain/index.swift",
+        ]
+        for path in nonStepBrainPaths {
+            XCTAssertNil(StepDisplayPathFormatter.parseAgentStepFile(path), "Expected nil for \(path)")
+            XCTAssertNil(StepDisplayPathFormatter.formatAgentStepFileLabel(path))
+        }
+
+        let planUri = "file:///Users/dev/.gemini/antigravity/brain/abc-123/implementation_plan.md"
+        XCTAssertEqual(
+            StepDisplayPathFormatter.sanitizeDisplayText(planUri, workspacePath: "/Users/dev/code/sample-svc"),
+            "~/.gemini/antigravity/brain/abc-123/implementation_plan.md"
+        )
+
+        let planReadStep = CascadeStep(
+            cascadeId: "cas-brain-plan",
+            stepIndex: 1,
+            type: .viewFile,
+            status: .inProgress,
+            viewFile: ViewFilePayload(fileUri: planUri)
+        )
+        XCTAssertEqual(
+            planReadStep.stepSentence(workspacePath: "/Users/dev/code/sample-svc").text,
+            "Read ~/.gemini/antigravity/brain/abc-123/implementation_plan.md"
+        )
+
+        XCTAssertEqual(
+            StepDisplayPathFormatter.parseAgentStepFile("brain/abc-123/steps/52/output.txt"),
+            AgentStepFileReference(fileName: "output.txt", stepNumber: 52)
+        )
+    }
+
     func testSanitizeDisplayTextRemovesRawFileUrlsAndHomePathsFromCommandsAndOutput() {
         let workspace = "/Users/dev/code/sample-svc"
         let cmd = "ls -la /Users/dev/.instruments-mcp/traces/profile-1797.trace"
