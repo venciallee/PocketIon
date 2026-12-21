@@ -339,7 +339,7 @@ public enum ConnectionPowerPolicy: Sendable {
         if lower.contains("401") || lower.contains("403") || lower.contains("unauthorized") || lower.contains("sign in") || lower.contains("sign-in") {
             return isChinese ? "登录态已失效，请重新登录" : "Session expired · Sign in again"
         }
-        if lower.contains("not registered") || lower.contains("tunnel") || lower.contains("unregistered") || lower.contains("no online antigravity desktop") || lower.contains("no reachable") {
+        if lower.contains("not registered") || lower.contains("tunnel") || lower.contains("unregistered") || lower.contains("offline or disconnected") || lower.contains("no online antigravity desktop") || lower.contains("no reachable") {
             return isChinese ? "桌面端未在线或远程隧道已断开" : "Desktop offline or tunnel disconnected"
         }
         if lower.contains("timed out") || lower.contains("timeout") || lower.contains("504") {
