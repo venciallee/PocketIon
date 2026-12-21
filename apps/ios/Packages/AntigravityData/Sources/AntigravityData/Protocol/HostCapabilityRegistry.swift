@@ -912,6 +912,7 @@ public enum ProtocolCompatibilityEngine: Sendable {
             || trimmed.hasPrefix("This conversation was not found on this host")
             || trimmed.hasPrefix("This Cloud conversation is no longer accessible")
             || trimmed.hasPrefix("Antigravity Cloud denied access (403)")
+            || trimmed.hasPrefix("Request timed out (")
             || trimmed.hasPrefix("Request timed out over Cloud Relay")
     }
 
@@ -930,7 +931,7 @@ public enum ProtocolCompatibilityEngine: Sendable {
                 return detail
             }
             if isInstanceNotRegisteredResponse(statusCode: code, body: body) {
-                return "Antigravity Desktop is offline or unregistered on Cloud Relay. Ensure Antigravity Desktop is open with Remote Control enabled."
+                return "Antigravity Desktop is offline or disconnected. Ensure Antigravity Desktop is open with Remote Control enabled."
             }
             if isTrajectoryNotFoundResponse(statusCode: code, body: body) {
                 if !detail.isEmpty {
@@ -939,7 +940,7 @@ public enum ProtocolCompatibilityEngine: Sendable {
                 return "Conversation history could not be found on this host. Try Retry or open it once on Antigravity Desktop."
             }
             if isRelayGatewayTimeoutResponse(statusCode: code, detail: detail) {
-                return "Request timed out over Cloud Relay (504). Tap Retry to try again."
+                return "Request timed out (504). Tap Retry to try again."
             }
             return detail.isEmpty ? "HTTP \(code)" : "HTTP \(code): \(detail)"
         }
@@ -955,7 +956,7 @@ public enum ProtocolCompatibilityEngine: Sendable {
                 return detail
             }
             if isInstanceNotRegisteredResponse(statusCode: code, body: body) {
-                return "Antigravity Desktop is offline or unregistered on Cloud Relay. Ensure Antigravity Desktop is open with Remote Control enabled."
+                return "Antigravity Desktop is offline or disconnected. Ensure Antigravity Desktop is open with Remote Control enabled."
             }
             if isTrajectoryNotFoundResponse(statusCode: code, body: body) {
                 if !detail.isEmpty {
@@ -964,7 +965,7 @@ public enum ProtocolCompatibilityEngine: Sendable {
                 return "This conversation was not found on this host. Tap Retry or start a new chat."
             }
             if isRelayGatewayTimeoutResponse(statusCode: code, detail: detail) {
-                return "Request timed out over Cloud Relay (504). Check whether it arrived before retrying."
+                return "Request timed out (504). Check whether it arrived before retrying."
             }
             return detail.isEmpty ? "HTTP \(code)" : "HTTP \(code): \(detail)"
         }

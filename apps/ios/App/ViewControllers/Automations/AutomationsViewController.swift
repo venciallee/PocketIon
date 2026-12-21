@@ -687,8 +687,8 @@ public struct AutomationsViewController: View {
                     slot: .amber,
                     title: lang.t("Pair a Host to Use Automations", "配对主机以使用自动化"),
                     message: lang.t(
-                        "Connect to Antigravity Desktop via Cloud Relay or Direct LAN in Settings to view, create, and trigger scheduled Automations.",
-                        "请在“设置”中通过云端中继或局域网直连绑定 Antigravity 桌面端，以查看、创建和触发定时自动化任务。"
+                        "Connect to Antigravity Desktop in Settings to view, create, and trigger scheduled Automations.",
+                        "请在“设置”中连接 Antigravity 桌面端，以查看、创建和触发定时自动化任务。"
                     ),
                     actionTitle: lang.t("Open Settings", "打开设置"),
                     actionRole: .prominent

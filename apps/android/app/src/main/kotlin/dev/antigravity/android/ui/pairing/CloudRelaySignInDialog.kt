@@ -352,7 +352,7 @@ fun CloudRelaySignInScreen(
     val resolvedHostLabel = hostName?.trim()?.takeIf { it.isNotEmpty() }
     val stepCaption = if (lang.isChinese) {
         buildAnnotatedString {
-            append("第 $activeStep/3 步 · 通过 Cloud Relay ")
+            append("第 $activeStep/3 步 · ")
             append(if (resolvedHostLabel != null) "重新连接 " else "连接 ")
             withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = colors.inkBody)) {
                 append(resolvedHostLabel ?: "电脑主机")
@@ -365,7 +365,6 @@ fun CloudRelaySignInScreen(
             withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = colors.inkBody)) {
                 append(resolvedHostLabel ?: "your computer")
             }
-            append(" through Cloud Relay")
         }
     }
     val progressDescription = tr("Step $activeStep of 3", "第 $activeStep 步，共 3 步")

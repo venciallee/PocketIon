@@ -606,7 +606,7 @@ public struct CloudRelaySignInSheet: View {
         let stepNum = displayStepNumber
         if lang == .zhHans {
             let verb = isReauthFlow ? "重新连接 " : "配对 "
-            let lead = Text("第 \(stepNum) 步（共 3 步）· 通过云端中继\(verb)")
+            let lead = Text("第 \(stepNum) 步（共 3 步）· \(verb)")
                 .font(PocketIonTypography.Style.footnote.fixedFont)
                 .foregroundColor(AntigravityTheme.inkSecondary)
             let hostSegment = Text(host)
@@ -623,10 +623,7 @@ public struct CloudRelaySignInSheet: View {
                 .font(PocketIonTypography.Style.footnoteSemibold.fixedFont)
                 .fontWeight(.bold)
                 .foregroundColor(AntigravityTheme.textBody)
-            let tail = Text(" through Cloud Relay")
-                .font(PocketIonTypography.Style.footnote.fixedFont)
-                .foregroundColor(AntigravityTheme.inkSecondary)
-            return Text("\(lead)\(hostSegment)\(tail)")
+            return Text("\(lead)\(hostSegment)")
         }
     }
 }

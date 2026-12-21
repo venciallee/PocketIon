@@ -4116,12 +4116,6 @@ public struct CascadeChatViewController: View {
             if isActiveSessionCloud {
                 return lang.t("Online · Managed Cloud VM", "在线 · 云端托管环境")
             }
-            if let channel = matchedHost?.channel {
-                let channelText = channel == .directHost
-                    ? lang.t("Direct LAN", "局域网直连")
-                    : lang.t("Cloud Relay", "云端中继")
-                return lang.t("Online · \(channelText)", "在线 · \(channelText)")
-            }
             return lang.t("Online · This computer", "在线 · 此电脑")
         }()
         let rawWorkspacePath: String = {

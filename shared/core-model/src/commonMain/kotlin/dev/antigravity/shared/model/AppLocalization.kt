@@ -159,8 +159,8 @@ public fun DiffCompareMode.localizedTitle(language: AppLanguage): String = when 
 }
 
 public fun RemoteConnectionChannel.localizedTitle(language: AppLanguage): String = when (this) {
-    RemoteConnectionChannel.CLOUD_RELAY -> language.t("Google Cloud Relay", "Google 云中继")
-    RemoteConnectionChannel.DIRECT_HOST -> language.t("Direct LAN / Tailscale", "局域网 / Tailscale 直连")
+    RemoteConnectionChannel.CLOUD_RELAY -> language.t("Remote Control", "远程控制")
+    RemoteConnectionChannel.DIRECT_HOST -> language.t("Local Network", "局域网")
 }
 
 public fun CortexStepStatus.localizedTitle(language: AppLanguage): String = when (this) {

@@ -4281,7 +4281,7 @@ class CloudRelayAuthAndSyncRegressionTest {
             val formattedRpc = ProtocolCompatibilityEngine.formatUserFacingRpcError(rpc504)
             assertFalse(formattedRpc.contains("ProxyCommand/"), "Must not leak internal RPC path: $formattedRpc")
             assertFalse(formattedRpc.contains("HTTP 504:"), "Must not leak raw HTTP 504 code: $formattedRpc")
-            assertEquals("Request timed out over Cloud Relay (504). Tap Retry to try again.", formattedRpc)
+            assertEquals("Request timed out (504). Tap Retry to try again.", formattedRpc)
             assertEquals(
                 formattedRpc,
                 ProtocolCompatibilityEngine.formatUserFacingRpcError(AntigravityRpcError.HttpError(500, formattedRpc)),
@@ -4292,7 +4292,7 @@ class CloudRelayAuthAndSyncRegressionTest {
             val formattedSend = ProtocolCompatibilityEngine.formatUserFacingSendError(send504)
             assertFalse(formattedSend.contains("ProxyCommand/"), "Must not leak internal RPC path: $formattedSend")
             assertEquals(
-                "Request timed out over Cloud Relay (504). Check whether it arrived before retrying.",
+                "Request timed out (504). Check whether it arrived before retrying.",
                 formattedSend,
             )
 

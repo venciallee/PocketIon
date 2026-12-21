@@ -5715,6 +5715,8 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("chat-host-popover-hostname")
             .assertIsDisplayed()
             .assertTextEquals("devstation-mac-mini-long-relay-slug")
+        composeRule.onNodeWithText("Online · This computer").assertIsDisplayed()
+        composeRule.onNodeWithText("Cloud Relay", substring = true).assertDoesNotExist()
         composeRule.onNodeWithTag("btn-chat-header-host-info").performClick()
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("chat-host-info-popover").fetchSemanticsNodes().size)

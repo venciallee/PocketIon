@@ -888,6 +888,7 @@ public object ProtocolCompatibilityEngine {
             trimmed.startsWith("This conversation was not found on this host") ||
             trimmed.startsWith("This Cloud conversation is no longer accessible") ||
             trimmed.startsWith("Antigravity Cloud denied access (403)") ||
+            trimmed.startsWith("Request timed out (") ||
             trimmed.startsWith("Request timed out over Cloud Relay")
     }
 
@@ -909,7 +910,7 @@ public object ProtocolCompatibilityEngine {
                 return detail
             }
             if (isInstanceNotRegisteredResponse(http.statusCode, http.body)) {
-                return "Antigravity Desktop is offline or unregistered on Cloud Relay. Ensure Antigravity Desktop is open with Remote Control enabled."
+                return "Antigravity Desktop is offline or disconnected. Ensure Antigravity Desktop is open with Remote Control enabled."
             }
             if (isTrajectoryNotFoundResponse(http.statusCode, http.body)) {
                 return if (detail.isNotEmpty()) {
@@ -919,7 +920,7 @@ public object ProtocolCompatibilityEngine {
                 }
             }
             if (isRelayGatewayTimeoutResponse(http.statusCode, detail)) {
-                return "Request timed out over Cloud Relay (504). Tap Retry to try again."
+                return "Request timed out (504). Tap Retry to try again."
             }
             return if (detail.isNotEmpty()) "HTTP ${http.statusCode}: $detail" else "HTTP ${http.statusCode}"
         }
@@ -938,7 +939,7 @@ public object ProtocolCompatibilityEngine {
                 return detail
             }
             if (isInstanceNotRegisteredResponse(http.statusCode, http.body)) {
-                return "Antigravity Desktop is offline or unregistered on Cloud Relay. Ensure Antigravity Desktop is open with Remote Control enabled."
+                return "Antigravity Desktop is offline or disconnected. Ensure Antigravity Desktop is open with Remote Control enabled."
             }
             if (isTrajectoryNotFoundResponse(http.statusCode, http.body)) {
                 return if (detail.isNotEmpty()) {
@@ -948,7 +949,7 @@ public object ProtocolCompatibilityEngine {
                 }
             }
             if (isRelayGatewayTimeoutResponse(http.statusCode, detail)) {
-                return "Request timed out over Cloud Relay (504). Check whether it arrived before retrying."
+                return "Request timed out (504). Check whether it arrived before retrying."
             }
             return if (detail.isNotEmpty()) "HTTP ${http.statusCode}: $detail" else "HTTP ${http.statusCode}"
         }

@@ -1655,11 +1655,7 @@ fun CascadeChatScreen(
                                             tr("Host offline", "主机已离线")
                                         }
                                         resolvedIsCloud -> tr("Online · Managed Cloud VM", "在线 · 云端托管环境")
-                                        matchedHostForPopover?.channel == RemoteConnectionChannel.DIRECT_HOST ->
-                                            tr("Online · Direct LAN / Tailscale", "在线 · 局域网 / 直连")
-                                        matchedHostForPopover?.channel == RemoteConnectionChannel.CLOUD_RELAY ->
-                                            tr("Online · Cloud Relay", "在线 · 云端中继")
-                                        else -> tr("Online · This computer", "在线 · 本地桌面")
+                                        else -> tr("Online · This computer", "在线 · 此电脑")
                                     }
 
                                     PocketIonFloatingMenu(
