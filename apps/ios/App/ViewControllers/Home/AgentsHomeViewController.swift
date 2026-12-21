@@ -4836,19 +4836,6 @@ public struct AgentsSidebarDrawerPanelView: View {
                     renameDraftTitle = row.title
                     renameTargetRow = row
                 },
-                onExportSummary: {
-                    let summary = store.summaries.first(where: { $0.cascadeId == row.id })
-                    let markdown = ConversationSummaryExportBuilder.markdown(
-                        for: summary,
-                        fallbackTitle: row.title,
-                        projectName: row.projectDisplayName,
-                        language: lang,
-                        store: store
-                    )
-                    #if canImport(UIKit)
-                    ConversationSummaryExportBuilder.presentShareSheet(markdown: markdown)
-                    #endif
-                },
                 onCopyID: {
                     #if canImport(UIKit)
                     UIPasteboard.general.string = row.id

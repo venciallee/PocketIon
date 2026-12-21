@@ -1757,7 +1757,9 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(backgroundTasksMenuItem.exists, "Chat overflow menu must include Background tasks")
         XCTAssertTrue(deleteMenuItem.exists, "Chat overflow menu must include Delete")
         for removedTitle in [
-            "Artifacts",
+            "Overview",
+            "Export summary",
+            "Sync latest messages",
             "Background Tasks & Swarm",
             "Conversation Overview",
             "Copy Conversation ID",
@@ -1773,7 +1775,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
                 "Unified chat overflow menu must not contain '\(removedTitle)'"
             )
         }
-        // Toggle Pin -> reopen menu and verify it flips to Unpin, then open Overview (first row of `•••`) and close cleanly
+        // Toggle Pin -> reopen menu and verify it flips to Unpin, then open Artifacts (first row of `•••`) and close cleanly
         if pinButton.exists {
             pinButton.tap()
             XCTAssertTrue(waitForNonExistence(renameMenuItem, timeout: 3))
@@ -1783,16 +1785,16 @@ final class AntigravityInteractiveUITests: XCTestCase {
                 "Tapping Pin in chat overflow menu must flip the action to Unpin"
             )
         }
-        let overviewMenuItem = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Overview")).firstMatch
+        let artifactsMenuItem = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Artifacts")).firstMatch
         XCTAssertTrue(
-            overviewMenuItem.waitForExistence(timeout: 4),
-            "Overview entry must be the first row of the chat overflow menu"
+            artifactsMenuItem.waitForExistence(timeout: 4),
+            "Artifacts entry must be the first row of the chat overflow menu"
         )
-        overviewMenuItem.tap()
+        artifactsMenuItem.tap()
         let overviewSheet = app.descendants(matching: .any)["sheet_conversation_overview"].firstMatch
         XCTAssertTrue(
             overviewSheet.waitForExistence(timeout: 5),
-            "Opening Overview must present sheet_conversation_overview"
+            "Opening Artifacts must present sheet_conversation_overview"
         )
         app.buttons["btn-close-overview"].firstMatch.tap()
         XCTAssertTrue(waitForNonExistence(overviewSheet, timeout: 4))

@@ -3406,7 +3406,7 @@ public struct CascadeChatViewController: View {
                             store.presentedSheet = .conversationOverview
                         } label: {
                             Label(
-                                lang.t("Overview", "概览"),
+                                lang.t("Artifacts", "产物"),
                                 systemImage: "plus.forwardslash.minus"
                             )
                         }
@@ -4476,27 +4476,6 @@ public struct CascadeChatViewController: View {
             onFork: { target in
                 guard let forkStep, !store.isForkingConversation else { return }
                 store.forkConversation(fromStep: forkStep, target: target)
-            },
-            onExportSummary: {
-                guard !targetCascadeId.isEmpty else { return }
-                let summary = store.summaries.first(where: { $0.cascadeId == targetCascadeId })
-                let markdown = ConversationSummaryExportBuilder.markdown(
-                    for: summary,
-                    fallbackTitle: navTitle,
-                    projectName: activeProjectWorkspace?.name,
-                    language: lang,
-                    store: store
-                )
-                #if canImport(UIKit)
-                ConversationSummaryExportBuilder.presentShareSheet(markdown: markdown)
-                #endif
-            },
-            onSyncLatest: {
-                AntigravityHaptics.selection()
-                guard !targetCascadeId.isEmpty else { return }
-                Task { @MainActor in
-                    await store.syncLatestMessagesWithFeedback(targetCascadeId)
-                }
             },
             onBackgroundTasks: {
                 AntigravityHaptics.selection()

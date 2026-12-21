@@ -203,14 +203,12 @@ import dev.antigravity.android.ui.chat.MentionAutocompletePopup
 import dev.antigravity.android.ui.chat.SlashCommandAutocompletePopup
 import dev.antigravity.android.ui.chat.VoiceComposerInputCard
 import dev.antigravity.android.ui.chat.VoiceLanguageDropdownMenu
-import android.content.Intent
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
 import dev.antigravity.android.core.ui.components.PocketIonModalDialog
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.ui.platform.LocalContext
 import dev.antigravity.android.ui.chat.ConversationMenuDropdown
 import dev.antigravity.shared.model.ConversationMenuModel
 import dev.antigravity.shared.model.ConversationMenuSurface
@@ -3958,7 +3956,6 @@ fun AgentsSidebarDrawerContent(
         // Scrollable Pinned & Projects list — memoized so drawer open/close state transitions
         // never recompute project grouping on the settle-animation frame.
         val clipboardManager = LocalClipboardManager.current
-        val drawerContext = LocalContext.current
         val isChineseLang = LocalAppLanguage.current.isChinese
         var expandedMenuCascadeId by remember { mutableStateOf<String?>(null) }
         val groupBy = displayOptions.groupBy
@@ -4526,17 +4523,6 @@ fun AgentsSidebarDrawerContent(
                                             renameMenuDraft = coordinator.displayTitleForSummary(entry.summary)
                                             renameMenuTarget = entry.summary
                                         },
-                                        onExportSummary = {
-                                            val title = coordinator.displayTitleForSummary(entry.summary)
-                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                type = "text/plain"
-                                                putExtra(Intent.EXTRA_SUBJECT, title)
-                                                putExtra(Intent.EXTRA_TEXT, "# $title\n\nID: ${entry.summary.cascadeId}")
-                                            }
-                                            runCatching {
-                                                drawerContext.startActivity(Intent.createChooser(shareIntent, null))
-                                            }
-                                        },
                                         onCopyId = {
                                             clipboardManager.setText(AnnotatedString(entry.summary.cascadeId))
                                             coordinator.notifyConversationIdCopied(entry.summary.cascadeId)
@@ -4705,17 +4691,6 @@ fun AgentsSidebarDrawerContent(
                                             renameMenuDraft = coordinator.displayTitleForSummary(entry.summary)
                                             renameMenuTarget = entry.summary
                                         },
-                                        onExportSummary = {
-                                            val title = coordinator.displayTitleForSummary(entry.summary)
-                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                type = "text/plain"
-                                                putExtra(Intent.EXTRA_SUBJECT, title)
-                                                putExtra(Intent.EXTRA_TEXT, "# $title\n\nID: ${entry.summary.cascadeId}")
-                                            }
-                                            runCatching {
-                                                drawerContext.startActivity(Intent.createChooser(shareIntent, null))
-                                            }
-                                        },
                                         onCopyId = {
                                             clipboardManager.setText(AnnotatedString(entry.summary.cascadeId))
                                             coordinator.notifyConversationIdCopied(entry.summary.cascadeId)
@@ -4769,17 +4744,6 @@ fun AgentsSidebarDrawerContent(
                                         onRename = {
                                             renameMenuDraft = coordinator.displayTitleForSummary(entry.summary)
                                             renameMenuTarget = entry.summary
-                                        },
-                                        onExportSummary = {
-                                            val title = coordinator.displayTitleForSummary(entry.summary)
-                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                type = "text/plain"
-                                                putExtra(Intent.EXTRA_SUBJECT, title)
-                                                putExtra(Intent.EXTRA_TEXT, "# $title\n\nID: ${entry.summary.cascadeId}")
-                                            }
-                                            runCatching {
-                                                drawerContext.startActivity(Intent.createChooser(shareIntent, null))
-                                            }
                                         },
                                         onCopyId = {
                                             clipboardManager.setText(AnnotatedString(entry.summary.cascadeId))
@@ -4851,17 +4815,6 @@ fun AgentsSidebarDrawerContent(
                                         onRename = {
                                             renameMenuDraft = coordinator.displayTitleForSummary(entry.summary)
                                             renameMenuTarget = entry.summary
-                                        },
-                                        onExportSummary = {
-                                            val title = coordinator.displayTitleForSummary(entry.summary)
-                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                type = "text/plain"
-                                                putExtra(Intent.EXTRA_SUBJECT, title)
-                                                putExtra(Intent.EXTRA_TEXT, "# $title\n\nID: ${entry.summary.cascadeId}")
-                                            }
-                                            runCatching {
-                                                drawerContext.startActivity(Intent.createChooser(shareIntent, null))
-                                            }
                                         },
                                         onCopyId = {
                                             clipboardManager.setText(AnnotatedString(entry.summary.cascadeId))

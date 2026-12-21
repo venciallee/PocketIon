@@ -205,7 +205,6 @@ import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.ForkConversationTarget
-import android.content.Intent
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
 import dev.antigravity.shared.model.ConversationMenuModel
 import dev.antigravity.shared.model.ConversationMenuSurface
@@ -1922,7 +1921,6 @@ fun CascadeChatScreen(
                                     showOverview = activePendingDraft == null,
                                 )
                             }
-                            val shareContext = LocalContext.current
                             ConversationMenuDropdown(
                                 expanded = isHeaderMoreMenuExpanded,
                                 groups = chatMenuGroups,
@@ -1964,21 +1962,6 @@ fun CascadeChatScreen(
                                             // Surfaced via chatStore.stepLoadErrorText
                                         }
                                     }
-                                },
-                                onExportSummary = {
-                                    val summaryTitle = rawTitle.ifBlank { activeCascadeId }
-                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_SUBJECT, summaryTitle)
-                                        putExtra(Intent.EXTRA_TEXT, "# $summaryTitle\n\nID: $activeCascadeId")
-                                    }
-                                    runCatching {
-                                        shareContext.startActivity(Intent.createChooser(shareIntent, null))
-                                    }
-                                },
-                                onSyncLatest = {
-                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    coordinator.syncLatestMessagesWithFeedback(activeCascadeId)
                                 },
                                 onBackgroundTasks = {
                                     headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)

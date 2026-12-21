@@ -710,10 +710,9 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("chat-more-menu").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("chat-menu-overview").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("btn-chat-overview").assertIsDisplayed()
+        composeRule.onNodeWithText("Artifacts").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-menu-pin").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-menu-rename").assertIsDisplayed()
-        composeRule.onNodeWithTag("chat-menu-export-summary").assertIsDisplayed()
-        composeRule.onNodeWithTag("chat-menu-sync-latest").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-menu-background-tasks").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-menu-copy-id").assertIsDisplayed()
         composeRule.onNodeWithText("Copy ID").assertIsDisplayed()
@@ -722,6 +721,9 @@ class AndroidInteractiveE2eTest {
 
         // Removed legacy / verbose items must never reappear in the simplified chat header menu
         listOf(
+            "Overview",
+            "Export summary",
+            "Sync latest messages",
             "Conversation Overview",
             "Copy Conversation ID",
             "Start Voice Mode",
@@ -6878,8 +6880,8 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("chat-menu-pin").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-menu-unread").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-menu-rename").assertIsDisplayed()
-        composeRule.onNodeWithTag("chat-menu-export-summary").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-menu-copy-id").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Export summary").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("chat-menu-archive").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-menu-delete").assertIsDisplayed()
 

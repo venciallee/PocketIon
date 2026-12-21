@@ -4,100 +4,6 @@ import AntigravityData
 import UIKit
 #endif
 
-/// Builds a client-side Markdown summary for a conversation without issuing additional RPCs.
-enum ConversationSummaryExportBuilder {
-    @MainActor
-    static func markdown(
-        for summary: CascadeSummary?,
-        fallbackTitle: String,
-        projectName: String?,
-        language: AppLanguage,
-        store: AntigravitySessionStore
-    ) -> String {
-        let title = summary.map { store.displayTitle(for: $0) } ?? fallbackTitle
-        var lines: [String] = ["# \(title)"]
-
-        var meta: [String] = []
-        if let projectName, !projectName.isEmpty {
-            meta.append(language.t("Project: \(projectName)", "项目：\(projectName)"))
-        }
-        if let summary {
-            let statusText: String = {
-                switch summary.status {
-                case .waiting: return language.t("Needs you", "待你处理")
-                case .inProgress, .pending: return language.t("Running", "运行中")
-                case .done: return language.t("Done", "已完成")
-                case .error: return language.t("Error", "出错")
-                default: return language.t("Idle", "空闲")
-                }
-            }()
-            meta.append(language.t("Status: \(statusText)", "状态：\(statusText)"))
-            if !summary.modelLabel.isEmpty {
-                meta.append(language.t("Model: \(summary.modelLabel)", "模型：\(summary.modelLabel)"))
-            }
-            if !summary.branchName.isEmpty {
-                meta.append(language.t("Branch: `\(summary.branchName)`", "分支：`\(summary.branchName)`"))
-            }
-            if summary.totalAdditions > 0 || summary.totalDeletions > 0 {
-                meta.append(language.t("Diff: +\(summary.totalAdditions) -\(summary.totalDeletions)", "变更：+\(summary.totalAdditions) -\(summary.totalDeletions)"))
-            }
-        }
-        if !meta.isEmpty {
-            lines.append("")
-            lines.append(meta.joined(separator: " · "))
-        }
-
-        if let summary {
-            if let pending = summary.pendingInteractionTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !pending.isEmpty {
-                lines.append("")
-                lines.append("## \(language.t("Pending Action", "待确认操作"))")
-                lines.append(pending)
-            }
-            if let preview = summary.lastMessagePreview?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty {
-                lines.append("")
-                lines.append("## \(language.t("Latest Summary", "最新摘要"))")
-                lines.append(preview)
-            } else if !summary.statusSubtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                lines.append("")
-                lines.append(summary.statusSubtitle)
-            }
-        }
-
-        return lines.joined(separator: "\n")
-    }
-
-    #if canImport(UIKit)
-    @MainActor
-    static func presentShareSheet(markdown: String) {
-        guard let windowScene = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .first(where: { $0.activationState == .foregroundActive })
-            ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
-              let rootVC = windowScene.windows.first(where: { $0.isKeyWindow })?.rootViewController
-            ?? windowScene.windows.first?.rootViewController else {
-            UIPasteboard.general.string = markdown
-            return
-        }
-        var presenter = rootVC
-        while let presented = presenter.presentedViewController {
-            presenter = presented
-        }
-        let activity = UIActivityViewController(activityItems: [markdown], applicationActivities: nil)
-        if let popover = activity.popoverPresentationController {
-            popover.sourceView = presenter.view
-            popover.sourceRect = CGRect(
-                x: presenter.view.bounds.midX,
-                y: presenter.view.bounds.midY,
-                width: 1,
-                height: 1
-            )
-            popover.permittedArrowDirections = []
-        }
-        presenter.present(activity, animated: true)
-    }
-    #endif
-}
-
 /// Reusable Board 023 Conversation Context Preview Card (`r=24pt`, `surfaceCard`,
 /// `34×28` leading brand monochrome mark + status dot, `16pt semibold` title,
 /// `13pt` metadata subtitle, and concise body excerpt).
@@ -279,16 +185,6 @@ public struct ConversationContextPreviewMenu: View {
         return subtitle.isEmpty ? nil : subtitle
     }
 
-    private var exportMarkdown: String {
-        ConversationSummaryExportBuilder.markdown(
-            for: targetSummary,
-            fallbackTitle: targetTitle,
-            projectName: targetProject?.name,
-            language: lang,
-            store: store
-        )
-    }
-
     public var body: some View {
         ZStack(alignment: .topLeading) {
             Rectangle()
@@ -359,37 +255,13 @@ public struct ConversationContextPreviewMenu: View {
                     hairline
                 }
                 ForEach(group.items) { item in
-                    if item.id == .exportSummary {
-                        ShareLink(item: exportMarkdown) {
-                            HStack(spacing: PocketIonSpacing.s12) {
-                                Image(systemName: item.iconKey.sfSymbolName)
-                                    .font(.system(size: PocketIonMetrics.IconSize.row - 2, weight: .medium))
-                                    .foregroundStyle(AntigravityTheme.inkReading)
-                                    .frame(width: 20, alignment: .center)
-                                    .accessibilityHidden(true)
-                                Text(item.localizedLabel(isChinese: lang == .zhHans))
-                                    .pocketIonFont(.callout, maxPointSize: 19)
-                                    .foregroundStyle(AntigravityTheme.inkReading)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .multilineTextAlignment(.leading)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, PocketIonSpacing.s16)
-                            .padding(.vertical, PocketIonSpacing.s10)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.78))
-                        .accessibilityIdentifier("menu-action-export")
-                    } else {
-                        menuRowButton(
-                            title: item.localizedLabel(isChinese: lang == .zhHans),
-                            symbol: item.iconKey.sfSymbolName,
-                            isDestructive: item.isDestructive,
-                            accessibilityId: contextMenuAccessibilityId(for: item.id)
-                        ) {
-                            handleContextMenuAction(item.id)
-                        }
+                    menuRowButton(
+                        title: item.localizedLabel(isChinese: lang == .zhHans),
+                        symbol: item.iconKey.sfSymbolName,
+                        isDestructive: item.isDestructive,
+                        accessibilityId: contextMenuAccessibilityId(for: item.id)
+                    ) {
+                        handleContextMenuAction(item.id)
                     }
                 }
             }
@@ -404,7 +276,6 @@ public struct ConversationContextPreviewMenu: View {
                 onPinToggle: { handleContextMenuAction(.pinToggle) },
                 onUnreadToggle: { handleContextMenuAction(.unreadToggle) },
                 onRename: { handleContextMenuAction(.rename) },
-                onExportSummary: { handleContextMenuAction(.exportSummary) },
                 onCopyID: { handleContextMenuAction(.copyID) },
                 onArchiveToggle: { handleContextMenuAction(.archiveToggle) },
                 onDelete: { handleContextMenuAction(.delete) }
@@ -418,7 +289,6 @@ public struct ConversationContextPreviewMenu: View {
         case .pinToggle: return "menu-action-pin"
         case .unreadToggle: return "menu-action-unread"
         case .rename: return "menu-action-rename"
-        case .exportSummary: return "menu-action-export"
         case .copyID: return "menu-action-copy-id"
         case .archiveToggle: return "menu-action-archive"
         case .delete: return "menu-action-delete"
@@ -440,10 +310,6 @@ public struct ConversationContextPreviewMenu: View {
         case .rename:
             renameDraftTitle = targetTitle
             isRenameAlertPresented = true
-        case .exportSummary:
-            #if canImport(UIKit)
-            ConversationSummaryExportBuilder.presentShareSheet(markdown: exportMarkdown)
-            #endif
         case .copyID:
             #if canImport(UIKit)
             UIPasteboard.general.string = targetCascadeId

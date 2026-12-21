@@ -17,11 +17,9 @@ import androidx.compose.material.icons.rounded.Difference
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.ForkLeft
-import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.MarkChatRead
 import androidx.compose.material.icons.rounded.MarkChatUnread
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Unarchive
@@ -66,8 +64,6 @@ fun ConversationMenuDropdown(
     onUnreadToggle: () -> Unit = {},
     onRename: () -> Unit = {},
     onFork: (ForkConversationTarget) -> Unit = {},
-    onExportSummary: () -> Unit = {},
-    onSyncLatest: () -> Unit = {},
     onBackgroundTasks: () -> Unit = {},
     onCopyId: () -> Unit = {},
     onArchiveToggle: () -> Unit = {},
@@ -227,8 +223,6 @@ fun ConversationMenuDropdown(
                                 ConversationMenuItemId.UNREAD_TOGGLE -> onUnreadToggle()
                                 ConversationMenuItemId.RENAME -> onRename()
                                 ConversationMenuItemId.FORK -> Unit
-                                ConversationMenuItemId.EXPORT_SUMMARY -> onExportSummary()
-                                ConversationMenuItemId.SYNC_LATEST -> onSyncLatest()
                                 ConversationMenuItemId.BACKGROUND_TASKS -> onBackgroundTasks()
                                 ConversationMenuItemId.COPY_ID -> onCopyId()
                                 ConversationMenuItemId.ARCHIVE_TOGGLE -> onArchiveToggle()
@@ -252,8 +246,6 @@ private fun ConversationMenuIconKey.toMaterialIcon(): ImageVector = when (this) 
     ConversationMenuIconKey.RENAME -> Icons.Rounded.Edit
     ConversationMenuIconKey.FORK, ConversationMenuIconKey.FORK_NEW_WORKTREE -> Icons.Rounded.ForkLeft
     ConversationMenuIconKey.FORK_CURRENT_FOLDER -> Icons.Rounded.FolderOpen
-    ConversationMenuIconKey.EXPORT_SUMMARY -> Icons.Rounded.IosShare
-    ConversationMenuIconKey.SYNC_LATEST -> Icons.Rounded.Refresh
     ConversationMenuIconKey.BACKGROUND_TASKS -> Icons.Rounded.Terminal
     ConversationMenuIconKey.COPY_ID -> Icons.Rounded.ContentCopy
     ConversationMenuIconKey.ARCHIVE -> Icons.Rounded.Archive
@@ -268,8 +260,6 @@ private fun ConversationMenuItem.testTag(): String = when (id) {
     ConversationMenuItemId.UNREAD_TOGGLE -> "chat-menu-unread"
     ConversationMenuItemId.RENAME -> "chat-menu-rename"
     ConversationMenuItemId.FORK -> "chat-menu-fork"
-    ConversationMenuItemId.EXPORT_SUMMARY -> "chat-menu-export-summary"
-    ConversationMenuItemId.SYNC_LATEST -> "chat-menu-sync-latest"
     ConversationMenuItemId.BACKGROUND_TASKS -> "chat-menu-background-tasks"
     ConversationMenuItemId.COPY_ID -> "chat-menu-copy-id"
     ConversationMenuItemId.ARCHIVE_TOGGLE -> "chat-menu-archive"
