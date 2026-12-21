@@ -43,6 +43,7 @@ ALL_XCUITESTS: list[str] = [
     "testExpandedComposerModelChipShowsFullNameWithoutClipping",
     "testTurnDiffReviewDisablesInlineLineCommentAndSendToAgent",
     "testStepsV4RailRunningDoneOpenAndWaiting",
+    "testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome",
 ]
 
 # PR smoke subset for large UI/UE PRs (`--ui-smoke`, set by scripts/test-gap-guard.py):

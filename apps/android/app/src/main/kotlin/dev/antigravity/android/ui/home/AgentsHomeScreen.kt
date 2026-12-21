@@ -892,6 +892,200 @@ fun AgentsHomeScreen(
         }
     }
 
+    fun performBatchHaptic(isSuccess: Boolean) {
+        val constant = if (isSuccess) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                HapticFeedbackConstants.CONFIRM
+            } else {
+                HapticFeedbackConstants.KEYBOARD_TAP
+            }
+        } else {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                HapticFeedbackConstants.REJECT
+            } else {
+                HapticFeedbackConstants.LONG_PRESS
+            }
+        }
+        view.performHapticFeedback(constant)
+    }
+
+    fun launchBatchApprovals(
+        targetSummaries: List<CascadeSummary>,
+        isSingleRetry: Boolean,
+    ) {
+        if (!isCurrentHostOnline) return
+        if (!isSingleRetry && isBatchApproving) return
+        val items = coordinator.buildBatchApprovalItems(targetSummaries)
+            .filter { !it.isQuestionOnly && it.cascadeId !in pendingChecks }
+        val targets = items.map { it.toTarget() }
+        if (targets.isEmpty()) return
+
+        if (!isSingleRetry) {
+            isBatchApproving = true
+        }
+        val targetIds = targets.map { it.cascadeId }.toSet()
+        val snapshotById = targetSummaries.associateBy { it.cascadeId }
+        approvingCascadeIds = approvingCascadeIds + targetIds
+        targetIds.forEach { failedApprovalReasons.remove(it) }
+        val isZh = lang == AppLanguage.ZH_HANS
+
+        scope.launch {
+            var approvedCount = 0
+            var failedCount = 0
+            coordinator.resolveBatchApprovals(
+                targets = targets,
+                maxConcurrency = 4,
+                onItemResolved = { cid, outcome ->
+                    approvingCascadeIds = approvingCascadeIds - cid
+                    when (outcome) {
+                        BatchApprovalItemOutcome.Approved -> {
+                            approvedCount += 1
+                            failedApprovalReasons.remove(cid)
+                            if (!style.reducedMotion) {
+                                snapshotById[cid]?.let { snapshot ->
+                                    collapsingApprovedRows[cid] = snapshot
+                                }
+                            }
+                        }
+                        is BatchApprovalItemOutcome.Failed -> {
+                            failedCount += 1
+                            failedApprovalReasons[cid] = ApprovalRiskClassifier.conciseFailureReason(
+                                rawReason = outcome.message,
+                                isChinese = isZh,
+                            )
+                        }
+                        BatchApprovalItemOutcome.Changed -> {
+                            failedCount += 1
+                            failedApprovalReasons[cid] = if (isZh) "内容已变化" else "action changed"
+                        }
+                        BatchApprovalItemOutcome.Checking -> { failedApprovalReasons.remove(cid) }
+                        BatchApprovalItemOutcome.SkippedQuestion -> Unit
+                    }
+                },
+            )
+            if (!isSingleRetry) {
+                isBatchApproving = false
+            }
+            approvingCascadeIds = approvingCascadeIds - targetIds
+
+            if (failedCount > 0) {
+                performBatchHaptic(isSuccess = false)
+            } else if (approvedCount > 0) {
+                performBatchHaptic(isSuccess = true)
+            }
+        }
+    }
+
+    fun openHomeRow(id: String, inSheet: Boolean) {
+        if (inSheet) {
+            selectedConversation = id
+            openList = null
+        } else {
+            onOpenConversation(id)
+        }
+    }
+
+    val renderWaiting: @Composable (CascadeSummary, PocketIonSegmentedPosition, Int, Boolean) -> Unit = { summary, pos, idx, inSheet ->
+        val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
+        val isQuestionOnly = coordinator.isWaitingConversationQuestionOnly(summary)
+        val request = coordinator.buildBatchApprovalItems(listOf(summary)).firstOrNull()
+        val action = when {
+            isQuestionOnly -> tr("Answer a question", "回答问题")
+            request?.isCommandPreview == true -> tr("Run a command", "运行命令")
+            waitingIconForSummary(summary) == Icons.Rounded.Public -> tr("Open a page", "打开页面")
+            else -> tr("Review request", "查看请求")
+        }
+        val waitingReason = if (request?.riskLevel == dev.antigravity.shared.domain.ApprovalRiskLevel.HIGH) {
+            action + tr(" · risky", " · 高风险")
+        } else action
+        val failureReason = failedApprovalReasons[summary.cascadeId]
+        val subtitleText = when {
+            summary.cascadeId in pendingChecks -> tr("Approval unconfirmed", "审批结果待核对")
+            !isCurrentHostOnline -> tr("Host offline", "主机离线")
+            failureReason != null -> tr("Failed · $failureReason", "失败 · $failureReason")
+            relTime.isNotBlank() -> "$waitingReason · $relTime"
+            else -> waitingReason
+        }
+        HomeNeedsYouSegmentedRow(
+            title = coordinator.displayTitleForSummary(summary),
+            subtitle = subtitleText,
+            isWaiting = true,
+            waitingIcon = waitingIconForSummary(summary),
+            animated = !coordinator.isVerificationMode,
+            segmentPosition = pos,
+            isOffline = !isCurrentHostOnline,
+            isApproving = summary.cascadeId in approvingCascadeIds,
+            failureReason = failureReason,
+            onCheckClick = if (summary.cascadeId in pendingChecks) {
+                { coordinator.requestApprovalCheck(summary.cascadeId) }
+            } else null,
+            onRetryClick = if (failureReason != null && isCurrentHostOnline) {
+                {
+                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    launchBatchApprovals(
+                        targetSummaries = listOf(summary),
+                        isSingleRetry = true,
+                    )
+                }
+            } else {
+                null
+            },
+            cascadeIdForTags = summary.cascadeId,
+            onClick = {
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                openHomeRow(summary.cascadeId, inSheet)
+            },
+            modifier = if (inSheet) {
+                Modifier.testTag("home-approval-item-${summary.cascadeId}")
+            } else if (idx == 0) {
+                Modifier.testTag("home-needs-approval-banner")
+            } else {
+                Modifier.testTag("home-needs-approval-item-${summary.cascadeId}")
+            },
+        )
+    }
+
+    val renderRunning: @Composable (CascadeSummary, PocketIonSegmentedPosition, Boolean) -> Unit = { summary, pos, inSheet ->
+        val activity by remember(coordinator, summary.cascadeId) {
+            coordinator.chatState.map { state ->
+                val steps = state.stepsByCascadeId[summary.cascadeId].orEmpty()
+                val user = steps.lastOrNull { it.type == dev.antigravity.shared.model.CortexStepType.USER_INPUT }
+                val focus = steps.asReversed().asSequence().takeWhile { it !== user }
+                    .mapNotNull { it.focusUpdate?.trim()?.takeIf(String::isNotEmpty) }.firstOrNull()
+                focus to user?.takeUnless { it.isQueuedInOutbox || it.isOptimisticLocal }?.createdAtEpochMs
+            }.distinctUntilChanged()
+        }.collectAsStateWithLifecycle(initialValue = Pair<String?, Long?>(null, null))
+        val runtimePrefix = if (summary.isCloud) {
+            tr("Cloud", "云端")
+        } else {
+            summary.originHostName?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面设备")
+        }
+        val isStaleRunning = !coordinator.isVerificationMode &&
+            (activeTargetSyncState == HostBusinessSyncState.STALE ||
+                activeTargetSyncState == HostBusinessSyncState.DEGRADED)
+        val runningRowSubtitle = if (isStaleRunning) {
+            val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
+            if (relTime.isNotBlank()) {
+                tr("Updated $relTime · Syncing", "上次更新 $relTime · 正在恢复同步")
+            } else {
+                tr("Syncing latest status", "正在恢复同步")
+            }
+        } else {
+            runningSubtitle(runtimePrefix, summary, activity.first)
+        }
+        HomeNeedsYouSegmentedRow(
+            title = coordinator.displayTitleForSummary(summary),
+            subtitle = runningRowSubtitle,
+            startedAt = activity.second?.takeUnless { isStaleRunning },
+            isWaiting = false,
+            waitingIcon = Icons.Rounded.Terminal,
+            animated = !coordinator.isVerificationMode,
+            segmentPosition = pos,
+            onClick = { openHomeRow(summary.cascadeId, inSheet) },
+            modifier = Modifier.testTag(if (inSheet) "sheet-running-${summary.cascadeId}" else "home-running-item-${summary.cascadeId}"),
+        )
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -1622,212 +1816,8 @@ fun AgentsHomeScreen(
 
                                     // Bottom slot (Boards 027 & 033): Segmented `Needs you` & `Running` stack directly above composer
                                     if (homeSlashMatches.isEmpty() && homeMentionContext == null && showNeedsApprovalBanner) {
-                            fun performBatchHaptic(isSuccess: Boolean) {
-                                val constant = if (isSuccess) {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                        HapticFeedbackConstants.CONFIRM
-                                    } else {
-                                        HapticFeedbackConstants.KEYBOARD_TAP
-                                    }
-                                } else {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                        HapticFeedbackConstants.REJECT
-                                    } else {
-                                        HapticFeedbackConstants.LONG_PRESS
-                                    }
-                                }
-                                view.performHapticFeedback(constant)
-                            }
-
-                            fun launchBatchApprovals(
-                                targetSummaries: List<CascadeSummary>,
-                                isSingleRetry: Boolean,
-                            ) {
-                                if (!isCurrentHostOnline) return
-                                if (!isSingleRetry && isBatchApproving) return
-                                val items = coordinator.buildBatchApprovalItems(targetSummaries)
-                                    .filter { !it.isQuestionOnly && it.cascadeId !in pendingChecks }
-                                val targets = items.map { it.toTarget() }
-                                if (targets.isEmpty()) return
-
-                                if (!isSingleRetry) {
-                                    isBatchApproving = true
-                                }
-                                val targetIds = targets.map { it.cascadeId }.toSet()
-                                val snapshotById = targetSummaries.associateBy { it.cascadeId }
-                                approvingCascadeIds = approvingCascadeIds + targetIds
-                                targetIds.forEach { failedApprovalReasons.remove(it) }
-                                val isZh = lang == AppLanguage.ZH_HANS
-
-                                scope.launch {
-                                    var approvedCount = 0
-                                    var failedCount = 0
-                                    coordinator.resolveBatchApprovals(
-                                        targets = targets,
-                                        maxConcurrency = 4,
-                                        onItemResolved = { cid, outcome ->
-                                            approvingCascadeIds = approvingCascadeIds - cid
-                                            when (outcome) {
-                                                BatchApprovalItemOutcome.Approved -> {
-                                                    approvedCount += 1
-                                                    failedApprovalReasons.remove(cid)
-                                                    if (!style.reducedMotion) {
-                                                        snapshotById[cid]?.let { snapshot ->
-                                                            collapsingApprovedRows[cid] = snapshot
-                                                        }
-                                                    }
-                                                }
-                                                is BatchApprovalItemOutcome.Failed -> {
-                                                    failedCount += 1
-                                                    failedApprovalReasons[cid] = ApprovalRiskClassifier.conciseFailureReason(
-                                                        rawReason = outcome.message,
-                                                        isChinese = isZh,
-                                                    )
-                                                }
-                                                BatchApprovalItemOutcome.Changed -> {
-                                                    failedCount += 1
-                                                    failedApprovalReasons[cid] = if (isZh) "内容已变化" else "action changed"
-                                                }
-                                                BatchApprovalItemOutcome.Checking -> { failedApprovalReasons.remove(cid) }
-                                                BatchApprovalItemOutcome.SkippedQuestion -> Unit
-                                            }
-                                        },
-                                    )
-                                    if (!isSingleRetry) {
-                                        isBatchApproving = false
-                                    }
-                                    approvingCascadeIds = approvingCascadeIds - targetIds
-
-                                    if (failedCount > 0) {
-                                        performBatchHaptic(isSuccess = false)
-                                    } else if (approvedCount > 0) {
-                                        performBatchHaptic(isSuccess = true)
-                                    }
-                                }
-                            }
-
                             val visibleRunning = runningSummaries.take(3)
                             val topWaiting = waitingApprovalSummaries.take(3)
-                            fun openHomeRow(id: String, inSheet: Boolean) {
-                                if (inSheet) {
-                                    selectedConversation = id
-                                    openList = null
-                                } else onOpenConversation(id)
-                            }
-                            val renderWaiting: @Composable (CascadeSummary, PocketIonSegmentedPosition, Int, Boolean) -> Unit = { summary, pos, idx, inSheet ->
-                                val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
-                                val isQuestionOnly = coordinator.isWaitingConversationQuestionOnly(summary)
-                                val request = coordinator.buildBatchApprovalItems(listOf(summary)).firstOrNull()
-                                val action = when {
-                                    isQuestionOnly -> tr("Answer a question", "回答问题")
-                                    request?.isCommandPreview == true -> tr("Run a command", "运行命令")
-                                    waitingIconForSummary(summary) == Icons.Rounded.Public -> tr("Open a page", "打开页面")
-                                    else -> tr("Review request", "查看请求")
-                                }
-                                val waitingReason = if (request?.riskLevel == dev.antigravity.shared.domain.ApprovalRiskLevel.HIGH) {
-                                    action + tr(" · risky", " · 高风险")
-                                } else action
-                                val failureReason = failedApprovalReasons[summary.cascadeId]
-                                val subtitleText = when {
-                                    summary.cascadeId in pendingChecks -> tr("Approval unconfirmed", "审批结果待核对")
-                                    !isCurrentHostOnline -> tr("Host offline", "主机离线")
-                                    failureReason != null -> tr("Failed · $failureReason", "失败 · $failureReason")
-                                    relTime.isNotBlank() -> "$waitingReason · $relTime"
-                                    else -> waitingReason
-                                }
-                                HomeNeedsYouSegmentedRow(
-                                    title = coordinator.displayTitleForSummary(summary),
-                                    subtitle = subtitleText,
-                                    isWaiting = true,
-                                    waitingIcon = waitingIconForSummary(summary),
-                                    animated = !coordinator.isVerificationMode,
-                                    segmentPosition = pos,
-                                    isOffline = !isCurrentHostOnline,
-                                    isApproving = summary.cascadeId in approvingCascadeIds,
-                                    failureReason = failureReason,
-                                    onCheckClick = if (summary.cascadeId in pendingChecks) {
-                                        { coordinator.requestApprovalCheck(summary.cascadeId) }
-                                    } else null,
-                                    onRetryClick = if (failureReason != null && isCurrentHostOnline) {
-                                        {
-                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                            launchBatchApprovals(
-                                                targetSummaries = listOf(summary),
-                                                isSingleRetry = true,
-                                            )
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                    cascadeIdForTags = summary.cascadeId,
-                                    onClick = {
-                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                        openHomeRow(summary.cascadeId, inSheet)
-                                    },
-                                    modifier = if (inSheet) {
-                                        Modifier.testTag("home-approval-item-${summary.cascadeId}")
-                                    } else if (idx == 0) {
-                                        Modifier.testTag("home-needs-approval-banner")
-                                    } else {
-                                        Modifier.testTag("home-needs-approval-item-${summary.cascadeId}")
-                                    },
-                                )
-                            }
-                            val renderRunning: @Composable (CascadeSummary, PocketIonSegmentedPosition, Boolean) -> Unit = { summary, pos, inSheet ->
-                                val activity by remember(coordinator, summary.cascadeId) {
-                                    coordinator.chatState.map { state ->
-                                        val steps = state.stepsByCascadeId[summary.cascadeId].orEmpty()
-                                        val user = steps.lastOrNull { it.type == dev.antigravity.shared.model.CortexStepType.USER_INPUT }
-                                        val focus = steps.asReversed().asSequence().takeWhile { it !== user }
-                                            .mapNotNull { it.focusUpdate?.trim()?.takeIf(String::isNotEmpty) }.firstOrNull()
-                                        focus to user?.takeUnless { it.isQueuedInOutbox || it.isOptimisticLocal }?.createdAtEpochMs
-                                    }.distinctUntilChanged()
-                                }.collectAsStateWithLifecycle(initialValue = Pair<String?, Long?>(null, null))
-                                val runtimePrefix = if (summary.isCloud) {
-                                    tr("Cloud", "云端")
-                                } else {
-                                    summary.originHostName?.takeIf { it.isNotBlank() } ?: tr("Desktop", "桌面设备")
-                                }
-                                val isStaleRunning = !coordinator.isVerificationMode &&
-                                    (activeTargetSyncState == HostBusinessSyncState.STALE ||
-                                        activeTargetSyncState == HostBusinessSyncState.DEGRADED)
-                                val runningRowSubtitle = if (isStaleRunning) {
-                                    val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
-                                    if (relTime.isNotBlank()) {
-                                        tr("Updated $relTime · Syncing", "上次更新 $relTime · 正在恢复同步")
-                                    } else {
-                                        tr("Syncing latest status", "正在恢复同步")
-                                    }
-                                } else {
-                                    runningSubtitle(runtimePrefix, summary, activity.first)
-                                }
-                                HomeNeedsYouSegmentedRow(
-                                    title = coordinator.displayTitleForSummary(summary),
-                                    subtitle = runningRowSubtitle,
-                                    startedAt = activity.second?.takeUnless { isStaleRunning },
-                                    isWaiting = false,
-                                    waitingIcon = Icons.Rounded.Terminal,
-                                    animated = !coordinator.isVerificationMode,
-                                    segmentPosition = pos,
-                                    onClick = { openHomeRow(summary.cascadeId, inSheet) },
-                                    modifier = Modifier.testTag(if (inSheet) "sheet-running-${summary.cascadeId}" else "home-running-item-${summary.cascadeId}"),
-                                )
-                            }
-                            openList?.let { section ->
-                                val waiting = section == HomeList.WAITING
-                                val source = if (waiting) waitingApprovalSummaries else runningSummaries
-                                val allowBatch = waiting && isCurrentHostOnline && !isBatchApproving &&
-                                    source.count { !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks } >= 2
-                                HomeSectionSheet(
-                                    section = section,
-                                    summaries = source,
-                                    onApprove = if (allowBatch) ({ launchBatchApprovals(source, false) }) else null,
-                                    onDismiss = { openList = null },
-                                ) { summary, position, index ->
-                                    if (waiting) renderWaiting(summary, position, index, true)
-                                    else renderRunning(summary, position, true)
-                                }
-                            }
                             val activeWaitingIds = waitingApprovalSummaries.mapTo(HashSet()) { it.cascadeId }
                             val collapsingVisibleRows = collapsingApprovedRows.values.filter {
                                 it.cascadeId !in activeWaitingIds
@@ -3044,6 +3034,22 @@ fun AgentsHomeScreen(
                                 ),
                         )
                     }
+            }
+        }
+
+        openList?.let { section ->
+            val waiting = section == HomeList.WAITING
+            val source = if (waiting) waitingApprovalSummaries else runningSummaries
+            val allowBatch = waiting && isCurrentHostOnline && !isBatchApproving &&
+                source.count { !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks } >= 2
+            HomeSectionSheet(
+                section = section,
+                summaries = source,
+                onApprove = if (allowBatch) ({ launchBatchApprovals(source, false) }) else null,
+                onDismiss = { openList = null },
+            ) { summary, position, index ->
+                if (waiting) renderWaiting(summary, position, index, true)
+                else renderRunning(summary, position, true)
             }
         }
 
