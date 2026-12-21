@@ -2129,7 +2129,6 @@ private struct ShellCompatibilityNoticeOverlay: View {
     let store: AntigravitySessionStore
     let lang: AppLanguage
     let reduceMotion: Bool
-    @State private var showCompatUpdateGuide = false
 
     var body: some View {
         let trimmedNotice = store.compatibilityNoticeText?
@@ -2137,11 +2136,6 @@ private struct ShellCompatibilityNoticeOverlay: View {
         let visibleNotice = (!store.isVerificationMode && !store.isSidebarPresented && trimmedNotice?.isEmpty == false)
             ? trimmedNotice
             : nil
-        let showVersionBanner = visibleNotice == nil
-            && !store.isVerificationMode
-            && !store.isSidebarPresented
-            && store.shouldPresentCompatibilityBanner
-        let assessment = store.desktopVersionCompatibility
 
         ZStack(alignment: .top) {
             if let notice = visibleNotice {
@@ -2167,55 +2161,12 @@ private struct ShellCompatibilityNoticeOverlay: View {
                         ? .opacity
                         : .move(edge: .top).combined(with: .opacity)
                 )
-            } else if showVersionBanner {
-                DesktopCompatBannerView(
-                    assessment: assessment,
-                    hostName: store.activeHost.hostname,
-                    lang: lang,
-                    onOpenGuide: {
-                        showCompatUpdateGuide = true
-                    },
-                    onRetry: {
-                        Task { await store.refreshHostCapabilitiesFromClient() }
-                    },
-                    onCopyDiagnostics: {
-                        let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
-                        let diag = "PocketIon iOS \(appVer) | Host \(store.activeHost.hostname) (\(assessment.serverVersion ?? "unknown")) | Error: \(assessment.activeProtocolError ?? "none")"
-                        UIPasteboard.general.string = diag
-                    },
-                    onDismiss: {
-                        withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                            store.dismissCurrentCompatibilityBanner()
-                        }
-                    }
-                )
-                .padding(.horizontal, 14)
-                .padding(.top, AntigravityTopNoticeBanner.defaultTopBarClearancePt)
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .move(edge: .top).combined(with: .opacity)
-                )
             }
         }
         .animation(
             AntigravityMotion.disclosure(reduceMotion: reduceMotion),
-            value: visibleNotice != nil || showVersionBanner
+            value: visibleNotice != nil
         )
-        .sheet(isPresented: $showCompatUpdateGuide) {
-            let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
-            DesktopCompatUpdateGuideSheet(
-                assessment: store.desktopVersionCompatibility,
-                hostName: store.activeHost.hostname,
-                appVersion: appVer,
-                lang: lang,
-                onRetryCheck: {
-                    Task { await store.refreshHostCapabilitiesFromClient() }
-                }
-            )
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-        }
     }
 }
 

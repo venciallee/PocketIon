@@ -2752,6 +2752,13 @@ public struct CascadeChatViewController: View {
                     .accessibilityIdentifier("chat-fork-progress-banner")
                 }
 
+                if !isStaticESDDFixtureView {
+                    ChatDesktopCompatBannerSection(
+                        store: store,
+                        lang: lang
+                    )
+                }
+
                 if let forkWarning = store.forkWarningBannerText, !forkWarning.isEmpty {
                     HStack(alignment: .center, spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")

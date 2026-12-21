@@ -364,3 +364,69 @@ struct FeatureNeedsPCUpdatePill: View {
             .clipShape(Capsule())
     }
 }
+
+/// Isolated inline chat section for `DesktopCompatBannerView` + update guide sheet.
+/// Scoped strictly to `CascadeChatViewController` (matching Android `CascadeChatScreen`) so
+/// version compatibility advisories never float over Settings, subpages, or Home `@` mention popups.
+struct ChatDesktopCompatBannerSection: View {
+    let store: AntigravitySessionStore
+    let lang: AppLanguage
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showCompatUpdateGuide = false
+
+    var body: some View {
+        let shouldShow = !store.isVerificationMode && store.shouldPresentCompatibilityBanner
+        let assessment = store.desktopVersionCompatibility
+
+        Group {
+            if shouldShow {
+                DesktopCompatBannerView(
+                    assessment: assessment,
+                    hostName: store.activeHost.hostname,
+                    lang: lang,
+                    onOpenGuide: {
+                        showCompatUpdateGuide = true
+                    },
+                    onRetry: {
+                        Task { await store.refreshHostCapabilitiesFromClient() }
+                    },
+                    onCopyDiagnostics: {
+                        let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+                        let diag = "PocketIon iOS \(appVer) | Host \(store.activeHost.hostname) (\(assessment.serverVersion ?? "unknown")) | Error: \(assessment.activeProtocolError ?? "none")"
+                        UIPasteboard.general.string = diag
+                    },
+                    onDismiss: {
+                        withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
+                            store.dismissCurrentCompatibilityBanner()
+                        }
+                    }
+                )
+                .padding(.horizontal, 14)
+                .padding(.bottom, 6)
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .move(edge: .bottom).combined(with: .opacity)
+                )
+            }
+        }
+        .animation(
+            AntigravityMotion.disclosure(reduceMotion: reduceMotion),
+            value: shouldShow
+        )
+        .sheet(isPresented: $showCompatUpdateGuide) {
+            let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+            DesktopCompatUpdateGuideSheet(
+                assessment: store.desktopVersionCompatibility,
+                hostName: store.activeHost.hostname,
+                appVersion: appVer,
+                lang: lang,
+                onRetryCheck: {
+                    Task { await store.refreshHostCapabilitiesFromClient() }
+                }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+}
