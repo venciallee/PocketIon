@@ -2799,10 +2799,13 @@ public final class AntigravitySessionStore {
         totalLengthHint: Int? = nil,
         isSnapshotComplete: Bool = true
     ) -> [CascadeStep] {
-        guard !remoteSteps.isEmpty, !cascadeId.isEmpty else { return remoteSteps }
+        guard !cascadeId.isEmpty else { return remoteSteps }
+        let pendingBeforeList = pendingOptimisticTurnsByCascadeId[cascadeId] ?? []
+        if remoteSteps.isEmpty && pendingBeforeList.isEmpty {
+            return remoteSteps
+        }
         let revBefore = stepMergeRevisionByCascadeId[cascadeId] ?? 0
         let confirmedBeforeCount = confirmedServerSteps(for: cascadeId).count
-        let pendingBeforeList = pendingOptimisticTurnsByCascadeId[cascadeId] ?? []
         let cleanRemote = MessageEchoReconciler.extractConfirmedServerSteps(remoteSteps)
         let mediaPreservedRemoteSteps = StepMediaAttachment.preserveLocalMediaAcrossSync(
             previous: stepsByCascadeId[cascadeId] ?? [],
@@ -3530,12 +3533,12 @@ public final class AntigravitySessionStore {
 
         let hadPendingOptimistic = hasPendingOptimisticUserTurn(for: cid)
         let incomingSteps = update.steps
-        if !incomingSteps.isEmpty {
+        let rawServerOnlyIncoming = MessageEchoReconciler.extractConfirmedServerSteps(incomingSteps)
+        if !rawServerOnlyIncoming.isEmpty {
             self.locallyCreatedEmptyCascadeIds.remove(cid)
             let existing = self.stepsByCascadeId[cid] ?? []
             let confirmedBase = self.confirmedServerSteps(for: cid)
             let rangeCacheBase = self.prefetchedHistoryStepsByCascadeId[cid] ?? [:]
-            let rawServerOnlyIncoming = MessageEchoReconciler.extractConfirmedServerSteps(incomingSteps)
             let serverOnlyIncoming = self.holdAcknowledgedApprovals(cascadeId: cid, steps: rawServerOnlyIncoming)
             let mergeOutcome = StepHistoryMergePolicy.merge(
                 existing: confirmedBase,
@@ -3883,12 +3886,29 @@ public final class AntigravitySessionStore {
             let derivedTitle = CascadeSummaryTitleResolver.deriveTitle(from: currentSteps)
             let stepCount = max(update.totalLength ?? 0, CascadeStep.coveredStepExtent(in: currentSteps))
             let fallbackProj = self.selectedProject
+            let synthBranch: String = {
+                if let fallbackProj {
+                    if fallbackProj.isNoProject { return "" }
+                    if let selected = self.homeBranchSelectionByProjectId[fallbackProj.id]?.branchName.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !selected.isEmpty,
+                       selected != ProjectWorkspace.newWorktreeOptionKey {
+                        return selected
+                    }
+                    if fallbackProj.runtime != .cloud,
+                       let live = self.cachedRepoBranches(forRepoUri: fallbackProj.workspaceUri, instanceUuid: fallbackProj.originInstanceUuid)?.currentBranchName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !live.isEmpty {
+                        return live
+                    }
+                    return fallbackProj.activeBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                return ""
+            }()
             let synth = CascadeSummary(
                 cascadeId: cid,
                 title: derivedTitle ?? CascadeSummaryTitleResolver.placeholderTitle,
                 projectSlug: fallbackProj?.id ?? AntigravityCloudDetector.noProjectDisplayName,
                 workspaceUri: fallbackProj?.workspaceUri ?? self.selectedWorkspaceUri,
-                branchName: fallbackProj?.activeBranch ?? "main",
+                branchName: synthBranch,
                 status: reconciled.status,
                 stepCount: stepCount,
                 currentStepIndex: max(1, stepCount),
@@ -4224,6 +4244,11 @@ public final class AntigravitySessionStore {
                         merged.totalSteps = max(1, merged.stepCount)
                         merged.cloudProjectId = incoming.cloudProjectId ?? existing.cloudProjectId
                         merged.localProjectId = merged.isCloud ? nil : (incoming.localProjectId ?? existing.localProjectId)
+                        if merged.branchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                           !existing.branchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                           !AntigravityCloudDetector.isNoProjectSlug(merged.projectSlug) {
+                            merged.branchName = existing.branchName
+                        }
                         self.preserveStableLocalProjectIfUnindexed(merged: &merged, existing: existing)
 
                         let stepCountAdvanced = merged.stepCount > existing.stepCount

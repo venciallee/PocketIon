@@ -2559,9 +2559,18 @@ public class AntigravityCoreCoordinator(
         val resolvedBranch = if (isUnassigned) {
             ""
         } else {
-            branchName?.takeIf { it.isNotBlank() }
-                ?: matchedProject?.activeBranch?.takeIf { it.isNotBlank() }
-                ?: "main"
+            val cachedRepoBranch = if (!resolvedIsCloud && resolvedWorkspace.isNotBlank()) {
+                workspaceStore.cachedRepoBranches(resolvedWorkspace, resolvedOriginUuid)
+                    ?.currentBranchName
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+            branchName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: cachedRepoBranch
+                ?: matchedProject?.activeBranch?.trim()?.takeIf { it.isNotEmpty() }
+                ?: ""
         }
         val autoPin = workspaceStore.state.value.displayOptions.autoPinOnMessage
         conversationSyncStore.upsertSummary(
@@ -7041,6 +7050,7 @@ public class AntigravityCoreCoordinator(
         workspaceUri: String,
         projectWorkspaceUri: String,
         isCloud: Boolean,
+        branchName: String = "",
         cloudProjectId: String?,
         localProjectId: String?,
         originInstanceUuid: String?,
@@ -7061,12 +7071,20 @@ public class AntigravityCoreCoordinator(
                             proj.originInstanceUuid == originInstanceUuid)
                 }
             }
+        val resolvedBranch = branchName.trim().takeIf { it.isNotEmpty() }
+            ?: if (!isCloud && projectWorkspaceUri.isNotBlank()) {
+                workspaceStore.cachedRepoBranches(projectWorkspaceUri, originInstanceUuid)?.currentBranchName?.trim()?.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+            ?: project?.activeBranch?.trim().orEmpty()
         conversationSyncStore.rememberSentConversationRuntime(
             cascadeId = cascadeId,
             runtime = ConversationSyncStore.SentConversationRuntime(
                 isCloud = isCloud,
                 workspaceUri = workspaceUri.ifBlank { project?.workspaceUri.orEmpty() },
                 projectSlug = project?.id.orEmpty(),
+                branchName = resolvedBranch,
                 cloudProjectId = (cloudProjectId ?: project?.cloudProjectId)?.takeIf { it.isNotBlank() },
                 localProjectId = (localProjectId ?: project?.localProjectId)?.takeIf { it.isNotBlank() },
                 originInstanceUuid = originInstanceUuid?.takeIf { it.isNotBlank() },
@@ -7451,11 +7469,27 @@ public class AntigravityCoreCoordinator(
         if (!effectiveIsCloud) {
             activeLocalSendCount.update { it + 1 }
         }
+        // Always pin an explicit target host UUID for local-host sends (never persist null into the
+        // DurableOutbox) so a message queued for offline Host A can NEVER leak onto online Host B.
+        val connAtSend = connectionStore.state.value
+        val pinnedLocalInstanceUuid: String? = if (effectiveIsCloud) {
+            instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
+                ?: preSendSummary?.originInstanceUuid?.trim()?.takeIf { it.isNotEmpty() }
+                ?: (connAtSend.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id?.trim()?.takeIf { it.isNotEmpty() }
+                ?: connAtSend.activeHost?.instanceId?.trim()?.takeIf { it.isNotEmpty() }
+        }
         val trimmedSelectedBranch = selectedBranchName?.trim()?.takeIf { it.isNotEmpty() }
+        val cachedBranchesAtSend = if (!effectiveIsCloud && workspaceUri.isNotBlank()) {
+            workspaceStore.cachedRepoBranches(workspaceUri, pinnedLocalInstanceUuid)
+                ?: workspaceStore.cachedRepoBranches(workspaceUri, instanceUuidOverride)
+        } else {
+            null
+        }
+        val currentCheckoutBranch = cachedBranchesAtSend?.currentBranchName
+            ?: resolveActiveBranchForWorkspace(workspaceUri, pinnedLocalInstanceUuid)
         val resolvedWorktreeBaseBranch: String? = if (isBrandNewConversation && !effectiveIsCloud && workspaceUri.isNotBlank()) {
-            val cachedBranches = workspaceStore.cachedRepoBranches(workspaceUri, instanceUuidOverride)
-            val currentCheckoutBranch = cachedBranches?.currentBranchName
-                ?: resolveActiveBranchForWorkspace(workspaceUri, instanceUuidOverride)
             val shouldCreateWorktree = createNewWorktree || (
                 trimmedSelectedBranch != null &&
                     !currentCheckoutBranch.isNullOrBlank() &&
@@ -7469,16 +7503,14 @@ public class AntigravityCoreCoordinator(
         } else {
             null
         }
-        // Always pin an explicit target host UUID for local-host sends (never persist null into the
-        // DurableOutbox) so a message queued for offline Host A can NEVER leak onto online Host B.
-        val connAtSend = connectionStore.state.value
-        val pinnedLocalInstanceUuid: String? = if (effectiveIsCloud) {
-            instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
+        val isUnassignedSend = workspaceUri.isBlank() && cloudProjectId.isNullOrBlank() && effectiveLocalProjectId.isNullOrBlank()
+        val effectiveSentBranchName = if (isUnassignedSend) {
+            ""
         } else {
-            instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
-                ?: preSendSummary?.originInstanceUuid?.trim()?.takeIf { it.isNotEmpty() }
-                ?: (connAtSend.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id?.trim()?.takeIf { it.isNotEmpty() }
-                ?: connAtSend.activeHost?.instanceId?.trim()?.takeIf { it.isNotEmpty() }
+            trimmedSelectedBranch
+                ?: preSendSummary?.branchName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: currentCheckoutBranch?.trim()?.takeIf { it.isNotEmpty() }
+                ?: ""
         }
         val effectiveWorkspaceUriForSend = if (
             resolvedWorktreeBaseBranch != null && (isVerificationMode || immediateClient == null)
@@ -7488,6 +7520,7 @@ public class AntigravityCoreCoordinator(
         } else {
             workspaceUri
         }
+        var allocatedWorktreeDirUri: String? = null
         val interactiveCascadeId = cascadeId.takeIf { it.isNotBlank() }
         activeInteractiveRequestCount.update { it + 1 }
         val outcome = try {
@@ -7518,9 +7551,10 @@ public class AntigravityCoreCoordinator(
                     conversationSyncStore.replaceCascadeId(oldId, newId)
                     rememberSentConversationRuntime(
                         cascadeId = newId,
-                        workspaceUri = effectiveWorkspaceUriForSend,
+                        workspaceUri = allocatedWorktreeDirUri ?: effectiveWorkspaceUriForSend,
                         projectWorkspaceUri = workspaceUri,
                         isCloud = effectiveIsCloud,
+                        branchName = effectiveSentBranchName,
                         cloudProjectId = cloudProjectId,
                         localProjectId = if (resolvedWorktreeBaseBranch != null) null else effectiveLocalProjectId,
                         originInstanceUuid = pinnedLocalInstanceUuid,
@@ -7564,6 +7598,7 @@ public class AntigravityCoreCoordinator(
             clientMessageId = clientMessageId,
             createWorktreeBaseBranch = if (!isVerificationMode && immediateClient != null) resolvedWorktreeBaseBranch else null,
             onWorktreeCreated = { createdWorktree ->
+                allocatedWorktreeDirUri = createdWorktree.worktreeDirUri
                 workspaceStore.invalidateRepoBranches(workspaceUri, instanceUuidOverride)
                 scope.launch {
                     try {
@@ -10541,7 +10576,12 @@ public class AntigravityCoreCoordinator(
         forceRefresh = forceRefresh,
         freshTtlMs = freshTtlMs,
         isVerificationMode = isVerificationMode,
-    )
+    )?.also { snapshot ->
+        conversationSyncStore.syncProjectBranchMetadataFromSnapshot(
+            snapshot = snapshot,
+            instanceUuid = instanceUuidOverride,
+        )
+    }
 
     /**
      * Starts a periodic background refresh loop for a single selected local repository's branch catalog.

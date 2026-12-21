@@ -3807,7 +3807,20 @@ extension AntigravitySessionStore {
                 let effectiveUri = isNoProj
                     ? ""
                     : ((isWsCloudOnly ? cloudWs?.workspaceUri : matchedLocalWs?.workspaceUri) ?? firstLocal.workspaceUri)
-                let effectiveBranch = isNoProj ? "" : (matchedLocalWs?.activeBranch ?? firstLocal.branchName)
+                let effectiveBranch: String = {
+                    if isNoProj { return "" }
+                    for candidate in [
+                        matchedLocalWs?.activeBranch,
+                        existingById[projectId]?.activeBranch,
+                        existingById[canonicalName]?.activeBranch,
+                        firstLocal.branchName
+                    ] {
+                        if let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+                            return trimmed
+                        }
+                    }
+                    return ""
+                }()
                 let resolvedLocalHost = groupOriginHost ?? matchedLocalWs?.originHostName ?? hostName
                 let resolvedOriginUuid = groupOriginUuid ?? matchedLocalWs?.originInstanceUuid
                 let resolvedLocalProjId: String? = (isNoProj || isWsCloudOnly)
@@ -3830,7 +3843,13 @@ extension AntigravitySessionStore {
                             runtime: isWsCloudOnly ? .cloud : .macBookPro,
                             hostName: isWsCloudOnly ? "Cloud" : resolvedLocalHost,
                             activeBranch: effectiveBranch,
-                            worktrees: isNoProj ? [] : (matchedLocalWs?.worktrees.isEmpty == false ? matchedLocalWs!.worktrees : [effectiveBranch]),
+                            worktrees: isNoProj
+                                ? []
+                                : (matchedLocalWs?.worktrees.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) == true
+                                    ? matchedLocalWs!.worktrees
+                                    : (existingById[projectId]?.worktrees.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) == true
+                                        ? existingById[projectId]!.worktrees
+                                        : (effectiveBranch.isEmpty ? [] : [effectiveBranch]))),
                             isExpandedInHome: expandedById[projectId] ?? expandedById[canonicalName] ?? true,
                             localProjectId: resolvedLocalProjId,
                             originInstanceUuid: resolvedOriginUuid
@@ -3875,9 +3894,20 @@ extension AntigravitySessionStore {
                 let cloudUri = isNoProj
                     ? ""
                     : preferredCloudUri(matchedCloudProj?.workspaceUri ?? cloudWs?.workspaceUri, firstCloud.workspaceUri)
-                let cloudBranch = isNoProj
-                    ? ""
-                    : (matchedCloudProj?.activeBranch ?? cloudWs?.activeBranch ?? firstCloud.branchName)
+                let cloudBranch: String = {
+                    if isNoProj { return "" }
+                    for candidate in [
+                        matchedCloudProj?.activeBranch,
+                        cloudWs?.activeBranch,
+                        existingById[cloudId]?.activeBranch,
+                        firstCloud.branchName
+                    ] {
+                        if let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+                            return trimmed
+                        }
+                    }
+                    return ""
+                }()
                 let cloudPathDisplay = isNoProj ? "Antigravity Cloud · Unassigned" : cloudUri
                 if knownIds.insert(cloudId).inserted {
                     reconciled.append(
@@ -3904,9 +3934,20 @@ extension AntigravitySessionStore {
                 let cloudUri = isNoProj
                     ? ""
                     : preferredCloudUri(matchedCloudProj?.workspaceUri ?? cloudWs?.workspaceUri, firstCloud.workspaceUri)
-                let cloudBranch = isNoProj
-                    ? ""
-                    : (matchedCloudProj?.activeBranch ?? cloudWs?.activeBranch ?? firstCloud.branchName)
+                let cloudBranch: String = {
+                    if isNoProj { return "" }
+                    for candidate in [
+                        matchedCloudProj?.activeBranch,
+                        cloudWs?.activeBranch,
+                        existingById[canonicalName]?.activeBranch,
+                        firstCloud.branchName
+                    ] {
+                        if let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+                            return trimmed
+                        }
+                    }
+                    return ""
+                }()
                 let cloudPathDisplay = isNoProj ? "Antigravity Cloud · Unassigned" : cloudUri
                 if knownIds.insert(canonicalName).inserted {
                     reconciled.append(
@@ -4006,6 +4047,30 @@ extension AntigravitySessionStore {
                 targetId = slug
             }
             knownIds.insert(targetId)
+            let preservedBranch: String = {
+                for candidate in [
+                    ws.activeBranch,
+                    existingById[targetId]?.activeBranch,
+                    existingById[slug]?.activeBranch
+                ] {
+                    if let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+                        return trimmed
+                    }
+                }
+                return ""
+            }()
+            let preservedWorktrees: [String] = {
+                if ws.worktrees.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                    return ws.worktrees
+                }
+                if let existingWt = existingById[targetId]?.worktrees, existingWt.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                    return existingWt
+                }
+                if let existingWt = existingById[slug]?.worktrees, existingWt.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                    return existingWt
+                }
+                return preservedBranch.isEmpty ? [] : [preservedBranch]
+            }()
             reconciled.append(
                 ProjectWorkspace(
                     id: targetId,
@@ -4014,8 +4079,8 @@ extension AntigravitySessionStore {
                     workspaceUri: ws.workspaceUri,
                     runtime: isCloud ? .cloud : .macBookPro,
                     hostName: isCloud ? "Cloud" : (ws.originHostName ?? hostName),
-                    activeBranch: ws.activeBranch,
-                    worktrees: ws.worktrees.isEmpty ? [ws.activeBranch] : ws.worktrees,
+                    activeBranch: preservedBranch,
+                    worktrees: preservedWorktrees,
                     isExpandedInHome: expandedById[targetId] ?? expandedById[slug] ?? true,
                     localProjectId: isCloud ? nil : (ws.localProjectId ?? existingById[targetId]?.localProjectId ?? existingById[slug]?.localProjectId),
                     originInstanceUuid: ws.originInstanceUuid
@@ -4597,6 +4662,11 @@ extension AntigravitySessionStore {
                     : (AntigravityCloudDetector.nonSentinelCloudProjectId(remote.cloudProjectId)
                         ?? AntigravityCloudDetector.nonSentinelCloudProjectId(existing.cloudProjectId))
                 copy.localProjectId = copy.isCloud ? nil : (remote.localProjectId ?? existing.localProjectId)
+                if copy.branchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   !existing.branchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   !AntigravityCloudDetector.isNoProjectSlug(copy.projectSlug) {
+                    copy.branchName = existing.branchName
+                }
                 copy.lastUserViewTime = [existing.lastUserViewTime, remote.lastUserViewTime].compactMap { $0 }.max()
                 if copy.originInstanceUuid == nil {
                     copy.originInstanceUuid = existing.originInstanceUuid
@@ -4651,7 +4721,42 @@ extension AntigravitySessionStore {
             return !refreshedWorkspaceHostKeys.contains(key)
         }
 
-        let mergedWorkspaces = handshake.workspaces + preservedOfflineWorkspaces
+        let enrichedHandshakeWorkspaces: [WorkspaceInfo] = handshake.workspaces.map { ws in
+            guard ws.activeBranch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return ws
+            }
+            let normalizedWsUri = AntigravityCloudDetector.normalizeWorkspaceURI(ws.workspaceUri, isCloud: ws.isCloud).lowercased()
+            let priorWs = existingWorkspacesBeforeConnect.first { prior in
+                prior.isCloud == ws.isCloud
+                    && AntigravityCloudDetector.normalizeWorkspaceURI(prior.workspaceUri, isCloud: prior.isCloud).lowercased() == normalizedWsUri
+                    && (ws.originInstanceUuid == nil || prior.originInstanceUuid == nil || ws.originInstanceUuid == prior.originInstanceUuid)
+            }
+            let priorProj = existingProjectsBeforeConnect.first { prior in
+                !prior.isNoProject
+                    && (prior.runtime == .cloud) == ws.isCloud
+                    && AntigravityCloudDetector.normalizeWorkspaceURI(prior.workspaceUri, isCloud: ws.isCloud).lowercased() == normalizedWsUri
+                    && (ws.originInstanceUuid == nil || prior.originInstanceUuid == nil || ws.originInstanceUuid == prior.originInstanceUuid)
+            }
+            let cachedBranch = ws.isCloud
+                ? nil
+                : cachedRepoBranches(forRepoUri: ws.workspaceUri, instanceUuid: ws.originInstanceUuid)?.currentBranchName
+            let preservedBranch = [cachedBranch, priorWs?.activeBranch, priorProj?.activeBranch]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first(where: { !$0.isEmpty }) ?? ""
+            var copy = ws
+            copy.activeBranch = preservedBranch
+            if !copy.worktrees.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                if let priorWt = priorWs?.worktrees, priorWt.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                    copy.worktrees = priorWt
+                } else if let priorWt = priorProj?.worktrees, priorWt.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                    copy.worktrees = priorWt
+                } else if !preservedBranch.isEmpty {
+                    copy.worktrees = [preservedBranch]
+                }
+            }
+            return copy
+        }
+        let mergedWorkspaces = enrichedHandshakeWorkspaces + preservedOfflineWorkspaces
         workspaces = mergedWorkspaces
 
         var sortedSummaries = (mergedIncomingSummaries + preservedOfflineSummaries).sorted { lhs, rhs in

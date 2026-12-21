@@ -212,7 +212,20 @@ extension AntigravitySessionStore {
                 }
                 return isCloudProj ? "cloud://\(effectiveSlug)" : "file:///Users/dev/code/\(effectiveSlug)"
             }()
-            let branch = isUnassigned ? "" : (project?.activeBranch ?? "main")
+            let branch: String = {
+                if isUnassigned { return "" }
+                if let explicit = homeBranchSelectionByProjectId[effectiveSlug]?.branchName.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !explicit.isEmpty,
+                   explicit != ProjectWorkspace.newWorktreeOptionKey {
+                    return explicit
+                }
+                if !isCloudProj, !draftWorkspaceUri.isEmpty,
+                   let live = cachedRepoBranches(forRepoUri: draftWorkspaceUri, instanceUuid: project?.originInstanceUuid)?.currentBranchName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !live.isEmpty {
+                    return live
+                }
+                return project?.activeBranch.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            }()
             let resolvedLocalProjId = (isUnassigned || isCloudProj) ? nil : project?.localProjectId
             let resolvedOriginUuid: String? = {
                 if isCloudProj { return project?.originInstanceUuid }
@@ -1820,6 +1833,16 @@ extension AntigravitySessionStore {
                 let oldSummary = summaries[oldIdx]
                 if summaries[existingNewIdx].lastMessagePreview == nil {
                     summaries[existingNewIdx].lastMessagePreview = oldSummary.lastMessagePreview
+                }
+                if summaries[existingNewIdx].branchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   !oldSummary.branchName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   !AntigravityCloudDetector.isNoProjectSlug(summaries[existingNewIdx].projectSlug) {
+                    summaries[existingNewIdx].branchName = oldSummary.branchName
+                }
+                if summaries[existingNewIdx].workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   !oldSummary.workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   !AntigravityCloudDetector.isNoProjectSlug(summaries[existingNewIdx].projectSlug) {
+                    summaries[existingNewIdx].workspaceUri = oldSummary.workspaceUri
                 }
                 if oldSummary.isPinned && !summaries[existingNewIdx].hasAuthoritativeAnnotations {
                     summaries[existingNewIdx].isPinned = true

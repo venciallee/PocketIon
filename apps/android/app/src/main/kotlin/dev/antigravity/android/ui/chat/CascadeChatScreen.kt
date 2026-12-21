@@ -215,6 +215,7 @@ import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.RevertCodeActionType
 import dev.antigravity.shared.model.RevertPreviewResult
@@ -1427,8 +1428,16 @@ fun CascadeChatScreen(
                 ?: connectionState.activeHost?.takeIf { it.instanceId != "unpaired" }
         }
     }
-    val branchForPopover = activeSummary?.branchName?.takeIf { it.isNotBlank() }
-        ?: activeProjectForHeader?.activeBranch?.takeIf { it.isNotBlank() }
+    val branchForPopover = activeSummary?.branchName?.trim()?.takeIf { it.isNotEmpty() }
+        ?: activeProjectForHeader?.takeIf { it.runtime != ProjectRuntimeTarget.CLOUD && !it.isNoProject }?.let { proj ->
+            workspaceState.repoBranchesByKey[
+                RepoBranchesSnapshot.cacheKey(proj.workspaceUri, proj.originInstanceUuid),
+            ]?.currentBranchName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: workspaceState.repoBranchesByKey[
+                    RepoBranchesSnapshot.cacheKey(proj.workspaceUri, null),
+                ]?.currentBranchName?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        ?: activeProjectForHeader?.activeBranch?.trim()?.takeIf { it.isNotEmpty() }
         ?: ""
     val workspacePathForPopover = remember(
         activePendingDraft,

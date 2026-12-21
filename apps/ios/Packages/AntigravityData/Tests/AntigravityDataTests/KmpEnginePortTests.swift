@@ -3650,6 +3650,126 @@ final class KmpEnginePortTests: XCTestCase {
     }
 
     @MainActor
+    func testOptimisticOnlyKmpLiveChatUpdateNeverWipesUserMessageOrShowsLoading() async throws {
+        let engine = SlowStepKmpEngineDouble()
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ag-optimistic-live-preserve-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let projection = LocalProjectionStore(storageDirectory: tempDir)
+
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: projection,
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        defer { store.suspendNetworkingForBackground() }
+        let connected = await store.connectDirectLAN(
+            endpointURLString: "http://127.0.0.1:18795",
+            csrfToken: "csrf-optimistic-preserve",
+            hostName: "demo-mac"
+        )
+        XCTAssertTrue(connected)
+
+        // 1. Send a brand-new prompt from Home and migrate draft -> server UUID.
+        let draftCid = store.createConversationInProject(
+            "demo-svc",
+            title: "Align model ordering",
+            initialPrompt: "Align model ordering with desktop"
+        )
+        let serverCid = "99999999-aaaa-bbbb-cccc-dddddddddddd"
+        store.migrateCascadeSession(from: draftCid, to: serverCid)
+        XCTAssertEqual(store.stepsByCascadeId[serverCid]?.count, 1)
+        XCTAssertTrue(store.isCascadeStreaming, "Brand-new sent conversation must report streaming while awaiting reply")
+        XCTAssertFalse(store.isLoadingSteps)
+
+        // 2. Simulate KMP emitting `onPartialStatus` / live-stream update carrying ONLY KMP's local
+        //    optimistic user step (`isOptimisticLocal: true`) before the server confirms step 0.
+        let kmpOptimisticEcho = CascadeStep(
+            cascadeId: serverCid,
+            stepIndex: 0,
+            type: .userInput,
+            status: .done,
+            userInput: "Align model ordering with desktop",
+            clientMessageId: "kmp-local-echo",
+            localDisplayId: "kmp-local-echo",
+            isOptimisticLocal: true
+        )
+        store.applyKmpLiveChatUpdate(
+            KmpLiveChatUpdate(
+                cascadeId: serverCid,
+                steps: [kmpOptimisticEcho],
+                totalLength: 1,
+                runStatus: "CASCADE_RUN_STATUS_RUNNING",
+                isSnapshotComplete: false
+            )
+        )
+        XCTAssertEqual(
+            store.stepsByCascadeId[serverCid]?.count,
+            1,
+            "Optimistic-only KMP live update must NEVER wipe Swift's pending optimistic user step to []"
+        )
+        XCTAssertEqual(store.displayItems.count, 1, "User message bubble must remain visible")
+        XCTAssertTrue(store.isCascadeStreaming, "Composer must stay in streaming/stop state, not revert to mic")
+        XCTAssertFalse(store.isLoadingSteps, "Optimistic-only live update must never re-enable Loading conversation...")
+
+        // 3. Direct defense-in-depth check: `mergeRemoteStepsPreservingOptimisticTurn` with empty
+        //    confirmed server steps must still return the pending optimistic turn.
+        let preserved = store.mergeRemoteStepsPreservingOptimisticTurn(
+            cascadeId: serverCid,
+            remoteSteps: [],
+            source: .streamDelta
+        )
+        XCTAssertEqual(preserved.count, 1, "Empty confirmed server slice must preserve pending optimistic turn")
+        XCTAssertEqual(preserved.first?.userInput, "Align model ordering with desktop")
+        XCTAssertEqual(preserved.first?.stepIndex, 0)
+
+        // 4. Subsequent syncStepsForCascade while still waiting on server echo must keep loading hidden.
+        await engine.holdSyncSteps()
+        store.syncStepsForCascade(serverCid, pollUntilIdle: true, forceRefresh: false)
+        XCTAssertFalse(store.isLoadingSteps, "syncStepsForCascade must not show Loading conversation... after optimistic-only live update")
+        XCTAssertEqual(store.displayItems.count, 1)
+        await engine.releaseSyncSteps()
+
+        // 5. In an existing unloaded conversation (`stepCount = 12`), reconciling an empty confirmed slice
+        //    must keep the pending optimistic turn at `stepIndex >= 12` (never collapsing it back to 0).
+        let existingCid = "eeeeeeee-1111-2222-3333-444444444444"
+        store.summaries.insert(
+            CascadeSummary(
+                cascadeId: existingCid,
+                title: "Existing unloaded chat",
+                projectSlug: "demo-svc",
+                workspaceUri: "file:///Users/dev/code/demo-svc",
+                branchName: "main",
+                status: .done,
+                stepCount: 12,
+                currentStepIndex: 12,
+                totalSteps: 12,
+                updatedAt: Date(),
+                relativeTimeLabel: "1m",
+                statusSubtitle: "Done",
+                isPinned: false,
+                isArchived: false,
+                isUnread: false,
+                modelLabel: "Model A",
+                lastMessagePreview: "Earlier reply",
+                isCloud: false
+            ),
+            at: 0
+        )
+        store.activeCascadeId = existingCid
+        store.composerDraftText = "Follow-up before history loads"
+        XCTAssertTrue(store.sendCurrentDraft(bypassStreamingQueue: true))
+        let preservedExisting = store.mergeRemoteStepsPreservingOptimisticTurn(
+            cascadeId: existingCid,
+            remoteSteps: [],
+            source: .streamDelta
+        )
+        XCTAssertEqual(preservedExisting.count, 1)
+        XCTAssertEqual(preservedExisting.first?.stepIndex, 12, "Empty confirmed slice must keep pending step at baseline floor")
+    }
+
+    @MainActor
     func testSendUsesSingleIncrementalSyncPersistsMigratedUuidAndDebouncesStreamingDiskSaves() async throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ag-send-perf-test-\(UUID().uuidString)", isDirectory: true)

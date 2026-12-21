@@ -145,7 +145,9 @@ import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.EsddVerifySceneCase
 import dev.antigravity.shared.model.ProjectRuntimeTarget
+import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.protocol.SapisidHashGenerator
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
@@ -897,6 +899,23 @@ fun AntigravityAppRoot(
         coordinator.selectProjectForCurrentScope(projectId)
         val matchedProject = coordinator.resolveTargetProjectForDraft(projectSlug = projectId)
         val matchedIsCloud = matchedProject?.runtime == ProjectRuntimeTarget.CLOUD
+        val resolvedDraftBranch = matchedProject?.let { proj ->
+            val explicit = workspaceState.homeBranchSelectionByProjectId[proj.id]
+                ?.branchName
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() && it != ProjectWorkspace.NEW_WORKTREE_OPTION }
+            explicit ?: if (!matchedIsCloud) {
+                workspaceState.repoBranchesByKey[
+                    RepoBranchesSnapshot.cacheKey(proj.workspaceUri, proj.originInstanceUuid),
+                ]?.currentBranchName?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: workspaceState.repoBranchesByKey[
+                        RepoBranchesSnapshot.cacheKey(proj.workspaceUri, null),
+                    ]?.currentBranchName?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: proj.activeBranch.trim().takeIf { it.isNotEmpty() }
+            } else {
+                proj.activeBranch.trim().takeIf { it.isNotEmpty() }
+            }
+        }
         val draftId = coordinator.createLocalDraftConversation(
             workspaceUri = matchedProject?.workspaceUri.orEmpty(),
             projectSlug = matchedProject?.id ?: projectId,
@@ -904,7 +923,7 @@ fun AntigravityAppRoot(
             cloudProjectId = matchedProject?.cloudProjectId,
             originInstanceUuid = matchedProject?.originInstanceUuid,
             originHostName = if (matchedIsCloud) "Antigravity" else matchedProject?.hostName,
-            branchName = matchedProject?.activeBranch,
+            branchName = resolvedDraftBranch,
             localProjectId = if (matchedIsCloud) null else matchedProject?.localProjectId,
         )
         navigateTo(AppRoute.CascadeChat(draftId))

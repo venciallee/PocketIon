@@ -987,4 +987,30 @@ class ChatConsistencyAndProjectionPolicyTest {
         )
         assertEquals(AndroidChatFloatingPillKind.NONE, pillWhileSending)
     }
+
+    @Test
+    fun sendingFollowUpWhileHistoryPrefixLoadsPrefersLoadingOlderMessagesOverLoadingConversation() {
+        val pill = resolveAndroidChatFloatingPillKind(
+            isPullRefreshing = false,
+            isOfflineReconnectingTopLevel = false,
+            hasPendingDraft = false,
+            isVerificationMode = false,
+            isUnsentLocalDraft = false,
+            hasPairedOrConnectedBackend = true,
+            isConnected = true,
+            isConnecting = false,
+            isLoadingInitialChat = true,
+            isSyncingLatestSteps = false,
+            isCascadeStreaming = false,
+            hasPendingWaitingStep = false,
+            hasDisplayItems = true,
+            hasUnansweredLatestUserTurn = true,
+            isAwaitingHistoricalPrefix = true,
+        )
+        assertEquals(
+            "When user message is visible and earlier history prefix is loading, show Loading older messages rather than Loading conversation",
+            AndroidChatFloatingPillKind.AWAITING_HISTORICAL_PREFIX,
+            pill,
+        )
+    }
 }

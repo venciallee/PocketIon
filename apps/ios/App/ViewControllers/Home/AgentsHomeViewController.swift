@@ -2054,47 +2054,21 @@ private struct HomeHostSwitcherMenuView: View {
                 }
             }
         } label: {
-            Group {
-                if isConnectingToHost || store.isSwitchingHost || store.isVerifyingSelectedHost {
-                    HStack(spacing: PocketIonSpacing.s8) {
-                        PocketIonRingSpinner(
-                            isLoading: true,
-                            size: PocketIonMetrics.Progress.inlineRingSize - 2
-                        )
-                        .fixedSize()
-                        .accessibilityHidden(true)
-
-                        Text(hostSwitcherLabelText)
-                            .pocketIonFont(.chrome, maxPointSize: 17)
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .layoutPriority(-1)
-
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .fixedSize()
-                            .accessibilityHidden(true)
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s14)
-                    .frame(height: 40)
-                    .antigravityLiquidGlass(in: Capsule(), isInteractive: true)
-                    .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
-                } else {
-                    PocketIonGlassHostPillLabel(
-                        hostName: hostSwitcherLabelText,
-                        statusSlot: hostSwitcherAccentSlot,
-                        showsChevron: true,
-                        height: 40
-                    )
-                    .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
-                }
-            }
+            // Keep the `Menu` anchor's horizontal origin and width fixed to the top bar's
+            // center slot so live pill text changes ("All Hosts" ↔ "All Hosts · Syncing/Offline")
+            // never shift `anchor.frame.origin.x` and drag UIKit's open `UIMenu` left/right.
+            PocketIonGlassHostPillLabel(
+                hostName: hostSwitcherLabelText,
+                statusSlot: hostSwitcherAccentSlot,
+                showsChevron: true,
+                height: 40,
+                isLoading: isConnectingToHost || store.isSwitchingHost || store.isVerifyingSelectedHost
+            )
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .center)
         }
+        .buttonStyle(.plain)
         .accessibilityIdentifier("host-switcher-pill")
         .accessibilityValue(hostSwitcherAccessibilityValue)
-        .frame(minWidth: 0, maxWidth: .infinity, alignment: .center)
         .task(id: "\(colorScheme == .dark)-\(Int((displayScale * 10).rounded()))") {
             #if canImport(UIKit)
             let isDark = (colorScheme == .dark)
@@ -5863,13 +5837,30 @@ private struct HomeComposerDockSection: View {
                 let cleanTitle = String(combinedPrompt.prefix(48))
                 let fallbackTitle = attachments.first?.label ?? language.t("New Conversation", "新建对话")
                 let branchSelection = store.homeBranchSelectionByProjectId[resolvedProjectSlug]
+                let resolvedBranchNameForSend: String? = {
+                    if let explicit = branchSelection?.branchName.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !explicit.isEmpty,
+                       explicit != ProjectWorkspace.newWorktreeOptionKey {
+                        return explicit
+                    }
+                    guard !isSelectedProjectCloud,
+                          let proj = store.projects.first(where: { $0.id == resolvedProjectSlug }),
+                          !proj.isNoProject,
+                          !proj.workspaceUri.isEmpty else {
+                        return nil
+                    }
+                    return store.cachedRepoBranches(
+                        forRepoUri: proj.workspaceUri,
+                        instanceUuid: proj.originInstanceUuid
+                    )?.currentBranchName?.trimmingCharacters(in: .whitespacesAndNewlines)
+                }()
                 _ = store.createConversationInProject(
                     resolvedProjectSlug,
                     title: cleanTitle.isEmpty ? fallbackTitle : cleanTitle,
                     initialPrompt: combinedPrompt,
                     initialAttachments: attachments,
                     isCloudOverride: isSelectedProjectCloud,
-                    selectedBranchName: branchSelection?.branchName,
+                    selectedBranchName: resolvedBranchNameForSend,
                     createNewWorktree: branchSelection?.createNewWorktree ?? false
                 )
             }

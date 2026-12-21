@@ -1637,8 +1637,20 @@ public class WorkspaceAndAutomationStore(
 
     public fun cachedRepoBranches(repoUri: String, instanceUuid: String? = null): RepoBranchesSnapshot? {
         val key = RepoBranchesSnapshot.cacheKey(repoUri, instanceUuid)
-        return _state.value.repoBranchesByKey[key]
-            ?: _state.value.repoBranchesByKey[RepoBranchesSnapshot.cacheKey(repoUri, null)]
+        val map = _state.value.repoBranchesByKey
+        map[key]?.let { return it }
+        map[RepoBranchesSnapshot.cacheKey(repoUri, null)]?.let { return it }
+        if (instanceUuid.isNullOrBlank()) {
+            val normalizedUri = AntigravityCloudDetector.normalizeWorkspaceUri(repoUri, isCloud = false).lowercase()
+            if (normalizedUri.isNotEmpty()) {
+                val suffix = "|$normalizedUri"
+                val matches = map.entries.filter { it.key.endsWith(suffix) }
+                if (matches.size == 1) {
+                    return matches[0].value
+                }
+            }
+        }
+        return null
     }
 
     public fun seedRepoBranchesForFixture(

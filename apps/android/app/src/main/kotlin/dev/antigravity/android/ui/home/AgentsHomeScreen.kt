@@ -810,8 +810,13 @@ fun AgentsHomeScreen(
             } else {
                 val cachedSnap = workspaceState.repoBranchesByKey[
                     RepoBranchesSnapshot.cacheKey(project.workspaceUri, targetOriginUuid),
+                ] ?: workspaceState.repoBranchesByKey[
+                    RepoBranchesSnapshot.cacheKey(project.workspaceUri, project.originInstanceUuid),
+                ] ?: workspaceState.repoBranchesByKey[
+                    RepoBranchesSnapshot.cacheKey(project.workspaceUri, null),
                 ]
-                cachedSnap?.currentBranchName ?: project.defaultBranchName
+                cachedSnap?.currentBranchName?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: project.activeBranch.trim().takeIf { it.isNotEmpty() }
             }
         }
         val shouldCreateNewWorktreeForSend = !isSelectedProjectCloud &&
@@ -1137,17 +1142,19 @@ fun AgentsHomeScreen(
                         .padding(horizontal = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box {
-                        var lastPassiveRecoveryAtMs by remember { mutableStateOf(0L) }
-                        DisposableEffect(hostMenuExpanded) {
-                            coordinator.setHostPickerVisible(hostMenuExpanded)
-                            onDispose {
-                                if (hostMenuExpanded) {
-                                    coordinator.setHostPickerVisible(false)
-                                }
+                    // Anchor `DropdownMenu` directly to this fixed-bounds center slot instead of
+                    // a wrap-content wrapper around the pill so live host status changes ("All Hosts"
+                    // ↔ "All Hosts · Syncing/Offline") never shift the open popup horizontally.
+                    var lastPassiveRecoveryAtMs by remember { mutableStateOf(0L) }
+                    DisposableEffect(hostMenuExpanded) {
+                        coordinator.setHostPickerVisible(hostMenuExpanded)
+                        onDispose {
+                            if (hostMenuExpanded) {
+                                coordinator.setHostPickerVisible(false)
                             }
                         }
-                        Box(
+                    }
+                    Box(
                             modifier = Modifier
                                 .defaultMinSize(minHeight = AntigravityDesignTokens.MinTouchTarget)
                                 .clickable {
@@ -1474,7 +1481,6 @@ fun AgentsHomeScreen(
                                 )
                             }
                         }
-                    }
                 }
 
                 if (showSearchAction) {

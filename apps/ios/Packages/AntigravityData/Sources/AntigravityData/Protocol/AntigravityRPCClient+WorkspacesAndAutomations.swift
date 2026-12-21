@@ -56,7 +56,7 @@ extension AntigravityRPCClient {
             }
             let name = obj["displayName"]?.stringValue ?? fallbackName
             guard !AntigravityCloudDetector.isNoProjectSlug(name) else { return nil }
-            let branch = obj["activeBranch"]?.stringValue ?? obj["gitBranch"]?.stringValue ?? "main"
+            let branch = obj["activeBranch"]?.stringValue ?? obj["gitBranch"]?.stringValue ?? ""
             let files = obj["indexedFiles"]?.arrayValue?.compactMap(\.stringValue) ?? []
             let rawLocalProjectId: String? = [
                 obj["localProjectId"]?.stringValue,

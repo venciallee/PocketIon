@@ -12904,6 +12904,83 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun atc_hostSwitcherMenuStaysHorizontallyStableDuringStatusChanges() {
+        val macUuid = "uuid-host-menu-stable-1"
+        val coordinator = AntigravityCoreCoordinator(
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+        coordinator.isVerificationMode = false
+        val onlineHost = RemoteHostInstance(
+            instanceId = macUuid,
+            hostname = "Mac",
+            version = "2.39.0",
+            channel = RemoteConnectionChannel.CLOUD_RELAY,
+            endpointUrl = "https://antigravity.google.com/r/$macUuid",
+            isOnline = true,
+        )
+        try {
+            coordinator.connectionStore.seedVerificationConnection(
+                activeHost = onlineHost,
+                knownHosts = listOf(onlineHost),
+                statusText = "Connected · Mac · 20ms",
+                isCloudOnline = false,
+            )
+            coordinator.hostSyncHealthTracker.recordSummaryVerified(macUuid)
+
+            composeRule.setContent {
+                AntigravityAppRoot(
+                    coordinator = coordinator,
+                    initialVerifyScene = null,
+                )
+            }
+            composeRule.waitForIdle()
+
+            val initialPillBounds = composeRule.onNodeWithTag("host-switcher-pill")
+                .assertIsDisplayed()
+                .getUnclippedBoundsInRoot()
+            composeRule.onNodeWithTag("host-switcher-pill").performClick()
+            composeRule.waitForIdle()
+
+            val initialMenuBounds = composeRule.onNodeWithTag("host-option-all")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInWindow
+
+            // Transition host to Offline while menu remains open so the centered pill expands ("Mac" -> "Mac · Offline").
+            composeRule.runOnIdle {
+                coordinator.connectionStore.markAllChannelHostsOffline(
+                    error = dev.antigravity.shared.protocol.AntigravityRpcError.HttpError(
+                        400,
+                        "[9,\"instance not registered\"]",
+                    ),
+                    preserveCloudOnline = false,
+                )
+            }
+            composeRule.waitForIdle()
+
+            val offlinePillBounds = composeRule.onNodeWithTag("host-switcher-pill")
+                .assertIsDisplayed()
+                .getUnclippedBoundsInRoot()
+            val offlineMenuBounds = composeRule.onNodeWithTag("host-option-all")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInWindow
+
+            assertTrue(
+                "Expected host pill to grow when transitioning to Offline (before=$initialPillBounds, after=$offlinePillBounds)",
+                (offlinePillBounds.right - offlinePillBounds.left) > (initialPillBounds.right - initialPillBounds.left),
+            )
+            assertTrue(
+                "Host switcher DropdownMenu must not shift horizontally when pill width changes while open (before=$initialMenuBounds, after=$offlineMenuBounds)",
+                kotlin.math.abs(offlineMenuBounds.left - initialMenuBounds.left) <= 1f,
+            )
+        } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
     fun atc_homeHostMenuHidesSyncNowWhenOnlineAndPullToRefreshSyncsHome() {
         val server = java.net.ServerSocket(0)
         val serverRunning = java.util.concurrent.atomic.AtomicBoolean(true)

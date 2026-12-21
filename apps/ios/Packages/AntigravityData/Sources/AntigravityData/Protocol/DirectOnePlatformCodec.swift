@@ -461,7 +461,7 @@ public enum DirectOnePlatformCodec: Sendable {
             title: displayTitle,
             projectSlug: effectiveProjectSlug,
             workspaceUri: isUnassigned ? "" : effectiveWorkspaceUri,
-            branchName: isUnassigned ? "" : (branchName ?? matchedProject?.activeBranch ?? "main"),
+            branchName: isUnassigned ? "" : (branchName ?? matchedProject?.activeBranch ?? ""),
             status: status,
             stepCount: effectiveStepCount,
             currentStepIndex: max(1, effectiveStepCount),

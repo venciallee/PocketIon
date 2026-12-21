@@ -326,4 +326,142 @@ final class ProjectBranchOptionsTests: XCTestCase {
         )
         XCTAssertEqual(singlePill, BalancedPillWidthAllocation(primary: 358, secondary: 0))
     }
+
+    @MainActor
+    func testHomeSelectedBranchPreservedAcrossKmpSummaryMergeAndDraftMigration() async {
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        store.isVerificationMode = false
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        let repoUri = "file:///Users/dev/code/sample-svc"
+        let fixBranch = "fix/feedback-compose-send"
+        store.workspaces = [
+            WorkspaceInfo(
+                workspaceUri: repoUri,
+                displayName: "sample-svc",
+                activeBranch: "",
+                isCloud: false,
+                originInstanceUuid: "host-1",
+                originHostName: "Dev-Mac"
+            )
+        ]
+        store.projects = [
+            ProjectWorkspace(
+                id: "sample-svc",
+                name: "sample-svc",
+                pathDisplay: "~/code/sample-svc",
+                workspaceUri: repoUri,
+                runtime: .macBookPro,
+                hostName: "Dev-Mac",
+                activeBranch: "",
+                originInstanceUuid: "host-1"
+            )
+        ]
+        store.seedRepoBranchesForFixture(
+            RepoBranchesSnapshot(
+                repoUri: repoUri,
+                repoPath: "/Users/dev/code/sample-svc",
+                repoName: "sample-svc",
+                branches: [
+                    RepoBranchInfo(name: fixBranch, isCurrentBranch: true),
+                    RepoBranchInfo(name: "main", isCurrentBranch: false)
+                ]
+            ),
+            instanceUuid: "host-1"
+        )
+        store.setHomeBranchSelection(projectId: "sample-svc", branchName: fixBranch, createNewWorktree: false)
+
+        // 1. Creating an optimistic draft from Home carries the selected fix branch (never falls back to "main")
+        let draftId = store.createConversationInProject(
+            "sample-svc",
+            title: "Check branch alignment",
+            initialPrompt: nil,
+            isCloudOverride: false,
+            selectedBranchName: fixBranch,
+            createNewWorktree: false
+        )
+        let draftSummary = store.summaries.first(where: { $0.cascadeId == draftId })
+        XCTAssertEqual(draftSummary?.branchName, fixBranch)
+
+        // 2. If a server summary for the newly allocated cascadeId arrives with omitted branch ("") BEFORE
+        // migrateCascadeSession runs, migration must preserve the optimistic draft's selected branch.
+        let serverId = "server-uuid-branch-align-1"
+        store.summaries.insert(
+            CascadeSummary(
+                cascadeId: serverId,
+                title: "Check branch alignment",
+                projectSlug: "sample-svc",
+                workspaceUri: repoUri,
+                branchName: "",
+                status: .inProgress,
+                stepCount: 1,
+                updatedAt: Date(),
+                relativeTimeLabel: "now",
+                statusSubtitle: "Running",
+                isCloud: false,
+                originInstanceUuid: "host-1",
+                originHostName: "Dev-Mac"
+            ),
+            at: 0
+        )
+        store.migrateCascadeSession(from: draftId, to: serverId)
+        XCTAssertEqual(
+            store.summaries.first(where: { $0.cascadeId == serverId })?.branchName,
+            fixBranch,
+            "Draft migration must preserve selected branch when incoming server summary omits gitBranch"
+        )
+
+        // 3. Subsequent KMP summary stream delta with omitted branch ("") must not clobber the resolved fix branch.
+        await store.applyKmpSummaryUpdatesBatch(
+            [
+                CascadeSummary(
+                    cascadeId: serverId,
+                    title: "Check branch alignment",
+                    projectSlug: "sample-svc",
+                    workspaceUri: repoUri,
+                    branchName: "",
+                    status: .inProgress,
+                    stepCount: 2,
+                    updatedAt: Date(),
+                    relativeTimeLabel: "now",
+                    statusSubtitle: "Running",
+                    isCloud: false,
+                    originInstanceUuid: "host-1",
+                    originHostName: "Dev-Mac"
+                )
+            ],
+            generation: store.summaryStreamGeneration
+        )
+        XCTAssertEqual(
+            store.summaries.first(where: { $0.cascadeId == serverId })?.branchName,
+            fixBranch,
+            "KMP summary delta with empty wire branch must preserve existing branch"
+        )
+
+        // 4. Authoritative server branch update wins once Desktop reports gitBranch.
+        await store.applyKmpSummaryUpdatesBatch(
+            [
+                CascadeSummary(
+                    cascadeId: serverId,
+                    title: "Check branch alignment",
+                    projectSlug: "sample-svc",
+                    workspaceUri: repoUri,
+                    branchName: "fix/feedback-compose-send-v2",
+                    status: .done,
+                    stepCount: 3,
+                    updatedAt: Date(),
+                    relativeTimeLabel: "now",
+                    statusSubtitle: "3 steps",
+                    isCloud: false,
+                    originInstanceUuid: "host-1",
+                    originHostName: "Dev-Mac"
+                )
+            ],
+            generation: store.summaryStreamGeneration
+        )
+        XCTAssertEqual(
+            store.summaries.first(where: { $0.cascadeId == serverId })?.branchName,
+            "fix/feedback-compose-send-v2"
+        )
+    }
 }

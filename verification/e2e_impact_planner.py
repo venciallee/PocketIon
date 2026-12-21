@@ -43,6 +43,7 @@ ALL_XCUITESTS: list[str] = [
     "testExpandedComposerModelChipShowsFullNameWithoutClipping",
     "testTurnDiffReviewDisablesInlineLineCommentAndSendToAgent",
     "testStepsV4RailRunningDoneOpenAndWaiting",
+    "testTopHostSwitcherMenuHorizontalStability",
     "testHomeHostMenuHidesSyncNowAndPullToRefreshSyncsHome",
 ]
 
