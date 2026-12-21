@@ -294,6 +294,68 @@ final class QueuedMessageEditUnsendAndRedirectTests: XCTestCase {
         XCTAssertEqual(store.unsentQueuedMessages(for: "cas-stop-b").map(\.id), ["b-tomb"])
     }
 
+    func testUnsendTombstoneAutoDismissesAfterGraceWindowWhileKeepingActiveQueueIntact() async {
+        let store = makeStreamingConversationStore(cascadeId: "cas-auto-dismiss")
+        store.unsentQueuedTombstoneAutoDismissInterval = 0.05
+
+        store.enqueueFollowUpMessage("Keep queued")
+        store.enqueueFollowUpMessage("Direct unsend")
+        store.enqueueFollowUpMessage("Empty edit unsend")
+
+        let keepId = store.queuedMessages[0].id
+        let directUnsendId = store.queuedMessages[1].id
+        let emptyEditId = store.queuedMessages[2].id
+
+        store.unsendQueuedMessage(id: directUnsendId)
+        store.beginEditingQueuedMessage(id: emptyEditId)
+        store.composerDraftText = "   "
+        store.commitEditingQueuedMessage()
+
+        XCTAssertEqual(store.unsentQueuedMessages(for: "cas-auto-dismiss").map(\.id), [directUnsendId, emptyEditId])
+        XCTAssertEqual(store.unsentQueuedTombstoneDismissTasks.count, 2)
+
+        let deadline = Date().addingTimeInterval(2.0)
+        while !store.unsentQueuedMessages(for: "cas-auto-dismiss").isEmpty && Date() < deadline {
+            try? await Task.sleep(nanoseconds: 15_000_000)
+        }
+
+        XCTAssertTrue(
+            store.unsentQueuedMessages(for: "cas-auto-dismiss").isEmpty,
+            "Unsent tombstones must auto-dismiss after the grace window"
+        )
+        XCTAssertTrue(
+            store.unsentQueuedTombstoneDismissTasks.isEmpty,
+            "Completed auto-dismiss tasks must be cleaned up"
+        )
+        XCTAssertEqual(
+            store.queuedMessages.map(\.id),
+            [keepId],
+            "Auto-dismissing unsent tombstones must keep active queued messages intact"
+        )
+    }
+
+    func testReeditAndClearCancelPendingAutoDismissTasks() {
+        let store = makeStreamingConversationStore(cascadeId: "cas-cancel-timers")
+        store.unsentQueuedTombstoneAutoDismissInterval = 30.0
+
+        store.enqueueFollowUpMessage("First")
+        store.enqueueFollowUpMessage("Second")
+        let firstId = store.queuedMessages[0].id
+        let secondId = store.queuedMessages[1].id
+
+        store.unsendQueuedMessage(id: firstId)
+        store.unsendQueuedMessage(id: secondId)
+        XCTAssertEqual(store.unsentQueuedTombstoneDismissTasks.count, 2)
+
+        store.reeditUnsentQueuedMessage(id: firstId)
+        XCTAssertNil(store.unsentQueuedTombstoneDismissTasks[firstId])
+        XCTAssertNotNil(store.unsentQueuedTombstoneDismissTasks[secondId])
+
+        store.clearUnsentQueuedMessages(for: "cas-cancel-timers")
+        XCTAssertTrue(store.unsentQueuedTombstoneDismissTasks.isEmpty)
+        XCTAssertTrue(store.unsentQueuedMessages.isEmpty)
+    }
+
     func testSendAllQueuedMessagesNowClearsTombstonesAndRespectsEditLock() {
         let store = makeIdleConversationStore()
         store.enqueueFollowUpMessage("First batch")

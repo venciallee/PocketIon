@@ -1,5 +1,7 @@
 package dev.antigravity.android.ui.chat
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -55,8 +57,9 @@ private const val QUEUED_BUBBLE_DIMMED_ALPHA = 0.58f
 private const val QUEUED_BUBBLE_EDITING_ALPHA = 0.85f
 
 /**
- * Placeholder slot left in place when a queued message is unsent (`Unsent · Re-edit`),
- * kept until the active turn finishes so the user can pull the text back into the composer.
+ * Placeholder slot left briefly in place when a queued message is unsent (`Unsent · Re-edit`),
+ * auto-dismissed after a short grace window (or when the active turn finishes) so the user can
+ * pull the text back into the composer without leaving permanent clutter.
  */
 @Immutable
 data class UnsentQueuedMessageSlot(
@@ -121,7 +124,7 @@ private fun queuedFallbackPreviewText(queued: QueuedMessageItem): String {
  * - Tapping or long-pressing a dimmed bubble opens a clean 2-item `DropdownMenu`:
  *   `Edit` · `Unsend`.
  * - A bubble currently being edited keeps its slot in order with a subtle `1.dp` outline border.
- * - Unsent slots remain in place as `Unsent · Re-edit` until the turn ends.
+ * - Unsent slots remain briefly in place as `Unsent · Re-edit` (auto-dismissing after a short grace window or when the turn ends).
  * - Under the last dimmed bubble sits one right-aligned 12sp muted caption:
  *   online (`Sends after this turn · Send now`), editing (`Waits for your edit`),
  *   or offline (`Sends when <Host> is back`).
@@ -148,6 +151,7 @@ fun QueuedInlineBubblesSection(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .animateContentSize(animationSpec = tween(durationMillis = 180))
             .testTag("queued-inline-bubbles-section"),
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -422,8 +426,8 @@ fun QueuedInlineCaptionRow(
 }
 
 /**
- * Right-aligned muted `Unsent · Re-edit` row left in the slot of an unsent queued message
- * until the active turn ends.
+ * Right-aligned muted `Unsent · Re-edit` row left briefly in the slot of an unsent queued message
+ * before auto-dismissing (or clearing when the active turn ends).
  */
 @Composable
 fun QueuedUnsentSlotRow(

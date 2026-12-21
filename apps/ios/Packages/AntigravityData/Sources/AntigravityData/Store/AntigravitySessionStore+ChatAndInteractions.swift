@@ -4649,7 +4649,8 @@ extension AntigravitySessionStore {
     }
 
     /// Removes a queued follow-up from the dispatch queue and records an ephemeral
-    /// `"Unsent · Re-edit"` tombstone in its exact slot until the active turn ends.
+    /// `"Unsent · Re-edit"` tombstone in its exact slot for a short grace window (5s by default)
+    /// or until the active turn ends.
     public func unsendQueuedMessage(id: String) {
         guard let initialIdx = queuedMessages.firstIndex(where: { $0.id == id }) else { return }
         let cascadeId = queuedMessages[initialIdx].cascadeId
@@ -4661,6 +4662,7 @@ extension AntigravitySessionStore {
         let slotsBefore = queuedChatSlots(for: cascadeId)
         let slotIndex = slotsBefore.firstIndex(where: { $0.itemId == id }) ?? idx
         let item = queuedMessages.remove(at: idx)
+        unsentQueuedTombstoneDismissTasks.removeValue(forKey: item.id)?.cancel()
         unsentQueuedMessages.removeAll { $0.id == item.id }
         unsentQueuedMessages.append(
             UnsentQueuedMessageTombstone(
@@ -4674,9 +4676,32 @@ extension AntigravitySessionStore {
                 unsentAt: Date()
             )
         )
+        scheduleUnsentTombstoneAutoDismiss(id: item.id)
         if hasDeferredQueueFlushWhileEditing && editingQueuedMessageId == nil {
             hasDeferredQueueFlushWhileEditing = false
             flushNextQueuedMessageIfIdle()
+        }
+    }
+
+    /// Dismisses a single ephemeral `"Unsent · Re-edit"` tombstone immediately and cancels its timer.
+    public func dismissUnsentQueuedMessage(id: String) {
+        unsentQueuedTombstoneDismissTasks.removeValue(forKey: id)?.cancel()
+        unsentQueuedMessages.removeAll { $0.id == id }
+    }
+
+    private func scheduleUnsentTombstoneAutoDismiss(id: String) {
+        unsentQueuedTombstoneDismissTasks.removeValue(forKey: id)?.cancel()
+        let delaySeconds = unsentQueuedTombstoneAutoDismissInterval
+        guard delaySeconds > 0 else { return }
+        unsentQueuedTombstoneDismissTasks[id] = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
+            } catch {
+                return
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.unsentQueuedTombstoneDismissTasks.removeValue(forKey: id)
+            self.unsentQueuedMessages.removeAll { $0.id == id }
         }
     }
 
@@ -4697,6 +4722,7 @@ extension AntigravitySessionStore {
             cancelEditingQueuedMessage()
         }
         let tombstone = unsentQueuedMessages.remove(at: targetIdx)
+        unsentQueuedTombstoneDismissTasks.removeValue(forKey: tombstone.id)?.cancel()
         let existingTrimmed = composerDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
         if existingTrimmed.isEmpty {
             composerDraftText = tombstone.text
@@ -4711,10 +4737,22 @@ extension AntigravitySessionStore {
     /// Clears ephemeral `"Unsent · Re-edit"` tombstones for `cascadeId` (defaults to `activeCascadeId`).
     public func clearUnsentQueuedMessages(for cascadeId: String? = nil) {
         if let cascadeId, !cascadeId.isEmpty {
+            let removedIds = unsentQueuedMessages.filter { $0.cascadeId == cascadeId }.map(\.id)
+            for id in removedIds {
+                unsentQueuedTombstoneDismissTasks.removeValue(forKey: id)?.cancel()
+            }
             unsentQueuedMessages.removeAll { $0.cascadeId == cascadeId }
         } else if !activeCascadeId.isEmpty {
+            let removedIds = unsentQueuedMessages.filter { $0.cascadeId == activeCascadeId }.map(\.id)
+            for id in removedIds {
+                unsentQueuedTombstoneDismissTasks.removeValue(forKey: id)?.cancel()
+            }
             unsentQueuedMessages.removeAll { $0.cascadeId == activeCascadeId }
         } else {
+            for task in unsentQueuedTombstoneDismissTasks.values {
+                task.cancel()
+            }
+            unsentQueuedTombstoneDismissTasks.removeAll()
             unsentQueuedMessages.removeAll()
         }
     }

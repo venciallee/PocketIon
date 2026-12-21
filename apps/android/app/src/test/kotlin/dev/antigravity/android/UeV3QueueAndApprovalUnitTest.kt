@@ -6,7 +6,11 @@ import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.QueuedMessageEditOutcome
 import dev.antigravity.shared.model.QueuedMessageSlot
 import dev.antigravity.shared.model.UnsentQueuedTombstone
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -117,6 +121,35 @@ class UeV3QueueAndApprovalUnitTest {
                             it.userInput?.contains("Skip load test and run unit tests instead.") == true
                     },
             )
+        } finally {
+            coordinator.close()
+        }
+    }
+
+    @Test
+    fun unsentTombstoneAutoDismissesAfterGraceWindow() = runTest {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        try {
+            val cid = "cas-rate-limiter"
+            coordinator.chatStore.setActiveCascade(cid)
+            coordinator.unsentTombstoneAutoDismissDelayMs = 40L
+
+            val keep = coordinator.enqueueFollowUpMessage(cascadeId = cid, text = "Keep active")!!
+            val unsent = coordinator.enqueueFollowUpMessage(cascadeId = cid, text = "Ephemeral unsend")!!
+            val tombstone = coordinator.unsendQueuedMessage(unsent.id)
+            assertNotNull(tombstone)
+            assertEquals(1, coordinator.orchestrationStore.unsentTombstonesFor(cid).size)
+
+            withContext(Dispatchers.Default) {
+                withTimeout(2_000L) {
+                    while (coordinator.orchestrationStore.unsentTombstonesFor(cid).isNotEmpty()) {
+                        delay(15L)
+                    }
+                }
+            }
+
+            assertTrue(coordinator.orchestrationStore.unsentTombstonesFor(cid).isEmpty())
+            assertEquals(listOf(keep.id), coordinator.orchestrationStore.queuedMessagesFor(cid).map { it.id })
         } finally {
             coordinator.close()
         }

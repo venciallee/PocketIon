@@ -6,7 +6,11 @@ import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.QueuedMessageEditOutcome
 import dev.antigravity.shared.model.QueuedMessageSlot
 import dev.antigravity.shared.model.UnsentQueuedTombstone
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -254,5 +258,48 @@ class QueuedMessageEditAndApprovalFlowTest {
         }
         assertEquals(items.size, items.map { it.id }.toSet().size)
         assertEquals(items.map { it.id }, store.queuedMessagesFor("cas-ids").map { it.id })
+    }
+
+    @Test
+    fun unsentTombstoneAutoDismissesAfterGraceWindowWhileLeavingActiveQueueIntact() = runTest {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        try {
+            val cid = "cas-rate-limiter"
+            coordinator.chatStore.setActiveCascade(cid)
+            coordinator.unsentTombstoneAutoDismissDelayMs = 40L
+
+            val q1 = assertNotNull(coordinator.enqueueFollowUpMessage(cascadeId = cid, text = "Keep queued"))
+            val q2 = assertNotNull(coordinator.enqueueFollowUpMessage(cascadeId = cid, text = "Direct unsend"))
+            val q3 = assertNotNull(coordinator.enqueueFollowUpMessage(cascadeId = cid, text = "Empty edit unsend"))
+
+            val t2 = assertNotNull(coordinator.unsendQueuedMessage(q2.id))
+            assertNotNull(coordinator.beginEditingQueuedMessage(q3.id))
+            val t3Outcome = assertIs<QueuedMessageEditOutcome.Unsent>(coordinator.commitEditingQueuedMessage("   "))
+
+            assertEquals(
+                listOf(t2.id, t3Outcome.tombstone.id),
+                coordinator.orchestrationStore.unsentTombstonesFor(cid).map { it.id },
+            )
+
+            withContext(Dispatchers.Default) {
+                withTimeout(2_000L) {
+                    while (coordinator.orchestrationStore.unsentTombstonesFor(cid).isNotEmpty()) {
+                        delay(15L)
+                    }
+                }
+            }
+
+            assertTrue(
+                coordinator.orchestrationStore.unsentTombstonesFor(cid).isEmpty(),
+                "Unsent tombstones must auto-dismiss after the grace window",
+            )
+            assertEquals(
+                listOf(q1.id),
+                coordinator.orchestrationStore.queuedMessagesFor(cid).map { it.id },
+                "Auto-dismissing tombstones must never affect active queued messages",
+            )
+        } finally {
+            coordinator.close()
+        }
     }
 }
