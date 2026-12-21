@@ -12645,6 +12645,93 @@ class CoreDomainStoreTest {
         )
         assertTrue(chatStore.state.value.pendingWaitingStepsFor(cid).isEmpty())
     }
+
+    @Test
+    fun optimisticOnlyLiveStepUpdateNeverWipesPendingOptimisticUserBubble() = runTest {
+        withContext(Dispatchers.Default) {
+            val sendGate = CompletableDeferred<Unit>()
+            val serverCascadeId = "99999999-aaaa-bbbb-cccc-dddddddddddd"
+            val engine = MockEngine { request ->
+                when {
+                    request.url.encodedPath.endsWith("StartCascade") -> {
+                        sendGate.await()
+                        respond(
+                            content = """{"cascadeId":"$serverCascadeId"}""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    else -> respond(
+                        content = """{}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            }
+            val host = RemoteHostInstance(
+                instanceId = "host-optimistic-preserve",
+                hostname = "Demo Mac",
+                channel = RemoteConnectionChannel.DIRECT_HOST,
+                endpointUrl = "http://127.0.0.1:42199",
+                isOnline = true,
+            )
+            val rpcClient = AntigravityKmpRpcClient(
+                host = host,
+                csrfToken = "csrf-optimistic-preserve",
+                httpClientOverride = HttpClient(engine),
+            )
+            val chatStore = CascadeChatDomainStore(
+                projectionStorage = InMemoryProjectionStorage(),
+                preferencesStore = InMemoryPreferencesStore(),
+            )
+            val draftCid = "cascade-new-optimistic-preserve"
+            chatStore.setActiveCascade(draftCid)
+
+            val sendJob = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                chatStore.sendMessage(
+                    client = rpcClient,
+                    cascadeId = draftCid,
+                    message = "Align model ordering with desktop",
+                    isOptimisticDraft = true,
+                )
+            }
+            sendGate.complete(Unit)
+            sendJob.join()
+
+            assertEquals(1, chatStore.state.value.stepsByCascadeId[serverCascadeId]?.size)
+
+            // Apply a live update containing ONLY an unconfirmed local optimistic step (`isOptimisticLocal = true`).
+            val optimisticOnlyEcho = CascadeStep(
+                cascadeId = serverCascadeId,
+                stepIndex = 0,
+                type = CortexStepType.USER_INPUT,
+                status = CortexStepStatus.DONE,
+                userInput = "Align model ordering with desktop",
+                clientMessageId = "local-echo-only",
+                localDisplayId = "local-echo-only",
+                isOptimisticLocal = true,
+            )
+            chatStore.applyLiveSteps(
+                cascadeId = serverCascadeId,
+                steps = listOf(optimisticOnlyEcho),
+                totalLengthHint = 1,
+                isSnapshotComplete = false,
+            )
+
+            val surviving = chatStore.state.value.stepsByCascadeId[serverCascadeId].orEmpty()
+            assertEquals(
+                1,
+                surviving.size,
+                "Optimistic-only applyLiveSteps must never wipe the pending optimistic user step to empty",
+            )
+            assertEquals("Align model ordering with desktop", surviving.first().userInput)
+            assertFalse(
+                chatStore.state.value.isLoadingSteps,
+                "Optimistic-only live update must not enable Loading conversation...",
+            )
+            rpcClient.close()
+        }
+    }
 }
 
 

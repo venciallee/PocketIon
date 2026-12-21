@@ -4015,11 +4015,11 @@ extension AntigravitySessionStore {
                     )
                     guard !Task.isCancelled, self.stepSyncGeneration == generation else { return }
                     if let rawPreloadedSteps = boundedPreloadResult {
-                        self.kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: rawPreloadedSteps.isEmpty ? "preloadEmpty" : "preloadHit")
-                        if !rawPreloadedSteps.isEmpty {
+                        let serverOnlyPreload = MessageEchoReconciler.extractConfirmedServerSteps(rawPreloadedSteps)
+                        self.kmpEngine?.recordChatOpenStage(cascadeId: cascadeId, stage: serverOnlyPreload.isEmpty ? "preloadEmpty" : "preloadHit")
+                        if !serverOnlyPreload.isEmpty {
                     let hadPendingOptimistic = self.hasPendingOptimisticUserTurn(for: cascadeId)
                     let confirmedBase = self.confirmedServerSteps(for: cascadeId)
-                    let serverOnlyPreload = MessageEchoReconciler.extractConfirmedServerSteps(rawPreloadedSteps)
                     let preloadSource: StepMergeSource = (serverOnlyPreload.first?.stepIndex ?? 0) == 0 ? .fullSnapshot : .tailPage
                     let confirmedPreloaded = MessageEchoReconciler.mergeServerSteps(
                         existingConfirmed: confirmedBase,
@@ -4299,15 +4299,15 @@ extension AntigravitySessionStore {
                     }
                     let hadPendingOptimistic = self.hasPendingOptimisticUserTurn(for: cascadeId)
                     let currentCached = self.stepsByCascadeId[cascadeId] ?? []
+                    let rawServerOnlyRemote = MessageEchoReconciler.extractConfirmedServerSteps(remoteSteps)
                     let effectiveRemoteSteps: [CascadeStep]
                     let stepsChanged: Bool
-                    if remoteSteps.isEmpty {
+                    if rawServerOnlyRemote.isEmpty {
                         effectiveRemoteSteps = []
                         stepsChanged = false
                     } else {
                         let preMergeRev = self.stepContentRevisionByCascadeId[cascadeId] ?? 0
                         let confirmedBase = self.confirmedServerSteps(for: cascadeId)
-                        let rawServerOnlyRemote = MessageEchoReconciler.extractConfirmedServerSteps(remoteSteps)
                         let serverOnlyRemote = self.holdAcknowledgedApprovals(cascadeId: cascadeId, steps: rawServerOnlyRemote)
                         let syncSource: StepMergeSource = (serverOnlyRemote.first?.stepIndex ?? 0) == 0 ? .fullSnapshot : .tailPage
                         let shouldOffloadMerge = !self.isVerificationMode && (serverOnlyRemote.count > 40 || confirmedBase.count > 40 || currentCached.count > 40)

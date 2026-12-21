@@ -2796,10 +2796,13 @@ public final class AntigravitySessionStore {
         totalLengthHint: Int? = nil,
         isSnapshotComplete: Bool = true
     ) -> [CascadeStep] {
-        guard !remoteSteps.isEmpty, !cascadeId.isEmpty else { return remoteSteps }
+        guard !cascadeId.isEmpty else { return remoteSteps }
+        let pendingBeforeList = pendingOptimisticTurnsByCascadeId[cascadeId] ?? []
+        if remoteSteps.isEmpty && pendingBeforeList.isEmpty {
+            return remoteSteps
+        }
         let revBefore = stepMergeRevisionByCascadeId[cascadeId] ?? 0
         let confirmedBeforeCount = confirmedServerSteps(for: cascadeId).count
-        let pendingBeforeList = pendingOptimisticTurnsByCascadeId[cascadeId] ?? []
         let cleanRemote = MessageEchoReconciler.extractConfirmedServerSteps(remoteSteps)
         let mediaPreservedRemoteSteps = StepMediaAttachment.preserveLocalMediaAcrossSync(
             previous: stepsByCascadeId[cascadeId] ?? [],
@@ -3527,12 +3530,12 @@ public final class AntigravitySessionStore {
 
         let hadPendingOptimistic = hasPendingOptimisticUserTurn(for: cid)
         let incomingSteps = update.steps
-        if !incomingSteps.isEmpty {
+        let rawServerOnlyIncoming = MessageEchoReconciler.extractConfirmedServerSteps(incomingSteps)
+        if !rawServerOnlyIncoming.isEmpty {
             self.locallyCreatedEmptyCascadeIds.remove(cid)
             let existing = self.stepsByCascadeId[cid] ?? []
             let confirmedBase = self.confirmedServerSteps(for: cid)
             let rangeCacheBase = self.prefetchedHistoryStepsByCascadeId[cid] ?? [:]
-            let rawServerOnlyIncoming = MessageEchoReconciler.extractConfirmedServerSteps(incomingSteps)
             let serverOnlyIncoming = self.holdAcknowledgedApprovals(cascadeId: cid, steps: rawServerOnlyIncoming)
             let mergeOutcome = StepHistoryMergePolicy.merge(
                 existing: confirmedBase,

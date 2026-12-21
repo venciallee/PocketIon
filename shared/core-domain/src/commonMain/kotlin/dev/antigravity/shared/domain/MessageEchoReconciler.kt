@@ -497,8 +497,12 @@ public object MessageEchoReconciler {
         presentation.addAll(enrichedServerSteps)
         val updatedRemainingPending = ArrayList<PendingMessageRecord>(finalPending.size)
         for (turn in finalPending) {
-            val allocatedIdx = nextPendingIdx
-            nextPendingIdx += 1
+            val allocatedIdx = if (enrichedServerSteps.isEmpty()) {
+                maxOf(nextPendingIdx, maxOf(0, turn.baselineMaxStepIndex + 1))
+            } else {
+                nextPendingIdx
+            }
+            nextPendingIdx = allocatedIdx + 1
             val pendingStep = turn.step.copy(
                 cascadeId = cascadeId,
                 stepIndex = allocatedIdx,

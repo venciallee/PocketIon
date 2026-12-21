@@ -469,7 +469,7 @@ public struct CascadeChatViewController: View {
                 "chat-syncing-latest-pill"
             )
         }
-        if store.displayItems.isEmpty || CascadeStep.hasUnansweredLatestUserTurn(in: store.activeSteps) {
+        if store.displayItems.isEmpty {
             if store.isFirstOpenSlowHintVisible(for: store.activeCascadeId) {
                 return (
                     lang.t("Taking longer than usual...", "响应较慢，仍在加载..."),
@@ -484,6 +484,20 @@ public struct CascadeChatViewController: View {
         if isAwaitingHistoricalPrefix {
             return (
                 lang.t("Loading older messages...", "正在加载历史消息..."),
+                "chat-loading-steps"
+            )
+        }
+        if CascadeStep.hasUnansweredLatestUserTurn(in: store.activeSteps)
+            && !store.isCascadeStreaming
+            && !store.isSendingActiveMessage {
+            if store.isFirstOpenSlowHintVisible(for: store.activeCascadeId) {
+                return (
+                    lang.t("Taking longer than usual...", "响应较慢，仍在加载..."),
+                    "chat-loading-steps"
+                )
+            }
+            return (
+                lang.t("Loading conversation...", "正在加载对话..."),
                 "chat-loading-steps"
             )
         }

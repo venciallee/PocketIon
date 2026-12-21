@@ -463,13 +463,16 @@ public enum MessageEchoReconciler {
         var updatedRemaining: [PendingMessageRecord] = []
         updatedRemaining.reserveCapacity(finalPending.count)
         for var turn in finalPending {
+            let allocatedIdx = enrichedServerSteps.isEmpty
+                ? max(nextPendingIdx, max(0, turn.baselineMaxStepIndex + 1))
+                : nextPendingIdx
             var copy = turn.step
             copy.cascadeId = cascadeId
-            copy.stepIndex = nextPendingIdx
+            copy.stepIndex = allocatedIdx
             copy.clientMessageId = turn.clientMessageId
             copy.localDisplayId = turn.localDisplayId
             copy.isOptimisticLocal = true
-            nextPendingIdx += 1
+            nextPendingIdx = allocatedIdx + 1
             presentation.append(copy)
             turn.step = copy
             updatedRemaining.append(turn)

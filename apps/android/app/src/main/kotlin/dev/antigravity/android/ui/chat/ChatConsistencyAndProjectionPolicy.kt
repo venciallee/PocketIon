@@ -839,11 +839,11 @@ internal fun resolveAndroidChatFloatingPillKind(
     if (!hasDisplayItems && (isConnecting || isLoadingInitialChat)) {
         return AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION
     }
-    if (isLoadingInitialChat && hasUnansweredLatestUserTurn) {
-        return AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION
-    }
     if (hasDisplayItems && isLoadingInitialChat && isAwaitingHistoricalPrefix) {
         return AndroidChatFloatingPillKind.AWAITING_HISTORICAL_PREFIX
+    }
+    if (isLoadingInitialChat && hasUnansweredLatestUserTurn) {
+        return AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION
     }
     if (hasDisplayItems && isLoadingInitialChat) {
         return AndroidChatFloatingPillKind.SYNCING_LATEST

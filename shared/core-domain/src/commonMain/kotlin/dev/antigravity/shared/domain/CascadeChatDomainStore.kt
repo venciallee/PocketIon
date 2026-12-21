@@ -3457,6 +3457,24 @@ public class CascadeChatDomainStore(
         val hadPendingOptimistic = hasPendingOptimisticUserTurn(cascadeId)
         val confirmedBase = confirmedServerSteps(cascadeId)
         val serverOnlyIncoming = MessageEchoReconciler.extractConfirmedServerSteps(incomingSteps)
+        if (writeSemantics != StepWriteSemantics.ROLLBACK &&
+            serverOnlyIncoming.isEmpty() &&
+            incomingSteps.none { it.isQueuedInOutbox }
+        ) {
+            val rangeSteps = cachedRangeSteps(cascadeId)
+            val totalForGaps = maxOf(totalLengthHint ?: 0, CascadeStep.coveredStepExtent(rangeSteps))
+            return StepCommitOutcome(
+                cascadeId = cascadeId,
+                committed = false,
+                rejectionReason = "optimistic_only_incoming",
+                writeSemantics = writeSemantics,
+                contentRevision = contentRevision(cascadeId),
+                historyGeneration = liveGen,
+                visibleSteps = existing,
+                coveredIntervals = CascadeStep.coveredStepIntervals(rangeSteps),
+                missingGaps = if (totalForGaps > 0) CascadeStep.missingStepIntervals(rangeSteps, totalForGaps) else emptyList(),
+            )
+        }
         val canonicalIncoming = CascadeStep.canonicalizeSteps(serverOnlyIncoming)
         val scopedForRangeCache = if (
             (writeSemantics == StepWriteSemantics.EARLIER_PAGE || writeSemantics == StepWriteSemantics.DETAIL_REPAIR) &&
@@ -7043,10 +7061,11 @@ public class CascadeChatDomainStore(
         remoteSteps: List<CascadeStep>,
         source: StepMergeSource = StepMergeSource.STREAM_DELTA,
     ): List<CascadeStep> {
-        if (remoteSteps.isEmpty() || cascadeId.isEmpty()) return remoteSteps
+        if (cascadeId.isEmpty()) return remoteSteps
+        val pendingBeforeList = pendingOptimisticTurnsByCascadeId.value[cascadeId].orEmpty()
+        if (remoteSteps.isEmpty() && pendingBeforeList.isEmpty()) return remoteSteps
         val revBefore = stepMergeRevisionByCascadeId.value[cascadeId] ?: 0L
         val confirmedBeforeCount = confirmedServerSteps(cascadeId).size
-        val pendingBeforeList = pendingOptimisticTurnsByCascadeId.value[cascadeId].orEmpty()
         val cleanRemote = MessageEchoReconciler.extractConfirmedServerSteps(remoteSteps)
         val mediaPreservedRemoteSteps = StepMediaAttachment.preserveLocalMediaAcrossSync(
             previous = _state.value.stepsByCascadeId[cascadeId].orEmpty(),
