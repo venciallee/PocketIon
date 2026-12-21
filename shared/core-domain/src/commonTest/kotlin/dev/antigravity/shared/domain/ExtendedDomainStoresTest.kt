@@ -2147,6 +2147,7 @@ class ExtendedDomainStoresTest {
             val coordinator = AntigravityCoreCoordinator(
                 autoPreloadConversations = false,
                 enableForegroundHeartbeatLoop = false,
+                enablePostConnectHydration = false,
                 clientFactory = { targetHost, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
                     dev.antigravity.shared.protocol.AntigravityKmpRpcClient(
                         host = targetHost,
