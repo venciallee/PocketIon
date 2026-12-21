@@ -1286,25 +1286,13 @@ public struct ChatComposerView: View {
             return cached
         }
         guard let b64 = chip.inlineBase64Data,
-              let data = Data(base64Encoded: b64),
-              let fullImage = UIImage(data: data) else {
+              let thumbImage = AntigravityImageCache.decodeFillThumbnail(
+                  base64Data: b64,
+                  targetWidthPx: 168,
+                  targetHeightPx: 168,
+                  maxCeilingPx: 640
+              ) else {
             return nil
-        }
-        let maxThumbPx: CGFloat = 168
-        let pixelW = fullImage.size.width * fullImage.scale
-        let pixelH = fullImage.size.height * fullImage.scale
-        let largest = max(pixelW, pixelH)
-        let thumbImage: UIImage
-        if largest > maxThumbPx && largest > 0 {
-            let ratio = maxThumbPx / largest
-            let target = CGSize(width: max(1, (pixelW * ratio).rounded()), height: max(1, (pixelH * ratio).rounded()))
-            let fmt = UIGraphicsImageRendererFormat()
-            fmt.scale = 1.0
-            thumbImage = UIGraphicsImageRenderer(size: target, format: fmt).image { _ in
-                fullImage.draw(in: CGRect(origin: .zero, size: target))
-            }
-        } else {
-            thumbImage = fullImage
         }
         thumbnailImageCache.setObject(thumbImage, forKey: cacheKey)
         return thumbImage
@@ -1850,6 +1838,7 @@ public struct ChatComposerView: View {
         // attached photos) so double Base64 encoding over Desktop Cloud Relay stays well under gRPC's 4 MB ceiling.
         let maxEncodedBytes = InlineMediaBudget.perImageByteBudget(totalImageCount: expectedTotalImages)
         let maxPassthroughBytes = maxEncodedBytes
+        let maxPassthroughDimension = CGFloat(InlineMediaBudget.maxPassthroughDimensionPx)
         let maxDimension = CGFloat(InlineMediaBudget.maxDimensionPx(forByteBudget: maxEncodedBytes))
         let pixelWidth = image.size.width * image.scale
         let pixelHeight = image.size.height * image.scale
@@ -1858,7 +1847,7 @@ public struct ChatComposerView: View {
         let lowerMime = (preferredMimeType ?? "").lowercased()
         let isStandardWebImage = lowerMime == "image/png" || lowerMime == "image/jpeg" || lowerMime == "image/jpg"
         let hasUpOrientation = image.imageOrientation == .up
-        if isStandardWebImage && hasUpOrientation && largest <= maxDimension && rawData.count <= maxPassthroughBytes {
+        if isStandardWebImage && hasUpOrientation && largest <= maxPassthroughDimension && rawData.count <= maxPassthroughBytes {
             let normalizedMime = lowerMime == "image/png" ? "image/png" : "image/jpeg"
             let ext = normalizedMime == "image/png" ? "png" : "jpg"
             return PreparedMediaPayload(
@@ -1870,30 +1859,48 @@ public struct ChatComposerView: View {
         }
 
         let baseScale: CGFloat = largest > maxDimension && largest > 0 ? (maxDimension / largest) : 1.0
-        let scaleSteps: [CGFloat] = [1.0, 0.75, 0.55]
+        let encodingPlan: [(scale: CGFloat, qualities: [CGFloat])] = [
+            (1.0, [0.88, 0.82, 0.74, 0.66]),
+            (0.82, [0.82, 0.74, 0.64]),
+            (0.66, [0.76, 0.66, 0.56]),
+            (0.50, [0.68, 0.56, 0.44])
+        ]
         var encoded: Data? = nil
+        var encodedMime = "image/jpeg"
+        var encodedExt = "jpg"
         var lastRenderedImage: UIImage? = nil
 
-        for stepScale in scaleSteps {
-            let effectiveScale = baseScale * stepScale
+        for step in encodingPlan {
+            let effectiveScale = baseScale * step.scale
             let targetSize = CGSize(
                 width: max(1, (pixelWidth * effectiveScale).rounded()),
                 height: max(1, (pixelHeight * effectiveScale).rounded())
             )
             let format = UIGraphicsImageRendererFormat()
             format.scale = 1.0
-            format.opaque = (lowerMime != "image/png") || stepScale < 1.0
+            format.opaque = (lowerMime != "image/png") || step.scale < 1.0
             let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
             let normalizedImage = renderer.image { _ in
                 image.draw(in: CGRect(origin: .zero, size: targetSize))
             }
             lastRenderedImage = normalizedImage
 
-            let qualities: [CGFloat] = stepScale == 1.0 ? [0.76, 0.64, 0.52, 0.40] : [0.42, 0.34]
+            if lowerMime == "image/png" && step.scale == 1.0
+                && Int(targetSize.width * targetSize.height) <= InlineMediaBudget.maxPngPreservePixels,
+               let png = normalizedImage.pngData(),
+               png.count <= maxEncodedBytes {
+                encoded = png
+                encodedMime = "image/png"
+                encodedExt = "png"
+                break
+            }
+
             var fitWithinBudget = false
-            for quality in qualities {
+            for quality in step.qualities {
                 if let jpeg = normalizedImage.jpegData(compressionQuality: quality) {
                     encoded = jpeg
+                    encodedMime = "image/jpeg"
+                    encodedExt = "jpg"
                     if jpeg.count <= maxEncodedBytes {
                         fitWithinBudget = true
                         break
@@ -1907,8 +1914,8 @@ public struct ChatComposerView: View {
         guard let finalData = encoded ?? lastRenderedImage?.pngData(), !finalData.isEmpty else {
             return nil
         }
-        let mime = encoded != nil ? "image/jpeg" : "image/png"
-        let ext = encoded != nil ? "jpg" : "png"
+        let mime = encoded != nil ? encodedMime : "image/png"
+        let ext = encoded != nil ? encodedExt : "png"
         return PreparedMediaPayload(
             base64: finalData.base64EncodedString(),
             mimeType: mime,

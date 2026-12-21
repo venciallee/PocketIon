@@ -293,14 +293,73 @@ class CoreModelParityTest {
 
     @Test
     fun testInlineMediaBudgetScalesMultiPhotoBytesUnderGrpc4MbCeiling() {
-        assertEquals(560 * 1024, InlineMediaBudget.perImageByteBudget(1))
-        assertEquals(560 * 1024, InlineMediaBudget.perImageByteBudget(2))
+        assertEquals(960 * 1024, InlineMediaBudget.perImageByteBudget(1))
+        assertEquals(768 * 1024, InlineMediaBudget.perImageByteBudget(2))
         assertEquals(512 * 1024, InlineMediaBudget.perImageByteBudget(3))
         assertEquals(384 * 1024, InlineMediaBudget.perImageByteBudget(4))
         assertTrue(InlineMediaBudget.perImageByteBudget(5) * 5 <= InlineMediaBudget.MAX_TOTAL_TURN_IMAGE_BYTES)
-        assertEquals(1440, InlineMediaBudget.maxDimensionPx(InlineMediaBudget.perImageByteBudget(3)))
-        assertEquals(1280, InlineMediaBudget.maxDimensionPx(InlineMediaBudget.perImageByteBudget(4)))
-        assertEquals(1080, InlineMediaBudget.maxDimensionPx(InlineMediaBudget.perImageByteBudget(6)))
+        assertEquals(2048, InlineMediaBudget.maxDimensionPx(InlineMediaBudget.perImageByteBudget(1)))
+        assertEquals(2048, InlineMediaBudget.maxDimensionPx(InlineMediaBudget.perImageByteBudget(2)))
+        assertEquals(1680, InlineMediaBudget.maxDimensionPx(InlineMediaBudget.perImageByteBudget(3)))
+        assertEquals(1440, InlineMediaBudget.maxDimensionPx(InlineMediaBudget.perImageByteBudget(4)))
+        assertEquals(1200, InlineMediaBudget.maxDimensionPx(InlineMediaBudget.perImageByteBudget(6)))
+        assertEquals(3200, InlineMediaBudget.MAX_PASSTHROUGH_DIMENSION_PX)
+
+        // Aspect-aware fill downsampling keeps tall iPhone screenshots & wide desktop captures
+        // at 1:1 native screen pixel density along their short edge (clamped to memory ceiling).
+        assertEquals(
+            1366,
+            InlineMediaBudget.aspectAwareFillMaxPixelSide(
+                sourceWidthPx = 1290,
+                sourceHeightPx = 2796,
+                targetWidthPx = 630,
+                targetHeightPx = 450,
+            ),
+        )
+        assertEquals(
+            1600,
+            InlineMediaBudget.aspectAwareFillMaxPixelSide(
+                sourceWidthPx = 3000,
+                sourceHeightPx = 600,
+                targetWidthPx = 630,
+                targetHeightPx = 450,
+            ),
+        )
+        assertEquals(
+            120,
+            InlineMediaBudget.aspectAwareFillMaxPixelSide(
+                sourceWidthPx = 120,
+                sourceHeightPx = 80,
+                targetWidthPx = 630,
+                targetHeightPx = 450,
+            ),
+        )
+
+        // Tiny upstream server thumbnails must be flagged as insufficient so tiles upgrade from uri.
+        assertTrue(
+            InlineMediaBudget.isThumbnailResolutionInsufficient(
+                imageWidthPx = 128,
+                imageHeightPx = 64,
+                targetWidthPx = 630,
+                targetHeightPx = 450,
+            ),
+        )
+        assertTrue(
+            InlineMediaBudget.isThumbnailResolutionInsufficient(
+                imageWidthPx = 242,
+                imageHeightPx = 525,
+                targetWidthPx = 630,
+                targetHeightPx = 450,
+            ),
+        )
+        assertFalse(
+            InlineMediaBudget.isThumbnailResolutionInsufficient(
+                imageWidthPx = 630,
+                imageHeightPx = 1366,
+                targetWidthPx = 630,
+                targetHeightPx = 450,
+            ),
+        )
 
         val threePhotos = (1..3).map { idx ->
             ComposerAttachmentChip(

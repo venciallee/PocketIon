@@ -195,6 +195,105 @@ internal enum AntigravityImageCache {
         return image
     }
 
+    /// Reads oriented pixel dimensions from encoded image headers without allocating a bitmap.
+    nonisolated static func imagePixelDimensions(from source: CGImageSource) -> (width: Int, height: Int)? {
+        guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let rawW = props[kCGImagePropertyPixelWidth] as? NSNumber,
+              let rawH = props[kCGImagePropertyPixelHeight] as? NSNumber else {
+            return nil
+        }
+        let w = rawW.intValue
+        let h = rawH.intValue
+        guard w > 0 && h > 0 else { return nil }
+        let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        if (5...8).contains(orientation) {
+            return (h, w)
+        }
+        return (w, h)
+    }
+
+    nonisolated static func imagePixelSize(_ image: UIImage) -> (width: Int, height: Int) {
+        if let cg = image.cgImage, cg.width > 0 && cg.height > 0 {
+            switch image.imageOrientation {
+            case .left, .leftMirrored, .right, .rightMirrored:
+                return (cg.height, cg.width)
+            default:
+                return (cg.width, cg.height)
+            }
+        }
+        return (
+            max(0, Int((image.size.width * image.scale).rounded())),
+            max(0, Int((image.size.height * image.scale).rounded()))
+        )
+    }
+
+    /// Decodes a downsampled thumbnail directly through ImageIO sized for `scaledToFill` inside
+    /// `(targetWidthPx, targetHeightPx)` so tall mobile screenshots and wide desktop captures
+    /// keep crisp 1:1 native pixel density along their short edge without OOMing on extreme ratios.
+    nonisolated static func decodeFillThumbnail(
+        binaryData: Data,
+        targetWidthPx: CGFloat,
+        targetHeightPx: CGFloat,
+        maxCeilingPx: CGFloat = CGFloat(InlineMediaBudget.thumbnailFillMaxCeilingPx)
+    ) -> UIImage? {
+        guard !binaryData.isEmpty else { return nil }
+        let targetW = max(1, Int(ceil(targetWidthPx)))
+        let targetH = max(1, Int(ceil(targetHeightPx)))
+        let ceiling = max(1, Int(ceil(maxCeilingPx)))
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        if let source = CGImageSourceCreateWithData(binaryData as CFData, sourceOptions as CFDictionary) {
+            let maxPixelSide: Int
+            if let dims = imagePixelDimensions(from: source) {
+                maxPixelSide = InlineMediaBudget.aspectAwareFillMaxPixelSide(
+                    sourceWidthPx: dims.width,
+                    sourceHeightPx: dims.height,
+                    targetWidthPx: targetW,
+                    targetHeightPx: targetH,
+                    maxCeilingPx: ceiling
+                )
+            } else {
+                maxPixelSide = min(ceiling, max(targetW, targetH))
+            }
+            let thumbOptions: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSide
+            ]
+            if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary),
+               cgImage.width > 0 && cgImage.height > 0 {
+                return UIImage(cgImage: cgImage)
+            }
+        }
+        guard let fullImage = decodeImage(from: binaryData) else {
+            return nil
+        }
+        let dims = imagePixelSize(fullImage)
+        let maxSide = InlineMediaBudget.aspectAwareFillMaxPixelSide(
+            sourceWidthPx: dims.width,
+            sourceHeightPx: dims.height,
+            targetWidthPx: targetW,
+            targetHeightPx: targetH,
+            maxCeilingPx: ceiling
+        )
+        return downsampled(fullImage, maxPixelSide: CGFloat(maxSide))
+    }
+
+    nonisolated static func decodeFillThumbnail(
+        base64Data: String,
+        targetWidthPx: CGFloat,
+        targetHeightPx: CGFloat,
+        maxCeilingPx: CGFloat = CGFloat(InlineMediaBudget.thumbnailFillMaxCeilingPx)
+    ) -> UIImage? {
+        guard let data = decodeBase64Data(base64Data) else { return nil }
+        return decodeFillThumbnail(
+            binaryData: data,
+            targetWidthPx: targetWidthPx,
+            targetHeightPx: targetHeightPx,
+            maxCeilingPx: maxCeilingPx
+        )
+    }
+
     /// Decodes a downsampled thumbnail directly through ImageIO so large screenshots/photos never
     /// allocate a full uncompressed bitmap just to render a chat thumbnail, and can safely run off-main.
     nonisolated static func decodeDownsampledThumbnail(
@@ -244,13 +343,34 @@ internal enum AntigravityImageCache {
 
     static func cacheThumbnail(_ image: UIImage, itemId: String?, uri: String?) {
         guard image.size.width > 0 && image.size.height > 0 else { return }
-        let thumb = downsampled(image, maxPixelSide: 420)
+        let thumb = downsampled(
+            image,
+            maxPixelSide: CGFloat(InlineMediaBudget.thumbnailIdentityCacheMaxSidePx)
+        )
+        let newDims = imagePixelSize(thumb)
+        let newArea = newDims.width * newDims.height
         let cost = imageCostBytes(thumb)
         if let id = itemId?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
-            thumbnailByIdentityCache.setObject(thumb, forKey: "id:\(id)" as NSString, cost: cost)
+            let key = "id:\(id)" as NSString
+            if let existing = thumbnailByIdentityCache.object(forKey: key) {
+                let existingDims = imagePixelSize(existing)
+                if existingDims.width * existingDims.height <= newArea {
+                    thumbnailByIdentityCache.setObject(thumb, forKey: key, cost: cost)
+                }
+            } else {
+                thumbnailByIdentityCache.setObject(thumb, forKey: key, cost: cost)
+            }
         }
         if let normUri = normalizedIdentityURI(uri) {
-            thumbnailByIdentityCache.setObject(thumb, forKey: "uri:\(normUri)" as NSString, cost: cost)
+            let key = "uri:\(normUri)" as NSString
+            if let existing = thumbnailByIdentityCache.object(forKey: key) {
+                let existingDims = imagePixelSize(existing)
+                if existingDims.width * existingDims.height <= newArea {
+                    thumbnailByIdentityCache.setObject(thumb, forKey: key, cost: cost)
+                }
+            } else {
+                thumbnailByIdentityCache.setObject(thumb, forKey: key, cost: cost)
+            }
         }
     }
 
@@ -313,6 +433,25 @@ internal enum AntigravityImageCache {
         maxPixelSide: CGFloat = 360
     ) {
         let nsKey = "\(cacheKey):\(Int(maxPixelSide))" as NSString
+        thumbnailCache.setObject(image, forKey: nsKey, cost: imageCostBytes(image))
+    }
+
+    static func cachedFillThumbnail(
+        cacheKey: String,
+        targetWidthPx: CGFloat,
+        targetHeightPx: CGFloat
+    ) -> UIImage? {
+        let nsKey = "\(cacheKey):fill:\(Int(targetWidthPx.rounded()))x\(Int(targetHeightPx.rounded()))" as NSString
+        return thumbnailCache.object(forKey: nsKey)
+    }
+
+    static func storeFillThumbnail(
+        _ image: UIImage,
+        cacheKey: String,
+        targetWidthPx: CGFloat,
+        targetHeightPx: CGFloat
+    ) {
+        let nsKey = "\(cacheKey):fill:\(Int(targetWidthPx.rounded()))x\(Int(targetHeightPx.rounded()))" as NSString
         thumbnailCache.setObject(image, forKey: nsKey, cost: imageCostBytes(image))
     }
 
@@ -409,19 +548,15 @@ internal struct StepMediaThumbnailView: View {
     #endif
     @State private var isLoading: Bool
 
-    private static func resolveInlineBase64Candidate(for media: StepMediaAttachment) -> String? {
+    private static let tileRetinaScale: CGFloat = 3.0
+
+    private static func resolveFullInlineBase64(for media: StepMediaAttachment) -> String? {
         #if canImport(UIKit)
-        if let thumb = media.thumbnailBase64Data, AntigravityImageCache.hasNonWhitespaceContent(thumb) {
-            return thumb
-        }
         if let inline = media.inlineBase64Data, AntigravityImageCache.hasNonWhitespaceContent(inline) {
             return inline
         }
         return nil
         #else
-        if let thumb = media.thumbnailBase64Data, !thumb.isEmpty {
-            return thumb
-        }
         if let inline = media.inlineBase64Data, !inline.isEmpty {
             return inline
         }
@@ -429,13 +564,50 @@ internal struct StepMediaThumbnailView: View {
         #endif
     }
 
-    private static func inlineBase64CacheKey(mediaId: String, base64Data: String) -> String {
+    private static func resolveServerThumbnailBase64(for media: StepMediaAttachment) -> String? {
         #if canImport(UIKit)
-        return "\(mediaId):\(AntigravityImageCache.fastStringLength(base64Data))"
+        if let thumb = media.thumbnailBase64Data, AntigravityImageCache.hasNonWhitespaceContent(thumb) {
+            return thumb
+        }
+        return nil
         #else
-        return "\(mediaId):\(base64Data.utf16.count)"
+        if let thumb = media.thumbnailBase64Data, !thumb.isEmpty {
+            return thumb
+        }
+        return nil
         #endif
     }
+
+    private static func inlineBase64CacheKey(mediaId: String, kind: String, base64Data: String) -> String {
+        #if canImport(UIKit)
+        return "\(mediaId):\(kind):\(AntigravityImageCache.fastStringLength(base64Data))"
+        #else
+        return "\(mediaId):\(kind):\(base64Data.utf16.count)"
+        #endif
+    }
+
+    #if canImport(UIKit)
+    private static func isLowResForTile(
+        _ image: UIImage,
+        targetWidthPx: CGFloat,
+        targetHeightPx: CGFloat
+    ) -> Bool {
+        let dims = AntigravityImageCache.imagePixelSize(image)
+        return InlineMediaBudget.isThumbnailResolutionInsufficient(
+            imageWidthPx: dims.width,
+            imageHeightPx: dims.height,
+            targetWidthPx: Int(ceil(targetWidthPx)),
+            targetHeightPx: Int(ceil(targetHeightPx))
+        )
+    }
+
+    private static func hasStrictlyHigherResolution(_ candidate: UIImage, than current: UIImage?) -> Bool {
+        guard let current else { return true }
+        let candDims = AntigravityImageCache.imagePixelSize(candidate)
+        let currDims = AntigravityImageCache.imagePixelSize(current)
+        return (candDims.width * candDims.height) > (currDims.width * currDims.height)
+    }
+    #endif
 
     init(
         media: StepMediaAttachment,
@@ -452,13 +624,13 @@ internal struct StepMediaThumbnailView: View {
         self.cornerRadius = cornerRadius
         self.onTap = onTap
 
-        let inlineB64 = Self.resolveInlineBase64Candidate(for: media)
-        let hasInlineB64 = inlineB64 != nil
+        let fullInlineB64 = Self.resolveFullInlineBase64(for: media)
+        let serverThumbB64 = fullInlineB64 == nil ? Self.resolveServerThumbnailBase64(for: media) : nil
         let rawUri = media.uri?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let lowerUri = rawUri.lowercased()
         let isHttpUri = lowerUri.hasPrefix("https://") || lowerUri.hasPrefix("http://")
         let initialResolved: ResolvedEmbedResource? = {
-            guard !hasInlineB64, !isHttpUri, !rawUri.isEmpty else { return nil }
+            guard fullInlineB64 == nil, !isHttpUri, !rawUri.isEmpty else { return nil }
             if let cached = store?.cachedEmbedResource(for: rawUri) {
                 return cached
             }
@@ -468,45 +640,64 @@ internal struct StepMediaThumbnailView: View {
             return nil
         }()
         #if canImport(UIKit)
-        let targetMaxPixelSide = max(width, height) * 2.5
+        let targetW = ceil(width * Self.tileRetinaScale)
+        let targetH = ceil(height * Self.tileRetinaScale)
+        let initialRemoteImage: UIImage? = {
+            guard fullInlineB64 == nil, isHttpUri, let url = URL(string: rawUri) else { return nil }
+            return AntigravityImageCache.cachedRemoteImage(for: url)
+        }()
         let initialDecodedThumbnail: UIImage? = {
-            if let b64 = inlineB64 {
-                let key = Self.inlineBase64CacheKey(mediaId: media.id, base64Data: b64)
-                return AntigravityImageCache.cachedThumbnail(cacheKey: key, maxPixelSide: targetMaxPixelSide)
+            if let b64 = fullInlineB64 {
+                let key = Self.inlineBase64CacheKey(mediaId: media.id, kind: "inline", base64Data: b64)
+                return AntigravityImageCache.cachedFillThumbnail(cacheKey: key, targetWidthPx: targetW, targetHeightPx: targetH)
                     ?? AntigravityImageCache.cachedThumbnail(itemId: media.id, uri: media.uri)
             }
             if let data = initialResolved?.binaryData {
-                return AntigravityImageCache.cachedThumbnail(
+                if let cachedResThumb = AntigravityImageCache.cachedFillThumbnail(
                     cacheKey: "res:\(media.id):\(data.count)",
-                    maxPixelSide: targetMaxPixelSide
-                )
+                    targetWidthPx: targetW,
+                    targetHeightPx: targetH
+                ) {
+                    return cachedResThumb
+                }
             }
-            return nil
+            if let byId = AntigravityImageCache.cachedThumbnail(itemId: media.id, uri: media.uri),
+               !Self.isLowResForTile(byId, targetWidthPx: targetW, targetHeightPx: targetH) {
+                return byId
+            }
+            if let thumbB64 = serverThumbB64 {
+                let key = Self.inlineBase64CacheKey(mediaId: media.id, kind: "thumb", base64Data: thumbB64)
+                return AntigravityImageCache.cachedFillThumbnail(cacheKey: key, targetWidthPx: targetW, targetHeightPx: targetH)
+                    ?? AntigravityImageCache.cachedThumbnail(itemId: media.id, uri: media.uri)
+            }
+            return AntigravityImageCache.cachedThumbnail(itemId: media.id, uri: media.uri)
         }()
         self._decodedThumbnail = State(initialValue: initialDecodedThumbnail)
-        let initialRemoteImage: UIImage? = {
-            guard !hasInlineB64, isHttpUri, let url = URL(string: rawUri) else { return nil }
-            return AntigravityImageCache.cachedRemoteImage(for: url)
-                ?? AntigravityImageCache.cachedThumbnail(itemId: media.id, uri: rawUri)
-        }()
         self._remoteImage = State(initialValue: initialRemoteImage)
-        let needsRemoteFetch = !hasInlineB64 && isHttpUri && initialRemoteImage == nil
-        let needsAsyncDecode = (hasInlineB64 && initialDecodedThumbnail == nil)
-            || (!hasInlineB64 && initialResolved?.binaryData != nil && initialDecodedThumbnail == nil)
-        #else
-        let needsRemoteFetch = false
-        let needsAsyncDecode = false
-        #endif
+        let hasImmediateVisual = initialDecodedThumbnail != nil || initialRemoteImage != nil
+        let hasAnySource = fullInlineB64 != nil || serverThumbB64 != nil || !rawUri.isEmpty
         self._resolved = State(initialValue: initialResolved)
-        self._isLoading = State(initialValue: needsAsyncDecode || (!hasInlineB64 && !isHttpUri && !rawUri.isEmpty && initialResolved == nil) || needsRemoteFetch)
+        self._isLoading = State(initialValue: !hasImmediateVisual && hasAnySource)
+        #else
+        self._resolved = State(initialValue: initialResolved)
+        self._isLoading = State(initialValue: false)
+        #endif
     }
 
-    private var inlineBase64Candidate: String? {
-        Self.resolveInlineBase64Candidate(for: media)
+    private var fullInlineBase64: String? {
+        Self.resolveFullInlineBase64(for: media)
     }
 
-    private var targetThumbnailPixelSide: CGFloat {
-        max(width, height) * 2.5
+    private var serverThumbnailBase64: String? {
+        Self.resolveServerThumbnailBase64(for: media)
+    }
+
+    private var targetTileWidthPx: CGFloat {
+        ceil(width * Self.tileRetinaScale)
+    }
+
+    private var targetTileHeightPx: CGFloat {
+        ceil(height * Self.tileRetinaScale)
     }
 
     private var remoteURL: URL? {
@@ -516,6 +707,12 @@ internal struct StepMediaThumbnailView: View {
         let lower = raw.lowercased()
         guard lower.hasPrefix("https://") || lower.hasPrefix("http://") else { return nil }
         return URL(string: raw)
+    }
+
+    private var taskIdentity: String {
+        let inlineSig = fullInlineBase64.map { Self.inlineBase64CacheKey(mediaId: media.id, kind: "inline", base64Data: $0) } ?? ""
+        let thumbSig = serverThumbnailBase64.map { Self.inlineBase64CacheKey(mediaId: media.id, kind: "thumb", base64Data: $0) } ?? ""
+        return "\(media.id):\(media.uri ?? ""):\(inlineSig):\(thumbSig):\(Int(targetTileWidthPx))x\(Int(targetTileHeightPx))"
     }
 
     var body: some View {
@@ -535,29 +732,35 @@ internal struct StepMediaThumbnailView: View {
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.92))
         .accessibilityLabel(lang.t("Preview image \(media.label)", "预览图片 \(media.label)"))
         .accessibilityIdentifier("step-media-thumb-\(media.id)")
-        .task(id: "\(media.id):\(media.uri ?? ""):\(inlineBase64Candidate.map { Self.inlineBase64CacheKey(mediaId: media.id, base64Data: $0) } ?? "")") {
-            let maxPixelSide = targetThumbnailPixelSide
-            if let b64 = inlineBase64Candidate {
+        .task(id: taskIdentity) {
+            let targetW = targetTileWidthPx
+            let targetH = targetTileHeightPx
+
+            // 1. Always prefer full inlineBase64Data over tiny server thumbnailBase64Data.
+            if let b64 = fullInlineBase64 {
                 #if canImport(UIKit)
-                let cacheKey = Self.inlineBase64CacheKey(mediaId: media.id, base64Data: b64)
-                if let cached = AntigravityImageCache.cachedThumbnail(cacheKey: cacheKey, maxPixelSide: maxPixelSide) {
-                    if decodedThumbnail == nil {
+                let cacheKey = Self.inlineBase64CacheKey(mediaId: media.id, kind: "inline", base64Data: b64)
+                if let cached = AntigravityImageCache.cachedFillThumbnail(cacheKey: cacheKey, targetWidthPx: targetW, targetHeightPx: targetH) {
+                    if Self.hasStrictlyHigherResolution(cached, than: decodedThumbnail) || decodedThumbnail == nil {
                         decodedThumbnail = cached
                     }
                     AntigravityImageCache.cacheThumbnail(cached, itemId: media.id, uri: media.uri)
                     isLoading = false
                     return
                 }
-                isLoading = true
+                if decodedThumbnail == nil {
+                    isLoading = true
+                }
                 let decoded = await Task.detached(priority: .userInitiated) {
-                    AntigravityImageCache.decodeDownsampledThumbnail(
+                    AntigravityImageCache.decodeFillThumbnail(
                         base64Data: b64,
-                        maxPixelSide: maxPixelSide
+                        targetWidthPx: targetW,
+                        targetHeightPx: targetH
                     )
                 }.value
                 guard !Task.isCancelled else { return }
                 if let decoded {
-                    AntigravityImageCache.storeThumbnail(decoded, cacheKey: cacheKey, maxPixelSide: maxPixelSide)
+                    AntigravityImageCache.storeFillThumbnail(decoded, cacheKey: cacheKey, targetWidthPx: targetW, targetHeightPx: targetH)
                     AntigravityImageCache.cacheThumbnail(decoded, itemId: media.id, uri: media.uri)
                     decodedThumbnail = decoded
                     isLoading = false
@@ -569,6 +772,61 @@ internal struct StepMediaThumbnailView: View {
                 return
                 #endif
             }
+
+            // 2. If only a server-provided thumbnailBase64Data exists, show it immediately as a
+            //    zero-blank placeholder, then continue to fetch media.uri whenever the thumbnail
+            //    would be upscaled/blurry in this tile.
+            var needsHighResUpgrade = true
+            if let thumbB64 = serverThumbnailBase64 {
+                #if canImport(UIKit)
+                let thumbKey = Self.inlineBase64CacheKey(mediaId: media.id, kind: "thumb", base64Data: thumbB64)
+                let decodedThumb: UIImage?
+                if let cached = AntigravityImageCache.cachedFillThumbnail(cacheKey: thumbKey, targetWidthPx: targetW, targetHeightPx: targetH) {
+                    decodedThumb = cached
+                } else {
+                    if decodedThumbnail == nil && remoteImage == nil {
+                        isLoading = true
+                    }
+                    let freshlyDecoded = await Task.detached(priority: .userInitiated) {
+                        AntigravityImageCache.decodeFillThumbnail(
+                            base64Data: thumbB64,
+                            targetWidthPx: targetW,
+                            targetHeightPx: targetH
+                        )
+                    }.value
+                    guard !Task.isCancelled else { return }
+                    if let freshlyDecoded {
+                        AntigravityImageCache.storeFillThumbnail(freshlyDecoded, cacheKey: thumbKey, targetWidthPx: targetW, targetHeightPx: targetH)
+                    }
+                    decodedThumb = freshlyDecoded
+                }
+                if let decodedThumb {
+                    AntigravityImageCache.cacheThumbnail(decodedThumb, itemId: media.id, uri: media.uri)
+                    if decodedThumbnail == nil || Self.hasStrictlyHigherResolution(decodedThumb, than: decodedThumbnail) {
+                        decodedThumbnail = decodedThumb
+                    }
+                    isLoading = false
+                    needsHighResUpgrade = Self.isLowResForTile(
+                        decodedThumbnail ?? decodedThumb,
+                        targetWidthPx: targetW,
+                        targetHeightPx: targetH
+                    )
+                    if !needsHighResUpgrade {
+                        return
+                    }
+                }
+                #else
+                isLoading = false
+                return
+                #endif
+            }
+
+            guard needsHighResUpgrade else {
+                isLoading = false
+                return
+            }
+
+            // 3. Upgrade/load from HTTP(S) remote URL.
             if let remoteURL {
                 #if canImport(UIKit)
                 if let cached = AntigravityImageCache.cachedRemoteImage(for: remoteURL) {
@@ -577,7 +835,9 @@ internal struct StepMediaThumbnailView: View {
                     isLoading = false
                     return
                 }
-                isLoading = true
+                if decodedThumbnail == nil && remoteImage == nil {
+                    isLoading = true
+                }
                 defer { isLoading = false }
                 if let fetched = try? await AntigravityImageCache.fetchRemoteImage(url: remoteURL) {
                     remoteImage = fetched
@@ -588,32 +848,45 @@ internal struct StepMediaThumbnailView: View {
                 #endif
                 return
             }
+
+            // 4. Upgrade/load from host file:// or data: URI via embed resource cache / RPC.
             guard let rawUri = media.uri?.trimmingCharacters(in: .whitespacesAndNewlines), !rawUri.isEmpty else {
                 isLoading = false
                 return
             }
+
+            #if canImport(UIKit)
+            let decodeAndApplyBinary: (Data) async -> Void = { data in
+                let resKey = "res:\(media.id):\(data.count)"
+                let candidate: UIImage?
+                if let cachedThumb = AntigravityImageCache.cachedFillThumbnail(cacheKey: resKey, targetWidthPx: targetW, targetHeightPx: targetH) {
+                    candidate = cachedThumb
+                } else {
+                    let fresh = await Task.detached(priority: .userInitiated) {
+                        AntigravityImageCache.decodeFillThumbnail(
+                            binaryData: data,
+                            targetWidthPx: targetW,
+                            targetHeightPx: targetH
+                        )
+                    }.value
+                    guard !Task.isCancelled else { return }
+                    if let fresh {
+                        AntigravityImageCache.storeFillThumbnail(fresh, cacheKey: resKey, targetWidthPx: targetW, targetHeightPx: targetH)
+                    }
+                    candidate = fresh
+                }
+                if let candidate, Self.hasStrictlyHigherResolution(candidate, than: decodedThumbnail) {
+                    AntigravityImageCache.cacheThumbnail(candidate, itemId: media.id, uri: rawUri)
+                    decodedThumbnail = candidate
+                }
+            }
+            #endif
+
             if let cached = store?.cachedEmbedResource(for: rawUri) {
                 resolved = cached
                 #if canImport(UIKit)
                 if let data = cached.binaryData {
-                    let resKey = "res:\(media.id):\(data.count)"
-                    if let cachedThumb = AntigravityImageCache.cachedThumbnail(cacheKey: resKey, maxPixelSide: maxPixelSide) {
-                        decodedThumbnail = cachedThumb
-                        AntigravityImageCache.cacheThumbnail(cachedThumb, itemId: media.id, uri: rawUri)
-                    } else {
-                        let thumb = await Task.detached(priority: .userInitiated) {
-                            AntigravityImageCache.decodeDownsampledThumbnail(
-                                binaryData: data,
-                                maxPixelSide: maxPixelSide
-                            )
-                        }.value
-                        guard !Task.isCancelled else { return }
-                        if let thumb {
-                            AntigravityImageCache.storeThumbnail(thumb, cacheKey: resKey, maxPixelSide: maxPixelSide)
-                            AntigravityImageCache.cacheThumbnail(thumb, itemId: media.id, uri: rawUri)
-                            decodedThumbnail = thumb
-                        }
-                    }
+                    await decodeAndApplyBinary(data)
                 }
                 #endif
                 isLoading = false
@@ -621,51 +894,32 @@ internal struct StepMediaThumbnailView: View {
             }
             if let existingData = resolved?.binaryData {
                 #if canImport(UIKit)
-                let resKey = "res:\(media.id):\(existingData.count)"
-                if let cachedThumb = AntigravityImageCache.cachedThumbnail(cacheKey: resKey, maxPixelSide: maxPixelSide) {
-                    decodedThumbnail = cachedThumb
-                } else {
-                    let thumb = await Task.detached(priority: .userInitiated) {
-                        AntigravityImageCache.decodeDownsampledThumbnail(
-                            binaryData: existingData,
-                            maxPixelSide: maxPixelSide
-                        )
-                    }.value
-                    guard !Task.isCancelled else { return }
-                    if let thumb {
-                        AntigravityImageCache.storeThumbnail(thumb, cacheKey: resKey, maxPixelSide: maxPixelSide)
-                        AntigravityImageCache.cacheThumbnail(thumb, itemId: media.id, uri: rawUri)
-                        decodedThumbnail = thumb
-                    }
-                }
+                await decodeAndApplyBinary(existingData)
                 #endif
                 isLoading = false
                 return
             }
-            isLoading = true
+            if decodedThumbnail == nil && remoteImage == nil {
+                isLoading = true
+            }
             defer { isLoading = false }
             if let store {
                 let fetched = await store.resolveEmbedResource(uri: rawUri)
+                guard !Task.isCancelled else { return }
                 resolved = fetched
                 #if canImport(UIKit)
                 if let data = fetched?.binaryData {
-                    let resKey = "res:\(media.id):\(data.count)"
-                    let thumb = await Task.detached(priority: .userInitiated) {
-                        AntigravityImageCache.decodeDownsampledThumbnail(
-                            binaryData: data,
-                            maxPixelSide: maxPixelSide
-                        )
-                    }.value
-                    guard !Task.isCancelled else { return }
-                    if let thumb {
-                        AntigravityImageCache.storeThumbnail(thumb, cacheKey: resKey, maxPixelSide: maxPixelSide)
-                        AntigravityImageCache.cacheThumbnail(thumb, itemId: media.id, uri: rawUri)
-                        decodedThumbnail = thumb
-                    }
+                    await decodeAndApplyBinary(data)
                 }
                 #endif
             } else if rawUri.lowercased().hasPrefix("data:") {
-                resolved = ResolvedEmbedResource.decodeDataURI(rawUri)
+                let decodedDataUri = ResolvedEmbedResource.decodeDataURI(rawUri)
+                resolved = decodedDataUri
+                #if canImport(UIKit)
+                if let data = decodedDataUri?.binaryData {
+                    await decodeAndApplyBinary(data)
+                }
+                #endif
             }
         }
     }
@@ -673,12 +927,12 @@ internal struct StepMediaThumbnailView: View {
     @ViewBuilder
     private var thumbnailBody: some View {
         #if canImport(UIKit)
-        if let uiImg = resolvedDisplayThumbnail {
-            Image(uiImage: uiImg)
+        if let remoteImage {
+            Image(uiImage: remoteImage)
                 .resizable()
                 .scaledToFill()
-        } else if let remoteImage {
-            Image(uiImage: remoteImage)
+        } else if let uiImg = resolvedDisplayThumbnail {
+            Image(uiImage: uiImg)
                 .resizable()
                 .scaledToFill()
         } else if isLoading {
@@ -698,18 +952,26 @@ internal struct StepMediaThumbnailView: View {
         if let decodedThumbnail {
             return decodedThumbnail
         }
-        let maxPixelSide = targetThumbnailPixelSide
-        if let b64 = inlineBase64Candidate {
-            let key = Self.inlineBase64CacheKey(mediaId: media.id, base64Data: b64)
-            if let cached = AntigravityImageCache.cachedThumbnail(cacheKey: key, maxPixelSide: maxPixelSide) {
+        let targetW = targetTileWidthPx
+        let targetH = targetTileHeightPx
+        if let b64 = fullInlineBase64 {
+            let key = Self.inlineBase64CacheKey(mediaId: media.id, kind: "inline", base64Data: b64)
+            if let cached = AntigravityImageCache.cachedFillThumbnail(cacheKey: key, targetWidthPx: targetW, targetHeightPx: targetH) {
                 return cached
             }
         }
         if let data = resolved?.binaryData {
-            if let cached = AntigravityImageCache.cachedThumbnail(
+            if let cached = AntigravityImageCache.cachedFillThumbnail(
                 cacheKey: "res:\(media.id):\(data.count)",
-                maxPixelSide: maxPixelSide
+                targetWidthPx: targetW,
+                targetHeightPx: targetH
             ) {
+                return cached
+            }
+        }
+        if let thumbB64 = serverThumbnailBase64 {
+            let key = Self.inlineBase64CacheKey(mediaId: media.id, kind: "thumb", base64Data: thumbB64)
+            if let cached = AntigravityImageCache.cachedFillThumbnail(cacheKey: key, targetWidthPx: targetW, targetHeightPx: targetH) {
                 return cached
             }
         }

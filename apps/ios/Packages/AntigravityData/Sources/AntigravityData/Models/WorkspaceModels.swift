@@ -3909,9 +3909,14 @@ public struct PendingDraftConversation: Codable, Sendable, Equatable {
 /// (`~2.73 MB` after double Base64 encoding inside JSON `media[].inlineData` + JSPB `ProxyCommand`),
 /// safely below gRPC's 4 MB (`4,194,304` B) message ceiling across both 1-hop Cloud and 2-hop Desktop Relay.
 public enum InlineMediaBudget {
-    public static let maxSingleImageBytes: Int = 560 * 1024
+    public static let maxSingleImageBytes: Int = 960 * 1024
     public static let maxTotalTurnImageBytes: Int = 1536 * 1024
     public static let minPerImageFloorBytes: Int = 180 * 1024
+    public static let maxPassthroughDimensionPx: Int = 3200
+    public static let maxPngPreservePixels: Int = 2_600_000
+    public static let thumbnailFillMaxCeilingPx: Int = 1600
+    public static let thumbnailIdentityCacheMaxSidePx: Int = 960
+    public static let thumbnailMaxUpscaleFactor: Double = 1.25
 
     public static func perImageByteBudget(totalImageCount: Int) -> Int {
         let count = max(1, totalImageCount)
@@ -3922,13 +3927,62 @@ public enum InlineMediaBudget {
     }
 
     public static func maxDimensionPx(forByteBudget byteBudget: Int) -> Int {
+        if byteBudget >= 700 * 1024 {
+            return 2048
+        }
         if byteBudget >= 480 * 1024 {
-            return 1440
+            return 1680
         }
         if byteBudget >= 340 * 1024 {
-            return 1280
+            return 1440
         }
-        return 1080
+        return 1200
+    }
+
+    /// Computes the longest-edge decode target (in pixels) needed so a `scaledToFill` / `ContentScale.Crop`
+    /// thumbnail covers `(targetWidthPx, targetHeightPx)` at native screen pixel density without
+    /// upscaling the short edge of tall mobile screenshots or wide desktop captures.
+    public static func aspectAwareFillMaxPixelSide(
+        sourceWidthPx: Int,
+        sourceHeightPx: Int,
+        targetWidthPx: Int,
+        targetHeightPx: Int,
+        maxCeilingPx: Int = thumbnailFillMaxCeilingPx
+    ) -> Int {
+        let ceiling = max(1, maxCeilingPx)
+        let safeTargetW = max(1, targetWidthPx)
+        let safeTargetH = max(1, targetHeightPx)
+        guard sourceWidthPx > 0, sourceHeightPx > 0 else {
+            return min(ceiling, max(safeTargetW, safeTargetH))
+        }
+        let fillScale = max(
+            Double(safeTargetW) / Double(sourceWidthPx),
+            Double(safeTargetH) / Double(sourceHeightPx)
+        )
+        let effectiveScale = min(1.0, fillScale)
+        let requiredLongest = Int(ceil(Double(max(sourceWidthPx, sourceHeightPx)) * effectiveScale))
+        return max(1, min(ceiling, requiredLongest))
+    }
+
+    /// Returns `true` when rendering an image of size `(imageWidthPx, imageHeightPx)` into a
+    /// `scaledToFill` / `ContentScale.Crop` tile of `(targetWidthPx, targetHeightPx)` would require
+    /// upscaling beyond `maxUpscaleFactor`, signaling that a tiny server thumbnail should upgrade
+    /// asynchronously from its full-resolution `uri`.
+    public static func isThumbnailResolutionInsufficient(
+        imageWidthPx: Int,
+        imageHeightPx: Int,
+        targetWidthPx: Int,
+        targetHeightPx: Int,
+        maxUpscaleFactor: Double = thumbnailMaxUpscaleFactor
+    ) -> Bool {
+        guard imageWidthPx > 0, imageHeightPx > 0, targetWidthPx > 0, targetHeightPx > 0 else {
+            return true
+        }
+        let requiredUpscale = max(
+            Double(targetWidthPx) / Double(imageWidthPx),
+            Double(targetHeightPx) / Double(imageHeightPx)
+        )
+        return requiredUpscale > maxUpscaleFactor
     }
 
     public static func estimatedRawBytesFromBase64(_ base64Length: Int) -> Int {

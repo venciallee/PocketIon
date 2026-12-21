@@ -424,7 +424,7 @@ private fun prepareImageBytes(
 
     val largest = max(srcW, srcH)
     val isStandardWeb = preferredMime == "image/png" || preferredMime == "image/jpeg" || preferredMime == "image/jpg"
-    if (isStandardWeb && largest <= maxDimensionPx && rawBytes.size <= maxBytesBudget) {
+    if (isStandardWeb && largest <= InlineMediaBudget.MAX_PASSTHROUGH_DIMENSION_PX && rawBytes.size <= maxBytesBudget) {
         val mime = if (preferredMime == "image/png") "image/png" else "image/jpeg"
         val ext = if (mime == "image/png") "png" else "jpg"
         return PreparedImageBytes(rawBytes, mime, ext)
@@ -437,7 +437,7 @@ private fun prepareImageBytes(
     val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
     val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts) ?: return null
 
-    var baseScaled: Bitmap = if (max(decoded.width, decoded.height) > maxDimensionPx) {
+    val baseScaled: Bitmap = if (max(decoded.width, decoded.height) > maxDimensionPx) {
         val scale = maxDimensionPx.toFloat() / max(decoded.width, decoded.height).toFloat()
         val dstW = max(1, (decoded.width * scale).roundToInt())
         val dstH = max(1, (decoded.height * scale).roundToInt())
@@ -450,8 +450,13 @@ private fun prepareImageBytes(
 
     try {
         var bestBytes: ByteArray? = null
-        val scaleSteps = listOf(1.0f, 0.75f, 0.55f)
-        for (stepScale in scaleSteps) {
+        val encodingPlan = listOf(
+            1.0f to listOf(88, 82, 74, 66),
+            0.82f to listOf(82, 74, 64),
+            0.66f to listOf(76, 66, 56),
+            0.50f to listOf(68, 56, 44),
+        )
+        for ((stepScale, qualities) in encodingPlan) {
             val candidateBitmap = if (stepScale < 1.0f) {
                 val dstW = max(1, (baseScaled.width * stepScale).roundToInt())
                 val dstH = max(1, (baseScaled.height * stepScale).roundToInt())
@@ -460,7 +465,17 @@ private fun prepareImageBytes(
                 baseScaled
             }
             try {
-                val qualities = if (stepScale == 1.0f) listOf(76, 64, 52, 40) else listOf(42, 34)
+                if (preferredMime == "image/png" && stepScale == 1.0f &&
+                    candidateBitmap.width.toLong() * candidateBitmap.height.toLong() <= InlineMediaBudget.MAX_PNG_PRESERVE_PIXELS
+                ) {
+                    val pngOut = ByteArrayOutputStream()
+                    if (candidateBitmap.compress(Bitmap.CompressFormat.PNG, 100, pngOut)) {
+                        val pngBytes = pngOut.toByteArray()
+                        if (pngBytes.size <= maxBytesBudget) {
+                            return PreparedImageBytes(pngBytes, "image/png", "png")
+                        }
+                    }
+                }
                 for (quality in qualities) {
                     val out = ByteArrayOutputStream()
                     if (candidateBitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)) {
@@ -566,7 +581,23 @@ fun ComposerAttachmentsStrip(
                 val bitmap = remember(chip.id, chip.inlinePayload) {
                     runCatching {
                         val bytes = Base64.decode(chip.inlinePayload, Base64.DEFAULT)
-                        val thumbOpts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                        val maxSide = InlineMediaBudget.aspectAwareFillMaxPixelSide(
+                            sourceWidthPx = bounds.outWidth,
+                            sourceHeightPx = bounds.outHeight,
+                            targetWidthPx = 168,
+                            targetHeightPx = 168,
+                            maxCeilingPx = 640,
+                        )
+                        var sampleSize = 1
+                        val largest = max(bounds.outWidth, bounds.outHeight)
+                        if (largest > maxSide && maxSide > 0) {
+                            while (largest / (sampleSize * 2) >= maxSide) {
+                                sampleSize *= 2
+                            }
+                        }
+                        val thumbOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
                         (BitmapFactory.decodeByteArray(bytes, 0, bytes.size, thumbOpts)
                             ?: BitmapFactory.decodeByteArray(bytes, 0, bytes.size))?.asImageBitmap()
                     }.getOrNull()

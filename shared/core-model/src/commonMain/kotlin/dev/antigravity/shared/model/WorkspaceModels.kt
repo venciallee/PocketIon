@@ -1,5 +1,6 @@
 package dev.antigravity.shared.model
 
+import kotlin.math.ceil
 import kotlinx.serialization.Serializable
 
 @Serializable(with = PrimaryTabSerializer::class)
@@ -3005,9 +3006,14 @@ public sealed interface AgentsHostFilterScope {
  * safely below gRPC's 4 MB (`4,194,304` B) message ceiling across both 1-hop Cloud and 2-hop Desktop Relay.
  */
 public object InlineMediaBudget {
-    public const val MAX_SINGLE_IMAGE_BYTES: Int = 560 * 1024
+    public const val MAX_SINGLE_IMAGE_BYTES: Int = 960 * 1024
     public const val MAX_TOTAL_TURN_IMAGE_BYTES: Int = 1536 * 1024
     public const val MIN_PER_IMAGE_FLOOR_BYTES: Int = 180 * 1024
+    public const val MAX_PASSTHROUGH_DIMENSION_PX: Int = 3200
+    public const val MAX_PNG_PRESERVE_PIXELS: Int = 2_600_000
+    public const val THUMBNAIL_FILL_MAX_CEILING_PX: Int = 1600
+    public const val THUMBNAIL_IDENTITY_CACHE_MAX_SIDE_PX: Int = 960
+    public const val THUMBNAIL_MAX_UPSCALE_FACTOR: Double = 1.25
 
     public fun perImageByteBudget(totalImageCount: Int): Int {
         val count = maxOf(1, totalImageCount)
@@ -3018,9 +3024,60 @@ public object InlineMediaBudget {
     }
 
     public fun maxDimensionPx(byteBudget: Int): Int = when {
-        byteBudget >= 480 * 1024 -> 1440
-        byteBudget >= 340 * 1024 -> 1280
-        else -> 1080
+        byteBudget >= 700 * 1024 -> 2048
+        byteBudget >= 480 * 1024 -> 1680
+        byteBudget >= 340 * 1024 -> 1440
+        else -> 1200
+    }
+
+    /**
+     * Computes the longest-edge decode target (in pixels) needed so a `scaledToFill` / `ContentScale.Crop`
+     * thumbnail covers `(targetWidthPx, targetHeightPx)` at native screen pixel density without
+     * upscaling the short edge of tall mobile screenshots or wide desktop captures.
+     */
+    public fun aspectAwareFillMaxPixelSide(
+        sourceWidthPx: Int,
+        sourceHeightPx: Int,
+        targetWidthPx: Int,
+        targetHeightPx: Int,
+        maxCeilingPx: Int = THUMBNAIL_FILL_MAX_CEILING_PX,
+    ): Int {
+        val ceiling = maxOf(1, maxCeilingPx)
+        val safeTargetW = maxOf(1, targetWidthPx)
+        val safeTargetH = maxOf(1, targetHeightPx)
+        if (sourceWidthPx <= 0 || sourceHeightPx <= 0) {
+            return minOf(ceiling, maxOf(safeTargetW, safeTargetH))
+        }
+        val fillScale = maxOf(
+            safeTargetW.toDouble() / sourceWidthPx.toDouble(),
+            safeTargetH.toDouble() / sourceHeightPx.toDouble(),
+        )
+        val effectiveScale = minOf(1.0, fillScale)
+        val requiredLongest = ceil(maxOf(sourceWidthPx, sourceHeightPx).toDouble() * effectiveScale).toInt()
+        return requiredLongest.coerceIn(1, ceiling)
+    }
+
+    /**
+     * Returns `true` when rendering an image of size `(imageWidthPx, imageHeightPx)` into a
+     * `scaledToFill` / `ContentScale.Crop` tile of `(targetWidthPx, targetHeightPx)` would require
+     * upscaling beyond [maxUpscaleFactor], signaling that a tiny server thumbnail should upgrade
+     * asynchronously from its full-resolution `uri`.
+     */
+    public fun isThumbnailResolutionInsufficient(
+        imageWidthPx: Int,
+        imageHeightPx: Int,
+        targetWidthPx: Int,
+        targetHeightPx: Int,
+        maxUpscaleFactor: Double = THUMBNAIL_MAX_UPSCALE_FACTOR,
+    ): Boolean {
+        if (imageWidthPx <= 0 || imageHeightPx <= 0 || targetWidthPx <= 0 || targetHeightPx <= 0) {
+            return true
+        }
+        val requiredUpscale = maxOf(
+            targetWidthPx.toDouble() / imageWidthPx.toDouble(),
+            targetHeightPx.toDouble() / imageHeightPx.toDouble(),
+        )
+        return requiredUpscale > maxUpscaleFactor
     }
 
     public fun estimatedRawBytesFromBase64(base64Length: Int): Int =

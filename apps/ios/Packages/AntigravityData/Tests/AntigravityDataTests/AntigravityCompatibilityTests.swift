@@ -5929,13 +5929,51 @@ final class AntigravityCompatibilityTests: XCTestCase {
     @MainActor
     func testInlineMediaBudgetOutboxTimeoutClassificationAndCloudStartSendBackendReuse() async throws {
         // 1. Multi-photo InlineMediaBudget parity
-        XCTAssertEqual(InlineMediaBudget.perImageByteBudget(totalImageCount: 1), 560 * 1024)
+        XCTAssertEqual(InlineMediaBudget.perImageByteBudget(totalImageCount: 1), 960 * 1024)
+        XCTAssertEqual(InlineMediaBudget.perImageByteBudget(totalImageCount: 2), 768 * 1024)
         XCTAssertEqual(InlineMediaBudget.perImageByteBudget(totalImageCount: 3), 512 * 1024)
         XCTAssertEqual(InlineMediaBudget.perImageByteBudget(totalImageCount: 4), 384 * 1024)
         XCTAssertLessThanOrEqual(InlineMediaBudget.perImageByteBudget(totalImageCount: 5) * 5, InlineMediaBudget.maxTotalTurnImageBytes)
-        XCTAssertEqual(InlineMediaBudget.maxDimensionPx(forByteBudget: 512 * 1024), 1440)
-        XCTAssertEqual(InlineMediaBudget.maxDimensionPx(forByteBudget: 384 * 1024), 1280)
-        XCTAssertEqual(InlineMediaBudget.maxDimensionPx(forByteBudget: 240 * 1024), 1080)
+        XCTAssertEqual(InlineMediaBudget.maxDimensionPx(forByteBudget: 960 * 1024), 2048)
+        XCTAssertEqual(InlineMediaBudget.maxDimensionPx(forByteBudget: 768 * 1024), 2048)
+        XCTAssertEqual(InlineMediaBudget.maxDimensionPx(forByteBudget: 512 * 1024), 1680)
+        XCTAssertEqual(InlineMediaBudget.maxDimensionPx(forByteBudget: 384 * 1024), 1440)
+        XCTAssertEqual(InlineMediaBudget.maxDimensionPx(forByteBudget: 240 * 1024), 1200)
+        XCTAssertEqual(InlineMediaBudget.maxPassthroughDimensionPx, 3200)
+        XCTAssertEqual(
+            InlineMediaBudget.aspectAwareFillMaxPixelSide(
+                sourceWidthPx: 1290,
+                sourceHeightPx: 2796,
+                targetWidthPx: 630,
+                targetHeightPx: 450
+            ),
+            1366
+        )
+        XCTAssertEqual(
+            InlineMediaBudget.aspectAwareFillMaxPixelSide(
+                sourceWidthPx: 3000,
+                sourceHeightPx: 600,
+                targetWidthPx: 630,
+                targetHeightPx: 450
+            ),
+            1600
+        )
+        XCTAssertTrue(
+            InlineMediaBudget.isThumbnailResolutionInsufficient(
+                imageWidthPx: 128,
+                imageHeightPx: 64,
+                targetWidthPx: 630,
+                targetHeightPx: 450
+            )
+        )
+        XCTAssertFalse(
+            InlineMediaBudget.isThumbnailResolutionInsufficient(
+                imageWidthPx: 630,
+                imageHeightPx: 1366,
+                targetWidthPx: 630,
+                targetHeightPx: 450
+            )
+        )
 
         // 2. Online request timeout / 401 / 413 must NOT get trapped in Outbox, while genuine offline errors DO queue
         XCTAssertFalse(
