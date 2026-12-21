@@ -660,6 +660,7 @@ public struct AntigravityRootContainerView: View {
                             isRemoteOverride: store.activeRoute == .tabRoot
                                 ? store.isHomeSelectedProjectCloud
                                 : store.isActiveSessionCloud,
+                            isGlobalSettings: store.activeRoute == .tabRoot,
                             conversationCascadeId: store.activeRoute == .tabRoot ? "" : store.activeCascadeId,
                             onDismiss: { store.presentedSheet = nil }
                         )
@@ -686,6 +687,7 @@ public struct AntigravityRootContainerView: View {
                             showHomeBackdrop: false,
                             isPresentedAsNativeSheet: true,
                             isCloudSession: store.activeSummary?.isCloud ?? (store.selectedHostScope == .antigravityCloud),
+                            isNewConversationContext: store.activeRoute == .tabRoot,
                             workspaceUri: store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri,
                             instanceUuidOverride: store.activeSummary?.originInstanceUuid,
                             onDismiss: { store.presentedSheet = nil }

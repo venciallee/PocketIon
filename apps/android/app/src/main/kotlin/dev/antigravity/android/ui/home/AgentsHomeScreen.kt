@@ -2918,6 +2918,7 @@ fun AgentsHomeScreen(
                 onDismiss = { isAddContextOverlayOpen = false },
                 showHomeBackdrop = false,
                 isCloudSessionOverride = isSelectedProjectCloud,
+                isNewConversationContext = true,
                 workspaceUriOverride = selectedProject?.workspaceUri.orEmpty(),
                 instanceUuidOverride = selectedProject?.originInstanceUuid,
                 onTriggerMentions = { token ->

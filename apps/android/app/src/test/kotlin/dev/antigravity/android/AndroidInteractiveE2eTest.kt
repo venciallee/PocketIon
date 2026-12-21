@@ -931,13 +931,15 @@ class AndroidInteractiveE2eTest {
 
         composeRule.onNodeWithTag("permissions-preset-popover").assertIsDisplayed()
         composeRule.onNodeWithTag("preset-option-turbo").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            coordinator.settingsStore.state.value.localPermissionPreset == AgentPermissionPreset.TURBO
+        }
         assertEquals(
             AgentPermissionPreset.TURBO,
             coordinator.settingsStore.state.value.effectivePermissionPresetFor(cascadeId = null, isRemote = false),
         )
-        // Composer popover updates the draft/conversation override without mutating global Settings
-        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, coordinator.settingsStore.state.value.localPermissionPreset)
+        // Home composer popover updates global default Settings directly so new chats stay synced
+        assertEquals(AgentPermissionPreset.TURBO, coordinator.settingsStore.state.value.localPermissionPreset)
 
         // Open Slash Menu from composer
         val coordinator2 = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
@@ -3272,16 +3274,18 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("permissions-preset-popover").assertIsDisplayed()
         composeRule.onNodeWithText("Permissions", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("This conversation only.", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Default for new conversations.", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("preset-option-auto").assertIsDisplayed()
         composeRule.onNodeWithTag("preset-option-auto").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            coordinator.settingsStore.state.value.localPermissionPreset == AgentPermissionPreset.AUTO
+        }
 
         assertEquals(
             AgentPermissionPreset.AUTO,
             coordinator.settingsStore.state.value.effectivePermissionPresetFor(cascadeId = null, isRemote = false),
         )
-        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, coordinator.settingsStore.state.value.localPermissionPreset)
+        assertEquals(AgentPermissionPreset.AUTO, coordinator.settingsStore.state.value.localPermissionPreset)
         assertEquals(AgentPermissionPreset.TURBO, coordinator.settingsStore.state.value.remotePermissionPreset)
 
         // 2. Switching Home project picker to a Cloud project opens Remote Permissions (no Auto) via `+` -> Permission
@@ -3294,15 +3298,18 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("permissions-preset-popover").assertIsDisplayed()
         composeRule.onNodeWithText("Remote permissions", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Default for new Cloud conversations.", substring = true, useUnmergedTree = true).assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("preset-option-auto").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("preset-option-request_review").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            coordinator.settingsStore.state.value.remotePermissionPreset == AgentPermissionPreset.REQUEST_REVIEW
+        }
 
         assertEquals(
             AgentPermissionPreset.REQUEST_REVIEW,
             coordinator.settingsStore.state.value.effectivePermissionPresetFor(cascadeId = null, isRemote = true),
         )
-        assertEquals(AgentPermissionPreset.TURBO, coordinator.settingsStore.state.value.remotePermissionPreset)
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, coordinator.settingsStore.state.value.remotePermissionPreset)
         assertEquals(
             AgentPermissionPreset.AUTO,
             coordinator.settingsStore.state.value.effectivePermissionPresetFor(cascadeId = null, isRemote = false),
@@ -6713,16 +6720,21 @@ class AndroidInteractiveE2eTest {
             coordinator.settingsStore.state.value.effectivePermissionPresetFor(cascadeId = cid, isRemote = false),
         )
 
-        // Switch to Auto via `+` -> Permissions
+        // Switch to Auto via `+` -> Permissions (inside an existing chat: per-conversation only)
         composeRule.onNodeWithTag("composer-btn-add-context").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("ctx-menu-permission").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("permissions-preset-popover").assertIsDisplayed()
+        composeRule.onNodeWithText("This conversation only.", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("preset-option-auto").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             coordinator.settingsStore.state.value.effectivePermissionPresetFor(cascadeId = cid, isRemote = false) == AgentPermissionPreset.AUTO
         }
+        assertEquals(
+            AgentPermissionPreset.REQUEST_REVIEW,
+            coordinator.settingsStore.state.value.localPermissionPreset,
+        )
 
         // Switch to Turbo via `+` -> Permissions
         composeRule.onNodeWithTag("composer-btn-add-context").performClick()

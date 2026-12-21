@@ -96,6 +96,7 @@ public struct AddContextSheetView: View {
 
     @Bindable public var store: AntigravitySessionStore
     public var isCloudSession: Bool
+    public var isNewConversationContext: Bool?
     public var workspaceUri: String
     public var instanceUuidOverride: String?
     public var onAddLabels: (([String]) -> Void)?
@@ -233,6 +234,7 @@ public struct AddContextSheetView: View {
         showHomeBackdrop: Bool = true,
         isPresentedAsNativeSheet: Bool = false,
         isCloudSession: Bool = false,
+        isNewConversationContext: Bool? = nil,
         workspaceUri: String = "",
         instanceUuidOverride: String? = nil,
         onAddLabels: (([String]) -> Void)? = nil,
@@ -251,6 +253,7 @@ public struct AddContextSheetView: View {
         self.showHomeBackdrop = showHomeBackdrop
         self.isPresentedAsNativeSheet = isPresentedAsNativeSheet
         self.isCloudSession = isCloudSession
+        self.isNewConversationContext = isNewConversationContext
         self.workspaceUri = workspaceUri
         self.instanceUuidOverride = instanceUuidOverride
         self.onAddLabels = onAddLabels
@@ -781,10 +784,11 @@ public struct AddContextSheetView: View {
                     }
                 }
 
-                // 3. This conversation — Permission quick access (Model moved into composer chip)
+                // 3. New conversations / This conversation — Permission quick access (Model moved into composer chip)
                 AddContextConversationConfigCard(
                     store: store,
                     isCloudSession: isCloudSession,
+                    isNewConversationContext: isNewConversationContext ?? (showHomeBackdrop || store.activeRoute == .tabRoot),
                     lang: lang,
                     onOpenPermissions: {
                         AntigravityHaptics.selection()
@@ -1655,13 +1659,16 @@ public struct AddContextSheetView: View {
 private struct AddContextConversationConfigCard: View {
     let store: AntigravitySessionStore
     let isCloudSession: Bool
+    let isNewConversationContext: Bool
     let lang: AppLanguage
     let onOpenPermissions: () -> Void
 
     private var activePermissionPreset: AgentPermissionPreset {
-        let cascadeId = store.activeRoute == .tabRoot ? "" : store.activeCascadeId
+        if isNewConversationContext {
+            return store.permissionPreset(isRemote: isCloudSession)
+        }
         return store.effectivePermissionPreset(
-            for: cascadeId,
+            for: store.activeCascadeId,
             isRemoteOverride: isCloudSession
         )
     }
@@ -1670,7 +1677,11 @@ private struct AddContextConversationConfigCard: View {
         let preset = activePermissionPreset
 
         VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-            PocketIonSectionEyebrow(lang.t("This conversation", "当前对话"))
+            PocketIonSectionEyebrow(
+                isNewConversationContext
+                    ? lang.t("New conversations", "新对话默认")
+                    : lang.t("This conversation", "当前对话")
+            )
 
             PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.groupInSheet) {
                 Button(action: onOpenPermissions) {

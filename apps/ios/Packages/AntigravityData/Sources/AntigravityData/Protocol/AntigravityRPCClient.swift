@@ -2832,6 +2832,22 @@ public actor AntigravityRPCClient {
         }
         if isMutatingWrite {
             invalidateReadMicroCache(targetUuid: initialTargetUuid)
+            let result = try await executeCloudRelayProxyCommandWithTargetUncoalesced(
+                method: method,
+                payload: payload,
+                contentType: contentType,
+                initialTargetUuid: initialTargetUuid,
+                instanceUuidOverride: instanceUuidOverride,
+                allowCrossHostFailover: allowCrossHostFailover,
+                timeoutInterval: timeoutInterval,
+                ignoreCachedOfflineStatus: ignoreCachedOfflineStatus,
+                allowTimeoutPoolResetRetry: allowTimeoutPoolResetRetry
+            )
+            invalidateReadMicroCache(targetUuid: result.targetUuid)
+            if result.targetUuid != initialTargetUuid {
+                invalidateReadMicroCache(targetUuid: initialTargetUuid)
+            }
+            return result
         }
 
         if enableReadMicroCache,

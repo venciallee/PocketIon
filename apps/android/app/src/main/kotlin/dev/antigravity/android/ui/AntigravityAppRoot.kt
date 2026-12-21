@@ -1358,6 +1358,7 @@ fun AntigravityAppRoot(
                                         onDismiss = { activeChatOverlay = ChatOverlaySheet.NONE },
                                         showHomeBackdrop = false,
                                         isCloudSessionOverride = chatIsCloud,
+                                        isNewConversationContext = false,
                                         workspaceUriOverride = activeChatSummary?.workspaceUri,
                                         instanceUuidOverride = activeChatSummary?.originInstanceUuid,
                                         onTriggerMentions = { token ->
@@ -1415,6 +1416,7 @@ fun AntigravityAppRoot(
                                         onDismiss = { activeChatOverlay = ChatOverlaySheet.NONE },
                                         onOpenSettings = { navigateTo(AppRoute.Settings) },
                                         isRemote = isCloudConversation(route.cascadeId, activeChatSummary),
+                                        isGlobalSettings = false,
                                         cascadeId = route.cascadeId,
                                         showHomeBackdrop = false,
                                         actionScope = scope,
@@ -1506,6 +1508,7 @@ fun AntigravityAppRoot(
                             onDismiss = { navigateTo(AppRoute.NewConversationHome) },
                             onOpenSettings = { navigateTo(AppRoute.Settings) },
                             isRemote = route.isRemote,
+                            isGlobalSettings = true,
                             showHomeBackdrop = true,
                             actionScope = scope,
                         )
@@ -1521,6 +1524,7 @@ fun AntigravityAppRoot(
                             onDismiss = { navigateTo(AppRoute.NewConversationHome) },
                             showHomeBackdrop = true,
                             isCloudSessionOverride = isSelectedHomeProjectCloud,
+                            isNewConversationContext = true,
                             onOpenDriveSetup = {
                                 navigateTo(
                                     AppRoute.RulesAndSkills(

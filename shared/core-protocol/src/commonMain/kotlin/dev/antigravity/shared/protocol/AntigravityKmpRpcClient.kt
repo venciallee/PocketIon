@@ -5933,7 +5933,7 @@ public class AntigravityKmpRpcClient(
         ) throw AntigravityRpcError.HttpError(409, "Approval host changed")
         if (isMutatingWrite) {
             invalidateReadMicroCache(targetUuid = initialTargetUuid)
-            return executeCloudRelayProxyCommandWithTargetUncoalesced(
+            val result = executeCloudRelayProxyCommandWithTargetUncoalesced(
                 method = method,
                 payload = payload,
                 contentType = contentType,
@@ -5948,6 +5948,11 @@ public class AntigravityKmpRpcClient(
                 deadlineBudget = deadlineBudget,
                 requestPriority = requestPriority,
             )
+            invalidateReadMicroCache(targetUuid = result.second)
+            if (result.second != initialTargetUuid) {
+                invalidateReadMicroCache(targetUuid = initialTargetUuid)
+            }
+            return result
         }
 
         if (!forceFreshRead &&

@@ -78,6 +78,27 @@ public struct PermissionsPresetListCard: View {
                 }
             }
 
+            if isGlobalSettings, let syncError = store.permissionSyncError, !syncError.isEmpty {
+                HStack(alignment: .top, spacing: PocketIonSpacing.s8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: PocketIonMetrics.IconSize.inline))
+                        .foregroundStyle(PocketIonAccentSlot.amber.glyphColor)
+                        .padding(.top, 1)
+                    Text(syncError)
+                        .pocketIonFont(.caption1, maxPointSize: 15)
+                        .foregroundStyle(PocketIonAccentSlot.amber.textColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.vertical, PocketIonSpacing.s10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
+                        .fill(PocketIonAccentSlot.amber.softCarrierFill)
+                )
+                .accessibilityIdentifier("permissions-sheet-sync-error")
+            }
+
             if selectedPreset == .turbo && footerTextOverride == nil {
                 HStack(alignment: .top, spacing: PocketIonSpacing.s8) {
                     Image(systemName: "exclamationmark.shield.fill")
@@ -115,14 +136,28 @@ public struct PermissionsPresetListCard: View {
                         .padding(.top, 1)
                     Text(
                         footerTextOverride ?? (
-                            isRemote
-                                ? lang.t(
-                                    "Applies to this conversation. Auto is local-only: Cloud conversations offer Request Review or Turbo.",
-                                    "仅作用于当前对话。Auto 仅限本机：云端对话提供 Request Review 或 Turbo。"
+                            isGlobalSettings
+                                ? (
+                                    isRemote
+                                        ? lang.t(
+                                            "Default for new Cloud conversations. Syncs with Settings › Permissions.",
+                                            "新云端对话的默认权限，将与「设置 › 权限」同步。"
+                                        )
+                                        : lang.t(
+                                            "Default for new conversations on this Mac/PC. Syncs with Settings › Permissions and Antigravity Desktop.",
+                                            "此电脑上新对话的默认权限，将与「设置 › 权限」及桌面端同步。"
+                                        )
                                 )
-                                : lang.t(
-                                    "Applies to this conversation without changing your Mac/PC Settings. Auto is local-only: Cloud conversations offer Request Review or Turbo.",
-                                    "仅作用于当前对话，不会修改 Mac/PC 全局设置。Auto 仅限本机：云端对话提供 Request Review 或 Turbo。"
+                                : (
+                                    isRemote
+                                        ? lang.t(
+                                            "Applies to this conversation. Auto is local-only: Cloud conversations offer Request Review or Turbo.",
+                                            "仅作用于当前对话。Auto 仅限本机：云端对话提供 Request Review 或 Turbo。"
+                                        )
+                                        : lang.t(
+                                            "Applies to this conversation without changing your Mac/PC Settings. Auto is local-only: Cloud conversations offer Request Review or Turbo.",
+                                            "仅作用于当前对话，不会修改 Mac/PC 全局设置。Auto 仅限本机：云端对话提供 Request Review 或 Turbo。"
+                                        )
                                 )
                         )
                     )
@@ -319,6 +354,7 @@ private struct PermissionsPresetRowView: View, Equatable {
 public struct PermissionsSheetView: View {
     @Bindable public var store: AntigravitySessionStore
     public var isRemoteOverride: Bool?
+    public var isGlobalSettings: Bool
     public var conversationCascadeId: String?
     public var onDismiss: (() -> Void)?
 
@@ -327,11 +363,13 @@ public struct PermissionsSheetView: View {
     public init(
         store: AntigravitySessionStore,
         isRemoteOverride: Bool? = nil,
+        isGlobalSettings: Bool = false,
         conversationCascadeId: String? = nil,
         onDismiss: (() -> Void)? = nil
     ) {
         self.store = store
         self.isRemoteOverride = isRemoteOverride
+        self.isGlobalSettings = isGlobalSettings
         self.conversationCascadeId = conversationCascadeId
         self.onDismiss = onDismiss
     }
@@ -383,8 +421,8 @@ public struct PermissionsSheetView: View {
                 PermissionsPresetListCard(
                     store: store,
                     isRemoteOverride: resolvedIsRemote,
-                    isGlobalSettings: false,
-                    conversationCascadeId: resolvedCascadeId,
+                    isGlobalSettings: isGlobalSettings,
+                    conversationCascadeId: isGlobalSettings ? nil : resolvedCascadeId,
                     isInsideGlassSheet: true
                 )
                 .padding(.horizontal, PocketIonSpacing.s16)
@@ -430,8 +468,12 @@ public struct PermissionsPresetPopoverView: View {
         AgentPermissionPreset.availablePresets(isRemote: resolvedIsRemote)
     }
 
+    private var isGlobalScope: Bool {
+        showHomeBackdrop || store.activeRoute == .tabRoot
+    }
+
     private var targetCascadeId: String {
-        if showHomeBackdrop || store.activeRoute == .tabRoot {
+        if isGlobalScope {
             return ""
         }
         return store.activeCascadeId
@@ -442,7 +484,10 @@ public struct PermissionsPresetPopoverView: View {
     }
 
     private var selectedPreset: AgentPermissionPreset {
-        store.effectivePermissionPreset(
+        if isGlobalScope {
+            return globalPreset
+        }
+        return store.effectivePermissionPreset(
             for: targetCascadeId,
             isRemoteOverride: resolvedIsRemote
         )
@@ -476,7 +521,11 @@ public struct PermissionsPresetPopoverView: View {
                     Text(
                         resolvedIsRemote
                             ? lang.t("Remote Permissions", "远程权限")
-                            : lang.t("Permissions for this conversation", "当前对话权限")
+                            : (
+                                isGlobalScope
+                                    ? lang.t("Default permissions", "默认权限")
+                                    : lang.t("Permissions for this conversation", "当前对话权限")
+                            )
                     )
                     .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
@@ -486,16 +535,25 @@ public struct PermissionsPresetPopoverView: View {
 
                     ForEach(presets) { preset in
                         let isSelected = (selectedPreset == preset)
-                        let isDefault = (preset == globalPreset)
+                        let isDefault = isGlobalScope
+                            ? (preset == AgentPermissionPreset.defaultPreset(isRemote: resolvedIsRemote))
+                            : (preset == globalPreset)
                         let slot = PermissionsPresetListCard.semanticSlot(for: preset)
                         Button {
                             AntigravityHaptics.selection()
                             Task {
-                                _ = await store.updateConversationPermissionPreset(
-                                    preset,
-                                    for: targetCascadeId,
-                                    isRemoteOverride: resolvedIsRemote
-                                )
+                                if isGlobalScope {
+                                    _ = await store.updateGlobalPermissionPreset(
+                                        preset,
+                                        isRemote: resolvedIsRemote
+                                    )
+                                } else {
+                                    _ = await store.updateConversationPermissionPreset(
+                                        preset,
+                                        for: targetCascadeId,
+                                        isRemoteOverride: resolvedIsRemote
+                                    )
+                                }
                             }
                             onDismiss?()
                         } label: {

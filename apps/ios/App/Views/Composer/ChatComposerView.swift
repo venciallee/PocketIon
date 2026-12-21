@@ -995,6 +995,7 @@ public struct ChatComposerView: View {
                     showHomeBackdrop: false,
                     isPresentedAsNativeSheet: true,
                     isCloudSession: resolvedIsRemoteSession,
+                    isNewConversationContext: isHomeComposer,
                     workspaceUri: activeMentionWorkspaceUri,
                     instanceUuidOverride: activeMentionInstanceUuidOverride,
                     onAddLabels: { added in
@@ -1065,6 +1066,7 @@ public struct ChatComposerView: View {
                 PermissionsSheetView(
                     store: store,
                     isRemoteOverride: resolvedIsRemoteSession,
+                    isGlobalSettings: isHomeComposer,
                     conversationCascadeId: isHomeComposer ? "" : store.activeCascadeId,
                     onDismiss: {
                         activeModalSheet = nil

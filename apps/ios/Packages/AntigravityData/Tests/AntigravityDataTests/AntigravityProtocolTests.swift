@@ -2712,6 +2712,14 @@ final class AntigravityProtocolTests: XCTestCase {
         XCTAssertFalse(store.hasConversationPermissionOverride(for: "conv-ios-sync-1", isRemoteOverride: false))
         XCTAssertEqual(box.withLock { $0.annotationWrites.count }, 2)
         XCTAssertTrue(box.withLock { $0.annotationWrites[1].contains("\"permissionPreset\":0") })
+
+        // Global write from Home/Settings clears any lingering draft override and syncs localPermissionPreset
+        store.draftLocalPermissionOverride = .requestReview
+        let globalAutoOk = await store.updateGlobalPermissionPreset(.auto, isRemote: false)
+        XCTAssertTrue(globalAutoOk)
+        XCTAssertNil(store.draftLocalPermissionOverride)
+        XCTAssertEqual(store.localPermissionPreset, .auto)
+        XCTAssertEqual(store.effectivePermissionPreset(for: "", isRemoteOverride: false), .auto)
     }
 
     @MainActor

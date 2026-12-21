@@ -737,11 +737,13 @@ public final class AntigravitySessionStore {
         }
         if isRemote {
             remotePermissionPreset = resolved
+            draftRemotePermissionOverride = nil
             if !isVerificationMode {
                 preferencesStore.set(resolved.rawValue, forKey: Self.remotePermissionDefaultsKey)
             }
         } else {
             localPermissionPreset = resolved
+            draftLocalPermissionOverride = nil
             appearancePreferences.globalPermissionPreset = resolved
             appearancePreferences.terminalSandboxEnabled = resolved.usesTerminalSandbox
             if !isVerificationMode {

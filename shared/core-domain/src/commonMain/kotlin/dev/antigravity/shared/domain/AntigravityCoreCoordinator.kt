@@ -12199,7 +12199,7 @@ public class AntigravityCoreCoordinator(
         val isLiveMode = !isVerificationMode && (conn.hasPairedBackend || conn.isConnected)
         val target = if (isLiveMode) resolveTargetOnlineDesktopForPermissions(instanceUuidOverride) else null
         val client = if (isLiveMode) connectionStore.activeClient() else null
-        settingsStore.updateGlobalPermissionPreset(
+        val result = settingsStore.updateGlobalPermissionPreset(
             client = client,
             preset = preset,
             isRemote = isRemote,
@@ -12207,6 +12207,41 @@ public class AntigravityCoreCoordinator(
             isHostOnline = target != null,
             isLiveMode = isLiveMode,
         )
+        if (result.succeeded) {
+            val cacheHostId = target?.first?.takeIf { it.isNotBlank() }
+                ?: instanceUuidOverride?.takeIf { it.isNotBlank() }
+                ?: conn.activeHost?.instanceId?.takeIf { it.isNotBlank() }
+            if (cacheHostId != null) {
+                val current = settingsStore.state.value
+                cachedPermissionsByHostId.update { prev ->
+                    val existing = prev[cacheHostId]
+                    val updated = SyncedPermissionSettingsSnapshot(
+                        localPreset = if (!isRemote) {
+                            current.localPermissionPreset
+                        } else {
+                            existing?.localPreset ?: current.localPermissionPreset
+                        },
+                        remotePreset = if (isRemote) {
+                            current.remotePermissionPreset
+                        } else {
+                            existing?.remotePreset ?: current.remotePermissionPreset
+                        },
+                        localSyncedFromHost = (!isRemote && isLiveMode) ||
+                            (existing?.localSyncedFromHost == true) ||
+                            current.localPermissionSyncedFromHost,
+                        remoteSyncedFromHost = (isRemote && isLiveMode) ||
+                            (existing?.remoteSyncedFromHost == true) ||
+                            current.remotePermissionSyncedFromHost,
+                        hostInstanceId = cacheHostId,
+                        hostName = target?.second?.takeIf { it.isNotBlank() }
+                            ?: existing?.hostName
+                            ?: current.syncedPermissionHostName,
+                    )
+                    prev + (cacheHostId to updated)
+                }
+            }
+        }
+        result
     }
 
     /**

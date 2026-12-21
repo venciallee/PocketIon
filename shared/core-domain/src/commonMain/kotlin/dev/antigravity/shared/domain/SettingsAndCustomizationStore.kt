@@ -401,6 +401,7 @@ public class SettingsAndCustomizationStore(
             _state.update { prev ->
                 prev.copy(
                     remotePermissionPreset = resolved,
+                    draftRemotePermissionOverride = null,
                     lastCapabilityError = null,
                 )
             }
@@ -417,6 +418,7 @@ public class SettingsAndCustomizationStore(
                 prev.copy(
                     activePermissionPreset = resolved,
                     localPermissionPreset = resolved,
+                    draftLocalPermissionOverride = null,
                     appearance = nextAppearance,
                     lastCapabilityError = null,
                 )
@@ -653,6 +655,8 @@ public class SettingsAndCustomizationStore(
         if (!rolledBack) {
             _state.update { prev ->
                 prev.copy(
+                    draftLocalPermissionOverride = if (isRemote) prev.draftLocalPermissionOverride else null,
+                    draftRemotePermissionOverride = if (isRemote) null else prev.draftRemotePermissionOverride,
                     isUpdatingLocalPermission = if (isRemote) prev.isUpdatingLocalPermission else false,
                     isUpdatingRemotePermission = if (isRemote) false else prev.isUpdatingRemotePermission,
                     localPermissionSyncedFromHost = if (isRemote) prev.localPermissionSyncedFromHost else true,

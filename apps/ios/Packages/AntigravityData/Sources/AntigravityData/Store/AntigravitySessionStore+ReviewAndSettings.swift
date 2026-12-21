@@ -809,10 +809,12 @@ extension AntigravitySessionStore {
             }
 
             if isRemote {
+                draftRemotePermissionOverride = nil
                 isUpdatingRemotePermission = false
                 remotePermissionSyncedFromHost = true
                 preferencesStore.set(resolved.rawValue, forKey: Self.remotePermissionDefaultsKey)
             } else {
+                draftLocalPermissionOverride = nil
                 isUpdatingLocalPermission = false
                 localPermissionSyncedFromHost = true
                 preferencesStore.set(resolved.rawValue, forKey: Self.localPermissionDefaultsKey)

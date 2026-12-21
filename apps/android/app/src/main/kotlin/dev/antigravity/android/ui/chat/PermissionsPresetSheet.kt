@@ -78,6 +78,7 @@ fun PermissionsPresetOverlayScreen(
     onDismiss: () -> Unit,
     onOpenSettings: () -> Unit = {},
     isRemote: Boolean = false,
+    isGlobalSettings: Boolean? = null,
     cascadeId: String? = null,
     showHomeBackdrop: Boolean = true,
     actionScope: CoroutineScope? = null,
@@ -95,15 +96,20 @@ fun PermissionsPresetOverlayScreen(
     val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
     val targetCascadeId = if (showHomeBackdrop) null else cascadeId?.takeIf { it.isNotBlank() }
+    val resolvedIsGlobalSettings = isGlobalSettings ?: (showHomeBackdrop || targetCascadeId == null)
     val activeSummary = remember(syncState.summaries, targetCascadeId) {
         if (targetCascadeId == null) null
         else syncState.summaries.firstOrNull { it.cascadeId == targetCascadeId }
     }
-    val activePreset = settingsState.effectivePermissionPresetFor(
-        cascadeId = targetCascadeId,
-        isRemote = isRemote,
-        summaryOverride = activeSummary?.permissionPreset,
-    )
+    val activePreset = if (resolvedIsGlobalSettings) {
+        settingsState.permissionPresetFor(isRemote = isRemote)
+    } else {
+        settingsState.effectivePermissionPresetFor(
+            cascadeId = targetCascadeId,
+            isRemote = isRemote,
+            summaryOverride = activeSummary?.permissionPreset,
+        )
+    }
     val availablePresets = remember(isRemote) {
         AgentPermissionPreset.availablePresets(isRemote = isRemote)
     }
@@ -176,11 +182,18 @@ fun PermissionsPresetOverlayScreen(
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         effectiveScope.launch(start = CoroutineStart.UNDISPATCHED) {
                             try {
-                                coordinator.updateConversationPermissionPreset(
-                                    cascadeId = targetCascadeId,
-                                    preset = preset,
-                                    isRemote = isRemote,
-                                )
+                                if (resolvedIsGlobalSettings) {
+                                    coordinator.updateGlobalPermissionPreset(
+                                        preset = preset,
+                                        isRemote = isRemote,
+                                    )
+                                } else {
+                                    coordinator.updateConversationPermissionPreset(
+                                        cascadeId = targetCascadeId,
+                                        preset = preset,
+                                        isRemote = isRemote,
+                                    )
+                                }
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (_: Throwable) {
@@ -275,10 +288,24 @@ fun PermissionsPresetOverlayScreen(
 
         // Scope & Settings guidance footer
         Text(
-            text = tr(
-                "This conversation only. Default for new conversations: Settings › Permissions. Auto is local-only — Cloud offers Request Review or Turbo.",
-                "仅作用于当前会话。新会话默认策略：设置 › 权限。Auto 仅限本地主机，云端会话提供「每次审批」与「Turbo」。",
-            ),
+            text = if (resolvedIsGlobalSettings) {
+                if (isRemote) {
+                    tr(
+                        "Default for new Cloud conversations. Syncs with Settings › Permissions. Auto is local-only — Cloud offers Request Review or Turbo.",
+                        "新云端会话的默认权限，将与「设置 › 权限」同步。Auto 仅限本地主机，云端会话提供「每次审批」与「Turbo」。",
+                    )
+                } else {
+                    tr(
+                        "Default for new conversations. Syncs with Settings › Permissions. Auto is local-only — Cloud offers Request Review or Turbo.",
+                        "新会话的默认权限，将与「设置 › 权限」同步。Auto 仅限本地主机，云端会话提供「每次审批」与「Turbo」。",
+                    )
+                }
+            } else {
+                tr(
+                    "This conversation only. Default for new conversations: Settings › Permissions. Auto is local-only — Cloud offers Request Review or Turbo.",
+                    "仅作用于当前会话。新会话默认策略：设置 › 权限。Auto 仅限本地主机，云端会话提供「每次审批」与「Turbo」。",
+                )
+            },
             style = style.typography.secondary,
             color = colors.inkSecondary,
             modifier = Modifier

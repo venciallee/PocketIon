@@ -34,6 +34,7 @@ import io.ktor.client.engine.mock.toByteArray
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -1974,6 +1975,137 @@ class ExtendedDomainStoresTest {
         )
         assertFalse(convFail.succeeded)
         assertEquals(AgentPermissionPreset.TURBO, store.state.value.effectivePermissionPresetFor(cascadeId = "conv-sync-42", isRemote = false))
+
+        // 9. Global preset update clears any lingering draft override so it never shadows the newly synced global setting
+        failNextWrite = false
+        store.selectDraftPermissionOverride(preset = AgentPermissionPreset.REQUEST_REVIEW, isRemote = false)
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, store.state.value.draftLocalPermissionOverride)
+        val backToAuto = store.updateGlobalPermissionPreset(
+            client = client,
+            preset = AgentPermissionPreset.AUTO,
+            isRemote = false,
+            isHostOnline = true,
+            isLiveMode = true,
+        )
+        assertTrue(backToAuto.succeeded)
+        assertNull(store.state.value.draftLocalPermissionOverride)
+        assertEquals(AgentPermissionPreset.AUTO, store.state.value.localPermissionPreset)
+        assertEquals(AgentPermissionPreset.AUTO, store.state.value.effectivePermissionPresetFor(cascadeId = null, isRemote = false))
+    }
+
+    @Test
+    fun coordinatorGlobalPermissionUpdateRefreshesPerHostCacheAndSurvivesHostSwitch() = runTest {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val stateMutex = kotlinx.coroutines.sync.Mutex()
+            var serverLocalPresetInt = 3 // TURBO
+            var serverAutoExecInt = 3 // EAGER
+            var serverSandbox = false
+            var readUserConfigCount = 0
+
+            val mockEngine = io.ktor.client.engine.mock.MockEngine { request ->
+                val path = request.url.encodedPath
+                val bodyText = runCatching { request.body.toByteArray().decodeToString() }.getOrDefault("")
+                when {
+                    path.endsWith("/JetboxReadUserConfig") -> {
+                        val (sandbox, autoExec, presetInt) = stateMutex.withLock {
+                            readUserConfigCount += 1
+                            Triple(serverSandbox, serverAutoExecInt, serverLocalPresetInt)
+                        }
+                        respond(
+                            content = """{"userConfig":{"userSettings":{"enableTerminalSandbox":$sandbox,"autoExecutionPolicy":$autoExec,"nonWorkspaceFileAccessPolicy":2,"permissionPreset":$presetInt}}}""",
+                            status = io.ktor.http.HttpStatusCode.OK,
+                            headers = io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    path.endsWith("/GetPermissionSettings") -> {
+                        respond(
+                            content = """{"globalPreset":3}""",
+                            status = io.ktor.http.HttpStatusCode.OK,
+                            headers = io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    path.endsWith("/JetboxWriteState") -> {
+                        val parsed = kotlinx.serialization.json.Json.parseToJsonElement(bodyText) as? kotlinx.serialization.json.JsonObject
+                        val settings = ((parsed?.get("userConfig") as? kotlinx.serialization.json.JsonObject)
+                            ?.get("userSettings") as? kotlinx.serialization.json.JsonObject)
+                        stateMutex.withLock {
+                            (settings?.get("enableTerminalSandbox") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toBooleanStrictOrNull()?.let {
+                                serverSandbox = it
+                            }
+                            (settings?.get("autoExecutionPolicy") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull()?.let {
+                                serverAutoExecInt = it
+                            }
+                            (settings?.get("permissionPreset") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull()?.let {
+                                serverLocalPresetInt = it
+                            }
+                        }
+                        respond(
+                            content = """{}""",
+                            status = io.ktor.http.HttpStatusCode.OK,
+                            headers = io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    else -> respond(
+                        content = """{}""",
+                        status = io.ktor.http.HttpStatusCode.OK,
+                        headers = io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            }
+
+            val coordinator = AntigravityCoreCoordinator(
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                clientFactory = { targetHost, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    dev.antigravity.shared.protocol.AntigravityKmpRpcClient(
+                        host = targetHost,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = io.ktor.client.HttpClient(mockEngine),
+                    )
+                },
+            )
+            try {
+                coordinator.connectDirectLan(
+                    endpointUrlString = "http://127.0.0.1:42100",
+                    csrfToken = "demo-csrf",
+                    hostName = "demo-mac",
+                    startSummaryStream = false,
+                )
+                val hostId = coordinator.connectionState.value.activeHost?.instanceId.orEmpty()
+                assertTrue(hostId.isNotBlank())
+
+                // 1. Initial sync caches TURBO in per-host cache
+                val initial = coordinator.refreshPermissionSettings(instanceUuidOverride = hostId)
+                assertNotNull(initial)
+                assertEquals(AgentPermissionPreset.TURBO, coordinator.settingsStore.state.value.localPermissionPreset)
+
+                // 2. Updating global permission preset to AUTO writes to Desktop AND updates per-host cache
+                val writeRes = coordinator.updateGlobalPermissionPreset(
+                    preset = AgentPermissionPreset.AUTO,
+                    isRemote = false,
+                    instanceUuidOverride = hostId,
+                )
+                assertTrue(writeRes.succeeded)
+                assertEquals(AgentPermissionPreset.AUTO, coordinator.settingsStore.state.value.localPermissionPreset)
+
+                // 3. Switching host scope away and back must NOT roll localPermissionPreset back to stale TURBO
+                coordinator.selectHostScope(dev.antigravity.shared.model.AgentsHostFilterScope.AntigravityCloud)
+                coordinator.selectHostScope(dev.antigravity.shared.model.AgentsHostFilterScope.LocalHost(hostId, "demo-mac"))
+                assertEquals(
+                    AgentPermissionPreset.AUTO,
+                    coordinator.settingsStore.state.value.localPermissionPreset,
+                    "Switching host scope back must keep updated AUTO preset instead of reverting to stale cached TURBO",
+                )
+                assertTrue(stateMutex.withLock { readUserConfigCount } >= 1)
+            } finally {
+                coordinator.close()
+            }
+        }
     }
 
     @Test

@@ -116,6 +116,7 @@ fun AddContextSheetScreen(
     onDismiss: () -> Unit,
     showHomeBackdrop: Boolean = true,
     isCloudSessionOverride: Boolean? = null,
+    isNewConversationContext: Boolean = showHomeBackdrop,
     workspaceUriOverride: String? = null,
     instanceUuidOverride: String? = null,
     onTriggerMentions: ((String) -> Unit)? = null,
@@ -184,13 +185,17 @@ fun AddContextSheetScreen(
         MentionContextEngine.hasGoogleDrivePluginEnabled(settingsState.customizations.plugins)
     }
 
-    val activePermissionPreset = remember(settingsState, activeCascadeId, activeSummary, isCloudSession, showHomeBackdrop) {
-        val targetCascadeId = if (showHomeBackdrop) null else activeCascadeId.takeIf { it.isNotBlank() }
-        settingsState.effectivePermissionPresetFor(
-            cascadeId = targetCascadeId,
-            isRemote = isCloudSession,
-            summaryOverride = activeSummary?.permissionPreset,
-        )
+    val activePermissionPreset = remember(settingsState, activeCascadeId, activeSummary, isCloudSession, isNewConversationContext) {
+        if (isNewConversationContext) {
+            settingsState.permissionPresetFor(isRemote = isCloudSession)
+        } else {
+            val targetCascadeId = activeCascadeId.takeIf { it.isNotBlank() }
+            settingsState.effectivePermissionPresetFor(
+                cascadeId = targetCascadeId,
+                isRemote = isCloudSession,
+                summaryOverride = activeSummary?.permissionPreset,
+            )
+        }
     }
 
     var drilldownCategory by remember { mutableStateOf<ContextCandidateCategory?>(null) }
@@ -507,9 +512,13 @@ fun AddContextSheetScreen(
                     }
                 }
 
-                // "This conversation" section (Permission quick-jump; Model lives in the expanded composer chip)
+                // "New conversations" / "This conversation" section (Permission quick-jump; Model lives in the expanded composer chip)
                 Text(
-                    text = tr("This conversation", "当前会话"),
+                    text = if (isNewConversationContext) {
+                        tr("New conversations", "新会话默认")
+                    } else {
+                        tr("This conversation", "当前会话")
+                    },
                     style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.inkSecondary,
                     modifier = Modifier.padding(horizontal = spacing.s16),
