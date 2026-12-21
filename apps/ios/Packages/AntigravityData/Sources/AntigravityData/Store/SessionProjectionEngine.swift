@@ -84,6 +84,14 @@ public actor SessionProjectionEngine {
             return nil
         }
 
+        // Pre-warm thread-safe Markdown AST cache off-main so scrolling upward through long
+        // conversations hits warm AST blocks without cold-parsing on the Main Thread.
+        AntigravityMarkdownParser.prewarmCache(for: canonical)
+
+        if let current = latestEpochByCascadeId[cascadeId], resolvedEpoch < current {
+            return nil
+        }
+
         nextRevision &+= 1
         return ChatDisplayItemsProjection(
             cascadeId: cascadeId,

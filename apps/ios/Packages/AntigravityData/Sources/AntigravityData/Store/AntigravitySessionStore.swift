@@ -375,6 +375,7 @@ public final class AntigravitySessionStore {
                     if !isVerificationMode && newSteps.count > 40 {
                         // Preserve last valid projection for same identity/version family while
                         // off-main projection computes the updated snapshot (zero empty flash).
+                        let hasReusableProjection = cachedIdentityMatches && displayItemsCacheByCascadeId[cid] != nil
                         if !cachedIdentityMatches {
                             displayItemsCacheByCascadeId.removeValue(forKey: cid)
                         }
@@ -386,6 +387,12 @@ public final class AntigravitySessionStore {
                             expectedContentRevision: nextRev,
                             expectedIdentityKey: identityKey
                         )
+                        // When a valid cached projection is already mounted, wait for the off-main
+                        // projection to finish and bump `displayItemsRevisionByCascadeId` once instead
+                        // of triggering a redundant synchronous SwiftUI body pass before projection lands.
+                        if hasReusableProjection {
+                            continue
+                        }
                     } else {
                         activeDisplayProjectionTasks[cid]?.cancel()
                         activeDisplayProjectionTasks.removeValue(forKey: cid)
@@ -1164,16 +1171,29 @@ public final class AntigravitySessionStore {
     }
     public func setHistoryPaginationTopState(_ state: HistoryPaginationTopState, for cascadeId: String) {
         guard !cascadeId.isEmpty else { return }
-        if state == .idle {
-            guard _historyPaginationTopStateByCascadeId[cascadeId] != nil else { return }
-            var updated = _historyPaginationTopStateByCascadeId
-            updated.removeValue(forKey: cascadeId)
-            historyPaginationTopStateByCascadeId = updated
+        let previous = _historyPaginationTopStateByCascadeId[cascadeId] ?? .idle
+        guard previous != state else { return }
+        let visualChanged = previous.phase != state.phase
+            || previous.errorMessage != state.errorMessage
+            || previous.wasPromotedFromSilentPrefetch != state.wasPromotedFromSilentPrefetch
+        if visualChanged {
+            withMutation(keyPath: \.historyPaginationTopStateByCascadeId) {
+                if state == .idle {
+                    _historyPaginationTopStateByCascadeId.removeValue(forKey: cascadeId)
+                } else {
+                    _historyPaginationTopStateByCascadeId[cascadeId] = state
+                }
+            }
         } else {
-            guard _historyPaginationTopStateByCascadeId[cascadeId] != state else { return }
-            var updated = _historyPaginationTopStateByCascadeId
-            updated[cascadeId] = state
-            historyPaginationTopStateByCascadeId = updated
+            // Internal bookkeeping (`isAtTopBoundary`, `isLocalExpandPending`,
+            // `localExpandStartedAtMonotonicMs`, silent prefetch range) changed without altering
+            // any visible top-slot UI — update backing storage directly to avoid triggering a full
+            // `CascadeChatViewController.body` flush mid-scroll.
+            if state == .idle {
+                _historyPaginationTopStateByCascadeId.removeValue(forKey: cascadeId)
+            } else {
+                _historyPaginationTopStateByCascadeId[cascadeId] = state
+            }
         }
     }
     /// Cascade identifier currently running an active (non-sleeping) foreground step sync.

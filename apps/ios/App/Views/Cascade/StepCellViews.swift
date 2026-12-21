@@ -81,6 +81,7 @@ public struct UserPromptContextBubbleView: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.antigravityInspectArtifact) private var parentInspectArtifact
     @Environment(\.antigravityOpenImagePreview) private var parentOpenImagePreview
+    @Environment(\.antigravityInlineTextSelectionEnabled) private var inlineTextSelectionEnabled
     @State private var didCopyPrompt: Bool = false
     @State private var isConfirmingRevert: Bool = false
     @State private var imagePreviewPresentation: ImagePreviewPresentation? = nil
@@ -130,6 +131,38 @@ public struct UserPromptContextBubbleView: View {
 
     private var isFailedSend: Bool {
         failedSendError != nil
+    }
+
+    /// Fast O(N) UTF-8 byte scan identifying plain single-paragraph user messages that contain
+    /// zero Markdown/HTML/URL syntax so they bypass `AntigravityMarkdownView`, `MarkdownASTCache`,
+    /// `AttributedString`, and `OpenURLAction` while rendering identically to `.userBubble`.
+    internal static func isPlainSingleParagraphText(_ text: String) -> Bool {
+        guard !text.isEmpty else { return false }
+        for byte in text.utf8 {
+            switch byte {
+            case 0x0A, 0x0D, // \n, \r
+                 0x21, // !
+                 0x23, // #
+                 0x24, // $
+                 0x26, // &
+                 0x2A, // *
+                 0x2F, // / (paths, URLs, /commands)
+                 0x3A, // : (http:, https:, file:)
+                 0x3C, // <
+                 0x3E, // >
+                 0x5B, // [
+                 0x5C, // \
+                 0x5D, // ]
+                 0x5F, // _
+                 0x60, // `
+                 0x7C, // |
+                 0x7E: // ~
+                return false
+            default:
+                continue
+            }
+        }
+        return true
     }
 
     private var copyablePromptText: String {
@@ -363,7 +396,20 @@ public struct UserPromptContextBubbleView: View {
                         if parsedPrompt.hasInlineCapsules {
                             UserPromptInlineTextView(parsed: parsedPrompt)
                         } else if let promptText, !promptText.isEmpty {
-                            AntigravityMarkdownView(markdown: promptText, variant: .userBubble, store: store)
+                            if Self.isPlainSingleParagraphText(promptText) {
+                                let plainText = Text(promptText)
+                                    .font(.system(size: MarkdownRenderVariant.userBubble.baseFontSize))
+                                    .foregroundStyle(MarkdownRenderVariant.userBubble.textColor)
+                                    .lineSpacing(MarkdownRenderVariant.userBubble.lineSpacing)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if inlineTextSelectionEnabled {
+                                    plainText.textSelection(.enabled)
+                                } else {
+                                    plainText
+                                }
+                            } else {
+                                AntigravityMarkdownView(markdown: promptText, variant: .userBubble, store: store)
+                            }
                         }
 
                         if !parsedPrompt.remainingChips.isEmpty {
@@ -3015,6 +3061,8 @@ public struct CascadeStepCellView: View {
     public let precomputedHasWorkspace: Bool?
     public let precomputedLatestConversationalStepIndex: Int?
     public let precomputedLastUserStepIndex: Int?
+    public let precomputedIsHistoricalFork: Bool?
+    public let precomputedIsLastUserStep: Bool?
     public let showAssistantFooter: Bool
     public let isLatestAssistantReply: Bool
     public let onRequestRevert: (() -> Void)?
@@ -3030,6 +3078,8 @@ public struct CascadeStepCellView: View {
         precomputedHasWorkspace: Bool? = nil,
         precomputedLatestConversationalStepIndex: Int? = nil,
         precomputedLastUserStepIndex: Int? = nil,
+        precomputedIsHistoricalFork: Bool? = nil,
+        precomputedIsLastUserStep: Bool? = nil,
         showAssistantFooter: Bool = true,
         isLatestAssistantReply: Bool = true,
         onRequestRevert: (() -> Void)? = nil
@@ -3042,6 +3092,8 @@ public struct CascadeStepCellView: View {
         self.precomputedHasWorkspace = precomputedHasWorkspace
         self.precomputedLatestConversationalStepIndex = precomputedLatestConversationalStepIndex
         self.precomputedLastUserStepIndex = precomputedLastUserStepIndex
+        self.precomputedIsHistoricalFork = precomputedIsHistoricalFork
+        self.precomputedIsLastUserStep = precomputedIsLastUserStep
         self.showAssistantFooter = showAssistantFooter
         self.isLatestAssistantReply = isLatestAssistantReply
         self.onRequestRevert = onRequestRevert
@@ -3101,9 +3153,15 @@ public struct CascadeStepCellView: View {
                     if step.stepIndex == failed.stepIndex { return failed }
                     let trimmedStep = step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     let trimmedFailed = failed.message.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let lastUserIdx = precomputedLastUserStepIndex
-                        ?? store.stepsByCascadeId[step.cascadeId]?.last(where: { $0.type == .userInput })?.stepIndex
-                    if step.stepIndex == lastUserIdx && !trimmedFailed.isEmpty && trimmedStep == trimmedFailed {
+                    let isLastUserStep: Bool = {
+                        if let precomputedIsLastUserStep {
+                            return precomputedIsLastUserStep
+                        }
+                        let lastUserIdx = precomputedLastUserStepIndex
+                            ?? store.stepsByCascadeId[step.cascadeId]?.last(where: { $0.type == .userInput })?.stepIndex
+                        return step.stepIndex == lastUserIdx
+                    }()
+                    if isLastUserStep && !trimmedFailed.isEmpty && trimmedStep == trimmedFailed {
                         return failed
                     }
                     return nil
@@ -3173,6 +3231,9 @@ public struct CascadeStepCellView: View {
                                     ? ForkConversationResult.availableTargets(hasWorkspace: hasWorkspace)
                                     : []
                                 let isHistoricalFork: Bool = {
+                                    if let precomputedIsHistoricalFork {
+                                        return precomputedIsHistoricalFork
+                                    }
                                     if let latestIdx = precomputedLatestConversationalStepIndex {
                                         return step.stepIndex < latestIdx
                                     }

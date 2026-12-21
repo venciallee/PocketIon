@@ -4118,6 +4118,14 @@ extension AntigravitySessionStore {
                     break
                 }
                 attempts += 1
+                if attempts > 1,
+                   self.activeCascadeId == cascadeId,
+                   !self.isAutoScrollPinnedToBottom,
+                   self.shouldDeferKmpSummaryMergeForScroll {
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                    guard !Task.isCancelled, !self.isNetworkingSuspended, self.stepSyncGeneration == generation else { return }
+                    continue
+                }
                 let summaryMeta = self.routingSummary(for: cascadeId)
                 let summaryIsCloud = self.resolveEffectiveCloudRuntime(for: cascadeId, summary: summaryMeta)
                 if let summaryMeta,
@@ -4198,28 +4206,46 @@ extension AntigravitySessionStore {
                             onPartialSteps: { [weak self] partial in
                                 await MainActor.run {
                                     guard let self, self.stepSyncGeneration == generation else { return }
-                                    self.applyKmpLiveChatUpdate(
-                                        KmpLiveChatUpdate(
-                                            cascadeId: cascadeId,
-                                            steps: partial,
-                                            totalLength: max(knownCount, CascadeStep.coveredStepExtent(in: partial)),
-                                            isSnapshotComplete: false
-                                        )
+                                    let partialUpdate = KmpLiveChatUpdate(
+                                        cascadeId: cascadeId,
+                                        steps: partial,
+                                        totalLength: max(knownCount, CascadeStep.coveredStepExtent(in: partial)),
+                                        isSnapshotComplete: false
                                     )
+                                    if self.shouldDeferKmpSummaryMergeForScroll {
+                                        self.enqueueDeferredKmpLiveChatUpdate(
+                                            partialUpdate,
+                                            generation: self.summaryStreamGeneration
+                                        )
+                                        if !self.isUiBusyForPreload {
+                                            self.scheduleDeferredKmpSummaryFlushIfNeeded()
+                                        }
+                                        return
+                                    }
+                                    self.applyKmpLiveChatUpdate(partialUpdate)
                                 }
                             },
                             onPartialStatus: { [weak self] runStatus, totalLength in
                                 await MainActor.run {
                                     guard let self, self.stepSyncGeneration == generation else { return }
-                                    self.applyKmpLiveChatUpdate(
-                                        KmpLiveChatUpdate(
-                                            cascadeId: cascadeId,
-                                            steps: [],
-                                            totalLength: totalLength ?? max(knownCount, CascadeStep.coveredStepExtent(in: self.stepsByCascadeId[cascadeId] ?? [])),
-                                            runStatus: runStatus?.jsonName,
-                                            isSnapshotComplete: false
-                                        )
+                                    let statusUpdate = KmpLiveChatUpdate(
+                                        cascadeId: cascadeId,
+                                        steps: [],
+                                        totalLength: totalLength ?? max(knownCount, CascadeStep.coveredStepExtent(in: self.stepsByCascadeId[cascadeId] ?? [])),
+                                        runStatus: runStatus?.jsonName,
+                                        isSnapshotComplete: false
                                     )
+                                    if self.shouldDeferKmpSummaryMergeForScroll {
+                                        self.enqueueDeferredKmpLiveChatUpdate(
+                                            statusUpdate,
+                                            generation: self.summaryStreamGeneration
+                                        )
+                                        if !self.isUiBusyForPreload {
+                                            self.scheduleDeferredKmpSummaryFlushIfNeeded()
+                                        }
+                                        return
+                                    }
+                                    self.applyKmpLiveChatUpdate(statusUpdate)
                                 }
                             }
                         )
@@ -4448,15 +4474,21 @@ extension AntigravitySessionStore {
                                 cascadeId: cascadeId,
                                 hostId: stepSyncHostId
                             )
-                            self.summaries[sumIdx].status = stillTrackedApproval ? .waiting : reconciled.status
-                            if self.summaries[sumIdx].status == .waiting || self.summaries[sumIdx].status == .blocked {
+                            let nextSummaryStatus: CortexStepStatus = stillTrackedApproval ? .waiting : reconciled.status
+                            if self.summaries[sumIdx].status != nextSummaryStatus {
+                                self.summaries[sumIdx].status = nextSummaryStatus
+                                summaryDidMutate = true
+                            }
+                            if nextSummaryStatus == .waiting || nextSummaryStatus == .blocked {
                                 self.stepConfirmedWaitingCascadeIds.insert(cascadeId)
                                 if let waitingStep = Self.latestWaitingStepInLatestTurn(
                                     in: effectiveRemoteSteps,
                                     ignoringOptimisticStepIndices: unconfirmedOptimisticIndices
                                 ),
-                                   let title = Self.extractPendingInteractionTitle(from: waitingStep) {
+                                   let title = Self.extractPendingInteractionTitle(from: waitingStep),
+                                   self.summaries[sumIdx].pendingInteractionTitle != title {
                                     self.summaries[sumIdx].pendingInteractionTitle = title
+                                    summaryDidMutate = true
                                 }
                             } else if !stillTrackedApproval {
                                 self.stepConfirmedWaitingCascadeIds.remove(cascadeId)
@@ -4465,11 +4497,15 @@ extension AntigravitySessionStore {
                             if !reconciled.stillActive {
                                 self.optimisticActiveUntilByCascadeId.removeValue(forKey: cascadeId)
                             }
-                            self.summaries[sumIdx].statusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
-                                status: self.summaries[sumIdx].status,
+                            let nextStatusSubtitle = AntigravityRPCClient.buildLiveStatusSubtitle(
+                                status: nextSummaryStatus,
                                 stepCount: self.summaries[sumIdx].stepCount,
                                 isUnread: self.summaries[sumIdx].isUnread
                             )
+                            if self.summaries[sumIdx].statusSubtitle != nextStatusSubtitle {
+                                self.summaries[sumIdx].statusSubtitle = nextStatusSubtitle
+                                summaryDidMutate = true
+                            }
                             if !self.hasPendingOptimisticUserTurn(for: cascadeId) {
                                 self.syncedStepsMarkerByCascadeId[cascadeId] = (
                                     stepCount: self.summaries[sumIdx].stepCount,

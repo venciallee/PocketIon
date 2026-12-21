@@ -1220,6 +1220,10 @@ extension AntigravitySessionStore {
         var changed = false
         for summary in updatedSummaries where !summary.cascadeId.isEmpty {
             let cid = summary.cascadeId
+            let existing = next[cid] ?? []
+            if summary.pendingWaitingSteps.isEmpty && existing.isEmpty {
+                continue
+            }
             let loadedSteps = stepsByCascadeId[cid] ?? []
             let ignoredOptimistic = unconfirmedOptimisticStepIndices(for: cid)
             let mainKeys = Set(
@@ -1239,7 +1243,6 @@ extension AntigravitySessionStore {
                     deduped.append(ws)
                 }
             }
-            let existing = next[cid] ?? []
             if !deduped.isEmpty {
                 if existing != deduped {
                     next[cid] = deduped

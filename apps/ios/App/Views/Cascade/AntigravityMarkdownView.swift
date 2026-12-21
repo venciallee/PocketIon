@@ -69,6 +69,10 @@ private struct AntigravityDesktopOnlyLinkNoticeKey: EnvironmentKey {
     static let defaultValue: (@MainActor (MarkdownDesktopOnlyLinkKind) -> Void)? = nil
 }
 
+private struct AntigravityInlineTextSelectionEnabledKey: EnvironmentKey {
+    static let defaultValue: Bool = true
+}
+
 public extension EnvironmentValues {
     /// Hoisted artifact preview handler provided by `CascadeChatViewController` so individual
     /// `AntigravityMarkdownView` / `CascadeStepCellView` cells do not attach per-cell `.sheet` hosts.
@@ -89,6 +93,16 @@ public extension EnvironmentValues {
     var antigravityShowDesktopOnlyLinkNotice: (@MainActor (MarkdownDesktopOnlyLinkKind) -> Void)? {
         get { self[AntigravityDesktopOnlyLinkNoticeKey.self] }
         set { self[AntigravityDesktopOnlyLinkNoticeKey.self] = newValue }
+    }
+
+    /// Controls whether individual Markdown text blocks attach SwiftUI `.textSelection(.enabled)`
+    /// (`UITextInteraction` + `UIEditMenuInteraction` + gesture recognizers per paragraph).
+    /// Disabled inside `ChatTimelineCollectionView` cells where cell-level `.contextMenu` already
+    /// provides Copy / Quote / Edit, preventing per-paragraph `UITextInteraction` allocation churn
+    /// during 120Hz scrolling while keeping text selection enabled in standalone sheets.
+    var antigravityInlineTextSelectionEnabled: Bool {
+        get { self[AntigravityInlineTextSelectionEnabledKey.self] }
+        set { self[AntigravityInlineTextSelectionEnabledKey.self] = newValue }
     }
 }
 
@@ -137,6 +151,7 @@ public struct AntigravityMarkdownView: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.antigravityInspectArtifact) private var parentInspectArtifact
     @Environment(\.antigravityShowDesktopOnlyLinkNotice) private var parentShowDesktopOnlyLinkNotice
+    @Environment(\.antigravityInlineTextSelectionEnabled) private var inlineTextSelectionEnabled
 
     @State private var copiedRefLabel: String? = nil
     @State private var copyGeneration: Int = 0
@@ -196,12 +211,16 @@ public struct AntigravityMarkdownView: View {
         let blocks = MarkdownASTCache.parse(markdown)
         return VStack(alignment: .leading, spacing: 6) {
             if blocks.isEmpty {
-                Text(markdown)
+                let fallback = Text(markdown)
                     .font(.system(size: variant.baseFontSize))
                     .foregroundStyle(variant.textColor)
                     .lineSpacing(variant.lineSpacing)
                     .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                if inlineTextSelectionEnabled {
+                    fallback.textSelection(.enabled)
+                } else {
+                    fallback
+                }
             } else {
                 AntigravityMarkdownBlocksView(blocks: blocks, variant: variant, store: store)
             }
@@ -346,6 +365,7 @@ internal struct AntigravityMarkdownBlocksView: View {
                 lineSpacing: 2.5,
                 expandsToProposedWidth: variant.expandsParagraphWidth
             )
+            .equatable()
 
         case .paragraph(_, let inlines):
             RichMarkdownInlineBlockView(
@@ -356,6 +376,7 @@ internal struct AntigravityMarkdownBlocksView: View {
                 lineSpacing: variant.lineSpacing,
                 expandsToProposedWidth: variant.expandsParagraphWidth
             )
+            .equatable()
 
         case .listItem(_, let indentLevel, let marker, let inlines):
             let clampedIndent = min(max(0, indentLevel), 5)
@@ -373,6 +394,7 @@ internal struct AntigravityMarkdownBlocksView: View {
                     lineSpacing: max(3.0, variant.lineSpacing - 0.5),
                     expandsToProposedWidth: variant.expandsParagraphWidth
                 )
+                .equatable()
             }
             .padding(.leading, CGFloat(clampedIndent) * 16)
 

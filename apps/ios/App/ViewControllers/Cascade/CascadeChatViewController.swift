@@ -804,8 +804,8 @@ public struct CascadeChatViewController: View {
                 anchoredHiddenPrefixCount = expanded.hiddenPrefixCount
                 hiddenSuffixCount = nextHiddenSuffix
                 lastTotalDisplayItemCount = allItemIds.count
+                _ = store.completeLocalHistoryExpand(cascadeId: targetCascadeId)
             }
-            _ = store.completeLocalHistoryExpand(cascadeId: targetCascadeId)
             let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds &- prepStartNs) / 1_000_000.0
             store.historyPagingEngine.instrumentation.recordLocalPrepLatency(ms: elapsedMs)
 
@@ -948,6 +948,35 @@ public struct CascadeChatViewController: View {
                     pageSize: ChatTailWindowPolicy.defaultPageSize
                 )
             }
+        }
+
+        // O(1) mid-list fast-path: skip `evaluateStepWindowMetrics`, `currentPagingEnvironmentState`
+        // (and its cloud-runtime URL checks), and paging-engine evaluation on every scroll bucket
+        // when the viewport is strictly below all local/remote prefetch trigger thresholds.
+        let bufferedStepsHint = store.bufferedCachedStepsAboveLoaded(for: targetCid)
+        let hasRemoteOrBufferedPrefix = hasUnloadedServerHistoryPrefix || bufferedStepsHint > 0
+        let safeMidListThresholdPts: Double = hasRemoteOrBufferedPrefix
+            ? max(signals.viewportHeightPts * 5.6, 5_000.0)
+            : max(signals.viewportHeightPts * 3.2, 2_800.0)
+        let isTopStateAlreadyIdle = (store.historyPaginationTopStateByCascadeId[targetCid] ?? .idle) == .idle
+        let isFastDownwardReversal = signals.upwardVelocityPtsPerSec <= ChatHistoryPagingConstants.fastDownwardReversalVelocityPtsPerSec
+        let canSkipMidListPagingEval = !signals.isPullingPastTopEdge
+            && hiddenSuffixCount == 0
+            && signals.distanceToLocalTopPts > safeMidListThresholdPts
+            && (!hasRemoteOrBufferedPrefix || (isTopStateAlreadyIdle && !isFastDownwardReversal))
+        if canSkipMidListPagingEval {
+            let now = ProcessInfo.processInfo.systemUptime
+            let previous = scrollBookkeeping.lastHistorySample
+            let canSample = previous?.0 != targetCid || now - (previous?.1 ?? 0) >= 0.1
+            #if canImport(UIKit)
+            if canSample, signals.distanceToLocalTopPts > 5_000, signals.upwardVelocityPtsPerSec < 0,
+               !signals.isProgrammaticOrBottomSnap, signals.hasSettledInitialScroll,
+               let keep = scrollBookkeeping.timelineController?.historySafetyStep() {
+                scrollBookkeeping.lastHistorySample = (targetCid, now)
+                store.kmpEngine?.trimHistorySubscription(cascadeId: targetCid, keepFrom: keep)
+            }
+            #endif
+            return
         }
 
         let stepMetrics = store.evaluateStepWindowMetrics(
@@ -1526,11 +1555,12 @@ public struct CascadeChatViewController: View {
             let isTargetHostOnline,
             let isCloudConversation,
             let hasWorkspace,
-            let latestConversationalStepIndex,
-            let lastUserStepIndex,
+            let isHistoricalFork,
+            let isLastUserStep,
             let isForkingConversation,
             let showAssistantFooter,
-            let isLatestAssistantReply
+            let isLatestAssistantReply,
+            _
         ):
             CascadeStepCellView(
                 store: store,
@@ -1539,8 +1569,8 @@ public struct CascadeChatViewController: View {
                 isCloudConversation: isCloudConversation,
                 isTrailingItem: isTrailingItem,
                 precomputedHasWorkspace: hasWorkspace,
-                precomputedLatestConversationalStepIndex: latestConversationalStepIndex,
-                precomputedLastUserStepIndex: lastUserStepIndex,
+                precomputedIsHistoricalFork: isHistoricalFork,
+                precomputedIsLastUserStep: isLastUserStep,
                 showAssistantFooter: showAssistantFooter,
                 isLatestAssistantReply: isLatestAssistantReply,
                 onRequestRevert: {
@@ -2314,7 +2344,12 @@ public struct CascadeChatViewController: View {
                                     hiddenPrefixCount: hiddenPrefixCount,
                                     bufferedCachedSteps: bufferedCachedSteps
                                 )
+                                let hasExpandedEvidenceStepRow = renderedRows.contains(where: {
+                                    if case .evidenceStepRow = $0 { return true }
+                                    return false
+                                })
                                 let runCommandStepsByIndex: [Int: CascadeStep] = {
+                                    guard hasExpandedEvidenceStepRow else { return [:] }
                                     var map: [Int: CascadeStep] = [:]
                                     for s in store.activeSteps where s.runCommand != nil {
                                         map[s.stepIndex] = s
@@ -2342,6 +2377,14 @@ public struct CascadeChatViewController: View {
                                         let isFirstRow = (row.id == firstRenderedRowId)
                                         switch row {
                                         case .singleStep(let step, let isTrailingItem):
+                                            let isLatestReply = (step.id == latestAssistantReplyStepId)
+                                            let isHistoricalFork = latestConversationalStepIndex >= 0
+                                                && step.stepIndex < latestConversationalStepIndex
+                                            let isLastUserStep = lastUserStepIndex != nil
+                                                && step.stepIndex == lastUserStepIndex
+                                            let isInCurrentTurn = isLatestReply
+                                                || lastUserStepIndex == nil
+                                                || step.stepIndex > lastUserStepIndex!
                                             entries.append(
                                                 .singleStep(
                                                     step: step,
@@ -2351,11 +2394,12 @@ public struct CascadeChatViewController: View {
                                                     isTargetHostOnline: isCurrentTargetHostOnline,
                                                     isCloudConversation: isActiveSessionCloud,
                                                     hasWorkspace: activeWorkspaceHasUri,
-                                                    latestConversationalStepIndex: latestConversationalStepIndex,
-                                                    lastUserStepIndex: lastUserStepIndex,
+                                                    isHistoricalFork: isHistoricalFork,
+                                                    isLastUserStep: isLastUserStep,
                                                     isForkingConversation: store.isForkingConversation,
                                                     showAssistantFooter: assistantFooterEligibleStepIds.contains(step.id),
-                                                    isLatestAssistantReply: step.id == latestAssistantReplyStepId
+                                                    isLatestAssistantReply: isLatestReply,
+                                                    isInCurrentTurn: isInCurrentTurn
                                                 )
                                             )
                                         case .evidenceGroupHeader(
@@ -2641,6 +2685,10 @@ public struct CascadeChatViewController: View {
                                         .environment(\.antigravityShowDesktopOnlyLinkNotice) { kind in
                                             handleDesktopOnlyLink(kind)
                                         }
+                                        // Chat cells already provide native `.contextMenu` Copy/Quote/Edit;
+                                        // disable per-paragraph SwiftUI `.textSelection(.enabled)` so cell
+                                        // reuse never allocates/tears down `UITextInteraction` + gesture trees.
+                                        .environment(\.antigravityInlineTextSelectionEnabled, false)
                                         // `UIHostingConfiguration` cells don't inherit custom SwiftUI
                                         // environment, so forward the Duo profile for the 720pt readable measure.
                                         .antigravityReadableContentWidth()
@@ -5842,11 +5890,12 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         isTargetHostOnline: Bool,
         isCloudConversation: Bool,
         hasWorkspace: Bool,
-        latestConversationalStepIndex: Int?,
-        lastUserStepIndex: Int?,
+        isHistoricalFork: Bool,
+        isLastUserStep: Bool,
         isForkingConversation: Bool,
         showAssistantFooter: Bool,
-        isLatestAssistantReply: Bool
+        isLatestAssistantReply: Bool,
+        isInCurrentTurn: Bool
     )
     case evidenceGroupHeader(
         groupId: String,
@@ -5906,7 +5955,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         switch self {
         case .historyTopStatusSlot:
             return Self.historyTopStatusSlotId
-        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _):
+        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, _):
             return "\(step.id)-\(step.type.rawValue)"
         case .evidenceGroupHeader(let groupId, _, _, _, _, _, _, _, _, _, _):
             return groupId
@@ -5967,7 +6016,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return .evidenceRailChrome
         case .subagentWaiting, .queuedInlineSection:
             return .interactiveOrSpecial
-        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _):
+        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, _):
             if step.isWaitingForUser || step.effectiveRequestedInteraction != nil {
                 return .interactiveOrSpecial
             }
@@ -6026,8 +6075,29 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     private var dataSource: UICollectionViewDiffableDataSource<Int, String>!
     private var refreshControlInstance: AntigravityRefreshControl?
 
+    private struct PendingDeferredUpdate {
+        let cascadeId: String
+        let selectionGeneration: UInt64
+        let entries: [ChatTimelineEntry]
+        let renderFingerprint: Int
+        let expandedEvidenceGroupCount: Int
+        let topContentInset: CGFloat
+        let isPullToRefreshEnabled: Bool
+        let hiddenPrefixCount: Int
+        let hasUnloadedServerHistoryPrefix: Bool
+        let oldestLoadedStepIndex: Int
+        let firstRenderedItemId: String?
+        let liveLineItemId: String?
+        let isAutoScrollPinnedToBottom: Bool
+        let scrollToBottomNonce: Int
+        let hasSettledInitialScroll: Bool
+    }
+
     private var entriesById: [String: ChatTimelineEntry] = [:]
+    private var reuseKindById: [String: ChatTimelineEntry.CellReuseKind] = [:]
     private var currentItemIds: [String] = []
+    private var liveLineIndexPath: IndexPath?
+    private var pendingDeferredUpdate: PendingDeferredUpdate?
     private var lastCascadeId: String = ""
     private var lastSelectionGeneration: UInt64 = 0
     private var reportedFirstRowVisible = false
@@ -6140,7 +6210,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         let chromeRegistration = makeRegistration()
 
         dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: collectionView) { [weak self] collectionView, indexPath, itemId in
-            let reuseKind = self?.entriesById[itemId]?.reuseKind ?? .interactiveOrSpecial
+            let reuseKind = self?.reuseKindById[itemId] ?? .interactiveOrSpecial
             let registration: UICollectionView.CellRegistration<UICollectionViewCell, String>
             switch reuseKind {
             case .userPrompt:
@@ -6340,6 +6410,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         // re-invoke `updateUIViewController` without altering the active timeline.
         if !didSwitchCascade
             && !didRequestExplicitScroll
+            && pendingDeferredUpdate == nil
             && !currentItemIds.isEmpty
             && renderFingerprint == lastRenderFingerprint
             && entries.count == currentItemIds.count {
@@ -6347,9 +6418,52 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             return
         }
 
+        // Scroll-time tail update deferral (mirrors Android `ChatScrollLiveUpdateGate`):
+        // While the user is actively dragging or flinging through history (`!isAutoScrollPinnedToBottom`),
+        // defer pure tail streaming snapshot applies (`dataSource.apply` + `layoutIfNeeded`) until
+        // scrolling settles so live streaming ticks never stutter 120Hz scrolling. Never defer
+        // conversation switches, explicit scroll-to-bottom, group expansions, or top history prepends.
+        let isActivelyScrolling = isUserDragging
+            || (collectionView?.isDragging == true)
+            || (collectionView?.isDecelerating == true)
+        let firstContentIdBefore = currentItemIds.first(where: { $0 != ChatTimelineEntry.historyTopStatusSlotId })
+        let firstContentIdIncoming = entries.first(where: { $0.isContentRow })?.id
+        let isPureTailUpdateWhileScrolling = isActivelyScrolling
+            && !isAutoScrollPinnedToBottom
+            && !didSwitchCascade
+            && !didRequestExplicitScroll
+            && !didExpandEvidenceGroup
+            && !currentItemIds.isEmpty
+            && !boundaryChanged
+            && firstContentIdBefore != nil
+            && firstContentIdBefore == firstContentIdIncoming
+            && entries.count >= currentItemIds.count
+        if isPureTailUpdateWhileScrolling {
+            pendingDeferredUpdate = PendingDeferredUpdate(
+                cascadeId: cascadeId,
+                selectionGeneration: selectionGeneration,
+                entries: entries,
+                renderFingerprint: renderFingerprint,
+                expandedEvidenceGroupCount: expandedEvidenceGroupCount,
+                topContentInset: topContentInset,
+                isPullToRefreshEnabled: isPullToRefreshEnabled,
+                hiddenPrefixCount: hiddenPrefixCount,
+                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+                oldestLoadedStepIndex: oldestLoadedStepIndex,
+                firstRenderedItemId: firstRenderedItemId,
+                liveLineItemId: liveLineItemId,
+                isAutoScrollPinnedToBottom: isAutoScrollPinnedToBottom,
+                scrollToBottomNonce: scrollToBottomNonce,
+                hasSettledInitialScroll: hasSettledInitialScroll
+            )
+            return
+        }
+        pendingDeferredUpdate = nil
+
         var newIds: [String] = []
         newIds.reserveCapacity(entries.count)
         var newEntriesById: [String: ChatTimelineEntry] = Dictionary(minimumCapacity: entries.count)
+        var newReuseKindById: [String: ChatTimelineEntry.CellReuseKind] = Dictionary(minimumCapacity: entries.count)
         var duplicateUiCount = 0
         var hasContentEntry = false
         var hasReadableBodyEntry = false
@@ -6363,6 +6477,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             }
             newIds.append(entry.id)
             newEntriesById[entry.id] = entry
+            newReuseKindById[entry.id] = entry.reuseKind
             switch entry {
             case .evidenceGroupHeader(_, _, let hasActiveStep, _, _, let resolvedOutcome, _, let isTrailingItem, _, _, _):
                 hasContentEntry = true
@@ -6371,7 +6486,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 }
             case .evidenceStepRow:
                 hasContentEntry = true
-            case .singleStep(let step, _, _, _, _, _, _, _, let lastUserStepIndex, _, _, let isLatestAssistantReply):
+            case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, let isInCurrentTurn):
                 hasContentEntry = true
                 let hasBody = CascadeTimelineCompleteness.hasReadableBodyStep(step)
                 if hasBody {
@@ -6380,11 +6495,8 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 } else if step.hasReadableConversationText {
                     hasReadableContentEntry = true
                 }
-                if CascadeTimelineCompleteness.isAgentReplyBodyStep(step) {
-                    let isInCurrentTurn = isLatestAssistantReply || lastUserStepIndex == nil || step.stepIndex > lastUserStepIndex!
-                    if isInCurrentTurn {
-                        hasLatestReplyEntry = true
-                    }
+                if CascadeTimelineCompleteness.isAgentReplyBodyStep(step), isInCurrentTurn {
+                    hasLatestReplyEntry = true
                 }
                 if step.isErrorMessageStep || step.status == .error || step.status == .cancelled {
                     hasTerminalOutcomeEntry = true
@@ -6410,7 +6522,11 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         let previousIds = self.currentItemIds
 
         self.entriesById = newEntriesById
+        self.reuseKindById = newReuseKindById
         self.currentItemIds = newIds
+        self.liveLineIndexPath = liveLineItemId.flatMap { targetId in
+            newIds.lastIndex(of: targetId).map { IndexPath(item: $0, section: 0) }
+        }
         if didSwitchCascade {
             if !lastCascadeId.isEmpty {
                 onVisibilityMilestone?(lastCascadeId, "leave")
@@ -6666,6 +6782,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         }
         if !isFingerOnList && isUserDragging {
             isUserDragging = false
+            flushDeferredUpdateIfNeeded()
             if isUpdatingFromSwiftUI {
                 Task { @MainActor [weak self] in
                     guard let self, !self.isUserDragging else { return }
@@ -6796,7 +6913,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                     reportedVisibleContent = true
                     onFirstVisibleContent?(lastCascadeId)
                 }
-            case .singleStep(let step, _, _, _, _, _, _, _, let lastUserStepIndex, _, _, let isLatestAssistantReply):
+            case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, let isInCurrentTurn):
                 if !reportedFirstRowVisible {
                     reportedFirstRowVisible = true
                     onVisibilityMilestone?(lastCascadeId, "visible")
@@ -6814,12 +6931,9 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                     reportedReadableContent = true
                     onFirstReadableContent?(lastCascadeId)
                 }
-                if !reportedLatestReplyVisible && CascadeTimelineCompleteness.isAgentReplyBodyStep(step) {
-                    let isInCurrentTurn = isLatestAssistantReply || lastUserStepIndex == nil || step.stepIndex > lastUserStepIndex!
-                    if isInCurrentTurn {
-                        reportedLatestReplyVisible = true
-                        onVisibilityMilestone?(lastCascadeId, "latestReplyVisible")
-                    }
+                if !reportedLatestReplyVisible && CascadeTimelineCompleteness.isAgentReplyBodyStep(step) && isInCurrentTurn {
+                    reportedLatestReplyVisible = true
+                    onVisibilityMilestone?(lastCascadeId, "latestReplyVisible")
                 }
                 if !reportedTerminalOutcomeVisible && (step.isErrorMessageStep || step.status == .error || step.status == .cancelled) {
                     reportedTerminalOutcomeVisible = true
@@ -6880,10 +6994,11 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         }
 
         let liveVisible: Bool = {
-            guard let liveId = liveLineItemId else { return false }
-            guard let idxPath = dataSource?.indexPath(for: liveId) else { return false }
-            guard let attrs = collectionView.layoutAttributesForItem(at: idxPath) else {
-                return isAutoScrollPinnedToBottom
+            guard liveLineItemId != nil, let idxPath = liveLineIndexPath else { return false }
+            // O(1) visible-cell lookup instead of calling `collectionView.layoutAttributesForItem`
+            // on the trailing row at 120Hz when scrolled screens away from the bottom.
+            guard let cell = collectionView.cellForItem(at: idxPath) else {
+                return false
             }
             let visibleRect = CGRect(
                 x: collectionView.contentOffset.x,
@@ -6891,7 +7006,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 width: collectionView.bounds.width,
                 height: max(1, collectionView.bounds.height - collectionView.adjustedContentInset.top - collectionView.adjustedContentInset.bottom)
             )
-            return attrs.frame.intersects(visibleRect)
+            return cell.frame.intersects(visibleRect)
         }()
         if lastReportedLiveLineVisible != liveVisible {
             lastReportedLiveLineVisible = liveVisible
@@ -6933,7 +7048,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
               let id = dataSource?.itemIdentifier(for: path),
               let entry = entriesById[id] else { return nil }
         switch entry {
-        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _),
+        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, _),
              .evidenceStepRow(_, let step, _, _, _, _),
              .evidenceWaitingRow(_, let step, _):
             return step.stepIndex
@@ -7053,11 +7168,34 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         emitQuantizedScrollSignalsIfNeeded(scrollView, forceEmit: false)
     }
 
+    private func flushDeferredUpdateIfNeeded() {
+        guard let pending = pendingDeferredUpdate else { return }
+        pendingDeferredUpdate = nil
+        update(
+            cascadeId: pending.cascadeId,
+            selectionGeneration: pending.selectionGeneration,
+            entries: pending.entries,
+            renderFingerprint: pending.renderFingerprint,
+            expandedEvidenceGroupCount: pending.expandedEvidenceGroupCount,
+            topContentInset: pending.topContentInset,
+            isPullToRefreshEnabled: pending.isPullToRefreshEnabled,
+            hiddenPrefixCount: pending.hiddenPrefixCount,
+            hasUnloadedServerHistoryPrefix: pending.hasUnloadedServerHistoryPrefix,
+            oldestLoadedStepIndex: pending.oldestLoadedStepIndex,
+            firstRenderedItemId: pending.firstRenderedItemId,
+            liveLineItemId: pending.liveLineItemId,
+            isAutoScrollPinnedToBottom: isAutoScrollPinnedToBottom,
+            scrollToBottomNonce: pending.scrollToBottomNonce,
+            hasSettledInitialScroll: pending.hasSettledInitialScroll
+        )
+    }
+
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         if !decelerate {
             isUserDragging = false
             onUserScrollingChanged?(false)
             updatePinnedFromCurrentOffset()
+            flushDeferredUpdateIfNeeded()
             emitQuantizedScrollSignalsIfNeeded(scrollView, forceEmit: true)
         }
     }
@@ -7067,6 +7205,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         onUserScrollingChanged?(false)
         updatePinnedFromCurrentOffset()
         velocitySmoother.reset()
+        flushDeferredUpdateIfNeeded()
         emitQuantizedScrollSignalsIfNeeded(scrollView, forceEmit: true)
     }
 
@@ -7106,7 +7245,9 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
     private func makeCellConfigurator() -> @MainActor (UICollectionViewCell, ChatTimelineEntry) -> Void {
         let builder = cellContent
         return { cell, entry in
-            cell.backgroundConfiguration = UIBackgroundConfiguration.clear()
+            if cell.backgroundConfiguration == nil {
+                cell.backgroundConfiguration = UIBackgroundConfiguration.clear()
+            }
             // Keep `.id(entry.id)` ONLY on rare stateful approval/error/workflow cards so local
             // form state never leaks; omit `.id` on standard message/markdown/evidence cells so
             // `UIHostingContentView` reuses its SwiftUI ViewGraph and inline WebViews in place.

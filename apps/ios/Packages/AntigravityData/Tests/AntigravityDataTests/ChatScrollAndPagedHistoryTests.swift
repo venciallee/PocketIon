@@ -2553,4 +2553,144 @@ struct ChatScrollAndPagedHistoryTests {
             Issue.record("Unexpected error type: \(error)")
         }
     }
+
+    @Test("setHistoryPaginationTopState skips observation invalidation for non-visual bookkeeping changes")
+    @MainActor
+    func setHistoryPaginationTopStateSkipsObservationForNonVisualBookkeeping() {
+        let host = RemoteHostInstance(
+            instanceId: "demo-host-obs",
+            hostname: "Demo",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://example.org")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(activeHost: host, createInitialRPCClient: false)
+        let cid = "cas-top-state-obs"
+
+        final class FlagBox: @unchecked Sendable { var value = false }
+
+        let nonVisualNotified = FlagBox()
+        withObservationTracking {
+            _ = store.historyPaginationTopState(for: cid)
+        } onChange: {
+            nonVisualNotified.value = true
+        }
+
+        let bookkeepingOnly = HistoryPaginationTopState(
+            phase: .idle,
+            isAtTopBoundary: true,
+            isSilentPrefetchInFlight: true,
+            isLocalExpandPending: true,
+            localExpandStartedAtMonotonicMs: 12_345
+        )
+        store.setHistoryPaginationTopState(bookkeepingOnly, for: cid)
+        #expect(!nonVisualNotified.value)
+        #expect(store.historyPaginationTopState(for: cid) == bookkeepingOnly)
+
+        let visualNotified = FlagBox()
+        withObservationTracking {
+            _ = store.historyPaginationTopState(for: cid)
+        } onChange: {
+            visualNotified.value = true
+        }
+
+        let delayedLoading = HistoryPaginationTopState(
+            phase: .loadingLocalDelayed,
+            isAtTopBoundary: true,
+            isLocalExpandPending: true,
+            localExpandStartedAtMonotonicMs: 12_345
+        )
+        store.setHistoryPaginationTopState(delayedLoading, for: cid)
+        #expect(visualNotified.value)
+        #expect(store.historyPaginationTopState(for: cid).phase == HistoryPaginationPhase.loadingLocalDelayed)
+
+        let clearNotified = FlagBox()
+        withObservationTracking {
+            _ = store.historyPaginationTopState(for: cid)
+        } onChange: {
+            clearNotified.value = true
+        }
+        store.setHistoryPaginationTopState(.idle, for: cid)
+        #expect(clearNotified.value)
+        #expect(store.historyPaginationTopState(for: cid) == .idle)
+    }
+
+    @Test("syncSubagentWaitingStepsFromSummaries fast-paths empty waiting lists and tracks active waiting steps")
+    @MainActor
+    func syncSubagentWaitingStepsFastPathAndParity() {
+        let host = RemoteHostInstance(
+            instanceId: "demo-host-subagent",
+            hostname: "Demo",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://example.org")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(activeHost: host, createInitialRPCClient: false)
+        let cid = "cas-subagent-fastpath"
+        let emptySummary = CascadeSummary(
+            cascadeId: cid,
+            title: "Demo Chat",
+            projectSlug: "demo",
+            workspaceUri: "file:///Users/dev/demo",
+            status: .inProgress,
+            stepCount: 2,
+            updatedAt: Date(timeIntervalSince1970: 1_750_000_000)
+        )
+        store.syncSubagentWaitingStepsFromSummaries([emptySummary])
+        #expect(store.pendingSubagentWaitingStepsByCascadeId[cid] == nil)
+
+        let waitingStep = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 3,
+            type: .runCommand,
+            status: .waiting,
+            requestedInteraction: RequestedInteraction(kind: .runCommand)
+        )
+        var summaryWithWait = emptySummary
+        summaryWithWait.pendingWaitingSteps = [waitingStep]
+        store.syncSubagentWaitingStepsFromSummaries([summaryWithWait])
+        #expect(store.pendingSubagentWaitingStepsByCascadeId[cid]?.count == 1)
+
+        var doneSummary = emptySummary
+        doneSummary.status = .done
+        doneSummary.pendingWaitingSteps = []
+        store.syncSubagentWaitingStepsFromSummaries([doneSummary])
+        #expect(store.pendingSubagentWaitingStepsByCascadeId[cid] == nil)
+    }
+
+    @Test("AntigravityMarkdownParser prewarmCache and inline embed fast-path preserve case-insensitive tags")
+    func markdownParserPrewarmAndInlineEmbedParity() {
+        let cid = "cas-md-prewarm"
+        let steps: [CascadeStep] = (0..<80).flatMap { round -> [CascadeStep] in
+            let base = round * 2
+            return [
+                CascadeStep(
+                    cascadeId: cid,
+                    stepIndex: base,
+                    type: .userInput,
+                    status: .done,
+                    userInput: "Round \(round) plain prompt without angle brackets"
+                ),
+                CascadeStep(
+                    cascadeId: cid,
+                    stepIndex: base + 1,
+                    type: .plannerResponse,
+                    status: .done,
+                    plannerResponse: PlannerResponsePayload(
+                        response: "Updated `RichMarkdownInlineBlockView` and `ChatTimelineViewController` in round \(round)."
+                    )
+                )
+            ]
+        }
+        AntigravityMarkdownParser.prewarmCache(for: steps, maxSteps: 128)
+
+        let plainBlocks = AntigravityMarkdownParser.parse("Updated `RichMarkdownInlineBlockView` and `ChatTimelineViewController` in round 79.")
+        #expect(plainBlocks.count == 1)
+
+        let embedBlocks = AntigravityMarkdownParser.parse(
+            "Before text\n<AGENT-EMBED src=\"file:///Users/dev/demo.html\"></AGENT-EMBED>\n<PLUGIN-CARD catalog-id=\"demo/card\"></PLUGIN-CARD>"
+        )
+        #expect(embedBlocks.contains { if case .agentEmbed = $0 { return true }; return false })
+        #expect(embedBlocks.contains { if case .pluginCard = $0 { return true }; return false })
+    }
 }

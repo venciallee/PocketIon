@@ -10,7 +10,7 @@ import UIKit
 // synchronous CPU `CALayer` backing-store rasterization, and `NSNotificationCenter` teardown hitches
 // during fast chat scrolling while keeping pure clipboard copy (zero `U+200A`) and native `openURL` links.
 
-internal struct RichMarkdownInlineBlockView: View {
+internal struct RichMarkdownInlineBlockView: View, Equatable {
     let inlines: [MarkdownInline]
     let baseSize: CGFloat
     let baseWeight: Font.Weight
@@ -21,6 +21,18 @@ internal struct RichMarkdownInlineBlockView: View {
     let maxLayoutWidth: CGFloat?
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.antigravityInlineTextSelectionEnabled) private var inlineTextSelectionEnabled
+
+    nonisolated static func == (lhs: RichMarkdownInlineBlockView, rhs: RichMarkdownInlineBlockView) -> Bool {
+        lhs.baseSize == rhs.baseSize
+            && lhs.baseWeight == rhs.baseWeight
+            && lhs.defaultColor == rhs.defaultColor
+            && lhs.lineSpacing == rhs.lineSpacing
+            && lhs.textAlignment == rhs.textAlignment
+            && lhs.expandsToProposedWidth == rhs.expandsToProposedWidth
+            && lhs.maxLayoutWidth == rhs.maxLayoutWidth
+            && lhs.inlines == rhs.inlines
+    }
 
     init(
         inlines: [MarkdownInline],
@@ -52,8 +64,7 @@ internal struct RichMarkdownInlineBlockView: View {
 
     var body: some View {
         let needsPills = MarkdownInline.requiresPillLayoutManager(inlines)
-        let hasInlinePRLinks = MarkdownInline.containsGitHubPullRequestLink(inlines)
-        Group {
+        let styled = Group {
             if needsPills {
                 SwiftUIInlinePillTextBuilder.buildCached(
                     inlines,
@@ -62,7 +73,7 @@ internal struct RichMarkdownInlineBlockView: View {
                     defaultColor: defaultColor
                 )
                 .textRenderer(InlinePillTextRenderer(colorScheme: colorScheme))
-            } else if hasInlinePRLinks {
+            } else if MarkdownInline.containsGitHubPullRequestLink(inlines) {
                 SwiftUIInlinePillTextBuilder.buildCached(
                     inlines,
                     baseSize: baseSize,
@@ -87,7 +98,12 @@ internal struct RichMarkdownInlineBlockView: View {
             maxWidth: maxLayoutWidth ?? (expandsToProposedWidth ? .infinity : nil),
             alignment: frameAlignment
         )
-        .textSelection(.enabled)
+
+        if inlineTextSelectionEnabled {
+            styled.textSelection(.enabled)
+        } else {
+            styled
+        }
     }
 }
 
@@ -229,7 +245,7 @@ internal struct InlinePillTextRenderer: TextRenderer {
                 width: max(1.0, (maxX - minX) + metrics.leftOutset + metrics.rightOutset),
                 height: max(1.0, (maxY - minY) + metrics.verticalOutset * 2.0)
             )
-            let pillPath = Path(roundedRect: pillRect, cornerRadius: metrics.cornerRadius, style: .continuous)
+            let pillPath = Path(roundedRect: pillRect, cornerRadius: metrics.cornerRadius, style: .circular)
             ctx.fill(pillPath, with: .color(metrics.fillColor))
             if metrics.borderWidth > 0 {
                 ctx.stroke(pillPath, with: .color(metrics.borderColor), lineWidth: metrics.borderWidth)
