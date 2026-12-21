@@ -759,6 +759,27 @@ final class AntigravityV233Tests: XCTestCase {
         XCTAssertEqual(prs[0].number, 42)
         XCTAssertEqual(prs[0].state, .unknown, "Extracted PR links must start as .unknown until live status is verified")
 
+        XCTAssertTrue(AntigravityMarkdownParser.isGitHubPullRequestURL("https://github.com/acme/demo-app/pull/650"))
+        XCTAssertTrue(AntigravityMarkdownParser.isGitHubPullRequestURL("https://github.com/acme/demo-app/pull/650/files"))
+        XCTAssertTrue(AntigravityMarkdownParser.isGitHubPullRequestURL("https://github.com/acme/demo-app/pull/650#issuecomment-1"))
+        XCTAssertTrue(AntigravityMarkdownParser.isGitHubPullRequestURL("http://GITHUB.COM/acme/demo.app/pull/42?w=1"))
+        XCTAssertFalse(AntigravityMarkdownParser.isGitHubPullRequestURL("https://github.com/acme/demo-app/issues/650"))
+        XCTAssertFalse(AntigravityMarkdownParser.isGitHubPullRequestURL("https://github.com/acme/demo-app/actions/runs/12345"))
+        XCTAssertFalse(AntigravityMarkdownParser.isGitHubPullRequestURL("https://example.com/?next=https://github.com/acme/demo-app/pull/650"))
+        XCTAssertFalse(AntigravityMarkdownParser.isGitHubPullRequestURL("https://github.com/acme/demo-app/pull/abc"))
+
+        let prNodes: [MarkdownInline] = [
+            .text("Merged "),
+            .strong([.link(label: [.text("#650")], destination: "https://github.com/acme/demo-app/pull/650")]),
+            .text(" cleanly."),
+        ]
+        XCTAssertTrue(MarkdownInline.containsGitHubPullRequestLink(prNodes))
+        let nonPrNodes: [MarkdownInline] = [
+            .text("See "),
+            .link(label: [.text("issue #650")], destination: "https://github.com/acme/demo-app/issues/650"),
+        ]
+        XCTAssertFalse(MarkdownInline.containsGitHubPullRequestLink(nonPrNodes))
+
         let ipynb = """
         {
           "metadata": { "kernelspec": { "display_name": "Python 3.11" } },

@@ -52,6 +52,7 @@ internal struct RichMarkdownInlineBlockView: View {
 
     var body: some View {
         let needsPills = MarkdownInline.requiresPillLayoutManager(inlines)
+        let hasInlinePRLinks = MarkdownInline.containsGitHubPullRequestLink(inlines)
         Group {
             if needsPills {
                 SwiftUIInlinePillTextBuilder.buildCached(
@@ -61,6 +62,13 @@ internal struct RichMarkdownInlineBlockView: View {
                     defaultColor: defaultColor
                 )
                 .textRenderer(InlinePillTextRenderer(colorScheme: colorScheme))
+            } else if hasInlinePRLinks {
+                SwiftUIInlinePillTextBuilder.buildCached(
+                    inlines,
+                    baseSize: baseSize,
+                    baseWeight: baseWeight,
+                    defaultColor: defaultColor
+                )
             } else {
                 Text(
                     MarkdownInlineBuilder.buildCached(
@@ -358,6 +366,7 @@ internal enum SwiftUIInlinePillTextBuilder {
         var tightLeading: Bool = false
         var tightTrailing: Bool = false
         var trailingKern: CGFloat = 0
+        var leadingGitHubPRIcon: Bool = false
     }
 
     private struct CacheKey: Hashable {
@@ -425,6 +434,14 @@ internal enum SwiftUIInlinePillTextBuilder {
 
         for run in runs {
             guard !run.text.isEmpty else { continue }
+            if run.leadingGitHubPRIcon {
+                fragments.append(
+                    Text(Image(systemName: "arrow.triangle.pull"))
+                        .font(.system(size: max(10, baseSize * 0.78), weight: .medium))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .kerning(2.0)
+                )
+            }
             if let groupId = run.pillGroupId, let kind = run.pillKind {
                 appendPillFragments(
                     run: run,
@@ -531,7 +548,12 @@ internal enum SwiftUIInlinePillTextBuilder {
                 var linkStyle = style
                 linkStyle.linkDestination = destination
                 linkStyle.linkLabel = labelNodes.map(\.plainText).joined()
+                let startCount = runs.count
                 flattenNodes(labelNodes, style: linkStyle, nextGroupId: &nextGroupId, into: &runs)
+                if AntigravityMarkdownParser.isGitHubPullRequestURL(destination),
+                   runs.count > startCount {
+                    runs[startCount].leadingGitHubPRIcon = true
+                }
 
             case .inlineMath(let latex):
                 let rendered = MarkdownMathNormalizer.prettify(latex)
@@ -915,7 +937,11 @@ internal enum UIKitInlineAttributedBuilder {
             case .superscript(let text), .subscriptText(let text):
                 let font = UIFont.systemFont(ofSize: max(10.0, baseSize * 0.72), weight: isBold ? .semibold : .medium)
                 output.append(NSAttributedString(string: text, attributes: [.font: font]))
-            case .link(let labelNodes, _):
+            case .link(let labelNodes, let destination):
+                if AntigravityMarkdownParser.isGitHubPullRequestURL(destination) {
+                    let iconFont = UIFont.systemFont(ofSize: max(10.0, baseSize * 0.78), weight: .medium)
+                    output.append(NSAttributedString(string: "⑂ ", attributes: [.font: iconFont]))
+                }
                 output.append(buildMeasurementAttributedString(labelNodes, baseSize: baseSize, baseWeight: baseWeight, isBold: isBold, isCode: isCode, isKbd: isKbd))
             case .inlineMath(let latex):
                 let font = UIFont.systemFont(ofSize: max(12.5, baseSize - 0.5), weight: isBold ? .semibold : .regular)

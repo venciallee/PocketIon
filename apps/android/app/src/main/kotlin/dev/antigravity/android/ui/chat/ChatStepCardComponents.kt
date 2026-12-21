@@ -69,7 +69,6 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Merge
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PriorityHigh
@@ -232,8 +231,6 @@ internal fun CascadeStepItemView(
     isDockedLiveApproval: Boolean = false,
     isBackendOnline: Boolean = false,
     onFlushQueuedOutbox: () -> Unit = {},
-    resolvePullRequest: (GitHubPullRequestInfo) -> GitHubPullRequestInfo = { it },
-    onResolvePullRequests: (List<GitHubPullRequestInfo>) -> Unit = {},
     onOpenPullRequest: (GitHubPullRequestInfo) -> Unit = {},
     showFooterActions: Boolean = false,
     selectedFeedback: MessageFeedbackKind? = null,
@@ -582,8 +579,6 @@ internal fun CascadeStepItemView(
                     isThinkingExpanded = isThinkingExpanded,
                     onToggleThinking = onToggleThinking,
                     onOpenPlanReview = onOpenPlanReview,
-                    resolvePullRequest = resolvePullRequest,
-                    onResolvePullRequests = onResolvePullRequests,
                     onOpenPullRequest = onOpenPullRequest,
                     showFooterActions = showFooterActions,
                     selectedFeedback = selectedFeedback,
@@ -671,19 +666,6 @@ internal fun formatChatRelativeTime(
     }
     val sdf = SimpleDateFormat("MMM d", Locale.getDefault())
     return sdf.format(Date(epochMs))
-}
-
-internal fun githubPrStateAccentColor(
-    normalizedState: String,
-    statusDone: Color,
-    statusError: Color,
-    inkSecondary: Color,
-    mergedAccent: Color = AntigravityDesignTokens.extendedColors(darkTheme = true).slotViolet,
-): Color = when (normalizedState) {
-    "OPEN" -> statusDone
-    "MERGED" -> mergedAccent
-    "CLOSED" -> statusError
-    else -> inkSecondary
 }
 
 // ---------------------------------------------------------------------------
@@ -3353,8 +3335,6 @@ private fun PlannerResponseStepView(
     isThinkingExpanded: Boolean,
     onToggleThinking: () -> Unit,
     onOpenPlanReview: () -> Unit,
-    resolvePullRequest: (GitHubPullRequestInfo) -> GitHubPullRequestInfo = { it },
-    onResolvePullRequests: (List<GitHubPullRequestInfo>) -> Unit = {},
     onOpenPullRequest: (GitHubPullRequestInfo) -> Unit = {},
     showFooterActions: Boolean = false,
     selectedFeedback: MessageFeedbackKind? = null,
@@ -3393,15 +3373,7 @@ private fun PlannerResponseStepView(
     val isStreamingThought = isStepActivelyStreaming && planner.response.isBlank()
     val seconds = planner.thinkingDurationSeconds?.toInt()
     val thoughtTag = if (seconds == 14) "row-thought-14s" else "row-thought-${step.stepIndex}"
-    val extractedPrs = remember(planner.response) {
-        AntigravityMarkdownParser.extractGitHubPRLinks(planner.response)
-    }
-    val prKeys = remember(extractedPrs) { extractedPrs.joinToString(",") { it.canonicalKey } }
-    LaunchedEffect(prKeys) {
-        if (extractedPrs.isNotEmpty()) {
-            onResolvePullRequests(extractedPrs)
-        }
-    }
+    val uriHandler = LocalUriHandler.current
 
     val thoughtChevronRotation by animateFloatAsState(
         targetValue = if (isThinkingExpanded) 180f else 0f,
@@ -3522,6 +3494,14 @@ private fun PlannerResponseStepView(
                 PocketIonMarkdownContentView(
                     markdown = planner.response,
                     modifier = Modifier.fillMaxWidth(),
+                    onLinkClick = { target ->
+                        val trimmed = target.trim()
+                        AntigravityMarkdownParser.extractGitHubPRLinks(trimmed).firstOrNull()?.let(onOpenPullRequest)
+                        val lower = trimmed.lowercase()
+                        if (lower.startsWith("https://") || lower.startsWith("http://") || lower.startsWith("mailto:")) {
+                            runCatching { uriHandler.openUri(trimmed) }
+                        }
+                    },
                 )
                 if (!isLatestAssistantReply && !isStepActivelyStreaming) {
                     DropdownMenu(
@@ -3805,14 +3785,6 @@ private fun PlannerResponseStepView(
             }
         }
 
-        if (extractedPrs.isNotEmpty()) {
-            val resolvedPrs = extractedPrs.map(resolvePullRequest)
-            GitHubPRStatusPillsRow(
-                pullRequests = resolvedPrs,
-                onOpenPullRequest = onOpenPullRequest,
-            )
-        }
-
         // Implementation Plan Artifact Card (Board 088)
         if (planner.referencedFiles.any { it.contains("plan", ignoreCase = true) }) {
             Surface(
@@ -3857,64 +3829,6 @@ private fun PlannerResponseStepView(
                         tint = colors.inkMuted,
                         modifier = Modifier.size(18.dp),
                     )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun GitHubPRStatusPillsRow(
-    pullRequests: List<GitHubPullRequestInfo>,
-    onOpenPullRequest: (GitHubPullRequestInfo) -> Unit,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        pullRequests.forEach { pr ->
-            val state = pr.state.uppercase()
-            val accent = githubPrStateAccentColor(
-                normalizedState = state,
-                statusDone = colors.statusDone,
-                statusError = colors.statusError,
-                inkSecondary = colors.inkSecondary,
-                mergedAccent = colors.slotViolet,
-            )
-            Surface(
-                onClick = { onOpenPullRequest(pr) },
-                shape = CircleShape,
-                color = colors.surfaceElevated,
-                border = BorderStroke(1.dp, colors.cardBorder),
-                shadowElevation = 0.dp,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Merge,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Text(
-                        text = "#${pr.number}",
-                        style = style.typography.mono.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                        color = colors.inkReading,
-                    )
-                    if (state != "UNKNOWN") {
-                        Text(
-                            text = state,
-                            style = style.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = accent,
-                        )
-                    }
                 }
             }
         }

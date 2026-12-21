@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -26,6 +27,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckBox
@@ -55,6 +58,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -63,6 +69,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
@@ -363,10 +371,19 @@ private fun PocketIonMarkdownBlockItem(
             val annotated = remember(block.inlines, colors, onLinkClick, codeSize) {
                 buildPocketIonInlineAnnotatedString(block.inlines, colors, onLinkClick, codeSize)
             }
+            val inlineContent = if (annotated.hasGitHubPrInlineIcons()) {
+                rememberGitHubPrInlineContent(
+                    iconTint = colors.inkSecondary,
+                    fontSizeSp = headingStyle.fontSize.value,
+                )
+            } else {
+                emptyMap()
+            }
             Text(
                 text = annotated,
                 style = headingStyle,
                 color = colors.inkReading,
+                inlineContent = inlineContent,
             )
         }
 
@@ -374,10 +391,19 @@ private fun PocketIonMarkdownBlockItem(
             val annotated = remember(block.inlines, colors, onLinkClick, inlineCodeSize) {
                 buildPocketIonInlineAnnotatedString(block.inlines, colors, onLinkClick, inlineCodeSize)
             }
+            val inlineContent = if (annotated.hasGitHubPrInlineIcons()) {
+                rememberGitHubPrInlineContent(
+                    iconTint = colors.inkSecondary,
+                    fontSizeSp = bodyStyle.fontSize.value,
+                )
+            } else {
+                emptyMap()
+            }
             Text(
                 text = annotated,
                 style = bodyStyle,
                 color = bodyColor,
+                inlineContent = inlineContent,
             )
         }
 
@@ -467,10 +493,19 @@ private fun PocketIonMarkdownBlockItem(
                 val annotated = remember(block.inlines, colors, onLinkClick, inlineCodeSize) {
                     buildPocketIonInlineAnnotatedString(block.inlines, colors, onLinkClick, inlineCodeSize)
                 }
+                val inlineContent = if (annotated.hasGitHubPrInlineIcons()) {
+                    rememberGitHubPrInlineContent(
+                        iconTint = colors.inkSecondary,
+                        fontSizeSp = bodyStyle.fontSize.value,
+                    )
+                } else {
+                    emptyMap()
+                }
                 Text(
                     text = annotated,
                     style = bodyStyle,
                     color = if (isCompletedTask) colors.inkSecondary else bodyColor,
+                    inlineContent = inlineContent,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -659,15 +694,37 @@ fun PocketIonMarkdownTableCard(
             }
         }
     }
-    val columnWidths = remember(tableWidthCacheKey, headerTexts, rowTexts, density) {
+    val hasTablePrIcons = remember(headerTexts, rowTexts) {
+        headerTexts.any { it.hasGitHubPrInlineIcons() } ||
+            rowTexts.any { row -> row.any { it.hasGitHubPrInlineIcons() } }
+    }
+    val tableHeaderInlineContent = if (hasTablePrIcons) {
+        rememberGitHubPrInlineContent(iconTint = colors.inkSecondary, fontSizeSp = headerStyle.fontSize.value)
+    } else {
+        emptyMap()
+    }
+    val tableCellInlineContent = if (hasTablePrIcons) {
+        rememberGitHubPrInlineContent(iconTint = colors.inkSecondary, fontSizeSp = cellStyle.fontSize.value)
+    } else {
+        emptyMap()
+    }
+    val columnWidths = remember(tableWidthCacheKey, headerTexts, rowTexts, density, hasTablePrIcons) {
+        val headerPlaceholder = githubPrInlineIconPlaceholder(headerStyle.fontSize.value)
+        val cellPlaceholder = githubPrInlineIconPlaceholder(cellStyle.fontSize.value)
         AndroidMarkdownTableWidthCache.getOrCompute(tableWidthCacheKey) {
             List(columnCount) { col ->
-                val headerW = measureAnnotatedWidthPx(textMeasurer, headerTexts[col], headerStyle)
+                val headerW = measureAnnotatedWidthPx(
+                    textMeasurer = textMeasurer,
+                    text = headerTexts[col],
+                    style = headerStyle,
+                    placeholders = headerTexts[col].githubPrIconPlaceholderRanges(headerPlaceholder),
+                )
                 val bodyW = rowTexts.maxOfOrNull { row ->
                     measureAnnotatedWidthPx(
-                        textMeasurer,
-                        row[col],
-                        if (numericColumns[col]) monoCellStyle else cellStyle,
+                        textMeasurer = textMeasurer,
+                        text = row[col],
+                        style = if (numericColumns[col]) monoCellStyle else cellStyle,
+                        placeholders = row[col].githubPrIconPlaceholderRanges(cellPlaceholder),
                     )
                 } ?: 0f
                 val contentDp = with(density) { maxOf(headerW, bodyW).toDp() }
@@ -708,6 +765,7 @@ fun PocketIonMarkdownTableCard(
                             style = headerStyle,
                             color = colors.inkSecondary,
                             textAlign = align,
+                            inlineContent = if (headerTexts[col].hasGitHubPrInlineIcons()) tableHeaderInlineContent else emptyMap(),
                             modifier = Modifier
                                 .width(columnWidths[col])
                                 .padding(horizontal = cellHorizontalPadding)
@@ -737,6 +795,7 @@ fun PocketIonMarkdownTableCard(
                                 style = if (isNum) monoCellStyle else cellStyle,
                                 color = colors.inkReading,
                                 textAlign = align,
+                                inlineContent = if (rowCells[col].hasGitHubPrInlineIcons()) tableCellInlineContent else emptyMap(),
                                 modifier = Modifier
                                     .width(columnWidths[col])
                                     .padding(horizontal = cellHorizontalPadding)
@@ -1106,10 +1165,16 @@ fun PocketIonMarkdownDetailsCard(
                         .size(18.dp)
                         .rotate(chevronRotation),
                 )
+                val summaryInlineContent = if (summaryText.hasGitHubPrInlineIcons()) {
+                    rememberGitHubPrInlineContent(iconTint = colors.inkSecondary, fontSizeSp = 14f)
+                } else {
+                    emptyMap()
+                }
                 Text(
                     text = summaryText,
                     style = style.typography.titleSmall.copy(fontSize = 14.sp),
                     color = colors.inkReading,
+                    inlineContent = summaryInlineContent,
                     modifier = Modifier.weight(1f),
                 )
                 if (lineCountHint > 0) {
@@ -1348,15 +1413,103 @@ fun PocketIonMarkdownFootnoteSection(
                 val annotated = remember(item.inlines, colors, onLinkClick) {
                     buildPocketIonInlineAnnotatedString(item.inlines, colors, onLinkClick, 11.5.sp)
                 }
+                val footnoteInlineContent = if (annotated.hasGitHubPrInlineIcons()) {
+                    rememberGitHubPrInlineContent(iconTint = colors.inkSecondary, fontSizeSp = 12.5f)
+                } else {
+                    emptyMap()
+                }
                 Text(
                     text = annotated,
                     style = style.typography.bodySmall.copy(fontSize = 12.5.sp, lineHeight = 18.sp),
                     color = colors.inkSecondary,
+                    inlineContent = footnoteInlineContent,
                     modifier = Modifier.weight(1f),
                 )
             }
         }
     }
+}
+
+internal const val GITHUB_PR_INLINE_ICON_ID: String = "github-pr-link-icon"
+private const val INLINE_CONTENT_ANNOTATION_TAG: String = "androidx.compose.foundation.text.inlineContent"
+
+private fun githubPrInlineIconPlaceholder(fontSizeSp: Float): Placeholder = Placeholder(
+    width = (fontSizeSp * 1.0f).coerceAtLeast(12f).sp,
+    height = (fontSizeSp * 0.88f).coerceAtLeast(11f).sp,
+    placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
+)
+
+private fun AnnotatedString.hasGitHubPrInlineIcons(): Boolean =
+    getStringAnnotations(tag = INLINE_CONTENT_ANNOTATION_TAG, start = 0, end = length)
+        .any { it.item == GITHUB_PR_INLINE_ICON_ID }
+
+private fun AnnotatedString.githubPrIconPlaceholderRanges(
+    placeholder: Placeholder,
+): List<AnnotatedString.Range<Placeholder>> =
+    getStringAnnotations(tag = INLINE_CONTENT_ANNOTATION_TAG, start = 0, end = length)
+        .mapNotNull { range ->
+            if (range.item == GITHUB_PR_INLINE_ICON_ID) {
+                AnnotatedString.Range(placeholder, range.start, range.end)
+            } else {
+                null
+            }
+        }
+
+@Composable
+private fun rememberGitHubPrInlineContent(
+    iconTint: Color,
+    fontSizeSp: Float,
+): Map<String, InlineTextContent> = remember(iconTint, fontSizeSp) {
+    mapOf(
+        GITHUB_PR_INLINE_ICON_ID to InlineTextContent(
+            placeholder = githubPrInlineIconPlaceholder(fontSizeSp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(end = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val strokePx = 1.25.dp.toPx()
+                    val stroke = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    val radius = (minOf(w, h) * 0.145f).coerceAtLeast(1.4.dp.toPx())
+                    val leftX = w * 0.27f
+                    val rightX = w * 0.75f
+                    val topY = h * 0.24f
+                    val bottomY = h * 0.76f
+
+                    drawCircle(color = iconTint, radius = radius, center = Offset(leftX, topY), style = stroke)
+                    drawCircle(color = iconTint, radius = radius, center = Offset(leftX, bottomY), style = stroke)
+                    drawLine(
+                        color = iconTint,
+                        start = Offset(leftX, topY + radius),
+                        end = Offset(leftX, bottomY - radius),
+                        strokeWidth = strokePx,
+                        cap = StrokeCap.Round,
+                    )
+
+                    drawCircle(color = iconTint, radius = radius, center = Offset(rightX, bottomY), style = stroke)
+                    val branchPath = Path().apply {
+                        moveTo(rightX, bottomY - radius)
+                        lineTo(rightX, h * 0.38f)
+                        quadraticTo(rightX, topY, w * 0.60f, topY)
+                        lineTo(w * 0.50f, topY)
+                    }
+                    drawPath(path = branchPath, color = iconTint, style = stroke)
+
+                    val arrowPath = Path().apply {
+                        moveTo(w * 0.60f, h * 0.14f)
+                        lineTo(w * 0.49f, topY)
+                        lineTo(w * 0.60f, h * 0.34f)
+                    }
+                    drawPath(path = arrowPath, color = iconTint, style = stroke)
+                }
+            }
+        },
+    )
 }
 
 private fun pocketIonScaledInlineCodeSize(style: TextStyle): TextUnit {
@@ -1444,6 +1597,12 @@ private fun buildPocketIonInlineAnnotatedString(
                 }
                 is MarkdownInline.Link -> {
                     val plainLabel = node.plainText.ifBlank { node.destination }
+                    if (AntigravityMarkdownParser.isGitHubPullRequestUrl(node.destination)) {
+                        appendInlineContent(
+                            id = GITHUB_PR_INLINE_ICON_ID,
+                            alternateText = "\u2060",
+                        )
+                    }
                     pushLink(
                         LinkAnnotation.Clickable(
                             tag = node.destination,
@@ -1509,10 +1668,12 @@ private fun measureAnnotatedWidthPx(
     textMeasurer: androidx.compose.ui.text.TextMeasurer,
     text: AnnotatedString,
     style: TextStyle,
+    placeholders: List<AnnotatedString.Range<Placeholder>> = emptyList(),
 ): Float {
     val result = textMeasurer.measure(
         text = text,
         style = style,
+        placeholders = placeholders,
         softWrap = false,
         constraints = Constraints(maxWidth = 10_000),
     )

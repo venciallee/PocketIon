@@ -5670,14 +5670,6 @@ fun CascadeChatScreen(
                                             }
                                         }
                                     },
-                                    resolvePullRequest = { pr -> orchState.resolvedPullRequest(pr) },
-                                    onResolvePullRequests = { prs ->
-                                        if (!coordinator.isVerificationMode && prs.isNotEmpty()) {
-                                            scope.launch {
-                                                runCatching { coordinator.resolveGitHubPullRequests(prs) }
-                                            }
-                                        }
-                                    },
                                     onOpenPullRequest = { pr ->
                                         coordinator.markPullRequestOpenedExternally(pr)
                                     },

@@ -2721,16 +2721,6 @@ public struct CascadeStepCellView: View {
                     if !store.isVerificationMode, let voice = step.voiceSummary {
                         VoiceCallSummaryCardView(summary: voice)
                     }
-                    if !store.isVerificationMode {
-                        let prs = AntigravityMarkdownParser.extractGitHubPRLinks(from: prose)
-                        if !prs.isEmpty {
-                            GitHubPRStatusPillsRow(
-                                pullRequests: prs.map { store.resolvedPullRequest($0) },
-                                onAppearPRs: { store.resolveGitHubPullRequests(prs) },
-                                onOpenPR: { pr in store.markPullRequestOpenedExternally(pr) }
-                            )
-                        }
-                    }
                 }
 
             case .taskBoundary:

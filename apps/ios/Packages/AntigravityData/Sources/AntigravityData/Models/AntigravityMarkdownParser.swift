@@ -317,6 +317,31 @@ public indirect enum MarkdownInline: Sendable, Equatable, Hashable {
         return false
     }
 
+    /// Returns `true` when `nodes` contains at least one inline link targeting a GitHub Pull Request.
+    public static func containsGitHubPullRequestLink(_ nodes: [MarkdownInline]) -> Bool {
+        for node in nodes {
+            switch node {
+            case .link(let children, let destination):
+                if AntigravityMarkdownParser.isGitHubPullRequestURL(destination)
+                    || containsGitHubPullRequestLink(children) {
+                    return true
+                }
+            case .strong(let children),
+                 .emphasis(let children),
+                 .strikethrough(let children),
+                 .underline(let children),
+                 .highlight(let children):
+                if containsGitHubPullRequestLink(children) {
+                    return true
+                }
+            case .text, .softBreak, .code, .keyboardKey, .superscript, .subscriptText,
+                 .inlineMath, .inlineImage, .footnoteRef:
+                continue
+            }
+        }
+        return false
+    }
+
     /// Plain-text projection used for accessibility, clipboard fallback, and testing.
     public var plainText: String {
         switch self {
@@ -536,6 +561,22 @@ public enum AntigravityMarkdownParser: Sendable {
         pattern: #"https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([0-9]+)"#,
         options: [.caseInsensitive]
     )
+
+    private static let githubPRExactURLRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"^https?://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+(?:[/?#][^\s]*)?$"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Returns `true` when `url` is a direct GitHub Pull Request URL
+    /// (`https://github.com/<owner>/<repo>/pull/<number>`, with optional sub-path, query, or fragment).
+    public static func isGitHubPullRequestURL(_ url: String) -> Bool {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.range(of: "github.com/", options: .caseInsensitive) != nil,
+              trimmed.range(of: "/pull/", options: .caseInsensitive) != nil,
+              let regex = githubPRExactURLRegex else { return false }
+        let nsText = trimmed as NSString
+        return regex.firstMatch(in: trimmed, options: [], range: NSRange(location: 0, length: nsText.length)) != nil
+    }
 
     /// Extracts deduplicated GitHub Pull Request links (`https://github.com/<owner>/<repo>/pull/<number>`) from markdown text.
     /// Extracted links start with `state: .unknown` until live status is resolved from GitHub API or backend Overview.

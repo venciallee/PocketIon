@@ -272,6 +272,11 @@ public struct AntigravityMarkdownView: View {
                 }
                 return .handled
             }
+            if let pr = AntigravityMarkdownParser.extractGitHubPRLinks(from: url.absoluteString).first {
+                Task { @MainActor in
+                    store?.markPullRequestOpenedExternally(pr)
+                }
+            }
             return .systemAction
         })
     }

@@ -240,6 +240,19 @@ class AntigravityMarkdownParserTest {
     }
 
     @Test
+    fun testIsGitHubPullRequestUrlMatchesDirectPrLinksOnly() {
+        assertTrue(AntigravityMarkdownParser.isGitHubPullRequestUrl("https://github.com/acme/demo-app/pull/650"))
+        assertTrue(AntigravityMarkdownParser.isGitHubPullRequestUrl("https://github.com/acme/demo-app/pull/650/files"))
+        assertTrue(AntigravityMarkdownParser.isGitHubPullRequestUrl("https://github.com/acme/demo-app/pull/650#discussion_r123"))
+        assertTrue(AntigravityMarkdownParser.isGitHubPullRequestUrl("http://GITHUB.COM/acme/demo.app/pull/42?w=1"))
+        assertFalse(AntigravityMarkdownParser.isGitHubPullRequestUrl("https://github.com/acme/demo-app/issues/650"))
+        assertFalse(AntigravityMarkdownParser.isGitHubPullRequestUrl("https://github.com/acme/demo-app/actions/runs/12345"))
+        assertFalse(AntigravityMarkdownParser.isGitHubPullRequestUrl("https://example.com/?next=https://github.com/acme/demo-app/pull/650"))
+        assertFalse(AntigravityMarkdownParser.isGitHubPullRequestUrl("https://github.com/acme/demo-app/pull/not-a-number"))
+        assertFalse(AntigravityMarkdownParser.isGitHubPullRequestUrl(""))
+    }
+
+    @Test
     fun testGfmTablePreservesMultiBacktickPipesAndLongDescriptions() {
         val md = """
         | 顺序 | PR | `main` Commit | 核心冲突解决说明 |

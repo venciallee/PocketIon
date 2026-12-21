@@ -16,6 +16,10 @@ public object AntigravityMarkdownParser {
         pattern = """https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([0-9]+)""",
         option = RegexOption.IGNORE_CASE,
     )
+    private val githubPrExactUrlRegex = Regex(
+        pattern = """^https?://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+(?:[/?#][^\s]*)?$""",
+        option = RegexOption.IGNORE_CASE,
+    )
     private val whitespaceSplitRegex = Regex("\\s+")
     private val referenceLinkDefRegex = Regex("^\\[([^\\]^][^\\]]*)\\]:\\s*(\\S+)(?:\\s+.*)?$")
     private val footnoteDefRegex = Regex("^\\[\\^([^\\]]+)\\]:\\s*(.*)$")
@@ -74,6 +78,18 @@ public object AntigravityMarkdownParser {
         "api", "ui", "ux", "sql", "cli", "rpc", "mcp", "cpu", "gpu", "svg",
         "html", "json", "http", "ts", "go", "ios", "esdd", "gfm", "dag", "kmp",
     )
+
+    /**
+     * Returns `true` when [url] is a direct GitHub Pull Request URL
+     * (`https://github.com/<owner>/<repo>/pull/<number>`, with optional sub-path, query, or fragment).
+     */
+    public fun isGitHubPullRequestUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        if (!trimmed.contains("github.com/", ignoreCase = true) || !trimmed.contains("/pull/", ignoreCase = true)) {
+            return false
+        }
+        return githubPrExactUrlRegex.matches(trimmed)
+    }
 
     /**
      * Extracts deduplicated GitHub Pull Request links (`https://github.com/<owner>/<repo>/pull/<number>`)
