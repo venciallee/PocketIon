@@ -1514,7 +1514,7 @@ private struct HomeComposerProjectSelectorBarView: View {
         let isNoProjectActive = isExplicitNoProjectSelected
             || (selectedProject == nil && usesLiveStoreData && !isShowingProjectLoadingPlaceholder)
 
-        HStack(spacing: 8) {
+        HomeSelectorPillRowLayout(spacing: PocketIonSpacing.s8) {
             Menu {
                 Button {
                     selectHomeProjectAfterMenuCollapse(
@@ -1612,7 +1612,6 @@ private struct HomeComposerProjectSelectorBarView: View {
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .layoutPriority(-1)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
@@ -1653,16 +1652,116 @@ private struct HomeComposerProjectSelectorBarView: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .layoutPriority(1)
                 .accessibilityIdentifier("home-branch-selector")
             }
-
-            Spacer(minLength: 0)
         }
         .onDisappear {
             deferredProjectSelectTask?.cancel()
             deferredProjectSelectTask = nil
         }
+    }
+}
+
+/// Lays out 1 or 2 horizontal selector capsules (workspace + branch) using
+/// `BalancedPillWidthAllocation` so a long branch name never collapses the workspace pill.
+private struct HomeSelectorPillRowLayout: Layout {
+    var spacing: CGFloat = PocketIonSpacing.s8
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+
+        let availableWidth = proposal.width
+        if subviews.count == 1 {
+            let fitted = subviews[0].sizeThatFits(
+                ProposedViewSize(width: availableWidth, height: proposal.height)
+            )
+            return CGSize(
+                width: (availableWidth?.isFinite == true ? availableWidth : nil) ?? fitted.width,
+                height: fitted.height
+            )
+        }
+
+        let ideal0 = subviews[0].sizeThatFits(.unspecified)
+        let ideal1 = subviews[1].sizeThatFits(.unspecified)
+
+        if let availableWidth, availableWidth.isFinite {
+            let alloc = BalancedPillWidthAllocation.allocate(
+                availableWidth: Double(availableWidth),
+                spacing: Double(spacing),
+                primaryIdeal: Double(ideal0.width),
+                secondaryIdeal: Double(ideal1.width)
+            )
+            let size0 = subviews[0].sizeThatFits(
+                ProposedViewSize(width: CGFloat(alloc.primary), height: proposal.height)
+            )
+            let size1 = subviews[1].sizeThatFits(
+                ProposedViewSize(width: CGFloat(alloc.secondary), height: proposal.height)
+            )
+            return CGSize(
+                width: availableWidth,
+                height: max(size0.height, size1.height)
+            )
+        }
+
+        return CGSize(
+            width: ideal0.width + spacing + ideal1.width,
+            height: max(ideal0.height, ideal1.height)
+        )
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard !subviews.isEmpty else { return }
+
+        if subviews.count == 1 {
+            let fitted = subviews[0].sizeThatFits(
+                ProposedViewSize(width: bounds.width, height: bounds.height)
+            )
+            subviews[0].place(
+                at: CGPoint(x: bounds.minX, y: bounds.midY),
+                anchor: .leading,
+                proposal: ProposedViewSize(width: min(fitted.width, bounds.width), height: bounds.height)
+            )
+            return
+        }
+
+        let ideal0 = subviews[0].sizeThatFits(.unspecified)
+        let ideal1 = subviews[1].sizeThatFits(.unspecified)
+        let alloc = BalancedPillWidthAllocation.allocate(
+            availableWidth: Double(bounds.width),
+            spacing: Double(spacing),
+            primaryIdeal: Double(ideal0.width),
+            secondaryIdeal: Double(ideal1.width)
+        )
+        let size0 = subviews[0].sizeThatFits(
+            ProposedViewSize(width: CGFloat(alloc.primary), height: bounds.height)
+        )
+        let placedWidth0 = min(size0.width, CGFloat(alloc.primary))
+        let remainingForSecond = max(0, bounds.width - spacing - placedWidth0)
+        let targetWidth1 = min(ideal1.width, remainingForSecond)
+        let size1 = subviews[1].sizeThatFits(
+            ProposedViewSize(width: targetWidth1, height: bounds.height)
+        )
+        let placedWidth1 = min(size1.width, remainingForSecond)
+
+        subviews[0].place(
+            at: CGPoint(x: bounds.minX, y: bounds.midY),
+            anchor: .leading,
+            proposal: ProposedViewSize(width: placedWidth0, height: bounds.height)
+        )
+        subviews[1].place(
+            at: CGPoint(x: bounds.minX + placedWidth0 + spacing, y: bounds.midY),
+            anchor: .leading,
+            proposal: ProposedViewSize(width: placedWidth1, height: bounds.height)
+        )
     }
 }
 
