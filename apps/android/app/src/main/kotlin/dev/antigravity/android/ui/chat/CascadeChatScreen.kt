@@ -2119,18 +2119,6 @@ fun CascadeChatScreen(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
                     )
                 }
-                if (showCompatGuideSheet) {
-                    DesktopCompatUpdateGuideSheet(
-                        assessment = compatAssessment,
-                        hostName = connectionState.activeHost?.hostname ?: "MacBook Pro",
-                        appVersion = BuildConfig.VERSION_NAME,
-                        lang = LocalAppLanguage.current,
-                        onDismiss = { showCompatGuideSheet = false },
-                        onRetryCheck = {
-                            scope.launch { coordinator.reconnectNow() }
-                        },
-                    )
-                }
                 if (!chatState.forkWarningText.isNullOrBlank()) {
                     Surface(
                         modifier = Modifier
@@ -6407,6 +6395,31 @@ fun CascadeChatScreen(
             },
             onDismiss = {
                 isFeedbackSheetOpen = false
+            },
+        )
+    }
+
+    if (showCompatGuideSheet) {
+        val compatSheetAssessment = remember(
+            connectionState.activeHost?.version,
+            connectionState.activeHost?.isOnline,
+            connectionState.isConnected,
+            chatState.stepLoadErrorText,
+        ) {
+            DesktopVersionCompatibilityEvaluator.evaluate(
+                serverVersion = connectionState.activeHost?.version,
+                isHostOffline = !(connectionState.activeHost?.isOnline ?: false) && !connectionState.isConnected,
+                recentProtocolError = chatState.stepLoadErrorText,
+            )
+        }
+        DesktopCompatUpdateGuideSheet(
+            assessment = compatSheetAssessment,
+            hostName = connectionState.activeHost?.hostname ?: "MacBook Pro",
+            appVersion = BuildConfig.VERSION_NAME,
+            lang = LocalAppLanguage.current,
+            onDismiss = { showCompatGuideSheet = false },
+            onRetryCheck = {
+                scope.launch { coordinator.reconnectNow() }
             },
         )
     }

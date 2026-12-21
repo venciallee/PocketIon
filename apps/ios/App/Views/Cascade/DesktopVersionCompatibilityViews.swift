@@ -162,7 +162,9 @@ struct DesktopCompatBannerView: View {
     }
 }
 
-/// Compact "How to update" / "Versions" sheet matching UE `v2-ds-compat` (`A · How to update`).
+/// Compact "How to update" / "Versions" sheet built on `PocketIonModalSheet`
+/// (standardized 3-column header with `40×40pt` glass-nested `xmark` button, native Liquid Glass
+/// sheet surface, `PocketIonSheetNestedCard`, and single primary CTA).
 struct DesktopCompatUpdateGuideSheet: View {
     let assessment: DesktopCompatibilityAssessment
     let hostName: String
@@ -170,7 +172,6 @@ struct DesktopCompatUpdateGuideSheet: View {
     let lang: AppLanguage
     let onRetryCheck: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var copiedSteps = false
 
     private var resolvedHost: String {
         hostName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "MacBook Pro" : hostName
@@ -185,168 +186,168 @@ struct DesktopCompatUpdateGuideSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top, spacing: 12) {
-                Text(sheetTitle)
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .frame(width: 30, height: 30)
-                        .background(AntigravityTheme.surfaceElevated)
-                        .clipShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(lang.t("Close", "关闭"))
-            }
-
-            // Tabular version comparison box
-            VStack(spacing: 0) {
+        PocketIonModalSheet(
+            title: sheetTitle,
+            subtitle: sheetSubtitle,
+            contentHorizontalPadding: PocketIonSpacing.s16,
+            contentSpacing: PocketIonSpacing.s16,
+            closeAccessibilityLabel: lang.t("Close", "关闭"),
+            closeAccessibilityIdentifier: "btn-compat-sheet-close",
+            onClose: { dismiss() }
+        ) {
+            PocketIonSheetNestedCard {
                 versionRow(
                     label: lang.t("\(resolvedHost) now", "\(resolvedHost) 当前版本"),
                     value: assessment.serverVersion ?? lang.t("Unknown", "未知"),
-                    highlightAmber: assessment.settingsStatus == .updatePC
+                    valueColor: serverVersionColor
                 )
-                Divider().background(AntigravityTheme.glassHairline)
+                PocketIonInsetDivider(leadingInset: PocketIonSpacing.s14)
                 versionRow(
                     label: lang.t("PocketIon app", "PocketIon 手机端"),
                     value: appVersion,
-                    highlightAmber: false
+                    valueColor: AntigravityTheme.inkReading
                 )
-                Divider().background(AntigravityTheme.glassHairline)
+                PocketIonInsetDivider(leadingInset: PocketIonSpacing.s14)
                 versionRow(
                     label: lang.t("Verified desktop window", "已验证桌面端范围"),
                     value: "\(assessment.range.minSupportedDesktopVersion) – \(assessment.range.maxVerifiedDesktopVersion)",
-                    highlightAmber: false
+                    valueColor: AntigravityTheme.inkReading
                 )
             }
-            .background(AntigravityTheme.surfaceCard)
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
             if let err = assessment.activeProtocolError, !err.isEmpty {
                 Text(err)
                     .font(.system(size: 12.5, design: .monospaced))
-                    .foregroundStyle(Color(red: 0.94, green: 0.34, blue: 0.34))
-                    .padding(10)
+                    .foregroundStyle(AntigravityTheme.statusErrorText)
+                    .padding(PocketIonSpacing.s12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(red: 0.94, green: 0.34, blue: 0.34).opacity(0.10))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(AntigravityTheme.statusError.opacity(0.10))
+                    .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.iconBadge, style: .continuous))
             }
 
-            // 3 numbered desktop steps
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(updateSteps.enumerated()), id: \.offset) { idx, step in
-                    HStack(alignment: .top, spacing: 10) {
-                        Text("\(idx + 1)")
-                            .font(.system(size: 12, weight: .bold).monospacedDigit())
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .frame(width: 22, height: 22)
-                            .background(AntigravityTheme.surfaceElevated)
-                            .clipShape(Circle())
-                        Text(step)
-                            .font(.system(size: 14))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .fixedSize(horizontal: false, vertical: true)
+            switch assessment.settingsStatus {
+            case .compatible:
+                Text(lang.t(
+                    "Antigravity on \(resolvedHost) is within the verified range. No update needed.",
+                    "\(resolvedHost) 上的 Antigravity 在已验证兼容范围内，无需更新。"
+                ))
+                .pocketIonFont(.footnote, maxPointSize: 16)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, PocketIonSpacing.s4)
+
+            case .updateApp:
+                Text(lang.t(
+                    "Update PocketIon from TestFlight, the App Store, or GitHub Releases to match your newer desktop version.",
+                    "请通过 TestFlight、App Store 或 GitHub Releases 更新 PocketIon，以适配新版电脑端。"
+                ))
+                .pocketIonFont(.footnote, maxPointSize: 16)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, PocketIonSpacing.s4)
+
+            case .updatePC, .checkVersions:
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+                    ForEach(Array(updateSteps.enumerated()), id: \.offset) { idx, step in
+                        HStack(alignment: .top, spacing: PocketIonSpacing.s10) {
+                            Text("\(idx + 1)")
+                                .font(.system(size: 12, weight: .bold).monospacedDigit())
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                                .frame(width: 22, height: 22)
+                                .pocketIonGlassNestedSurface(.sheetNestedControl, in: Circle())
+                            Text(step)
+                                .pocketIonFont(.subhead, maxPointSize: 17)
+                                .foregroundStyle(AntigravityTheme.inkReading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
+                .padding(.horizontal, PocketIonSpacing.s4)
             }
 
             if case let .recommendDesktopUpgrade(_, missing) = assessment.action, !missing.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
                     Text(lang.t("Turns on", "升级后解锁"))
-                        .font(.system(size: 12, weight: .semibold))
+                        .pocketIonFont(.caption1, maxPointSize: 14)
+                        .fontWeight(.semibold)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: PocketIonSpacing.s8) {
                             ForEach(missing, id: \.self) { cap in
                                 Text(cap.rawValue)
                                     .font(.system(size: 12.5, weight: .medium))
                                     .foregroundStyle(AntigravityTheme.inkReading)
-                                    .padding(.horizontal, 10)
+                                    .padding(.horizontal, PocketIonSpacing.s10)
                                     .padding(.vertical, 5)
-                                    .background(AntigravityTheme.surfaceElevated)
-                                    .clipShape(Capsule())
+                                    .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
                             }
                         }
                     }
                 }
+                .padding(.horizontal, PocketIonSpacing.s4)
             }
 
-            HStack(spacing: 10) {
-                Button {
-                    let payload = updateSteps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
-                    UIPasteboard.general.string = payload
-                    copiedSteps = true
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: copiedSteps ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text(copiedSteps ? lang.t("Copied", "已复制") : lang.t("Copy steps", "复制步骤"))
-                            .font(.system(size: 14, weight: .semibold))
-                    }
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 44)
-                    .background(AntigravityTheme.surfaceElevated)
-                    .clipShape(Capsule())
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    onRetryCheck()
-                    dismiss()
-                } label: {
-                    Text(lang.t("Done", "完成"))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 44)
-                        .background(AntigravityTheme.accentPrimary)
-                        .clipShape(Capsule())
-                }
-                .buttonStyle(.plain)
+            PocketIonCapsuleButton(
+                lang.t("Done", "完成"),
+                role: .prominent,
+                size: .large,
+                isFullWidth: true,
+                accessibilityIdentifier: "btn-compat-sheet-done"
+            ) {
+                onRetryCheck()
+                dismiss()
             }
-            .padding(.top, 4)
+            .padding(.top, PocketIonSpacing.s4)
         }
-        .padding(20)
-        .background(AntigravityTheme.canvasObsidian)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("sheet-desktop-version-compat")
     }
 
     private var sheetTitle: String {
         switch assessment.settingsStatus {
         case .updatePC:
-            return lang.t("Update Antigravity on \(resolvedHost)", "在 \(resolvedHost) 上更新 Antigravity")
+            return lang.t("Update Antigravity", "更新电脑端")
         case .updateApp:
             return lang.t("Update PocketIon", "更新 PocketIon")
         case .checkVersions:
-            return lang.t("Version compatibility", "版本兼容性")
+            return lang.t("Version compatibility", "版本兼容")
         case .compatible:
             return lang.t("Versions are compatible", "版本兼容正常")
         }
     }
 
-    private func versionRow(label: String, value: String, highlightAmber: Bool) -> some View {
-        HStack {
+    private var sheetSubtitle: String? {
+        switch assessment.settingsStatus {
+        case .updatePC:
+            return resolvedHost
+        case .updateApp, .checkVersions, .compatible:
+            return nil
+        }
+    }
+
+    private var serverVersionColor: Color {
+        switch assessment.settingsStatus {
+        case .updatePC:
+            return AntigravityTheme.statusWaitingText
+        case .compatible:
+            return AntigravityTheme.statusDoneText
+        case .updateApp, .checkVersions:
+            return AntigravityTheme.inkReading
+        }
+    }
+
+    private func versionRow(label: String, value: String, valueColor: Color) -> some View {
+        HStack(spacing: PocketIonSpacing.s12) {
             Text(label)
                 .font(.system(size: 13.5))
                 .foregroundStyle(AntigravityTheme.inkSecondary)
             Spacer()
             Text(value)
                 .font(.system(size: 13.5, weight: .semibold).monospacedDigit())
-                .foregroundStyle(highlightAmber ? Color(red: 0.96, green: 0.62, blue: 0.04) : AntigravityTheme.inkReading)
+                .foregroundStyle(valueColor)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, PocketIonSpacing.s14)
+        .padding(.vertical, PocketIonSpacing.s12)
     }
 }
 
@@ -425,8 +426,7 @@ struct ChatDesktopCompatBannerSection: View {
                     Task { await store.refreshHostCapabilitiesFromClient() }
                 }
             )
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
+            .pocketIonModalSheetPresentation(preset: .compactLarge)
         }
     }
 }

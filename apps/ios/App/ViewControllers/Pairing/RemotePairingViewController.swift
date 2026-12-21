@@ -44,6 +44,7 @@ public struct RemotePairingViewController: View {
         case googleSignIn
         case rateFallback
         case feedbackIssue
+        case versionsGuide
 
         var id: String { rawValue }
     }
@@ -96,7 +97,6 @@ public struct RemotePairingViewController: View {
     @State private var didCopyDiagnostics: Bool = false
     @State private var isShowingAboutLocal: Bool = false
     @State private var activeSubpage: SettingsSubpage? = nil
-    @State private var showVersionsGuideSheet: Bool = false
     @State private var liveActivitiesEnabled: Bool = true
     @State private var showCommandInDynamicIsland: Bool = false
     @State private var didLoadLiveActivityDefaults: Bool = false
@@ -530,6 +530,17 @@ public struct RemotePairingViewController: View {
                     onClose: { activeModalSheet = nil }
                 )
                 .pocketIonModalSheetPresentation(preset: .largeOnly)
+            case .versionsGuide:
+                DesktopCompatUpdateGuideSheet(
+                    assessment: store.desktopVersionCompatibility,
+                    hostName: store.activeHost.hostname,
+                    appVersion: appShortVersion,
+                    lang: lang,
+                    onRetryCheck: {
+                        Task { await store.refreshHostCapabilitiesFromClient() }
+                    }
+                )
+                .pocketIonModalSheetPresentation(preset: .compactLarge)
             }
         }
     }
@@ -1889,7 +1900,7 @@ public struct RemotePairingViewController: View {
         }()
         return Button {
             AntigravityHaptics.selection()
-            showVersionsGuideSheet = true
+            presentModalSheet(.versionsGuide)
         } label: {
             PocketIonListRow(
                 leading: .badge(systemName: "info.circle.fill", slot: .neutral),
@@ -1909,19 +1920,6 @@ public struct RemotePairingViewController: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("row-settings-versions")
-        .sheet(isPresented: $showVersionsGuideSheet) {
-            DesktopCompatUpdateGuideSheet(
-                assessment: store.desktopVersionCompatibility,
-                hostName: store.activeHost.hostname,
-                appVersion: appVer,
-                lang: lang,
-                onRetryCheck: {
-                    Task { await store.refreshHostCapabilitiesFromClient() }
-                }
-            )
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-        }
     }
 
     private var settingsFeedbackEnvironment: FeedbackEnvironmentSnapshot {

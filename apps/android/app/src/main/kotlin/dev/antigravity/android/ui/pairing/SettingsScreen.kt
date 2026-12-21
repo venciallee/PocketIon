@@ -343,11 +343,11 @@ fun SettingsAndCustomizationsScreen(
     }
     val heroTint = heroSlot.fillColor(colors)
 
-    BackHandler(enabled = showRateFallbackSheet || activeSubpage != AndroidSettingsSubpage.NONE) {
-        if (showRateFallbackSheet) {
-            showRateFallbackSheet = false
-        } else {
-            activeSubpage = AndroidSettingsSubpage.NONE
+    BackHandler(enabled = showVersionsGuideSheet || showRateFallbackSheet || activeSubpage != AndroidSettingsSubpage.NONE) {
+        when {
+            showVersionsGuideSheet -> showVersionsGuideSheet = false
+            showRateFallbackSheet -> showRateFallbackSheet = false
+            else -> activeSubpage = AndroidSettingsSubpage.NONE
         }
     }
 
