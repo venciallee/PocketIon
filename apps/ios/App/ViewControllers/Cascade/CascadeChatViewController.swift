@@ -5954,6 +5954,19 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     private var reportedTerminalOutcomeVisible = false
     private var reportedVisibleContent = false
     private var reportedReadableContent = false
+    private var snapshotHasContentEntry = false
+    private var snapshotHasReadableBodyEntry = false
+    private var snapshotHasReadableContentEntry = false
+    private var snapshotHasLatestReplyEntry = false
+    private var snapshotHasTerminalOutcomeEntry = false
+
+    private var hasSatisfiedAllVisibleMilestones: Bool {
+        (!snapshotHasContentEntry || (reportedFirstRowVisible && reportedVisibleContent))
+            && (!snapshotHasReadableBodyEntry || reportedReadableBodyVisible)
+            && (!snapshotHasReadableContentEntry || reportedReadableContent)
+            && (!snapshotHasLatestReplyEntry || reportedLatestReplyVisible)
+            && (!snapshotHasTerminalOutcomeEntry || reportedTerminalOutcomeVisible)
+    }
     var onVisibilityMilestone: (@MainActor (String, String) -> Void)?
     var onFirstVisibleContent: (@MainActor (String) -> Void)?
     var onFirstReadableContent: (@MainActor (String) -> Void)?
@@ -6250,6 +6263,11 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         newIds.reserveCapacity(entries.count)
         var newEntriesById: [String: ChatTimelineEntry] = Dictionary(minimumCapacity: entries.count)
         var duplicateUiCount = 0
+        var hasContentEntry = false
+        var hasReadableBodyEntry = false
+        var hasReadableContentEntry = false
+        var hasLatestReplyEntry = false
+        var hasTerminalOutcomeEntry = false
         for entry in entries {
             if newEntriesById[entry.id] != nil {
                 duplicateUiCount += 1
@@ -6257,7 +6275,41 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             }
             newIds.append(entry.id)
             newEntriesById[entry.id] = entry
+            switch entry {
+            case .evidenceGroupHeader(_, _, let hasActiveStep, _, _, let resolvedOutcome, _, let isTrailingItem, _, _, _):
+                hasContentEntry = true
+                if isTrailingItem && !hasActiveStep && (resolvedOutcome == .failed || resolvedOutcome == .stopped) {
+                    hasTerminalOutcomeEntry = true
+                }
+            case .evidenceStepRow:
+                hasContentEntry = true
+            case .singleStep(let step, _, _, _, _, _, _, _, let lastUserStepIndex, _, _, let isLatestAssistantReply):
+                hasContentEntry = true
+                let hasBody = CascadeTimelineCompleteness.hasReadableBodyStep(step)
+                if hasBody {
+                    hasReadableBodyEntry = true
+                    hasReadableContentEntry = true
+                } else if step.hasReadableConversationText {
+                    hasReadableContentEntry = true
+                }
+                if CascadeTimelineCompleteness.isAgentReplyBodyStep(step) {
+                    let isInCurrentTurn = isLatestAssistantReply || lastUserStepIndex == nil || step.stepIndex > lastUserStepIndex!
+                    if isInCurrentTurn {
+                        hasLatestReplyEntry = true
+                    }
+                }
+                if step.isErrorMessageStep || step.status == .error || step.status == .cancelled {
+                    hasTerminalOutcomeEntry = true
+                }
+            default:
+                break
+            }
         }
+        self.snapshotHasContentEntry = hasContentEntry
+        self.snapshotHasReadableBodyEntry = hasReadableBodyEntry
+        self.snapshotHasReadableContentEntry = hasReadableContentEntry
+        self.snapshotHasLatestReplyEntry = hasLatestReplyEntry
+        self.snapshotHasTerminalOutcomeEntry = hasTerminalOutcomeEntry
         if duplicateUiCount > 0 {
             MessageDeliveryDiagnostics.shared.recordAnomaly(
                 kind: .duplicateUiNode,
@@ -6621,12 +6673,10 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     }
 
     private func reportVisibleContentIfNeeded() {
-        guard !lastCascadeId.isEmpty,
+        guard !hasSatisfiedAllVisibleMilestones,
+              !lastCascadeId.isEmpty,
               (onVisibilityMilestone != nil || onFirstVisibleContent != nil || onFirstReadableContent != nil),
               let collectionView, collectionView.window != nil, !collectionView.isHidden else { return }
-        if reportedFirstRowVisible && reportedReadableBodyVisible && reportedLatestReplyVisible && reportedTerminalOutcomeVisible && reportedVisibleContent && reportedReadableContent {
-            return
-        }
         for path in collectionView.indexPathsForVisibleItems {
             guard let id = dataSource.itemIdentifier(for: path), let entry = entriesById[id] else { continue }
             switch entry {
@@ -6687,14 +6737,16 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             default:
                 continue
             }
-            if reportedFirstRowVisible && reportedReadableBodyVisible && reportedLatestReplyVisible && reportedTerminalOutcomeVisible && reportedVisibleContent && reportedReadableContent {
+            if hasSatisfiedAllVisibleMilestones {
                 return
             }
         }
     }
 
     private func reportOcclusionIfNeeded(deferCallback: Bool = false) {
-        reportVisibleContentIfNeeded()
+        if !hasSatisfiedAllVisibleMilestones {
+            reportVisibleContentIfNeeded()
+        }
         guard let collectionView else { return }
         let occluded: Bool
         if isAutoScrollPinnedToBottom && !isUserDragging && !currentItemIds.isEmpty {

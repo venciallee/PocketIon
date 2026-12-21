@@ -167,7 +167,7 @@ data class ImagePreviewItem(
 
 object AntigravityAndroidImageCache {
     private const val MAX_REMOTE_IMAGE_BYTES = 8 * 1024 * 1024
-    private const val THUMBNAIL_CACHE_MAX_KB = 12 * 1024
+    private const val THUMBNAIL_CACHE_MAX_KB = 32 * 1024
     private const val FULL_CACHE_MAX_KB = 24 * 1024
 
     private fun imageSizeKb(bitmap: ImageBitmap): Int {
@@ -292,6 +292,28 @@ object AntigravityAndroidImageCache {
         return decodeBytesSync(cacheKey = key, bytes = bytes, isThumbnail = isThumbnail, maxSidePx = maxSidePx)
     }
 
+    fun peekCachedIdentity(
+        itemId: String?,
+        rawUri: String?,
+    ): ImageBitmap? {
+        itemId?.trim()?.takeIf { it.isNotEmpty() }?.let { id ->
+            thumbnailByIdentityCache.get("id:$id")?.let { return it }
+        }
+        normalizedIdentityUri(rawUri)?.let { norm ->
+            thumbnailByIdentityCache.get("uri:$norm")?.let { return it }
+        }
+        return null
+    }
+
+    fun peekCachedBase64(
+        cacheKey: String,
+        isThumbnail: Boolean,
+        maxSidePx: Int = if (isThumbnail) 420 else 2048,
+    ): ImageBitmap? {
+        val cache = if (isThumbnail) thumbnailCache else fullCache
+        return cache.get("$cacheKey:$maxSidePx")
+    }
+
     fun peekCachedKey(
         cacheKey: String,
         isThumbnail: Boolean,
@@ -382,8 +404,8 @@ object AntigravityAndroidImageCache {
 
         val lower = rawUri.lowercase()
         if (lower.startsWith("data:")) {
-            val decodedBytes = ResolvedEmbedResource.decodeDataUri(rawUri)?.binaryData ?: return null
             return withContext(Dispatchers.Default) {
+                val decodedBytes = ResolvedEmbedResource.decodeDataUri(rawUri)?.binaryData ?: return@withContext null
                 decodeBytesSync(cacheKey = uriKey, bytes = decodedBytes, isThumbnail = false, maxSidePx = maxSide)
             }?.also { cacheThumbnailIdentity(it, itemId = item.id, rawUri = rawUri) }
         }
@@ -477,8 +499,8 @@ object AntigravityAndroidImageCache {
 
         val lower = rawUri.lowercase()
         if (lower.startsWith("data:")) {
-            val decoded = ResolvedEmbedResource.decodeDataUri(rawUri)?.binaryData ?: return null
             return withContext(Dispatchers.Default) {
+                val decoded = ResolvedEmbedResource.decodeDataUri(rawUri)?.binaryData ?: return@withContext null
                 decodeBytesSync(cacheKey = uriKey, bytes = decoded, isThumbnail = true, maxSidePx = maxSide)
             }?.also { cacheThumbnailIdentity(it, itemId = item.id, rawUri = rawUri) }
         }
@@ -546,24 +568,29 @@ fun StepMediaThumbnailTile(
     val spacing = style.spacing
     val resolveEmbed = LocalEmbedResourceResolver.current
     val previewItem = remember(media) { ImagePreviewItem.fromStepMedia(media) }
+    // Pure O(1) memory cache peek — never decode Base64/Bitmap synchronously on the main thread during scroll.
     val syncBitmap = remember(media.id, media.thumbnailBase64Data, media.inlineBase64Data, media.uri) {
         val b64 = media.thumbnailBase64Data?.takeIf { it.isNotBlank() } ?: media.inlineBase64Data
-        (AntigravityAndroidImageCache.decodeBase64Sync(
-            cacheKey = "b64:${media.id}:${b64?.length ?: 0}",
-            base64Data = b64,
-            isThumbnail = true,
-        ) ?: AntigravityAndroidImageCache.peekCachedUri(
-            rawUri = media.uri,
-            isThumbnail = true,
-        ))?.also { bmp ->
-            AntigravityAndroidImageCache.cacheThumbnailIdentity(bmp, itemId = media.id, rawUri = media.uri)
+        val fromB64 = b64?.let {
+            AntigravityAndroidImageCache.peekCachedBase64(
+                cacheKey = "b64:${media.id}:${it.length}",
+                isThumbnail = true,
+            )
         }
+        (fromB64
+            ?: AntigravityAndroidImageCache.peekCachedUri(rawUri = media.uri, isThumbnail = true)
+            ?: AntigravityAndroidImageCache.peekCachedIdentity(itemId = media.id, rawUri = media.uri))
     }
-    var loadedBitmap by remember(media.id, media.uri, media.inlineBase64Data) { mutableStateOf(syncBitmap) }
-    var isLoading by remember(media.id, media.uri) { mutableStateOf(syncBitmap == null && !media.uri.isNullOrBlank()) }
+    var loadedBitmap by remember(media.id, media.uri, media.inlineBase64Data, media.thumbnailBase64Data) { mutableStateOf(syncBitmap) }
+    val hasVisualSource = !media.thumbnailBase64Data.isNullOrBlank()
+        || !media.inlineBase64Data.isNullOrBlank()
+        || !media.uri.isNullOrBlank()
+    var isLoading by remember(media.id, media.uri, media.inlineBase64Data, media.thumbnailBase64Data) {
+        mutableStateOf(syncBitmap == null && hasVisualSource)
+    }
 
     LaunchedEffect(media.id, media.uri, media.inlineBase64Data, media.thumbnailBase64Data) {
-        if (loadedBitmap == null) {
+        if (loadedBitmap == null && hasVisualSource) {
             isLoading = true
             loadedBitmap = AntigravityAndroidImageCache.loadImageBitmap(
                 item = previewItem,

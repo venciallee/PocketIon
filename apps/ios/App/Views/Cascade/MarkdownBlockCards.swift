@@ -271,9 +271,17 @@ internal struct MarkdownImageBlockView: View {
     let store: AntigravitySessionStore?
 
     @Environment(\.appLanguage) private var lang
+    @Environment(\.antigravityOpenImagePreview) private var parentOpenImagePreview
     @State private var resolved: ResolvedEmbedResource?
+    @State private var resolvedSrc: String?
+    #if canImport(UIKit)
+    @State private var decodedImage: UIImage?
+    @State private var decodedImageSrc: String?
+    #endif
     @State private var isLoading: Bool
     @State private var showFullScreen: Bool = false
+
+    nonisolated private static let inlineMaxPixelSide: CGFloat = 960
 
     init(
         alt: String,
@@ -289,18 +297,38 @@ internal struct MarkdownImageBlockView: View {
         let trimmed = src.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = trimmed.lowercased()
         let isHttp = lower.hasPrefix("https://") || lower.hasPrefix("http://")
+        let isDataUri = lower.hasPrefix("data:")
+        // Pure O(1) cache peek in `init` — never synchronously decode `data:` URIs or bitmaps on `@MainActor`.
         let initialResolved: ResolvedEmbedResource? = {
-            guard !isHttp, !trimmed.isEmpty else { return nil }
-            if let cached = store?.cachedEmbedResource(for: trimmed) {
-                return cached
+            guard !isHttp, !isDataUri, !trimmed.isEmpty else { return nil }
+            return store?.cachedEmbedResource(for: trimmed)
+        }()
+        #if canImport(UIKit)
+        let initialDecoded: UIImage? = {
+            if let data = initialResolved?.binaryData {
+                return AntigravityImageCache.cachedThumbnail(
+                    cacheKey: "md-img:\(src):\(data.count)",
+                    maxPixelSide: Self.inlineMaxPixelSide
+                )
             }
-            if lower.hasPrefix("data:") {
-                return ResolvedEmbedResource.decodeDataURI(trimmed)
+            if isDataUri {
+                return AntigravityImageCache.cachedThumbnail(
+                    cacheKey: "md-img-data:\(AntigravityImageCache.fastStringLength(src)):\(src.hashValue)",
+                    maxPixelSide: Self.inlineMaxPixelSide
+                )
             }
             return nil
         }()
+        self._decodedImage = State(initialValue: initialDecoded)
+        self._decodedImageSrc = State(initialValue: initialDecoded != nil ? src : nil)
+        let needsAsyncDecode = (!isHttp && isDataUri && initialDecoded == nil)
+            || (!isHttp && initialResolved?.binaryData != nil && initialDecoded == nil)
+        #else
+        let needsAsyncDecode = false
+        #endif
         self._resolved = State(initialValue: initialResolved)
-        self._isLoading = State(initialValue: !isHttp && !trimmed.isEmpty && initialResolved == nil)
+        self._resolvedSrc = State(initialValue: initialResolved != nil ? src : nil)
+        self._isLoading = State(initialValue: needsAsyncDecode || (!isHttp && !trimmed.isEmpty && initialResolved == nil))
     }
 
     private var captionText: String {
@@ -338,10 +366,56 @@ internal struct MarkdownImageBlockView: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
+    private func openPreview() {
+        let lower = src.lowercased()
+        let isHttp = lower.hasPrefix("https://") || lower.hasPrefix("http://")
+        let activeResolved = (resolvedSrc == src) ? resolved : nil
+        let presentation = ImagePreviewPresentation(
+            items: [
+                ImagePreviewItem(
+                    id: "md-img-\(src)",
+                    title: captionText.isEmpty ? lang.t("Image", "图片") : captionText,
+                    mimeType: activeResolved?.mimeType ?? ResolvedEmbedResource.inferredMimeType(for: src),
+                    binaryData: activeResolved?.binaryData,
+                    remoteURL: isHttp ? URL(string: src) : nil,
+                    hostResourceURI: isHttp ? nil : src
+                )
+            ],
+            initialIndex: 0
+        )
+        if let parentOpenImagePreview {
+            parentOpenImagePreview(presentation)
+        } else {
+            showFullScreen = true
+        }
+    }
+
+    #if canImport(UIKit)
+    private var resolvedDisplayImage: UIImage? {
+        if decodedImageSrc == src, let decodedImage {
+            return decodedImage
+        }
+        if resolvedSrc == src, let data = resolved?.binaryData {
+            return AntigravityImageCache.cachedThumbnail(
+                cacheKey: "md-img:\(src):\(data.count)",
+                maxPixelSide: Self.inlineMaxPixelSide
+            )
+        }
+        if src.lowercased().hasPrefix("data:") {
+            return AntigravityImageCache.cachedThumbnail(
+                cacheKey: "md-img-data:\(AntigravityImageCache.fastStringLength(src)):\(src.hashValue)",
+                maxPixelSide: Self.inlineMaxPixelSide
+            )
+        }
+        return nil
+    }
+    #endif
+
     var body: some View {
         let lower = src.lowercased()
-        Group {
-            if let res = resolved, res.isSVG, res.textContent != nil {
+        let activeResolved = (resolvedSrc == src) ? resolved : nil
+        let content = Group {
+            if let res = activeResolved, res.isSVG, res.textContent != nil {
                 MarkdownAgentEmbedCardView(
                     src: src,
                     explicitTitle: captionText,
@@ -363,7 +437,7 @@ internal struct MarkdownImageBlockView: View {
                                     .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                     .onTapGesture {
                                         AntigravityHaptics.selection()
-                                        showFullScreen = true
+                                        openPreview()
                                     }
                                     .accessibilityAddTraits(.isButton)
                                     .accessibilityLabel(lang.t("Preview image \(captionText)", "预览图片 \(captionText)"))
@@ -375,13 +449,9 @@ internal struct MarkdownImageBlockView: View {
                                 fallbackImageRow
                             }
                         }
-                    } else if let data = resolved?.binaryData {
+                    } else {
                         #if canImport(UIKit)
-                        if let uiImg = AntigravityImageCache.thumbnail(
-                            cacheKey: "md-img:\(src):\(data.count)",
-                            binaryData: data,
-                            maxPixelSide: 960
-                        ) {
+                        if let uiImg = resolvedDisplayImage {
                             Image(uiImage: uiImg)
                                 .resizable()
                                 .scaledToFit()
@@ -389,18 +459,20 @@ internal struct MarkdownImageBlockView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 .onTapGesture {
                                     AntigravityHaptics.selection()
-                                    showFullScreen = true
+                                    openPreview()
                                 }
+                        } else if isLoading {
+                            loadingWell
                         } else {
                             fallbackImageRow
                         }
                         #else
-                        fallbackImageRow
+                        if isLoading {
+                            loadingWell
+                        } else {
+                            fallbackImageRow
+                        }
                         #endif
-                    } else if isLoading {
-                        loadingWell
-                    } else {
-                        fallbackImageRow
                     }
 
                     if !captionText.isEmpty && !isLoading {
@@ -427,46 +499,107 @@ internal struct MarkdownImageBlockView: View {
                 isLoading = false
                 return
             }
+            if lower.hasPrefix("data:") {
+                #if canImport(UIKit)
+                let cacheKey = "md-img-data:\(AntigravityImageCache.fastStringLength(src)):\(src.hashValue)"
+                if let cachedThumb = AntigravityImageCache.cachedThumbnail(cacheKey: cacheKey, maxPixelSide: Self.inlineMaxPixelSide) {
+                    decodedImage = cachedThumb
+                    decodedImageSrc = src
+                    isLoading = false
+                    return
+                }
+                isLoading = true
+                let rawSrc = src
+                let pair: (ResolvedEmbedResource?, UIImage?) = await Task.detached(priority: .userInitiated) {
+                    let res = ResolvedEmbedResource.decodeDataURI(rawSrc)
+                    let thumb = res?.binaryData.flatMap {
+                        AntigravityImageCache.decodeDownsampledThumbnail(binaryData: $0, maxPixelSide: Self.inlineMaxPixelSide)
+                    }
+                    return (res, thumb)
+                }.value
+                guard !Task.isCancelled else { return }
+                resolved = pair.0
+                resolvedSrc = src
+                if let thumb = pair.1 {
+                    AntigravityImageCache.storeThumbnail(thumb, cacheKey: cacheKey, maxPixelSide: Self.inlineMaxPixelSide)
+                    decodedImage = thumb
+                    decodedImageSrc = src
+                }
+                isLoading = false
+                #else
+                isLoading = false
+                #endif
+                return
+            }
+            let targetResolved: ResolvedEmbedResource?
             if let cached = store?.cachedEmbedResource(for: src) {
-                resolved = cached
-                isLoading = false
-                return
+                targetResolved = cached
+            } else if resolvedSrc == src, let existing = resolved {
+                targetResolved = existing
+            } else if let store {
+                isLoading = true
+                targetResolved = await store.resolveEmbedResource(uri: src)
+                guard !Task.isCancelled else { return }
+            } else {
+                targetResolved = nil
             }
-            if resolved != nil {
-                isLoading = false
-                return
+            resolved = targetResolved
+            resolvedSrc = src
+            #if canImport(UIKit)
+            if let data = targetResolved?.binaryData {
+                let cacheKey = "md-img:\(src):\(data.count)"
+                if let cachedThumb = AntigravityImageCache.cachedThumbnail(cacheKey: cacheKey, maxPixelSide: Self.inlineMaxPixelSide) {
+                    decodedImage = cachedThumb
+                    decodedImageSrc = src
+                } else {
+                    isLoading = true
+                    let thumb = await Task.detached(priority: .userInitiated) {
+                        AntigravityImageCache.decodeDownsampledThumbnail(
+                            binaryData: data,
+                            maxPixelSide: Self.inlineMaxPixelSide
+                        )
+                    }.value
+                    guard !Task.isCancelled else { return }
+                    if let thumb {
+                        AntigravityImageCache.storeThumbnail(thumb, cacheKey: cacheKey, maxPixelSide: Self.inlineMaxPixelSide)
+                        decodedImage = thumb
+                        decodedImageSrc = src
+                    }
+                }
             }
-            isLoading = true
-            defer { isLoading = false }
-            if let store {
-                resolved = await store.resolveEmbedResource(uri: src)
-            } else if lower.hasPrefix("data:") {
-                resolved = ResolvedEmbedResource.decodeDataURI(src)
-            }
+            #endif
+            isLoading = false
         }
-        #if os(iOS)
-        .fullScreenCover(isPresented: $showFullScreen) {
-            let isHttp = lower.hasPrefix("https://") || lower.hasPrefix("http://")
-            FullScreenImagePreviewSheet(
-                items: [
-                    ImagePreviewItem(
-                        id: "md-img-\(src)",
-                        title: captionText.isEmpty ? lang.t("Image", "图片") : captionText,
-                        mimeType: resolved?.mimeType ?? ResolvedEmbedResource.inferredMimeType(for: src),
-                        binaryData: resolved?.binaryData,
-                        remoteURL: isHttp ? URL(string: src) : nil,
-                        hostResourceURI: isHttp ? nil : src
+        if parentOpenImagePreview != nil {
+            content
+        } else {
+            #if os(iOS)
+            content
+                .fullScreenCover(isPresented: $showFullScreen) {
+                    let isHttp = lower.hasPrefix("https://") || lower.hasPrefix("http://")
+                    let activeRes = (resolvedSrc == src) ? resolved : nil
+                    FullScreenImagePreviewSheet(
+                        items: [
+                            ImagePreviewItem(
+                                id: "md-img-\(src)",
+                                title: captionText.isEmpty ? lang.t("Image", "图片") : captionText,
+                                mimeType: activeRes?.mimeType ?? ResolvedEmbedResource.inferredMimeType(for: src),
+                                binaryData: activeRes?.binaryData,
+                                remoteURL: isHttp ? URL(string: src) : nil,
+                                hostResourceURI: isHttp ? nil : src
+                            )
+                        ],
+                        initialIndex: 0,
+                        store: store
                     )
-                ],
-                initialIndex: 0,
-                store: store
-            )
+                }
+            #else
+            content
+                .sheet(isPresented: $showFullScreen) {
+                    EmbedFullScreenModalView(title: captionText.isEmpty ? lang.t("Image", "图片") : captionText, src: src, resolved: resolved)
+                }
+            #endif
         }
-        #else
-        .sheet(isPresented: $showFullScreen) {
-            EmbedFullScreenModalView(title: captionText.isEmpty ? lang.t("Image", "图片") : captionText, src: src, resolved: resolved)
-        }
-        #endif
     }
 
     private var fallbackImageRow: some View {

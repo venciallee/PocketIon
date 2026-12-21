@@ -1471,22 +1471,46 @@ fun RichArtifactViewerSheet(
                 }
 
                 ArtifactKind.IMAGE_ASSET -> {
-                    val imageBitmap = remember(resolvedResource?.binaryData, artifact.content) {
-                        resolvedResource?.binaryData?.let { bytes ->
-                            dev.antigravity.android.core.ui.components.AntigravityAndroidImageCache.decodeBytesSync(
+                    val binaryBytes = resolvedResource?.binaryData
+                    val contentB64 = artifact.content.takeIf { it.isNotBlank() }
+                    val cachedBitmap = remember(artifact.artifactPath, binaryBytes?.size, contentB64?.length) {
+                        binaryBytes?.let { bytes ->
+                            dev.antigravity.android.core.ui.components.AntigravityAndroidImageCache.peekCachedKey(
                                 cacheKey = "art-img:${artifact.artifactPath}:${bytes.size}",
-                                bytes = bytes,
                                 isThumbnail = false,
                             )
-                        } ?: dev.antigravity.android.core.ui.components.AntigravityAndroidImageCache.decodeBase64Sync(
-                            cacheKey = "art-img-b64:${artifact.artifactPath}:${artifact.content.length}",
-                            base64Data = artifact.content.takeIf { it.isNotBlank() },
-                            isThumbnail = false,
-                        )
+                        } ?: contentB64?.let { b64 ->
+                            dev.antigravity.android.core.ui.components.AntigravityAndroidImageCache.peekCachedBase64(
+                                cacheKey = "art-img-b64:${artifact.artifactPath}:${b64.length}",
+                                isThumbnail = false,
+                            )
+                        }
                     }
-                    if (imageBitmap != null) {
+                    var imageBitmap by remember(artifact.artifactPath, binaryBytes?.size, contentB64?.length) {
+                        mutableStateOf(cachedBitmap)
+                    }
+                    LaunchedEffect(artifact.artifactPath, binaryBytes, contentB64) {
+                        if (imageBitmap != null) return@LaunchedEffect
+                        imageBitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            binaryBytes?.let { bytes ->
+                                dev.antigravity.android.core.ui.components.AntigravityAndroidImageCache.decodeBytesSync(
+                                    cacheKey = "art-img:${artifact.artifactPath}:${bytes.size}",
+                                    bytes = bytes,
+                                    isThumbnail = false,
+                                )
+                            } ?: contentB64?.let { b64 ->
+                                dev.antigravity.android.core.ui.components.AntigravityAndroidImageCache.decodeBase64Sync(
+                                    cacheKey = "art-img-b64:${artifact.artifactPath}:${b64.length}",
+                                    base64Data = b64,
+                                    isThumbnail = false,
+                                )
+                            }
+                        }
+                    }
+                    val resolvedImageBitmap = imageBitmap
+                    if (resolvedImageBitmap != null) {
                         androidx.compose.foundation.Image(
-                            bitmap = imageBitmap,
+                            bitmap = resolvedImageBitmap,
                             contentDescription = artifact.title,
                             contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                             modifier = Modifier

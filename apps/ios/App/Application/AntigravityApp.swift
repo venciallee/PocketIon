@@ -151,6 +151,9 @@ public struct AntigravityApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                     AntigravityImageCache.clearAll()
                     MarkdownASTCache.clearAll()
+                    MarkdownInlineBuilder.clearCache()
+                    SwiftUIInlinePillTextBuilder.clearCache()
+                    UIKitInlineAttributedBuilder.clearCache()
                     store.handleMemoryWarning()
                 }
                 #endif

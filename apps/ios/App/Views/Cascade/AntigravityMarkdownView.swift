@@ -569,7 +569,7 @@ internal enum MarkdownInlineBuilder {
         let nodes: [MarkdownInline]
         let baseSizeTenths: Int
         let weightTag: Int
-        let colorKey: String
+        let defaultColor: Color
     }
 
     @MainActor
@@ -577,6 +577,12 @@ internal enum MarkdownInlineBuilder {
     @MainActor
     private static var cacheOrder: [CacheKey] = []
     private static let cacheCapacity: Int = 384
+
+    @MainActor
+    static func clearCache() {
+        cache.removeAll()
+        cacheOrder.removeAll()
+    }
 
     private static func weightTag(_ weight: Font.Weight) -> Int {
         switch weight {
@@ -603,7 +609,7 @@ internal enum MarkdownInlineBuilder {
             nodes: nodes,
             baseSizeTenths: Int((baseSize * 10).rounded()),
             weightTag: weightTag(baseWeight),
-            colorKey: String(describing: defaultColor)
+            defaultColor: defaultColor
         )
         if let hit = cache[key] {
             return hit

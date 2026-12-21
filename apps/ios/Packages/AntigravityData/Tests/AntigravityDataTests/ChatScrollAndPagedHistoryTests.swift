@@ -1187,12 +1187,21 @@ struct ChatScrollAndPagedHistoryTests {
         #expect(store.cachedContiguousFloorBefore(cascadeId: cid, beforeStepIndex: 10) == 5)
     }
 
-    @Test("Offline rich-media stress fixture seeds 6 HTML widgets, 6 MP4 videos, and 10 HD images")
+    @Test("Offline rich-media stress fixture seeds user screenshots, 6 HTML widgets, 6 MP4 videos, and 10 HD images")
     @MainActor
     func richMediaStressFixtureSeedsAllArtifactCategories() {
         let store = AntigravitySessionStore.makeRichMediaStressVerificationStore()
         #expect(store.activeCascadeId == "stress-rich-media-cascade")
         #expect(store.activeSteps.count == 12)
+        let userSteps = store.activeSteps.filter { $0.type == .userInput }
+        #expect(userSteps.count == 6)
+        #expect(userSteps.allSatisfy { step in
+            step.attachedMedia.count == 1
+                && step.attachedMedia[0].isImage
+                && !(step.attachedMedia[0].inlineBase64Data ?? "").isEmpty
+        })
+        let assistantSteps = store.activeSteps.filter { $0.type == .plannerResponse }
+        #expect(assistantSteps.allSatisfy { ($0.plannerResponse?.response ?? "").contains("`⌘ + ,`") })
         for i in 1...6 {
             #expect(store.cachedEmbedResource(for: "file:///Users/dev/.pocketion/stress/chart-\(i).html")?.isHTML == true)
             #expect(store.cachedEmbedResource(for: "file:///Users/dev/.pocketion/stress/clip-\(i).mp4")?.isVideo == true)

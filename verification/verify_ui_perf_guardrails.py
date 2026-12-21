@@ -37,6 +37,16 @@ Catches high-frequency jank regressions before PR merge:
 11. kmp-build-display-items-in-state-update:
     Calling `buildDisplayItems(...)` inside `_state.update { ... }` in `shared/core-domain`,
     which repeats O(N) timeline projection on every CAS retry.
+12. ios-cascade-string-describing:
+    Calling `String(describing: ...)` in `apps/ios/App/Views/Cascade/` (e.g. Markdown cache
+    keys), which triggers Swift runtime protocol reflection (`swift_conformsToProtocol*`) on
+    every cell render.
+13. ios-cascade-sync-image-decode:
+    Calling synchronous `AntigravityImageCache.thumbnail(` in `apps/ios/App/Views/Cascade/`
+    inline timeline views instead of O(1) `cachedThumbnail(...)` peek + off-main `Task.detached`.
+14. android-sync-image-decode-in-remember:
+    Calling `decodeBase64Sync(` or `decodeBytesSync(` directly inside a Compose `remember { ... }`
+    block instead of O(1) `peekCached*` + off-main `LaunchedEffect`/`Dispatchers.Default`.
 
 Escape hatch: add `// ui-perf-allow: <rule-id>` on the flagged line or the
 immediately preceding line when an exception is genuinely required.
@@ -97,6 +107,10 @@ IOS_TYPE_DECL_RE = re.compile(
 )
 IOS_SHADOW_START_RE = re.compile(r"\.shadow\s*\(")
 IOS_SHADOW_RADIUS_RE = re.compile(r"\bradius:\s*(\d+(?:\.\d+)?)")
+IOS_STRING_DESCRIBING_RE = re.compile(r"\bString\s*\(\s*describing:")
+IOS_SYNC_THUMBNAIL_DECODE_RE = re.compile(r"\bAntigravityImageCache\.thumbnail\s*\(")
+ANDROID_REMEMBER_START_RE = re.compile(r"\bremember\s*(?:\([^)]*\))?\s*\{")
+ANDROID_SYNC_IMAGE_DECODE_RE = re.compile(r"\b(?:decodeBase64Sync|decodeBytesSync)\s*\(")
 
 
 @dataclass(frozen=True)
@@ -238,6 +252,24 @@ def check_android_source(rel_path: str, text: str) -> list[Violation]:
                         )
                     )
 
+        if ANDROID_REMEMBER_START_RE.search(_strip_line_comment(line)):
+            window = _block_window(lines, idx, max_lines=16)
+            if ANDROID_SYNC_IMAGE_DECODE_RE.search(window):
+                rule_id = "android-sync-image-decode-in-remember"
+                if not _is_allowed(lines, idx, rule_id):
+                    violations.append(
+                        Violation(
+                            rule_id=rule_id,
+                            file=rel_path,
+                            line=idx + 1,
+                            message=(
+                                "Never call `decodeBase64Sync` / `decodeBytesSync` inside `remember { ... }` "
+                                "on the main thread; peek cached bitmaps synchronously and decode in `LaunchedEffect` "
+                                "with `Dispatchers.Default`."
+                            ),
+                        )
+                    )
+
     return violations
 
 
@@ -335,6 +367,37 @@ def check_ios_source(rel_path: str, text: str) -> list[Violation]:
                         ),
                     )
                 )
+
+        if "/Views/Cascade/" in rel_path:
+            if IOS_STRING_DESCRIBING_RE.search(code):
+                rule_id = "ios-cascade-string-describing"
+                if not _is_allowed(lines, idx, rule_id):
+                    violations.append(
+                        Violation(
+                            rule_id=rule_id,
+                            file=rel_path,
+                            line=idx + 1,
+                            message=(
+                                "Avoid `String(describing: ...)` in Cascade chat views/caches; use direct "
+                                "`Hashable` values (e.g. `Color`) to prevent runtime protocol reflection hitches."
+                            ),
+                        )
+                    )
+
+            if IOS_SYNC_THUMBNAIL_DECODE_RE.search(code) and not rel_path.endswith("FullScreenImagePreviewSheet.swift"):
+                rule_id = "ios-cascade-sync-image-decode"
+                if not _is_allowed(lines, idx, rule_id):
+                    violations.append(
+                        Violation(
+                            rule_id=rule_id,
+                            file=rel_path,
+                            line=idx + 1,
+                            message=(
+                                "Avoid synchronous `AntigravityImageCache.thumbnail(...)` in Cascade chat views; "
+                                "peek `cachedThumbnail(...)` in O(1) and decode off-main via `Task.detached`."
+                            ),
+                        )
+                    )
 
         # Rule 6 & 7: SwiftUI Menu anchor stability & post-collapse heavy selection deferral.
         if IOS_MENU_START_RE.search(code):
@@ -690,7 +753,40 @@ def run_self_test() -> int:
     )
     assert len(v12) == 1 and v12[0].rule_id == "ios-sheet-body-store-sensory-feedback", v12
 
-    print("[PASS] verify_ui_perf_guardrails.py self-test (25 assertions)")
+    # 13. iOS Cascade String(describing:) reflection in Markdown cache key.
+    v13 = check_ios_source(
+        "apps/ios/App/Views/Cascade/AntigravityMarkdownView.swift",
+        "let key = CacheKey(colorKey: String(describing: defaultColor))\n",
+    )
+    assert len(v13) == 1 and v13[0].rule_id == "ios-cascade-string-describing", v13
+
+    # 14. iOS Cascade synchronous image decode in view body.
+    v14 = check_ios_source(
+        "apps/ios/App/Views/Cascade/MarkdownBlockCards.swift",
+        "if let uiImg = AntigravityImageCache.thumbnail(cacheKey: key, binaryData: data, maxPixelSide: 960) {}\n",
+    )
+    assert len(v14) == 1 and v14[0].rule_id == "ios-cascade-sync-image-decode", v14
+
+    v14_ok = check_ios_source(
+        "apps/ios/App/Views/Cascade/MarkdownBlockCards.swift",
+        "if let uiImg = AntigravityImageCache.cachedThumbnail(cacheKey: key, maxPixelSide: 960) {}\n",
+    )
+    assert len(v14_ok) == 0, v14_ok
+
+    # 15. Android synchronous image decode inside remember {}.
+    v15 = check_android_source(
+        "apps/android/core-ui/src/main/kotlin/dev/antigravity/android/core/ui/components/ImagePreviewComponents.kt",
+        "val syncBitmap = remember(media.id) {\n    AntigravityAndroidImageCache.decodeBase64Sync(cacheKey = k, base64Data = b64, isThumbnail = true)\n}\n",
+    )
+    assert len(v15) == 1 and v15[0].rule_id == "android-sync-image-decode-in-remember", v15
+
+    v15_ok = check_android_source(
+        "apps/android/core-ui/src/main/kotlin/dev/antigravity/android/core/ui/components/ImagePreviewComponents.kt",
+        "val syncBitmap = remember(media.id) {\n    AntigravityAndroidImageCache.peekCachedBase64(cacheKey = k, isThumbnail = true)\n}\n",
+    )
+    assert len(v15_ok) == 0, v15_ok
+
+    print("[PASS] verify_ui_perf_guardrails.py self-test (30 assertions)")
     return 0
 
 

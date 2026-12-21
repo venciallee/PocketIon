@@ -61,6 +61,16 @@ extension AntigravitySessionStore {
         var stepIdx = 0
         for round in 1...6 {
             let promptTime = now.addingTimeInterval(Double(-3600 + stepIdx * 15))
+            var userImgBytes = sampleJpgData
+            userImgBytes.append(contentsOf: Array(repeating: UInt8(0), count: round * 12))
+            let userScreenshot = StepMediaAttachment(
+                id: "stress-user-shot-\(round)",
+                label: "screenshot-\(round).jpg",
+                mimeType: "image/jpeg",
+                inlineBase64Data: userImgBytes.base64EncodedString(),
+                thumbnailBase64Data: nil,
+                uri: "file:///Users/dev/.pocketion/stress/user-shot-\(round).jpg"
+            )
             steps.append(
                 CascadeStep(
                     cascadeId: cid,
@@ -68,7 +78,8 @@ extension AntigravitySessionStore {
                     type: .userInput,
                     status: .done,
                     createdAt: promptTime,
-                    userInput: "Benchmark batch #\(round): render interactive telemetry chart, recorded clip, and HD snapshots."
+                    userInput: "Benchmark batch #\(round): render screenshot attachment, telemetry chart, recorded clip, and HD snapshots.",
+                    attachedMedia: [userScreenshot]
                 )
             )
             stepIdx += 1
@@ -78,7 +89,7 @@ extension AntigravitySessionStore {
             var markdown = """
             ### Batch #\(round) Multi-Artifact Performance Report
 
-            Interactive HTML widget #\(round) (with SVG telemetry chart & responsive KPI grid):
+            1. Use shortcut `⌘ + ,` or `⌥ + ⌘ + N` to inspect interactive HTML widget #\(round) (SVG chart & KPI grid):
 
             <agent-embed src="file:///Users/dev/.pocketion/stress/chart-\(round).html" title="Telemetry Dashboard Batch \(round) Long Title Verification"></agent-embed>
 

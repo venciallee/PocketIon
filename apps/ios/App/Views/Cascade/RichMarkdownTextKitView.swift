@@ -103,38 +103,60 @@ internal struct InlinePillTextAttribute: TextAttribute, Hashable, Sendable {
 }
 
 internal struct InlinePillTextRenderer: TextRenderer {
-    let colorScheme: ColorScheme
+    private struct ResolvedPalette: Sendable {
+        let codeFill: Color
+        let codeBorder: Color
+        let codeLinkFill: Color
+        let codeLinkBorder: Color
+        let kbdFill: Color
+        let kbdBorder: Color
+        let highlightFill: Color
 
-    private let codeFill: Color
-    private let codeBorder: Color
-    private let codeLinkFill: Color
-    private let codeLinkBorder: Color
-    private let kbdFill: Color
-    private let kbdBorder: Color
-    private let highlightFill: Color
+        static let light: ResolvedPalette = makePalette(isDark: false)
+        static let dark: ResolvedPalette = makePalette(isDark: true)
+
+        private static func makePalette(isDark: Bool) -> ResolvedPalette {
+            #if canImport(UIKit)
+            let traits = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
+            let accent = AntigravityTheme.accentPeriwinkleUIColor.resolvedColor(with: traits)
+            return ResolvedPalette(
+                codeFill: Color(uiColor: AntigravityTheme.surfaceInlineCodeUIColor.resolvedColor(with: traits)),
+                codeBorder: Color(uiColor: AntigravityTheme.borderInlineCodeUIColor.resolvedColor(with: traits)),
+                codeLinkFill: Color(uiColor: accent.withAlphaComponent(0.14)),
+                codeLinkBorder: Color(uiColor: accent.withAlphaComponent(0.22)),
+                kbdFill: Color(uiColor: AntigravityTheme.surfaceKbdUIColor.resolvedColor(with: traits)),
+                kbdBorder: Color(uiColor: AntigravityTheme.subtleBorderUIColor.resolvedColor(with: traits)),
+                highlightFill: Color(uiColor: AntigravityTheme.surfaceMarkHighlightUIColor.resolvedColor(with: traits))
+            )
+            #else
+            return ResolvedPalette(
+                codeFill: AntigravityTheme.surfaceInlineCode,
+                codeBorder: AntigravityTheme.borderInlineCode,
+                codeLinkFill: AntigravityTheme.accentPeriwinkle.opacity(0.14),
+                codeLinkBorder: AntigravityTheme.accentPeriwinkle.opacity(0.22),
+                kbdFill: AntigravityTheme.surfaceKbd,
+                kbdBorder: AntigravityTheme.subtleBorder,
+                highlightFill: AntigravityTheme.surfaceMarkHighlight
+            )
+            #endif
+        }
+    }
+
+    let colorScheme: ColorScheme
+    private let palette: ResolvedPalette
 
     init(colorScheme: ColorScheme) {
         self.colorScheme = colorScheme
-        #if canImport(UIKit)
-        let traits = UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
-        let accent = AntigravityTheme.accentPeriwinkleUIColor.resolvedColor(with: traits)
-        self.codeFill = Color(uiColor: AntigravityTheme.surfaceInlineCodeUIColor.resolvedColor(with: traits))
-        self.codeBorder = Color(uiColor: AntigravityTheme.borderInlineCodeUIColor.resolvedColor(with: traits))
-        self.codeLinkFill = Color(uiColor: accent.withAlphaComponent(0.14))
-        self.codeLinkBorder = Color(uiColor: accent.withAlphaComponent(0.22))
-        self.kbdFill = Color(uiColor: AntigravityTheme.surfaceKbdUIColor.resolvedColor(with: traits))
-        self.kbdBorder = Color(uiColor: AntigravityTheme.subtleBorderUIColor.resolvedColor(with: traits))
-        self.highlightFill = Color(uiColor: AntigravityTheme.surfaceMarkHighlightUIColor.resolvedColor(with: traits))
-        #else
-        self.codeFill = AntigravityTheme.surfaceInlineCode
-        self.codeBorder = AntigravityTheme.borderInlineCode
-        self.codeLinkFill = AntigravityTheme.accentPeriwinkle.opacity(0.14)
-        self.codeLinkBorder = AntigravityTheme.accentPeriwinkle.opacity(0.22)
-        self.kbdFill = AntigravityTheme.surfaceKbd
-        self.kbdBorder = AntigravityTheme.subtleBorder
-        self.highlightFill = AntigravityTheme.surfaceMarkHighlight
-        #endif
+        self.palette = (colorScheme == .dark) ? .dark : .light
     }
+
+    private var codeFill: Color { palette.codeFill }
+    private var codeBorder: Color { palette.codeBorder }
+    private var codeLinkFill: Color { palette.codeLinkFill }
+    private var codeLinkBorder: Color { palette.codeLinkBorder }
+    private var kbdFill: Color { palette.kbdFill }
+    private var kbdBorder: Color { palette.kbdBorder }
+    private var highlightFill: Color { palette.highlightFill }
 
     var displayPadding: EdgeInsets {
         EdgeInsets(top: 2, leading: 4, bottom: 2, trailing: 4)
@@ -364,7 +386,7 @@ internal enum SwiftUIInlinePillTextBuilder {
         let nodes: [MarkdownInline]
         let baseSizeTenths: Int
         let weightTag: Int
-        let colorKey: String
+        let defaultColor: Color
     }
 
     @MainActor
@@ -372,6 +394,12 @@ internal enum SwiftUIInlinePillTextBuilder {
     @MainActor
     private static var cacheOrder: [CacheKey] = []
     private static let cacheCapacity: Int = 384
+
+    @MainActor
+    static func clearCache() {
+        cache.removeAll()
+        cacheOrder.removeAll()
+    }
 
     /// Full-width CJK punctuation whose glyph already carries trailing whitespace on its right half.
     private static let cjkTrailingSpacedPunctuation = CharacterSet(charactersIn: "：，。、；！？）】」』》〉”’")
@@ -390,7 +418,7 @@ internal enum SwiftUIInlinePillTextBuilder {
             nodes: nodes,
             baseSizeTenths: Int((baseSize * 10.0).rounded()),
             weightTag: weightTag(baseWeight),
-            colorKey: String(describing: defaultColor)
+            defaultColor: defaultColor
         )
         if let hit = cache[key] {
             return hit
@@ -839,6 +867,12 @@ internal enum UIKitInlineAttributedBuilder {
     @MainActor
     private static var widthCacheOrder: [WidthCacheKey] = []
     private static let widthCacheCapacity: Int = 1024
+
+    @MainActor
+    static func clearCache() {
+        widthCache.removeAll()
+        widthCacheOrder.removeAll()
+    }
 
     @MainActor
     static func measureSingleLineWidth(
