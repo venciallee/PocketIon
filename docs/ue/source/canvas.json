@@ -3066,6 +3066,102 @@
       "y": 2360,
       "title": "Android · Step 轨道 · 运行中",
       "page": "v2"
+    },
+    "v2-ios-menu-pinned-light.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 58610,
+      "y": 2430,
+      "title": "iOS · 置顶 → “Pinned to the top”（浅色）",
+      "page": "v2"
+    },
+    "v2-ios-menu-pinned.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 59080,
+      "y": 2430,
+      "title": "iOS · 置顶 → 提示（深色）",
+      "page": "v2"
+    },
+    "v2-ios-menu-archived-light.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 59550,
+      "y": 2430,
+      "title": "iOS · 归档 → “Archived · Undo”（浅色）",
+      "page": "v2"
+    },
+    "v2-ios-menu-failed-light.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 60020,
+      "y": 2430,
+      "title": "iOS · 置顶失败 → 原因 + Try again（浅色）",
+      "page": "v2"
+    },
+    "v2-and-menu-pinned.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 61474,
+      "y": 2430,
+      "title": "Android · 置顶 → Snackbar",
+      "page": "v2"
+    },
+    "v2-and-menu-archived.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 61966,
+      "y": 2430,
+      "title": "Android · 归档 → Snackbar + Undo",
+      "page": "v2"
+    },
+    "v2-ds-menus.dc.html": {
+      "h": 2330,
+      "w": 1720,
+      "x": 57200,
+      "y": 0,
+      "title": "v4 · 菜单：一套通用交互（触发、弹出、动作顺序、结果提示）",
+      "page": "v2"
+    },
+    "v2-ios-menu-chat-light.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 57200,
+      "y": 2430,
+      "title": "iOS · ••• 菜单从按钮长出（浅色）",
+      "page": "v2"
+    },
+    "v2-ios-menu-chat.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 57670,
+      "y": 2430,
+      "title": "iOS · ••• 菜单（深色）",
+      "page": "v2"
+    },
+    "v2-ios-menu-home-light.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 58140,
+      "y": 2430,
+      "title": "iOS · 首页长按行 → 同一份菜单（浅色）",
+      "page": "v2"
+    },
+    "v2-and-menu-chat.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 60490,
+      "y": 2430,
+      "title": "Android · ⋮ 菜单",
+      "page": "v2"
+    },
+    "v2-and-menu-home.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 60982,
+      "y": 2430,
+      "title": "Android · 长按行 → 同一份菜单",
+      "page": "v2"
     }
   },
   "createdOnFiles": {
@@ -3708,7 +3804,19 @@
     "v2-ios-steps-rail-done-light.dc.html",
     "v2-ios-steps-rail-open-light.dc.html",
     "v2-ios-steps-rail-waiting-light.dc.html",
-    "v2-and-steps-rail-running.dc.html"
+    "v2-and-steps-rail-running.dc.html",
+    "v2-ios-menu-pinned-light.dc.html",
+    "v2-ios-menu-pinned.dc.html",
+    "v2-ios-menu-archived-light.dc.html",
+    "v2-ios-menu-failed-light.dc.html",
+    "v2-and-menu-pinned.dc.html",
+    "v2-and-menu-archived.dc.html",
+    "v2-ds-menus.dc.html",
+    "v2-ios-menu-chat-light.dc.html",
+    "v2-ios-menu-chat.dc.html",
+    "v2-ios-menu-home-light.dc.html",
+    "v2-and-menu-chat.dc.html",
+    "v2-and-menu-home.dc.html"
   ],
   "pages": [
     {
