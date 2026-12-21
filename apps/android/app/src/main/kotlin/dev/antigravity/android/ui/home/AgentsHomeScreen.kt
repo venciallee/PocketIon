@@ -1728,7 +1728,7 @@ fun AgentsHomeScreen(
                                 val waiting = section == HomeList.WAITING
                                 val source = if (waiting) waitingApprovalSummaries else runningSummaries
                                 val allowBatch = waiting && isCurrentHostOnline && !isBatchApproving &&
-                                    source.count { !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks } >= 2
+                                    source.count { !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks } >= 1
                                 HomeSectionSheet(
                                     section = section,
                                     summaries = source,
@@ -1756,7 +1756,7 @@ fun AgentsHomeScreen(
                                 val approvableCount = waitingApprovalSummaries.count {
                                     !coordinator.isWaitingConversationQuestionOnly(it) && it.cascadeId !in pendingChecks
                                 }
-                                val showApproveAll = (approvableCount >= 2 && isCurrentHostOnline) || isBatchApproving
+                                val showApproveAll = (approvableCount >= 1 && isCurrentHostOnline) || isBatchApproving
                                 if (totalWaitingRows > 0 || showApproveAll || collapsingVisibleRows.isNotEmpty()) {
                                     Row(
                                         modifier = Modifier

@@ -827,7 +827,7 @@ public struct AgentsHomeViewController: View {
         let overflowItems = Array(summaries.dropFirst(visibleItems.count))
         let overflowCount = overflowItems.count
         let approvableCount = summaries.filter { !store.isWaitingConversationQuestionOnly($0) && !store.approvalNeedsCheck($0.cascadeId) }.count
-        let showApproveAll = (approvableCount >= 2 && isCurrentHostOnline) || isBatchApproving
+        let showApproveAll = (approvableCount >= 1 && isCurrentHostOnline) || isBatchApproving
         let isAnimated = !store.isVerificationMode || store.isLiveBackendConnected
 
 
@@ -1200,7 +1200,7 @@ public struct AgentsHomeViewController: View {
         let rows = source.sorted { (ranks[$0.cascadeId] ?? Int.max) < (ranks[$1.cascadeId] ?? Int.max) }
         let ids = rows.map(\.cascadeId)
         let title = waiting ? lang.t("Needs you", "待你处理") : lang.t("Running", "运行中")
-        let canApprove = waiting && isCurrentHostOnline && rows.filter { !store.isWaitingConversationQuestionOnly($0) && !store.approvalNeedsCheck($0.cascadeId) }.count >= 2
+        let canApprove = waiting && isCurrentHostOnline && rows.filter { !store.isWaitingConversationQuestionOnly($0) && !store.approvalNeedsCheck($0.cascadeId) }.count >= 1
         return VStack(spacing: 12) {
             HStack {
                 Text("\(title) · \(rows.count)").font(.headline).lineLimit(1).minimumScaleFactor(0.75)

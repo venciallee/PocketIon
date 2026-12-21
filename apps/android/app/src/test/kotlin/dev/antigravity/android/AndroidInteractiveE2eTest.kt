@@ -10626,6 +10626,61 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun homeApproveAllShowsForSingleApprovableItemAndHidesForQuestionOnly() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        try {
+            composeRule.setContent {
+                AntigravityAppRoot(
+                    coordinator = coordinator,
+                    initialVerifyScene = EsddVerifySceneCase.AGENTS_HOME,
+                )
+            }
+            composeRule.waitForIdle()
+
+            // Keep 1 approvable waiting ask + 1 question-only waiting ask on Home
+            composeRule.runOnIdle {
+                coordinator.conversationSyncStore.updateSummaries { existing ->
+                    existing
+                        .filterNot { it.cascadeId == "cas-flaky-settlement" }
+                        .map { summary ->
+                            if (summary.cascadeId == "cas-audit-log-admin") {
+                                summary.copy(isArchived = false, status = CortexStepStatus.WAITING)
+                            } else {
+                                summary
+                            }
+                        }
+                }
+            }
+            composeRule.waitForIdle()
+
+            val waitingBefore = coordinator.waitingApprovalSummaries()
+            assertEquals(2, waitingBefore.size)
+            assertEquals(1, waitingBefore.count { !coordinator.isWaitingConversationQuestionOnly(it) })
+
+            // Even with a single approvable item alongside a question-only item, Approve all is shown
+            composeRule.onNodeWithTag("home-needs-approval-banner").assertIsDisplayed()
+            composeRule.onNodeWithText("Add rate limiter to /transfers").assertIsDisplayed()
+            composeRule.onNodeWithText("Audit log for admin actions").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed().performClick()
+
+            // Approving resolves only the approvable item; once only the question remains, Approve all hides
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                coordinator.syncState.value.summaries.first { it.cascadeId == "cas-rate-limiter" }.status ==
+                    CortexStepStatus.IN_PROGRESS &&
+                    composeRule.onAllNodesWithTag("btn-approve-all-home").fetchSemanticsNodes().isEmpty()
+            }
+            composeRule.onNodeWithTag("home-needs-approval-banner").assertIsDisplayed()
+            composeRule.onNodeWithText("Audit log for admin actions").assertIsDisplayed()
+            assertEquals(
+                CortexStepStatus.WAITING,
+                coordinator.syncState.value.summaries.first { it.cascadeId == "cas-audit-log-admin" }.status,
+            )
+        } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
     fun sendWhileScrolledUpInLongOffloadedChatLandsFlushAtBottom() {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
         try {
