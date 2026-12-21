@@ -220,6 +220,13 @@ public class ApprovalSyncCoordinator(
     private val _lifecycleEvents = MutableStateFlow<List<ApprovalLifecycleEvent>>(emptyList())
     public val lifecycleEvents: StateFlow<List<ApprovalLifecycleEvent>> = _lifecycleEvents.asStateFlow()
 
+    /**
+     * Optional callback invoked when a live summary indicates a tracked pending approval may have
+     * already been resolved on Desktop (e.g. status left WAITING/BLOCKED, IDLE/UNSPECIFIED, or
+     * stepCount advanced past the waiting step), triggering immediate bounded step verification.
+     */
+    public var onImmediateVerificationNeeded: ((hostId: String) -> Unit)? = null
+
     /** Returns active UI-visible approval records optionally filtered by [hostId] and/or [cascadeId]. */
     public fun activePendingApprovals(hostId: String? = null, cascadeId: String? = null): List<ApprovalRecord> =
         _state.value.activeApprovals(hostId = hostId, cascadeId = cascadeId)
@@ -277,6 +284,7 @@ public class ApprovalSyncCoordinator(
         nowMs: Long = clockMs(),
     ) {
         val cleanHost = normalizeHost(hostId)
+        val hostsNeedingImmediateVerify = linkedSetOf<String>()
         _state.update { prev ->
             val records = prev.recordsByKey.toMutableMap()
             val convs = prev.conversationsByKey.toMutableMap()
@@ -291,10 +299,12 @@ public class ApprovalSyncCoordinator(
                     ?: if (summary.isCloud) "cloud" else cleanHost
                 val convKey = conversationKey(effectiveHost, cid)
                 val existingConv = convs[convKey] ?: ConversationSyncRecord(cascadeId = cid, hostId = effectiveHost)
+                val incomingWaitingKeys = hashSetOf<String>()
 
                 // Upsert any explicit waiting steps carried on the summary.
                 for (ws in summary.pendingWaitingSteps) {
                     if (!ws.isWaitingForUser) continue
+                    incomingWaitingKeys.add(ws.waitingInteractionKey)
                     val identity = buildIdentity(
                         accountId = accountId,
                         hostId = effectiveHost,
@@ -313,6 +323,12 @@ public class ApprovalSyncCoordinator(
                             isStaleUnverified = false,
                             hostGeneration = max(existingRec.hostGeneration, generation),
                         )
+                    } else if (existingRec != null && existingRec.state.isTerminal &&
+                        (nowMs - existingRec.lastVerifiedAtMs) in 0L..TERMINAL_RESURRECTION_COOLDOWN_MS
+                    ) {
+                        // A recently resolved/cancelled approval must not be resurrected by a lagging
+                        // summary stream or RPC frame carrying the pre-resolution waiting step.
+                        duplicateDelta += 1L
                     } else if (existingRec == null || existingRec.state.isTerminal) {
                         discoveredDelta += 1L
                         records[identity.storageKey] = ApprovalRecord(
@@ -341,7 +357,9 @@ public class ApprovalSyncCoordinator(
                 }
 
                 // Authoritative terminal summaries (DONE/ERROR/CANCELLED) whose stepCount advanced past a
-                // previously known approval resolve it; RUNNING/IN_PROGRESS/PENDING/UNSPECIFIED NEVER clear it.
+                // previously known approval resolve it; RUNNING/IN_PROGRESS/PENDING/UNSPECIFIED NEVER clear it
+                // blindly, but immediately trigger targeted bounded step verification when Desktop signals
+                // that the approval may have been resolved on PC.
                 val isAuthoritativeTerminal = summary.status == CortexStepStatus.DONE ||
                     summary.status == CortexStepStatus.ERROR ||
                     summary.status == CortexStepStatus.CANCELLED
@@ -375,6 +393,32 @@ public class ApprovalSyncCoordinator(
                                 reason = "authoritative-terminal-summary",
                                 nowMs = nowMs,
                             )
+                        }
+                    }
+                } else {
+                    val leftWaitingOrIdle = summary.pendingWaitingSteps.isEmpty() &&
+                        summary.status != CortexStepStatus.WAITING &&
+                        summary.status != CortexStepStatus.BLOCKED &&
+                        (existingConv.summaryStatus == CortexStepStatus.WAITING ||
+                            existingConv.summaryStatus == CortexStepStatus.BLOCKED ||
+                            summary.status == CortexStepStatus.UNSPECIFIED)
+                    for ((key, rec) in records.entries.toList()) {
+                        if (rec.identity.hostId != effectiveHost ||
+                            !matchesCascade(rec.identity.cascadeId, cid) ||
+                            !rec.state.isActiveOnUi ||
+                            rec.state == ApprovalLifecycleState.SUBMITTING ||
+                            rec.identity.interactionKey in incomingWaitingKeys
+                        ) {
+                            continue
+                        }
+                        val stepsAdvancedPastWaiting = summary.stepCount > rec.identity.stepIndex + 1
+                        if (stepsAdvancedPastWaiting || leftWaitingOrIdle) {
+                            if (!rec.isStaleUnverified) {
+                                records[key] = rec.copy(isStaleUnverified = true)
+                            }
+                            if (effectiveHost != "cloud") {
+                                hostsNeedingImmediateVerify.add(effectiveHost)
+                            }
                         }
                     }
                 }
@@ -425,6 +469,14 @@ public class ApprovalSyncCoordinator(
             outcome = "count=${summaries.size}",
             nowMs = nowMs,
         )
+        if (hostsNeedingImmediateVerify.isNotEmpty()) {
+            val callback = onImmediateVerificationNeeded
+            if (callback != null) {
+                for (verifyHost in hostsNeedingImmediateVerify) {
+                    callback.invoke(verifyHost)
+                }
+            }
+        }
     }
 
     /**
@@ -835,16 +887,55 @@ public class ApprovalSyncCoordinator(
         identity: ApprovalIdentity,
         nowMs: Long = clockMs(),
     ) {
+        val cleanHost = normalizeHost(identity.hostId)
+        val cleanCid = identity.cascadeId.trim()
         _state.update { prev ->
-            val current = prev.recordsByKey[identity.storageKey] ?: return@update prev
+            val matchedKey = when {
+                identity.storageKey in prev.recordsByKey -> identity.storageKey
+                else -> prev.recordsByKey.entries.firstOrNull { (_, rec) ->
+                    rec.state.isActiveOnUi &&
+                        rec.identity.hostId == cleanHost &&
+                        matchesCascade(rec.identity.cascadeId, cleanCid) &&
+                        (rec.identity.interactionKey == identity.interactionKey ||
+                            rec.identity.stepIndex == identity.stepIndex)
+                }?.key
+            } ?: return@update prev
+            val current = prev.recordsByKey[matchedKey] ?: return@update prev
             val updated = current.copy(
                 state = ApprovalLifecycleState.RESOLVED,
                 lastVerifiedAtMs = nowMs,
                 isStaleUnverified = false,
                 lastFailureReason = null,
             )
+            val nextRecords = prev.recordsByKey + (matchedKey to updated)
+            val convKey = conversationKey(cleanHost, cleanCid)
+            val existingConv = prev.conversationsByKey[convKey]
+            val nextConvs = if (existingConv != null) {
+                val remainingActive = nextRecords.values.count {
+                    it.identity.hostId == cleanHost &&
+                        matchesCascade(it.identity.cascadeId, cleanCid) &&
+                        it.state.isActiveOnUi
+                }
+                val nextPresentation = when {
+                    remainingActive > 0 -> "waiting"
+                    existingConv.summaryStatus == CortexStepStatus.CANCELLED ||
+                        existingConv.summaryStatus == CortexStepStatus.DONE ||
+                        existingConv.summaryStatus == CortexStepStatus.ERROR -> "idle"
+                    else -> "running"
+                }
+                prev.conversationsByKey + (
+                    convKey to existingConv.copy(
+                        pendingWaitingCount = remainingActive,
+                        lastApprovalVerifiedAtMs = nowMs,
+                        homePresentation = nextPresentation,
+                    )
+                )
+            } else {
+                prev.conversationsByKey
+            }
             prev.copy(
-                recordsByKey = prev.recordsByKey + (identity.storageKey to updated),
+                recordsByKey = nextRecords,
+                conversationsByKey = nextConvs,
                 resolvedTotal = prev.resolvedTotal + if (!current.state.isTerminal) 1L else 0L,
             )
         }
@@ -974,18 +1065,27 @@ public class ApprovalSyncCoordinator(
             )
         }
 
-        // Priority 1: Reconciling unknown-result submissions & off-tail / stale known approvals.
+        // Priority 1: Reconciling unknown-result submissions & off-tail / stale / Desktop-progressed approvals.
         val hostApprovals = snap.activeApprovals(hostId = cleanHost)
         for (rec in hostApprovals) {
             val conv = snap.conversationsByKey[conversationKey(cleanHost, rec.identity.cascadeId)]
             if (conv?.nextRetryAtMs != null && nowMs < conv.nextRetryAtMs) continue
             val isReconciling = rec.state == ApprovalLifecycleState.RECONCILING ||
                 rec.state == ApprovalLifecycleState.RESULT_UNKNOWN
-            val needsVerify = isReconciling || rec.isStaleUnverified ||
+            val summaryProgressedPastWaiting = conv != null && (
+                conv.summaryStepCount > rec.identity.stepIndex + 1 ||
+                    conv.summaryStatus == CortexStepStatus.UNSPECIFIED
+                )
+            val needsVerify = isReconciling || rec.isStaleUnverified || summaryProgressedPastWaiting ||
                 (nowMs - rec.lastVerifiedAtMs) >= runningPriorityVerifyStaleMs
             if (!needsVerify) continue
             val targetStep = rec.identity.stepIndex
             val windowStart = max(0, targetStep - 2)
+            val desiredCount = if (conv != null && conv.summaryStepCount > windowStart) {
+                min(maxBoundedCatchUpSteps, max(6, conv.summaryStepCount - windowStart))
+            } else {
+                min(maxBoundedCatchUpSteps, 6)
+            }
             val itemReason = when {
                 isReconciling -> CatchUpReason.RECONCILE_UNKNOWN_SUBMISSION
                 conv != null && conv.summaryStepCount > targetStep + maxBoundedCatchUpSteps -> CatchUpReason.OFF_TAIL_APPROVAL_VERIFY
@@ -995,7 +1095,7 @@ public class ApprovalSyncCoordinator(
                 cid = rec.identity.cascadeId,
                 priority = if (isReconciling) 0 else 1,
                 startIndex = windowStart,
-                count = min(maxBoundedCatchUpSteps, 6),
+                count = desiredCount,
                 itemReason = itemReason,
                 targetStep = targetStep,
             )
@@ -1556,6 +1656,7 @@ public class ApprovalSyncCoordinator(
     public companion object {
         public const val DEFAULT_RUNNING_QUEUE_STALE_MS: Long = 15_000L
         public const val DEFAULT_RUNNING_PRIORITY_VERIFY_STALE_MS: Long = 30_000L
+        public const val TERMINAL_RESURRECTION_COOLDOWN_MS: Long = 15_000L
         public const val DEFAULT_MAX_BOUNDED_CATCHUP_STEPS: Int = 24
         public const val DEFAULT_UNKNOWN_TOTAL_TAIL_STEPS: Int = 12
         public const val DELTA_OVERLAP_STEPS: Int = 2

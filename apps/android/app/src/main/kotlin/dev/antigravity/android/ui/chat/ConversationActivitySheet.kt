@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
@@ -906,6 +907,37 @@ private data class SharedNoteRowSpec(
     val onClick: () -> Unit,
 )
 
+internal data class ActivityTaskLeadBadge(
+    val icon: ImageVector,
+    val slot: PocketIonAccentSlot,
+)
+
+internal fun activityTaskKindIcon(kind: ActivityTaskKind): ImageVector = when (kind) {
+    ActivityTaskKind.SHELL -> Icons.Rounded.Terminal
+    ActivityTaskKind.SUBAGENT -> Icons.Rounded.AutoAwesome
+    ActivityTaskKind.WORKFLOW -> Icons.Rounded.AccountTree
+    ActivityTaskKind.BACKGROUND -> Icons.Rounded.Bolt
+}
+
+internal fun activityTaskLeadBadge(task: ConversationActivityTask): ActivityTaskLeadBadge = when {
+    task.isWaiting -> ActivityTaskLeadBadge(
+        icon = activityTaskKindIcon(task.kind),
+        slot = PocketIonAccentSlot.AMBER,
+    )
+    task.isRunning -> ActivityTaskLeadBadge(
+        icon = activityTaskKindIcon(task.kind),
+        slot = PocketIonAccentSlot.ION_BLUE,
+    )
+    task.status == CortexStepStatus.ERROR -> ActivityTaskLeadBadge(
+        icon = Icons.Rounded.Close,
+        slot = PocketIonAccentSlot.CORAL,
+    )
+    else -> ActivityTaskLeadBadge(
+        icon = Icons.Rounded.Check,
+        slot = PocketIonAccentSlot.EMERALD,
+    )
+}
+
 @Composable
 private fun ActivityWaitingTaskRow(
     task: ConversationActivityTask,
@@ -919,6 +951,7 @@ private fun ActivityWaitingTaskRow(
     val shape = pocketIonSegmentedShape(position)
     val subtitle = task.waitingApprovalTitle?.trim()?.takeIf { it.isNotEmpty() }
         ?: task.subtitleLine(language)
+    val badge = activityTaskLeadBadge(task)
 
     Surface(
         onClick = onOpenTask,
@@ -938,14 +971,10 @@ private fun ActivityWaitingTaskRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacing.s16),
         ) {
-            PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
-                PocketIonBrandMark(
-                    size = style.iconSizes.composer,
-                    tint = colors.brandRingStroke,
-                    status = PocketIonBrandMarkStatus.NEEDS_YOU,
-                    dotKnockoutColor = colors.androidIconBoxNeutral,
-                )
-            }
+            PocketIonLeadingIconBox(
+                icon = badge.icon,
+                slot = badge.slot,
+            )
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(spacing.s2),
@@ -997,8 +1026,8 @@ private fun ActivityRunningTaskRow(
     position: PocketIonSegmentedPosition,
     onOpenTask: () -> Unit,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
+    val colors = LocalPocketIonStyle.current.colors
+    val badge = activityTaskLeadBadge(task)
     PocketIonListRow(
         title = task.title,
         subtitle = task.subtitleLine(language),
@@ -1008,14 +1037,10 @@ private fun ActivityRunningTaskRow(
         containerColor = colors.surfacePopover,
         onClick = onOpenTask,
         leadingContent = {
-            PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
-                PocketIonBrandMark(
-                    size = style.iconSizes.composer,
-                    tint = colors.brandRingStroke,
-                    status = PocketIonBrandMarkStatus.NONE,
-                    dotKnockoutColor = colors.androidIconBoxNeutral,
-                )
-            }
+            PocketIonLeadingIconBox(
+                icon = badge.icon,
+                slot = badge.slot,
+            )
         },
         modifier = Modifier.testTag("activity-task-row-${task.id}"),
     )
@@ -1029,7 +1054,7 @@ private fun ActivityFinishedTaskRow(
     onOpenTask: () -> Unit,
 ) {
     val colors = LocalPocketIonStyle.current.colors
-    val isFailed = task.status == CortexStepStatus.ERROR
+    val badge = activityTaskLeadBadge(task)
     PocketIonListRow(
         title = task.title,
         subtitle = task.subtitleLine(language),
@@ -1040,8 +1065,8 @@ private fun ActivityFinishedTaskRow(
         onClick = onOpenTask,
         leadingContent = {
             PocketIonLeadingIconBox(
-                icon = if (isFailed) Icons.Rounded.Close else Icons.Rounded.Check,
-                slot = if (isFailed) PocketIonAccentSlot.CORAL else PocketIonAccentSlot.EMERALD,
+                icon = badge.icon,
+                slot = badge.slot,
             )
         },
         modifier = Modifier.testTag("activity-task-row-${task.id}"),

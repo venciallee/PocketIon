@@ -1107,6 +1107,165 @@ class HostCapabilityRegistryAndCompatTest {
     }
 
     @Test
+    fun prodUiStrippedUpdateStepsAndHiddenStepRenderInfoRecoverChecklistAndNeverLeakEmptyRow() {
+        fun encodeLenField(fieldNumber: Int, payload: ByteArray): ByteArray {
+            val tag = ProtobufStepCodec.encodeVarint(((fieldNumber shl 3) or 2).toULong())
+            val len = ProtobufStepCodec.encodeVarint(payload.size.toULong())
+            return tag + len + payload
+        }
+        fun encodeVarField(fieldNumber: Int, value: Int): ByteArray {
+            val tag = ProtobufStepCodec.encodeVarint((fieldNumber shl 3).toULong())
+            val v = ProtobufStepCodec.encodeVarint(value.toULong())
+            return tag + v
+        }
+
+        val cid = "cas-prod-ui-steps-parity"
+        val checklistMarkdown = """
+            - [x] Inspect build scripts
+            - [x] Update helper logic
+            - [>] Run unit tests
+            - [ ] Sync local artifacts
+        """.trimIndent() + "\n"
+
+        // 1. JSON PROD_UI update_steps (args stripped; only metadata.toolCall.name + stepRenderInfo)
+        val jsonProdUiSteps = buildJsonObject {
+            put("type", "CORTEX_STEP_TYPE_GENERIC")
+            put("status", "CORTEX_STEP_STATUS_DONE")
+            put(
+                "metadata",
+                buildJsonObject {
+                    put("toolCall", buildJsonObject {
+                        put("id", "call_1")
+                        put("name", "update_steps")
+                    })
+                }
+            )
+            put(
+                "generic",
+                buildJsonObject {
+                    put(
+                        "result",
+                        buildJsonObject {
+                            put(
+                                "stepRenderInfo",
+                                buildJsonObject {
+                                    put("title", "4 steps")
+                                    put("markdown", checklistMarkdown)
+                                    put("hidden", true)
+                                }
+                            )
+                        }
+                    )
+                }
+            )
+        }
+        val decodedJsonSteps = assertNotNull(JsonStepAndSummaryDecoder.decodeSingleStepJson(jsonProdUiSteps, cid, 1))
+        assertEquals(CortexStepType.EPHEMERAL_MESSAGE, decodedJsonSteps.type)
+        assertTrue(decodedJsonSteps.isInternalHousekeepingStep)
+        assertFalse(decodedJsonSteps.hasRenderableChatContent)
+        assertNull(decodedJsonSteps.toolSummary, "Hidden update_steps must never leak '4 steps' into toolSummary")
+        assertEquals(4, decodedJsonSteps.stepPlan?.totalCount)
+        assertEquals(2, decodedJsonSteps.stepPlan?.completedCount)
+        assertEquals(dev.antigravity.shared.model.StepPlanStatus.IN_PROGRESS, decodedJsonSteps.stepPlan?.steps?.get(2)?.status)
+        assertEquals(dev.antigravity.shared.model.StepPlanStatus.PENDING, decodedJsonSteps.stepPlan?.steps?.get(3)?.status)
+
+        // 2. JSON PROD_UI update_focus (args stripped; title carries focus text, hidden = true)
+        val jsonProdUiFocus = buildJsonObject {
+            put("type", "CORTEX_STEP_TYPE_GENERIC")
+            put("status", "CORTEX_STEP_STATUS_DONE")
+            put(
+                "metadata",
+                buildJsonObject {
+                    put("toolCall", buildJsonObject { put("name", "update_focus") })
+                }
+            )
+            put(
+                "generic",
+                buildJsonObject {
+                    put(
+                        "result",
+                        buildJsonObject {
+                            put(
+                                "stepRenderInfo",
+                                buildJsonObject {
+                                    put("title", "Inspecting build scripts")
+                                    put("hidden", true)
+                                }
+                            )
+                        }
+                    )
+                }
+            )
+        }
+        val decodedJsonFocus = assertNotNull(JsonStepAndSummaryDecoder.decodeSingleStepJson(jsonProdUiFocus, cid, 2))
+        assertEquals(CortexStepType.EPHEMERAL_MESSAGE, decodedJsonFocus.type)
+        assertNull(decodedJsonFocus.toolSummary)
+        assertEquals("Inspecting build scripts", decodedJsonFocus.focusUpdate)
+        assertFalse(decodedJsonFocus.hasRenderableChatContent)
+
+        // 3. Control group: non-hidden generic step retains stepRenderInfo.title
+        val jsonVisibleGeneric = buildJsonObject {
+            put("type", "CORTEX_STEP_TYPE_GENERIC")
+            put("status", "CORTEX_STEP_STATUS_DONE")
+            put(
+                "generic",
+                buildJsonObject {
+                    put(
+                        "result",
+                        buildJsonObject {
+                            put("stepRenderInfo", buildJsonObject { put("title", "Search workspace") })
+                        }
+                    )
+                }
+            )
+        }
+        val decodedVisible = assertNotNull(JsonStepAndSummaryDecoder.decodeSingleStepJson(jsonVisibleGeneric, cid, 3))
+        assertEquals(CortexStepType.GENERIC, decodedVisible.type)
+        assertEquals("Search workspace", decodedVisible.toolSummary)
+
+        // 4. Binary Protobuf PROD_UI update_steps (f140 BEFORE f5 metadata to verify order independence)
+        val sriStepsBytes = encodeLenField(1, "4 steps".encodeToByteArray()) +
+            encodeLenField(2, checklistMarkdown.encodeToByteArray()) +
+            encodeVarField(4, 1)
+        val genericStepsBytes = encodeLenField(2, encodeLenField(3, sriStepsBytes))
+        val metaStepsBytes = encodeLenField(4, encodeLenField(2, "update_steps".encodeToByteArray()))
+        val protoStepsBytes = encodeVarField(1, 132) +
+            encodeVarField(4, 3) +
+            encodeLenField(140, genericStepsBytes) +
+            encodeLenField(5, metaStepsBytes)
+
+        // 5. Binary Protobuf PROD_UI update_focus
+        val sriFocusBytes = encodeLenField(1, "Running unit tests".encodeToByteArray()) + encodeVarField(4, 1)
+        val genericFocusBytes = encodeLenField(2, encodeLenField(3, sriFocusBytes))
+        val metaFocusBytes = encodeLenField(4, encodeLenField(2, "update_focus".encodeToByteArray()))
+        val protoFocusBytes = encodeVarField(1, 132) +
+            encodeVarField(4, 3) +
+            encodeLenField(5, metaFocusBytes) +
+            encodeLenField(140, genericFocusBytes)
+
+        val protoDecoded = ProtobufStepCodec.decodeStepsResponse(
+            encodeLenField(1, protoStepsBytes) + encodeLenField(1, protoFocusBytes),
+            cascadeId = cid,
+        )
+        assertEquals(2, protoDecoded.size)
+        assertEquals(CortexStepType.EPHEMERAL_MESSAGE, protoDecoded[0].type)
+        assertNull(protoDecoded[0].toolSummary)
+        assertEquals(4, protoDecoded[0].stepPlan?.totalCount)
+        assertEquals(2, protoDecoded[0].stepPlan?.completedCount)
+        assertEquals(CortexStepType.EPHEMERAL_MESSAGE, protoDecoded[1].type)
+        assertNull(protoDecoded[1].toolSummary)
+        assertEquals("Running unit tests", protoDecoded[1].focusUpdate)
+
+        // 6. Display projection: plan attaches to EvidenceGroup metadata and leaks ZERO empty rail rows
+        val built = dev.antigravity.shared.model.CascadeDisplayItem.buildDisplayItems(listOf(decodedJsonSteps))
+        assertEquals(1, built.size)
+        val planGroup = built[0] as? dev.antigravity.shared.model.CascadeDisplayItem.EvidenceGroup
+        assertNotNull(planGroup)
+        assertTrue(planGroup.steps.isEmpty(), "update_steps must not render as an empty '• 4 steps' row on the rail")
+        assertEquals(4, planGroup.stepPlan?.totalCount)
+    }
+
+    @Test
     fun testRevertToCascadeStepDesktopPreviewConversationOnlySafetyAndCloudDirectProto() = kotlinx.coroutines.test.runTest {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
         // 1. Capability registry tracks verified upstream methods (never legacy RevertConversationToStep)

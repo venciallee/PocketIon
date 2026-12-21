@@ -419,6 +419,7 @@ public final class AntigravitySessionStore {
     public var approvalFailureByKey: [String: String] = [:]
     public var expandedThinkingStepIds: Set<String> = []
     public var expandedEvidenceGroupIds: Set<String> = []
+    public var collapsedLiveEvidenceGroupIds: Set<String> = []
     public var additionalEvidenceStepsByGroup: [String: Int] = [:]
     public var expandedStepPlanGroupIds: Set<String> = []
     public var expandedTerminalStepIds: Set<String> = []
@@ -4203,7 +4204,8 @@ public final class AntigravitySessionStore {
                             merged: &merged,
                             incoming: incoming,
                             stepCountAdvanced: stepCountAdvanced,
-                            timestampAdvanced: timestampAdvanced
+                            timestampAdvanced: timestampAdvanced,
+                            fromAuthoritativeKmp: true
                         )
 
                         if let optimisticExpiry = self.optimisticActiveUntilByCascadeId[preferredCid]

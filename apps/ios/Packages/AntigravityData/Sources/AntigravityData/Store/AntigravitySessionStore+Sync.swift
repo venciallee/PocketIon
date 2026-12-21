@@ -3025,6 +3025,12 @@ extension AntigravitySessionStore {
         stepFetcherOverride: (@Sendable (_ cascadeId: String, _ startIndex: Int, _ endIndex: Int, _ hostId: String) async throws -> [CascadeStep])? = nil
     ) async -> Int {
         guard !isNetworkingSuspended, isDeviceNetworkReachable else { return 0 }
+        // When KMP engine is active and there is no Swift RPC client / test override, KMP owns
+        // bounded approval catch-up. Return early before calling `recordSyncStarted` so Swift's
+        // local `hostSyncHealthTracker` never gets stuck in `.syncing` with 0 verified items.
+        if stepFetcherOverride == nil && rpcClient == nil {
+            return 0
+        }
         let resolvedHostId: String = {
             if let explicit = targetHostId?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
                 return explicit

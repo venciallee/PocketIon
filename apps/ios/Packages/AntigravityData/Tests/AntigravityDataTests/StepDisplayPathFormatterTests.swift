@@ -330,11 +330,11 @@ final class StepDisplayPathFormatterTests: XCTestCase {
             initialExpandedStepLimit: CascadeTimelineRow.defaultInitialExpandedStepLimit,
             autoExpandTrailingRunning: true
         )
-        // Header + ShowMore(4) + 8 steps; rail positions start with .first on ShowMore and end with .last + isLiveTail on step 12.
+        // Header + ShowMore(9) + 3 steps; rail positions start with .first on ShowMore and end with .last + isLiveTail on step 12.
         guard case .evidenceShowMoreRow(_, let remaining, let showMorePos) = rows[1] else {
             return XCTFail("Expected show-more row as first rail item")
         }
-        XCTAssertEqual(remaining, 4)
+        XCTAssertEqual(remaining, 9)
         XCTAssertEqual(showMorePos, .first)
         guard case .evidenceStepRow(_, let tailStep, let tailPos, let isLiveTail) = rows.last else {
             return XCTFail("Expected live tail step row at end of running rail")
@@ -342,6 +342,21 @@ final class StepDisplayPathFormatterTests: XCTestCase {
         XCTAssertEqual(tailStep.stepIndex, 12)
         XCTAssertEqual(tailPos, .last)
         XCTAssertTrue(isLiveTail)
+
+        // Collapsing a running rail hides its rows until the user expands it again
+        let collapsedRunning = CascadeTimelineRow.flatten(
+            items: items,
+            expandedEvidenceGroupIds: [],
+            initialExpandedStepLimit: CascadeTimelineRow.defaultInitialExpandedStepLimit,
+            autoExpandTrailingRunning: true,
+            collapsedLiveEvidenceGroupIds: [items[0].id]
+        )
+        XCTAssertEqual(collapsedRunning.count, 1)
+        if case .evidenceGroupHeader(_, _, _, _, _, let expanded, _) = collapsedRunning[0] {
+            XCTAssertFalse(expanded)
+        } else {
+            XCTFail("Expected collapsed running group header")
+        }
 
         // Waiting tail attaches onto the trailing rail
         let waitingStep = CascadeStep(

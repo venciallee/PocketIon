@@ -1015,7 +1015,7 @@ class CoreModelParityTest {
         assertEquals(EvidenceRowPosition.MIDDLE, midEvRow.position)
         assertEquals(EvidenceRowPosition.LAST, lastEvRow.position)
 
-        for ((extra, hidden) in listOf(0 to 112, 30 to 82, 120 to 0)) {
+        for ((extra, hidden) in listOf(0 to 117, 30 to 87, 120 to 0)) {
             val rows = CascadeTimelineRow.flatten(
                 items = manyDisplayItems,
                 expandedEvidenceGroupIds = setOf(bigGroup.id),

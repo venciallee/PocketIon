@@ -1660,7 +1660,7 @@ private struct StepsRailSentenceLineView: View {
                 .fixedSize(horizontal: true, vertical: false)
             }
 
-            if let chevron, !isLive, !isSkipped {
+            if let chevron, !isSkipped {
                 Image(systemName: chevron == .down ? "chevron.down" : "chevron.right")
                     .font(.system(size: StepsRailMetrics.chevronSize, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkMuted)
@@ -2117,7 +2117,7 @@ private struct ExecutedCommandExpandableView: View {
                     isSkipped: isSkipped,
                     diffAdditions: 0,
                     diffDeletions: 0,
-                    chevron: isLiveTail ? nil : (isExpanded ? .down : .right),
+                    chevron: isExpanded ? .down : .right,
                     liveClockStartedAt: liveClockStartedAt,
                     liveClockFallbackSeconds: nil,
                     shouldAnimateLive: shouldAnimateLive,
@@ -2494,7 +2494,6 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
 
     public var body: some View {
         let plan = metadata.stepPlan.flatMap { $0.steps.isEmpty ? nil : $0 }
-        let suppressRunningHeaderForRail = isActivelyRunning && isExpanded && stepCount > 0
         VStack(alignment: .leading, spacing: 6) {
             if isActivelyRunning {
                 if let plan {
@@ -2505,14 +2504,12 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
                         onOpenPlanReview: onOpenPlanReview
                     )
                 }
-                if !suppressRunningHeaderForRail && (currentStep != nil || trimmedActiveFocus != nil || hasActiveStep) {
+                if currentStep != nil || trimmedActiveFocus != nil || hasActiveStep {
                     runningCurrentStepRow(for: currentStep)
-                        .transition(.opacity)
                 }
             } else {
                 // Finished / stopped / failed turn: Steps v4 fold line ("Worked for 1h 30m · 6 edits, 12 commands ›").
                 completedSummaryButton(plan: plan)
-                    .transition(.opacity)
 
                 if let plan, isExpanded || isPlanExpanded {
                     StepPlanCardView(
@@ -2524,9 +2521,8 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
                 }
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isActivelyRunning)
-        .padding(.top, suppressRunningHeaderForRail && plan == nil ? 0 : StepsRailMetrics.processTopSpacing)
-        .padding(.bottom, (isExpanded || suppressRunningHeaderForRail) ? 0 : StepsRailMetrics.processBottomSpacing)
+        .padding(.top, StepsRailMetrics.processTopSpacing)
+        .padding(.bottom, isExpanded ? 0 : StepsRailMetrics.processBottomSpacing)
     }
 
     private func runningStepSentence(for step: CascadeStep?) -> StepSentence {
@@ -2535,6 +2531,9 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
             StepDisplayPathFormatter.sanitizeDisplayText($0, workspacePath: workspacePath, isChinese: isZh)
         }), !cleanFocus.isEmpty {
             return StepSentence(text: cleanFocus)
+        }
+        if isExpanded && canExpandActions {
+            return StepSentence(text: lang.t("Working…", "执行中…"))
         }
         guard let step else {
             return StepSentence(text: lang.t("Thinking…", "思考中…"))
@@ -2545,7 +2544,8 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
     @ViewBuilder
     private func runningCurrentStepRow(for step: CascadeStep?) -> some View {
         let sentence = runningStepSentence(for: step)
-        StepsRailRowContainer(
+        let rowChevron: StepsRailChevronDirection? = canExpandActions ? (isExpanded ? .down : .right) : nil
+        let content = StepsRailRowContainer(
             mark: .live,
             position: .only,
             shouldAnimateLive: shouldAnimateLive
@@ -2557,7 +2557,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
                 isSkipped: false,
                 diffAdditions: 0,
                 diffDeletions: 0,
-                chevron: nil,
+                chevron: rowChevron,
                 liveClockStartedAt: resolvedTurnStartedAt,
                 liveClockFallbackSeconds: metadata.cachedWorkedDurationSeconds,
                 shouldAnimateLive: shouldAnimateLive,
@@ -2566,7 +2566,21 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         } detail: {
             EmptyView()
         }
-        .accessibilityIdentifier("row-running-step-\(groupId)")
+        .contentShape(Rectangle())
+
+        if canExpandActions {
+            Button {
+                AntigravityHaptics.selection()
+                triggerToggleExpanded()
+            } label: {
+                content
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("row-running-step-\(groupId)")
+        } else {
+            content
+                .accessibilityIdentifier("row-running-step-\(groupId)")
+        }
     }
 
     @ViewBuilder
@@ -2780,7 +2794,6 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
         rowContent
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, isLastRowInCard ? StepsRailMetrics.processBottomSpacing : 0)
-            .accessibilityIdentifier(isLiveTail && groupId != nil ? "row-running-step-\(groupId!)" : "")
     }
 
     @ViewBuilder

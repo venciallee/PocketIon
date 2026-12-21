@@ -873,8 +873,10 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
             }()
             let convKey = conversationKey(effectiveHost, cid)
             var conv = conversationsByKey[convKey] ?? ConversationSyncRecord(cascadeId: cid, hostId: effectiveHost)
+            var incomingWaitingKeys = Set<String>()
 
             for ws in summary.pendingWaitingSteps where ws.isWaitingForUser {
+                incomingWaitingKeys.insert(ws.waitingInteractionKey)
                 let identity = buildIdentity(
                     accountId: accountId,
                     hostId: effectiveHost,
@@ -891,6 +893,11 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
                     existing.isStaleUnverified = false
                     existing.hostGeneration = max(existing.hostGeneration, generation)
                     recordsByKey[identity.storageKey] = existing
+                } else if let existing = recordsByKey[identity.storageKey],
+                          existing.state.isTerminal,
+                          ts.timeIntervalSince(existing.lastVerifiedAt) >= 0,
+                          ts.timeIntervalSince(existing.lastVerifiedAt) <= 15.0 {
+                    suppressedDuplicates += 1
                 } else {
                     discoveredTotal += 1
                     recordsByKey[identity.storageKey] = ApprovalRecord(
@@ -944,6 +951,26 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
                         reason: "authoritative-terminal-summary",
                         now: ts
                     )
+                }
+            } else {
+                let leftWaitingOrIdle = summary.pendingWaitingSteps.isEmpty
+                    && summary.status != .waiting
+                    && summary.status != .blocked
+                    && (conv.summaryStatus == .waiting || conv.summaryStatus == .blocked || summary.status == .unspecified)
+                for (key, var rec) in recordsByKey {
+                    guard rec.identity.hostId == effectiveHost,
+                          matchesCascade(rec.identity.cascadeId, cid),
+                          rec.state.isActiveOnUi,
+                          rec.state != .submitting,
+                          !incomingWaitingKeys.contains(rec.identity.interactionKey) else { continue }
+                    let stepsAdvancedPastWaiting = summary.stepCount > rec.identity.stepIndex + 1
+                    if stepsAdvancedPastWaiting || leftWaitingOrIdle {
+                        if !rec.isStaleUnverified {
+                            rec.isStaleUnverified = true
+                            recordsByKey[key] = rec
+                        }
+                        conv.catchUpState = .queued
+                    }
                 }
             }
 
@@ -1269,9 +1296,23 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
 
     public func markSubmissionConfirmed(identity: ApprovalIdentity, now: Date? = nil) {
         let ts = now ?? clock()
+        let cleanHost = normalizeHost(identity.hostId)
+        let cleanCid = identity.cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
         lock.lock()
         defer { lock.unlock() }
-        guard var current = recordsByKey[identity.storageKey] else { return }
+        let matchedKey: String? = {
+            if recordsByKey[identity.storageKey] != nil {
+                return identity.storageKey
+            }
+            return recordsByKey.first(where: { _, rec in
+                rec.state.isActiveOnUi
+                    && rec.identity.hostId == cleanHost
+                    && matchesCascade(rec.identity.cascadeId, cleanCid)
+                    && (rec.identity.interactionKey == identity.interactionKey
+                        || rec.identity.stepIndex == identity.stepIndex)
+            })?.key
+        }()
+        guard let matchedKey, var current = recordsByKey[matchedKey] else { return }
         if !current.state.isTerminal {
             resolvedTotal += 1
         }
@@ -1279,7 +1320,25 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
         current.lastVerifiedAt = ts
         current.isStaleUnverified = false
         current.lastFailureReason = nil
-        recordsByKey[identity.storageKey] = current
+        recordsByKey[matchedKey] = current
+        let convKey = conversationKey(cleanHost, cleanCid)
+        if var conv = conversationsByKey[convKey] {
+            let remainingActive = recordsByKey.values.filter {
+                $0.identity.hostId == cleanHost
+                    && matchesCascade($0.identity.cascadeId, cleanCid)
+                    && $0.state.isActiveOnUi
+            }.count
+            conv.pendingWaitingCount = remainingActive
+            conv.lastApprovalVerifiedAt = ts
+            if remainingActive > 0 {
+                conv.homePresentation = "waiting"
+            } else if conv.summaryStatus == .cancelled || conv.summaryStatus == .done || conv.summaryStatus == .error {
+                conv.homePresentation = "idle"
+            } else {
+                conv.homePresentation = "running"
+            }
+            conversationsByKey[convKey] = conv
+        }
         recordLifecycleEventLocked(
             stage: "server-confirmed",
             hostId: identity.hostId,
@@ -1291,6 +1350,47 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
             reason: nil,
             now: ts
         )
+    }
+
+    /// Reconciles Swift's local mirror records when the authoritative KMP engine has already verified
+    /// and cleared waiting approvals for `(hostId, cascadeId)` (e.g. resolved on Desktop via KMP catch-up).
+    public func reconcileAuthoritativeClearedSummary(
+        hostId: String,
+        cascadeId: String,
+        now: Date? = nil
+    ) {
+        let ts = now ?? clock()
+        let cleanHost = normalizeHost(hostId)
+        let cleanCid = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanCid.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        var changed = false
+        for (key, var rec) in recordsByKey {
+            guard rec.identity.hostId == cleanHost,
+                  matchesCascade(rec.identity.cascadeId, cleanCid),
+                  rec.state.isActiveOnUi,
+                  rec.state != .submitting else { continue }
+            rec.state = .resolved
+            rec.lastVerifiedAt = ts
+            rec.isStaleUnverified = false
+            rec.lastFailureReason = nil
+            recordsByKey[key] = rec
+            resolvedTotal += 1
+            changed = true
+        }
+        guard changed else { return }
+        let convKey = conversationKey(cleanHost, cleanCid)
+        if var conv = conversationsByKey[convKey] {
+            conv.pendingWaitingCount = 0
+            conv.lastApprovalVerifiedAt = ts
+            if conv.summaryStatus == .cancelled || conv.summaryStatus == .done || conv.summaryStatus == .error {
+                conv.homePresentation = "idle"
+            } else {
+                conv.homePresentation = "running"
+            }
+            conversationsByKey[convKey] = conv
+        }
     }
 
     public func markSubmissionResultUnknown(identity: ApprovalIdentity, reason: String, now: Date? = nil) {
@@ -1371,16 +1471,26 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
             )
         }
 
-        // Priority 0/1: Reconciling unknown-result submissions & off-tail/stale known approvals.
+        // Priority 0/1: Reconciling unknown-result submissions & off-tail/stale/Desktop-progressed approvals.
         let hostApprovals = recordsByKey.values.filter { $0.identity.hostId == cleanHost && $0.state.isActiveOnUi }
         for rec in hostApprovals {
             let conv = conversationsByKey[conversationKey(cleanHost, rec.identity.cascadeId)]
             if let nextRetry = conv?.nextRetryAt, ts < nextRetry { continue }
             let isReconciling = rec.state == .reconciling || rec.state == .resultUnknown
-            let needsVerify = isReconciling || rec.isStaleUnverified || ts.timeIntervalSince(rec.lastVerifiedAt) >= runningPriorityVerifyStaleSeconds
+            let summaryProgressedPastWaiting = conv.map {
+                $0.summaryStepCount > rec.identity.stepIndex + 1 || $0.summaryStatus == .unspecified
+            } ?? false
+            let needsVerify = isReconciling || rec.isStaleUnverified || summaryProgressedPastWaiting
+                || ts.timeIntervalSince(rec.lastVerifiedAt) >= runningPriorityVerifyStaleSeconds
             guard needsVerify else { continue }
             let targetStep = rec.identity.stepIndex
             let windowStart = max(0, targetStep - 2)
+            let desiredCount: Int = {
+                if let conv, conv.summaryStepCount > windowStart {
+                    return min(maxBoundedCatchUpSteps, max(6, conv.summaryStepCount - windowStart))
+                }
+                return min(maxBoundedCatchUpSteps, 6)
+            }()
             let itemReason: CatchUpReason
             if isReconciling {
                 itemReason = .reconcileUnknownSubmission
@@ -1393,7 +1503,7 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
                 cid: rec.identity.cascadeId,
                 priority: isReconciling ? 0 : 1,
                 startIndex: windowStart,
-                count: min(maxBoundedCatchUpSteps, 6),
+                count: desiredCount,
                 itemReason: itemReason,
                 targetStep: targetStep
             )

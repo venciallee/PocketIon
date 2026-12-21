@@ -225,6 +225,39 @@ public data class StepPlanPayload(
             if (hasInProgress || completedCount > 0) return StepPlanOverallStatus.IN_PROGRESS
             return StepPlanOverallStatus.PENDING
         }
+
+    public companion object {
+        /**
+         * Parses Antigravity `stepRenderInfo.markdown` checklist lines emitted under
+         * `CLIENT_TRAJECTORY_VERBOSITY_PROD_UI` (where `generic.args.steps` is stripped):
+         * `- [x] Done`, `- [>] In progress`, `- [ ] Pending`, `- [-] Skipped`, `- [!] Failed`.
+         */
+        public fun parseFromMarkdown(raw: String?): StepPlanPayload? {
+            if (raw.isNullOrBlank()) return null
+            val items = mutableListOf<StepPlanItem>()
+            for (line in raw.lineSequence()) {
+                val trimmed = line.trim()
+                if (trimmed.length < 6) continue
+                if (!trimmed.startsWith("- [") && !trimmed.startsWith("* [")) continue
+                val closeIdx = trimmed.indexOf(']', startIndex = 3)
+                if (closeIdx < 3 || closeIdx > 4) continue
+                val marker = trimmed.substring(3, closeIdx)
+                val status = when (marker) {
+                    "x", "X" -> StepPlanStatus.DONE
+                    ">", "~" -> StepPlanStatus.IN_PROGRESS
+                    " ", "" -> StepPlanStatus.PENDING
+                    "-" -> StepPlanStatus.SKIPPED
+                    "!" -> StepPlanStatus.FAILED
+                    else -> continue
+                }
+                val title = trimmed.substring(closeIdx + 1).trim()
+                if (title.isNotEmpty()) {
+                    items.add(StepPlanItem(title = title, status = status))
+                }
+            }
+            return if (items.isEmpty()) null else StepPlanPayload(steps = items)
+        }
+    }
 }
 
 /**
@@ -3813,7 +3846,7 @@ public sealed interface CascadeTimelineRow {
     }
 
     public companion object {
-        public const val DEFAULT_INITIAL_EXPANDED_STEP_LIMIT: Int = 8
+        public const val DEFAULT_INITIAL_EXPANDED_STEP_LIMIT: Int = 3
 
         private fun withRailPosition(row: CascadeTimelineRow, pos: EvidenceRowPosition): CascadeTimelineRow = when (row) {
             is EvidenceShowMoreRow -> row.copy(position = pos)
@@ -3832,6 +3865,7 @@ public sealed interface CascadeTimelineRow {
             initialExpandedStepLimit: Int? = null,
             autoExpandTrailingRunning: Boolean = false,
             trailingWaitingStep: CascadeStep? = null,
+            collapsedLiveEvidenceGroupIds: Set<String> = emptySet(),
         ): List<CascadeTimelineRow> {
             val out = ArrayList<CascadeTimelineRow>(items.size)
             var attachedWaitingRow = false
@@ -3843,7 +3877,9 @@ public sealed interface CascadeTimelineRow {
                     }
 
                     is CascadeDisplayItem.EvidenceGroup -> {
-                        val isAutoRail = isTrailing && (autoExpandTrailingRunning || trailingWaitingStep != null)
+                        val isAutoRail = isTrailing &&
+                            ((autoExpandTrailingRunning && item.id !in collapsedLiveEvidenceGroupIds) ||
+                                trailingWaitingStep != null)
                         val isExpanded = (isAutoRail || item.id in expandedEvidenceGroupIds) &&
                             (item.steps.isNotEmpty() || (isTrailing && trailingWaitingStep != null))
                         out.add(
@@ -3952,18 +3988,6 @@ public sealed interface CascadeTimelineRow {
                             if (isTrailing && trailingWaitingStep != null) {
                                 out.add(EvidenceWaitingRow(groupId = item.id, step = trailingWaitingStep))
                                 attachedWaitingRow = true
-                            } else if (isTrailing && autoExpandTrailingRunning) {
-                                val lastRow = out.lastOrNull()
-                                val hasLiveTailRow = (lastRow is EvidenceStepRow && lastRow.isLiveTail) ||
-                                    (lastRow is ToolGroup && lastRow.isLive)
-                                if (!hasLiveTailRow && out.size > railStartIdx) {
-                                    out.add(
-                                        EvidenceLiveStatusRow(
-                                            groupId = item.id,
-                                            label = item.latestFocus?.trim()?.takeIf { it.isNotEmpty() },
-                                        )
-                                    )
-                                }
                             }
                             val railCount = out.size - railStartIdx
                             for (offset in 0 until railCount) {

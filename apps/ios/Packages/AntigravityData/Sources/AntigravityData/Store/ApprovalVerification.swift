@@ -14,6 +14,7 @@ struct PendingApprovalCheck {
 struct AcknowledgedApprovalHold {
     let gate: CascadeStep
     let resolvedStatus: CortexStepStatus
+    let stepCountBaseline: Int
     let acknowledgedAt: Date
 }
 
@@ -48,11 +49,22 @@ extension CascadeStep {
 }
 
 extension AntigravitySessionStore {
-    func rememberAcknowledgedApproval(cascadeId: String, gate: CascadeStep, resolvedStatus: CortexStepStatus) {
+    func rememberAcknowledgedApproval(
+        cascadeId: String,
+        gate: CascadeStep,
+        resolvedStatus: CortexStepStatus,
+        stepCountBaseline: Int? = nil
+    ) {
         guard !cascadeId.isEmpty else { return }
+        let baseline = stepCountBaseline
+            ?? summaries.first(where: {
+                $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
+            })?.stepCount
+            ?? (gate.stepIndex + 1)
         let entry = AcknowledgedApprovalHold(
             gate: gate,
             resolvedStatus: resolvedStatus,
+            stepCountBaseline: baseline,
             acknowledgedAt: acknowledgedApprovalClock()
         )
         var kept = (acknowledgedApprovalsByCascadeId[cascadeId] ?? []).filter {
@@ -64,6 +76,58 @@ extension AntigravitySessionStore {
             kept = Array(kept.suffix(16))
         }
         acknowledgedApprovalsByCascadeId[cascadeId] = kept
+    }
+
+    /// Suppresses stale pre-approval `WAITING`/`BLOCKED` summary updates on Home during the short
+    /// post-acknowledgement window while immediately retiring if stepCount advances or a distinct
+    /// newer waiting gate arrives.
+    func holdAcknowledgedSummaryApproval(cascadeId: String, summary: CascadeSummary) -> (summary: CascadeSummary, held: Bool) {
+        guard !cascadeId.isEmpty else { return (summary, false) }
+        let matchedKey: String? = {
+            if acknowledgedApprovalsByCascadeId[cascadeId] != nil { return cascadeId }
+            return acknowledgedApprovalsByCascadeId.keys.first(where: {
+                AntigravityCloudDetector.matchesCascadeIdentifier($0, cascadeId)
+            })
+        }()
+        guard let key = matchedKey,
+              let entries = acknowledgedApprovalsByCascadeId[key],
+              !entries.isEmpty else {
+            return (summary, false)
+        }
+        let now = acknowledgedApprovalClock()
+        let active = entries.filter {
+            let age = now.timeIntervalSince($0.acknowledgedAt)
+            return age >= 0 && age <= acknowledgedApprovalHoldSeconds
+        }
+        if active.count != entries.count {
+            if active.isEmpty {
+                acknowledgedApprovalsByCascadeId.removeValue(forKey: key)
+            } else {
+                acknowledgedApprovalsByCascadeId[key] = active
+            }
+        }
+        guard let latest = active.last else { return (summary, false) }
+        let ackKeys = Set(active.map { $0.gate.waitingInteractionKey })
+        let hasDistinctNewerWaiting = summary.stepCount > latest.stepCountBaseline
+            || summary.pendingWaitingSteps.contains { ws in
+                ws.isWaitingForUser && !ackKeys.contains(ws.waitingInteractionKey)
+            }
+        if hasDistinctNewerWaiting
+            || summary.status == .done
+            || summary.status == .error
+            || summary.status == .cancelled {
+            return (summary, false)
+        }
+        guard summary.status == .waiting || summary.status == .blocked else {
+            return (summary, false)
+        }
+        var copy = summary
+        let targetStatus: CortexStepStatus = (latest.resolvedStatus == .cancelled) ? .cancelled : .inProgress
+        copy.status = targetStatus
+        copy.pendingWaitingSteps = summary.pendingWaitingSteps.filter { !ackKeys.contains($0.waitingInteractionKey) }
+        copy.blockedSubagentCount = copy.pendingWaitingSteps.filter(\.isSubagentWaitingStep).count
+        copy.pendingInteractionTitle = nil
+        return (copy, true)
     }
 
     func holdAcknowledgedApprovals(cascadeId: String, steps: [CascadeStep]) -> [CascadeStep] {

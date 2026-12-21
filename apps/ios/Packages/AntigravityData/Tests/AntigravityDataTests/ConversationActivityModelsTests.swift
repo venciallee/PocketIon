@@ -176,4 +176,78 @@ final class ConversationActivityModelsTests: XCTestCase {
         XCTAssertEqual(snapshot.swarmBoard?.members.first?.wakeMode, "working")
         XCTAssertEqual(snapshot.swarmBoard?.posts.first?.channel, "general")
     }
+
+    func testTaskLeadBadgeMapsAllKindsAcrossWaitingRunningDoneAndErrorStates() {
+        let expectedSymbols: [(ActivityTaskKind, String)] = [
+            (.shell, "terminal.fill"),
+            (.subagent, "sparkles"),
+            (.workflow, "arrow.triangle.branch"),
+            (.background, "bolt.fill")
+        ]
+
+        XCTAssertEqual(expectedSymbols.map(\.0), ActivityTaskKind.allCases)
+
+        for (kind, expectedSymbol) in expectedSymbols {
+            XCTAssertEqual(kind.symbolName, expectedSymbol)
+
+            for waitingStatus in [CortexStepStatus.waiting, CortexStepStatus.blocked] {
+                let waitingTask = ConversationActivityTask(
+                    id: "wait-\(kind.rawValue)-\(waitingStatus.rawValue)",
+                    kind: kind,
+                    title: "Waiting task",
+                    status: waitingStatus
+                )
+                XCTAssertEqual(
+                    waitingTask.leadBadge,
+                    ActivityTaskLeadBadge(systemName: expectedSymbol, slot: .amber)
+                )
+            }
+
+            for runningStatus in [CortexStepStatus.inProgress, CortexStepStatus.pending] {
+                let runningTask = ConversationActivityTask(
+                    id: "run-\(kind.rawValue)-\(runningStatus.rawValue)",
+                    kind: kind,
+                    title: "Running task",
+                    status: runningStatus
+                )
+                XCTAssertEqual(
+                    runningTask.leadBadge,
+                    ActivityTaskLeadBadge(systemName: expectedSymbol, slot: .ionBlue)
+                )
+            }
+
+            let doneTask = ConversationActivityTask(
+                id: "done-\(kind.rawValue)",
+                kind: kind,
+                title: "Done task",
+                status: .done
+            )
+            XCTAssertEqual(
+                doneTask.leadBadge,
+                ActivityTaskLeadBadge(systemName: "checkmark", slot: .emerald)
+            )
+
+            let cancelledTask = ConversationActivityTask(
+                id: "cancelled-\(kind.rawValue)",
+                kind: kind,
+                title: "Cancelled task",
+                status: .cancelled
+            )
+            XCTAssertEqual(
+                cancelledTask.leadBadge,
+                ActivityTaskLeadBadge(systemName: "checkmark", slot: .emerald)
+            )
+
+            let errorTask = ConversationActivityTask(
+                id: "err-\(kind.rawValue)",
+                kind: kind,
+                title: "Error task",
+                status: .error
+            )
+            XCTAssertEqual(
+                errorTask.leadBadge,
+                ActivityTaskLeadBadge(systemName: "xmark", slot: .coral)
+            )
+        }
+    }
 }

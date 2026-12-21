@@ -307,23 +307,20 @@ public struct ConversationActivitySheetView: View {
         }
     }
 
-    @ViewBuilder
     private func taskLeadSlot(for task: ConversationActivityTask) -> some View {
-        if task.isWaiting {
-            AntigravityBrandMonochromeMark(
-                tint: AntigravityTheme.inkReading,
-                size: 22,
-                statusDotColor: AntigravityTheme.statusWaiting
-            )
-        } else if task.isRunning {
-            AntigravityBrandMonochromeMark(
-                tint: AntigravityTheme.inkReading,
-                size: 22
-            )
-        } else if task.status == .error {
-            AntigravityIconBadge(systemName: "xmark", slot: .coral)
-        } else {
-            AntigravityIconBadge(systemName: "checkmark", slot: .emerald)
+        let badge = task.leadBadge
+        return AntigravityIconBadge(
+            systemName: badge.systemName,
+            slot: accentSlot(for: badge.slot)
+        )
+    }
+
+    private func accentSlot(for badgeSlot: ActivityTaskBadgeSlot) -> PocketIonAccentSlot {
+        switch badgeSlot {
+        case .amber: return .amber
+        case .ionBlue: return .ionBlue
+        case .coral: return .coral
+        case .emerald: return .emerald
         }
     }
 

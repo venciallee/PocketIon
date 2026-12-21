@@ -254,6 +254,7 @@ public data class CascadeChatState(
     public val activeQuestionStepIndex: Int = 1,
     public val expandedThinkingStepIds: Set<String> = emptySet(),
     public val expandedEvidenceGroupIds: Set<String> = emptySet(),
+    public val collapsedLiveEvidenceGroupIds: Set<String> = emptySet(),
     public val additionalEvidenceStepsByGroup: Map<String, Int> = emptyMap(),
     public val expandedStepPlanGroupIds: Set<String> = emptySet(),
     public val draftInputText: String = "",
@@ -2007,14 +2008,38 @@ public class CascadeChatDomainStore(
         }
     }
 
-    public fun toggleEvidenceGroupExpanded(groupId: String) {
+    public fun toggleEvidenceGroupExpanded(groupId: String, isAutoExpanded: Boolean = false) {
         _state.update { prev ->
-            val next = if (groupId in prev.expandedEvidenceGroupIds) {
-                prev.expandedEvidenceGroupIds - groupId
+            if (isAutoExpanded) {
+                val isCurrentlyCollapsed = groupId in prev.collapsedLiveEvidenceGroupIds
+                if (isCurrentlyCollapsed) {
+                    prev.copy(
+                        collapsedLiveEvidenceGroupIds = prev.collapsedLiveEvidenceGroupIds - groupId,
+                    )
+                } else {
+                    prev.copy(
+                        collapsedLiveEvidenceGroupIds = prev.collapsedLiveEvidenceGroupIds + groupId,
+                        expandedEvidenceGroupIds = prev.expandedEvidenceGroupIds - groupId,
+                        additionalEvidenceStepsByGroup = prev.additionalEvidenceStepsByGroup - groupId,
+                    )
+                }
             } else {
-                prev.expandedEvidenceGroupIds + groupId
+                val wasExpanded = groupId in prev.expandedEvidenceGroupIds
+                val next = if (wasExpanded) {
+                    prev.expandedEvidenceGroupIds - groupId
+                } else {
+                    prev.expandedEvidenceGroupIds + groupId
+                }
+                val nextExtra = if (wasExpanded) {
+                    prev.additionalEvidenceStepsByGroup - groupId
+                } else {
+                    prev.additionalEvidenceStepsByGroup
+                }
+                prev.copy(
+                    expandedEvidenceGroupIds = next,
+                    additionalEvidenceStepsByGroup = nextExtra,
+                )
             }
-            prev.copy(expandedEvidenceGroupIds = next)
         }
     }
 

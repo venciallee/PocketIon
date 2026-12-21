@@ -34,7 +34,7 @@ class ToolGroupTest {
                         listOf(group), setOf(group.id), additionalEvidenceStepsByGroup = mapOf(group.id to extra),
                         initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
                     )
-                    assertEquals(steps.takeLast(8 + extra), rows.filterIsInstance<CascadeTimelineRow.EvidenceStepRow>().map { it.step })
+                    assertEquals(steps.takeLast(3 + extra), rows.filterIsInstance<CascadeTimelineRow.EvidenceStepRow>().map { it.step })
                 }
             }
         }

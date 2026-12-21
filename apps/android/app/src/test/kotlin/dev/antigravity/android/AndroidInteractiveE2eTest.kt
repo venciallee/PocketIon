@@ -3214,17 +3214,27 @@ class AndroidInteractiveE2eTest {
 
         val header = "row-running-step-$cid-group-1"
         val earlier = "row-worked-for-show-more-$cid-group-1"
-        // Steps v4: running turns show the newest 8 steps open on the rail with "92 earlier steps ›" at top.
+        // Steps v4: running turns show the newest 3 steps open on the rail with "97 earlier steps ›" at top.
         composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(earlier))
-        composeRule.onNodeWithText("92 earlier steps", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("97 earlier steps", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag(earlier, useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(earlier))
-        composeRule.onNodeWithText("62 earlier steps", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("67 earlier steps", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
         // Virtualized LazyColumn should allow scrolling cleanly to the 100th live-tail row
-        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(header))
+        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasText("Module100.kt", substring = true))
         composeRule.onNodeWithText("Module100.kt", substring = true, useUnmergedTree = true).assertIsDisplayed()
+
+        // Tapping the live running header collapses the rail and tapping again re-expands cleanly to 3 steps
+        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(header))
+        composeRule.onNodeWithTag(header, useUnmergedTree = true).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(earlier, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag(header, useUnmergedTree = true).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(earlier))
+        composeRule.onNodeWithText("97 earlier steps", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
         // Streaming append of step 101 must keep groupId invariant so expanded state is NOT collapsed
         coordinator.chatStore.injectDebugSteps(
@@ -11365,6 +11375,135 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun homeProjectPillDoesNotCollapseWhenBranchNameIsLong() {
+        // Pure width-allocation cases matching iOS BalancedPillWidthAllocation
+        assertEquals(
+            dev.antigravity.android.ui.home.BalancedPillWidthAllocation(120, 92),
+            dev.antigravity.android.ui.home.allocateBalancedPillWidths(
+                availableWidthPx = 358,
+                spacingPx = 8,
+                primaryIdealPx = 120,
+                secondaryIdealPx = 92,
+            ),
+        )
+        assertEquals(
+            dev.antigravity.android.ui.home.BalancedPillWidthAllocation(125, 225),
+            dev.antigravity.android.ui.home.allocateBalancedPillWidths(
+                availableWidthPx = 358,
+                spacingPx = 8,
+                primaryIdealPx = 125,
+                secondaryIdealPx = 340,
+            ),
+        )
+        assertEquals(
+            dev.antigravity.android.ui.home.BalancedPillWidthAllocation(258, 92),
+            dev.antigravity.android.ui.home.allocateBalancedPillWidths(
+                availableWidthPx = 358,
+                spacingPx = 8,
+                primaryIdealPx = 290,
+                secondaryIdealPx = 92,
+            ),
+        )
+        assertEquals(
+            dev.antigravity.android.ui.home.BalancedPillWidthAllocation(175, 175),
+            dev.antigravity.android.ui.home.allocateBalancedPillWidths(
+                availableWidthPx = 358,
+                spacingPx = 8,
+                primaryIdealPx = 280,
+                secondaryIdealPx = 340,
+            ),
+        )
+
+        val storage = dev.antigravity.shared.domain.InMemoryProjectionStorage()
+        val coordinator = AntigravityCoreCoordinator(
+            projectionStorage = storage,
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+        val localHost = dev.antigravity.shared.model.RemoteHostInstance(
+            instanceId = "uuid-dev-mac",
+            hostname = "MacBook-Dev",
+            endpointUrl = "https://antigravity.google.com/r/uuid-dev-mac",
+            channel = dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY,
+            isOnline = true,
+        )
+        val longBranchName = "perf/automations-create-and-run-latency-verification-benchmark"
+        val demoProject = dev.antigravity.shared.model.ProjectWorkspace(
+            id = "demo-workspace",
+            name = "demo-workspace",
+            pathDisplay = "~/code/demo-workspace",
+            workspaceUri = "file:///Users/dev/code/demo-workspace",
+            runtime = dev.antigravity.shared.model.ProjectRuntimeTarget.MAC_BOOK_PRO,
+            hostName = "MacBook-Dev",
+            originInstanceUuid = "uuid-dev-mac",
+            activeBranch = longBranchName,
+            worktrees = listOf(longBranchName),
+        )
+        val seededProjects = listOf(demoProject)
+        coordinator.connectionStore.seedVerificationConnection(
+            activeHost = localHost,
+            knownHosts = listOf(localHost),
+            userDisplayName = "Dev",
+        )
+        coordinator.workspaceStore.seedFixture(
+            projects = seededProjects,
+            automations = emptyList(),
+            availableRepos = emptyList(),
+            contextCandidates = emptyList(),
+            selectedProjectId = demoProject.id,
+        )
+        coordinator.conversationSyncStore.seedFixtureData(
+            workspaces = emptyList(),
+            projects = seededProjects,
+            summaries = emptyList(),
+        )
+        coordinator.isVerificationMode = false
+
+        try {
+            composeRule.setContent {
+                AntigravityAppRoot(
+                    coordinator = coordinator,
+                    initialVerifyScene = null,
+                )
+            }
+            composeRule.waitForIdle()
+
+            val projectBounds = composeRule.onNodeWithTag("home-project-picker")
+                .assertIsDisplayed()
+                .assertTextContains("demo-workspace", substring = false)
+                .fetchSemanticsNode().boundsInRoot
+            val branchBounds = composeRule.onNodeWithTag("home-branch-picker")
+                .assertIsDisplayed()
+                .fetchSemanticsNode().boundsInRoot
+            val composerCardBounds = composeRule.onNodeWithTag("home-composer-card")
+                .fetchSemanticsNode().boundsInRoot
+
+            assertTrue(
+                "Workspace pill must retain readable width instead of collapsing to icon-only " +
+                    "(projectWidth=${projectBounds.width}, branchWidth=${branchBounds.width}, " +
+                    "cardWidth=${composerCardBounds.width})",
+                projectBounds.width >= composerCardBounds.width * 0.28f,
+            )
+            assertTrue(
+                "Branch pill must also retain readable width (branchWidth=${branchBounds.width})",
+                branchBounds.width >= composerCardBounds.width * 0.30f,
+            )
+            assertTrue(
+                "Workspace and branch pills must not overlap " +
+                    "(projectRight=${projectBounds.right}, branchLeft=${branchBounds.left})",
+                projectBounds.right <= branchBounds.left + 1f,
+            )
+            assertTrue(
+                "Branch pill must stay within the composer card bounds " +
+                    "(branchRight=${branchBounds.right}, cardRight=${composerCardBounds.right})",
+                branchBounds.right <= composerCardBounds.right + 1f,
+            )
+        } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
     fun multiUpdateAssistantTurnShowsFooterOnlyOnFinalCompletedReply() {
         val coordinator = AntigravityCoreCoordinator(
             autoPreloadConversations = false,
@@ -12373,7 +12512,7 @@ class AndroidInteractiveE2eTest {
             // A failed command exposes coral "· failed" before revealing inline command output.
             composeRule.onNodeWithTag("row-worked-for-$groupId", useUnmergedTree = true).performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("26 earlier steps", substring = true).performClick()
+            composeRule.onNodeWithText("31 earlier steps", substring = true).performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("test-line-20", useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("· failed", substring = true).performClick()
