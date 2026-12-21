@@ -339,7 +339,7 @@ public struct CascadeChatViewController: View {
         let waitingIdx = store.pendingWaitingStep?.stepIndex ?? -1
         let subagentWaitingHash = store.activeSubagentWaitingSteps.map(\.waitingInteractionKey).joined(separator: ",").hashValue
         let lastDisplayHash = store.displayItems.last?.id.hashValue ?? 0
-        let streamingFlag = store.isCascadeStreaming ? 1 : 0
+        let streamingFlag = store.isCascadeStreamingForDisplay ? 1 : 0
         return (store.activeSteps.count &* 1_000_003)
             &+ (store.displayItems.count &* 131_071)
             &+ (lastStepIdx &* 8_191)
@@ -1636,7 +1636,7 @@ public struct CascadeChatViewController: View {
                 let isExpanded,
                 let isTrailingItem
             ):
-                let isActivelyStreamingTrailing = isTrailingItem && (store.isCascadeStreaming || isTurnWaitingForApproval)
+                let isActivelyStreamingTrailing = isTrailingItem && (store.isCascadeStreamingForDisplay || isTurnWaitingForApproval)
                 entries.append(
                     .evidenceGroupHeader(
                         groupId: groupId,
@@ -1773,7 +1773,7 @@ public struct CascadeChatViewController: View {
         hasher.combine(resolvedTopPaginationState)
         hasher.combine(activeEarlierHistoryFailure?.message)
         hasher.combine(renderedRowsCount)
-        hasher.combine(store.isCascadeStreaming)
+        hasher.combine(store.isCascadeStreamingForDisplay)
         hasher.combine(store.isSendingActiveMessage)
         hasher.combine(store.activeTurnLatestFocus)
         hasher.combine(store.activeFailedSend != nil)
@@ -2407,7 +2407,7 @@ public struct CascadeChatViewController: View {
                   case .evidenceGroupHeader(_, _, let hasActiveStep, let metadata, let currentStep, let isExpanded, let isTrailingItem) = lastRow else {
                 return false
             }
-            guard isTrailingItem && store.isCascadeStreaming else { return false }
+            guard isTrailingItem && store.isCascadeStreamingForDisplay else { return false }
             let hasFocus = !(metadata.latestFocus?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             return currentStep != nil || hasFocus || hasActiveStep
         }()
@@ -2416,7 +2416,7 @@ public struct CascadeChatViewController: View {
             in: store.displayItems,
             steps: store.activeSteps,
             isSending: store.isSendingActiveMessage,
-            isCascadeStreaming: store.isCascadeStreaming,
+            isCascadeStreaming: store.isCascadeStreamingForDisplay,
             isOfflineReconnecting: isHeaderOffline,
             isTurnStopped: isTurnStopped,
             hasPendingWaitingStep: store.pendingWaitingStep != nil,
@@ -2714,7 +2714,7 @@ public struct CascadeChatViewController: View {
         let lastUserStepIndex: Int? = stepIndices.lastUser
         let assistantFooterEligibleStepIds = CascadeDisplayItem.assistantFooterEligibleStepIds(
             in: allDisplayItems,
-            isSessionStreaming: store.isCascadeStreaming
+            isSessionStreaming: store.isCascadeStreamingForDisplay
         )
         let isCurrentTargetHostOnline = store.isDeviceNetworkReachable
             && isActiveSessionHostOnline
@@ -4649,7 +4649,7 @@ public struct CascadeChatViewController: View {
             surface: .chat,
             conversation: store.activeSummary,
             host: store.activeHost,
-            isRunningOverride: store.isCascadeStreaming,
+            isRunningOverride: store.isCascadeStreamingForDisplay,
             additionsOverride: diffCounts.additions,
             deletionsOverride: diffCounts.deletions,
             hasForkableStep: forkStep != nil,

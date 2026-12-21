@@ -1426,29 +1426,73 @@ extension AntigravitySessionStore {
         return inFlightSendCascadeIds.contains(cid) || hasInFlightSend(for: cid)
     }
 
-    public var isCascadeStreaming: Bool {
-        let cid = activeCascadeId
-        let steps = stepsByCascadeId[cid] ?? []
-        let digest: StepsStreamingDigest
-        if let cached = stepsStreamingDigestCacheByCascadeId[cid] {
-            digest = cached
-        } else {
-            let computed = StepsStreamingDigest.compute(from: steps)
-            stepsStreamingDigestCacheByCascadeId[cid] = computed
-            digest = computed
+    internal func clearStreamingIdleGrace(for cascadeId: String? = nil) {
+        if let cascadeId,
+           streamingIdleGraceCascadeId != cascadeId,
+           lastObservedRawStreamingCascadeId != cascadeId {
+            return
         }
+        streamingIdleGraceTask?.cancel()
+        streamingIdleGraceTask = nil
+        lastObservedRawStreamingCascadeId = nil
+        if streamingIdleGraceCascadeId != nil {
+            streamingIdleGraceCascadeId = nil
+        }
+        if streamingIdleGraceDeadline != nil {
+            streamingIdleGraceDeadline = nil
+        }
+    }
+
+    internal func canAbsorbTransientIdleBlip(
+        for cid: String,
+        digest: StepsStreamingDigest,
+        summary: CascadeSummary?
+    ) -> Bool {
+        let isLiveRuntime = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected || isCloudOnline)
+        guard !cid.isEmpty,
+              (isLiveRuntime || enableStreamingHysteresisInVerificationMode),
+              !manuallyCancelledCascadeIds.contains(cid),
+              !digest.isEmpty,
+              !digest.hasQueuedOutbox,
+              digest.terminalTurnStatus == nil,
+              digest.endsOnCompletedMidTurnEvidenceStep,
+              lastFailedSendByCascadeId[cid] == nil,
+              (pendingSubagentWaitingStepsByCascadeId[cid] ?? []).isEmpty else {
+            return false
+        }
+        if let summary {
+            if summary.status == .error
+                || summary.status == .cancelled
+                || summary.status == .waiting
+                || summary.status == .blocked
+                || !summary.pendingWaitingSteps.isEmpty {
+                return false
+            }
+            if hasPairedBackend && !isSummaryHostOnline(summary) {
+                return false
+            }
+        } else if hasPairedBackend && !isLiveBackendConnected {
+            return false
+        }
+        return true
+    }
+
+    private func computeRawIsCascadeStreaming(
+        for cid: String,
+        digest: StepsStreamingDigest,
+        summary: CascadeSummary?,
+        now: Date
+    ) -> Bool {
         let hasQueuedOutbox = digest.hasQueuedOutbox
         let terminalTurnStatus = digest.terminalTurnStatus
         if terminalTurnStatus == .error || terminalTurnStatus == .cancelled {
             return false
         }
-        let summary = activeSummary
         if let summary {
             if summary.status == .error || summary.status == .cancelled || summary.status == .waiting || summary.status == .blocked {
                 return false
             }
         }
-        let now = Date()
         let withinOptimistic = ((optimisticActiveUntilByCascadeId[cid].map { $0 > now } ?? false)
             || hasInFlightSend(for: cid))
             && !digest.isEmpty
@@ -1488,10 +1532,124 @@ extension AntigravitySessionStore {
         return withinOptimistic
     }
 
+    internal func reconcileStreamingIdleHysteresis() {
+        let cid = activeCascadeId
+        guard !cid.isEmpty else {
+            clearStreamingIdleGrace()
+            return
+        }
+        if let prevObserved = lastObservedRawStreamingCascadeId, prevObserved != cid {
+            clearStreamingIdleGrace()
+        }
+        let steps = stepsByCascadeId[cid] ?? []
+        let digest: StepsStreamingDigest
+        if let cached = stepsStreamingDigestCacheByCascadeId[cid] {
+            digest = cached
+        } else {
+            let computed = StepsStreamingDigest.compute(from: steps)
+            stepsStreamingDigestCacheByCascadeId[cid] = computed
+            digest = computed
+        }
+        let summary = activeSummary
+        let now = streamingHysteresisNowProvider()
+        let rawStreaming = computeRawIsCascadeStreaming(for: cid, digest: digest, summary: summary, now: now)
+        if rawStreaming {
+            lastObservedRawStreamingCascadeId = cid
+            if streamingIdleGraceTask != nil || streamingIdleGraceCascadeId != nil || streamingIdleGraceDeadline != nil {
+                streamingIdleGraceTask?.cancel()
+                streamingIdleGraceTask = nil
+                streamingIdleGraceCascadeId = nil
+                streamingIdleGraceDeadline = nil
+            }
+            return
+        }
+        guard lastObservedRawStreamingCascadeId == cid,
+              canAbsorbTransientIdleBlip(for: cid, digest: digest, summary: summary) else {
+            clearStreamingIdleGrace()
+            return
+        }
+        if streamingIdleGraceCascadeId != cid {
+            let duration = max(0, streamingIdleGraceDurationSeconds)
+            guard duration > 0 else {
+                clearStreamingIdleGrace()
+                return
+            }
+            let deadline = now.addingTimeInterval(duration)
+            streamingIdleGraceCascadeId = cid
+            streamingIdleGraceDeadline = deadline
+            streamingIdleGraceTask?.cancel()
+            let sleepNs = UInt64(duration * 1_000_000_000)
+            streamingIdleGraceTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: sleepNs)
+                guard !Task.isCancelled, let self else { return }
+                if self.streamingIdleGraceCascadeId == cid && self.streamingIdleGraceDeadline == deadline {
+                    self.clearStreamingIdleGrace(for: cid)
+                }
+            }
+        } else if let deadline = streamingIdleGraceDeadline, now >= deadline {
+            clearStreamingIdleGrace(for: cid)
+        }
+    }
+
+    public var isCascadeStreaming: Bool {
+        let cid = activeCascadeId
+        let steps = stepsByCascadeId[cid] ?? []
+        let digest: StepsStreamingDigest
+        if let cached = stepsStreamingDigestCacheByCascadeId[cid] {
+            digest = cached
+        } else {
+            let computed = StepsStreamingDigest.compute(from: steps)
+            stepsStreamingDigestCacheByCascadeId[cid] = computed
+            digest = computed
+        }
+        let summary = activeSummary
+        let now = streamingHysteresisNowProvider()
+        let raw = computeRawIsCascadeStreaming(for: cid, digest: digest, summary: summary, now: now)
+        if raw {
+            lastObservedRawStreamingCascadeId = cid
+        }
+        return raw
+    }
+
+    /// Display-only streaming state with bounded `running -> idle` anti-flicker hysteresis (~1.8s)
+    /// for chat visual surfaces (plan card, running work-group header/rail, composer Stop/Queue chrome,
+    /// and previous assistant message action bar). Operational logic (`flushNextQueuedMessageIfIdle`,
+    /// paging, sync, connection lifecycle) must read raw `isCascadeStreaming`.
+    public var isCascadeStreamingForDisplay: Bool {
+        let cid = activeCascadeId
+        let steps = stepsByCascadeId[cid] ?? []
+        let digest: StepsStreamingDigest
+        if let cached = stepsStreamingDigestCacheByCascadeId[cid] {
+            digest = cached
+        } else {
+            let computed = StepsStreamingDigest.compute(from: steps)
+            stepsStreamingDigestCacheByCascadeId[cid] = computed
+            digest = computed
+        }
+        let summary = activeSummary
+        let now = streamingHysteresisNowProvider()
+        if computeRawIsCascadeStreaming(for: cid, digest: digest, summary: summary, now: now) {
+            lastObservedRawStreamingCascadeId = cid
+            return true
+        }
+        if streamingIdleGraceCascadeId == cid,
+           let deadline = streamingIdleGraceDeadline,
+           now < deadline,
+           canAbsorbTransientIdleBlip(for: cid, digest: digest, summary: summary) {
+            return true
+        }
+        return false
+    }
+
     /// `true` when the active conversation is actively running model/tool execution (and NOT paused
-    /// at a waiting approval/question gate), so mid-turn Steer vs Queue composer controls apply.
+    /// at a waiting approval/question gate), so mid-turn Steer vs Queue operational routing applies.
     public var isMidTurnStreamingForComposer: Bool {
         isCascadeStreaming && pendingWaitingStep == nil
+    }
+
+    /// Display-only mid-turn streaming state for Composer Stop/Queue visual chrome.
+    public var isMidTurnStreamingForComposerDisplay: Bool {
+        isCascadeStreamingForDisplay && pendingWaitingStep == nil
     }
 
     public var currentQuestionStep: StructuredQuestionStepItem? {

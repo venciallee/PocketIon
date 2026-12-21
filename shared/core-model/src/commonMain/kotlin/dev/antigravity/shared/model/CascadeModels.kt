@@ -1879,7 +1879,6 @@ public data class CascadeStep(
             val meaningfulTail = turnTail.filter { !it.isInternalHousekeepingStep }
             val lastMeaningful = meaningfulTail.lastOrNull() ?: return null
             if (lastMeaningful.isErrorMessageStep ||
-                lastMeaningful.status == CortexStepStatus.ERROR ||
                 lastMeaningful.status == CortexStepStatus.CANCELLED
             ) {
                 return null
@@ -2867,7 +2866,7 @@ public data class CascadeStep(
             val turnTail = if (lastUserIdx >= 0) steps.subList(lastUserIdx + 1, steps.size) else steps
             val meaningfulTail = turnTail.filter { !it.isInternalHousekeepingStep }
             val lastMeaningful = meaningfulTail.lastOrNull() ?: return null
-            if (lastMeaningful.isErrorMessageStep || lastMeaningful.showsStepError) {
+            if (lastMeaningful.isErrorMessageStep) {
                 return CortexStepStatus.ERROR
             }
             if (lastMeaningful.status == CortexStepStatus.CANCELLED) {
@@ -2895,6 +2894,45 @@ public data class CascadeStep(
 
         public fun hasTerminalTurnOutcome(steps: List<CascadeStep>): Boolean =
             latestTurnTerminalStatus(steps) != null
+
+        /**
+         * Returns `true` when the latest turn in [steps] ends on a completed non-waiting
+         * tool/evidence step (or a thinking-only prelude without assistant response text), with
+         * no terminal reply/error/cancellation and no pending waiting approval/question.
+         * Used to absorb brief transient `running -> idle` summary blips between consecutive tool calls.
+         */
+        public fun endsOnCompletedMidTurnEvidenceStep(steps: List<CascadeStep>): Boolean {
+            if (steps.isEmpty()) return false
+            if (latestTurnTerminalStatus(steps) != null) return false
+            val lastUserIdx = steps.indexOfLast { it.type == CortexStepType.USER_INPUT }
+            val turnTail = if (lastUserIdx >= 0) steps.subList(lastUserIdx + 1, steps.size) else steps
+            val meaningfulTail = turnTail.filter { !it.isInternalHousekeepingStep }
+            val lastMeaningful = meaningfulTail.lastOrNull() ?: return false
+            if (meaningfulTail.any {
+                    it.isWaitingForUser ||
+                        it.requestedInteraction != null ||
+                        it.status == CortexStepStatus.WAITING ||
+                        it.status == CortexStepStatus.BLOCKED
+                }
+            ) {
+                return false
+            }
+            if (lastMeaningful.isErrorMessageStep || lastMeaningful.status == CortexStepStatus.CANCELLED) {
+                return false
+            }
+            if (lastMeaningful.type == CortexStepType.PLANNER_RESPONSE ||
+                lastMeaningful.type == CortexStepType.NOTIFY_USER
+            ) {
+                val hasResponseText = !lastMeaningful.plannerResponse?.response.isNullOrBlank()
+                if (hasResponseText) return false
+                return lastMeaningful.status == CortexStepStatus.DONE
+            }
+            val isToolOrEvidence = lastMeaningful.type.isGroupableEvidenceStep ||
+                lastMeaningful.isGenericToolStep ||
+                lastMeaningful.type == CortexStepType.TASK_BOUNDARY
+            return isToolOrEvidence &&
+                (lastMeaningful.status == CortexStepStatus.DONE || lastMeaningful.status == CortexStepStatus.ERROR)
+        }
 
         /**
          * Returns `true` when [steps] contains a non-queued `USER_INPUT` step with no subsequent
@@ -4120,6 +4158,7 @@ public data class CascadeSummary(
     public val pendingWaitingSteps: List<CascadeStep> = emptyList(),
     public val blockedSubagentCount: Int = 0,
     @Transient public val hasAuthoritativeAnnotations: Boolean = false,
+    @Transient public val hasExplicitStatus: Boolean = true,
 ) {
     public val id: String get() = cascadeId
 

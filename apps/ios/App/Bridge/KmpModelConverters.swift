@@ -219,7 +219,8 @@ enum KmpModelConverters {
             trajectoryId: native(kmp.trajectoryId),
             pendingWaitingSteps: kmp.pendingWaitingSteps.map(toSwiftStep),
             blockedSubagentCount: Int(kmp.blockedSubagentCount),
-            hasAuthoritativeAnnotations: kmp.hasAuthoritativeAnnotations
+            hasAuthoritativeAnnotations: kmp.hasAuthoritativeAnnotations,
+            hasExplicitStatus: kmp.hasExplicitStatus
         )
     }
 

@@ -1596,6 +1596,11 @@ extension AntigravityRPCClient {
             || (trajMeta?["isCloud"]?.boolValue == true)
 
         let statusValue = obj["status"] ?? obj["runStatus"] ?? obj["cascadeRunStatus"]
+        let hasRawStatusField: Bool = {
+            guard let statusValue else { return false }
+            if case .null = statusValue { return false }
+            return true
+        }()
         let statusRaw = statusValue?.stringValue ?? "CASCADE_RUN_STATUS_IDLE"
         var status: CortexStepStatus
         if let statusCode = statusValue?.intValue {
@@ -1949,7 +1954,8 @@ extension AntigravityRPCClient {
             permissionPreset: permissionPreset,
             hasResolvedTitle: hasResolvedTitle,
             trajectoryId: trajectoryId,
-            hasAuthoritativeAnnotations: hasAuthoritativeAnnotations
+            hasAuthoritativeAnnotations: hasAuthoritativeAnnotations,
+            hasExplicitStatus: hasRawStatusField || status != .unspecified
         )
     }
 

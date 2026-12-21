@@ -316,7 +316,7 @@ public struct ChatComposerView: View {
     }
 
     private var isMidTurnStreaming: Bool {
-        !isHomeComposer && !isWaitingForUserDecision && store.isMidTurnStreamingForComposer
+        !isHomeComposer && !isWaitingForUserDecision && store.isMidTurnStreamingForComposerDisplay
     }
 
     private var activeWorkspaceShortName: String? {
@@ -353,9 +353,9 @@ public struct ChatComposerView: View {
         if canSendDraft {
             return .send
         }
-        // Check `!isHomeComposer` BEFORE `store.isCascadeStreaming` so Home composer
+        // Check `!isHomeComposer` BEFORE `store.isCascadeStreamingForDisplay` so Home composer
         // never evaluates or subscribes to active-chat `stepsByCascadeId` when empty.
-        if !isHomeComposer && store.isCascadeStreaming {
+        if !isHomeComposer && store.isCascadeStreamingForDisplay {
             return .stop
         }
         return .mic
@@ -1173,13 +1173,13 @@ public struct ChatComposerView: View {
                     } label: {
                         Label(
                             isMultiple
-                                ? (store.isCascadeStreaming
+                                ? (store.isCascadeStreamingForDisplay
                                     ? lang.t("Steer next now", "立即引导下一条")
                                     : lang.t("Send next now", "立即发送下一条"))
-                                : (store.isCascadeStreaming
+                                : (store.isCascadeStreamingForDisplay
                                     ? lang.t("Steer now", "立即引导")
                                     : lang.t("Send now", "立即发送")),
-                            systemImage: store.isCascadeStreaming ? "bolt.fill" : "arrow.up"
+                            systemImage: store.isCascadeStreamingForDisplay ? "bolt.fill" : "arrow.up"
                         )
                     }
                     .accessibilityIdentifier("btn-queued-menu-send-now")
@@ -2153,7 +2153,7 @@ public struct ChatComposerView: View {
             if let deliveryStrategyOverride {
                 return deliveryStrategyOverride
             }
-            if isMidTurnStreaming {
+            if !isHomeComposer && !isWaitingForUserDecision && store.isMidTurnStreamingForComposer {
                 return .whenIdle
             }
             return nil

@@ -3200,7 +3200,7 @@ public struct CascadeStepCellView: View {
 
             case .plannerResponse, .notifyUser:
                 let stepIsActive = (step.status == .inProgress || step.status == .pending)
-                    && store.isCascadeStreaming
+                    && store.isCascadeStreamingForDisplay
                     && isTrailingItem
                 let prose = step.plannerResponse?.response ?? ""
 
@@ -3696,7 +3696,7 @@ private struct ErrorMessageStepCardView: View {
     }
 
     private var canRetryThisError: Bool {
-        !store.isCascadeStreaming && isTerminalError
+        !store.isCascadeStreamingForDisplay && isTerminalError
     }
 
     private var collapsedSummaryLine: String {

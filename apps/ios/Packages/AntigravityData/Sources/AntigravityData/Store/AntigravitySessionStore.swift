@@ -274,6 +274,7 @@ public final class AntigravitySessionStore {
             refreshCachedActiveSummary()
             recordKnownCloudIds(from: summaries)
             syncSubagentWaitingStepsFromSummaries(summaries)
+            reconcileStreamingIdleHysteresis()
         }
     }
     public var automations: [AutomationItem]
@@ -304,6 +305,10 @@ public final class AntigravitySessionStore {
     public var activeCascadeId: String {
         didSet {
             refreshCachedActiveSummary()
+            if oldValue != activeCascadeId {
+                clearStreamingIdleGrace()
+                reconcileStreamingIdleHysteresis()
+            }
             guard !isApplyingPersistedDraftMutation else { return }
             let oldKey = Self.canonicalDraftCascadeKey(oldValue)
             let newKey = Self.canonicalDraftCascadeKey(activeCascadeId)
@@ -351,6 +356,9 @@ public final class AntigravitySessionStore {
         didSet {
             // Invalidate O(1) streaming digest cache on every mutation (including precomputed step applies).
             stepsStreamingDigestCacheByCascadeId.removeAll(keepingCapacity: true)
+            if lastObservedRawStreamingCascadeId == activeCascadeId || streamingIdleGraceCascadeId != nil {
+                reconcileStreamingIdleHysteresis()
+            }
             guard !isApplyingPrecomputedSteps else { return }
             // O(1) Copy-on-Write buffer-identity diff across stored conversations:
             // detects ANY mid-array mutation regardless of list size (39/40/41, 63/64/65, 218, 1000+)
@@ -1895,6 +1903,7 @@ public final class AntigravitySessionStore {
         let terminalTurnStatus: CortexStepStatus?
         let hasActiveTrailing: Bool
         let activeTrailingCreatedAt: Date?
+        let endsOnCompletedMidTurnEvidenceStep: Bool
 
         static func compute(from steps: [CascadeStep]) -> StepsStreamingDigest {
             guard !steps.isEmpty else {
@@ -1903,7 +1912,8 @@ public final class AntigravitySessionStore {
                     hasQueuedOutbox: false,
                     terminalTurnStatus: nil,
                     hasActiveTrailing: false,
-                    activeTrailingCreatedAt: nil
+                    activeTrailingCreatedAt: nil,
+                    endsOnCompletedMidTurnEvidenceStep: false
                 )
             }
             let hasQueuedOutbox: Bool = steps.withUnsafeBufferPointer { buf in
@@ -1916,15 +1926,26 @@ public final class AntigravitySessionStore {
             }
             let terminalTurnStatus = CascadeStep.latestTurnTerminalStatus(in: steps)
             let activeTrailing = CascadeStep.activeTrailingStep(in: steps)
+            let endsOnMidTurnEvidence = terminalTurnStatus == nil
+                && CascadeStep.endsOnCompletedMidTurnEvidenceStep(in: steps)
             return StepsStreamingDigest(
                 isEmpty: false,
                 hasQueuedOutbox: hasQueuedOutbox,
                 terminalTurnStatus: terminalTurnStatus,
                 hasActiveTrailing: activeTrailing != nil,
-                activeTrailingCreatedAt: activeTrailing?.createdAt
+                activeTrailingCreatedAt: activeTrailing?.createdAt,
+                endsOnCompletedMidTurnEvidenceStep: endsOnMidTurnEvidence
             )
         }
     }
+
+    internal var streamingIdleGraceCascadeId: String? = nil
+    internal var streamingIdleGraceDeadline: Date? = nil
+    @ObservationIgnored internal var lastObservedRawStreamingCascadeId: String? = nil
+    @ObservationIgnored internal var streamingIdleGraceTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var streamingIdleGraceDurationSeconds: TimeInterval = 1.8
+    @ObservationIgnored internal var streamingHysteresisNowProvider: () -> Date = { Date() }
+    @ObservationIgnored internal var enableStreamingHysteresisInVerificationMode: Bool = false
 
     @ObservationIgnored internal var displayItemsCacheByCascadeId: [String: [CascadeDisplayItem]] = [:]
     @ObservationIgnored internal var lastProjectionIdentityByCascadeId: [String: String] = [:]
@@ -4251,6 +4272,33 @@ public final class AntigravitySessionStore {
                         }
                         self.preserveStableLocalProjectIfUnindexed(merged: &merged, existing: existing)
 
+                        // Prevent a different peer window's stale IDLE snapshot from clobbering an active run at equal/lower stepCount,
+                        // and prevent a partial summary delta that omits `status` from clobbering an active status into `.unspecified`.
+                        let incomingOriginTrimmed = incoming.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let existingOriginTrimmed = existing.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let normalizedIncomingOrigin = (incomingOriginTrimmed?.isEmpty == false) ? incomingOriginTrimmed : nil
+                        let normalizedExistingOrigin = (existingOriginTrimmed?.isEmpty == false) ? existingOriginTrimmed : nil
+                        let sameOrigin = (normalizedIncomingOrigin == nil)
+                            || (normalizedExistingOrigin == nil)
+                            || (normalizedIncomingOrigin == normalizedExistingOrigin)
+                        let existingIsActive = existing.status == .inProgress
+                            || existing.status == .pending
+                            || existing.status == .waiting
+                            || existing.status == .blocked
+                        let isStalePeerIdle = !sameOrigin
+                            && incoming.stepCount <= existing.stepCount
+                            && existingIsActive
+                            && (merged.status == .unspecified || merged.status == .done)
+                        let isOmittedStatusDelta = !incoming.hasExplicitStatus && existing.status != .unspecified
+                        if isStalePeerIdle {
+                            merged.status = existing.status
+                            merged.originInstanceUuid = existing.originInstanceUuid
+                            merged.originHostName = existing.originHostName
+                        } else if isOmittedStatusDelta {
+                            merged.status = existing.status
+                        }
+                        merged.hasExplicitStatus = existing.hasExplicitStatus || incoming.hasExplicitStatus
+
                         let stepCountAdvanced = merged.stepCount > existing.stepCount
                         let timestampAdvanced = incoming.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5
                         self.applyApprovalPreservingSummaryMerge(
@@ -4280,8 +4328,10 @@ public final class AntigravitySessionStore {
                             || existing.status == .pending
                             || existing.status == .waiting
                             || existing.status == .blocked
-                        let isTerminalFailureStatus = rawIncomingStatus == .error || rawIncomingStatus == .cancelled
-                        let rawLeftActiveRun = wasActivelyRunningOrWaiting
+                        let isTerminalFailureStatus = !isOmittedStatusDelta && (rawIncomingStatus == .error || rawIncomingStatus == .cancelled)
+                        let rawLeftActiveRun = !isStalePeerIdle
+                            && !isOmittedStatusDelta
+                            && wasActivelyRunningOrWaiting
                             && rawIncomingStatus != .inProgress
                             && rawIncomingStatus != .pending
                         let meaningfulStatusChanged = (merged.status != existing.status

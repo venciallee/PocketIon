@@ -2393,7 +2393,6 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
             }
             guard lastMeaningfulIdx >= turnStart else { return nil }
             if buf[lastMeaningfulIdx].isErrorMessageStep
-                || buf[lastMeaningfulIdx].status == .error
                 || buf[lastMeaningfulIdx].status == .cancelled {
                 return nil
             }
@@ -2617,7 +2616,7 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
                 lastMeaningfulIdx -= 1
             }
             guard lastMeaningfulIdx >= turnStart else { return nil }
-            if buf[lastMeaningfulIdx].isErrorMessageStep || buf[lastMeaningfulIdx].showsStepError {
+            if buf[lastMeaningfulIdx].isErrorMessageStep {
                 return .error
             }
             if buf[lastMeaningfulIdx].status == .cancelled {
@@ -2642,6 +2641,60 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
 
     public static func hasTerminalTurnOutcome(in steps: [CascadeStep]) -> Bool {
         latestTurnTerminalStatus(in: steps) != nil
+    }
+
+    /// Returns `true` when the latest turn in `steps` ends on a completed non-waiting
+    /// tool/evidence step (or a thinking-only prelude without assistant response text), with
+    /// no terminal reply/error/cancellation and no pending waiting approval/question.
+    /// Used to absorb brief transient `running -> idle` summary blips between consecutive tool calls.
+    public static func endsOnCompletedMidTurnEvidenceStep(in steps: [CascadeStep]) -> Bool {
+        guard !steps.isEmpty, latestTurnTerminalStatus(in: steps) == nil else { return false }
+        return steps.withUnsafeBufferPointer { buf -> Bool in
+            let count = buf.count
+            var turnStart = 0
+            var i = count - 1
+            while i >= 0 {
+                if buf[i].type == .userInput {
+                    turnStart = i + 1
+                    break
+                }
+                i -= 1
+            }
+            guard turnStart < count else { return false }
+            var lastMeaningfulIdx = count - 1
+            while lastMeaningfulIdx >= turnStart && buf[lastMeaningfulIdx].isInternalHousekeepingStep {
+                lastMeaningfulIdx -= 1
+            }
+            guard lastMeaningfulIdx >= turnStart else { return false }
+            var j = lastMeaningfulIdx
+            while j >= turnStart {
+                let step = buf[j]
+                if !step.isInternalHousekeepingStep {
+                    if step.isWaitingForUser
+                        || step.requestedInteraction != nil
+                        || step.status == .waiting
+                        || step.status == .blocked {
+                        return false
+                    }
+                }
+                j -= 1
+            }
+            let last = buf[lastMeaningfulIdx]
+            if last.isErrorMessageStep || last.status == .cancelled {
+                return false
+            }
+            if last.type == .plannerResponse || last.type == .notifyUser {
+                let hasResponseText = !(last.plannerResponse?.response ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .isEmpty
+                if hasResponseText { return false }
+                return last.status == .done
+            }
+            let isToolOrEvidence = last.type.isGroupableEvidenceStep
+                || last.isGenericToolStep
+                || last.type == .taskBoundary
+            return isToolOrEvidence && (last.status == .done || last.status == .error)
+        }
     }
 
     /// Returns `true` when `steps` contains a non-queued `.userInput` step with no subsequent
@@ -3938,6 +3991,7 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
     public var pendingWaitingSteps: [CascadeStep]
     public var blockedSubagentCount: Int
     public var hasAuthoritativeAnnotations: Bool
+    public var hasExplicitStatus: Bool
 
     public var needsTitleHydration: Bool {
         !hasResolvedTitle || CascadeSummaryTitleResolver.isPlaceholderTitle(title)
@@ -3975,7 +4029,8 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
         trajectoryId: String? = nil,
         pendingWaitingSteps: [CascadeStep] = [],
         blockedSubagentCount: Int = 0,
-        hasAuthoritativeAnnotations: Bool = false
+        hasAuthoritativeAnnotations: Bool = false,
+        hasExplicitStatus: Bool = true
     ) {
         self.cascadeId = cascadeId
         self.title = title
@@ -4009,6 +4064,7 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
         self.pendingWaitingSteps = pendingWaitingSteps
         self.blockedSubagentCount = blockedSubagentCount
         self.hasAuthoritativeAnnotations = hasAuthoritativeAnnotations
+        self.hasExplicitStatus = hasExplicitStatus
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -4087,6 +4143,7 @@ public struct CascadeSummary: Codable, Sendable, Equatable, Identifiable {
         self.pendingWaitingSteps = try container.decodeIfPresent([CascadeStep].self, forKey: .pendingWaitingSteps) ?? []
         self.blockedSubagentCount = try container.decodeIfPresent(Int.self, forKey: .blockedSubagentCount) ?? 0
         self.hasAuthoritativeAnnotations = false
+        self.hasExplicitStatus = true
     }
 }
 

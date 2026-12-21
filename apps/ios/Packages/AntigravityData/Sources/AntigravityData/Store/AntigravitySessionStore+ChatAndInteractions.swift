@@ -2879,6 +2879,7 @@ extension AntigravitySessionStore {
         optimisticActiveUntilByCascadeId.removeValue(forKey: cascadeId)
         syncedStepsMarkerByCascadeId.removeValue(forKey: cascadeId)
         manuallyCancelledCascadeIds.insert(cascadeId)
+        clearStreamingIdleGrace(for: cascadeId)
         lastNotifiedAlertSignatureByCascadeId.removeValue(forKey: cascadeId)
         clearUnsentQueuedMessages(for: cascadeId)
         let previousSteps = stepsByCascadeId[cascadeId]
@@ -2947,6 +2948,7 @@ extension AntigravitySessionStore {
         optimisticActiveUntilByCascadeId.removeValue(forKey: cid)
         syncedStepsMarkerByCascadeId.removeValue(forKey: cid)
         manuallyCancelledCascadeIds.insert(cid)
+        clearStreamingIdleGrace(for: cid)
         lastNotifiedAlertSignatureByCascadeId.removeValue(forKey: cid)
         let previousSteps = stepsByCascadeId[cid]
         if var currentSteps = previousSteps {

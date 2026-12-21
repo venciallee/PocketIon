@@ -293,6 +293,18 @@ public class AntigravityCoreCoordinator(
     private val relayOfflineEpoch = MutableStateFlow(0L)
     private val activeLocalSendCount = MutableStateFlow(0)
 
+    public data class StreamingIdleGraceState(
+        public val cascadeId: String? = null,
+        public val deadlineEpochMs: Long = 0L,
+    )
+    internal var streamingIdleGraceDurationMs: Long = 1_800L
+    internal var streamingHysteresisClockMs: () -> Long = { currentTimeMillis() }
+    internal var enableStreamingHysteresisInVerificationMode: Boolean = false
+    private var lastObservedRawStreamingCascadeId: String? = null
+    private var streamingIdleGraceJob: Job? = null
+    private val _streamingIdleGraceState = MutableStateFlow(StreamingIdleGraceState())
+    public val streamingIdleGraceState: StateFlow<StreamingIdleGraceState> = _streamingIdleGraceState.asStateFlow()
+
     private val _liveChatUpdates = MutableSharedFlow<AgentStateLiveUpdate>(
         replay = 1,
         extraBufferCapacity = 32,
@@ -7329,7 +7341,51 @@ public class AntigravityCoreCoordinator(
         return isHostOnlineForSummary(summary)
     }
 
-    public fun isCascadeActivelyStreaming(cascadeId: String): Boolean {
+    public fun clearStreamingIdleGrace(cascadeId: String? = null) {
+        if (cascadeId != null &&
+            _streamingIdleGraceState.value.cascadeId != cascadeId &&
+            lastObservedRawStreamingCascadeId != cascadeId
+        ) {
+            return
+        }
+        streamingIdleGraceJob?.cancel()
+        streamingIdleGraceJob = null
+        lastObservedRawStreamingCascadeId = null
+        if (_streamingIdleGraceState.value.cascadeId != null || _streamingIdleGraceState.value.deadlineEpochMs != 0L) {
+            _streamingIdleGraceState.value = StreamingIdleGraceState()
+        }
+    }
+
+    internal fun canAbsorbTransientIdleBlip(cascadeId: String): Boolean {
+        if (cascadeId.isBlank()) return false
+        val conn = connectionStore.state.value
+        val isLiveRuntime = !isVerificationMode && (conn.hasPairedBackend || conn.isConnected || conn.isCloudOnline)
+        if (!isLiveRuntime && !enableStreamingHysteresisInVerificationMode) return false
+        if (cascadeId in manuallyCancelledCascadeIds.value) return false
+        val summary = conversationSyncStore.state.value.summaries.firstOrNull { it.cascadeId == cascadeId }
+        if (summary != null) {
+            if (summary.status == CortexStepStatus.ERROR ||
+                summary.status == CortexStepStatus.CANCELLED ||
+                summary.status == CortexStepStatus.WAITING ||
+                summary.status == CortexStepStatus.BLOCKED ||
+                summary.pendingWaitingSteps.isNotEmpty()
+            ) {
+                return false
+            }
+            if (conn.hasPairedBackend && !isHostOnlineForSummary(summary)) {
+                return false
+            }
+        } else if (conn.hasPairedBackend && !conn.isConnected) {
+            return false
+        }
+        val steps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
+        if (steps.isEmpty() || steps.any { it.isQueuedInOutbox }) return false
+        if (chatStore.state.value.lastFailedSendByCascadeId.containsKey(cascadeId)) return false
+        if (!chatStore.state.value.pendingSubagentWaitingStepsByCascadeId[cascadeId].isNullOrEmpty()) return false
+        return CascadeStep.endsOnCompletedMidTurnEvidenceStep(steps)
+    }
+
+    private fun computeRawIsCascadeActivelyStreaming(cascadeId: String, nowMs: Long): Boolean {
         val summary = conversationSyncStore.state.value.summaries.firstOrNull { it.cascadeId == cascadeId }
         val steps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
         val conn = connectionStore.state.value
@@ -7347,7 +7403,6 @@ public class AntigravityCoreCoordinator(
                 return false
             }
         }
-        val nowMs = currentTimeMillis()
         val optimisticUntil = optimisticSendActiveUntilMsByCascadeId.value[cascadeId] ?: 0L
         val hasInFlightSendNow = chatStore.hasInFlightSend(cascadeId)
         val withinOptimistic = (optimisticUntil > nowMs || hasInFlightSendNow) &&
@@ -7382,6 +7437,84 @@ public class AntigravityCoreCoordinator(
         return withinOptimistic
     }
 
+    public fun reconcileStreamingIdleHysteresis(cascadeId: String) {
+        if (cascadeId.isBlank()) {
+            clearStreamingIdleGrace()
+            return
+        }
+        if (lastObservedRawStreamingCascadeId != null && lastObservedRawStreamingCascadeId != cascadeId) {
+            clearStreamingIdleGrace()
+        }
+        val nowMs = streamingHysteresisClockMs()
+        val rawStreaming = computeRawIsCascadeActivelyStreaming(cascadeId, nowMs)
+        if (rawStreaming) {
+            lastObservedRawStreamingCascadeId = cascadeId
+            if (streamingIdleGraceJob != null || _streamingIdleGraceState.value.cascadeId != null) {
+                streamingIdleGraceJob?.cancel()
+                streamingIdleGraceJob = null
+                _streamingIdleGraceState.value = StreamingIdleGraceState()
+            }
+            return
+        }
+        if (lastObservedRawStreamingCascadeId != cascadeId || !canAbsorbTransientIdleBlip(cascadeId)) {
+            clearStreamingIdleGrace()
+            return
+        }
+        val currentGrace = _streamingIdleGraceState.value
+        if (currentGrace.cascadeId != cascadeId) {
+            val durationMs = streamingIdleGraceDurationMs.coerceAtLeast(0L)
+            if (durationMs <= 0L) {
+                clearStreamingIdleGrace()
+                return
+            }
+            val deadline = nowMs + durationMs
+            _streamingIdleGraceState.value = StreamingIdleGraceState(cascadeId = cascadeId, deadlineEpochMs = deadline)
+            streamingIdleGraceJob?.cancel()
+            streamingIdleGraceJob = scope.launch {
+                try {
+                    delay(durationMs)
+                    val latest = _streamingIdleGraceState.value
+                    if (latest.cascadeId == cascadeId && latest.deadlineEpochMs == deadline) {
+                        clearStreamingIdleGrace(cascadeId)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    clearStreamingIdleGrace(cascadeId)
+                }
+            }
+        } else if (nowMs >= currentGrace.deadlineEpochMs) {
+            clearStreamingIdleGrace(cascadeId)
+        }
+    }
+
+    public fun isCascadeActivelyStreaming(cascadeId: String): Boolean {
+        val nowMs = streamingHysteresisClockMs()
+        val raw = computeRawIsCascadeActivelyStreaming(cascadeId, nowMs)
+        if (raw) {
+            lastObservedRawStreamingCascadeId = cascadeId
+        }
+        return raw
+    }
+
+    /**
+     * Display-only streaming state with bounded `running -> idle` anti-flicker hysteresis (~1.8s)
+     * for visual chat surfaces (plan card, running work-group header/rail, composer Stop/Queue chrome,
+     * and previous assistant message action bar). Operational logic (queued-message flush, paging,
+     * sync, send delivery strategy) must read raw [isCascadeActivelyStreaming].
+     */
+    public fun isCascadeStreamingForDisplay(cascadeId: String): Boolean {
+        reconcileStreamingIdleHysteresis(cascadeId)
+        val nowMs = streamingHysteresisClockMs()
+        if (computeRawIsCascadeActivelyStreaming(cascadeId, nowMs)) {
+            return true
+        }
+        val grace = _streamingIdleGraceState.value
+        return grace.cascadeId == cascadeId &&
+            nowMs < grace.deadlineEpochMs &&
+            canAbsorbTransientIdleBlip(cascadeId)
+    }
+
     private suspend fun awaitActiveClientIfConnecting(maxWaitMs: Long = 8_000L): AntigravityKmpRpcClient? {
         connectionStore.activeClient()?.let { return it }
         if (isVerificationMode || !connectionStore.state.value.isConnecting) return null
@@ -7399,6 +7532,12 @@ public class AntigravityCoreCoordinator(
      */
     public fun isMidTurnStreamingForComposer(cascadeId: String): Boolean {
         if (!isCascadeActivelyStreaming(cascadeId)) return false
+        val steps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
+        return steps.none { it.isWaitingForUser }
+    }
+
+    public fun isMidTurnStreamingForComposerDisplay(cascadeId: String): Boolean {
+        if (!isCascadeStreamingForDisplay(cascadeId)) return false
         val steps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
         return steps.none { it.isWaitingForUser }
     }
@@ -9273,6 +9412,7 @@ public class AntigravityCoreCoordinator(
         instanceUuidOverride: String? = null,
     ) {
         if (cascadeId.isNotBlank()) {
+            clearStreamingIdleGrace(cascadeId)
             manuallyCancelledCascadeIds.update { it + cascadeId }
             lastNotifiedSignatureByCascadeId.update { prev ->
                 prev.filterKeys { k -> k != cascadeId && !AntigravityCloudDetector.matchesCascadeIdentifier(k, cascadeId) }
@@ -12844,6 +12984,7 @@ public class AntigravityCoreCoordinator(
     @Throws(Throwable::class)
     public suspend fun close() {
         hostSwitchGeneration += 1L
+        clearStreamingIdleGrace()
         outboxAutoReplayJob?.cancel()
         outboxAutoReplayJob = null
         cancelAllUnsentTombstoneAutoDismissJobs()

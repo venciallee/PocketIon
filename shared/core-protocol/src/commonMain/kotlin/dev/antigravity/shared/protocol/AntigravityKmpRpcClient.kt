@@ -7867,7 +7867,19 @@ public class AntigravityKmpRpcClient(
         )
     }
 
-    private fun mergeSummaryInto(incoming: CascadeSummary, map: MutableMap<String, CascadeSummary>) {
+    internal fun summaryStatusPriority(status: CortexStepStatus): Int = when (status) {
+        CortexStepStatus.WAITING, CortexStepStatus.BLOCKED -> 4
+        CortexStepStatus.IN_PROGRESS, CortexStepStatus.PENDING -> 3
+        CortexStepStatus.ERROR, CortexStepStatus.CANCELLED -> 2
+        CortexStepStatus.DONE -> 1
+        CortexStepStatus.UNSPECIFIED -> 0
+    }
+
+    internal fun mergeSummaryInto(
+        incoming: CascadeSummary,
+        map: MutableMap<String, CascadeSummary>,
+        preferredInstanceUuid: String? = null,
+    ) {
         var resolvedIncoming = incoming
         var existingKey = incoming.cascadeId
         var existing = map[existingKey]
@@ -7940,22 +7952,157 @@ public class AntigravityKmpRpcClient(
         }
         val resolvedCloudProjectId = AntigravityCloudDetector.nonSentinelCloudProjectId(resolvedIncoming.cloudProjectId)
             ?: AntigravityCloudDetector.nonSentinelCloudProjectId(existing.cloudProjectId)
+        val resolvedIsCloud = existing.isCloud || resolvedIncoming.isCloud
+
+        // Status: prioritize live WAITING/BLOCKED/IN_PROGRESS/PENDING over stale UNSPECIFIED/DONE
+        // across multi-window & Jetbox merges at equal stepCount, and preserve existing status when
+        // a partial delta omits the `status` field (`hasExplicitStatus == false`).
+        val chosenStatus: CortexStepStatus = when {
+            !resolvedIncoming.hasExplicitStatus && existing.hasExplicitStatus -> existing.status
+            resolvedIncoming.hasExplicitStatus && !existing.hasExplicitStatus -> resolvedIncoming.status
+            resolvedIncoming.stepCount > existing.stepCount -> {
+                if (resolvedIncoming.status == CortexStepStatus.UNSPECIFIED &&
+                    (existing.status == CortexStepStatus.WAITING || existing.status == CortexStepStatus.BLOCKED) &&
+                    resolvedIncoming.updatedAtEpochMs <= existing.updatedAtEpochMs
+                ) {
+                    existing.status
+                } else {
+                    resolvedIncoming.status
+                }
+            }
+            existing.stepCount > resolvedIncoming.stepCount -> {
+                if (existing.status == CortexStepStatus.UNSPECIFIED &&
+                    (resolvedIncoming.status == CortexStepStatus.WAITING || resolvedIncoming.status == CortexStepStatus.BLOCKED) &&
+                    resolvedIncoming.updatedAtEpochMs >= existing.updatedAtEpochMs
+                ) {
+                    resolvedIncoming.status
+                } else {
+                    existing.status
+                }
+            }
+            else -> {
+                val pIncoming = summaryStatusPriority(resolvedIncoming.status)
+                val pExisting = summaryStatusPriority(existing.status)
+                when {
+                    pIncoming > pExisting -> {
+                        if ((resolvedIncoming.status == CortexStepStatus.IN_PROGRESS ||
+                                resolvedIncoming.status == CortexStepStatus.PENDING) &&
+                            existing.updatedAtEpochMs > resolvedIncoming.updatedAtEpochMs + 2_000L
+                        ) {
+                            existing.status
+                        } else {
+                            resolvedIncoming.status
+                        }
+                    }
+                    pExisting > pIncoming -> {
+                        if ((existing.status == CortexStepStatus.WAITING ||
+                                existing.status == CortexStepStatus.BLOCKED ||
+                                existing.status == CortexStepStatus.IN_PROGRESS ||
+                                existing.status == CortexStepStatus.PENDING) &&
+                            resolvedIncoming.updatedAtEpochMs <= existing.updatedAtEpochMs + 2_000L
+                        ) {
+                            existing.status
+                        } else {
+                            if (resolvedIncoming.updatedAtEpochMs >= existing.updatedAtEpochMs) {
+                                resolvedIncoming.status
+                            } else {
+                                existing.status
+                            }
+                        }
+                    }
+                    else -> {
+                        if (resolvedIncoming.updatedAtEpochMs >= existing.updatedAtEpochMs) {
+                            resolvedIncoming.status
+                        } else {
+                            existing.status
+                        }
+                    }
+                }
+            }
+        }
+
+        // Route origin instance to whichever peer owns the active run or higher step count,
+        // preserving `preferredInstanceUuid` when two windows on the same Mac report equal state.
+        val resolvedOriginUuid: String?
+        val resolvedOriginHostName: String?
+        if (!resolvedIsCloud) {
+            val incomingPriority = if (resolvedIncoming.hasExplicitStatus) summaryStatusPriority(resolvedIncoming.status) else -1
+            val existingPriority = if (existing.hasExplicitStatus) summaryStatusPriority(existing.status) else -1
+            val incomingIsMoreActive = incomingPriority > existingPriority || resolvedIncoming.stepCount > existing.stepCount
+            val existingIsMoreActive = existingPriority > incomingPriority || existing.stepCount > resolvedIncoming.stepCount
+            when {
+                incomingIsMoreActive && !resolvedIncoming.originInstanceUuid.isNullOrBlank() -> {
+                    resolvedOriginUuid = resolvedIncoming.originInstanceUuid
+                    resolvedOriginHostName = resolvedIncoming.originHostName ?: existing.originHostName
+                }
+                existingIsMoreActive && !existing.originInstanceUuid.isNullOrBlank() -> {
+                    resolvedOriginUuid = existing.originInstanceUuid
+                    resolvedOriginHostName = existing.originHostName ?: resolvedIncoming.originHostName
+                }
+                !preferredInstanceUuid.isNullOrBlank() && existing.originInstanceUuid == preferredInstanceUuid -> {
+                    resolvedOriginUuid = existing.originInstanceUuid
+                    resolvedOriginHostName = existing.originHostName ?: resolvedIncoming.originHostName
+                }
+                !preferredInstanceUuid.isNullOrBlank() && resolvedIncoming.originInstanceUuid == preferredInstanceUuid -> {
+                    resolvedOriginUuid = resolvedIncoming.originInstanceUuid
+                    resolvedOriginHostName = resolvedIncoming.originHostName ?: existing.originHostName
+                }
+                !existing.originInstanceUuid.isNullOrBlank() -> {
+                    resolvedOriginUuid = existing.originInstanceUuid
+                    resolvedOriginHostName = existing.originHostName ?: resolvedIncoming.originHostName
+                }
+                else -> {
+                    resolvedOriginUuid = resolvedIncoming.originInstanceUuid ?: existing.originInstanceUuid
+                    resolvedOriginHostName = resolvedIncoming.originHostName ?: existing.originHostName
+                }
+            }
+        } else {
+            resolvedOriginUuid = resolvedIncoming.originInstanceUuid ?: existing.originInstanceUuid
+            resolvedOriginHostName = "Antigravity"
+        }
+
+        val mergedStepCount = maxOf(existing.stepCount, resolvedIncoming.stepCount)
+        val mergedUpdatedAt = maxOf(existing.updatedAtEpochMs, resolvedIncoming.updatedAtEpochMs)
+        val latestViewed = listOfNotNull(existing.lastUserViewTimeEpochMs, resolvedIncoming.lastUserViewTimeEpochMs).maxOrNull()
+        val resolvedUnread = when {
+            chosenStatus == CortexStepStatus.IN_PROGRESS || chosenStatus == CortexStepStatus.PENDING -> false
+            latestViewed != null -> (mergedUpdatedAt - latestViewed) > 500L ||
+                chosenStatus == CortexStepStatus.WAITING ||
+                chosenStatus == CortexStepStatus.BLOCKED
+            else -> existing.isUnread || resolvedIncoming.isUnread ||
+                chosenStatus == CortexStepStatus.WAITING ||
+                chosenStatus == CortexStepStatus.BLOCKED
+        }
+        val resolvedSubtitle = JsonStepAndSummaryDecoder.buildLiveStatusSubtitle(
+            status = chosenStatus,
+            stepCount = mergedStepCount,
+            isUnread = resolvedUnread,
+        )
+
         map[existingKey] = base.copy(
             cascadeId = existingKey,
             title = resolvedTitle,
             hasResolvedTitle = resolvedHasTitle,
             projectSlug = resolvedProjectSlug,
             workspaceUri = resolvedWorkspaceUri,
-            stepCount = maxOf(existing.stepCount, resolvedIncoming.stepCount),
-            totalSteps = maxOf(existing.totalSteps, resolvedIncoming.totalSteps),
-            updatedAtEpochMs = maxOf(existing.updatedAtEpochMs, resolvedIncoming.updatedAtEpochMs),
+            status = chosenStatus,
+            stepCount = mergedStepCount,
+            currentStepIndex = maxOf(1, mergedStepCount),
+            totalSteps = maxOf(existing.totalSteps, resolvedIncoming.totalSteps, maxOf(1, mergedStepCount)),
+            updatedAtEpochMs = mergedUpdatedAt,
+            statusSubtitle = resolvedSubtitle,
             isPinned = resolvedPinned,
             isArchived = resolvedArchived,
-            isCloud = existing.isCloud || resolvedIncoming.isCloud,
+            isUnread = resolvedUnread,
+            isCloud = resolvedIsCloud,
             cloudProjectId = resolvedCloudProjectId,
             localProjectId = resolvedIncoming.localProjectId ?: existing.localProjectId,
+            originInstanceUuid = resolvedOriginUuid,
+            originHostName = resolvedOriginHostName,
+            lastUserViewTimeEpochMs = latestViewed,
             permissionPreset = resolvedPermissionPreset,
             hasAuthoritativeAnnotations = existing.hasAuthoritativeAnnotations || resolvedIncoming.hasAuthoritativeAnnotations,
+            hasExplicitStatus = existing.hasExplicitStatus || resolvedIncoming.hasExplicitStatus,
         )
     }
 

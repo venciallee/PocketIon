@@ -2598,18 +2598,30 @@ extension AntigravitySessionStore {
                     merged.localProjectId = merged.isCloud ? nil : (decoded.localProjectId ?? existing.localProjectId)
                     preserveStableLocalProjectIfUnindexed(merged: &merged, existing: existing)
 
-                    // Prevent a different peer window's stale IDLE snapshot from clobbering an active run at equal stepCount
-                    let sameOrigin = (decoded.originInstanceUuid == nil)
-                        || (existing.originInstanceUuid == nil)
-                        || (decoded.originInstanceUuid == existing.originInstanceUuid)
+                    // Prevent a different peer window's stale IDLE snapshot from clobbering an active run at equal stepCount,
+                    // and prevent a partial summary delta that omits `status` from clobbering an active status into `.unspecified`.
+                    let decodedOriginTrimmed = decoded.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let existingOriginTrimmed = existing.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let normalizedDecodedOrigin = (decodedOriginTrimmed?.isEmpty == false) ? decodedOriginTrimmed : nil
+                    let normalizedExistingOrigin = (existingOriginTrimmed?.isEmpty == false) ? existingOriginTrimmed : nil
+                    let sameOrigin = (normalizedDecodedOrigin == nil)
+                        || (normalizedExistingOrigin == nil)
+                        || (normalizedDecodedOrigin == normalizedExistingOrigin)
+                    let existingIsActive = existing.status == .inProgress
+                        || existing.status == .pending
+                        || existing.status == .waiting
+                        || existing.status == .blocked
                     if !sameOrigin
                         && decoded.stepCount <= prevStepCount
-                        && (existing.status == .inProgress || existing.status == .pending || existing.status == .waiting || existing.status == .blocked)
+                        && existingIsActive
                         && (merged.status == .unspecified || merged.status == .done) {
                         merged.status = existing.status
                         merged.originInstanceUuid = existing.originInstanceUuid
                         merged.originHostName = existing.originHostName
+                    } else if !decoded.hasExplicitStatus && existing.status != .unspecified {
+                        merged.status = existing.status
                     }
+                    merged.hasExplicitStatus = existing.hasExplicitStatus || decoded.hasExplicitStatus
 
                     let stepCountAdvanced = merged.stepCount > prevStepCount
                     let timestampAdvanced = decoded.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5
@@ -2904,14 +2916,19 @@ extension AntigravitySessionStore {
             }
             return (currentStatus, false)
         }
-        if let lastStep = remoteSteps.last, (lastStep.status == .error || lastStep.status == .cancelled) {
-            return (lastStep.status, false)
+        if let lastStep = remoteSteps.last {
+            if lastStep.isErrorMessageStep {
+                return (.error, false)
+            }
+            if lastStep.status == .cancelled {
+                return (.cancelled, false)
+            }
         }
 
         let lastVisible = remoteSteps.last(where: { $0.hasRenderableChatContent }) ?? remoteSteps.last
         let endsMidTurn: Bool = {
             guard let lastVisible else { return remoteSteps.isEmpty }
-            if lastVisible.isErrorMessageStep || lastVisible.status == .error || lastVisible.status == .cancelled {
+            if lastVisible.isErrorMessageStep || lastVisible.status == .cancelled {
                 return false
             }
             switch lastVisible.type {

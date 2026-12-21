@@ -287,6 +287,7 @@ public object JsonStepAndSummaryDecoder {
             (trajMeta?.bool("isCloud") == true)
 
         val statusEl = obj["status"] ?: obj["runStatus"] ?: obj["cascadeRunStatus"]
+        val hasRawStatusField = statusEl != null && statusEl !is JsonNull
         val statusRaw = (statusEl as? JsonPrimitive)?.contentOrNull ?: "CASCADE_RUN_STATUS_IDLE"
         var status = when (val code = (statusEl as? JsonPrimitive)?.fastIntOrNull()) {
             null -> CortexStepStatus.fromJsonName(statusRaw)
@@ -579,6 +580,7 @@ public object JsonStepAndSummaryDecoder {
             pendingWaitingSteps = summaryWaitingSteps,
             blockedSubagentCount = summaryWaitingSteps.count { it.isSubagentWaitingStep },
             hasAuthoritativeAnnotations = hasAuthoritativeAnnotations,
+            hasExplicitStatus = hasRawStatusField || status != CortexStepStatus.UNSPECIFIED,
         )
         if (!forceCloud) return decoded
         // Ignore echoed local `file://` workspaces from servers that do not filter by `backend`,

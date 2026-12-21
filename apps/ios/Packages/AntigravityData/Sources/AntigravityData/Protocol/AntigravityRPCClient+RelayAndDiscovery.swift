@@ -3323,9 +3323,14 @@ extension AntigravityRPCClient {
             merged.relativeTimeLabel = existing.relativeTimeLabel
         }
 
-        // 4. Status: prioritize live RUNNING / WAITING over stale IDLE across multi-window & Jetbox merges
+        // 4. Status: prioritize live RUNNING / WAITING over stale IDLE across multi-window & Jetbox merges,
+        //    and preserve existing status when a partial delta omits the `status` field.
         let chosenStatus: CortexStepStatus
-        if resolved.stepCount > existing.stepCount {
+        if !resolved.hasExplicitStatus && existing.hasExplicitStatus {
+            chosenStatus = existing.status
+        } else if resolved.hasExplicitStatus && !existing.hasExplicitStatus {
+            chosenStatus = resolved.status
+        } else if resolved.stepCount > existing.stepCount {
             if resolved.status == .unspecified
                 && (existing.status == .waiting || existing.status == .blocked)
                 && resolved.updatedAt <= existing.updatedAt {
@@ -3416,6 +3421,7 @@ extension AntigravityRPCClient {
             merged.permissionPreset = resolved.permissionPreset ?? existing.permissionPreset
         }
         merged.hasAuthoritativeAnnotations = existing.hasAuthoritativeAnnotations || resolved.hasAuthoritativeAnnotations
+        merged.hasExplicitStatus = existing.hasExplicitStatus || resolved.hasExplicitStatus
         let latestViewed = [existing.lastUserViewTime, resolved.lastUserViewTime].compactMap { $0 }.max()
         merged.lastUserViewTime = latestViewed
 

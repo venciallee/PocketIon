@@ -853,8 +853,15 @@ fun CascadeChatScreen(
         }
     }
 
+    val streamingIdleGrace by coordinator.streamingIdleGraceState.collectAsStateWithLifecycle()
     val isCascadeStreaming = coordinator.isCascadeActivelyStreaming(activeCascadeId)
     val isMidTurnStreaming = coordinator.isMidTurnStreamingForComposer(activeCascadeId)
+    val isCascadeStreamingForDisplay = streamingIdleGrace.let {
+        coordinator.isCascadeStreamingForDisplay(activeCascadeId)
+    }
+    val isMidTurnStreamingForDisplay = streamingIdleGrace.let {
+        coordinator.isMidTurnStreamingForComposerDisplay(activeCascadeId)
+    }
     val pendingOptimisticStepIndices = remember(
         chatState.pendingOptimisticStepIndicesByCascadeId,
         activeCascadeId,
@@ -1911,13 +1918,13 @@ fun CascadeChatScreen(
                                 hasPersistedConversation,
                                 activePendingDraft,
                                 connectionState.activeHost,
-                                isCascadeStreaming,
+                                isCascadeStreamingForDisplay,
                             ) {
                                 ConversationMenuModel.build(
                                     surface = ConversationMenuSurface.CHAT,
                                     conversation = activeSummary,
                                     host = connectionState.activeHost,
-                                    isRunningOverride = isCascadeStreaming,
+                                    isRunningOverride = isCascadeStreamingForDisplay,
                                     additionsOverride = totalAdditions,
                                     deletionsOverride = totalDeletions,
                                     hasForkableStep = latestForkableStep != null && sessionForkTargets.isNotEmpty(),
@@ -2402,8 +2409,8 @@ fun CascadeChatScreen(
                     modelPillParts = modelPillParts,
                     voiceController = voiceController,
                     voiceContextHint = voiceContextHint,
-                    isCascadeStreaming = isCascadeStreaming,
-                    isMidTurnStreaming = isMidTurnStreaming,
+                    isCascadeStreaming = isCascadeStreamingForDisplay,
+                    isMidTurnStreaming = isMidTurnStreamingForDisplay,
                     isWaitingForApproval = hasDockedApprovalCard,
                     isWaitingForQuestion = waitingForDock != null && dockInteraction != null && isQuestionGate,
                     isExistingChat = displayItems.isNotEmpty() || chatState.activeSteps.isNotEmpty(),
@@ -4106,14 +4113,14 @@ fun CascadeChatScreen(
                         hasExpectedItems = renderedItems.isNotEmpty(),
                     )
                 }
-                val renderedRows = remember(rawRenderedRows, isCascadeStreaming, coordinator.isVerificationMode, activeCascadeId) {
+                val renderedRows = remember(rawRenderedRows, isCascadeStreamingForDisplay, coordinator.isVerificationMode, activeCascadeId) {
                     val seenIds = HashSet<String>(rawRenderedRows.size)
                     var dupCount = 0
                     val filtered = ArrayList<CascadeTimelineRow>(rawRenderedRows.size)
                     for (row in rawRenderedRows) {
                         val keep = if (row is CascadeTimelineRow.EvidenceGroupHeader && row.isTrailingItem) {
                             val group = row.group
-                            val isRunningGroup = isCascadeStreaming ||
+                            val isRunningGroup = isCascadeStreamingForDisplay ||
                                 (coordinator.isVerificationMode && group.isRunningWork) ||
                                 trailingDockedWaitingForRail != null
                             val hasPlan = group.stepPlan?.steps?.isNotEmpty() == true
@@ -4186,7 +4193,7 @@ fun CascadeChatScreen(
                     val lastHeader = renderedRows.lastOrNull { it is CascadeTimelineRow.EvidenceGroupHeader } as? CascadeTimelineRow.EvidenceGroupHeader
                         ?: return@run false
                     val isHeaderRunning = lastHeader.isTrailingItem &&
-                        (isCascadeStreaming || (coordinator.isVerificationMode && lastHeader.group.isRunningWork))
+                        (isCascadeStreamingForDisplay || (coordinator.isVerificationMode && lastHeader.group.isRunningWork))
                     if (!isHeaderRunning) return@run false
                     val group = lastHeader.group
                     val hasFocus = !group.latestFocus.isNullOrBlank()
@@ -4198,7 +4205,7 @@ fun CascadeChatScreen(
                     items = displayItems,
                     steps = chatState.activeSteps,
                     isSending = isSendingActiveMessage,
-                    isCascadeStreaming = isCascadeStreaming,
+                    isCascadeStreaming = isCascadeStreamingForDisplay,
                     isOfflineReconnecting = isOfflineReconnecting,
                     hasPendingWaitingStep = pendingWaitingStep != null,
                     trailingEvidenceHeaderRendersLiveLine = trailingEvidenceHeaderRendersLiveLine,
@@ -4223,7 +4230,7 @@ fun CascadeChatScreen(
                     hasRenderedRows,
                     hiddenPrefixCount > 0,
                     subagentWaitingItemCount,
-                    isCascadeStreaming,
+                    isCascadeStreamingForDisplay,
                     isSendingActiveMessage,
                     trailingLiveStatus,
                     hasTrailingLiveRunningLine,
@@ -4245,7 +4252,7 @@ fun CascadeChatScreen(
                     h = h * 31 + if (hasRenderedRows) 1 else 0
                     h = h * 31 + if (hiddenPrefixCount > 0) 1 else 0
                     h = h * 31 + subagentWaitingItemCount
-                    h = h * 31 + if (isCascadeStreaming) 1 else 0
+                    h = h * 31 + if (isCascadeStreamingForDisplay) 1 else 0
                     h = h * 31 + if (isSendingActiveMessage) 1 else 0
                     h = h * 31 + (trailingLiveStatus?.hashCode() ?: 0)
                     h = h * 31 + if (hasTrailingLiveRunningLine) 1 else 0
@@ -5100,10 +5107,10 @@ fun CascadeChatScreen(
                             it.type == CortexStepType.NOTIFY_USER
                     }?.stepIndex ?: -1
                 }
-                val assistantFooterEligibleStepIds = remember(projectionVersionKey, isCascadeStreaming) {
+                val assistantFooterEligibleStepIds = remember(projectionVersionKey, isCascadeStreamingForDisplay) {
                     CascadeDisplayItem.assistantFooterEligibleStepIds(
                         items = displayItems,
-                        isSessionStreaming = isCascadeStreaming,
+                        isSessionStreaming = isCascadeStreamingForDisplay,
                     )
                 }
                 val latestAssistantReplyStepId = remember(projectionVersionKey) {
@@ -5245,7 +5252,7 @@ fun CascadeChatScreen(
                                     row.isTrailingItem -> trailingTurnTerminalOutcome
                                     else -> CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED
                                 }
-                                val isGroupStreaming = isCascadeStreaming ||
+                                val isGroupStreaming = isCascadeStreamingForDisplay ||
                                     (coordinator.isVerificationMode && group.isRunningWork)
                                 EvidenceGroupHeaderRow(
                                     item = group,

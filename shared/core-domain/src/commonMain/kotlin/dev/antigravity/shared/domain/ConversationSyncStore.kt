@@ -1678,7 +1678,7 @@ public class ConversationSyncStore(
         return fallbackUnread
     }
 
-    private fun mergeIncomingSummary(
+    internal fun mergeIncomingSummary(
         existing: CascadeSummary?,
         incoming: CascadeSummary,
     ): CascadeSummary {
@@ -1737,17 +1737,34 @@ public class ConversationSyncStore(
         } else {
             incoming
         }
+        val sameOrigin = incoming.originInstanceUuid.isNullOrBlank() ||
+            existing.originInstanceUuid.isNullOrBlank() ||
+            incoming.originInstanceUuid == existing.originInstanceUuid
+        val existingIsActive = existing.status == CortexStepStatus.IN_PROGRESS ||
+            existing.status == CortexStepStatus.PENDING ||
+            existing.status == CortexStepStatus.WAITING ||
+            existing.status == CortexStepStatus.BLOCKED
+        val preserveStalePeerIdle = !sameOrigin &&
+            incoming.stepCount <= existing.stepCount &&
+            existingIsActive &&
+            (effectiveIncoming.status == CortexStepStatus.UNSPECIFIED || effectiveIncoming.status == CortexStepStatus.DONE)
+        val preserveOmittedStatus = !effectiveIncoming.hasExplicitStatus &&
+            existing.status != CortexStepStatus.UNSPECIFIED
         val preserveExistingWaiting = !suppressStaleWaitingSummary &&
             (trackedByCoordinator || isStepConfirmedWaiting) &&
             (existing.status == CortexStepStatus.WAITING || existing.status == CortexStepStatus.BLOCKED || trackedByCoordinator) &&
             incomingIsNonTerminalRunningOrUnspecified
         val resolvedStatus = when {
+            preserveStalePeerIdle -> existing.status
+            preserveOmittedStatus -> existing.status
             preserveExistingWaiting -> if (existing.status == CortexStepStatus.BLOCKED) CortexStepStatus.BLOCKED else CortexStepStatus.WAITING
             else -> effectiveIncoming.status
         }
-        val isAuthoritativeTerminal = incoming.status == CortexStepStatus.DONE ||
-            incoming.status == CortexStepStatus.ERROR ||
-            incoming.status == CortexStepStatus.CANCELLED
+        val isAuthoritativeTerminal = !preserveStalePeerIdle &&
+            !preserveOmittedStatus &&
+            (incoming.status == CortexStepStatus.DONE ||
+                incoming.status == CortexStepStatus.ERROR ||
+                incoming.status == CortexStepStatus.CANCELLED)
         if (!preserveExistingWaiting && isAuthoritativeTerminal) {
             clearStepConfirmedWaiting(existing.cascadeId)
             clearStepConfirmedWaiting(incoming.cascadeId)
@@ -1831,15 +1848,15 @@ public class ConversationSyncStore(
                 }
             }
         }
-        val resolvedOriginUuid = if (resolvedIsCloud) {
-            incoming.originInstanceUuid ?: existing.originInstanceUuid
-        } else {
-            incoming.originInstanceUuid?.takeIf { it.isNotBlank() } ?: existing.originInstanceUuid
+        val resolvedOriginUuid = when {
+            preserveStalePeerIdle -> existing.originInstanceUuid
+            resolvedIsCloud -> incoming.originInstanceUuid ?: existing.originInstanceUuid
+            else -> incoming.originInstanceUuid?.takeIf { it.isNotBlank() } ?: existing.originInstanceUuid
         }
-        val resolvedOriginHostName = if (resolvedIsCloud) {
-            "Antigravity"
-        } else {
-            incoming.originHostName?.takeIf { it.isNotBlank() } ?: existing.originHostName
+        val resolvedOriginHostName = when {
+            preserveStalePeerIdle -> existing.originHostName
+            resolvedIsCloud -> "Antigravity"
+            else -> incoming.originHostName?.takeIf { it.isNotBlank() } ?: existing.originHostName
         }
         return existing.copy(
             title = resolvedTitle,
@@ -1883,6 +1900,7 @@ public class ConversationSyncStore(
                 else -> 0
             },
             hasAuthoritativeAnnotations = existing.hasAuthoritativeAnnotations || incoming.hasAuthoritativeAnnotations,
+            hasExplicitStatus = existing.hasExplicitStatus || incoming.hasExplicitStatus,
         ).let { merged ->
             approvalSyncCoordinator?.projectSummaryWithTrackedApprovals(
                 summary = merged,
