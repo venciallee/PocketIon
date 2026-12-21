@@ -3705,7 +3705,7 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
         isNewConversation: Bool = false,
         liveCommands: [SlashCommandItem]? = nil
     ) -> [SlashCommandItem] {
-        let baseCommands: [SlashCommandItem]
+        var baseCommands: [SlashCommandItem]
         if let liveCommands, !liveCommands.isEmpty {
             let filteredLive = liveCommands.filter { item in
                 (!isRemoteAgent || item.availableInRemoteAgent) &&
@@ -3725,6 +3725,13 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
                     (!isNewConversation || item.availableInNewConversation)
             }
         }
+        var baseIndexByLowerCmd: [String: Int] = [:]
+        for (idx, item) in baseCommands.enumerated() {
+            let key = item.command.lowercased()
+            if baseIndexByLowerCmd[key] == nil {
+                baseIndexByLowerCmd[key] = idx
+            }
+        }
         var seen = Set(baseCommands.map { $0.command.lowercased() })
         var dynamicSkills: [SlashCommandItem] = []
         for skill in customSkills where skill.isEnabled && !skill.disableSlashCommand {
@@ -3732,9 +3739,11 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
             let cleanName = trimmed.hasPrefix("/") ? String(trimmed.dropFirst()) : trimmed
             guard !cleanName.isEmpty else { continue }
             let cmd = "/\(cleanName)"
-            if seen.insert(cmd.lowercased()).inserted {
+            let lowerCmd = cmd.lowercased()
+            let cleanPath = skill.path?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let nonEmptyPath = (cleanPath?.isEmpty == false) ? cleanPath : nil
+            if seen.insert(lowerCmd).inserted {
                 let scope = skill.scope.trimmingCharacters(in: .whitespacesAndNewlines)
-                let cleanPath = skill.path?.trimmingCharacters(in: .whitespacesAndNewlines)
                 dynamicSkills.append(
                     SlashCommandItem(
                         command: cmd,
@@ -3744,10 +3753,22 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
                         category: .customSkill,
                         scopeLabel: scope.isEmpty ? "Workspace" : scope,
                         slashCommandType: "SLASH_COMMAND_TYPE_SKILL",
-                        definitionPath: (cleanPath?.isEmpty == false) ? cleanPath : nil,
+                        definitionPath: nonEmptyPath,
                         wireName: cleanName
                     )
                 )
+            } else if let existingIdx = baseIndexByLowerCmd[lowerCmd],
+                      let nonEmptyPath,
+                      (baseCommands[existingIdx].definitionPath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+                var enriched = baseCommands[existingIdx]
+                enriched.definitionPath = nonEmptyPath
+                if enriched.slashCommandType?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+                    enriched.slashCommandType = "SLASH_COMMAND_TYPE_SKILL"
+                }
+                if enriched.wireName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+                    enriched.wireName = cleanName
+                }
+                baseCommands[existingIdx] = enriched
             }
         }
         let actions = baseCommands.filter { !$0.isSkillSection && !$0.isPocketIonSection }

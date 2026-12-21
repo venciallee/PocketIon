@@ -312,6 +312,14 @@ final class DesktopSkillsAndSlashCommandsTests: XCTestCase {
                 disableSlashCommand: false
             ),
             SkillSummary(
+                name: "generative_ui",
+                description: "Built-in generative UI skill",
+                scope: "Built-in",
+                isEnabled: true,
+                path: "/Users/dev/.gemini/antigravity/builtin/skills/generative_ui/SKILL.md",
+                disableSlashCommand: false
+            ),
+            SkillSummary(
                 name: "internal-hidden",
                 description: "Hidden from slash menu",
                 scope: "Workspace",
@@ -328,6 +336,12 @@ final class DesktopSkillsAndSlashCommandsTests: XCTestCase {
         XCTAssertEqual(geminiCmd?.definitionPath, "/Users/dev/.gemini/config/skills/gemini-app/SKILL.md")
         XCTAssertEqual(geminiCmd?.wireName, "gemini-app")
         XCTAssertFalse(cmds.contains(where: { $0.command == "/internal-hidden" }))
+
+        // Existing built-in base command (/generative_ui) is enriched with path/type/wireName from customSkills
+        let genUiCmd = cmds.first(where: { $0.command == "/generative_ui" })
+        XCTAssertEqual(genUiCmd?.definitionPath, "/Users/dev/.gemini/antigravity/builtin/skills/generative_ui/SKILL.md")
+        XCTAssertEqual(genUiCmd?.slashCommandType, "SLASH_COMMAND_TYPE_SKILL")
+        XCTAssertEqual(genUiCmd?.wireName, "generative_ui")
     }
 
     // MARK: - 2. Mid-Message `/` Trigger & Path Rejection
@@ -745,6 +759,67 @@ final class DesktopSkillsAndSlashCommandsTests: XCTestCase {
             info7["modelFacingText"] as? String,
             "<SKILL>The user requested you read and use the \"extra-skill\" skill. The path to the skill file is:\n/Users/dev/.agents/skills/extra-skill/SKILL.md</SKILL>"
         )
+
+        // Trailing punctuation parity (`use /gemini-app, please!`) preserves `, please!` in trailing text
+        let punctEncoded = SlashCommandPromptEncoder.encodeMessageItems(
+            message: "use /gemini-app, please!",
+            knownSlashCommands: known
+        )
+        XCTAssertEqual(punctEncoded.items.count, 3)
+        XCTAssertEqual(punctEncoded.items[0], .object(["text": .string("use ")]))
+        XCTAssertEqual(
+            punctEncoded.items[1].objectValue?["item"]?.objectValue?["slashCommand"]?.objectValue?["info"]?.objectValue?["name"]?.stringValue,
+            "gemini-app"
+        )
+        XCTAssertEqual(punctEncoded.items[2], .object(["text": .string(", please!")]))
+
+        // `file://` URI chip normalization strips `file://` scheme into filesystem path
+        let fileUriChip = ComposerAttachmentChip(
+            kind: .skill,
+            label: "file-uri-skill",
+            targetUri: "file:///Users/dev/.agents/skills/file-uri-skill/SKILL.md"
+        )
+        var emittedSet = Set<String>()
+        let fileUriScope = try XCTUnwrap(
+            SlashCommandPromptEncoder.makeAttachmentSlashCommandScopeItem(
+                chip: fileUriChip,
+                knownSlashCommands: [],
+                alreadyEmittedLowercased: &emittedSet
+            )
+        )
+        let fileUriInfo = try XCTUnwrap(
+            fileUriScope.objectValue?["item"]?.objectValue?["slashCommand"]?.objectValue?["info"]?.objectValue
+        )
+        XCTAssertEqual(fileUriInfo["definitionPath"]?.stringValue, "/Users/dev/.agents/skills/file-uri-skill/SKILL.md")
+        XCTAssertEqual(
+            fileUriInfo["modelFacingText"]?.stringValue,
+            "<SKILL>The user requested you read and use the \"file-uri-skill\" skill. The path to the skill file is:\n/Users/dev/.agents/skills/file-uri-skill/SKILL.md</SKILL>"
+        )
+
+        // buildLookup registers wireName and backfills missing metadata on duplicate keys
+        let bareDup = SlashCommandItem(
+            command: "/wire-alias-cmd",
+            title: "Wire Alias",
+            summary: "Bare entry",
+            icon: .commandCustomSkill,
+            category: .customSkill,
+            wireName: "canonical-wire-name"
+        )
+        let richDup = SlashCommandItem(
+            command: "/wire-alias-cmd",
+            title: "Wire Alias",
+            summary: "Rich entry",
+            icon: .commandCustomSkill,
+            category: .customSkill,
+            slashCommandType: "SLASH_COMMAND_TYPE_SKILL",
+            definitionPath: "/Users/dev/.agents/skills/canonical-wire-name/SKILL.md",
+            modelFacingText: "<SKILL>Rich text</SKILL>",
+            wireName: "canonical-wire-name"
+        )
+        let lookup = SlashCommandPromptEncoder.buildLookup(from: [bareDup, richDup])
+        XCTAssertEqual(lookup["/wire-alias-cmd"]?.definitionPath, "/Users/dev/.agents/skills/canonical-wire-name/SKILL.md")
+        XCTAssertEqual(lookup["/wire-alias-cmd"]?.modelFacingText, "<SKILL>Rich text</SKILL>")
+        XCTAssertEqual(lookup["/canonical-wire-name"]?.definitionPath, "/Users/dev/.agents/skills/canonical-wire-name/SKILL.md")
     }
 
     // MARK: - 6. iOS SessionStore Caching, Connect Hydration & Host-Switch Refresh

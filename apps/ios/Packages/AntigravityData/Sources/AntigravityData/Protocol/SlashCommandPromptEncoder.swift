@@ -17,24 +17,60 @@ public enum SlashCommandPromptEncoder: Sendable {
         }
     }
 
-    /// Builds a lowercase lookup map from `/command` (and aliases) to `SlashCommandItem`,
+    private static let trailingPunctuation: Set<Character> = [",", ".", ";", "!", "?", ")", "]", "}"]
+
+    private static func enrich(_ existing: SlashCommandItem, with incoming: SlashCommandItem) -> SlashCommandItem {
+        var merged = existing
+        if (merged.definitionPath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+           let incomingPath = incoming.definitionPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !incomingPath.isEmpty {
+            merged.definitionPath = incomingPath
+        }
+        if (merged.modelFacingText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+           let incomingMft = incoming.modelFacingText?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !incomingMft.isEmpty {
+            merged.modelFacingText = incomingMft
+        }
+        if (merged.slashCommandType?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+           let incomingType = incoming.slashCommandType?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !incomingType.isEmpty {
+            merged.slashCommandType = incomingType
+        }
+        if (merged.wireName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+           let incomingWire = incoming.wireName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !incomingWire.isEmpty {
+            merged.wireName = incomingWire
+        }
+        return merged
+    }
+
+    /// Builds a lowercase lookup map from `/command`, `wireName`, and `aliases` to `SlashCommandItem`,
     /// excluding local `.clientAction` and `.pocketIon` commands that are never sent as agent scope items.
+    /// On duplicate keys, backfills missing `definitionPath`, `modelFacingText`, `slashCommandType`, and `wireName`.
     public static func buildLookup(from knownSlashCommands: [SlashCommandItem]) -> [String: SlashCommandItem] {
         var lookup: [String: SlashCommandItem] = [:]
+
+        func upsert(_ rawKey: String, item: SlashCommandItem) {
+            let key = normalizedCommandKey(rawKey)
+            guard !key.isEmpty else { return }
+            if let existing = lookup[key] {
+                lookup[key] = enrich(existing, with: item)
+            } else {
+                lookup[key] = item
+            }
+        }
+
         for item in knownSlashCommands {
             guard item.executionKind != .clientAction, item.category != .pocketIon else { continue }
-            let primaryKey = normalizedCommandKey(item.command)
-            if !primaryKey.isEmpty, lookup[primaryKey] == nil {
-                lookup[primaryKey] = item
+            upsert(item.command, item: item)
+            if let wire = item.wireName, !wire.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                upsert(wire, item: item)
             }
         }
         for item in knownSlashCommands {
             guard item.executionKind != .clientAction, item.category != .pocketIon else { continue }
             for alias in item.aliases {
-                let aliasKey = normalizedCommandKey(alias)
-                if !aliasKey.isEmpty, lookup[aliasKey] == nil {
-                    lookup[aliasKey] = item
-                }
+                upsert(alias, item: item)
             }
         }
         return lookup
@@ -42,6 +78,8 @@ public enum SlashCommandPromptEncoder: Sendable {
 
     /// Tokenizes `message` around single-segment `/command` tokens occurring at start-of-string
     /// or after whitespace that match `knownSlashCommands` (excluding `.clientAction` and `.pocketIon`).
+    /// When exact lookup misses, strips trailing punctuation (`,.;!?)]}`) so prose like `"use /gemini-app, please"`
+    /// matches `/gemini-app` and preserves `", please"` in the following text run.
     /// When no slash command matches, emits `[.object(["text": .string(message)])]` unchanged.
     public static func encodeMessageItems(
         message: String,
@@ -68,20 +106,47 @@ public enum SlashCommandPromptEncoder: Sendable {
                 while tokenEnd < message.endIndex, !message[tokenEnd].isWhitespace {
                     tokenEnd = message.index(after: tokenEnd)
                 }
-                let token = message[cursor..<tokenEnd]
-                let body = token.dropFirst()
-                if !body.isEmpty,
-                   !body.contains("/"),
-                   let matched = lookup[String(token).lowercased()] {
+
+                var matchedEnd: String.Index? = nil
+                var matchedItem: SlashCommandItem? = nil
+
+                let exactToken = message[cursor..<tokenEnd]
+                let exactBody = exactToken.dropFirst()
+                if !exactBody.isEmpty,
+                   !exactBody.contains("/"),
+                   let exact = lookup[String(exactToken).lowercased()] {
+                    matchedEnd = tokenEnd
+                    matchedItem = exact
+                } else {
+                    var trimmedEnd = tokenEnd
+                    while trimmedEnd > message.index(after: cursor) {
+                        let prev = message.index(before: trimmedEnd)
+                        guard trailingPunctuation.contains(message[prev]) else { break }
+                        trimmedEnd = prev
+                    }
+                    if trimmedEnd < tokenEnd {
+                        let trimmedToken = message[cursor..<trimmedEnd]
+                        let trimmedBody = trimmedToken.dropFirst()
+                        if !trimmedBody.isEmpty,
+                           !trimmedBody.contains("/"),
+                           let trimmedMatch = lookup[String(trimmedToken).lowercased()] {
+                            matchedEnd = trimmedEnd
+                            matchedItem = trimmedMatch
+                        }
+                    }
+                }
+
+                if let matchedEnd, let matched = matchedItem {
                     if pendingTextStart < cursor {
                         items.append(.object(["text": .string(String(message[pendingTextStart..<cursor]))]))
                     }
+                    let matchedBody = message[cursor..<matchedEnd].dropFirst()
                     items.append(makeSlashCommandScopeItem(for: matched))
                     matchedNames.insert(matched.resolvedWireName.lowercased())
-                    matchedNames.insert(String(body).lowercased())
+                    matchedNames.insert(String(matchedBody).lowercased())
                     didMatchAny = true
-                    pendingTextStart = tokenEnd
-                    cursor = tokenEnd
+                    pendingTextStart = matchedEnd
+                    cursor = matchedEnd
                     continue
                 }
                 cursor = tokenEnd
@@ -169,7 +234,13 @@ public enum SlashCommandPromptEncoder: Sendable {
         }()
 
         let chipUri = chip.targetUri.trimmingCharacters(in: .whitespacesAndNewlines)
-        let chipPath: String? = (chipUri.hasPrefix("/") || chipUri.hasPrefix("file://")) ? chipUri : nil
+        let chipPath: String? = {
+            if chipUri.lowercased().hasPrefix("file://") {
+                let normalized = RemoteFolderPathUtils.fileUriToPath(chipUri).trimmingCharacters(in: .whitespacesAndNewlines)
+                return normalized.isEmpty ? nil : normalized
+            }
+            return chipUri.hasPrefix("/") ? chipUri : nil
+        }()
         let definitionPath: String? = {
             if let matchedPath = matched?.definitionPath?.trimmingCharacters(in: .whitespacesAndNewlines), !matchedPath.isEmpty {
                 return matchedPath
