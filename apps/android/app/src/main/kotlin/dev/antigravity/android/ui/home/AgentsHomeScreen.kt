@@ -782,8 +782,13 @@ fun AgentsHomeScreen(
             } else {
                 val cachedSnap = workspaceState.repoBranchesByKey[
                     RepoBranchesSnapshot.cacheKey(project.workspaceUri, targetOriginUuid),
+                ] ?: workspaceState.repoBranchesByKey[
+                    RepoBranchesSnapshot.cacheKey(project.workspaceUri, project.originInstanceUuid),
+                ] ?: workspaceState.repoBranchesByKey[
+                    RepoBranchesSnapshot.cacheKey(project.workspaceUri, null),
                 ]
-                cachedSnap?.currentBranchName ?: project.defaultBranchName
+                cachedSnap?.currentBranchName?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: project.activeBranch.trim().takeIf { it.isNotEmpty() }
             }
         }
         val shouldCreateNewWorktreeForSend = !isSelectedProjectCloud &&

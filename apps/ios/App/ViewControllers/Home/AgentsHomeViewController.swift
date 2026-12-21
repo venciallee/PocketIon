@@ -5870,13 +5870,30 @@ private struct HomeComposerDockSection: View {
                 let cleanTitle = String(combinedPrompt.prefix(48))
                 let fallbackTitle = attachments.first?.label ?? language.t("New Conversation", "新建对话")
                 let branchSelection = store.homeBranchSelectionByProjectId[resolvedProjectSlug]
+                let resolvedBranchNameForSend: String? = {
+                    if let explicit = branchSelection?.branchName.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !explicit.isEmpty,
+                       explicit != ProjectWorkspace.newWorktreeOptionKey {
+                        return explicit
+                    }
+                    guard !isSelectedProjectCloud,
+                          let proj = store.projects.first(where: { $0.id == resolvedProjectSlug }),
+                          !proj.isNoProject,
+                          !proj.workspaceUri.isEmpty else {
+                        return nil
+                    }
+                    return store.cachedRepoBranches(
+                        forRepoUri: proj.workspaceUri,
+                        instanceUuid: proj.originInstanceUuid
+                    )?.currentBranchName?.trimmingCharacters(in: .whitespacesAndNewlines)
+                }()
                 _ = store.createConversationInProject(
                     resolvedProjectSlug,
                     title: cleanTitle.isEmpty ? fallbackTitle : cleanTitle,
                     initialPrompt: combinedPrompt,
                     initialAttachments: attachments,
                     isCloudOverride: isSelectedProjectCloud,
-                    selectedBranchName: branchSelection?.branchName,
+                    selectedBranchName: resolvedBranchNameForSend,
                     createNewWorktree: branchSelection?.createNewWorktree ?? false
                 )
             }

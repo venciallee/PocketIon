@@ -444,9 +444,15 @@ extension AntigravitySessionStore {
         }()
         let trimmedSelectedBranch = selectedBranchName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let cachedCurrentBranch = !isUnassigned && !isCloudProj && !workspaceUri.isEmpty
-            ? cachedRepoBranches(forRepoUri: workspaceUri, instanceUuid: originUuid)?.currentBranchName
+            ? cachedRepoBranches(forRepoUri: workspaceUri, instanceUuid: originUuid)?.currentBranchName?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             : nil
-        let currentCheckoutBranch = cachedCurrentBranch ?? project?.activeBranch ?? "main"
+        let projectBranch = project?.activeBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentCheckoutBranch: String = {
+            if let cachedCurrentBranch, !cachedCurrentBranch.isEmpty { return cachedCurrentBranch }
+            if let projectBranch, !projectBranch.isEmpty { return projectBranch }
+            return ""
+        }()
         let branch: String = {
             if isUnassigned { return "" }
             if let explicit = trimmedSelectedBranch, !explicit.isEmpty, explicit != ProjectWorkspace.newWorktreeOptionKey {
@@ -456,7 +462,10 @@ extension AntigravitySessionStore {
         }()
         let needsNewWorktree = !isUnassigned && !isCloudProj && !workspaceUri.isEmpty && (
             createNewWorktree
-                || (trimmedSelectedBranch != nil && !trimmedSelectedBranch!.isEmpty && trimmedSelectedBranch != currentCheckoutBranch)
+                || (trimmedSelectedBranch != nil
+                    && !trimmedSelectedBranch!.isEmpty
+                    && !currentCheckoutBranch.isEmpty
+                    && trimmedSelectedBranch != currentCheckoutBranch)
         )
         let effectiveInitialWorkspaceUri: String = {
             if needsNewWorktree && (isVerificationMode || (!hasPairedBackend && !isLiveBackendConnected)) {
@@ -3173,8 +3182,24 @@ extension AntigravitySessionStore {
 
     public func cachedRepoBranches(forRepoUri repoUri: String, instanceUuid: String? = nil) -> RepoBranchesSnapshot? {
         let key = RepoBranchesSnapshot.cacheKey(repoUri: repoUri, instanceUuid: instanceUuid)
-        return repoBranchesByKey[key]
-            ?? repoBranchesByKey[RepoBranchesSnapshot.cacheKey(repoUri: repoUri, instanceUuid: nil)]
+        if let direct = repoBranchesByKey[key] {
+            return direct
+        }
+        if let unscoped = repoBranchesByKey[RepoBranchesSnapshot.cacheKey(repoUri: repoUri, instanceUuid: nil)] {
+            return unscoped
+        }
+        let trimmedUuid = instanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmedUuid.isEmpty {
+            let normalizedUri = AntigravityCloudDetector.normalizeWorkspaceURI(repoUri, isCloud: false).lowercased()
+            if !normalizedUri.isEmpty {
+                let suffix = "|\(normalizedUri)"
+                let matches = repoBranchesByKey.filter { $0.key.hasSuffix(suffix) }
+                if matches.count == 1 {
+                    return matches.first?.value
+                }
+            }
+        }
+        return nil
     }
 
     public func seedRepoBranchesForFixture(
@@ -3460,6 +3485,31 @@ extension AntigravitySessionStore {
         }
         if changed {
             projects = updated
+        }
+        var wsChanged = false
+        var updatedWorkspaces = workspaces
+        for idx in updatedWorkspaces.indices {
+            let ws = updatedWorkspaces[idx]
+            guard !ws.isCloud else { continue }
+            let wsUri = AntigravityCloudDetector.normalizeWorkspaceURI(ws.workspaceUri, isCloud: false).lowercased()
+            let hostMatches: Bool = {
+                guard let reqHost = instanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines), !reqHost.isEmpty,
+                      let wsHost = ws.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines), !wsHost.isEmpty else {
+                    return true
+                }
+                return reqHost.caseInsensitiveCompare(wsHost) == .orderedSame
+            }()
+            if wsUri == targetUri && hostMatches {
+                let nextWorktrees = orderedNames.isEmpty ? ws.worktrees : orderedNames
+                if ws.activeBranch != currentBranch || ws.worktrees != nextWorktrees {
+                    updatedWorkspaces[idx].activeBranch = currentBranch
+                    updatedWorkspaces[idx].worktrees = nextWorktrees
+                    wsChanged = true
+                }
+            }
+        }
+        if wsChanged {
+            workspaces = updatedWorkspaces
         }
     }
 

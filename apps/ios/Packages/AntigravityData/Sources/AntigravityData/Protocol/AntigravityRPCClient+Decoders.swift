@@ -1804,7 +1804,7 @@ extension AntigravityRPCClient {
             branch = selectedWorkspace?["gitBranch"]?.stringValue
                 ?? selectedWorkspace?["branchName"]?.stringValue
                 ?? obj["branchName"]?.stringValue
-                ?? "main"
+                ?? ""
         }
 
         let candidateUpdateDates: [Date] = [

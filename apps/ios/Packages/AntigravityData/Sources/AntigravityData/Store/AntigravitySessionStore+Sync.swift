@@ -4527,12 +4527,29 @@ extension AntigravitySessionStore {
                             let derivedTitle = CascadeSummaryTitleResolver.deriveTitle(from: effectiveRemoteSteps)
                             let fallbackProj = self.selectedProject
                             let effectiveStepExtent = CascadeStep.coveredStepExtent(in: effectiveRemoteSteps)
+                            let synthBranch: String = {
+                                if let fallbackProj {
+                                    if fallbackProj.isNoProject { return "" }
+                                    if let selected = self.homeBranchSelectionByProjectId[fallbackProj.id]?.branchName.trimmingCharacters(in: .whitespacesAndNewlines),
+                                       !selected.isEmpty,
+                                       selected != ProjectWorkspace.newWorktreeOptionKey {
+                                        return selected
+                                    }
+                                    if fallbackProj.runtime != .cloud,
+                                       let live = self.cachedRepoBranches(forRepoUri: fallbackProj.workspaceUri, instanceUuid: fallbackProj.originInstanceUuid)?.currentBranchName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                                       !live.isEmpty {
+                                        return live
+                                    }
+                                    return fallbackProj.activeBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+                                }
+                                return ""
+                            }()
                             let synth = CascadeSummary(
                                 cascadeId: cascadeId,
                                 title: derivedTitle ?? CascadeSummaryTitleResolver.placeholderTitle,
                                 projectSlug: fallbackProj?.id ?? AntigravityCloudDetector.noProjectDisplayName,
                                 workspaceUri: fallbackProj?.workspaceUri ?? self.selectedWorkspaceUri,
-                                branchName: fallbackProj?.activeBranch ?? "main",
+                                branchName: synthBranch,
                                 status: reconciled.status,
                                 stepCount: effectiveStepExtent,
                                 currentStepIndex: max(1, effectiveStepExtent),

@@ -469,7 +469,7 @@ public object DirectOnePlatformCodec {
             title = displayTitle,
             workspaceUri = if (isUnassigned) "" else effectiveWorkspaceUri,
             projectSlug = effectiveProjectSlug,
-            branchName = if (isUnassigned) "" else (branchName ?: matchedProject?.activeBranch ?: "main"),
+            branchName = if (isUnassigned) "" else (branchName ?: matchedProject?.activeBranch.orEmpty()),
             stepCount = effectiveStepCount,
             status = status,
             updatedAtEpochMs = updatedMs,

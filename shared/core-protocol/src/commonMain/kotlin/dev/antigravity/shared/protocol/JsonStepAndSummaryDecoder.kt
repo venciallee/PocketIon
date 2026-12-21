@@ -147,7 +147,7 @@ public object JsonStepAndSummaryDecoder {
         val fallbackName = extractWorkspaceDisplayName(uri)
         val name = obj.str("displayName") ?: fallbackName
         if (AntigravityCloudDetector.isNoProjectSlug(name)) return null
-        val branch = obj.str("activeBranch") ?: obj.str("gitBranch") ?: "main"
+        val branch = obj.str("activeBranch") ?: obj.str("gitBranch") ?: ""
         val files = obj.arr("indexedFiles")?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
         val rawLocalProjectId = listOf(
             obj.str("localProjectId"),
@@ -453,7 +453,7 @@ public object JsonStepAndSummaryDecoder {
             selectedWorkspace?.str("gitBranch")
                 ?: selectedWorkspace?.str("branchName")
                 ?: obj.str("branchName")
-                ?: "main"
+                ?: ""
         }
 
         val candidateUpdated = listOfNotNull(

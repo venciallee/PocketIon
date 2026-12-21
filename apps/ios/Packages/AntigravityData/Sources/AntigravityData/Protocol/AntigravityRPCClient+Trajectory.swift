@@ -6332,7 +6332,7 @@ extension AntigravityRPCClient {
             }
             let statusName = obj["status"]?.stringValue ?? "CORTEX_STEP_STATUS_DONE"
             let stepCount = obj["stepCount"]?.intValue ?? 0
-            let branch = isUnassigned ? "" : (obj["branchName"]?.stringValue ?? "main")
+            let branch = isUnassigned ? "" : (obj["branchName"]?.stringValue ?? "")
             let subtitle = obj["statusSubtitle"]?.stringValue ?? ""
             let updatedAt = Self.parseProtoTimestamp(obj["updatedAt"] ?? obj["lastModifiedTime"]) ?? now
             let relativeLabel = obj["relativeTimeLabel"]?.stringValue ?? Self.formatRelativeTimeLabel(from: updatedAt, now: now)

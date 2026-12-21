@@ -4309,7 +4309,25 @@ public struct CascadeChatViewController: View {
         let projectLabel = isNoProjChat ? lang.t(AntigravityCloudDetector.noProjectDisplayName, "最近") : strippedProjectLabel
         let branchLabel: String = {
             if isNoProjChat { return "" }
-            return store.activeSummary?.branchName ?? activeProjectWorkspace?.activeBranch ?? "main"
+            if let summaryBranch = store.activeSummary?.branchName.trimmingCharacters(in: .whitespacesAndNewlines),
+               !summaryBranch.isEmpty {
+                return summaryBranch
+            }
+            if let proj = activeProjectWorkspace {
+                if proj.runtime != .cloud,
+                   let liveBranch = store.cachedRepoBranches(
+                       forRepoUri: proj.workspaceUri,
+                       instanceUuid: proj.originInstanceUuid
+                   )?.currentBranchName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !liveBranch.isEmpty {
+                    return liveBranch
+                }
+                let projBranch = proj.activeBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !projBranch.isEmpty {
+                    return projBranch
+                }
+            }
+            return ""
         }()
         let targetCascadeId = activePendingDraft == nil ? store.activeCascadeId : ""
         let hasPersistedConversation = !targetCascadeId.isEmpty

@@ -12342,6 +12342,182 @@ class CoreDomainStoreTest {
     }
 
     @Test
+    fun testHomeSelectedFixBranchPreservedAcrossStartCascadeLiveStepsAndOmittedWireBranch() = runTest {
+        withContext(Dispatchers.Default) {
+            val stateLock = Mutex()
+            val createWorktreeBodies = mutableListOf<String>()
+            val fixBranch = "fix/feedback-compose-send"
+            val repoUri = "file:///Users/dev/code/demo-svc"
+
+            val mockEngine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val body = request.body.toByteArray().decodeToString()
+                when {
+                    path.endsWith("/GetWorkspaceInfos") -> respond(
+                        // Desktop omits gitBranch in GetWorkspaceInfos
+                        content = """{"workspaceInfos":[{"workspaceUri":"$repoUri","displayName":"demo-svc"}]}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/GetAllCascadeTrajectories") -> respond(
+                        content = """{"trajectorySummaries":{}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/GetRepoInfos") -> respond(
+                        content = """{"repos":[{"name":"demo-svc","repoPath":"/Users/dev/code/demo-svc","repoUri":"$repoUri","branches":[{"name":"$fixBranch","isCurrentBranch":true},{"name":"main","isCurrentBranch":false}]}]}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/CreateWorktree") -> {
+                        stateLock.withLock { createWorktreeBodies.add(body) }
+                        respond(
+                            content = """{"worktreeDirUri":"$repoUri-wt/unexpected","worktreeName":"unexpected"}""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    path.endsWith("/StartCascade") -> respond(
+                        content = """{"cascadeId":"cas-live-fix-1"}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/SendUserCascadeMessage") -> respond(
+                        content = """{}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+            val coordinator = AntigravityCoreCoordinator(
+                secretStore = InMemorySecretStore(),
+                preferencesStore = InMemoryPreferencesStore(),
+                projectionStorage = InMemoryProjectionStorage(),
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(mockEngine),
+                    )
+                },
+            )
+            try {
+                coordinator.connectDirectLan(
+                    endpointUrlString = "http://127.0.0.1:8798",
+                    csrfToken = "csrf-branch-align",
+                    hostName = "Dev-Mac",
+                    startSummaryStream = false,
+                )
+
+                val snap = coordinator.refreshRepoBranches(
+                    repoUri = repoUri,
+                    forceRefresh = true,
+                )
+                assertEquals(fixBranch, snap?.currentBranchName)
+                assertEquals(
+                    fixBranch,
+                    coordinator.syncState.value.projects.firstOrNull { it.workspaceUri == repoUri }?.activeBranch,
+                    "refreshRepoBranches must keep ConversationSyncStore project activeBranch aligned with GetRepoInfos",
+                )
+
+                // Simulate iOS-style send where optimistic draft cas-* exists only on Swift (not in KMP syncStore).
+                val outcome = coordinator.sendMessage(
+                    cascadeId = "cas-ios-draft-fix",
+                    message = "Check fix branch alignment",
+                    workspaceUri = repoUri,
+                    isOptimisticDraft = true,
+                    selectedBranchName = fixBranch,
+                    createNewWorktree = false,
+                )
+                assertTrue(outcome.dispatchedLive)
+                assertEquals("cas-live-fix-1", outcome.resolvedCascadeId)
+                assertTrue(
+                    stateLock.withLock { createWorktreeBodies.isEmpty() },
+                    "Sending on the already checked-out fix branch must not spuriously call CreateWorktree",
+                )
+
+                // Live step update arriving before server summary must synthesize summary with fixBranch (not "main").
+                coordinator.conversationSyncStore.reconcileLiveRunStatus(
+                    cascadeId = "cas-live-fix-1",
+                    steps = listOf(
+                        CascadeStep(
+                            cascadeId = "cas-live-fix-1",
+                            stepIndex = 0,
+                            type = CortexStepType.USER_INPUT,
+                            status = CortexStepStatus.DONE,
+                            userInput = "Check fix branch alignment",
+                        ),
+                    ),
+                    runStatus = "CASCADE_RUN_STATUS_RUNNING",
+                    defaultProjectSlug = "demo-svc",
+                    defaultWorkspaceUri = repoUri,
+                    withinOptimisticSendWindow = true,
+                )
+                assertEquals(
+                    fixBranch,
+                    coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == "cas-live-fix-1" }?.branchName,
+                    "Synthesized live summary must preserve the Home-selected fix branch instead of defaulting to main",
+                )
+
+                // Early server summary delta omitting gitBranch (decoded as "") must not clobber fixBranch.
+                coordinator.conversationSyncStore.applyStreamEvent(
+                    JsonStepAndSummaryDecoder.JetboxDecodedEvent(
+                        summaries = listOf(
+                            CascadeSummary(
+                                cascadeId = "cas-live-fix-1",
+                                title = "Check fix branch alignment",
+                                projectSlug = "demo-svc",
+                                workspaceUri = repoUri,
+                                branchName = "",
+                                status = CortexStepStatus.IN_PROGRESS,
+                                stepCount = 2,
+                                updatedAtEpochMs = dev.antigravity.shared.protocol.currentTimeMillis(),
+                            ),
+                        ),
+                    ),
+                )
+                assertEquals(
+                    fixBranch,
+                    coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == "cas-live-fix-1" }?.branchName,
+                    "Summary delta with omitted wire gitBranch must preserve existing fix branch",
+                )
+
+                // Authoritative server gitBranch update wins once reported.
+                coordinator.conversationSyncStore.applyStreamEvent(
+                    JsonStepAndSummaryDecoder.JetboxDecodedEvent(
+                        summaries = listOf(
+                            CascadeSummary(
+                                cascadeId = "cas-live-fix-1",
+                                title = "Check fix branch alignment",
+                                projectSlug = "demo-svc",
+                                workspaceUri = repoUri,
+                                branchName = "fix/feedback-compose-send-v2",
+                                status = CortexStepStatus.DONE,
+                                stepCount = 3,
+                                updatedAtEpochMs = dev.antigravity.shared.protocol.currentTimeMillis() + 1000L,
+                            ),
+                        ),
+                    ),
+                )
+                assertEquals(
+                    "fix/feedback-compose-send-v2",
+                    coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == "cas-live-fix-1" }?.branchName,
+                )
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
+
+    @Test
     fun testMainFallbackWaitingStepFromSummaryDoesNotReportSubagentBlockedAndDeduplicatesOnSync() {
         val chatStore = CascadeChatDomainStore(projectionStorage = InMemoryProjectionStorage())
         val cid = "cas-main-fallback"

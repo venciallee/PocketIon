@@ -14,6 +14,7 @@ import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.WaitingInteractionPreviewFormatter
 import dev.antigravity.shared.model.WorkspaceInfo
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
@@ -1681,7 +1682,15 @@ public class ConversationSyncStore(
         existing: CascadeSummary?,
         incoming: CascadeSummary,
     ): CascadeSummary {
-        if (existing == null) return incoming
+        if (existing == null) {
+            if (incoming.branchName.isBlank() && !AntigravityCloudDetector.isNoProjectSlug(incoming.projectSlug)) {
+                val rememberedBranch = sentConversationRuntime(incoming.cascadeId)?.branchName?.trim().orEmpty()
+                if (rememberedBranch.isNotEmpty()) {
+                    return incoming.copy(branchName = rememberedBranch)
+                }
+            }
+            return incoming
+        }
         val nowMs = currentTimeMillis()
         val mergedStepCount = maxOf(existing.stepCount, incoming.stepCount)
         val hasNewActivity = incoming.stepCount > existing.stepCount ||
@@ -1816,7 +1825,11 @@ public class ConversationSyncStore(
         val resolvedBranch = if (!incomingHasNamedProj && !existingHasNamedProj) {
             ""
         } else {
-            incoming.branchName.ifBlank { existing.branchName }
+            incoming.branchName.ifBlank {
+                existing.branchName.ifBlank {
+                    sentConversationRuntime(incoming.cascadeId)?.branchName.orEmpty()
+                }
+            }
         }
         val resolvedOriginUuid = if (resolvedIsCloud) {
             incoming.originInstanceUuid ?: existing.originInstanceUuid
@@ -2018,11 +2031,24 @@ public class ConversationSyncStore(
                 val synthTitle = derivedTitle?.takeIf { it.isNotBlank() } ?: CascadeSummaryTitleResolver.UNTITLED_FALLBACK
                 val synthSlug = (sentRuntime?.projectSlug?.takeIf { it.isNotBlank() } ?: defaultProjectSlug)
                     .ifBlank { AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME }
+                val synthBranch = if (AntigravityCloudDetector.isNoProjectSlug(synthSlug)) {
+                    ""
+                } else {
+                    sentRuntime?.branchName?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: prev.projects.firstOrNull { proj ->
+                            !proj.isNoProject && (
+                                proj.id == synthSlug ||
+                                    (synthWorkspaceUri.isNotBlank() &&
+                                        proj.workspaceUri.trim().trimEnd('/').equals(synthWorkspaceUri.trim().trimEnd('/'), ignoreCase = true))
+                                )
+                        }?.activeBranch?.trim().orEmpty()
+                }
                 val synthesized = CascadeSummary(
                     cascadeId = cascadeId,
                     title = synthTitle,
                     projectSlug = synthSlug,
                     workspaceUri = synthWorkspaceUri,
+                    branchName = synthBranch,
                     status = CortexStepStatus.DONE,
                     stepCount = coveredStepCount,
                     currentStepIndex = maxOf(1, coveredStepCount),
@@ -2252,6 +2278,18 @@ public class ConversationSyncStore(
                 val synthTitle = derivedTitle?.takeIf { it.isNotBlank() } ?: CascadeSummaryTitleResolver.PLACEHOLDER_TITLE
                 val synthSlug = (sentRuntime?.projectSlug?.takeIf { it.isNotBlank() } ?: defaultProjectSlug)
                     .ifBlank { AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME }
+                val synthBranch = if (AntigravityCloudDetector.isNoProjectSlug(synthSlug)) {
+                    ""
+                } else {
+                    sentRuntime?.branchName?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: prev.projects.firstOrNull { proj ->
+                            !proj.isNoProject && (
+                                proj.id == synthSlug ||
+                                    (synthWorkspaceUri.isNotBlank() &&
+                                        proj.workspaceUri.trim().trimEnd('/').equals(synthWorkspaceUri.trim().trimEnd('/'), ignoreCase = true))
+                                )
+                        }?.activeBranch?.trim().orEmpty()
+                }
                 val effectiveWaitingList = buildList {
                     waitingStep?.let { add(it) }
                     addAll(extraWaitingSteps)
@@ -2261,6 +2299,7 @@ public class ConversationSyncStore(
                     title = synthTitle,
                     projectSlug = synthSlug,
                     workspaceUri = synthWorkspaceUri,
+                    branchName = synthBranch,
                     status = nextStatus,
                     stepCount = effectiveCount,
                     currentStepIndex = maxOf(1, effectiveCount),
@@ -2434,10 +2473,52 @@ public class ConversationSyncStore(
         val isCloud: Boolean,
         val workspaceUri: String,
         val projectSlug: String,
+        val branchName: String = "",
         val cloudProjectId: String? = null,
         val localProjectId: String? = null,
         val originInstanceUuid: String? = null,
     )
+
+    public fun syncProjectBranchMetadataFromSnapshot(
+        snapshot: RepoBranchesSnapshot,
+        instanceUuid: String? = null,
+    ) {
+        val currentBranch = snapshot.currentBranchName?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val targetUri = AntigravityCloudDetector.normalizeWorkspaceUri(snapshot.repoUri, isCloud = false).lowercase()
+        val orderedBranchNames = snapshot.orderedBranches(defaultBranchHint = currentBranch).map { it.name }
+        _state.update { prev ->
+            var changed = false
+            val nextWorkspaces = prev.workspaces.map { ws ->
+                if (ws.isCloud) return@map ws
+                val wsUri = AntigravityCloudDetector.normalizeWorkspaceUri(ws.workspaceUri, isCloud = false).lowercase()
+                val hostMatches = instanceUuid.isNullOrBlank() ||
+                    ws.originInstanceUuid.isNullOrBlank() ||
+                    ws.originInstanceUuid.equals(instanceUuid, ignoreCase = true)
+                if (wsUri == targetUri && hostMatches) {
+                    val nextWorktrees = if (orderedBranchNames.isNotEmpty()) orderedBranchNames else ws.worktrees
+                    if (ws.activeBranch != currentBranch || ws.worktrees != nextWorktrees) {
+                        changed = true
+                        ws.copy(activeBranch = currentBranch, worktrees = nextWorktrees)
+                    } else ws
+                } else ws
+            }
+            val nextProjects = prev.projects.map { proj ->
+                if (proj.runtime == ProjectRuntimeTarget.CLOUD || proj.isNoProject) return@map proj
+                val projUri = AntigravityCloudDetector.normalizeWorkspaceUri(proj.workspaceUri, isCloud = false).lowercase()
+                val hostMatches = instanceUuid.isNullOrBlank() ||
+                    proj.originInstanceUuid.isNullOrBlank() ||
+                    proj.originInstanceUuid.equals(instanceUuid, ignoreCase = true)
+                if (projUri == targetUri && hostMatches) {
+                    val nextWorktrees = if (orderedBranchNames.isNotEmpty()) orderedBranchNames else proj.worktrees
+                    if (proj.activeBranch != currentBranch || proj.worktrees != nextWorktrees) {
+                        changed = true
+                        proj.copy(activeBranch = currentBranch, worktrees = nextWorktrees)
+                    } else proj
+                } else proj
+            }
+            if (!changed) prev else prev.copy(workspaces = nextWorkspaces, projects = nextProjects)
+        }
+    }
 
     public fun rememberSentConversationRuntime(cascadeId: String, runtime: SentConversationRuntime) {
         if (cascadeId.isBlank()) return
@@ -2987,7 +3068,37 @@ public class ConversationSyncStore(
                 .distinctBy { it.cascadeId }
                 .sortedWith(compareByDescending<CascadeSummary> { it.updatedAtEpochMs }.thenBy { it.cascadeId })
 
-            val incomingWsKeys = incomingWorkspaces.map(::workspaceCompositeKey).toSet()
+            val prevWorkspacesByKey = prev.workspaces.associateBy(::workspaceCompositeKey)
+            val prevProjectsByUri = prev.projects
+                .filter { !it.isNoProject && it.workspaceUri.isNotBlank() }
+                .associateBy {
+                    "${if (it.runtime == ProjectRuntimeTarget.CLOUD) "cloud" else (it.originInstanceUuid ?: it.hostName)}|${it.workspaceUri.trim().trimEnd('/').lowercase()}"
+                }
+            val enrichedIncomingWorkspaces = incomingWorkspaces.map { ws ->
+                if (ws.activeBranch.isNotBlank()) {
+                    ws
+                } else {
+                    val priorWs = prevWorkspacesByKey[workspaceCompositeKey(ws)]
+                    val uriKey = "${if (ws.isCloud) "cloud" else (ws.originInstanceUuid ?: ws.originHostName ?: host.hostname)}|${ws.workspaceUri.trim().trimEnd('/').lowercase()}"
+                    val priorProj = prevProjectsByUri[uriKey]
+                    val preservedBranch = priorWs?.activeBranch?.takeIf { it.isNotBlank() }
+                        ?: priorProj?.activeBranch?.takeIf { it.isNotBlank() }
+                        ?: ""
+                    val preservedWorktrees = when {
+                        ws.worktrees.any { it.isNotBlank() } -> ws.worktrees
+                        priorWs != null && priorWs.worktrees.any { it.isNotBlank() } -> priorWs.worktrees
+                        priorProj != null && priorProj.worktrees.any { it.isNotBlank() } -> priorProj.worktrees
+                        preservedBranch.isNotBlank() -> listOf(preservedBranch)
+                        else -> ws.worktrees
+                    }
+                    if (preservedBranch != ws.activeBranch || preservedWorktrees != ws.worktrees) {
+                        ws.copy(activeBranch = preservedBranch, worktrees = preservedWorktrees)
+                    } else {
+                        ws
+                    }
+                }
+            }
+            val incomingWsKeys = enrichedIncomingWorkspaces.map(::workspaceCompositeKey).toSet()
             val preservedWorkspaces = prev.workspaces.filter { ws ->
                 if (workspaceCompositeKey(ws) in incomingWsKeys) return@filter false
                 val key = HostProjectionKey.compute(
@@ -3001,7 +3112,7 @@ public class ConversationSyncStore(
             }.toMutableList()
 
             // Preserve unrefreshed local hosts' 0-conversation projects even when prev.workspaces wasn't populated (e.g., cache hydration)
-            val keptWsKeySet = (incomingWorkspaces + preservedWorkspaces).map(::workspaceCompositeKey).toMutableSet()
+            val keptWsKeySet = (enrichedIncomingWorkspaces + preservedWorkspaces).map(::workspaceCompositeKey).toMutableSet()
             for (existingProj in prev.projects) {
                 if (existingProj.runtime == ProjectRuntimeTarget.CLOUD || existingProj.isNoProject || existingProj.workspaceUri.isBlank()) {
                     continue
@@ -3030,7 +3141,7 @@ public class ConversationSyncStore(
                 }
             }
 
-            val mergedWorkspaces = (incomingWorkspaces + preservedWorkspaces).distinctBy(::workspaceCompositeKey)
+            val mergedWorkspaces = (enrichedIncomingWorkspaces + preservedWorkspaces).distinctBy(::workspaceCompositeKey)
             val effectiveCloudProjects = if ("cloud" in refreshedWorkspaceHostKeys || incomingCloudProjects.isNotEmpty()) {
                 incomingCloudProjects
             } else {
@@ -3435,7 +3546,7 @@ public class ConversationSyncStore(
                             runtime = if (s.isCloud) ProjectRuntimeTarget.CLOUD else ProjectRuntimeTarget.MAC_BOOK_PRO,
                             hostName = resolvedHost,
                             activeBranch = effectiveBranch,
-                            worktrees = if (isNoProj) emptyList() else listOf(s.branchName.ifBlank { "main" }),
+                            worktrees = if (isNoProj || s.branchName.isBlank()) emptyList() else listOf(s.branchName),
                             cloudProjectId = if (isNoProj) null else sanitizedCloudProjectId,
                             localProjectId = if (isNoProj || s.isCloud) null else s.localProjectId,
                             originInstanceUuid = resolvedUuid,
