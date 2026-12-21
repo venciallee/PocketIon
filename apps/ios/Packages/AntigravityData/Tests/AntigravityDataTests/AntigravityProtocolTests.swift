@@ -2723,6 +2723,138 @@ final class AntigravityProtocolTests: XCTestCase {
     }
 
     @MainActor
+    func testPermissionRefreshIgnoresStaleReadOverlappingNewerGlobalWrite() async throws {
+        final class RaceState: @unchecked Sendable {
+            private let lock = NSLock()
+            private var readCount = 0
+            private var slowReadTimedOut = false
+            let slowReadEntered = DispatchSemaphore(value: 0)
+            let allowSlowReadReturn = DispatchSemaphore(value: 0)
+
+            func nextReadIndex() -> Int {
+                lock.lock()
+                defer { lock.unlock() }
+                readCount += 1
+                return readCount
+            }
+
+            func markTimedOut() {
+                lock.lock()
+                defer { lock.unlock() }
+                slowReadTimedOut = true
+            }
+
+            func didTimeOut() -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                return slowReadTimedOut
+            }
+        }
+
+        final class ConcurrentPermissionMockProtocol: URLProtocol, @unchecked Sendable {
+            private static let stateLock = NSLock()
+            nonisolated(unsafe) static var raceState: RaceState?
+
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+            override func startLoading() {
+                let url = request.url ?? URL(string: "http://127.0.0.1:42100/")!
+                let path = url.path
+                Self.stateLock.lock()
+                let state = Self.raceState
+                Self.stateLock.unlock()
+
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                    guard let self else { return }
+                    let body: String
+                    if path.hasSuffix("/JetboxReadUserConfig") {
+                        if state?.nextReadIndex() == 1 {
+                            state?.slowReadEntered.signal()
+                            let result = state?.allowSlowReadReturn.wait(timeout: .now() + 5)
+                            if result != .success {
+                                state?.markTimedOut()
+                            }
+                        }
+                        body = #"{"userConfig":{"userSettings":{"enableTerminalSandbox":false,"autoExecutionPolicy":3,"nonWorkspaceFileAccessPolicy":2,"permissionPreset":3}}}"#
+                    } else if path.hasSuffix("/GetPermissionSettings") {
+                        body = #"{"globalPreset":3}"#
+                    } else {
+                        body = "{}"
+                    }
+                    let response = HTTPURLResponse(
+                        url: url,
+                        statusCode: 200,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["Content-Type": "application/json"]
+                    )!
+                    self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                    self.client?.urlProtocol(self, didLoad: Data(body.utf8))
+                    self.client?.urlProtocolDidFinishLoading(self)
+                }
+            }
+
+            override func stopLoading() {}
+        }
+
+        let raceState = RaceState()
+        ConcurrentPermissionMockProtocol.raceState = raceState
+        defer {
+            raceState.allowSlowReadReturn.signal()
+            ConcurrentPermissionMockProtocol.raceState = nil
+        }
+
+        let sessionCfg = URLSessionConfiguration.ephemeral
+        sessionCfg.protocolClasses = [ConcurrentPermissionMockProtocol.self]
+        let mockSession = URLSession(configuration: sessionCfg)
+
+        let host = RemoteHostInstance(
+            instanceId: "demo-host-ios-race",
+            hostname: "demo-mac",
+            version: "2.37.0",
+            channel: .directHost,
+            endpointURL: URL(string: "http://127.0.0.1:42100")!,
+            isOnline: true
+        )
+        let client = AntigravityRPCClient(host: host, csrfToken: "demo-csrf", urlSession: mockSession)
+        let store = AntigravitySessionStore.makeLiveStore(preferencesStore: InMemoryPreferencesStore())
+        store.isVerificationMode = false
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.activeHost = host
+        store.rpcClient = client
+        store.localPermissionPreset = .turbo
+
+        let staleReadTask = Task { @MainActor in
+            await store.refreshPermissionSettings()
+        }
+
+        // Wait on a background queue for the mock URLProtocol to block inside JetboxReadUserConfig
+        let entered = await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = raceState.slowReadEntered.wait(timeout: .now() + 5)
+                cont.resume(returning: result == .success)
+            }
+        }
+        XCTAssertTrue(entered, "Expected stale refresh to enter JetboxReadUserConfig")
+
+        let writeOk = await store.updateGlobalPermissionPreset(.auto, isRemote: false)
+        XCTAssertTrue(writeOk)
+        XCTAssertEqual(store.localPermissionPreset, .auto)
+
+        raceState.allowSlowReadReturn.signal()
+        await staleReadTask.value
+
+        XCTAssertFalse(raceState.didTimeOut(), "Slow read should be explicitly released after write, not time out")
+        XCTAssertEqual(
+            store.localPermissionPreset,
+            .auto,
+            "Stale refresh returning TURBO after a newer AUTO write must not revert localPermissionPreset"
+        )
+        XCTAssertFalse(store.isSyncingPermissions)
+    }
+
+    @MainActor
     func testOpenBoqStreamingParserCloudSyncStatusPriorityAndUnreadReconciliation() throws {
         // 1. Google Boq open infinite outer array (`[[["<b64>", headers]],[["<b64_2>"]],` with NO outer closing `]`)
         let cloudFrame1 = ConnectEnvelope.encode(

@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.Throws
@@ -212,8 +214,16 @@ public class SettingsAndCustomizationStore(
 ) {
     public var persistPreferences: Boolean = true
 
-    /** Monotonic epoch bumped on every explicit permission preset write so stale in-flight reads cannot revert newer user writes. */
-    private val permissionWriteEpoch = MutableStateFlow(0L)
+    private data class PermissionSyncGuard(
+        val epoch: Long = 0L,
+        val inFlightWrites: Int = 0,
+    )
+
+    /** Monotonic epoch + in-flight write count so stale or overlapping permission reads cannot revert newer user writes. */
+    private val permissionSyncGuard = MutableStateFlow(PermissionSyncGuard())
+
+    /** Serializes fast in-memory permission state/cache commits without holding a lock across network I/O. */
+    private val permissionCommitMutex = Mutex()
 
     private val _state: MutableStateFlow<SettingsState> = run {
         val loadedAppearance = loadPersistedAppearance(preferencesStore)
@@ -399,6 +409,7 @@ public class SettingsAndCustomizationStore(
         preset: AgentPermissionPreset,
         isRemote: Boolean = false,
     ) {
+        permissionSyncGuard.update { it.copy(epoch = it.epoch + 1L) }
         val resolved = preset.resolveForRuntime(isRemote = isRemote)
         if (isRemote) {
             _state.update { prev ->
@@ -439,40 +450,58 @@ public class SettingsAndCustomizationStore(
         cascadeId: String,
         preset: AgentPermissionPreset,
     ) {
-        permissionWriteEpoch.update { it + 1L }
-        val previousState = _state.value
         val resolved = preset.resolveForRuntime(isRemote = false)
-        _state.update {
-            it.copy(
-                activePermissionPreset = resolved,
-                localPermissionPreset = resolved,
-                appearance = it.appearance.copy(
-                    globalPermissionPreset = resolved,
-                ),
-                lastCapabilityError = null,
-            )
+        var released = false
+        val previousState = permissionCommitMutex.withLock {
+            permissionSyncGuard.update { it.copy(epoch = it.epoch + 1L, inFlightWrites = it.inFlightWrites + 1) }
+            val prevSnapshot = _state.value
+            _state.update {
+                it.copy(
+                    activePermissionPreset = resolved,
+                    localPermissionPreset = resolved,
+                    appearance = it.appearance.copy(
+                        globalPermissionPreset = resolved,
+                    ),
+                    lastCapabilityError = null,
+                )
+            }
+            prevSnapshot
         }
         var rolledBack = false
-        performLiveCapabilityWrite(
-            client = client,
-            capability = HostCapability.PERMISSION_PRESET,
-            onUnsupported = ::recordCapabilityError,
-            rollback = {
-                rolledBack = true
-                _state.update {
-                    it.copy(
-                        activePermissionPreset = previousState.activePermissionPreset,
-                        localPermissionPreset = previousState.localPermissionPreset,
-                        appearance = previousState.appearance,
-                    )
+        try {
+            performLiveCapabilityWrite(
+                client = client,
+                capability = HostCapability.PERMISSION_PRESET,
+                onUnsupported = ::recordCapabilityError,
+                rollback = {
+                    rolledBack = true
+                    _state.update {
+                        it.copy(
+                            activePermissionPreset = previousState.activePermissionPreset,
+                            localPermissionPreset = previousState.localPermissionPreset,
+                            appearance = previousState.appearance,
+                        )
+                    }
+                },
+            ) { rpc ->
+                rpc.setConversationPermissionPreset(cascadeId = cascadeId, preset = resolved)
+            }
+            permissionCommitMutex.withLock {
+                permissionSyncGuard.update {
+                    it.copy(epoch = it.epoch + 1L, inFlightWrites = (it.inFlightWrites - 1).coerceAtLeast(0))
                 }
-            },
-        ) { rpc ->
-            rpc.setConversationPermissionPreset(cascadeId = cascadeId, preset = resolved)
-        }
-        if (!rolledBack && persistPreferences) {
-            preferencesStore.putString(KEY_LOCAL_PERMISSION_PRESET, resolved.rawValue)
-            persistAppearanceIfEnabled(_state.value.appearance)
+                released = true
+            }
+            if (!rolledBack && persistPreferences) {
+                preferencesStore.putString(KEY_LOCAL_PERMISSION_PRESET, resolved.rawValue)
+                persistAppearanceIfEnabled(_state.value.appearance)
+            }
+        } finally {
+            if (!released) {
+                permissionSyncGuard.update {
+                    it.copy(epoch = it.epoch + 1L, inFlightWrites = (it.inFlightWrites - 1).coerceAtLeast(0))
+                }
+            }
         }
     }
 
@@ -538,24 +567,45 @@ public class SettingsAndCustomizationStore(
         client: AntigravityKmpRpcClient?,
         instanceUuidOverride: String? = null,
         originHostName: String? = null,
+    ): SyncedPermissionSettingsSnapshot? = refreshPermissionSettingsFromHostInternal(
+        client = client,
+        instanceUuidOverride = instanceUuidOverride,
+        originHostName = originHostName,
+    )
+
+    internal suspend fun refreshPermissionSettingsFromHostInternal(
+        client: AntigravityKmpRpcClient?,
+        instanceUuidOverride: String? = null,
+        originHostName: String? = null,
+        onAccepted: ((SyncedPermissionSettingsSnapshot) -> Unit)? = null,
     ): SyncedPermissionSettingsSnapshot? {
         if (client == null) {
             markPermissionsHostDisconnected()
             return null
         }
-        val epochBeforeRead = permissionWriteEpoch.value
+        val guardBeforeRead = permissionSyncGuard.value
+        if (guardBeforeRead.inFlightWrites > 0) {
+            _state.update { it.copy(isSyncingPermissions = false) }
+            return null
+        }
         _state.update { it.copy(isSyncingPermissions = true, permissionSyncError = null) }
         return try {
             val snapshot = client.fetchSyncedPermissionSettings(
                 instanceUuidOverride = instanceUuidOverride,
                 originHostName = originHostName,
             )
-            if (permissionWriteEpoch.value != epochBeforeRead) {
-                _state.update { it.copy(isSyncingPermissions = false) }
-                return null
+            val accepted = permissionCommitMutex.withLock {
+                val now = permissionSyncGuard.value
+                if (now.inFlightWrites > 0 || now.epoch != guardBeforeRead.epoch) {
+                    _state.update { it.copy(isSyncingPermissions = false) }
+                    false
+                } else {
+                    applySyncedPermissionSnapshot(snapshot)
+                    onAccepted?.invoke(snapshot)
+                    true
+                }
             }
-            applySyncedPermissionSnapshot(snapshot)
-            snapshot
+            if (accepted) snapshot else null
         } catch (c: CancellationException) {
             throw c
         } catch (e: Throwable) {
@@ -582,11 +632,31 @@ public class SettingsAndCustomizationStore(
         instanceUuidOverride: String? = null,
         isHostOnline: Boolean = true,
         isLiveMode: Boolean = true,
+    ): PermissionPresetWriteResult = updateGlobalPermissionPresetInternal(
+        client = client,
+        preset = preset,
+        isRemote = isRemote,
+        instanceUuidOverride = instanceUuidOverride,
+        isHostOnline = isHostOnline,
+        isLiveMode = isLiveMode,
+    )
+
+    internal suspend fun updateGlobalPermissionPresetInternal(
+        client: AntigravityKmpRpcClient?,
+        preset: AgentPermissionPreset,
+        isRemote: Boolean,
+        instanceUuidOverride: String? = null,
+        isHostOnline: Boolean = true,
+        isLiveMode: Boolean = true,
+        onCommitted: ((SettingsState) -> Unit)? = null,
     ): PermissionPresetWriteResult {
         val resolved = preset.resolveForRuntime(isRemote = isRemote)
         if (!isLiveMode) {
-            selectPermissionPreset(preset = resolved, isRemote = isRemote)
-            _state.update { it.copy(permissionSyncError = null) }
+            permissionCommitMutex.withLock {
+                selectPermissionPreset(preset = resolved, isRemote = isRemote)
+                _state.update { it.copy(permissionSyncError = null) }
+                onCommitted?.invoke(_state.value)
+            }
             return PermissionPresetWriteResult(succeeded = true)
         }
         if (!isHostOnline || client == null) {
@@ -600,81 +670,95 @@ public class SettingsAndCustomizationStore(
             return PermissionPresetWriteResult(succeeded = false, errorMessage = offlineMsg)
         }
 
-        permissionWriteEpoch.update { it + 1L }
-        val previousState = _state.value
+        var released = false
         var updatedAppearance: AppAppearancePreferences? = null
-        _state.update { prev ->
-            if (isRemote) {
-                prev.copy(
-                    remotePermissionPreset = resolved,
-                    isUpdatingRemotePermission = true,
-                    permissionSyncError = null,
-                    lastCapabilityError = null,
-                )
-            } else {
-                val nextApp = prev.appearance.copy(globalPermissionPreset = resolved)
-                updatedAppearance = nextApp
-                prev.copy(
-                    activePermissionPreset = resolved,
-                    localPermissionPreset = resolved,
-                    appearance = nextApp,
-                    isUpdatingLocalPermission = true,
-                    permissionSyncError = null,
-                    lastCapabilityError = null,
-                )
+        val previousState = permissionCommitMutex.withLock {
+            permissionSyncGuard.update { it.copy(epoch = it.epoch + 1L, inFlightWrites = it.inFlightWrites + 1) }
+            val prevSnapshot = _state.value
+            _state.update { prev ->
+                if (isRemote) {
+                    prev.copy(
+                        remotePermissionPreset = resolved,
+                        isUpdatingRemotePermission = true,
+                        permissionSyncError = null,
+                        lastCapabilityError = null,
+                    )
+                } else {
+                    val nextApp = prev.appearance.copy(globalPermissionPreset = resolved)
+                    updatedAppearance = nextApp
+                    prev.copy(
+                        activePermissionPreset = resolved,
+                        localPermissionPreset = resolved,
+                        appearance = nextApp,
+                        isUpdatingLocalPermission = true,
+                        permissionSyncError = null,
+                        lastCapabilityError = null,
+                    )
+                }
             }
+            prevSnapshot
         }
 
         var rolledBack = false
         var failureMessage: String? = null
-        performLiveCapabilityWrite(
-            client = client,
-            capability = HostCapability.PERMISSION_PRESET,
-            onUnsupported = { msg ->
-                failureMessage = msg
-                _state.update { it.copy(permissionSyncError = msg) }
-                recordCapabilityError(msg)
-            },
-            rollback = {
-                rolledBack = true
-                _state.update { prev ->
-                    prev.copy(
-                        activePermissionPreset = previousState.activePermissionPreset,
-                        localPermissionPreset = previousState.localPermissionPreset,
-                        remotePermissionPreset = previousState.remotePermissionPreset,
-                        appearance = previousState.appearance,
-                        isUpdatingLocalPermission = false,
-                        isUpdatingRemotePermission = false,
+        try {
+            performLiveCapabilityWrite(
+                client = client,
+                capability = HostCapability.PERMISSION_PRESET,
+                onUnsupported = { msg ->
+                    failureMessage = msg
+                    _state.update { it.copy(permissionSyncError = msg) }
+                    recordCapabilityError(msg)
+                },
+                rollback = {
+                    rolledBack = true
+                    _state.update { prev ->
+                        prev.copy(
+                            activePermissionPreset = previousState.activePermissionPreset,
+                            localPermissionPreset = previousState.localPermissionPreset,
+                            remotePermissionPreset = previousState.remotePermissionPreset,
+                            appearance = previousState.appearance,
+                            isUpdatingLocalPermission = false,
+                            isUpdatingRemotePermission = false,
+                        )
+                    }
+                },
+            ) { rpc ->
+                if (isRemote) {
+                    rpc.writeRemotePermissionPreset(
+                        preset = resolved,
+                        instanceUuidOverride = instanceUuidOverride,
+                    )
+                } else {
+                    rpc.writeLocalPermissionPreset(
+                        preset = resolved,
+                        instanceUuidOverride = instanceUuidOverride,
                     )
                 }
-            },
-        ) { rpc ->
-            if (isRemote) {
-                rpc.writeRemotePermissionPreset(
-                    preset = resolved,
-                    instanceUuidOverride = instanceUuidOverride,
-                )
-            } else {
-                rpc.writeLocalPermissionPreset(
-                    preset = resolved,
-                    instanceUuidOverride = instanceUuidOverride,
-                )
             }
-        }
 
-        if (!rolledBack) {
-            _state.update { prev ->
-                prev.copy(
-                    draftLocalPermissionOverride = if (isRemote) prev.draftLocalPermissionOverride else null,
-                    draftRemotePermissionOverride = if (isRemote) null else prev.draftRemotePermissionOverride,
-                    isUpdatingLocalPermission = if (isRemote) prev.isUpdatingLocalPermission else false,
-                    isUpdatingRemotePermission = if (isRemote) false else prev.isUpdatingRemotePermission,
-                    localPermissionSyncedFromHost = if (isRemote) prev.localPermissionSyncedFromHost else true,
-                    remotePermissionSyncedFromHost = if (isRemote) true else prev.remotePermissionSyncedFromHost,
-                    permissionSyncError = null,
-                )
+            permissionCommitMutex.withLock {
+                if (!rolledBack) {
+                    _state.update { prev ->
+                        prev.copy(
+                            draftLocalPermissionOverride = if (isRemote) prev.draftLocalPermissionOverride else null,
+                            draftRemotePermissionOverride = if (isRemote) null else prev.draftRemotePermissionOverride,
+                            isUpdatingLocalPermission = if (isRemote) prev.isUpdatingLocalPermission else false,
+                            isUpdatingRemotePermission = if (isRemote) false else prev.isUpdatingRemotePermission,
+                            localPermissionSyncedFromHost = if (isRemote) prev.localPermissionSyncedFromHost else true,
+                            remotePermissionSyncedFromHost = if (isRemote) true else prev.remotePermissionSyncedFromHost,
+                            permissionSyncError = null,
+                        )
+                    }
+                    onCommitted?.invoke(_state.value)
+                }
+                permissionSyncGuard.update {
+                    it.copy(epoch = it.epoch + 1L, inFlightWrites = (it.inFlightWrites - 1).coerceAtLeast(0))
+                }
+                released = true
             }
-            if (persistPreferences) {
+
+            if (!rolledBack && persistPreferences) {
                 if (isRemote) {
                     preferencesStore.putString(KEY_REMOTE_PERMISSION_PRESET, resolved.rawValue)
                 } else {
@@ -682,11 +766,17 @@ public class SettingsAndCustomizationStore(
                     updatedAppearance?.let(::persistAppearanceIfEnabled)
                 }
             }
+            return PermissionPresetWriteResult(
+                succeeded = !rolledBack,
+                errorMessage = if (rolledBack) (failureMessage ?: _state.value.permissionSyncError) else null,
+            )
+        } finally {
+            if (!released) {
+                permissionSyncGuard.update {
+                    it.copy(epoch = it.epoch + 1L, inFlightWrites = (it.inFlightWrites - 1).coerceAtLeast(0))
+                }
+            }
         }
-        return PermissionPresetWriteResult(
-            succeeded = !rolledBack,
-            errorMessage = if (rolledBack) (failureMessage ?: _state.value.permissionSyncError) else null,
-        )
     }
 
     /**

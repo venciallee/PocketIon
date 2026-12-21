@@ -31,6 +31,7 @@ import dev.antigravity.shared.model.UserGreetingFormatter
 import dev.antigravity.shared.model.localizedTitle
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -2195,6 +2196,142 @@ class ExtendedDomainStoresTest {
                 )
                 assertTrue(stateMutex.withLock { readUserConfigCount } >= 1)
             } finally {
+                coordinator.close()
+            }
+        }
+    }
+
+    @Test
+    fun coordinatorConcurrentStalePermissionRefreshNeverRevertsNewerWriteOrPerHostCache() = runTest {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val stateMutex = kotlinx.coroutines.sync.Mutex()
+            var serverLocalPresetInt = 3 // TURBO
+            var readCount = 0
+            val slowReadEntered = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val allowSlowReadReturn = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val writeEntered = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val allowWriteReturn = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+            val mockEngine = io.ktor.client.engine.mock.MockEngine { request ->
+                val path = request.url.encodedPath
+                val bodyText = runCatching { request.body.toByteArray().decodeToString() }.getOrDefault("")
+                when {
+                    path.endsWith("/JetboxReadUserConfig") -> {
+                        val (callIndex, presetInt) = stateMutex.withLock {
+                            readCount += 1
+                            Pair(readCount, serverLocalPresetInt)
+                        }
+                        if (callIndex == 1) {
+                            slowReadEntered.complete(Unit)
+                            allowSlowReadReturn.await()
+                        }
+                        respond(
+                            content = """{"userConfig":{"userSettings":{"enableTerminalSandbox":false,"autoExecutionPolicy":3,"nonWorkspaceFileAccessPolicy":2,"permissionPreset":$presetInt}}}""",
+                            status = io.ktor.http.HttpStatusCode.OK,
+                            headers = io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    path.endsWith("/GetPermissionSettings") -> {
+                        respond(
+                            content = """{"globalPreset":3}""",
+                            status = io.ktor.http.HttpStatusCode.OK,
+                            headers = io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    path.endsWith("/JetboxWriteState") -> {
+                        writeEntered.complete(Unit)
+                        allowWriteReturn.await()
+                        val parsed = kotlinx.serialization.json.Json.parseToJsonElement(bodyText) as? kotlinx.serialization.json.JsonObject
+                        val settings = ((parsed?.get("userConfig") as? kotlinx.serialization.json.JsonObject)
+                            ?.get("userSettings") as? kotlinx.serialization.json.JsonObject)
+                        stateMutex.withLock {
+                            (settings?.get("permissionPreset") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull()?.let {
+                                serverLocalPresetInt = it
+                            }
+                        }
+                        respond(
+                            content = """{}""",
+                            status = io.ktor.http.HttpStatusCode.OK,
+                            headers = io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    else -> respond(
+                        content = """{}""",
+                        status = io.ktor.http.HttpStatusCode.OK,
+                        headers = io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            }
+
+            val coordinator = AntigravityCoreCoordinator(
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                enablePostConnectHydration = false,
+                clientFactory = { targetHost, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    dev.antigravity.shared.protocol.AntigravityKmpRpcClient(
+                        host = targetHost,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = io.ktor.client.HttpClient(mockEngine),
+                    )
+                },
+            )
+            try {
+                coordinator.connectDirectLan(
+                    endpointUrlString = "http://127.0.0.1:42100",
+                    csrfToken = "demo-csrf",
+                    hostName = "demo-mac",
+                    startSummaryStream = false,
+                )
+                val hostId = coordinator.connectionState.value.activeHost?.instanceId.orEmpty()
+                assertTrue(hostId.isNotBlank())
+
+                // 1. Start a slow read that captures pre-write TURBO
+                val staleReadJob = async {
+                    coordinator.refreshPermissionSettings(instanceUuidOverride = hostId)
+                }
+                slowReadEntered.await()
+
+                // 2. Start a write to AUTO and pause mid-flight
+                val writeJob = async {
+                    coordinator.updateGlobalPermissionPreset(
+                        preset = AgentPermissionPreset.AUTO,
+                        isRemote = false,
+                        instanceUuidOverride = hostId,
+                    )
+                }
+                writeEntered.await()
+
+                // 3. A read initiated while the write is in-flight must be skipped and never overwrite optimistic AUTO
+                val overlappingRead = coordinator.refreshPermissionSettings(instanceUuidOverride = hostId)
+                assertNull(overlappingRead, "Read starting while a write is in-flight must be skipped")
+                assertEquals(AgentPermissionPreset.AUTO, coordinator.settingsStore.state.value.localPermissionPreset)
+
+                // 4. Finish the write, then release the stale pre-write read returning TURBO
+                allowWriteReturn.complete(Unit)
+                val writeRes = writeJob.await()
+                assertTrue(writeRes.succeeded)
+
+                allowSlowReadReturn.complete(Unit)
+                val staleReadResult = staleReadJob.await()
+                assertNull(staleReadResult, "Stale read returning after a newer write must be discarded")
+                assertEquals(AgentPermissionPreset.AUTO, coordinator.settingsStore.state.value.localPermissionPreset)
+
+                // 5. Host scope round-trip must also stay AUTO (per-host cache was not poisoned by stale read)
+                coordinator.selectHostScope(dev.antigravity.shared.model.AgentsHostFilterScope.AntigravityCloud)
+                coordinator.selectHostScope(dev.antigravity.shared.model.AgentsHostFilterScope.LocalHost(hostId, "demo-mac"))
+                assertEquals(
+                    AgentPermissionPreset.AUTO,
+                    coordinator.settingsStore.state.value.localPermissionPreset,
+                    "Per-host cache must retain AUTO after discarding stale concurrent refresh",
+                )
+            } finally {
+                allowWriteReturn.complete(Unit)
+                allowSlowReadReturn.complete(Unit)
                 coordinator.close()
             }
         }

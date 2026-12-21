@@ -510,6 +510,8 @@ public final class AntigravitySessionStore {
     public var remotePermissionSyncedFromHost: Bool = false
     public var syncedPermissionHostName: String? = nil
     public var permissionSyncError: String? = nil
+    @ObservationIgnored internal var permissionWriteEpoch: UInt64 = 0
+    @ObservationIgnored internal var inFlightPermissionWrites: Int = 0
     public var isSlashPopupDismissedManually: Bool = false
 
     internal static let localPermissionDefaultsKey = "antigravity.ios.permissionPreset.local"
@@ -738,6 +740,7 @@ public final class AntigravitySessionStore {
     }
 
     public func setActivePermissionPreset(_ preset: AgentPermissionPreset, isRemoteOverride: Bool? = nil) {
+        permissionWriteEpoch &+= 1
         let isRemote = isRemoteOverride ?? isActiveSessionCloud
         let resolved = preset.resolvedForRuntime(isRemote: isRemote)
         if !activeCascadeId.isEmpty && isRemote == isActiveSessionCloud {

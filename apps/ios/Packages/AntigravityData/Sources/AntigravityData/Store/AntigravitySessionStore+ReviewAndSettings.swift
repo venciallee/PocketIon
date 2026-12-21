@@ -706,6 +706,11 @@ extension AntigravitySessionStore {
             markPermissionsHostDisconnected()
             return
         }
+        guard inFlightPermissionWrites == 0 else {
+            isSyncingPermissions = false
+            return
+        }
+        let epochBeforeRead = permissionWriteEpoch
         isSyncingPermissions = true
         permissionSyncError = nil
         do {
@@ -719,6 +724,10 @@ extension AntigravitySessionStore {
                 )
             } else {
                 snapshot = nil
+            }
+            guard inFlightPermissionWrites == 0, permissionWriteEpoch == epochBeforeRead else {
+                isSyncingPermissions = false
+                return
             }
             if let snapshot {
                 applySyncedPermissionSnapshot(snapshot)
@@ -758,6 +767,13 @@ extension AntigravitySessionStore {
             permissionSyncError = offlineMsg
             presentCompatibilityNotice(offlineMsg)
             return false
+        }
+
+        permissionWriteEpoch &+= 1
+        inFlightPermissionWrites += 1
+        defer {
+            inFlightPermissionWrites = max(0, inFlightPermissionWrites - 1)
+            permissionWriteEpoch &+= 1
         }
 
         let previousLocal = localPermissionPreset
