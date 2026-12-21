@@ -87,8 +87,10 @@ public struct PocketIonRingSpinner: View {
         }
         .task(id: isLoading) {
             guard respectsShowDelay else {
+                let target = isLoading || isCompleted
+                guard isVisible != target else { return }
                 withAnimation(AntigravityMotion.loadingFadeIn(reduceMotion: reduceMotion)) {
-                    isVisible = isLoading || isCompleted
+                    isVisible = target
                 }
                 return
             }

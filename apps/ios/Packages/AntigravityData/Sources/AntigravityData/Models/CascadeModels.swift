@@ -3614,7 +3614,7 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
         }
     }
 
-    public static let defaultInitialExpandedStepLimit: Int = 8
+    public static let defaultInitialExpandedStepLimit: Int = 3
 
     private static func withRailPosition(_ row: CascadeTimelineRow, _ position: EvidenceRowPosition) -> CascadeTimelineRow {
         switch row {
@@ -3640,7 +3640,8 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
         additionalEvidenceStepsByGroup: [String: Int] = [:],
         initialExpandedStepLimit: Int? = nil,
         autoExpandTrailingRunning: Bool = false,
-        trailingWaitingStep: CascadeStep? = nil
+        trailingWaitingStep: CascadeStep? = nil,
+        collapsedLiveEvidenceGroupIds: Set<String> = []
     ) -> [CascadeTimelineRow] {
         let effectiveTrailingId = trailingDisplayItemId ?? CascadeDisplayItem.effectiveTrailingWorkItemId(in: items)
         var rows: [CascadeTimelineRow] = []
@@ -3654,7 +3655,9 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                 rows.append(.singleStep(step, isTrailingItem: isTrailing))
 
             case .evidenceGroup(let groupId, let steps, let metadata):
-                let isAutoRail = isTrailing && (autoExpandTrailingRunning || trailingWaitingStep != nil)
+                let isAutoRail = isTrailing
+                    && ((autoExpandTrailingRunning && !collapsedLiveEvidenceGroupIds.contains(groupId))
+                        || trailingWaitingStep != nil)
                 let wantsRows = isAutoRail || expandedEvidenceGroupIds.contains(groupId)
                 let active = steps.last { ($0.status == .inProgress || $0.status == .pending) && $0.hasVisibleEvidenceRowContent }
                 let currentStep = active ?? steps.last(where: \.hasVisibleEvidenceRowContent)
@@ -3774,24 +3777,6 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                     if isTrailing, let waitingStep = trailingWaitingStep {
                         rows.append(.evidenceWaitingRow(groupId: groupId, step: waitingStep))
                         attachedWaitingRow = true
-                    } else if isTrailing && autoExpandTrailingRunning {
-                        let hasLiveTailRow: Bool = {
-                            guard let lastRow = rows.last else { return false }
-                            switch lastRow {
-                            case .evidenceStepRow(_, _, _, let isLiveTail): return isLiveTail
-                            case .toolGroup(_, let summary, _, _): return summary.isLive
-                            default: return false
-                            }
-                        }()
-                        if !hasLiveTailRow && rows.count > railStartIdx {
-                            let cleanFocus = resolvedMetadata.latestFocus?.trimmingCharacters(in: .whitespacesAndNewlines)
-                            rows.append(
-                                .evidenceLiveStatusRow(
-                                    groupId: groupId,
-                                    label: (cleanFocus?.isEmpty == false) ? cleanFocus : nil
-                                )
-                            )
-                        }
                     }
                     let railCount = rows.count - railStartIdx
                     for offset in 0..<railCount {

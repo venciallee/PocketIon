@@ -3214,17 +3214,27 @@ class AndroidInteractiveE2eTest {
 
         val header = "row-running-step-$cid-group-1"
         val earlier = "row-worked-for-show-more-$cid-group-1"
-        // Steps v4: running turns show the newest 8 steps open on the rail with "92 earlier steps ›" at top.
+        // Steps v4: running turns show the newest 3 steps open on the rail with "97 earlier steps ›" at top.
         composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(earlier))
-        composeRule.onNodeWithText("92 earlier steps", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("97 earlier steps", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag(earlier, useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(earlier))
-        composeRule.onNodeWithText("62 earlier steps", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("67 earlier steps", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
         // Virtualized LazyColumn should allow scrolling cleanly to the 100th live-tail row
-        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(header))
+        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasText("Module100.kt", substring = true))
         composeRule.onNodeWithText("Module100.kt", substring = true, useUnmergedTree = true).assertIsDisplayed()
+
+        // Tapping the live running header collapses the rail and tapping again re-expands cleanly to 3 steps
+        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(header))
+        composeRule.onNodeWithTag(header, useUnmergedTree = true).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(earlier, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag(header, useUnmergedTree = true).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(earlier))
+        composeRule.onNodeWithText("97 earlier steps", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
         // Streaming append of step 101 must keep groupId invariant so expanded state is NOT collapsed
         coordinator.chatStore.injectDebugSteps(
@@ -12373,7 +12383,7 @@ class AndroidInteractiveE2eTest {
             // A failed command exposes coral "· failed" before revealing inline command output.
             composeRule.onNodeWithTag("row-worked-for-$groupId", useUnmergedTree = true).performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("26 earlier steps", substring = true).performClick()
+            composeRule.onNodeWithText("31 earlier steps", substring = true).performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("test-line-20", useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("· failed", substring = true).performClick()

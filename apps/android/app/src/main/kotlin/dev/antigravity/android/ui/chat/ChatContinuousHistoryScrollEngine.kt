@@ -1981,6 +1981,7 @@ internal fun areActiveChatStatesEquivalentForScreen(
         previous.structuredQuestions == incoming.structuredQuestions &&
         previous.expandedThinkingStepIds == incoming.expandedThinkingStepIds &&
         previous.expandedEvidenceGroupIds == incoming.expandedEvidenceGroupIds &&
+        previous.collapsedLiveEvidenceGroupIds == incoming.collapsedLiveEvidenceGroupIds &&
         previous.additionalEvidenceStepsByGroup == incoming.additionalEvidenceStepsByGroup &&
         previous.expandedStepPlanGroupIds == incoming.expandedStepPlanGroupIds &&
         previous.draftInputText == incoming.draftInputText &&
@@ -2034,6 +2035,7 @@ internal fun shouldDeferStreamingChatStateDuringScroll(
         current.structuredQuestions == incoming.structuredQuestions &&
         current.expandedThinkingStepIds == incoming.expandedThinkingStepIds &&
         current.expandedEvidenceGroupIds == incoming.expandedEvidenceGroupIds &&
+        current.collapsedLiveEvidenceGroupIds == incoming.collapsedLiveEvidenceGroupIds &&
         current.additionalEvidenceStepsByGroup == incoming.additionalEvidenceStepsByGroup &&
         current.expandedStepPlanGroupIds == incoming.expandedStepPlanGroupIds &&
         current.draftInputText == incoming.draftInputText &&

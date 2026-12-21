@@ -1538,7 +1538,7 @@ private fun StepsRailSentenceLine(
             )
         }
 
-        if (chevron != null && !isLive && !isSkipped) {
+        if (chevron != null && !isSkipped) {
             Spacer(Modifier.width(StepsRailChevronGap))
             Icon(
                 imageVector = if (chevron == StepsRailChevronDirection.DOWN) {
@@ -1724,6 +1724,7 @@ internal fun LiveTurnRunningLine(
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     disclosureRotation: Float = 0f,
+    chevron: StepsRailChevronDirection? = null,
 ) {
     val colors = LocalPocketIonStyle.current.colors
     val clickMod = if (onClick != null) {
@@ -1743,7 +1744,7 @@ internal fun LiveTurnRunningLine(
             StepsRailSentenceLine(
                 sentence = StepSentence(text = title),
                 isLive = true,
-                chevron = null,
+                chevron = chevron,
                 turnStartedAtEpochMs = if (showClock) turnStartedAtEpochMs else null,
                 staticElapsedFallback = if (showClock) staticElapsedFallback else null,
                 animated = animated,
@@ -1966,7 +1967,7 @@ private fun ExpandableCommandRowContent(
                 isLive = isLiveTail,
                 isFailed = isFailed,
                 isSkipped = isSkipped,
-                chevron = if (isLiveTail) null else if (isExpanded) StepsRailChevronDirection.DOWN else StepsRailChevronDirection.RIGHT,
+                chevron = if (isExpanded) StepsRailChevronDirection.DOWN else StepsRailChevronDirection.RIGHT,
                 turnStartedAtEpochMs = if (isLiveTail) turnStartedAtEpochMs else null,
                 animated = animated,
                 labelTestTag = "command-label-${command.commandId}",
@@ -2379,8 +2380,7 @@ internal fun EvidenceGroupHeaderRow(
             )
         }
 
-        val suppressRunningHeaderForRail = isRunning && expanded && item.steps.isNotEmpty()
-        val showPrimaryRow = (!isRunning || hasLiveContent) && !suppressRunningHeaderForRail
+        val showPrimaryRow = !isRunning || hasLiveContent
         if (showPrimaryRow) {
             Crossfade(
                 targetState = isRunning,
@@ -2393,6 +2393,11 @@ internal fun EvidenceGroupHeaderRow(
                     } else {
                         "row-running-step-${item.id}"
                     }
+                    val liveChevron = if (canExpandActions) {
+                        if (expanded) StepsRailChevronDirection.DOWN else StepsRailChevronDirection.RIGHT
+                    } else {
+                        null
+                    }
                     val offlineLabel = offlineReconnectingLabel?.trim()?.takeIf { it.isNotEmpty() }
                     if (offlineLabel != null) {
                         LiveTurnRunningLine(
@@ -2402,6 +2407,7 @@ internal fun EvidenceGroupHeaderRow(
                             offlineStatusSubtitle = offlineStatusSubtitle,
                             onClick = if (canExpandActions) onToggle else null,
                             disclosureRotation = chevronRotation,
+                            chevron = liveChevron,
                             modifier = Modifier.testTag(rowTag),
                         )
                     } else {
@@ -2422,6 +2428,7 @@ internal fun EvidenceGroupHeaderRow(
                             titleIsPath = liveDisplay.titleIsPath,
                             onClick = if (canExpandActions) onToggle else null,
                             disclosureRotation = chevronRotation,
+                            chevron = liveChevron,
                             modifier = Modifier.testTag(rowTag),
                         )
                     }
@@ -2641,7 +2648,6 @@ internal fun EvidenceStepVirtualizedRow(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (isLiveTail && groupId != null) Modifier.testTag("row-running-step-$groupId") else Modifier)
             .padding(bottom = if (isLast) 10.dp else 0.dp),
     ) {
         val ca = ev.codeAction

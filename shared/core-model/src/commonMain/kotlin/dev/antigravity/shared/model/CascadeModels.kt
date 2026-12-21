@@ -3846,7 +3846,7 @@ public sealed interface CascadeTimelineRow {
     }
 
     public companion object {
-        public const val DEFAULT_INITIAL_EXPANDED_STEP_LIMIT: Int = 8
+        public const val DEFAULT_INITIAL_EXPANDED_STEP_LIMIT: Int = 3
 
         private fun withRailPosition(row: CascadeTimelineRow, pos: EvidenceRowPosition): CascadeTimelineRow = when (row) {
             is EvidenceShowMoreRow -> row.copy(position = pos)
@@ -3865,6 +3865,7 @@ public sealed interface CascadeTimelineRow {
             initialExpandedStepLimit: Int? = null,
             autoExpandTrailingRunning: Boolean = false,
             trailingWaitingStep: CascadeStep? = null,
+            collapsedLiveEvidenceGroupIds: Set<String> = emptySet(),
         ): List<CascadeTimelineRow> {
             val out = ArrayList<CascadeTimelineRow>(items.size)
             var attachedWaitingRow = false
@@ -3876,7 +3877,9 @@ public sealed interface CascadeTimelineRow {
                     }
 
                     is CascadeDisplayItem.EvidenceGroup -> {
-                        val isAutoRail = isTrailing && (autoExpandTrailingRunning || trailingWaitingStep != null)
+                        val isAutoRail = isTrailing &&
+                            ((autoExpandTrailingRunning && item.id !in collapsedLiveEvidenceGroupIds) ||
+                                trailingWaitingStep != null)
                         val isExpanded = (isAutoRail || item.id in expandedEvidenceGroupIds) &&
                             (item.steps.isNotEmpty() || (isTrailing && trailingWaitingStep != null))
                         out.add(
@@ -3985,18 +3988,6 @@ public sealed interface CascadeTimelineRow {
                             if (isTrailing && trailingWaitingStep != null) {
                                 out.add(EvidenceWaitingRow(groupId = item.id, step = trailingWaitingStep))
                                 attachedWaitingRow = true
-                            } else if (isTrailing && autoExpandTrailingRunning) {
-                                val lastRow = out.lastOrNull()
-                                val hasLiveTailRow = (lastRow is EvidenceStepRow && lastRow.isLiveTail) ||
-                                    (lastRow is ToolGroup && lastRow.isLive)
-                                if (!hasLiveTailRow && out.size > railStartIdx) {
-                                    out.add(
-                                        EvidenceLiveStatusRow(
-                                            groupId = item.id,
-                                            label = item.latestFocus?.trim()?.takeIf { it.isNotEmpty() },
-                                        )
-                                    )
-                                }
                             }
                             val railCount = out.size - railStartIdx
                             for (offset in 0 until railCount) {

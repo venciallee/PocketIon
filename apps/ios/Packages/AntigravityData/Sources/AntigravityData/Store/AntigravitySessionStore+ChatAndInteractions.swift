@@ -2964,9 +2964,18 @@ extension AntigravitySessionStore {
         timelineInteractionRevision &+= 1
     }
 
-    public func toggleEvidenceGroupExpanded(groupId: String) {
-        if expandedEvidenceGroupIds.contains(groupId) {
+    public func toggleEvidenceGroupExpanded(groupId: String, isAutoExpanded: Bool = false) {
+        if isAutoExpanded {
+            if collapsedLiveEvidenceGroupIds.contains(groupId) {
+                collapsedLiveEvidenceGroupIds.remove(groupId)
+            } else {
+                collapsedLiveEvidenceGroupIds.insert(groupId)
+                expandedEvidenceGroupIds.remove(groupId)
+                additionalEvidenceStepsByGroup.removeValue(forKey: groupId)
+            }
+        } else if expandedEvidenceGroupIds.contains(groupId) {
             expandedEvidenceGroupIds.remove(groupId)
+            additionalEvidenceStepsByGroup.removeValue(forKey: groupId)
         } else {
             expandedEvidenceGroupIds.insert(groupId)
         }

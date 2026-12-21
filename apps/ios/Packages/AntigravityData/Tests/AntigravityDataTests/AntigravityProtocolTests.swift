@@ -11001,7 +11001,7 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         XCTAssertEqual(opened.count, 5)
         let cappedItems = CascadeDisplayItem.buildDisplayItems(from: fortyTwoSteps)
         let groupId = cappedItems[0].id
-        for (extra, hidden) in [(0, 34), (30, 4), (60, 0)] {
+        for (extra, hidden) in [(0, 39), (30, 9), (60, 0)] {
             let rows = CascadeTimelineRow.flatten(
                 items: cappedItems, expandedEvidenceGroupIds: [groupId],
                 additionalEvidenceStepsByGroup: [groupId: extra],
@@ -11115,7 +11115,7 @@ final class FoldedProcessTests: XCTestCase {
                         if case .evidenceStepRow(_, let step, _, _) = row { return step.stepIndex }
                         return nil
                     }
-                    XCTAssertEqual(indices, Array(max(1, count - 7 - extra)...count))
+                    XCTAssertEqual(indices, Array(max(1, count - 2 - extra)...count))
                 }
             }
         }
