@@ -78,6 +78,7 @@ import dev.antigravity.shared.protocol.SchedulerPriority
 import dev.antigravity.shared.protocol.StepCountKnowledge
 import dev.antigravity.shared.protocol.OperationDeadlineTelemetrySnapshot
 import dev.antigravity.shared.protocol.DiagnosticFailureCategory
+import dev.antigravity.shared.protocol.DiagnosticReadIntent
 import dev.antigravity.shared.protocol.OperationDiagnosticTrace
 import dev.antigravity.shared.protocol.AgentStateLiveUpdate
 import dev.antigravity.shared.model.AppDistributionChannel
@@ -1294,6 +1295,7 @@ public class AntigravityCoreCoordinator(
             ?: (conn.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
             ?: conn.activeHost?.instanceId?.takeIf { it.isNotBlank() && it != "unpaired" }
             ?: return 0
+        if (isHostCircuitOpenForTarget(resolvedHostId)) return 0
 
         val summaries = conversationSyncStore.state.value.summaries
         val generation = hostSyncHealthTracker.currentGeneration(resolvedHostId)
@@ -1334,6 +1336,7 @@ public class AntigravityCoreCoordinator(
                         }
                         if (summary?.isCloud == true) return@withPermit 0
                         val itemHost = summary?.originInstanceUuid?.takeIf { it.isNotBlank() } ?: item.hostId
+                        if (isHostCircuitOpenForTarget(itemHost)) return@withPermit 0
                         val targetContext = TargetContext(
                             accountId = conn.activeAuthUser.takeIf { it.isNotBlank() } ?: "default",
                             hostId = itemHost,
@@ -1341,6 +1344,18 @@ public class AntigravityCoreCoordinator(
                             cascadeId = item.cascadeId,
                             requestPurpose = RequestPurpose.APPROVAL_DISCOVERY,
                         )
+                        val catchUpBudget = OperationDeadlineBudget(
+                            kind = OperationDeadlineKind.HISTORY_PAGE_LOAD,
+                            totalBudgetMs = 6_000L,
+                            singleStageCapMs = 6_000L,
+                            uxHintAfterMs = null,
+                            clockMs = deadlineClockMs,
+                        )
+                        val itemPriority = if (summary?.status == CortexStepStatus.WAITING) {
+                            SchedulerPriority.P2_ESSENTIAL_SYNC
+                        } else {
+                            SchedulerPriority.P3_RUNNING_PRELOAD
+                        }
                         val attemptStartMs = currentTimeMillis()
                         try {
                             val endIndex = item.fetchStartIndex + item.fetchCount
@@ -1353,7 +1368,10 @@ public class AntigravityCoreCoordinator(
                                     allowCrossHostFailover = false,
                                     allowNonCriticalRepair = false,
                                     repairUnknownSteps = false,
-                                    perCallTimeoutMs = 8_000L,
+                                    perCallTimeoutMs = 6_000L,
+                                    deadlineBudget = catchUpBudget,
+                                    requestPriority = itemPriority,
+                                    readIntent = DiagnosticReadIntent.PRELOAD,
                                 )
                             }
                             val elapsedMs = (currentTimeMillis() - attemptStartMs).coerceAtLeast(0L)

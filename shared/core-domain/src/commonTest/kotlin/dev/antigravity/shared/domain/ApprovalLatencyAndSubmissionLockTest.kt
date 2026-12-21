@@ -24,6 +24,8 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -644,6 +646,82 @@ class ApprovalLatencyAndSubmissionLockTest {
                 assertEquals(0, health.pendingCatchUpCount)
                 assertEquals(HostBusinessSyncState.FRESH, health.syncState)
             } finally {
+                coordinator.close()
+            }
+        }
+    }
+
+    @Test
+    fun boundedRunningApprovalCatchUpSkipsDispatchWhenHostCircuitIsOpen() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "host-circuit-open-catchup"
+            val counterMutex = Mutex()
+            var stepRpcCount = 0
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bytes = (request.body as? ByteArrayContent)?.bytes() ?: ByteArray(0)
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$hostUuid",["Demo-Mac","2.35.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") -> {
+                        val arr = json.parseToJsonElement(bytes.decodeToString()) as JsonArray
+                        val method = (arr[1] as JsonPrimitive).content.substringAfterLast('/')
+                        if (method == "GetCascadeTrajectorySteps") {
+                            counterMutex.withLock { stepRpcCount += 1 }
+                        }
+                        respond(
+                            content = proxyOk("""{"workspaceInfos":[],"trajectorySummaries":{}}"""),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+
+            val coordinator = buildCoordinatorWithEngine(engine)
+            try {
+                coordinator.connectCloudRelay(
+                    relayUrlString = "https://antigravity.google.com/r/$hostUuid",
+                    sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                    relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
+                    strictTargetMatch = false,
+                )
+                val runningSummary = CascadeSummary(
+                    cascadeId = "cas-circuit-open-1",
+                    title = "Running While Circuit Open",
+                    workspaceUri = "file:///Users/dev/demo-repo",
+                    status = CortexStepStatus.IN_PROGRESS,
+                    stepCount = 42,
+                    originInstanceUuid = hostUuid,
+                    originHostName = "Demo-Mac",
+                )
+                coordinator.conversationSyncStore.upsertSummary(runningSummary)
+                coordinator.approvalSyncCoordinator.onSummaryBatchReceived(
+                    hostId = hostUuid,
+                    summaries = listOf(runningSummary),
+                )
+                coordinator.isCircuitOpenOverrideForTesting = { it == hostUuid }
+
+                val verified = coordinator.runBoundedRunningApprovalCatchUp(
+                    reason = CatchUpReason.FOREGROUND_RECOVERY,
+                    targetHostId = hostUuid,
+                )
+                assertEquals(0, verified)
+                assertEquals(
+                    0,
+                    counterMutex.withLock { stepRpcCount },
+                    "Background approval catch-up must not dispatch GetCascadeTrajectorySteps while host circuit is open",
+                )
+                assertTrue(
+                    coordinator.hostSyncHealthTracker.snapshot(hostUuid).syncState != HostBusinessSyncState.SYNCING,
+                    "Skipping catch-up on circuit-open host must not leave hostSyncHealthTracker in SYNCING",
+                )
+            } finally {
+                coordinator.isCircuitOpenOverrideForTesting = null
                 coordinator.close()
             }
         }

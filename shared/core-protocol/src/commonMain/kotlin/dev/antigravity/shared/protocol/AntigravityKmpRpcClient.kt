@@ -5029,7 +5029,7 @@ public class AntigravityKmpRpcClient(
             val resolveStartMs = currentTimeMillis()
             val listStageTimeoutMs = minOf(
                 remainingProbeBudgetMs(),
-                if (verifyEndToEnd) 3_500L else 2_500L,
+                if (verifyEndToEnd) 5_000L else 2_500L,
             ).coerceAtLeast(250L)
             val resolution = try {
                 withSafeTimeoutOrNull(listStageTimeoutMs) {
@@ -5150,7 +5150,7 @@ public class AntigravityKmpRpcClient(
             if (toProbe.isNotEmpty() && remainingProbeBudgetMs() > 0L) {
                 val activeInst = toProbe.firstOrNull { it.uuid == selectedInst.uuid }
                 val peerInsts = toProbe.filter { it.uuid != selectedInst.uuid }
-                val perAttemptStageCapMs = if (verifyEndToEnd) 3_500L else 2_500L
+                val perAttemptStageCapMs = if (verifyEndToEnd) 5_000L else 2_500L
 
                 val provisionalMutex = Mutex()
                 val provisionalPeerOutcomes = mutableMapOf<String, Pair<RelayLivenessOutcome, Int>>()

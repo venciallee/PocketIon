@@ -1224,4 +1224,113 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
         XCTAssertEqual(writes, 0, "Must not dispatch write RPC when live step is already resolved")
         XCTAssertEqual(store.summaries.first(where: { $0.cascadeId == cid2 })?.status, .inProgress)
     }
+
+    func testKmpActiveBackendSkipsDuplicateSwiftApprovalCatchUpEvenWhenLegacyRpcClientExists() async {
+        final class RecordingLegacyCatchUpURLProtocol: URLProtocol, @unchecked Sendable {
+            private static let lock = NSLock()
+            nonisolated(unsafe) private static var capturedCount = 0
+
+            static func reset() {
+                lock.lock()
+                capturedCount = 0
+                lock.unlock()
+            }
+
+            static func count() -> Int {
+                lock.lock()
+                defer { lock.unlock() }
+                return capturedCount
+            }
+
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+            override func startLoading() {
+                Self.lock.lock()
+                Self.capturedCount += 1
+                Self.lock.unlock()
+                let response = HTTPURLResponse(
+                    url: request.url ?? URL(string: "https://antigravity.google.com")!,
+                    statusCode: 504,
+                    httpVersion: nil,
+                    headerFields: nil
+                )!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+
+            override func stopLoading() {}
+        }
+
+        RecordingLegacyCatchUpURLProtocol.reset()
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let engine = ApprovalRetryTestKmpEngineDouble()
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: dir),
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        defer { store.suspendNetworkingForBackground() }
+
+        let hostId = "host-kmp-with-fallback-rpc"
+        let cid = "cas-kmp-dup-catchup-1"
+        let host = RemoteHostInstance(
+            instanceId: hostId,
+            hostname: "Demo-Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(hostId)")!,
+            isOnline: true
+        )
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.protocolClasses = [RecordingLegacyCatchUpURLProtocol.self]
+        let legacySession = URLSession(configuration: sessionConfig)
+
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.activeHost = host
+        store.rpcClient = AntigravityRPCClient(
+            host: host,
+            csrfToken: "test-csrf",
+            urlSession: legacySession
+        )
+        let runningSummary = CascadeSummary(
+            cascadeId: cid,
+            title: "Running Task",
+            projectSlug: "sample-repo",
+            workspaceUri: "file:///Users/dev/sample-repo",
+            branchName: "main",
+            status: .inProgress,
+            stepCount: 30,
+            updatedAt: Date(),
+            relativeTimeLabel: "now",
+            statusSubtitle: "Working…",
+            originInstanceUuid: hostId,
+            originHostName: "Demo-Mac"
+        )
+        store.summaries = [runningSummary]
+        store.approvalSyncCoordinator.onSummaryBatchReceived(hostId: hostId, summaries: [runningSummary])
+
+        store.scheduleBoundedRunningApprovalCatchUp(reason: .foregroundRecovery, targetHostId: hostId)
+        XCTAssertNil(
+            store.boundedApprovalCatchUpTask,
+            "Active KMP backend must prevent scheduling a duplicate Swift approval catch-up Task"
+        )
+
+        let verified = await store.runBoundedRunningApprovalCatchUp(reason: .foregroundRecovery, targetHostId: hostId)
+        XCTAssertEqual(verified, 0)
+        XCTAssertEqual(
+            RecordingLegacyCatchUpURLProtocol.count(),
+            0,
+            "Active KMP backend must never fire duplicate legacy Swift GetCascadeTrajectorySteps RPCs"
+        )
+        XCTAssertNotEqual(
+            store.hostSyncHealthTracker.snapshot(hostId: hostId).syncState,
+            .syncing,
+            "Skipping duplicate Swift catch-up must not leave local hostSyncHealthTracker stuck in .syncing"
+        )
+    }
 }
