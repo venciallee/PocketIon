@@ -1864,6 +1864,74 @@ public class WorkspaceAndAutomationStore(
         return if (changed) updated else projects
     }
 
+    /**
+     * Removes projects and automations belonging to deleted or orphaned local host(s)
+     * without touching Cloud projects/automations, and reconciles selection state cleanly.
+     */
+    public fun pruneHostData(
+        instanceUuids: Set<String>,
+        hostnames: Set<String> = emptySet(),
+        remainingHostnames: Set<String> = emptySet(),
+    ) {
+        val cleanUuids = instanceUuids.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val cleanRemainingHostnames = remainingHostnames.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val legacyHostnames = hostnames
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it !in cleanRemainingHostnames }
+            .toSet()
+        if (cleanUuids.isEmpty() && legacyHostnames.isEmpty()) return
+
+        fun matchesOrigin(originUuid: String?, originHostName: String?): Boolean {
+            val u = originUuid?.trim().orEmpty()
+            if (u.isNotEmpty()) return u in cleanUuids
+            val h = originHostName?.trim().orEmpty()
+            return h.isNotEmpty() && h in legacyHostnames
+        }
+
+        _state.update { prev ->
+            val removedProjectIds = linkedSetOf<String>()
+            val keptProjects = ArrayList<ProjectWorkspace>(prev.projects.size)
+            for (proj in prev.projects) {
+                if (proj.runtime != ProjectRuntimeTarget.CLOUD &&
+                    matchesOrigin(proj.originInstanceUuid, proj.hostName)
+                ) {
+                    removedProjectIds.add(proj.id)
+                } else {
+                    keptProjects.add(proj)
+                }
+            }
+            val keptAutomations = prev.automations.filterNot { auto ->
+                val u = auto.originInstanceUuid?.trim().orEmpty()
+                u.isNotEmpty() && u in cleanUuids
+            }
+            if (removedProjectIds.isEmpty() && keptAutomations.size == prev.automations.size) {
+                return@update prev
+            }
+            val nextSelectedProjectId = if (prev.selectedProjectId in removedProjectIds) {
+                keptProjects.firstOrNull { !it.isNoProject }?.id
+                    ?: keptProjects.firstOrNull()?.id
+                    ?: ""
+            } else {
+                prev.selectedProjectId
+            }
+            val keptAutomationIds = keptAutomations.mapTo(HashSet()) { it.id }
+            val nextSelectedAutomationId = if (prev.selectedAutomationId.isNotEmpty() &&
+                prev.selectedAutomationId !in keptAutomationIds
+            ) {
+                keptAutomations.firstOrNull()?.id ?: ""
+            } else {
+                prev.selectedAutomationId
+            }
+            prev.copy(
+                projects = keptProjects,
+                automations = keptAutomations,
+                selectedProjectId = nextSelectedProjectId,
+                selectedAutomationId = nextSelectedAutomationId,
+                homeBranchSelectionByProjectId = prev.homeBranchSelectionByProjectId - removedProjectIds,
+            )
+        }
+    }
+
     private fun recordCapabilityError(message: String) {
         _state.update { it.copy(lastCapabilityError = message) }
         onCapabilityError(message)

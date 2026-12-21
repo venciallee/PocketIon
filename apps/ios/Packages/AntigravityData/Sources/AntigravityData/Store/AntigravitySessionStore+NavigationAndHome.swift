@@ -1822,6 +1822,14 @@ extension AntigravitySessionStore {
             }
         }
 
+        var targetHostnames: Set<String> = []
+        if let name = matchedRelay?.name.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            targetHostnames.insert(name)
+        }
+        if let name = matchedKnown?.hostname.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            targetHostnames.insert(name)
+        }
+
         availableRelayInstances = availableRelayInstances.filter { $0.uuid != cleanId }
         hosts = hosts.filter { $0.instanceId != cleanId }
 
@@ -1875,12 +1883,275 @@ extension AntigravitySessionStore {
             reconcileSelectedHostScopeWithHosts()
         }
 
+        await purgeHostDataAndCaches(
+            instanceUuids: [cleanId],
+            hostnames: targetHostnames
+        )
         await projectionStore.saveKnownHosts(pairedLocalHosts)
         recordConnectionDiagnostic(
             code: "host-deleted",
             detail: "Removed offline host \(cleanId.prefix(8))"
         )
         return true
+    }
+
+    /// Immediately purges in-memory and disk-persisted host shard projections, workspaces,
+    /// projects, summaries, automations, step caches, and per-host metadata for deleted or
+    /// orphaned host(s). Never touches Antigravity Cloud items (`isCloud == true` / `.cloud`).
+    internal func purgeHostDataAndCaches(
+        instanceUuids: Set<String>,
+        hostnames: Set<String> = [],
+        extraHostKeys: Set<String> = []
+    ) async {
+        let cleanUuids = Set(
+            instanceUuids
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )
+        var remainingHostnames: Set<String> = []
+        for h in hosts where !cleanUuids.contains(h.instanceId) {
+            let n = h.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !n.isEmpty { remainingHostnames.insert(n) }
+        }
+        for inst in availableRelayInstances where !cleanUuids.contains(inst.uuid) {
+            let n = inst.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !n.isEmpty { remainingHostnames.insert(n) }
+        }
+        let legacyHostnames = Set(
+            hostnames
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty && !remainingHostnames.contains($0) }
+        )
+
+        var hostKeysToRemove: Set<String> = []
+        for uuid in cleanUuids {
+            hostKeysToRemove.insert("host:\(uuid)")
+        }
+        for hostname in legacyHostnames {
+            hostKeysToRemove.insert("host:\(hostname)")
+        }
+        for key in extraHostKeys {
+            let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty && trimmed != "cloud" {
+                hostKeysToRemove.insert(trimmed)
+            }
+        }
+        guard !cleanUuids.isEmpty || !legacyHostnames.isEmpty || !hostKeysToRemove.isEmpty else {
+            return
+        }
+
+        func matchesOrigin(uuid: String?, hostName: String?) -> Bool {
+            let u = uuid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !u.isEmpty { return cleanUuids.contains(u) }
+            let h = hostName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return !h.isEmpty && legacyHostnames.contains(h)
+        }
+
+        var purgedCascadeIds: Set<String> = []
+        let persistedShards = await projectionStore.loadAllHostProjections()
+        for shard in persistedShards where !shard.isCloud && shard.hostKey != "cloud" {
+            let shardUuid = shard.instanceId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let shardHost = shard.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
+            let matchesShard = hostKeysToRemove.contains(shard.hostKey)
+                || (!shardUuid.isEmpty && cleanUuids.contains(shardUuid))
+                || (shardUuid.isEmpty && !shardHost.isEmpty && legacyHostnames.contains(shardHost))
+            if matchesShard {
+                hostKeysToRemove.insert(shard.hostKey)
+                for s in shard.summaries where !s.isCloud && !s.cascadeId.isEmpty {
+                    purgedCascadeIds.insert(s.cascadeId)
+                }
+            }
+        }
+
+        workspaces = workspaces.filter { ws in
+            ws.isCloud || !matchesOrigin(uuid: ws.originInstanceUuid, hostName: ws.originHostName)
+        }
+        var removedProjectIds: Set<String> = []
+        projects = projects.filter { proj in
+            if proj.runtime != .cloud && matchesOrigin(uuid: proj.originInstanceUuid, hostName: proj.hostName) {
+                removedProjectIds.insert(proj.id)
+                return false
+            }
+            return true
+        }
+        summaries = summaries.filter { s in
+            if !s.isCloud && matchesOrigin(uuid: s.originInstanceUuid, hostName: s.originHostName) {
+                if !s.cascadeId.isEmpty {
+                    purgedCascadeIds.insert(s.cascadeId)
+                }
+                return false
+            }
+            return true
+        }
+        automations = automations.filter { auto in
+            let u = auto.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return u.isEmpty || !cleanUuids.contains(u)
+        }
+
+        for cid in purgedCascadeIds {
+            stepsByCascadeId.removeValue(forKey: cid)
+            lastFailedSendByCascadeId.removeValue(forKey: cid)
+            retryingOutboxByCascadeId.removeValue(forKey: cid)
+            conversationModelConfigs.removeValue(forKey: cid)
+            conversationPermissionPresets.removeValue(forKey: cid)
+        }
+
+        if !activeCascadeId.isEmpty,
+           purgedCascadeIds.contains(where: { AntigravityCloudDetector.matchesCascadeIdentifier($0, activeCascadeId) }) {
+            activeCascadeId = ""
+        }
+
+        if removedProjectIds.contains(selectedProjectId) {
+            selectedProjectId = ""
+            reconcileSelectedProjectForCurrentHostScope()
+        }
+
+        let keysToEvict = cleanUuids.union(legacyHostnames).union(hostKeysToRemove)
+        for key in keysToEvict {
+            summaryRevisionByHostKey.removeValue(forKey: key)
+            confirmedSyncedAtByHostKey.removeValue(forKey: key)
+            cachedSlashCommandsByHostId.removeValue(forKey: key)
+            consecutiveSyncFailuresByHostId.removeValue(forKey: key)
+            lastConfirmedOnlineAtByHostId.removeValue(forKey: key)
+            hostCapabilitiesByKey.removeValue(forKey: key)
+        }
+
+        let unbindKeys = hostKeysToRemove.union(cleanUuids)
+        var passedCascades = false
+        for key in unbindKeys {
+            await projectionStore.unbindHostAndPurgeCache(
+                hostScopeKey: key,
+                cascadeIds: passedCascades ? [] : purgedCascadeIds
+            )
+            passedCascades = true
+        }
+        if !passedCascades && !purgedCascadeIds.isEmpty {
+            await projectionStore.unbindHostAndPurgeCache(hostScopeKey: "", cascadeIds: purgedCascadeIds)
+        }
+
+        let nonFixtureProjects = projects.filter { !Self.esddFixtureProjectIds.contains($0.id) }
+        let nonFixtureSummaries = summaries.filter {
+            !Self.esddFixtureCascadeIds.contains($0.cascadeId) && !isUnsentLocalNewConversation($0.cascadeId)
+        }
+        await projectionStore.saveProjects(nonFixtureProjects)
+        await projectionStore.saveProjectedSummaries(nonFixtureSummaries)
+        await projectionStore.saveAutomations(automations)
+    }
+
+    /// Self-healing cleanup triggered ONLY when an authoritative, non-empty, live Cloud Relay
+    /// `ListInstances` response arrives. Removes stale Cloud Relay host shards and in-memory
+    /// workspaces/projects/summaries/automations for UUIDs absent from `authoritativeInstances`,
+    /// without touching Cloud runtime items, Direct LAN hosts, or offline Relay hosts still
+    /// present in `authoritativeInstances`.
+    internal func pruneOrphanedCloudRelayHostsIfAuthoritative(
+        _ authoritativeInstances: [RelayInstanceInfo]
+    ) async {
+        guard !authoritativeInstances.isEmpty, activeHost.channel == .cloudRelay else {
+            return
+        }
+        let authoritativeUuids = Set(
+            authoritativeInstances
+                .map { $0.uuid.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )
+        guard !authoritativeUuids.isEmpty else { return }
+
+        let directHosts = hosts.filter { $0.channel != .cloudRelay }
+        let directIds = Set(
+            directHosts
+                .map { $0.instanceId.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )
+        let directHostnames = Set(
+            directHosts
+                .map { $0.hostname.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )
+
+        func isProtectedDirectOrDefault(uuid: String, hostname: String, hostKey: String) -> Bool {
+            if hostKey == "cloud" || hostKey == "host:default" { return true }
+            if !uuid.isEmpty {
+                if directIds.contains(uuid) { return true }
+                if uuid == "unpaired" || uuid == "antigravity-cloud" { return true }
+                let lower = uuid.lowercased()
+                if lower.hasPrefix("direct-") || lower.hasPrefix("lan-") || lower.hasPrefix("local-") {
+                    return true
+                }
+            }
+            if !hostname.isEmpty && directHostnames.contains(hostname) { return true }
+            return false
+        }
+
+        var orphanUuids: Set<String> = []
+        var orphanHostnames: Set<String> = []
+        var orphanHostKeys: Set<String> = []
+
+        let persistedShards = await projectionStore.loadAllHostProjections()
+        for shard in persistedShards where !shard.isCloud && shard.hostKey != "cloud" {
+            let shardUuid = shard.instanceId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let shardHost = shard.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !shardUuid.isEmpty, !authoritativeUuids.contains(shardUuid) else { continue }
+            guard !isProtectedDirectOrDefault(uuid: shardUuid, hostname: shardHost, hostKey: shard.hostKey) else { continue }
+            orphanUuids.insert(shardUuid)
+            if !shardHost.isEmpty { orphanHostnames.insert(shardHost) }
+            orphanHostKeys.insert(shard.hostKey)
+        }
+
+        for ws in workspaces where !ws.isCloud {
+            let u = ws.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let h = ws.originHostName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !u.isEmpty, !authoritativeUuids.contains(u) else { continue }
+            guard !isProtectedDirectOrDefault(uuid: u, hostname: h, hostKey: "host:\(u)") else { continue }
+            orphanUuids.insert(u)
+            if !h.isEmpty { orphanHostnames.insert(h) }
+        }
+        for proj in projects where proj.runtime != .cloud {
+            let u = proj.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let h = proj.hostName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !u.isEmpty, !authoritativeUuids.contains(u) else { continue }
+            guard !isProtectedDirectOrDefault(uuid: u, hostname: h, hostKey: "host:\(u)") else { continue }
+            orphanUuids.insert(u)
+            if !h.isEmpty { orphanHostnames.insert(h) }
+        }
+        for s in summaries where !s.isCloud {
+            let u = s.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let h = s.originHostName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !u.isEmpty, !authoritativeUuids.contains(u) else { continue }
+            guard !isProtectedDirectOrDefault(uuid: u, hostname: h, hostKey: "host:\(u)") else { continue }
+            orphanUuids.insert(u)
+            if !h.isEmpty { orphanHostnames.insert(h) }
+        }
+        for auto in automations {
+            let u = auto.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !u.isEmpty, !authoritativeUuids.contains(u) else { continue }
+            guard !isProtectedDirectOrDefault(uuid: u, hostname: "", hostKey: "host:\(u)") else { continue }
+            orphanUuids.insert(u)
+        }
+
+        let staleRelayHostIds = Set(
+            hosts.compactMap { host -> String? in
+                guard host.channel == .cloudRelay else { return nil }
+                let id = host.instanceId.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !id.isEmpty, id != activeHost.instanceId, !authoritativeUuids.contains(id) else {
+                    return nil
+                }
+                return id
+            }
+        )
+        let allOrphanUuids = orphanUuids.union(staleRelayHostIds)
+        guard !allOrphanUuids.isEmpty || !orphanHostKeys.isEmpty else { return }
+        let prunedHosts = hosts.filter { host in
+            !(host.channel == .cloudRelay && allOrphanUuids.contains(host.instanceId) && host.instanceId != activeHost.instanceId)
+        }
+        if prunedHosts.count != hosts.count {
+            hosts = prunedHosts
+        }
+        await purgeHostDataAndCaches(
+            instanceUuids: allOrphanUuids,
+            hostnames: orphanHostnames,
+            extraHostKeys: orphanHostKeys
+        )
+        await projectionStore.saveKnownHosts(pairedLocalHosts)
     }
 
     @discardableResult
@@ -2223,6 +2494,9 @@ extension AntigravitySessionStore {
                 result.relayInstances,
                 latencyMs: result.latencyMs > 0 ? result.latencyMs : lastPingLatencyMs
             )
+            if activeHost.channel == .cloudRelay {
+                await pruneOrphanedCloudRelayHostsIfAuthoritative(result.relayInstances)
+            }
         }
         if result.latencyMs > 0 {
             lastPingLatencyMs = result.latencyMs

@@ -1507,6 +1507,9 @@ extension AntigravitySessionStore {
                 preferredActiveInstance: activeRelayInst,
                 persistKeychainIfChanged: false
             )
+            if !handshake.availableRelayInstances.isEmpty {
+                await pruneOrphanedCloudRelayHostsIfAuthoritative(handshake.availableRelayInstances)
+            }
 
             if let finalRelayApiKey,
                !finalRelayApiKey.isEmpty,

@@ -593,6 +593,29 @@ class AndroidProjectionStorage(
         }
     }
 
+    override suspend fun removeHostShard(hostKey: String) {
+        val cleanKey = hostKey.trim()
+        if (cleanKey.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            lockFor(FILE_HOST_SHARDS).withLock {
+                val existing = readText(FILE_HOST_SHARDS)?.let { raw ->
+                    runCatching { PlatformJson.decodeFromString<List<HostProjectionShard>>(raw) }.getOrNull()
+                }.orEmpty().associateBy { it.hostKey }.toMutableMap()
+                if (existing.remove(cleanKey) != null) {
+                    if (existing.isEmpty()) {
+                        delete(FILE_HOST_SHARDS)
+                    } else {
+                        val sorted = existing.values.sortedWith(
+                            compareByDescending<HostProjectionShard> { it.updatedAtEpochMs }
+                                .thenBy { it.hostKey },
+                        )
+                        writeText(FILE_HOST_SHARDS, PlatformJson.encodeToString(sorted))
+                    }
+                }
+            }
+        }
+    }
+
     override suspend fun loadKnownHosts(): List<RemoteHostInstance> = withContext(Dispatchers.IO) {
         lockFor(FILE_KNOWN_HOSTS).withLock {
             val raw = readText(FILE_KNOWN_HOSTS) ?: return@withLock emptyList()

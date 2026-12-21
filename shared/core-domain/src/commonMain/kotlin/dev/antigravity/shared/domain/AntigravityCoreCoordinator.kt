@@ -2609,11 +2609,24 @@ public class AntigravityCoreCoordinator(
 
     public fun pairedLocalHosts(): List<RemoteHostInstance> {
         val conn = connectionStore.state.value
+        val selectedLocalId = (conn.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id
+        val authoritativeRelayIds = if (conn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+            conn.availableRelayInstances.isNotEmpty()
+        ) {
+            conn.availableRelayInstances.mapTo(HashSet()) { it.uuid }
+        } else {
+            emptySet()
+        }
         val filtered = conn.knownHosts
-            .filter {
-                it.instanceId != "unpaired" &&
-                    it.instanceId != "antigravity-cloud" &&
-                    !it.hostname.equals("cloud", ignoreCase = true)
+            .filter { host ->
+                host.instanceId != "unpaired" &&
+                    host.instanceId != "antigravity-cloud" &&
+                    !host.hostname.equals("cloud", ignoreCase = true) &&
+                    (authoritativeRelayIds.isEmpty() ||
+                        host.channel != RemoteConnectionChannel.CLOUD_RELAY ||
+                        host.instanceId in authoritativeRelayIds ||
+                        host.instanceId == conn.activeHost?.instanceId ||
+                        (selectedLocalId != null && host.instanceId == selectedLocalId))
             }
             .distinctBy { it.instanceId }
         if (filtered.isNotEmpty()) return filtered
@@ -2621,7 +2634,10 @@ public class AntigravityCoreCoordinator(
         if (active != null &&
             active.instanceId != "unpaired" &&
             active.instanceId != "antigravity-cloud" &&
-            !active.hostname.equals("cloud", ignoreCase = true)
+            !active.hostname.equals("cloud", ignoreCase = true) &&
+            (authoritativeRelayIds.isEmpty() ||
+                active.channel != RemoteConnectionChannel.CLOUD_RELAY ||
+                active.instanceId in authoritativeRelayIds)
         ) {
             return listOf(active)
         }
@@ -3155,10 +3171,24 @@ public class AntigravityCoreCoordinator(
      */
     @Throws(Throwable::class)
     public suspend fun deleteOfflineHost(instanceUuid: String): Boolean = withContext(workDispatcher) {
-        connectionStore.deleteOfflineHost(
-            instanceUuid = instanceUuid,
+        val cleanId = instanceUuid.trim()
+        val preDeleteConn = connectionStore.state.value
+        val targetHostnames = linkedSetOf<String>()
+        preDeleteConn.knownHosts.firstOrNull { it.instanceId == cleanId }?.hostname?.trim()
+            ?.takeIf { it.isNotEmpty() }?.let { targetHostnames.add(it) }
+        preDeleteConn.availableRelayInstances.firstOrNull { it.uuid == cleanId }?.name?.trim()
+            ?.takeIf { it.isNotEmpty() }?.let { targetHostnames.add(it) }
+        val deleted = connectionStore.deleteOfflineHost(
+            instanceUuid = cleanId,
             isVerificationMode = isVerificationMode,
         )
+        if (deleted && cleanId.isNotEmpty()) {
+            purgeDeletedHostStateAndCaches(
+                instanceUuids = setOf(cleanId),
+                hostnames = targetHostnames,
+            )
+        }
+        deleted
     }
 
     /**
@@ -3168,7 +3198,176 @@ public class AntigravityCoreCoordinator(
     @Throws(Throwable::class)
     public suspend fun deleteRelayInstance(instanceUuid: String): Unit = withContext(workDispatcher) {
         if (isVerificationMode) return@withContext
-        connectionStore.deleteRelayInstance(instanceUuid)
+        val cleanId = instanceUuid.trim()
+        val preDeleteConn = connectionStore.state.value
+        val targetHostnames = linkedSetOf<String>()
+        preDeleteConn.knownHosts.firstOrNull { it.instanceId == cleanId }?.hostname?.trim()
+            ?.takeIf { it.isNotEmpty() }?.let { targetHostnames.add(it) }
+        preDeleteConn.availableRelayInstances.firstOrNull { it.uuid == cleanId }?.name?.trim()
+            ?.takeIf { it.isNotEmpty() }?.let { targetHostnames.add(it) }
+        connectionStore.deleteRelayInstance(cleanId)
+        if (cleanId.isNotEmpty()) {
+            purgeDeletedHostStateAndCaches(
+                instanceUuids = setOf(cleanId),
+                hostnames = targetHostnames,
+            )
+        }
+    }
+
+    private suspend fun purgeDeletedHostStateAndCaches(
+        instanceUuids: Set<String>,
+        hostnames: Set<String> = emptySet(),
+    ) {
+        val cleanUuids = instanceUuids.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        if (cleanUuids.isEmpty() && hostnames.isEmpty()) return
+        val postConn = connectionStore.state.value
+        val remainingHostnames = linkedSetOf<String>()
+        for (h in postConn.knownHosts) {
+            val name = h.hostname.trim()
+            if (name.isNotEmpty()) remainingHostnames.add(name)
+        }
+        for (inst in postConn.availableRelayInstances) {
+            val name = inst.name.trim()
+            if (name.isNotEmpty()) remainingHostnames.add(name)
+        }
+
+        val pruned = conversationSyncStore.purgeHostData(
+            instanceUuids = cleanUuids,
+            hostnames = hostnames,
+            remainingHostnames = remainingHostnames,
+        )
+        workspaceStore.pruneHostData(
+            instanceUuids = cleanUuids,
+            hostnames = hostnames,
+            remainingHostnames = remainingHostnames,
+        )
+
+        val hostKeysToUnbind = linkedSetOf<String>()
+        hostKeysToUnbind.addAll(pruned.purgedHostKeys)
+        for (uuid in cleanUuids) {
+            hostKeysToUnbind.add("host:$uuid")
+            hostKeysToUnbind.add(uuid)
+        }
+        var unbindCarriedCascades = false
+        for (key in hostKeysToUnbind) {
+            chatStore.unbindHostAndPurgeCache(
+                hostScopeKey = key,
+                cascadeIds = if (!unbindCarriedCascades) pruned.purgedCascadeIds else emptySet(),
+            )
+            unbindCarriedCascades = true
+        }
+        if (!unbindCarriedCascades && pruned.purgedCascadeIds.isNotEmpty()) {
+            chatStore.unbindHostAndPurgeCache(
+                hostScopeKey = "",
+                cascadeIds = pruned.purgedCascadeIds,
+            )
+        }
+
+        val keysToEvict = cleanUuids + hostKeysToUnbind
+        if (keysToEvict.isNotEmpty()) {
+            cachedSlashCommandsByHostId.update { it - keysToEvict }
+            cachedPermissionsByHostId.update { it - keysToEvict }
+            consecutiveLightTimeoutsByHostKey.update { it - keysToEvict }
+            backgroundProjectIndexJobsByHostKey.update { map ->
+                for (k in keysToEvict) map[k]?.cancel()
+                map - keysToEvict
+            }
+            auxiliaryMetadataJobByHostKey.update { map ->
+                for (k in keysToEvict) map[k]?.cancel()
+                map - keysToEvict
+            }
+        }
+        reconcileSelectedProjectForScope(connectionStore.state.value.selectedHostScope)
+    }
+
+    private suspend fun pruneOrphanedCloudRelayHostsIfAuthoritative(
+        authoritativeInstances: List<RelayInstanceInfo>,
+    ) {
+        if (authoritativeInstances.isEmpty()) return
+        val conn = connectionStore.state.value
+        if (conn.activeHost?.channel != RemoteConnectionChannel.CLOUD_RELAY) return
+        val authoritativeUuids = authoritativeInstances.map { it.uuid.trim() }.filter { it.isNotEmpty() }.toSet()
+        if (authoritativeUuids.isEmpty()) return
+        val authoritativeHostnames = authoritativeInstances.map { it.name.trim() }.filter { it.isNotEmpty() }.toSet()
+        val directHosts = conn.knownHosts.filter { it.channel != RemoteConnectionChannel.CLOUD_RELAY }
+        val directIds = directHosts.map { it.instanceId.trim() }.filter { it.isNotEmpty() }.toSet()
+        val directHostnames = directHosts.map { it.hostname.trim() }.filter { it.isNotEmpty() }.toSet()
+
+        connectionStore.pruneOrphanedCloudRelayKnownHosts(authoritativeUuids)
+
+        val pruned = conversationSyncStore.pruneOrphanedCloudRelayHosts(
+            authoritativeRelayUuids = authoritativeUuids,
+            authoritativeRelayHostnames = authoritativeHostnames,
+            activeDirectHostIds = directIds,
+            activeDirectHostnames = directHostnames,
+        )
+
+        fun isProtectedDirectOrDefault(uuid: String, hostname: String): Boolean {
+            if (uuid in directIds || uuid == "unpaired" || uuid == "antigravity-cloud") return true
+            if (uuid.startsWith("direct-", ignoreCase = true) ||
+                uuid.startsWith("lan-", ignoreCase = true) ||
+                uuid.startsWith("local-", ignoreCase = true)
+            ) {
+                return true
+            }
+            return hostname.isNotEmpty() && hostname in directHostnames
+        }
+
+        val wsState = workspaceStore.state.value
+        val wsOrphanUuids = linkedSetOf<String>()
+        for (proj in wsState.projects) {
+            if (proj.runtime == ProjectRuntimeTarget.CLOUD) continue
+            val u = proj.originInstanceUuid?.trim().orEmpty()
+            val h = proj.hostName.trim()
+            if (u.isNotEmpty() && u !in authoritativeUuids && !isProtectedDirectOrDefault(u, h)) {
+                wsOrphanUuids.add(u)
+            }
+        }
+        for (auto in wsState.automations) {
+            val u = auto.originInstanceUuid?.trim().orEmpty()
+            if (u.isNotEmpty() && u !in authoritativeUuids && !isProtectedDirectOrDefault(u, "")) {
+                wsOrphanUuids.add(u)
+            }
+        }
+
+        val allOrphanUuids = pruned.purgedInstanceUuids + wsOrphanUuids
+        if (allOrphanUuids.isEmpty() &&
+            pruned.purgedHostKeys.isEmpty() &&
+            pruned.purgedCascadeIds.isEmpty()
+        ) {
+            return
+        }
+        workspaceStore.pruneHostData(
+            instanceUuids = allOrphanUuids,
+            remainingHostnames = authoritativeHostnames + directHostnames,
+        )
+        val hostKeysToUnbind = linkedSetOf<String>()
+        hostKeysToUnbind.addAll(pruned.purgedHostKeys)
+        for (uuid in allOrphanUuids) {
+            hostKeysToUnbind.add("host:$uuid")
+            hostKeysToUnbind.add(uuid)
+        }
+        var unbindCarriedCascades = false
+        for (key in hostKeysToUnbind) {
+            chatStore.unbindHostAndPurgeCache(
+                hostScopeKey = key,
+                cascadeIds = if (!unbindCarriedCascades) pruned.purgedCascadeIds else emptySet(),
+            )
+            unbindCarriedCascades = true
+        }
+        if (!unbindCarriedCascades && pruned.purgedCascadeIds.isNotEmpty()) {
+            chatStore.unbindHostAndPurgeCache(
+                hostScopeKey = "",
+                cascadeIds = pruned.purgedCascadeIds,
+            )
+        }
+        val keysToEvict = allOrphanUuids + hostKeysToUnbind
+        if (keysToEvict.isNotEmpty()) {
+            cachedSlashCommandsByHostId.update { it - keysToEvict }
+            cachedPermissionsByHostId.update { it - keysToEvict }
+            consecutiveLightTimeoutsByHostKey.update { it - keysToEvict }
+        }
+        reconcileSelectedProjectForScope(connectionStore.state.value.selectedHostScope)
     }
 
     /**
@@ -3476,6 +3675,9 @@ public class AntigravityCoreCoordinator(
                         allowCrossHostPromotion = effectiveScope !is AgentsHostFilterScope.LocalHost,
                         cloudSucceeded = result.cloudSucceeded,
                     )
+                    if (!skipRelayListRefresh && result.availableRelayInstances.isNotEmpty()) {
+                        pruneOrphanedCloudRelayHostsIfAuthoritative(result.availableRelayInstances)
+                    }
                 } else if (result.cloudSucceeded) {
                     connectionStore.syncRelayInstances(
                         instances = emptyList(),
@@ -14201,6 +14403,11 @@ public class AntigravityCoreCoordinator(
             relayTopologyEpoch.update { it + 1L }
         }
         conversationSyncStore.applyHandshake(host, handshake)
+        if (host.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+            handshake.availableRelayInstances.isNotEmpty()
+        ) {
+            pruneOrphanedCloudRelayHostsIfAuthoritative(handshake.availableRelayInstances)
+        }
         if (handshake.summaries.isNotEmpty()) {
             markLaunchResumeMilestone(LaunchResumeTimeline.STAGE_SUMMARY_FIRST_FRAME, host.instanceId)
         }

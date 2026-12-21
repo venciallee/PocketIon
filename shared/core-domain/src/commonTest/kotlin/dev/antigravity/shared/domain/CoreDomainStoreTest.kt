@@ -1438,9 +1438,9 @@ class CoreDomainStoreTest {
                 afterHandshake.isLocalHostOnline(macCUuid, "Old iMac"),
                 "Host absent from authoritative ListInstances must be reported offline",
             )
-            assertFalse(
-                afterHandshake.knownHosts.first { it.instanceId == macCUuid }.isOnline,
-                "Absent cached Cloud Relay host in knownHosts must be marked isOnline=false",
+            assertTrue(
+                afterHandshake.knownHosts.none { it.instanceId == macCUuid },
+                "Absent cached Cloud Relay host must be pruned from knownHosts after authoritative ListInstances",
             )
 
             // 2. Refresh in AllHosts mode when activeHost (MacBook A) goes offline & MacBook B stays online:

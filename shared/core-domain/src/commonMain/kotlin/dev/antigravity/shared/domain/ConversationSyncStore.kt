@@ -3620,6 +3620,258 @@ public class ConversationSyncStore(
         }
     }
 
+    public data class PrunedHostDataResult(
+        public val purgedInstanceUuids: Set<String> = emptySet(),
+        public val purgedHostKeys: Set<String> = emptySet(),
+        public val purgedCascadeIds: Set<String> = emptySet(),
+    )
+
+    /**
+     * Immediately purges all in-memory and disk-persisted host shard projections, workspaces,
+     * projects, summaries, and revision metadata belonging to the given deleted/orphaned host(s).
+     * Never touches Antigravity Cloud items (`isCloud == true` / `ProjectRuntimeTarget.CLOUD`).
+     */
+    @Throws(Throwable::class)
+    public suspend fun purgeHostData(
+        instanceUuids: Set<String>,
+        hostnames: Set<String> = emptySet(),
+        remainingHostnames: Set<String> = emptySet(),
+        extraHostKeys: Set<String> = emptySet(),
+    ): PrunedHostDataResult {
+        val cleanUuids = instanceUuids.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val cleanRemainingHostnames = remainingHostnames.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val legacyHostnames = hostnames
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it !in cleanRemainingHostnames }
+            .toSet()
+
+        val hostKeysToRemove = linkedSetOf<String>()
+        for (uuid in cleanUuids) {
+            hostKeysToRemove.add("host:$uuid")
+        }
+        for (hostname in legacyHostnames) {
+            hostKeysToRemove.add("host:$hostname")
+        }
+        for (key in extraHostKeys) {
+            val trimmed = key.trim()
+            if (trimmed.isNotEmpty() && trimmed != "cloud") {
+                hostKeysToRemove.add(trimmed)
+            }
+        }
+        if (cleanUuids.isEmpty() && legacyHostnames.isEmpty() && hostKeysToRemove.isEmpty()) {
+            return PrunedHostDataResult()
+        }
+
+        fun matchesOrigin(originUuid: String?, originHostName: String?): Boolean {
+            val u = originUuid?.trim().orEmpty()
+            if (u.isNotEmpty()) return u in cleanUuids
+            val h = originHostName?.trim().orEmpty()
+            return h.isNotEmpty() && h in legacyHostnames
+        }
+
+        val purgedCascadeIds = linkedSetOf<String>()
+        val existingShards = try {
+            projectionStorage.loadAllHostShards()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        for (shard in existingShards) {
+            if (shard.isCloud || shard.hostKey == "cloud") continue
+            val shardUuid = shard.instanceId?.trim().orEmpty()
+            val shardHost = shard.hostname.trim()
+            val matchesShard = shard.hostKey in hostKeysToRemove ||
+                (shardUuid.isNotEmpty() && shardUuid in cleanUuids) ||
+                (shardUuid.isEmpty() && shardHost.isNotEmpty() && shardHost in legacyHostnames)
+            if (matchesShard) {
+                hostKeysToRemove.add(shard.hostKey)
+                for (s in shard.summaries) {
+                    if (!s.isCloud && s.cascadeId.isNotBlank()) {
+                        purgedCascadeIds.add(s.cascadeId)
+                    }
+                }
+            }
+        }
+
+        _state.update { prev ->
+            val keptWorkspaces = prev.workspaces.filterNot { ws ->
+                !ws.isCloud && matchesOrigin(ws.originInstanceUuid, ws.originHostName)
+            }
+            val keptProjects = prev.projects.filterNot { proj ->
+                proj.runtime != ProjectRuntimeTarget.CLOUD &&
+                    matchesOrigin(proj.originInstanceUuid, proj.hostName)
+            }
+            val keptSummaries = ArrayList<CascadeSummary>(prev.summaries.size)
+            for (s in prev.summaries) {
+                if (!s.isCloud && matchesOrigin(s.originInstanceUuid, s.originHostName)) {
+                    if (s.cascadeId.isNotBlank()) {
+                        purgedCascadeIds.add(s.cascadeId)
+                    }
+                } else {
+                    keptSummaries.add(s)
+                }
+            }
+            prev.copy(
+                workspaces = keptWorkspaces,
+                projects = keptProjects,
+                summaries = keptSummaries,
+                hydratingCascadeIds = prev.hydratingCascadeIds - purgedCascadeIds,
+                settledEmptyTitleCascadeIds = prev.settledEmptyTitleCascadeIds - purgedCascadeIds,
+                cachedStepCascadeIds = prev.cachedStepCascadeIds - purgedCascadeIds,
+                refreshingScopeKeys = prev.refreshingScopeKeys - hostKeysToRemove,
+                hydratingMetadataHostKeys = prev.hydratingMetadataHostKeys - hostKeysToRemove,
+                confirmedSyncedAtByHostKey = prev.confirmedSyncedAtByHostKey - hostKeysToRemove,
+                summaryRevisionByHostKey = prev.summaryRevisionByHostKey - hostKeysToRemove,
+                workspaceRevisionByHostKey = prev.workspaceRevisionByHostKey - hostKeysToRemove,
+            )
+        }
+
+        if (hostKeysToRemove.isNotEmpty()) {
+            persistRevisionByHostKey.update { it - hostKeysToRemove }
+        }
+        if (purgedCascadeIds.isNotEmpty()) {
+            workerRoutes.update { it - purgedCascadeIds }
+            protectedSummaryExpiryMs.update { it - purgedCascadeIds }
+            pendingPinOverrides.update { it - purgedCascadeIds }
+            pendingUnreadOverrides.update { it - purgedCascadeIds }
+            childWaitingByParentId.update { it - purgedCascadeIds }
+            stepConfirmedWaitingCascadeIds.update { it - purgedCascadeIds }
+            sentConversationRuntimes.update { it - purgedCascadeIds }
+        }
+
+        persistShardsMutex.withLock {
+            for (key in hostKeysToRemove) {
+                try {
+                    projectionStorage.removeHostShard(key)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Best-effort shard cleanup.
+                }
+            }
+        }
+
+        return PrunedHostDataResult(
+            purgedInstanceUuids = cleanUuids,
+            purgedHostKeys = hostKeysToRemove,
+            purgedCascadeIds = purgedCascadeIds,
+        )
+    }
+
+    /**
+     * Self-healing cleanup triggered ONLY when an authoritative, non-empty, live Cloud Relay
+     * `ListInstances` response arrives. Removes stale Cloud Relay host shards and in-memory
+     * workspaces/projects/summaries belonging to UUIDs absent from [authoritativeRelayUuids],
+     * while preserving Cloud runtime items, Direct LAN hosts, and offline Relay hosts that are
+     * still present in [authoritativeRelayUuids].
+     */
+    @Throws(Throwable::class)
+    public suspend fun pruneOrphanedCloudRelayHosts(
+        authoritativeRelayUuids: Set<String>,
+        authoritativeRelayHostnames: Set<String> = emptySet(),
+        activeDirectHostIds: Set<String> = emptySet(),
+        activeDirectHostnames: Set<String> = emptySet(),
+    ): PrunedHostDataResult {
+        val cleanAuthoritativeUuids = authoritativeRelayUuids
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        if (cleanAuthoritativeUuids.isEmpty()) return PrunedHostDataResult()
+
+        val cleanAuthoritativeHostnames = authoritativeRelayHostnames
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        val cleanDirectIds = activeDirectHostIds
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        val cleanDirectHostnames = activeDirectHostnames
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
+        fun isProtectedDirectOrDefault(uuid: String, hostname: String, hostKey: String): Boolean {
+            if (hostKey == "host:default" || hostKey == "cloud") return true
+            if (uuid.isNotEmpty()) {
+                if (uuid in cleanDirectIds) return true
+                if (uuid == "unpaired" || uuid == "antigravity-cloud") return true
+                if (uuid.startsWith("direct-", ignoreCase = true) ||
+                    uuid.startsWith("lan-", ignoreCase = true) ||
+                    uuid.startsWith("local-", ignoreCase = true)
+                ) {
+                    return true
+                }
+            }
+            if (hostname.isNotEmpty() && hostname in cleanDirectHostnames) return true
+            return false
+        }
+
+        val orphanUuids = linkedSetOf<String>()
+        val orphanHostnames = linkedSetOf<String>()
+        val orphanHostKeys = linkedSetOf<String>()
+
+        val existingShards = try {
+            projectionStorage.loadAllHostShards()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        for (shard in existingShards) {
+            if (shard.isCloud || shard.hostKey == "cloud") continue
+            val shardUuid = shard.instanceId?.trim().orEmpty()
+            val shardHost = shard.hostname.trim()
+            if (shardUuid.isEmpty()) continue
+            if (shardUuid in cleanAuthoritativeUuids) continue
+            if (isProtectedDirectOrDefault(shardUuid, shardHost, shard.hostKey)) continue
+            orphanUuids.add(shardUuid)
+            if (shardHost.isNotEmpty()) orphanHostnames.add(shardHost)
+            orphanHostKeys.add(shard.hostKey)
+        }
+
+        val current = _state.value
+        for (ws in current.workspaces) {
+            if (ws.isCloud) continue
+            val u = ws.originInstanceUuid?.trim().orEmpty()
+            val h = ws.originHostName?.trim().orEmpty()
+            if (u.isEmpty() || u in cleanAuthoritativeUuids) continue
+            if (isProtectedDirectOrDefault(u, h, "host:$u")) continue
+            orphanUuids.add(u)
+            if (h.isNotEmpty()) orphanHostnames.add(h)
+        }
+        for (proj in current.projects) {
+            if (proj.runtime == ProjectRuntimeTarget.CLOUD) continue
+            val u = proj.originInstanceUuid?.trim().orEmpty()
+            val h = proj.hostName.trim()
+            if (u.isEmpty() || u in cleanAuthoritativeUuids) continue
+            if (isProtectedDirectOrDefault(u, h, "host:$u")) continue
+            orphanUuids.add(u)
+            if (h.isNotEmpty()) orphanHostnames.add(h)
+        }
+        for (s in current.summaries) {
+            if (s.isCloud) continue
+            val u = s.originInstanceUuid?.trim().orEmpty()
+            val h = s.originHostName?.trim().orEmpty()
+            if (u.isEmpty() || u in cleanAuthoritativeUuids) continue
+            if (isProtectedDirectOrDefault(u, h, "host:$u")) continue
+            orphanUuids.add(u)
+            if (h.isNotEmpty()) orphanHostnames.add(h)
+        }
+
+        if (orphanUuids.isEmpty() && orphanHostKeys.isEmpty()) {
+            return PrunedHostDataResult()
+        }
+
+        return purgeHostData(
+            instanceUuids = orphanUuids,
+            hostnames = orphanHostnames,
+            remainingHostnames = cleanAuthoritativeHostnames + cleanDirectHostnames,
+            extraHostKeys = orphanHostKeys,
+        )
+    }
+
     public companion object {
         public const val STALE_SYNC_RUNNING_COPY_EN: String = "Last synced while running"
         public const val STALE_SYNC_RUNNING_COPY_ZH: String = "上次同步时任务正在运行"

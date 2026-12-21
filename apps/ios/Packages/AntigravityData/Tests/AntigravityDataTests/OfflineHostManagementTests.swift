@@ -139,4 +139,271 @@ final class OfflineHostManagementTests: XCTestCase {
         XCTAssertFalse(store.hosts.contains(where: { $0.instanceId == "uuid-offline" }))
         XCTAssertNil(store.connectionErrorText)
     }
+
+    @MainActor
+    func testDeleteOfflineHostPurgesMemoryDiskAndDoesNotResurrectOnColdLaunch() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("offline-host-purge-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let projectionStore = LocalProjectionStore(storageDirectory: tempDir)
+        let store = AntigravitySessionStore.makeLiveStore(projectionStore: projectionStore)
+        store.isVerificationMode = true
+        let baseEndpoint = store.activeHost.endpointURL
+        let onlineHost = RemoteHostInstance(
+            instanceId: "uuid-online",
+            hostname: "demo-mac",
+            version: "2.42.0",
+            channel: .cloudRelay,
+            endpointURL: baseEndpoint.appendingPathComponent("r/uuid-online"),
+            isOnline: true
+        )
+        let offlineHost = RemoteHostInstance(
+            instanceId: "uuid-offline",
+            hostname: "demo-pc",
+            version: "2.42.0",
+            channel: .cloudRelay,
+            endpointURL: baseEndpoint.appendingPathComponent("r/uuid-offline"),
+            isOnline: false
+        )
+        store.activeHost = onlineHost
+        store.hosts = [onlineHost, offlineHost]
+        store.availableRelayInstances = [
+            RelayInstanceInfo(uuid: "uuid-online", name: "demo-mac", version: "2.42.0", status: .connected),
+            RelayInstanceInfo(uuid: "uuid-offline", name: "demo-pc", version: "2.42.0", status: .disconnected)
+        ]
+
+        let onlineURI = URL(fileURLWithPath: "/demo/online-repo").absoluteString
+        let offlineURI = URL(fileURLWithPath: "/demo/offline-repo").absoluteString
+        let cloudURI = "cloud" + "://cloud-repo"
+
+        let onlineProj = ProjectWorkspace(
+            id: "proj-online",
+            name: "online-repo",
+            pathDisplay: "/demo/online-repo",
+            workspaceUri: onlineURI,
+            runtime: .macBookPro,
+            hostName: "demo-mac",
+            activeBranch: "main",
+            originInstanceUuid: "uuid-online"
+        )
+        let offlineProj = ProjectWorkspace(
+            id: "proj-offline",
+            name: "offline-repo",
+            pathDisplay: "/demo/offline-repo",
+            workspaceUri: offlineURI,
+            runtime: .macBookPro,
+            hostName: "demo-pc",
+            activeBranch: "main",
+            originInstanceUuid: "uuid-offline"
+        )
+        let cloudProj = ProjectWorkspace(
+            id: "proj-cloud",
+            name: "cloud-repo",
+            pathDisplay: "cloud-repo",
+            workspaceUri: cloudURI,
+            runtime: .cloud,
+            hostName: "Antigravity",
+            activeBranch: "main"
+        )
+        let onlineSum = CascadeSummary(
+            cascadeId: "cid-online",
+            title: "Online task",
+            projectSlug: "online-repo",
+            workspaceUri: onlineURI,
+            status: .done,
+            stepCount: 1,
+            statusSubtitle: "Done",
+            originInstanceUuid: "uuid-online",
+            originHostName: "demo-mac"
+        )
+        let offlineSum = CascadeSummary(
+            cascadeId: "cid-offline",
+            title: "Offline task",
+            projectSlug: "offline-repo",
+            workspaceUri: offlineURI,
+            status: .done,
+            stepCount: 1,
+            statusSubtitle: "Done",
+            originInstanceUuid: "uuid-offline",
+            originHostName: "demo-pc"
+        )
+        let cloudSum = CascadeSummary(
+            cascadeId: "cid-cloud",
+            title: "Cloud task",
+            projectSlug: "cloud-repo",
+            workspaceUri: cloudURI,
+            status: .done,
+            stepCount: 1,
+            statusSubtitle: "Done",
+            isCloud: true
+        )
+
+        store.projects = [onlineProj, offlineProj, cloudProj]
+        store.workspaces = [
+            WorkspaceInfo(workspaceUri: onlineProj.workspaceUri, displayName: "online-repo", originInstanceUuid: "uuid-online", originHostName: "demo-mac"),
+            WorkspaceInfo(workspaceUri: offlineProj.workspaceUri, displayName: "offline-repo", originInstanceUuid: "uuid-offline", originHostName: "demo-pc")
+        ]
+        store.summaries = [onlineSum, offlineSum, cloudSum]
+        store.selectedProjectId = "proj-offline"
+        store.activeCascadeId = "cid-offline"
+        let offlineStep = CascadeStep(cascadeId: "cid-offline", stepIndex: 0, type: .userInput, status: .done, userInput: "hello")
+        store.stepsByCascadeId["cid-offline"] = [offlineStep]
+
+        await projectionStore.saveHostProjection(HostProjectionSnapshot(
+            hostKey: "host:uuid-online",
+            instanceId: "uuid-online",
+            hostname: "demo-mac",
+            isCloud: false,
+            summaries: [onlineSum],
+            projects: [onlineProj]
+        ))
+        await projectionStore.saveHostProjection(HostProjectionSnapshot(
+            hostKey: "host:uuid-offline",
+            instanceId: "uuid-offline",
+            hostname: "demo-pc",
+            isCloud: false,
+            summaries: [offlineSum],
+            projects: [offlineProj]
+        ))
+        await projectionStore.saveHostProjection(HostProjectionSnapshot(
+            hostKey: "cloud",
+            instanceId: nil,
+            hostname: "Antigravity",
+            isCloud: true,
+            summaries: [cloudSum],
+            projects: [cloudProj]
+        ))
+        await projectionStore.saveProjectedSteps([offlineStep], for: "cid-offline")
+        await projectionStore.saveProjects(store.projects)
+        await projectionStore.saveProjectedSummaries(store.summaries)
+
+        let deleted = await store.deleteOfflineHost(instanceUuid: "uuid-offline")
+        XCTAssertTrue(deleted)
+
+        // In-memory purge verified
+        XCTAssertFalse(store.projects.contains(where: { $0.originInstanceUuid == "uuid-offline" }))
+        XCTAssertFalse(store.workspaces.contains(where: { $0.originInstanceUuid == "uuid-offline" }))
+        XCTAssertFalse(store.summaries.contains(where: { $0.originInstanceUuid == "uuid-offline" }))
+        XCTAssertNil(store.stepsByCascadeId["cid-offline"])
+        XCTAssertEqual(store.activeCascadeId, "")
+        XCTAssertNotEqual(store.selectedProjectId, "proj-offline")
+        XCTAssertTrue(store.projects.contains(where: { $0.id == "proj-online" }))
+        XCTAssertTrue(store.projects.contains(where: { $0.id == "proj-cloud" }))
+
+        // Disk purge verified
+        let remainingShards = await projectionStore.loadAllHostProjections()
+        XCTAssertFalse(remainingShards.contains(where: { $0.hostKey == "host:uuid-offline" }))
+        let cachedOfflineSteps = await projectionStore.loadProjectedSteps(cascadeId: "cid-offline")
+        XCTAssertTrue(cachedOfflineSteps.isEmpty)
+
+        // Cold-start rehydration must NOT resurrect deleted offline host
+        let coldProjectionStore = LocalProjectionStore(storageDirectory: tempDir)
+        let coldStore = AntigravitySessionStore.makeLiveStore(projectionStore: coldProjectionStore)
+        await coldStore.hydratePersistedHostProjectionsIfNeeded()
+        XCTAssertFalse(coldStore.projects.contains(where: { $0.originInstanceUuid == "uuid-offline" }))
+        XCTAssertFalse(coldStore.summaries.contains(where: { $0.originInstanceUuid == "uuid-offline" }))
+        XCTAssertTrue(coldStore.projects.contains(where: { $0.name == "online-repo" && $0.originInstanceUuid == "uuid-online" }))
+        XCTAssertTrue(coldStore.projects.contains(where: { $0.name == "cloud-repo" && $0.runtime == .cloud }))
+    }
+
+    @MainActor
+    func testOrphanedCloudRelayHostPrunedWhileRetainedOfflineDirectAndCloudSurvive() async {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("orphan-relay-prune-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let projectionStore = LocalProjectionStore(storageDirectory: tempDir)
+        let store = AntigravitySessionStore.makeLiveStore(projectionStore: projectionStore)
+        let baseEndpoint = store.activeHost.endpointURL
+
+        let onlineHost = RemoteHostInstance(
+            instanceId: "uuid-online",
+            hostname: "demo-mac",
+            version: "2.42.0",
+            channel: .cloudRelay,
+            endpointURL: baseEndpoint.appendingPathComponent("r/uuid-online"),
+            isOnline: true
+        )
+        let offlineHost = RemoteHostInstance(
+            instanceId: "uuid-offline",
+            hostname: "demo-pc",
+            version: "2.42.0",
+            channel: .cloudRelay,
+            endpointURL: baseEndpoint.appendingPathComponent("r/uuid-offline"),
+            isOnline: false
+        )
+        let orphanHost = RemoteHostInstance(
+            instanceId: "uuid-orphan",
+            hostname: "demo-orphan",
+            version: "2.42.0",
+            channel: .cloudRelay,
+            endpointURL: baseEndpoint.appendingPathComponent("r/uuid-orphan"),
+            isOnline: false
+        )
+        let directHost = RemoteHostInstance(
+            instanceId: "direct-demo-lan",
+            hostname: "demo-lan",
+            version: "2.42.0",
+            channel: .directHost,
+            endpointURL: baseEndpoint,
+            isOnline: true
+        )
+        let onlineInst = RelayInstanceInfo(uuid: "uuid-online", name: "demo-mac", version: "2.42.0", status: .connected)
+        let offlineInst = RelayInstanceInfo(uuid: "uuid-offline", name: "demo-pc", version: "2.42.0", status: .disconnected)
+
+        store.activeHost = onlineHost
+        store.hosts = [onlineHost, offlineHost, orphanHost, directHost]
+        store.availableRelayInstances = [onlineInst, offlineInst]
+
+        let onlineURI = URL(fileURLWithPath: "/demo/online").absoluteString
+        let offlineURI = URL(fileURLWithPath: "/demo/offline").absoluteString
+        let orphanURI = URL(fileURLWithPath: "/demo/orphan").absoluteString
+        let lanURI = URL(fileURLWithPath: "/demo/lan").absoluteString
+        let cloudURI = "cloud" + "://cloud-repo"
+
+        let onlineProj = ProjectWorkspace(id: "p-online", name: "online-repo", pathDisplay: "/demo/online", workspaceUri: onlineURI, runtime: .macBookPro, hostName: "demo-mac", activeBranch: "main", originInstanceUuid: "uuid-online")
+        let offlineProj = ProjectWorkspace(id: "p-offline", name: "offline-repo", pathDisplay: "/demo/offline", workspaceUri: offlineURI, runtime: .macBookPro, hostName: "demo-pc", activeBranch: "main", originInstanceUuid: "uuid-offline")
+        let orphanProj = ProjectWorkspace(id: "p-orphan", name: "orphan-repo", pathDisplay: "/demo/orphan", workspaceUri: orphanURI, runtime: .macBookPro, hostName: "demo-orphan", activeBranch: "main", originInstanceUuid: "uuid-orphan")
+        let directProj = ProjectWorkspace(id: "p-direct", name: "lan-repo", pathDisplay: "/demo/lan", workspaceUri: lanURI, runtime: .macBookPro, hostName: "demo-lan", activeBranch: "main", originInstanceUuid: "direct-demo-lan")
+        let cloudProj = ProjectWorkspace(id: "p-cloud", name: "cloud-repo", pathDisplay: "cloud-repo", workspaceUri: cloudURI, runtime: .cloud, hostName: "Antigravity", activeBranch: "main")
+
+        let offlineSum = CascadeSummary(cascadeId: "c-offline", title: "Offline retained", projectSlug: "offline-repo", workspaceUri: offlineURI, status: .done, stepCount: 1, statusSubtitle: "Done", originInstanceUuid: "uuid-offline", originHostName: "demo-pc")
+        let orphanSum = CascadeSummary(cascadeId: "c-orphan", title: "Orphan stale", projectSlug: "orphan-repo", workspaceUri: orphanURI, status: .done, stepCount: 1, statusSubtitle: "Done", originInstanceUuid: "uuid-orphan", originHostName: "demo-orphan")
+        let directSum = CascadeSummary(cascadeId: "c-direct", title: "LAN retained", projectSlug: "lan-repo", workspaceUri: lanURI, status: .done, stepCount: 1, statusSubtitle: "Done", originInstanceUuid: "direct-demo-lan", originHostName: "demo-lan")
+        let cloudSum = CascadeSummary(cascadeId: "c-cloud", title: "Cloud retained", projectSlug: "cloud-repo", workspaceUri: cloudURI, status: .done, stepCount: 1, statusSubtitle: "Done", isCloud: true)
+
+        store.projects = [onlineProj, offlineProj, orphanProj, directProj, cloudProj]
+        store.summaries = [offlineSum, orphanSum, directSum, cloudSum]
+
+        await projectionStore.saveHostProjection(HostProjectionSnapshot(hostKey: "host:uuid-online", instanceId: "uuid-online", hostname: "demo-mac", summaries: [], projects: [onlineProj]))
+        await projectionStore.saveHostProjection(HostProjectionSnapshot(hostKey: "host:uuid-offline", instanceId: "uuid-offline", hostname: "demo-pc", summaries: [offlineSum], projects: [offlineProj]))
+        await projectionStore.saveHostProjection(HostProjectionSnapshot(hostKey: "host:uuid-orphan", instanceId: "uuid-orphan", hostname: "demo-orphan", summaries: [orphanSum], projects: [orphanProj]))
+        await projectionStore.saveHostProjection(HostProjectionSnapshot(hostKey: "host:direct-demo-lan", instanceId: "direct-demo-lan", hostname: "demo-lan", summaries: [directSum], projects: [directProj]))
+        await projectionStore.saveHostProjection(HostProjectionSnapshot(hostKey: "cloud", instanceId: nil, hostname: "Antigravity", isCloud: true, summaries: [cloudSum], projects: [cloudProj]))
+
+        // Authoritative ListInstances includes online + disconnected offline host, excludes uuid-orphan
+        await store.pruneOrphanedCloudRelayHostsIfAuthoritative([onlineInst, offlineInst])
+
+        XCTAssertFalse(store.hosts.contains(where: { $0.instanceId == "uuid-orphan" }))
+        XCTAssertFalse(store.projects.contains(where: { $0.id == "p-orphan" }))
+        XCTAssertFalse(store.summaries.contains(where: { $0.cascadeId == "c-orphan" }))
+
+        // Retained online, retained offline (disconnected), Direct LAN, and Cloud all survive
+        XCTAssertTrue(store.projects.contains(where: { $0.id == "p-online" }))
+        XCTAssertTrue(store.projects.contains(where: { $0.id == "p-offline" }))
+        XCTAssertTrue(store.summaries.contains(where: { $0.cascadeId == "c-offline" }))
+        XCTAssertTrue(store.projects.contains(where: { $0.id == "p-direct" }))
+        XCTAssertTrue(store.summaries.contains(where: { $0.cascadeId == "c-direct" }))
+        XCTAssertTrue(store.projects.contains(where: { $0.id == "p-cloud" }))
+        XCTAssertTrue(store.summaries.contains(where: { $0.cascadeId == "c-cloud" }))
+
+        let shardsAfter = await projectionStore.loadAllHostProjections()
+        XCTAssertFalse(shardsAfter.contains(where: { $0.hostKey == "host:uuid-orphan" }))
+        XCTAssertTrue(shardsAfter.contains(where: { $0.hostKey == "host:uuid-offline" }))
+        XCTAssertTrue(shardsAfter.contains(where: { $0.hostKey == "host:direct-demo-lan" }))
+        XCTAssertTrue(shardsAfter.contains(where: { $0.hostKey == "cloud" }))
+    }
 }

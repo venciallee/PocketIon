@@ -3156,6 +3156,43 @@ public class ConnectionDomainStore(
         pruneDeletedHostLocally(cleanId)
     }
 
+    /**
+     * Prunes stale `CLOUD_RELAY` entries absent from an authoritative, non-empty `ListInstances`
+     * roster out of `knownHosts` and persists the updated list so deleted hosts do not linger
+     * on disk across restarts. Never removes Direct LAN hosts or the currently active host.
+     */
+    @Throws(Throwable::class)
+    public suspend fun pruneOrphanedCloudRelayKnownHosts(authoritativeRelayUuids: Set<String>) {
+        val cleanAuthoritative = authoritativeRelayUuids
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        if (cleanAuthoritative.isEmpty()) return
+
+        var hostsToPersist: List<RemoteHostInstance>? = null
+        _state.update { prev ->
+            if (prev.activeHost?.channel != RemoteConnectionChannel.CLOUD_RELAY) return@update prev
+            val activeId = prev.activeHost.instanceId
+            val nextKnownHosts = prev.knownHosts.filterNot { host ->
+                host.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                    host.instanceId !in cleanAuthoritative &&
+                    host.instanceId != activeId
+            }
+            if (nextKnownHosts.size == prev.knownHosts.size) return@update prev
+            hostsToPersist = nextKnownHosts
+            prev.copy(knownHosts = nextKnownHosts)
+        }
+        hostsToPersist?.let { updated ->
+            try {
+                projectionStorage?.saveKnownHosts(updated)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort knownHosts cache persistence.
+            }
+        }
+    }
+
     private suspend fun pruneDeletedHostLocally(cleanId: String) {
         var hostsToPersist: List<RemoteHostInstance>? = null
         var nextScopeToPersist: AgentsHostFilterScope? = null

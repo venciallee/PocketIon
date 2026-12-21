@@ -104,6 +104,7 @@ public object HostProjectionKey {
 public interface ProjectionStoragePort {
     public suspend fun loadAllHostShards(): List<HostProjectionShard>
     public suspend fun saveHostShards(shards: List<HostProjectionShard>)
+    public suspend fun removeHostShard(hostKey: String) {}
     public suspend fun loadKnownHosts(): List<RemoteHostInstance>
     public suspend fun saveKnownHosts(hosts: List<RemoteHostInstance>)
     public suspend fun loadSteps(cascadeId: String): List<CascadeStep>
@@ -157,6 +158,14 @@ public class InMemoryProjectionStorage : ProjectionStoragePort {
             for (shard in shards) {
                 this.shards[shard.hostKey] = shard
             }
+        }
+    }
+
+    override suspend fun removeHostShard(hostKey: String) {
+        val cleanKey = hostKey.trim()
+        if (cleanKey.isEmpty()) return
+        mutex.withLock {
+            this.shards.remove(cleanKey)
         }
     }
 
@@ -447,6 +456,14 @@ public class FileBackedProjectionStorage(
             for (shard in shards) {
                 this.shards[shard.hostKey] = shard
             }
+        }
+    }
+
+    override suspend fun removeHostShard(hostKey: String) {
+        val cleanKey = hostKey.trim()
+        if (cleanKey.isEmpty()) return
+        mutex.withLock {
+            this.shards.remove(cleanKey)
         }
     }
 
