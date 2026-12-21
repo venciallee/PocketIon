@@ -1705,6 +1705,25 @@ public final class AntigravitySessionStore {
     }
     @ObservationIgnored internal var selectedProjectIsFallback: Bool = false
     @ObservationIgnored internal var migratedCascadeIdByDraftId: [String: String] = [:]
+    @ObservationIgnored internal var migratedSourceCascadeIdByNewId: [String: String] = [:]
+
+    /// Returns the previous local/evicted cascade ID when `cascadeId` was migrated in place
+    /// (for example `cas-*` optimistic draft -> server UUID), or `nil` otherwise.
+    public func migratedSourceCascadeId(for cascadeId: String) -> String? {
+        guard !cascadeId.isEmpty else { return nil }
+        return migratedSourceCascadeIdByNewId[cascadeId]
+    }
+
+    /// Returns `true` when `previousId` was migrated in place to `currentId` for the same chat.
+    public func isInPlaceCascadeMigration(from previousId: String, to currentId: String) -> Bool {
+        guard !previousId.isEmpty, !currentId.isEmpty, previousId != currentId else { return false }
+        if migratedSourceCascadeIdByNewId[currentId] == previousId
+            || migratedCascadeIdByDraftId[previousId] == currentId {
+            return true
+        }
+        return sendChainAliasByCascadeId[previousId] != nil
+            && resolveSendChainKey(for: previousId) == resolveSendChainKey(for: currentId)
+    }
 
     /// Returns `true` when an existing local summary should be preserved across summary refreshes
     /// or initial handshakes even if the server's `GetAllCascadeTrajectories` index has not caught up yet

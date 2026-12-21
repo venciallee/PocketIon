@@ -768,7 +768,7 @@ public struct StepMediaAttachment: Codable, Equatable, Hashable, Sendable, Ident
                 preferredLabel = item.label.isEmpty ? localItem.label : item.label
             }
             return StepMediaAttachment(
-                id: (localItem.hasInlineVisualData && item.inlineBase64Data == nil) ? localItem.id : item.id,
+                id: localItem.hasInlineVisualData ? localItem.id : item.id,
                 label: preferredLabel,
                 mimeType: item.mimeType.isEmpty ? localItem.mimeType : item.mimeType,
                 inlineBase64Data: item.inlineBase64Data ?? localItem.inlineBase64Data,
@@ -3565,19 +3565,19 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
     public var id: String {
         switch self {
         case .singleStep(let step, _):
-            return "\(step.id)-\(step.type.rawValue)"
+            return "\(step.displayId)-\(step.type.rawValue)"
         case .evidenceGroupHeader(let groupId, _, _, _, _, _, _):
             return groupId
         case .toolGroup(let key, _, _, _):
             return key
         case .evidenceStepRow(let groupId, let step, _, _):
-            return "\(groupId)-step-\(step.id)"
+            return "\(groupId)-step-\(step.displayId)"
         case .evidenceShowMoreRow(let groupId, _, _):
             return "\(groupId)-show-more"
         case .evidenceLiveStatusRow(let groupId, _, _):
             return "\(groupId)-live-status"
         case .evidenceWaitingRow(let groupId, let step, _):
-            return "\(groupId)-waiting-\(step.id)"
+            return "\(groupId)-waiting-\(step.displayId)"
         }
     }
 

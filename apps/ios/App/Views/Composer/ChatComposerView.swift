@@ -1308,6 +1308,7 @@ public struct ChatComposerView: View {
     private static func cachedThumbnailImage(for chip: ComposerAttachmentChip) -> UIImage? {
         let cacheKey = "\(chip.id):\(chip.byteSize ?? 0)" as NSString
         if let cached = thumbnailImageCache.object(forKey: cacheKey) {
+            AntigravityImageCache.cacheThumbnail(cached, itemId: chip.id, uri: nil)
             return cached
         }
         guard let b64 = chip.inlineBase64Data,
@@ -1320,6 +1321,7 @@ public struct ChatComposerView: View {
             return nil
         }
         thumbnailImageCache.setObject(thumbImage, forKey: cacheKey)
+        AntigravityImageCache.cacheThumbnail(thumbImage, itemId: chip.id, uri: nil)
         return thumbImage
     }
     #endif

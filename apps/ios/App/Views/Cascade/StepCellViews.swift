@@ -2995,6 +2995,8 @@ public struct CascadeStepCellView: View {
     public let precomputedHasWorkspace: Bool?
     public let precomputedLatestConversationalStepIndex: Int?
     public let precomputedLastUserStepIndex: Int?
+    public let precomputedIsHistoricalFork: Bool?
+    public let precomputedIsLastUserStep: Bool?
     public let showAssistantFooter: Bool
     public let isLatestAssistantReply: Bool
     public let onRequestRevert: (() -> Void)?
@@ -3010,6 +3012,8 @@ public struct CascadeStepCellView: View {
         precomputedHasWorkspace: Bool? = nil,
         precomputedLatestConversationalStepIndex: Int? = nil,
         precomputedLastUserStepIndex: Int? = nil,
+        precomputedIsHistoricalFork: Bool? = nil,
+        precomputedIsLastUserStep: Bool? = nil,
         showAssistantFooter: Bool = true,
         isLatestAssistantReply: Bool = true,
         onRequestRevert: (() -> Void)? = nil
@@ -3022,6 +3026,8 @@ public struct CascadeStepCellView: View {
         self.precomputedHasWorkspace = precomputedHasWorkspace
         self.precomputedLatestConversationalStepIndex = precomputedLatestConversationalStepIndex
         self.precomputedLastUserStepIndex = precomputedLastUserStepIndex
+        self.precomputedIsHistoricalFork = precomputedIsHistoricalFork
+        self.precomputedIsLastUserStep = precomputedIsLastUserStep
         self.showAssistantFooter = showAssistantFooter
         self.isLatestAssistantReply = isLatestAssistantReply
         self.onRequestRevert = onRequestRevert
@@ -3081,9 +3087,15 @@ public struct CascadeStepCellView: View {
                     if step.stepIndex == failed.stepIndex { return failed }
                     let trimmedStep = step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     let trimmedFailed = failed.message.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let lastUserIdx = precomputedLastUserStepIndex
-                        ?? store.stepsByCascadeId[step.cascadeId]?.last(where: { $0.type == .userInput })?.stepIndex
-                    if step.stepIndex == lastUserIdx && !trimmedFailed.isEmpty && trimmedStep == trimmedFailed {
+                    let isLastUser: Bool = {
+                        if let precomputedIsLastUserStep {
+                            return precomputedIsLastUserStep
+                        }
+                        let lastUserIdx = precomputedLastUserStepIndex
+                            ?? store.stepsByCascadeId[step.cascadeId]?.last(where: { $0.type == .userInput })?.stepIndex
+                        return step.stepIndex == lastUserIdx
+                    }()
+                    if isLastUser && !trimmedFailed.isEmpty && trimmedStep == trimmedFailed {
                         return failed
                     }
                     return nil
@@ -3152,6 +3164,9 @@ public struct CascadeStepCellView: View {
                                     ? ForkConversationResult.availableTargets(hasWorkspace: hasWorkspace)
                                     : []
                                 let isHistoricalFork: Bool = {
+                                    if let precomputedIsHistoricalFork {
+                                        return precomputedIsHistoricalFork
+                                    }
                                     if let latestIdx = precomputedLatestConversationalStepIndex {
                                         return step.stepIndex < latestIdx
                                     }

@@ -1526,11 +1526,12 @@ public struct CascadeChatViewController: View {
             let isTargetHostOnline,
             let isCloudConversation,
             let hasWorkspace,
-            let latestConversationalStepIndex,
-            let lastUserStepIndex,
+            let isHistoricalFork,
+            let isLastUserStepForFailedMatch,
             let isForkingConversation,
             let showAssistantFooter,
-            let isLatestAssistantReply
+            let isLatestAssistantReply,
+            _
         ):
             CascadeStepCellView(
                 store: store,
@@ -1539,8 +1540,8 @@ public struct CascadeChatViewController: View {
                 isCloudConversation: isCloudConversation,
                 isTrailingItem: isTrailingItem,
                 precomputedHasWorkspace: hasWorkspace,
-                precomputedLatestConversationalStepIndex: latestConversationalStepIndex,
-                precomputedLastUserStepIndex: lastUserStepIndex,
+                precomputedIsHistoricalFork: isHistoricalFork,
+                precomputedIsLastUserStep: isLastUserStepForFailedMatch,
                 showAssistantFooter: showAssistantFooter,
                 isLatestAssistantReply: isLatestAssistantReply,
                 onRequestRevert: {
@@ -2340,6 +2341,14 @@ public struct CascadeChatViewController: View {
                                         let isFirstRow = (row.id == firstRenderedRowId)
                                         switch row {
                                         case .singleStep(let step, let isTrailingItem):
+                                            let showFooter = assistantFooterEligibleStepIds.contains(step.id)
+                                            let isLatestReply = step.id == latestAssistantReplyStepId
+                                            let isHistoricalFork = showFooter && isLatestReply && step.stepIndex < latestConversationalStepIndex
+                                            let isLastUserStepForFailedMatch = store.activeFailedSend != nil
+                                                && step.type == .userInput
+                                                && step.stepIndex == lastUserStepIndex
+                                            let isAgentReplyInCurrentTurn = CascadeTimelineCompleteness.isAgentReplyBodyStep(step)
+                                                && (isLatestReply || lastUserStepIndex == nil || step.stepIndex > lastUserStepIndex!)
                                             entries.append(
                                                 .singleStep(
                                                     step: step,
@@ -2349,11 +2358,12 @@ public struct CascadeChatViewController: View {
                                                     isTargetHostOnline: isCurrentTargetHostOnline,
                                                     isCloudConversation: isActiveSessionCloud,
                                                     hasWorkspace: activeWorkspaceHasUri,
-                                                    latestConversationalStepIndex: latestConversationalStepIndex,
-                                                    lastUserStepIndex: lastUserStepIndex,
+                                                    isHistoricalFork: isHistoricalFork,
+                                                    isLastUserStepForFailedMatch: isLastUserStepForFailedMatch,
                                                     isForkingConversation: store.isForkingConversation,
-                                                    showAssistantFooter: assistantFooterEligibleStepIds.contains(step.id),
-                                                    isLatestAssistantReply: step.id == latestAssistantReplyStepId
+                                                    showAssistantFooter: showFooter,
+                                                    isLatestAssistantReply: isLatestReply,
+                                                    isAgentReplyInCurrentTurn: isAgentReplyInCurrentTurn
                                                 )
                                             )
                                         case .evidenceGroupHeader(
@@ -2530,6 +2540,7 @@ public struct CascadeChatViewController: View {
                                 })?.id
                                 ChatTimelineCollectionView(
                                     cascadeId: store.activeCascadeId,
+                                    migratedFromCascadeId: store.migratedSourceCascadeId(for: store.activeCascadeId),
                                     selectionGeneration: store.chatSelectionGeneration,
                                     entries: timelineEntries,
                                     renderFingerprint: timelineRenderFingerprint,
@@ -2711,6 +2722,14 @@ public struct CascadeChatViewController: View {
                         .task(id: store.activeCascadeId) {
                             guard !isStaticESDDFixtureView else { return }
                             let targetCascadeId = store.activeCascadeId
+                            if store.isInPlaceCascadeMigration(from: anchoredCascadeId, to: targetCascadeId) {
+                                anchoredCascadeId = targetCascadeId
+                                if !hasSettledInitialScroll {
+                                    hasSettledInitialScroll = true
+                                    scrollBookkeeping.hasSettledInitialScrollSnapshot = true
+                                }
+                                return
+                            }
                             guard anchoredCascadeId != targetCascadeId else {
                                 if !hasSettledInitialScroll {
                                     hasSettledInitialScroll = true
@@ -3247,35 +3266,47 @@ public struct CascadeChatViewController: View {
         if !isStaticESDDFixtureView && draftState.draftText != store.composerDraftText {
             draftState.draftText = store.composerDraftText
         }
-        isTurnStopped = false
-        isHostInfoPopoverPresented = false
-        isChatMenuPopoverPresented = false
-        didCopyHostPathInPopover = false
-        draftState.isMentionPopupDismissed = false
-        pendingRevertStep = nil
-        scrollBookkeeping.cancelAllTasks()
-        isLoadingOlderMessages = false
-        isPullRefreshing = false
-        isTimelineContentScrollable = true
-        scrollBookkeeping.isUserScrolling = false
-        scrollBookkeeping.isScrollPhaseIdle = true
-        scrollBookkeeping.isAutoScrollPinnedSnapshot = true
-        store.isAutoScrollPinnedToBottom = true
-        scrollOverlayState.isLiveLineVisible = false
-        if windowStateCascadeId != store.activeCascadeId {
+        let isMigratedInPlace = store.isInPlaceCascadeMigration(
+            from: windowStateCascadeId,
+            to: store.activeCascadeId
+        ) || store.isInPlaceCascadeMigration(
+            from: anchoredCascadeId,
+            to: store.activeCascadeId
+        )
+        if isMigratedInPlace {
             windowStateCascadeId = store.activeCascadeId
-            anchoredTopItemId = nil
-            anchoredHiddenPrefixCount = 0
-            hiddenSuffixCount = 0
-            lastTotalDisplayItemCount = 0
-        }
-        if anchoredCascadeId != store.activeCascadeId {
-            hasSettledInitialScroll = false
-            scrollBookkeeping.hasSettledInitialScrollSnapshot = false
-            scrollBookkeeping.initialSettleSnapCount = 0
-            if store.displayItems.isEmpty {
-                scrollOverlayState.isContentOccludedBelowComposer = false
-                scrollBookkeeping.latestScrollLayoutSnapshot = .empty
+            anchoredCascadeId = store.activeCascadeId
+        } else {
+            isTurnStopped = false
+            isHostInfoPopoverPresented = false
+            isChatMenuPopoverPresented = false
+            didCopyHostPathInPopover = false
+            draftState.isMentionPopupDismissed = false
+            pendingRevertStep = nil
+            scrollBookkeeping.cancelAllTasks()
+            isLoadingOlderMessages = false
+            isPullRefreshing = false
+            isTimelineContentScrollable = true
+            scrollBookkeeping.isUserScrolling = false
+            scrollBookkeeping.isScrollPhaseIdle = true
+            scrollBookkeeping.isAutoScrollPinnedSnapshot = true
+            store.isAutoScrollPinnedToBottom = true
+            scrollOverlayState.isLiveLineVisible = false
+            if windowStateCascadeId != store.activeCascadeId {
+                windowStateCascadeId = store.activeCascadeId
+                anchoredTopItemId = nil
+                anchoredHiddenPrefixCount = 0
+                hiddenSuffixCount = 0
+                lastTotalDisplayItemCount = 0
+            }
+            if anchoredCascadeId != store.activeCascadeId {
+                hasSettledInitialScroll = false
+                scrollBookkeeping.hasSettledInitialScrollSnapshot = false
+                scrollBookkeeping.initialSettleSnapCount = 0
+                if store.displayItems.isEmpty {
+                    scrollOverlayState.isContentOccludedBelowComposer = false
+                    scrollBookkeeping.latestScrollLayoutSnapshot = .empty
+                }
             }
         }
         if (store.hasPairedBackend || store.isLiveBackendConnected)
@@ -5839,11 +5870,12 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         isTargetHostOnline: Bool,
         isCloudConversation: Bool,
         hasWorkspace: Bool,
-        latestConversationalStepIndex: Int?,
-        lastUserStepIndex: Int?,
+        isHistoricalFork: Bool,
+        isLastUserStepForFailedMatch: Bool,
         isForkingConversation: Bool,
         showAssistantFooter: Bool,
-        isLatestAssistantReply: Bool
+        isLatestAssistantReply: Bool,
+        isAgentReplyInCurrentTurn: Bool
     )
     case evidenceGroupHeader(
         groupId: String,
@@ -5903,20 +5935,20 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         switch self {
         case .historyTopStatusSlot:
             return Self.historyTopStatusSlotId
-        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _):
-            return "\(step.id)-\(step.type.rawValue)"
+        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, _):
+            return "\(step.displayId)-\(step.type.rawValue)"
         case .evidenceGroupHeader(let groupId, _, _, _, _, _, _, _, _, _, _):
             return groupId
         case .toolGroup(let key, _, _, _):
             return key
         case .evidenceStepRow(let groupId, let step, _, _, _, _):
-            return "\(groupId)-step-\(step.id)"
+            return "\(groupId)-step-\(step.displayId)"
         case .evidenceShowMoreRow(let groupId, _, _):
             return "\(groupId)-show-more"
         case .evidenceLiveStatusRow(let groupId, _, _):
             return "\(groupId)-live-status"
         case .evidenceWaitingRow(let groupId, let step, _):
-            return "\(groupId)-waiting-\(step.id)"
+            return "\(groupId)-waiting-\(step.displayId)"
         case .subagentBlockedHeader:
             return "chat-subagent-blocked-header"
         case .subagentWaiting(let step):
@@ -5958,7 +5990,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return .evidenceStepRow
         case .subagentWaiting, .queuedInlineSection:
             return .interactiveOrSpecial
-        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _):
+        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, _):
             if step.isWaitingForUser || step.effectiveRequestedInteraction != nil {
                 return .interactiveOrSpecial
             }
@@ -6253,6 +6285,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
 
     func update(
         cascadeId: String,
+        migratedFromCascadeId: String?,
         selectionGeneration: UInt64,
         entries: [ChatTimelineEntry],
         renderFingerprint: Int,
@@ -6290,7 +6323,10 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         syncRefreshControl(isEnabled: isPullToRefreshEnabled)
 
         let isFirstUpdate = lastCascadeId.isEmpty
-        let didSwitchCascade = (cascadeId != lastCascadeId)
+        let isInPlaceMigration = !isFirstUpdate
+            && cascadeId != lastCascadeId
+            && migratedFromCascadeId == lastCascadeId
+        let didSwitchCascade = (cascadeId != lastCascadeId) && !isInPlaceMigration
         let didChangeSelection = didSwitchCascade || (selectionGeneration != lastSelectionGeneration)
         if didChangeSelection {
             reportedFirstRowVisible = false
@@ -6324,6 +6360,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         // when unrelated store updates (e.g. summaries reconnect, keyboard frames, loading pills)
         // re-invoke `updateUIViewController` without altering the active timeline.
         if !didSwitchCascade
+            && !isInPlaceMigration
             && !didRequestExplicitScroll
             && !currentItemIds.isEmpty
             && renderFingerprint == lastRenderFingerprint
@@ -6356,7 +6393,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 }
             case .evidenceStepRow:
                 hasContentEntry = true
-            case .singleStep(let step, _, _, _, _, _, _, _, let lastUserStepIndex, _, _, let isLatestAssistantReply):
+            case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, let isAgentReplyInCurrentTurn):
                 hasContentEntry = true
                 let hasBody = CascadeTimelineCompleteness.hasReadableBodyStep(step)
                 if hasBody {
@@ -6365,11 +6402,8 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 } else if step.hasReadableConversationText {
                     hasReadableContentEntry = true
                 }
-                if CascadeTimelineCompleteness.isAgentReplyBodyStep(step) {
-                    let isInCurrentTurn = isLatestAssistantReply || lastUserStepIndex == nil || step.stepIndex > lastUserStepIndex!
-                    if isInCurrentTurn {
-                        hasLatestReplyEntry = true
-                    }
+                if isAgentReplyInCurrentTurn {
+                    hasLatestReplyEntry = true
                 }
                 if step.isErrorMessageStep || step.status == .error || step.status == .cancelled {
                     hasTerminalOutcomeEntry = true
@@ -6778,7 +6812,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                     reportedVisibleContent = true
                     onFirstVisibleContent?(lastCascadeId)
                 }
-            case .singleStep(let step, _, _, _, _, _, _, _, let lastUserStepIndex, _, _, let isLatestAssistantReply):
+            case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, let isAgentReplyInCurrentTurn):
                 if !reportedFirstRowVisible {
                     reportedFirstRowVisible = true
                     onVisibilityMilestone?(lastCascadeId, "visible")
@@ -6796,12 +6830,9 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                     reportedReadableContent = true
                     onFirstReadableContent?(lastCascadeId)
                 }
-                if !reportedLatestReplyVisible && CascadeTimelineCompleteness.isAgentReplyBodyStep(step) {
-                    let isInCurrentTurn = isLatestAssistantReply || lastUserStepIndex == nil || step.stepIndex > lastUserStepIndex!
-                    if isInCurrentTurn {
-                        reportedLatestReplyVisible = true
-                        onVisibilityMilestone?(lastCascadeId, "latestReplyVisible")
-                    }
+                if !reportedLatestReplyVisible && isAgentReplyInCurrentTurn {
+                    reportedLatestReplyVisible = true
+                    onVisibilityMilestone?(lastCascadeId, "latestReplyVisible")
                 }
                 if !reportedTerminalOutcomeVisible && (step.isErrorMessageStep || step.status == .error || step.status == .cancelled) {
                     reportedTerminalOutcomeVisible = true
@@ -6915,7 +6946,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
               let id = dataSource?.itemIdentifier(for: path),
               let entry = entriesById[id] else { return nil }
         switch entry {
-        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _),
+        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, _),
              .evidenceStepRow(_, let step, _, _, _, _),
              .evidenceWaitingRow(_, let step, _):
             return step.stepIndex
@@ -7059,6 +7090,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
 
 private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRepresentable {
     let cascadeId: String
+    let migratedFromCascadeId: String?
     let selectionGeneration: UInt64
     let entries: [ChatTimelineEntry]
     let renderFingerprint: Int
@@ -7139,6 +7171,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
         onAttachController(uiViewController)
         uiViewController.update(
             cascadeId: cascadeId,
+            migratedFromCascadeId: migratedFromCascadeId,
             selectionGeneration: selectionGeneration,
             entries: entries,
             renderFingerprint: renderFingerprint,

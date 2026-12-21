@@ -572,7 +572,7 @@ public data class StepMediaAttachment(
                         r.label.ifBlank { l.label }
                     }
                     r.copy(
-                        id = if (l.hasInlineVisualData && r.inlineBase64Data == null) l.id else r.id,
+                        id = if (l.hasInlineVisualData) l.id else r.id,
                         label = preferredLabel,
                         mimeType = r.mimeType.ifBlank { l.mimeType },
                         inlineBase64Data = r.inlineBase64Data ?: l.inlineBase64Data,

@@ -1843,6 +1843,7 @@ extension AntigravitySessionStore {
         displayItemsCacheByCascadeId.removeAll()
         stepsStreamingDigestCacheByCascadeId.removeAll()
         migratedCascadeIdByDraftId.removeAll()
+        migratedSourceCascadeIdByNewId.removeAll()
         selectedProjectIsFallback = false
         networkMonitor.stop()
         hasPairedBackend = false

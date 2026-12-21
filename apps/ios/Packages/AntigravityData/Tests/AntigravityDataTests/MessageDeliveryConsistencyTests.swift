@@ -1108,6 +1108,98 @@ final class MessageDeliveryConsistencyTests: XCTestCase {
         XCTAssertEqual(fp1, fp2)
         XCTAssertFalse(fp1!.contains("hello"))
     }
+
+    // MARK: - Section 12: Send & Steer Timeline Identity and Media Stability
+
+    func testTimelineRowIdStaysStableAcrossSteerStepIndexShiftsAndDraftMigration() {
+        let draftCid = "cas-draft-steer"
+        let serverCid = "uuid-server-steer"
+        let optimisticSteer = CascadeStep(
+            cascadeId: draftCid,
+            stepIndex: 5,
+            type: .userInput,
+            status: .done,
+            userInput: "Also check the photos",
+            deliveryStrategy: .nextInvocation,
+            clientMessageId: "msg-steer-stable",
+            localDisplayId: "msg-steer-stable",
+            isOptimisticLocal: true
+        )
+        let rowBefore = CascadeTimelineRow.singleStep(optimisticSteer, isTrailingItem: true)
+        XCTAssertEqual(rowBefore.id, "msg-steer-stable-\(CortexStepType.userInput.rawValue)")
+
+        // Simulate agent emitting intermediate tool steps while Steer shifts stepIndex 5 -> 7
+        var shiftedPending = optimisticSteer
+        shiftedPending.stepIndex = 7
+        let rowShifted = CascadeTimelineRow.singleStep(shiftedPending, isTrailingItem: true)
+        XCTAssertEqual(rowShifted.id, rowBefore.id)
+
+        // Simulate draft cascadeId migration + server echo at stepIndex 8
+        let confirmedSteer = CascadeStep(
+            cascadeId: serverCid,
+            stepIndex: 8,
+            type: .userInput,
+            status: .done,
+            userInput: "Also check the photos",
+            deliveryStrategy: .nextInvocation,
+            clientMessageId: "msg-steer-stable",
+            localDisplayId: "msg-steer-stable",
+            isOptimisticLocal: false
+        )
+        let rowConfirmed = CascadeTimelineRow.singleStep(confirmedSteer, isTrailingItem: false)
+        XCTAssertEqual(rowConfirmed.id, rowBefore.id)
+    }
+
+    func testMediaAttachmentMergePreservesLocalIdEvenWhenRemoteEchoesInlineDataAndUri() {
+        let localPhoto = StepMediaAttachment(
+            id: "local-chip-uuid-1",
+            label: "photo-1.png",
+            mimeType: "image/png",
+            inlineBase64Data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            thumbnailBase64Data: nil,
+            uri: nil
+        )
+        let remoteEchoPhoto = StepMediaAttachment(
+            id: "server-media-0",
+            label: "photo-1.png",
+            mimeType: "image/png",
+            inlineBase64Data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==",
+            thumbnailBase64Data: "tiny-thumb",
+            uri: "file:///Users/dev/demo/photo-1.png"
+        )
+
+        let merged = StepMediaAttachment.mergeAttachmentLists(remote: [remoteEchoPhoto], local: [localPhoto])
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged[0].id, "local-chip-uuid-1", "Local media id must survive echo so thumbnail views never remount")
+        XCTAssertEqual(merged[0].uri, "file:///Users/dev/demo/photo-1.png")
+        XCTAssertEqual(merged[0].thumbnailBase64Data, "tiny-thumb")
+    }
+
+    @MainActor
+    func testMigrateCascadeSessionRecordsInPlaceMigrationSourceForZeroReloadTimeline() {
+        let store = makeTestStore()
+        let draftId = "cas-optimistic-1"
+        let serverId = "server-uuid-1"
+        store.stepsByCascadeId[draftId] = [
+            CascadeStep(
+                cascadeId: draftId,
+                stepIndex: 0,
+                type: .userInput,
+                status: .done,
+                userInput: "hello",
+                clientMessageId: "msg-draft-1",
+                localDisplayId: "msg-draft-1",
+                isOptimisticLocal: true
+            )
+        ]
+        store.activeCascadeId = draftId
+
+        XCTAssertFalse(store.isInPlaceCascadeMigration(from: draftId, to: serverId))
+        store.migrateCascadeSession(from: draftId, to: serverId)
+        XCTAssertEqual(store.migratedSourceCascadeId(for: serverId), draftId)
+        XCTAssertTrue(store.isInPlaceCascadeMigration(from: draftId, to: serverId))
+        XCTAssertFalse(store.isInPlaceCascadeMigration(from: "other-chat", to: serverId))
+    }
 }
 
 private struct SeededRandom {

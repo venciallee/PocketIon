@@ -1683,6 +1683,7 @@ extension AntigravitySessionStore {
     internal func migrateCascadeSession(from oldId: String, to newId: String, fallbackSteps: [CascadeStep]? = nil) {
         guard !newId.isEmpty, oldId != newId else { return }
         aliasSendChain(from: oldId, to: newId)
+        migratedSourceCascadeIdByNewId[newId] = oldId
         if oldId.hasPrefix("cas-") && !newId.hasPrefix("cas-") {
             migratedCascadeIdByDraftId[oldId] = newId
         }
