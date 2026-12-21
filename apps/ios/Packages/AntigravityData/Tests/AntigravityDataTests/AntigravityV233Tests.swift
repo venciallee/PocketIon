@@ -1663,6 +1663,122 @@ final class AntigravityV233Tests: XCTestCase {
         XCTAssertEqual(store.selectedModelConfig.modelId, "MODEL_PLACEHOLDER_M42")
     }
 
+    func testPartitionPrimaryAndExtraModelsStrictlyPreservesServerClientModelSortsOrder() throws {
+        let rawPayload: [String: JSONValue] = [
+            "clientModelSorts": .array([
+                .object([
+                    "name": .string("recommended"),
+                    "groups": .array([
+                        .object([
+                            "modelLabels": .array([
+                                .string("Gemini Neon (High)"),
+                                .string("Gemini Neon (Low)"),
+                                .string("Gemini Carbon (High)"),
+                                .string("Gemini Carbon (Medium)"),
+                                .string("Gemini Helium (High)"),
+                                .string("Gemini Helium (Low)"),
+                                .string("Gemini Hydrogen (High)"),
+                                .string("Gemini Hydrogen (Medium)"),
+                                .string("Claude Opus 5.5 (High)"),
+                                .string("Claude Opus 5.5 (Medium)"),
+                                .string("Claude Sonnet 5.5 (High)"),
+                                .string("Claude Sonnet 5.5 (Medium)"),
+                                .string("GPT-OSS 120B (Medium)")
+                            ])
+                        ])
+                    ])
+                ])
+            ]),
+            "clientModelConfigs": .array([
+                .object([
+                    "label": .string("Claude Opus 5.5 (High)"),
+                    "modelOrAlias": .object(["model": .string("MODEL_PLACEHOLDER_M61")])
+                ]),
+                .object([
+                    "label": .string("Claude Opus 5.5 (Medium)"),
+                    "modelOrAlias": .object(["model": .string("MODEL_PLACEHOLDER_M60")])
+                ]),
+                .object([
+                    "label": .string("Gemini Helium (High)"),
+                    "modelOrAlias": .object(["model": .string("MODEL_PLACEHOLDER_M55")])
+                ]),
+                .object([
+                    "label": .string("Gemini Helium (Low)"),
+                    "modelOrAlias": .object(["model": .string("MODEL_PLACEHOLDER_M54")])
+                ]),
+                .object([
+                    "label": .string("Orchestrator (Neon)"),
+                    "modelOrAlias": .object(["alias": .string("ORCHESTRATOR_NEON")]),
+                    "isOrchestrator": .bool(true)
+                ]),
+                .object([
+                    "label": .string("GPT-OSS 120B (Medium)"),
+                    "modelOrAlias": .object(["model": .string("MODEL_OPENAI_GPT_OSS_120B_MEDIUM")])
+                ]),
+                .object([
+                    "label": .string("Claude Sonnet 5.5 (High)"),
+                    "modelOrAlias": .object(["model": .string("MODEL_PLACEHOLDER_M63")])
+                ]),
+                .object([
+                    "label": .string("Claude Sonnet 5.5 (Medium)"),
+                    "modelOrAlias": .object(["model": .string("MODEL_PLACEHOLDER_M62")])
+                ]),
+                .object([
+                    "label": .string("Gemini Hydrogen (High)"),
+                    "modelOrAlias": .object(["model": .string("MODEL_PLACEHOLDER_M57")])
+                ]),
+                .object([
+                    "label": .string("Gemini Hydrogen (Medium)"),
+                    "modelOrAlias": .object(["model": .string("MODEL_PLACEHOLDER_M56")])
+                ]),
+                .object([
+                    "label": .string("Gemini Carbon (High)"),
+                    "modelOrAlias": .object(["model": .string("MODEL_PLACEHOLDER_M53")])
+                ]),
+                .object([
+                    "label": .string("Gemini Carbon (Medium)"),
+                    "modelOrAlias": .object(["model": .string("MODEL_PLACEHOLDER_M52")])
+                ]),
+                .object([
+                    "label": .string("Gemini Neon (High)"),
+                    "modelOrAlias": .object(["model": .string("MODEL_PLACEHOLDER_M51")]),
+                    "isRecommended": .bool(true)
+                ]),
+                .object([
+                    "label": .string("Gemini Neon (Low)"),
+                    "modelOrAlias": .object(["model": .string("MODEL_PLACEHOLDER_M50")])
+                ]),
+                .object([
+                    "label": .string("Locked Ultra Model"),
+                    "modelOrAlias": .object(["model": .string("MODEL_LOCKED_ULTRA")]),
+                    "disabled": .bool(true)
+                ])
+            ])
+        ]
+
+        let slice = try XCTUnwrap(AntigravityRPCClient.parseClientModelConfigsResponse(rawPayload))
+        let partitioned = CascadeModelConfig.partitionPrimaryAndExtraModels(slice.models)
+
+        XCTAssertEqual(
+            partitioned.primary.map(\.displayName),
+            [
+                "Gemini Neon",
+                "Gemini Carbon",
+                "Gemini Helium",
+                "Gemini Hydrogen",
+                "Claude Opus 5.5",
+                "Claude Sonnet 5.5"
+            ]
+        )
+        XCTAssertEqual(partitioned.extra.map(\.displayName), ["GPT-OSS 120B (Medium)"])
+
+        // Deduplicates duplicate modelIds while preserving exact input order
+        let neon = try XCTUnwrap(slice.models.first(where: { $0.displayName == "Gemini Neon" }))
+        let deduped = CascadeModelConfig.partitionPrimaryAndExtraModels([neon] + slice.models)
+        XCTAssertEqual(deduped.primary.map(\.modelId), partitioned.primary.map(\.modelId))
+        XCTAssertEqual(deduped.extra.map(\.modelId), partitioned.extra.map(\.modelId))
+    }
+
     // MARK: - TC-27: Real-Time Bilingual Localization, Synchronous Frame 0 Hydration & Race Protection
 
     @MainActor

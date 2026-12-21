@@ -585,4 +585,125 @@ class ModelCatalogGroupingTest {
         assertFalse(offlineResult.isFromLiveServer)
         assertEquals(CascadeModelConfig.liveDefaultCatalog, offlineResult.models)
     }
+
+    @Test
+    fun partitionPrimaryAndExtraModelsStrictlyPreservesServerClientModelSortsOrder() {
+        val payload = Json.parseToJsonElement(
+            """
+            {
+              "clientModelSorts": [
+                {
+                  "name": "recommended",
+                  "groups": [
+                    {
+                      "modelLabels": [
+                        "Gemini Neon (High)",
+                        "Gemini Neon (Low)",
+                        "Gemini Carbon (High)",
+                        "Gemini Carbon (Medium)",
+                        "Gemini Helium (High)",
+                        "Gemini Helium (Low)",
+                        "Gemini Hydrogen (High)",
+                        "Gemini Hydrogen (Medium)",
+                        "Claude Opus 5.5 (High)",
+                        "Claude Opus 5.5 (Medium)",
+                        "Claude Sonnet 5.5 (High)",
+                        "Claude Sonnet 5.5 (Medium)",
+                        "GPT-OSS 120B (Medium)"
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "clientModelConfigs": [
+                {
+                  "label": "Claude Opus 5.5 (High)",
+                  "modelOrAlias": { "model": "MODEL_PLACEHOLDER_M61" }
+                },
+                {
+                  "label": "Claude Opus 5.5 (Medium)",
+                  "modelOrAlias": { "model": "MODEL_PLACEHOLDER_M60" }
+                },
+                {
+                  "label": "Gemini Helium (High)",
+                  "modelOrAlias": { "model": "MODEL_PLACEHOLDER_M55" }
+                },
+                {
+                  "label": "Gemini Helium (Low)",
+                  "modelOrAlias": { "model": "MODEL_PLACEHOLDER_M54" }
+                },
+                {
+                  "label": "Orchestrator (Neon)",
+                  "modelOrAlias": { "alias": "ORCHESTRATOR_NEON" },
+                  "isOrchestrator": true
+                },
+                {
+                  "label": "GPT-OSS 120B (Medium)",
+                  "modelOrAlias": { "model": "MODEL_OPENAI_GPT_OSS_120B_MEDIUM" }
+                },
+                {
+                  "label": "Claude Sonnet 5.5 (High)",
+                  "modelOrAlias": { "model": "MODEL_PLACEHOLDER_M63" }
+                },
+                {
+                  "label": "Claude Sonnet 5.5 (Medium)",
+                  "modelOrAlias": { "model": "MODEL_PLACEHOLDER_M62" }
+                },
+                {
+                  "label": "Gemini Hydrogen (High)",
+                  "modelOrAlias": { "model": "MODEL_PLACEHOLDER_M57" }
+                },
+                {
+                  "label": "Gemini Hydrogen (Medium)",
+                  "modelOrAlias": { "model": "MODEL_PLACEHOLDER_M56" }
+                },
+                {
+                  "label": "Gemini Carbon (High)",
+                  "modelOrAlias": { "model": "MODEL_PLACEHOLDER_M53" }
+                },
+                {
+                  "label": "Gemini Carbon (Medium)",
+                  "modelOrAlias": { "model": "MODEL_PLACEHOLDER_M52" }
+                },
+                {
+                  "label": "Gemini Neon (High)",
+                  "modelOrAlias": { "model": "MODEL_PLACEHOLDER_M51" },
+                  "isRecommended": true
+                },
+                {
+                  "label": "Gemini Neon (Low)",
+                  "modelOrAlias": { "model": "MODEL_PLACEHOLDER_M50" }
+                },
+                {
+                  "label": "Locked Ultra Model",
+                  "modelOrAlias": { "model": "MODEL_LOCKED_ULTRA" },
+                  "disabled": true
+                }
+              ]
+            }
+            """.trimIndent(),
+        ).jsonObject
+
+        val slice = assertNotNull(V233RpcPayloadCodec.parseClientModelConfigsResponse(payload))
+        val (primary, extra) = CascadeModelConfig.partitionPrimaryAndExtraModels(slice.models)
+
+        assertEquals(
+            listOf(
+                "Gemini Neon",
+                "Gemini Carbon",
+                "Gemini Helium",
+                "Gemini Hydrogen",
+                "Claude Opus 5.5",
+                "Claude Sonnet 5.5",
+            ),
+            primary.map { it.displayName },
+        )
+        assertEquals(listOf("GPT-OSS 120B (Medium)"), extra.map { it.displayName })
+
+        // Deduplicates duplicate modelIds while preserving exact input order
+        val withDuplicate = listOf(slice.models.first { it.displayName == "Gemini Neon" }) + slice.models
+        val (dedupedPrimary, dedupedExtra) = CascadeModelConfig.partitionPrimaryAndExtraModels(withDuplicate)
+        assertEquals(primary.map { it.modelId }, dedupedPrimary.map { it.modelId })
+        assertEquals(extra.map { it.modelId }, dedupedExtra.map { it.modelId })
+    }
 }
