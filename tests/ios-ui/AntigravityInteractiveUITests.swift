@@ -1792,7 +1792,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         }
         // Toggle Pin -> reopen menu and verify it flips to Unpin, then open Artifacts (first row of `•••`) and close cleanly
         if pinButton.exists {
-            pinButton.tap()
+            tapChatMenuItem(pinButton, menuProbe: renameMenuItem)
             XCTAssertTrue(waitForNonExistence(renameMenuItem, timeout: 3))
             chatMoreButton.tap()
             XCTAssertTrue(
@@ -1805,7 +1805,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
             artifactsMenuItem.waitForExistence(timeout: 4),
             "Artifacts entry must be the first row of the chat overflow menu"
         )
-        artifactsMenuItem.tap()
+        tapChatMenuItem(artifactsMenuItem, menuProbe: renameMenuItem)
         let overviewSheet = app.descendants(matching: .any)["sheet_conversation_overview"].firstMatch
         XCTAssertTrue(
             overviewSheet.waitForExistence(timeout: 5),
@@ -3856,6 +3856,16 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.5))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5))
         start.press(forDuration: 0.02, thenDragTo: end)
+    }
+
+    /// Taps a row of the chat `•••` menu, retrying once if the menu is still open afterwards.
+    /// Live store updates rebuild the open SwiftUI `Menu`, which can drop a synthesized tap;
+    /// every assertion after the tap still has to pass.
+    private func tapChatMenuItem(_ item: XCUIElement, menuProbe: XCUIElement) {
+        item.tap()
+        if !waitForNonExistence(menuProbe, timeout: 2), item.exists, item.isHittable {
+            item.tap()
+        }
     }
 
     private func waitForNonExistence(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
