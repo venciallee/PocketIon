@@ -1023,6 +1023,9 @@ public struct AutomationEditSheetView: View {
     private func saveChanges() {
         let id = targetAutomationId
         let repeatsCombined = "\(selectedRepeat) · \(selectedTimeLabel)"
+        let matchedLocalId = store.projects.first(where: {
+            $0.runtime != .cloud && !$0.isNoProject && ($0.name == selectedProjectSlug || $0.id == selectedProjectSlug)
+        })?.localProjectId
         Task {
             _ = await store.updateAutomation(
                 automationId: id,
@@ -1030,6 +1033,7 @@ public struct AutomationEditSheetView: View {
                 prompt: promptText,
                 cronExpression: cronForSelection,
                 projectSlug: selectedProjectSlug,
+                projectId: matchedLocalId,
                 modelArg: selectedModelArg
             )
             if let idx = store.automations.firstIndex(where: { $0.id == id }) {

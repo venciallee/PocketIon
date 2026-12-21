@@ -991,7 +991,8 @@ public actor AntigravityRPCClient {
         case "SendUserCascadeMessage", "StartCascade", "HandleCascadeUserInteraction",
              "CancelCascadeInvocation", "RequestAgentStatePageUpdate",
              "DeleteCascadeTrajectory", "RenameCascade", "UpdateConversationAnnotations",
-             "LoadTrajectory":
+             "LoadTrajectory",
+             "ManageSidecar", "CreateTrigger", "UpdateTrigger", "RunTrigger", "DeleteTrigger":
             return true
         default:
             return false

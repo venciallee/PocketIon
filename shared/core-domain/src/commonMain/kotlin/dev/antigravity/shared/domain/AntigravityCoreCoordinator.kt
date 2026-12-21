@@ -9295,6 +9295,114 @@ public class AntigravityCoreCoordinator(
         }
 
     @Throws(Throwable::class)
+    public suspend fun createAutomationRemote(
+        displayName: String,
+        prompt: String,
+        cronExpression: String,
+        projectSlug: String,
+        projectId: String? = null,
+        allProjects: Boolean = false,
+        modelArg: String? = null,
+        description: String = "",
+        enableImmediately: Boolean = true,
+        instanceUuidOverride: String? = null,
+    ): AutomationItem? =
+        withContext(workDispatcher) {
+            val client = awaitActiveClientIfConnecting() ?: return@withContext null
+            client.createAutomationStructured(
+                displayName = displayName,
+                prompt = prompt,
+                cronExpression = cronExpression,
+                projectSlug = projectSlug,
+                projectId = projectId,
+                allProjects = allProjects,
+                modelArg = modelArg,
+                description = description,
+                enableImmediately = enableImmediately,
+                instanceUuidOverride = instanceUuidOverride,
+            )
+        }
+
+    @Throws(Throwable::class)
+    public suspend fun triggerAutomationNowRemote(
+        automationId: String,
+        instanceUuidOverride: String? = null,
+    ): Boolean =
+        withContext(workDispatcher) {
+            val client = awaitActiveClientIfConnecting() ?: return@withContext false
+            client.triggerAutomationNow(
+                automationId = automationId,
+                instanceUuidOverride = instanceUuidOverride,
+            )
+            true
+        }
+
+    @Throws(Throwable::class)
+    public suspend fun fetchSidecarRunRecords(
+        sidecarId: String,
+        instanceUuidOverride: String? = null,
+    ): List<dev.antigravity.shared.model.AutomationRunRecord>? =
+        withContext(workDispatcher) {
+            val client = awaitActiveClientIfConnecting() ?: return@withContext null
+            client.fetchSidecarRunRecords(
+                sidecarId = sidecarId,
+                instanceUuidOverride = instanceUuidOverride,
+            )
+        }
+
+    /**
+     * Triggers an automation immediately at P0 priority and runs a targeted single-automation
+     * fast poll, then refreshes conversation summaries quietly once the new run is recorded.
+     */
+    @Throws(Throwable::class)
+    public suspend fun runAutomationNow(
+        automationId: String,
+        followUpPollDelaysMs: List<Long> = WorkspaceAndAutomationStore.DEFAULT_RUN_NOW_POLL_DELAYS_MS,
+    ) {
+        notifyUserTaskDispatched()
+        val rpc = if (isVerificationMode) null else connectionStore.activeClient()
+        workspaceStore.runAutomationNow(
+            client = rpc,
+            automationId = automationId,
+            followUpPollDelaysMs = followUpPollDelaysMs,
+            onRunDetected = {
+                try {
+                    refreshWorkspacesAndSummaries(skipRelayListRefresh = true)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Best-effort background summary refresh after automation run starts
+                }
+            },
+        )
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun retryAutomationRun(
+        automationId: String,
+        runId: String,
+        followUpPollDelaysMs: List<Long> = WorkspaceAndAutomationStore.DEFAULT_RUN_NOW_POLL_DELAYS_MS,
+    ) {
+        notifyUserTaskDispatched()
+        val rpc = if (isVerificationMode) null else connectionStore.activeClient()
+        workspaceStore.retryAutomationRun(
+            client = rpc,
+            automationId = automationId,
+            runId = runId,
+            followUpPollDelaysMs = followUpPollDelaysMs,
+            onRunDetected = {
+                try {
+                    refreshWorkspacesAndSummaries(skipRelayListRefresh = true)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Best-effort background summary refresh after automation retry starts
+                }
+            },
+        )
+    }
+
+    @Throws(Throwable::class)
     public suspend fun refreshAutomations(
         silent: Boolean = false,
         includeAllOnlineLocalHosts: Boolean? = null,

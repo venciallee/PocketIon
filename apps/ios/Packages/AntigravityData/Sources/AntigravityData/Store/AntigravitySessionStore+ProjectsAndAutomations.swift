@@ -1900,19 +1900,27 @@ extension AntigravitySessionStore {
             guard let result = try await automationsTask else {
                 return
             }
+            // Commit automations and clear the loading spinner immediately once the list arrives,
+            // so a slow `ListTriggerOptions` probe never holds the Automations UI hostage.
+            let reconciled = Self.reconcileAutomations(result.items, with: summaries)
+            automations = reconciled
+            automationsErrorText = nil
+            isAutomationsAuthExpired = false
+            lastAutomationsSyncAt = Date()
+            if !silent {
+                isLoadingAutomations = false
+            }
+            let storeRef = projectionStore
+            Task {
+                await storeRef.saveAutomations(reconciled)
+            }
             var fetchedOptions = await optionsTask
             if fetchedOptions == nil, result.usedClientFallback, engineRef != nil, let clientRef {
                 fetchedOptions = await Self.fetchClientCloudTriggerAuthStateBestEffort(client: clientRef)
             }
-            let reconciled = Self.reconcileAutomations(result.items, with: summaries)
-            automations = reconciled
             if let fetchedOptions {
                 cloudTriggerAuthState = fetchedOptions
             }
-            automationsErrorText = nil
-            isAutomationsAuthExpired = false
-            lastAutomationsSyncAt = Date()
-            await projectionStore.saveAutomations(reconciled)
         } catch where Self.isAutomationCancellationError(error) {
             return
         } catch {
@@ -2219,10 +2227,20 @@ extension AntigravitySessionStore {
         automationPromptDraft = ""
         automationsErrorText = nil
 
-        let isLive = (hasPairedBackend || isLiveBackendConnected) && rpcClient != nil
+        let isLive = (hasPairedBackend || isLiveBackendConnected) && (kmpEngine?.hasActiveBackendClient == true || rpcClient != nil)
         let snapshot = automations
         let storeRef = projectionStore
+        let engineRef = kmpEngine
         let clientRef = rpcClient
+        let targetOriginUuid: String? = {
+            if case .localHost(let id, _) = selectedHostScope {
+                let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty && trimmed != "unpaired" && trimmed != "auto" {
+                    return trimmed
+                }
+            }
+            return nil
+        }()
         if isLive {
             isMutatingAutomation = true
         }
@@ -2235,19 +2253,38 @@ extension AntigravitySessionStore {
             defer {
                 self?.isMutatingAutomation = false
             }
-            guard let clientRef else { return }
             do {
-                let created = try await clientRef.createAutomation(
-                    displayName: parsed.displayName,
-                    prompt: parsed.prompt,
-                    cronExpression: parsed.cronExpression,
-                    projectSlug: slug,
-                    projectId: nil,
-                    allProjects: slug == "All projects",
-                    modelArg: nil,
-                    description: "\(parsed.humanScheduleLabel): \(parsed.prompt)",
-                    enableImmediately: true
-                )
+                let created: AutomationItem
+                if let engineRef, engineRef.hasActiveBackendClient,
+                   let kmpCreated = try await engineRef.createAutomation(
+                       displayName: parsed.displayName,
+                       prompt: parsed.prompt,
+                       cronExpression: parsed.cronExpression,
+                       projectSlug: slug,
+                       projectId: nil,
+                       allProjects: slug == "All projects",
+                       modelArg: nil,
+                       description: "\(parsed.humanScheduleLabel): \(parsed.prompt)",
+                       enableImmediately: true,
+                       instanceUuidOverride: targetOriginUuid
+                   ) {
+                    created = kmpCreated
+                } else if let clientRef {
+                    created = try await clientRef.createAutomation(
+                        displayName: parsed.displayName,
+                        prompt: parsed.prompt,
+                        cronExpression: parsed.cronExpression,
+                        projectSlug: slug,
+                        projectId: nil,
+                        allProjects: slug == "All projects",
+                        modelArg: nil,
+                        description: "\(parsed.humanScheduleLabel): \(parsed.prompt)",
+                        enableImmediately: true,
+                        instanceUuidOverride: targetOriginUuid
+                    )
+                } else {
+                    return
+                }
                 guard let self else { return }
                 if let idx = self.automations.firstIndex(where: { $0.id == optimisticId }) {
                     self.automations[idx] = created
@@ -2255,8 +2292,11 @@ extension AntigravitySessionStore {
                     self.automations.insert(created, at: 0)
                 }
                 self.automationsErrorText = nil
-                await storeRef.saveAutomations(self.automations)
-                await self.refreshAutomations(silent: true, isScreenVisible: true)
+                let updatedSnapshot = self.automations
+                Task { @MainActor [weak self] in
+                    await storeRef.saveAutomations(updatedSnapshot)
+                    await self?.refreshAutomations(silent: true, isScreenVisible: true)
+                }
             } catch {
                 guard let self else { return }
                 self.automations.removeAll { $0.id == optimisticId }
@@ -2278,7 +2318,8 @@ extension AntigravitySessionStore {
         allProjects: Bool = false,
         modelArg: String? = nil,
         description: String = "",
-        enableImmediately: Bool = true
+        enableImmediately: Bool = true,
+        instanceUuidOverride: String? = nil
     ) async -> Bool {
         let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2289,7 +2330,20 @@ extension AntigravitySessionStore {
         }
 
         automationsErrorText = nil
-        let isLive = (hasPairedBackend || isLiveBackendConnected) && rpcClient != nil
+        let effectiveTargetUuid: String? = {
+            if let explicit = instanceUuidOverride?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !explicit.isEmpty, explicit != "unpaired", explicit != "auto" {
+                return explicit
+            }
+            if case .localHost(let id, _) = selectedHostScope {
+                let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty && trimmed != "unpaired" && trimmed != "auto" {
+                    return trimmed
+                }
+            }
+            return nil
+        }()
+        let isLive = (hasPairedBackend || isLiveBackendConnected) && (kmpEngine?.hasActiveBackendClient == true || rpcClient != nil)
         if !isLive {
             let humanSched = AutomationScheduleCodec.humanReadableSchedule(from: trimmedCron)
             let modelBadge = AutomationScheduleCodec.formatModelBadge(modelArg ?? "Flash")
@@ -2316,27 +2370,55 @@ extension AntigravitySessionStore {
             return true
         }
 
-        guard let client = rpcClient else { return false }
+        let engineRef = kmpEngine
+        let clientRef = rpcClient
+        guard (engineRef?.hasActiveBackendClient == true) || clientRef != nil else { return false }
         isMutatingAutomation = true
         defer { isMutatingAutomation = false }
 
         do {
-            let created = try await client.createAutomation(
-                displayName: trimmedName,
-                prompt: trimmedPrompt,
-                cronExpression: trimmedCron,
-                projectSlug: projectSlug,
-                projectId: projectId,
-                allProjects: allProjects,
-                modelArg: modelArg,
-                description: description,
-                enableImmediately: enableImmediately
-            )
+            let created: AutomationItem
+            if let engineRef, engineRef.hasActiveBackendClient,
+               let kmpCreated = try await engineRef.createAutomation(
+                   displayName: trimmedName,
+                   prompt: trimmedPrompt,
+                   cronExpression: trimmedCron,
+                   projectSlug: projectSlug,
+                   projectId: projectId,
+                   allProjects: allProjects,
+                   modelArg: modelArg,
+                   description: description,
+                   enableImmediately: enableImmediately,
+                   instanceUuidOverride: effectiveTargetUuid
+               ) {
+                created = kmpCreated
+            } else if let clientRef {
+                created = try await clientRef.createAutomation(
+                    displayName: trimmedName,
+                    prompt: trimmedPrompt,
+                    cronExpression: trimmedCron,
+                    projectSlug: projectSlug,
+                    projectId: projectId,
+                    allProjects: allProjects,
+                    modelArg: modelArg,
+                    description: description,
+                    enableImmediately: enableImmediately,
+                    instanceUuidOverride: effectiveTargetUuid
+                )
+            } else {
+                return false
+            }
             automations.removeAll { $0.id == created.id }
             automations.insert(created, at: 0)
             automationsErrorText = nil
-            await projectionStore.saveAutomations(automations)
-            await refreshAutomations(silent: true, isScreenVisible: true)
+            // Dismiss the Create sheet immediately once the authoritative write succeeds;
+            // persist cache and reconcile full list quietly in the background.
+            let snapshot = automations
+            let storeRef = projectionStore
+            Task { @MainActor [weak self] in
+                await storeRef.saveAutomations(snapshot)
+                await self?.refreshAutomations(silent: true, isScreenVisible: true)
+            }
             return true
         } catch {
             recordAutomationError(error)
@@ -2409,9 +2491,13 @@ extension AntigravitySessionStore {
                 automations[idx].nextRunText = AutomationScheduleCodec.nextFireDescription(from: trimmedCron)
             }
         }
-        await projectionStore.saveAutomations(automations)
-        if isLive {
-            await refreshAutomations(silent: true, isScreenVisible: true)
+        let snapshot = automations
+        let storeRef = projectionStore
+        Task { @MainActor [weak self] in
+            await storeRef.saveAutomations(snapshot)
+            if isLive {
+                await self?.refreshAutomations(silent: true, isScreenVisible: true)
+            }
         }
         return true
     }
@@ -2420,6 +2506,11 @@ extension AntigravitySessionStore {
         guard let idx = automations.firstIndex(where: { $0.id == automationId }) else { return }
         notifyUserTaskDispatched()
         let previous = automations[idx]
+        let baselineTopRun = previous.recentRuns.first(where: { $0.status != .starting })
+        let baselineTopRunId = baselineTopRun?.id
+        let baselineCascadeId = previous.lastRunCascadeId ?? baselineTopRun?.cascadeId
+        let baselineRunCount = previous.recentRuns.filter { $0.status != .starting }.count
+
         let startingRun = AutomationRunRecord(
             id: "starting-\(automationId)",
             status: .starting,
@@ -2435,30 +2526,60 @@ extension AntigravitySessionStore {
         automations[idx].recentRuns = [startingRun] + withoutStaleStarting
         automationsErrorText = nil
 
-        let isLive = (hasPairedBackend || isLiveBackendConnected) && rpcClient != nil
+        let engineRef = kmpEngine
+        let clientRef = rpcClient
+        let isLive = (hasPairedBackend || isLiveBackendConnected) && (engineRef?.hasActiveBackendClient == true || clientRef != nil)
         let snapshot = automations
         let storeRef = projectionStore
-        let clientRef = rpcClient
         let originUuid = previous.originInstanceUuid
+        let pollDelays = automationRunNowPollDelaysSeconds
         let entry = OutboxEntry(cascadeId: automationId, kind: .automationTrigger, messageText: "ManageSidecar:RUN_NOW")
 
         Task { [weak self] in
-            await storeRef.enqueueOutbox(entry)
-            await storeRef.saveAutomations(snapshot)
-            guard isLive, let clientRef else { return }
+            // Persist optimistic state & outbox concurrently so disk I/O never delays the P0 Run RPC.
+            async let persistTask: Void = {
+                await storeRef.enqueueOutbox(entry)
+                await storeRef.saveAutomations(snapshot)
+            }()
+            guard isLive else {
+                _ = await persistTask
+                return
+            }
             do {
-                try await clientRef.triggerAutomationNow(
-                    automationId: automationId,
-                    instanceUuidOverride: originUuid
-                )
+                let dispatchedViaKmp: Bool
+                if let engineRef, engineRef.hasActiveBackendClient {
+                    dispatchedViaKmp = try await engineRef.triggerAutomationNow(
+                        automationId: automationId,
+                        instanceUuidOverride: originUuid
+                    )
+                } else {
+                    dispatchedViaKmp = false
+                }
+                if !dispatchedViaKmp {
+                    guard let clientRef else {
+                        _ = await persistTask
+                        return
+                    }
+                    try await clientRef.triggerAutomationNow(
+                        automationId: automationId,
+                        instanceUuidOverride: originUuid
+                    )
+                }
+                _ = await persistTask
                 await storeRef.removeOutboxEntry(id: entry.id)
-                // Follow up briefly so newly spawned conversation links to `lastRunCascadeId`.
-                try? await Task.sleep(nanoseconds: 1_800_000_000)
-                await self?.refreshAutomations(silent: true, isScreenVisible: true)
-                await self?.refreshWorkspacesAndSummaries()
-                try? await Task.sleep(nanoseconds: 3_500_000_000)
-                await self?.refreshAutomations(silent: true, isScreenVisible: true)
+
+                // Fast targeted single-automation poll: for local sidecars, poll ONLY
+                // `GetSidecarEvents(sidecarId)` (1 tiny RPC) instead of full multi-host refreshes.
+                await self?.pollTriggeredAutomationRun(
+                    automationId: automationId,
+                    originUuid: originUuid,
+                    baselineTopRunId: baselineTopRunId,
+                    baselineCascadeId: baselineCascadeId,
+                    baselineRunCount: baselineRunCount,
+                    pollDelaysSeconds: pollDelays
+                )
             } catch {
+                _ = await persistTask
                 guard let self else { return }
                 await storeRef.removeOutboxEntry(id: entry.id)
                 if let currentIdx = self.automations.firstIndex(where: { $0.id == automationId }) {
@@ -2468,6 +2589,133 @@ extension AntigravitySessionStore {
                 await storeRef.saveAutomations(self.automations)
             }
         }
+    }
+
+    private func pollTriggeredAutomationRun(
+        automationId: String,
+        originUuid: String?,
+        baselineTopRunId: String?,
+        baselineCascadeId: String?,
+        baselineRunCount: Int,
+        pollDelaysSeconds: [TimeInterval]
+    ) async {
+        guard !pollDelaysSeconds.isEmpty else { return }
+        let isCloudTrigger = DirectOnePlatformCodec.isCloudTriggerAutomationId(
+            automationId,
+            originInstanceUuid: originUuid
+        )
+        let engineRef = kmpEngine
+        let clientRef = rpcClient
+        var detected = false
+
+        for delaySec in pollDelaysSeconds {
+            if delaySec > 0 {
+                do {
+                    try await Task.sleep(nanoseconds: UInt64(delaySec * 1_000_000_000.0))
+                } catch {
+                    return
+                }
+            }
+            guard !Task.isCancelled else { return }
+
+            if !isCloudTrigger {
+                let runs: [AutomationRunRecord]
+                if let engineRef, engineRef.hasActiveBackendClient,
+                   let kmpRuns = try? await engineRef.fetchSidecarRunRecords(
+                       sidecarId: automationId,
+                       instanceUuidOverride: originUuid
+                   ) {
+                    runs = kmpRuns
+                } else if let clientRef,
+                          let events = try? await clientRef.getSidecarEvents(
+                              sidecarId: automationId,
+                              instanceUuidOverride: originUuid,
+                              timeoutInterval: 4.5
+                          ) {
+                    runs = AntigravityRPCClient.buildRecentRunRecords(
+                        sidecarId: automationId,
+                        events: events,
+                        now: Date()
+                    )
+                } else {
+                    continue
+                }
+                let top = runs.first
+                let hasNewRun = top != nil && (
+                    top?.id != baselineTopRunId
+                        || (top?.cascadeId != nil && top?.cascadeId != baselineCascadeId)
+                        || runs.count > baselineRunCount
+                )
+                if hasNewRun, let latest = top {
+                    applyTargetedSidecarRuns(automationId: automationId, runs: runs, latest: latest)
+                    detected = true
+                    break
+                }
+            } else {
+                await refreshAutomations(silent: true, isScreenVisible: true)
+                if let updated = automations.first(where: { $0.id == automationId }) {
+                    let top = updated.recentRuns.first(where: { $0.status != .starting })
+                    let hasNewRun = top != nil && (
+                        top?.id != baselineTopRunId
+                            || (updated.lastRunCascadeId != nil && updated.lastRunCascadeId != baselineCascadeId)
+                            || updated.recentRuns.filter({ $0.status != .starting }).count > baselineRunCount
+                    )
+                    if hasNewRun {
+                        detected = true
+                        break
+                    }
+                }
+            }
+        }
+
+        if detected {
+            let updatedSnapshot = automations
+            let storeRef = projectionStore
+            Task { @MainActor [weak self] in
+                await storeRef.saveAutomations(updatedSnapshot)
+                await self?.refreshWorkspacesAndSummaries(
+                    skipRelayMetadataProbe: true,
+                    silent: true
+                )
+            }
+        } else {
+            // Fall back once quietly and clear stale `Starting…` placeholder if host didn't report a new event yet.
+            await refreshAutomations(silent: true, isScreenVisible: true)
+            if let idx = automations.firstIndex(where: { $0.id == automationId }),
+               automations[idx].isRunningNow,
+               automations[idx].recentRuns.first?.status == .starting {
+                automations[idx].isRunningNow = false
+                automations[idx].lastRunText = "Triggered · just now"
+                automations[idx].recentRuns.removeAll { $0.status == .starting }
+            }
+        }
+    }
+
+    private func applyTargetedSidecarRuns(
+        automationId: String,
+        runs: [AutomationRunRecord],
+        latest: AutomationRunRecord
+    ) {
+        guard let idx = automations.firstIndex(where: { $0.id == automationId }) else { return }
+        var item = automations[idx]
+        if let cid = latest.cascadeId, !cid.isEmpty {
+            item.lastRunCascadeId = cid
+        }
+        let rel = latest.relativeTimeLabel.isEmpty ? "just now" : latest.relativeTimeLabel
+        if latest.status == .failed {
+            item.lastError = latest.summaryText
+            item.needsReview = true
+            item.isRunningNow = false
+            item.lastRunText = "Failed · \(rel)"
+        } else {
+            item.lastError = nil
+            item.needsReview = false
+            item.isRunningNow = (latest.status == .running)
+            item.lastRunText = latest.status == .running ? "Running · \(rel)" : "Succeeded · \(rel)"
+        }
+        item.recentRuns = runs
+        let reconciled = Self.reconcileAutomations([item], with: summaries).first ?? item
+        automations[idx] = reconciled
     }
 
     public func pauseAutomation(_ automationId: String) {

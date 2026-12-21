@@ -874,6 +874,97 @@ class ExtendedDomainStoresTest {
     }
 
     @Test
+    fun localRunAutomationNowTargetedFastPollUpdatesSingleAutomationWithoutFullSidecarsScan() = runTest {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            var getSidecarsCalls = 0
+            var getSidecarEventsCalls = 0
+            var runNowCalls = 0
+            var runDetectedCallbackCount = 0
+
+            val engine = io.ktor.client.engine.mock.MockEngine { req ->
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/ManageSidecar") || path.endsWith("/TriggerAutomationNow") -> {
+                        runNowCalls += 1
+                        respond(
+                            content = """{}""",
+                            status = io.ktor.http.HttpStatusCode.OK,
+                            headers = io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    path.endsWith("/GetSidecarEvents") -> {
+                        getSidecarEventsCalls += 1
+                        respond(
+                            content = """{"events":[{"timestampMs":"1797838226000","payload":{"newConversation":{"conversationId":"cas-fast-run-1","prompt":"Drink water"}}}]}""",
+                            status = io.ktor.http.HttpStatusCode.OK,
+                            headers = io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    path.endsWith("/GetSidecars") -> {
+                        getSidecarsCalls += 1
+                        respond(
+                            content = """{"sidecars":[]}""",
+                            status = io.ktor.http.HttpStatusCode.OK,
+                            headers = io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    else -> respond(
+                        content = """{}""",
+                        status = io.ktor.http.HttpStatusCode.OK,
+                        headers = io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            }
+            val client = dev.antigravity.shared.protocol.AntigravityKmpRpcClient(
+                host = dev.antigravity.shared.model.RemoteHostInstance(
+                    instanceId = "host-local-sidecar",
+                    hostname = "demo-mac",
+                    endpointUrl = "http://127.0.0.1:42100",
+                    channel = dev.antigravity.shared.model.RemoteConnectionChannel.DIRECT_HOST,
+                    isOnline = true,
+                ),
+                httpClientOverride = io.ktor.client.HttpClient(engine),
+            )
+            val ws = WorkspaceAndAutomationStore()
+            ws.seedFixture(
+                projects = emptyList(),
+                automations = listOf(
+                    dev.antigravity.shared.model.AutomationItem(
+                        id = "drink-water-01",
+                        title = "Drink Water",
+                        projectSlug = "This Computer",
+                        scheduleSummary = "This Computer · Daily 09:00 · Flash",
+                        section = AutomationSectionKind.SCHEDULED,
+                        nextRunText = "Scheduled",
+                        lastRunText = "Scheduled · Ready",
+                        isEnabled = true,
+                        isScheduleBuiltin = true,
+                        originInstanceUuid = "host-local-sidecar",
+                    ),
+                ),
+                availableRepos = emptyList(),
+                contextCandidates = emptyList(),
+            )
+
+            ws.runAutomationNow(
+                client = client,
+                automationId = "drink-water-01",
+                followUpPollDelaysMs = listOf(1L, 1L),
+                onRunDetected = { runDetectedCallbackCount += 1 },
+            )
+
+            val updated = ws.state.value.automations.first { it.id == "drink-water-01" }
+            assertEquals(1, runNowCalls)
+            assertEquals(1, getSidecarEventsCalls, "Fast poll must detect run on first targeted GetSidecarEvents")
+            assertEquals(0, getSidecarsCalls, "Targeted Run Now poll must not invoke full GetSidecars scan")
+            assertEquals(1, runDetectedCallbackCount)
+            assertEquals("cas-fast-run-1", updated.lastRunCascadeId)
+            assertFalse(updated.isRunningNow, "Completed run event must clear Starting spinner")
+            assertEquals(dev.antigravity.shared.model.AutomationRunStatus.SUCCEEDED, updated.recentRuns.first().status)
+        }
+    }
+
+    @Test
     fun alwaysOnAutomationPauseResumeAndRestartPreserveSectionAndSendSidecarAction() = runTest {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             val actions = mutableListOf<String>()
