@@ -339,7 +339,6 @@ fun SettingsAndCustomizationsScreen(
         isOnlineConnected -> selectedStatus.hostStatusSlot(isSelectedCloudScope)
         isCloudOnlyOnline -> selectedStatus.hostStatusSlot(cloud = true)
         isConnectingHero -> PocketIonAccentSlot.ION_BLUE
-        isGoogleAuthExpired -> PocketIonAccentSlot.AMBER
         else -> PocketIonAccentSlot.CORAL
     }
     val heroTint = heroSlot.fillColor(colors)
@@ -488,7 +487,7 @@ fun SettingsAndCustomizationsScreen(
                     ) {
                         if (showRecoveryBanner) {
                             val bannerTone = when {
-                                isGoogleAuthExpired -> PocketIonBannerTone.WARNING
+                                isGoogleAuthExpired -> PocketIonBannerTone.ERROR
                                 isUnpaired -> PocketIonBannerTone.INFO
                                 connectionState.isCloudOnlyOnline -> PocketIonBannerTone.INFO
                                 else -> PocketIonBannerTone.ERROR
@@ -959,7 +958,7 @@ fun SettingsAndCustomizationsScreen(
                                     subtitle = statusReason,
                                     tone = when {
                                         isConnectingHero -> PocketIonBannerTone.SYNCING
-                                        isGoogleAuthExpired -> PocketIonBannerTone.WARNING
+                                        isGoogleAuthExpired -> PocketIonBannerTone.ERROR
                                         connectionState.isCloudOnlyOnline -> PocketIonBannerTone.INFO
                                         else -> PocketIonBannerTone.OFFLINE
                                     },

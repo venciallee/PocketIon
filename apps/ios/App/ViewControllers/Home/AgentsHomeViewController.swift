@@ -8,9 +8,13 @@ extension HostBusinessSyncState {
     func hostStatusSlot(cloud: Bool = false) -> PocketIonAccentSlot {
         switch self {
         case .unavailable: return .coral
-        case .stale, .degraded, .syncing, .unknown: return .amber
-        case .fresh: return cloud ? .ionBlue : .emerald
+        case .stale, .degraded: return .amber
+        case .fresh, .syncing, .unknown: return cloud ? .ionBlue : .emerald
         }
+    }
+
+    var isSyncDelayed: Bool {
+        self == .stale || self == .degraded
     }
 
     func hostStatusText(_ lang: AppLanguage) -> String {
@@ -2014,7 +2018,7 @@ private struct HomeHostSwitcherMenuView: View {
                                 Text(host.hostname)
                                 Text(subtitleText)
                             } icon: {
-                                deviceStatusMenuIcon(isOnline: online, isSelected: selected, delayed: state != .fresh)
+                                deviceStatusMenuIcon(isOnline: online, isSelected: selected, delayed: state.isSyncDelayed)
                             }
                         }
                         .accessibilityLabel(

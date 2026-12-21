@@ -314,161 +314,176 @@ public object AntigravityMarkdownParser {
                 continue
             }
 
-            // HTML <details>...</details>
-            if (trimmed.lowercase().startsWith("<details")) {
-                val openByDefault = detailsOpenAttrRegex.containsMatchIn(trimmed)
-                val collected = mutableListOf(line)
-                i += 1
-                if (!trimmed.lowercase().contains("</details>")) {
-                    while (i < n) {
-                        collected.add(lines[i])
-                        if (lines[i].lowercase().contains("</details>")) {
+            // HTML block tags: fast-path guard on leading '<' avoids allocating 7 lowercased
+            // copies of every plain Markdown line on Android/KMP.
+            if (trimmed.startsWith('<')) {
+                // HTML <details>...</details>
+                if (trimmed.startsWith("<details", ignoreCase = true)) {
+                    val openByDefault = detailsOpenAttrRegex.containsMatchIn(trimmed)
+                    val collected = mutableListOf(line)
+                    i += 1
+                    if (!trimmed.contains("</details>", ignoreCase = true)) {
+                        while (i < n) {
+                            collected.add(lines[i])
+                            if (lines[i].contains("</details>", ignoreCase = true)) {
+                                i += 1
+                                break
+                            }
                             i += 1
-                            break
                         }
-                        i += 1
                     }
-                }
-                val full = collected.joinToString("\n")
-                val inner = full
-                    .replaceFirst(detailsOpenTagRegex, "")
-                    .replaceFirst(detailsCloseTagRegex, "")
-                val summaryMatch = summaryTagRegex.find(inner)
-                val summaryInlines = if (summaryMatch != null) {
-                    parseInlines(summaryMatch.groupValues[1].trim(), ctx)
-                } else {
-                    listOf(MarkdownInline.Text("Details"))
-                }
-                val restBody = if (summaryMatch != null) inner.removeRange(summaryMatch.range) else inner
-                val innerBlocks = parseBlocks(restBody.split('\n'), idCounter, ctx)
-                blocks.add(MarkdownBlock.Details(idCounter.next(), summaryInlines, innerBlocks, openByDefault))
-                continue
-            }
-
-            // HTML <table>...</table>
-            if (trimmed.lowercase().startsWith("<table")) {
-                val collected = mutableListOf(line)
-                i += 1
-                if (!trimmed.lowercase().contains("</table>")) {
-                    while (i < n) {
-                        collected.add(lines[i])
-                        if (lines[i].lowercase().contains("</table>")) {
-                            i += 1
-                            break
-                        }
-                        i += 1
+                    val full = collected.joinToString("\n")
+                    val inner = full
+                        .replaceFirst(detailsOpenTagRegex, "")
+                        .replaceFirst(detailsCloseTagRegex, "")
+                    val summaryMatch = summaryTagRegex.find(inner)
+                    val summaryInlines = if (summaryMatch != null) {
+                        parseInlines(summaryMatch.groupValues[1].trim(), ctx)
+                    } else {
+                        listOf(MarkdownInline.Text("Details"))
                     }
-                }
-                parseHtmlTable(collected.joinToString("\n"), idCounter, ctx)?.let { blocks.add(it) }
-                continue
-            }
-
-            // HTML <pre><code>...</code></pre>
-            if (trimmed.lowercase().startsWith("<pre")) {
-                val collected = mutableListOf(line)
-                i += 1
-                if (!trimmed.lowercase().contains("</pre>")) {
-                    while (i < n) {
-                        collected.add(lines[i])
-                        if (lines[i].lowercase().contains("</pre>")) {
-                            i += 1
-                            break
-                        }
-                        i += 1
-                    }
-                }
-                val full = collected.joinToString("\n")
-                val langMatch = preLanguageClassRegex.find(full)
-                val lang = langMatch?.groupValues?.get(1)
-                val codeInner = full
-                    .replaceFirst(preOpenTagRegex, "")
-                    .replaceFirst(preCloseTagRegex, "")
-                blocks.add(MarkdownBlock.CodeBlock(idCounter.next(), lang, decodeHtmlEntities(codeInner)))
-                continue
-            }
-
-            // HTML <figure>...</figure>
-            if (trimmed.lowercase().startsWith("<figure")) {
-                val collected = mutableListOf(line)
-                i += 1
-                if (!trimmed.lowercase().contains("</figure>")) {
-                    while (i < n) {
-                        collected.add(lines[i])
-                        if (lines[i].lowercase().contains("</figure>")) {
-                            i += 1
-                            break
-                        }
-                        i += 1
-                    }
-                }
-                val full = collected.joinToString("\n")
-                val imgTag = htmlImgTagRegex.find(full)
-                if (imgTag != null) {
-                    val attrs = parseHtmlAttributes(imgTag.groupValues[1])
-                    val caption = figcaptionTagRegex
-                        .find(full)?.groupValues?.get(1)?.trim()
-                    blocks.add(
-                        MarkdownBlock.Image(
-                            id = idCounter.next(),
-                            alt = attrs["alt"].orEmpty(),
-                            src = attrs["src"].orEmpty(),
-                            title = caption ?: attrs["title"],
-                        )
-                    )
+                    val restBody = if (summaryMatch != null) inner.removeRange(summaryMatch.range) else inner
+                    val innerBlocks = parseBlocks(restBody.split('\n'), idCounter, ctx)
+                    blocks.add(MarkdownBlock.Details(idCounter.next(), summaryInlines, innerBlocks, openByDefault))
                     continue
                 }
-            }
 
-            // Standalone <plugin-card ...>
-            if (trimmed.lowercase().startsWith("<plugin-card")) {
-                val attrs = parseHtmlAttributes(trimmed)
-                val catalogId = attrs["catalog-id"] ?: attrs["catalogid"] ?: ""
-                blocks.add(MarkdownBlock.PluginCard(idCounter.next(), catalogId, attrs["title"]))
-                i += 1
-                continue
-            }
-
-            // Standalone <credential-card ...>
-            if (trimmed.lowercase().startsWith("<credential-card")) {
-                val sb = StringBuilder(trimmed)
-                var endIdx = i
-                if (!trimmed.contains("/>") && !trimmed.lowercase().contains("</credential-card>")) {
-                    var j = i + 1
-                    while (j < lines.size && !lines[j].trim().endsWith(">") && !lines[j].lowercase().contains("</credential-card>")) {
-                        sb.append(' ').append(lines[j].trim())
-                        j += 1
+                // HTML <table>...</table>
+                if (trimmed.startsWith("<table", ignoreCase = true)) {
+                    val collected = mutableListOf(line)
+                    i += 1
+                    if (!trimmed.contains("</table>", ignoreCase = true)) {
+                        while (i < n) {
+                            collected.add(lines[i])
+                            if (lines[i].contains("</table>", ignoreCase = true)) {
+                                i += 1
+                                break
+                            }
+                            i += 1
+                        }
                     }
-                    if (j < lines.size && (lines[j].trim().endsWith(">") || lines[j].lowercase().contains("</credential-card>"))) {
-                        sb.append(' ').append(lines[j].trim())
-                        endIdx = j
+                    parseHtmlTable(collected.joinToString("\n"), idCounter, ctx)?.let { blocks.add(it) }
+                    continue
+                }
+
+                // HTML <pre><code>...</code></pre>
+                if (trimmed.startsWith("<pre", ignoreCase = true)) {
+                    val collected = mutableListOf(line)
+                    i += 1
+                    if (!trimmed.contains("</pre>", ignoreCase = true)) {
+                        while (i < n) {
+                            collected.add(lines[i])
+                            if (lines[i].contains("</pre>", ignoreCase = true)) {
+                                i += 1
+                                break
+                            }
+                            i += 1
+                        }
+                    }
+                    val full = collected.joinToString("\n")
+                    val langMatch = preLanguageClassRegex.find(full)
+                    val lang = langMatch?.groupValues?.get(1)
+                    val codeInner = full
+                        .replaceFirst(preOpenTagRegex, "")
+                        .replaceFirst(preCloseTagRegex, "")
+                    blocks.add(MarkdownBlock.CodeBlock(idCounter.next(), lang, decodeHtmlEntities(codeInner)))
+                    continue
+                }
+
+                // HTML <figure>...</figure>
+                if (trimmed.startsWith("<figure", ignoreCase = true)) {
+                    val collected = mutableListOf(line)
+                    i += 1
+                    if (!trimmed.contains("</figure>", ignoreCase = true)) {
+                        while (i < n) {
+                            collected.add(lines[i])
+                            if (lines[i].contains("</figure>", ignoreCase = true)) {
+                                i += 1
+                                break
+                            }
+                            i += 1
+                        }
+                    }
+                    val full = collected.joinToString("\n")
+                    val imgTag = htmlImgTagRegex.find(full)
+                    if (imgTag != null) {
+                        val attrs = parseHtmlAttributes(imgTag.groupValues[1])
+                        val caption = figcaptionTagRegex
+                            .find(full)?.groupValues?.get(1)?.trim()
+                        blocks.add(
+                            MarkdownBlock.Image(
+                                id = idCounter.next(),
+                                alt = attrs["alt"].orEmpty(),
+                                src = attrs["src"].orEmpty(),
+                                title = caption ?: attrs["title"],
+                            )
+                        )
+                        continue
                     }
                 }
-                val attrs = parseHtmlAttributes(sb.toString())
-                blocks.add(
-                    MarkdownBlock.CredentialCard(
-                        id = idCounter.next(),
-                        kind = attrs["kind"]?.ifBlank { null } ?: "credential",
-                        label = attrs["label"]?.ifBlank { null },
-                        pluginId = attrs["plugin-id"]?.ifBlank { null },
-                        envVar = attrs["env-var"]?.ifBlank { null },
-                        allowedHosts = attrs["allowed-hosts"]?.ifBlank { null },
-                        headerName = attrs["header-name"]?.ifBlank { null },
-                        headerPrefix = attrs["header-prefix"]?.ifBlank { null },
-                        location = attrs["location"]?.ifBlank { null },
-                        projectId = attrs["project-id"]?.ifBlank { null },
-                        reason = attrs["reason"]?.ifBlank { null },
-                    ),
-                )
-                i = endIdx + 1
-                continue
-            }
 
-            // Standalone <agent-embed ...> (complete or streaming incomplete)
-            if (trimmed.lowercase().startsWith("<agent-embed")) {
-                val block = parseStandaloneAgentEmbed(trimmed, idCounter)
-                blocks.add(block)
-                i += 1
-                continue
+                // Standalone <plugin-card ...>
+                if (trimmed.startsWith("<plugin-card", ignoreCase = true)) {
+                    val attrs = parseHtmlAttributes(trimmed)
+                    val catalogId = attrs["catalog-id"] ?: attrs["catalogid"] ?: ""
+                    blocks.add(MarkdownBlock.PluginCard(idCounter.next(), catalogId, attrs["title"]))
+                    i += 1
+                    continue
+                }
+
+                // Standalone <credential-card ...>
+                if (trimmed.startsWith("<credential-card", ignoreCase = true)) {
+                    val sb = StringBuilder(trimmed)
+                    var endIdx = i
+                    if (!trimmed.contains("/>") && !trimmed.contains("</credential-card>", ignoreCase = true)) {
+                        var j = i + 1
+                        while (j < lines.size && !lines[j].trim().endsWith(">") && !lines[j].contains("</credential-card>", ignoreCase = true)) {
+                            sb.append(' ').append(lines[j].trim())
+                            j += 1
+                        }
+                        if (j < lines.size && (lines[j].trim().endsWith(">") || lines[j].contains("</credential-card>", ignoreCase = true))) {
+                            sb.append(' ').append(lines[j].trim())
+                            endIdx = j
+                        }
+                    }
+                    val attrs = parseHtmlAttributes(sb.toString())
+                    blocks.add(
+                        MarkdownBlock.CredentialCard(
+                            id = idCounter.next(),
+                            kind = attrs["kind"]?.ifBlank { null } ?: "credential",
+                            label = attrs["label"]?.ifBlank { null },
+                            pluginId = attrs["plugin-id"]?.ifBlank { null },
+                            envVar = attrs["env-var"]?.ifBlank { null },
+                            allowedHosts = attrs["allowed-hosts"]?.ifBlank { null },
+                            headerName = attrs["header-name"]?.ifBlank { null },
+                            headerPrefix = attrs["header-prefix"]?.ifBlank { null },
+                            location = attrs["location"]?.ifBlank { null },
+                            projectId = attrs["project-id"]?.ifBlank { null },
+                            reason = attrs["reason"]?.ifBlank { null },
+                        ),
+                    )
+                    i = endIdx + 1
+                    continue
+                }
+
+                // Standalone <agent-embed ...> (complete or streaming incomplete)
+                if (trimmed.startsWith("<agent-embed", ignoreCase = true)) {
+                    val block = parseStandaloneAgentEmbed(trimmed, idCounter)
+                    blocks.add(block)
+                    i += 1
+                    continue
+                }
+
+                // Standalone HTML <img ... />
+                if (trimmed.startsWith("<img", ignoreCase = true) && trimmed.endsWith(">")) {
+                    val attrs = parseHtmlAttributes(trimmed)
+                    val src = attrs["src"].orEmpty()
+                    if (src.isNotEmpty()) {
+                        blocks.add(MarkdownBlock.Image(idCounter.next(), attrs["alt"].orEmpty(), src, attrs["title"]))
+                        i += 1
+                        continue
+                    }
+                }
             }
 
             // Standalone Markdown image: ![alt](src "title")
@@ -477,17 +492,6 @@ public object AntigravityMarkdownParser {
                 blocks.add(MarkdownBlock.Image(idCounter.next(), standaloneImg.first, standaloneImg.second, standaloneImg.third))
                 i += 1
                 continue
-            }
-
-            // Standalone HTML <img ... />
-            if (trimmed.lowercase().startsWith("<img") && trimmed.endsWith(">")) {
-                val attrs = parseHtmlAttributes(trimmed)
-                val src = attrs["src"].orEmpty()
-                if (src.isNotEmpty()) {
-                    blocks.add(MarkdownBlock.Image(idCounter.next(), attrs["alt"].orEmpty(), src, attrs["title"]))
-                    i += 1
-                    continue
-                }
             }
 
             // ATX Heading (# .. ######)

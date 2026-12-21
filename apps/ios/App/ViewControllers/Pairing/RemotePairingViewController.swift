@@ -194,9 +194,6 @@ public struct RemotePairingViewController: View {
             if isOnlineConnected || isCloudOnlyOnline {
                 return store.selectedDeviceStatusSlot
             }
-            if isGoogleAuthExpired {
-                return .amber
-            }
             return .coral
         }()
         return (
@@ -669,9 +666,7 @@ public struct RemotePairingViewController: View {
             heroSlot: PocketIonAccentSlot
         )
     ) -> some View {
-        let slot: PocketIonAccentSlot = conn.isGoogleAuthExpired
-            ? .amber
-            : (conn.isUnpaired ? .ionBlue : .coral)
+        let slot: PocketIonAccentSlot = conn.isUnpaired ? .ionBlue : .coral
         return Button {
             AntigravityHaptics.selection()
             if conn.isGoogleAuthExpired {
@@ -1288,7 +1283,7 @@ public struct RemotePairingViewController: View {
             heroSlot: PocketIonAccentSlot
         )
     ) -> some View {
-        let slot: PocketIonAccentSlot = conn.isGoogleAuthExpired ? .amber : (store.connectionErrorText != nil ? .coral : .ionBlue)
+        let slot: PocketIonAccentSlot = (conn.isGoogleAuthExpired || store.connectionErrorText != nil) ? .coral : .ionBlue
         VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
             HStack(spacing: PocketIonSpacing.s10) {
                 if store.isConnectingToBackend || store.isSwitchingHost {

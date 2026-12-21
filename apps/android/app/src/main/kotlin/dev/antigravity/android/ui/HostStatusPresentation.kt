@@ -13,6 +13,7 @@ internal fun HostBusinessSyncState.hostStatusText(lang: AppLanguage): String = w
 
 internal fun HostBusinessSyncState.hostStatusSlot(cloud: Boolean = false): PocketIonAccentSlot = when (this) {
     HostBusinessSyncState.UNAVAILABLE -> PocketIonAccentSlot.CORAL
-    HostBusinessSyncState.FRESH -> if (cloud) PocketIonAccentSlot.ION_BLUE else PocketIonAccentSlot.EMERALD
-    else -> PocketIonAccentSlot.AMBER
+    HostBusinessSyncState.STALE, HostBusinessSyncState.DEGRADED -> PocketIonAccentSlot.AMBER
+    HostBusinessSyncState.FRESH, HostBusinessSyncState.SYNCING, HostBusinessSyncState.UNKNOWN ->
+        if (cloud) PocketIonAccentSlot.ION_BLUE else PocketIonAccentSlot.EMERALD
 }

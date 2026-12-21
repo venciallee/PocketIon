@@ -954,7 +954,7 @@ public struct AutomationsViewController: View {
 
     private func automationErrorBanner(_ message: String) -> some View {
         let authExpired = isAuthExpired && store.activeHost.channel == .cloudRelay
-        let slot: PocketIonAccentSlot = authExpired ? .amber : .coral
+        let slot: PocketIonAccentSlot = .coral
         return HStack(alignment: .top, spacing: PocketIonSpacing.s10) {
             Image(systemName: authExpired ? "person.crop.circle.badge.exclamationmark" : "exclamationmark.triangle.fill")
                 .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
@@ -1686,7 +1686,7 @@ private struct AutomationEditorSheetView: View {
 
     private func submitErrorBanner(_ err: String) -> some View {
         let authExpired = store.isAutomationsAuthExpired && store.activeHost.channel == .cloudRelay
-        let slot: PocketIonAccentSlot = authExpired ? .amber : .coral
+        let slot: PocketIonAccentSlot = .coral
         return HStack(spacing: PocketIonSpacing.s10) {
             Image(systemName: authExpired ? "person.crop.circle.badge.exclamationmark" : "exclamationmark.triangle.fill")
                 .foregroundStyle(slot.glyphColor)

@@ -557,10 +557,15 @@ public indirect enum MarkdownBlock: Sendable, Equatable, Identifiable {
 private final class MarkdownASTCache: @unchecked Sendable {
     static let shared = MarkdownASTCache(capacity: 256)
 
+    private struct CacheEntry {
+        let blocks: [MarkdownBlock]
+        var lastUsedTick: UInt64
+    }
+
     private let lock = NSLock()
     private let capacity: Int
-    private var entries: [String: [MarkdownBlock]] = [:]
-    private var order: [String] = []
+    private var entries: [String: CacheEntry] = [:]
+    private var accessTick: UInt64 = 0
 
     init(capacity: Int) {
         self.capacity = max(16, capacity)
@@ -570,31 +575,31 @@ private final class MarkdownASTCache: @unchecked Sendable {
         guard key.utf8.count <= 262_144 else { return nil }
         lock.lock()
         defer { lock.unlock() }
-        guard let value = entries[key] else { return nil }
-        if order.last != key, let idx = order.firstIndex(of: key) {
-            order.remove(at: idx)
-            order.append(key)
-        }
-        return value
+        guard var entry = entries[key] else { return nil }
+        accessTick &+= 1
+        entry.lastUsedTick = accessTick
+        entries[key] = entry
+        return entry.blocks
     }
 
     func set(_ value: [MarkdownBlock], for key: String) {
         guard key.utf8.count <= 262_144 else { return }
         lock.lock()
         defer { lock.unlock() }
-        if entries[key] != nil {
-            entries[key] = value
-            if order.last != key, let idx = order.firstIndex(of: key) {
-                order.remove(at: idx)
-                order.append(key)
+        accessTick &+= 1
+        entries[key] = CacheEntry(blocks: value, lastUsedTick: accessTick)
+        if entries.count > capacity {
+            var oldestKey: String?
+            var oldestTick = UInt64.max
+            for (candidateKey, candidateEntry) in entries {
+                if candidateEntry.lastUsedTick < oldestTick {
+                    oldestTick = candidateEntry.lastUsedTick
+                    oldestKey = candidateKey
+                }
             }
-            return
-        }
-        entries[key] = value
-        order.append(key)
-        while order.count > capacity {
-            let evicted = order.removeFirst()
-            entries.removeValue(forKey: evicted)
+            if let oldestKey {
+                entries.removeValue(forKey: oldestKey)
+            }
         }
     }
 }
@@ -676,6 +681,25 @@ public enum AntigravityMarkdownParser: Sendable {
 
         MarkdownASTCache.shared.set(blocks, for: nativeMarkdown)
         return blocks
+    }
+
+    /// Pre-warms the thread-safe Markdown AST cache off the Main Thread for recent conversational
+    /// steps so scrolling upward into older history hits the cache at 0 ms Main Thread parse cost.
+    public static func prewarmCache(for steps: [CascadeStep], maxSteps: Int = 128) {
+        guard !steps.isEmpty, maxSteps > 0 else { return }
+        var warmed = 0
+        for step in steps.reversed() {
+            if let prose = step.plannerResponse?.response, !prose.isEmpty {
+                _ = parse(prose)
+                warmed += 1
+            } else if step.type == .userInput, let prompt = step.userInput, !prompt.isEmpty {
+                _ = parse(prompt)
+                warmed += 1
+            }
+            if warmed >= maxSteps {
+                break
+            }
+        }
     }
 
     private static let githubPRLinkRegex: NSRegularExpression? = try? NSRegularExpression(
@@ -1445,8 +1469,15 @@ public enum AntigravityMarkdownParser: Sendable {
         context: ParseContext,
         makeTextBlock: (String, Int) -> MarkdownBlock
     ) -> [MarkdownBlock] {
-        let lower = text.lowercased()
-        guard lower.contains("<agent-embed") || lower.contains("<plugin-card") || lower.contains("<credential-card") else {
+        // Fast-path: 99%+ of paragraphs/list items contain no `<` at all — skip allocating a
+        // full `text.lowercased()` copy on every Markdown block.
+        let hasCustomEmbedTag: Bool = {
+            guard text.utf8.contains(0x3C) else { return false }
+            return text.range(of: "<agent-embed", options: .caseInsensitive) != nil
+                || text.range(of: "<plugin-card", options: .caseInsensitive) != nil
+                || text.range(of: "<credential-card", options: .caseInsensitive) != nil
+        }()
+        guard hasCustomEmbedTag else {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return [] }
             return [makeTextBlock(text, allocateId(&nextId))]

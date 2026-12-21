@@ -298,13 +298,14 @@ internal struct UserPromptInlineTextView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.antigravityInlineTextSelectionEnabled) private var inlineTextSelectionEnabled
 
     var body: some View {
         let base = composedText
             .lineSpacing(lineSpacing)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityLabel(parsed.accessibilityText)
-        if allowsTextSelection {
+        if allowsTextSelection && inlineTextSelectionEnabled {
             base.textSelection(.enabled)
         } else {
             base
