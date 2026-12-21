@@ -757,7 +757,7 @@ final class AutomationSearchAndCloud403Tests: XCTestCase {
         store.resumeAutomation("auto-hydration-3")
         for _ in 0..<80 {
             let snap = tracker.snapshot()
-            if snap.manage >= 1 && snap.getSidecars >= 2 {
+            if snap.manage >= 1 && snap.getSidecars >= 2 && snap.listTriggers >= 2 {
                 break
             }
             try await Task.sleep(nanoseconds: 25_000_000)
