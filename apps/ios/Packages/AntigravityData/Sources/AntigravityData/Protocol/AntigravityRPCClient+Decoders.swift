@@ -1267,11 +1267,34 @@ extension AntigravityRPCClient {
         if topLevelUiControl != nil && interaction == nil && stepStatus != .waiting && stepStatus != .blocked {
             stepType = .ephemeralMessage
         }
+        let metadataObj = obj["metadata"]?.objectValue
+        let metadataToolCallObj = (metadataObj?["toolCall"] ?? metadataObj?["tool_call"])?.objectValue
+        let metadataToolName: String? = nonEmptyString(metadataToolCallObj?["name"]?.stringValue).map { raw in
+            let stripped = raw.hasPrefix("default_api:")
+                ? String(raw.dropFirst("default_api:".count))
+                : raw
+            return stripped.lowercased()
+        }
+        let renderInfoObj: [String: JSONValue]? = {
+            guard let result = genericObj?["result"]?.objectValue else { return nil }
+            return (result["stepRenderInfo"] ?? result["step_render_info"])?.objectValue
+        }()
+        let renderHidden = renderInfoObj?["hidden"]?.boolValue == true
+        let renderMarkdown = nonEmptyString(renderInfoObj?["markdown"]?.stringValue)
+        let renderTitle: String? = {
+            guard let info = renderInfoObj else { return nil }
+            let parts = (info["titleParts"] ?? info["title_parts"])?.arrayValue
+            let text = parts?.compactMap { $0.objectValue?["text"]?.stringValue }.joined()
+            guard let title = nonEmptyString(info["title"]?.stringValue) ?? nonEmptyString(text) else { return nil }
+            let prefix = nonEmptyString((info["titlePrefix"] ?? info["title_prefix"])?.stringValue) ?? ""
+            return prefix.isEmpty || title.hasPrefix(prefix) ? title : prefix + " " + title
+        }()
         if let genericObj, stepType != .ephemeralMessage {
             let rawToolName = nonEmptyString(genericObj["toolName"]?.stringValue)
                 ?? nonEmptyString(genericObj["tool_name"]?.stringValue)
                 ?? nonEmptyString(genericObj["name"]?.stringValue)
                 ?? nonEmptyString(genericObj["tool"]?.stringValue)
+                ?? metadataToolName
             let genericToolName = rawToolName.map { raw -> String in
                 let stripped = raw.hasPrefix("default_api:")
                     ? String(raw.dropFirst("default_api:".count))
@@ -1299,8 +1322,11 @@ extension AntigravityRPCClient {
             let parsedFocusArg = nonEmptyString(argSrc["focus"]?.stringValue)
             let hasFocusOnly = parsedFocusArg != nil
                 && genericCmdLine == nil && genericPath == nil && genericQuery == nil
+            let isUpdateStepsTool = genericToolName == "update_steps" || genericToolName == "updatesteps"
+            let isUpdateFocusTool = genericToolName == "update_focus" || genericToolName == "updatefocus"
             let parsedStepsPlan: StepPlanPayload? = (genericCmdLine == nil && genericPath == nil && genericQuery == nil)
-                ? decodeStepPlanFromJSONValue(argSrc["steps"])
+                ? (decodeStepPlanFromJSONValue(argSrc["steps"])
+                    ?? ((isUpdateStepsTool || renderHidden) ? StepPlanPayload.parseFromMarkdown(renderMarkdown) : nil))
                 : nil
             let hasStepsChecklist: Bool = {
                 guard let stepsVal = argSrc["steps"],
@@ -1318,16 +1344,21 @@ extension AntigravityRPCClient {
                 }
                 return false
             }()
+            let isHiddenHousekeepingGeneric = renderHidden
+                && genericCmdLine == nil && genericPath == nil && genericQuery == nil
+                && runCmdPayload == nil && searchPayload == nil && codeActionPayload == nil && viewFilePayload == nil
+                && subagentPayload == nil && dynamicWorkflowPayload == nil && swarmBoardPayload == nil && mcpToolCallPayload == nil
 
             if interaction == nil && stepStatus != .waiting && stepStatus != .blocked
-                && (genericToolName == "update_steps"
-                    || genericToolName == "update_focus"
-                    || genericToolName == "updatesteps"
-                    || genericToolName == "updatefocus"
+                && stepStatus != .error && errorMessagePayload == nil
+                && (isUpdateStepsTool
+                    || isUpdateFocusTool
                     || hasFocusOnly
-                    || hasStepsChecklist) {
+                    || hasStepsChecklist
+                    || isHiddenHousekeepingGeneric) {
                 stepType = .ephemeralMessage
-                if focusUpdateText == nil, let parsedFocusArg { focusUpdateText = parsedFocusArg }
+                let resolvedFocus = parsedFocusArg ?? (isUpdateFocusTool ? renderTitle : nil)
+                if focusUpdateText == nil, let resolvedFocus { focusUpdateText = resolvedFocus }
                 if stepPlanPayload == nil, let parsedStepsPlan { stepPlanPayload = parsedStepsPlan }
             } else if runCmdPayload == nil,
                       let genericCmdLine,
@@ -1394,16 +1425,7 @@ extension AntigravityRPCClient {
             plannerPayload = PlannerResponsePayload(response: "")
         }
 
-        let metadataObj = obj["metadata"]?.objectValue
-        let renderTitle: String? = {
-            guard let result = genericObj?["result"]?.objectValue,
-                  let info = (result["stepRenderInfo"] ?? result["step_render_info"])?.objectValue else { return nil }
-            let parts = (info["titleParts"] ?? info["title_parts"])?.arrayValue
-            let text = parts?.compactMap { $0.objectValue?["text"]?.stringValue }.joined()
-            guard let title = nonEmptyString(info["title"]?.stringValue) ?? nonEmptyString(text) else { return nil }
-            let prefix = nonEmptyString((info["titlePrefix"] ?? info["title_prefix"])?.stringValue) ?? ""
-            return prefix.isEmpty || title.hasPrefix(prefix) ? title : prefix + " " + title
-        }()
+        let effectiveRenderTitle: String? = (renderHidden || stepType == .ephemeralMessage) ? nil : renderTitle
         let taskMeta = (obj["taskDetails"] ?? obj["task_details"])?.objectValue
         let createdDate = Self.parseProtoTimestamp(metadataObj?["createdAt"] ?? metadataObj?["created_at"] ?? obj["createdAt"]) ?? Date(timeIntervalSince1970: 0)
         let srcInfoObj = (metadataObj?["sourceTrajectoryStepInfo"] ?? metadataObj?["source_trajectory_step_info"])?.objectValue
@@ -1484,7 +1506,7 @@ extension AntigravityRPCClient {
             executionId: nonEmptyString((metadataObj?["executionId"] ?? metadataObj?["execution_id"])?.stringValue),
             completedAt: Self.parseProtoTimestamp(metadataObj?["completedAt"] ?? metadataObj?["completed_at"]),
             movedToBackgroundAt: Self.parseProtoTimestamp(taskMeta?["movedToBackgroundAt"] ?? taskMeta?["moved_to_background_at"]),
-            toolSummary: nonEmptyString((metadataObj?["toolSummary"] ?? metadataObj?["tool_summary"])?.stringValue) ?? renderTitle,
+            toolSummary: nonEmptyString((metadataObj?["toolSummary"] ?? metadataObj?["tool_summary"])?.stringValue) ?? effectiveRenderTitle,
             toolAction: nonEmptyString((metadataObj?["toolAction"] ?? metadataObj?["tool_action"])?.stringValue),
             requestedInteraction: interaction,
             recordedExecutionMode: recordedMode,

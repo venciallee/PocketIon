@@ -1859,12 +1859,29 @@ public object JsonStepAndSummaryDecoder {
         if (topLevelUiControl != null && interaction == null && stepStatus != CortexStepStatus.WAITING && stepStatus != CortexStepStatus.BLOCKED) {
             stepType = CortexStepType.EPHEMERAL_MESSAGE
         }
+        val stepMeta = obj.obj("metadata")
+        val metadataToolCallObj = stepMeta?.obj("toolCall") ?: stepMeta?.obj("tool_call")
+        val metadataToolName = nonEmpty(metadataToolCallObj?.str("name"))
+            ?.removePrefix("default_api:")
+            ?.lowercase()
+        val renderInfoObj = genericObj?.obj("result")?.let { result ->
+            result.obj("stepRenderInfo") ?: result.obj("step_render_info")
+        }
+        val renderHidden = renderInfoObj?.bool("hidden") == true
+        val renderMarkdown = nonEmpty(renderInfoObj?.str("markdown"))
+        val renderTitle = renderInfoObj?.let { info ->
+            val title = nonEmpty(info.str("title")) ?: (info.arr("titleParts") ?: info.arr("title_parts"))
+                ?.mapNotNull { (it as? JsonObject)?.str("text") }?.joinToString("")?.trim()?.takeIf { it.isNotEmpty() }
+            val prefix = nonEmpty(info.str("titlePrefix")) ?: nonEmpty(info.str("title_prefix"))
+            title?.let { if (prefix == null || it.startsWith(prefix)) it else "$prefix $it" }
+        }
         if (genericObj != null && stepType != CortexStepType.EPHEMERAL_MESSAGE) {
             val genericToolName = (
                 nonEmpty(genericObj.str("toolName"))
                     ?: nonEmpty(genericObj.str("tool_name"))
                     ?: nonEmpty(genericObj.str("name"))
                     ?: nonEmpty(genericObj.str("tool"))
+                    ?: metadataToolName
                 )?.removePrefix("default_api:")?.lowercase()
             val genericArgs = genericObj.obj("args")
                 ?: genericObj.obj("arguments")
@@ -1887,8 +1904,11 @@ public object JsonStepAndSummaryDecoder {
             val parsedFocusArg = nonEmpty(argSrc.str("focus"))
             val hasFocusOnly = parsedFocusArg != null &&
                 genericCmdLine == null && genericPath == null && genericQuery == null
+            val isUpdateStepsTool = genericToolName == "update_steps" || genericToolName == "updatesteps"
+            val isUpdateFocusTool = genericToolName == "update_focus" || genericToolName == "updatefocus"
             val parsedStepsPlan = if (genericCmdLine == null && genericPath == null && genericQuery == null) {
                 decodeStepPlanFromJsonElement(argSrc["steps"])
+                    ?: if (isUpdateStepsTool || renderHidden) StepPlanPayload.parseFromMarkdown(renderMarkdown) else null
             } else {
                 null
             }
@@ -1905,20 +1925,26 @@ public object JsonStepAndSummaryDecoder {
                     else -> false
                 }
             } == true && genericCmdLine == null && genericPath == null && genericQuery == null
+            val isHiddenHousekeepingGeneric = renderHidden &&
+                genericCmdLine == null && genericPath == null && genericQuery == null &&
+                runCmdPayload == null && searchPayload == null && codeActionPayload == null && viewFilePayload == null &&
+                subagentPayload == null && dynamicWorkflowPayload == null && swarmBoardPayload == null && mcpToolCallPayload == null
 
             if (interaction == null &&
                 stepStatus != CortexStepStatus.WAITING &&
                 stepStatus != CortexStepStatus.BLOCKED &&
-                (genericToolName == "update_steps" ||
-                    genericToolName == "update_focus" ||
-                    genericToolName == "updatesteps" ||
-                    genericToolName == "updatefocus" ||
+                stepStatus != CortexStepStatus.ERROR &&
+                errorMessagePayload == null &&
+                (isUpdateStepsTool ||
+                    isUpdateFocusTool ||
                     hasFocusOnly ||
-                    hasStepsChecklist)
+                    hasStepsChecklist ||
+                    isHiddenHousekeepingGeneric)
             ) {
                 stepType = CortexStepType.EPHEMERAL_MESSAGE
-                if (focusUpdateText == null && parsedFocusArg != null) {
-                    focusUpdateText = parsedFocusArg
+                val resolvedFocus = parsedFocusArg ?: if (isUpdateFocusTool) renderTitle else null
+                if (focusUpdateText == null && resolvedFocus != null) {
+                    focusUpdateText = resolvedFocus
                 }
                 if (stepPlanPayload == null && parsedStepsPlan != null) {
                     stepPlanPayload = parsedStepsPlan
@@ -2021,14 +2047,11 @@ public object JsonStepAndSummaryDecoder {
             else -> null
         }
 
-        val renderTitle = genericObj?.obj("result")?.let { result ->
-            val info = result.obj("stepRenderInfo") ?: result.obj("step_render_info") ?: return@let null
-            val title = nonEmpty(info.str("title")) ?: (info.arr("titleParts") ?: info.arr("title_parts"))
-                ?.mapNotNull { (it as? JsonObject)?.str("text") }?.joinToString("")?.trim()?.takeIf { it.isNotEmpty() }
-            val prefix = nonEmpty(info.str("titlePrefix")) ?: nonEmpty(info.str("title_prefix"))
-            title?.let { if (prefix == null || it.startsWith(prefix)) it else "$prefix $it" }
+        val effectiveRenderTitle = if (renderHidden || stepType == CortexStepType.EPHEMERAL_MESSAGE) {
+            null
+        } else {
+            renderTitle
         }
-        val stepMeta = obj.obj("metadata")
         val taskMeta = obj.obj("taskDetails") ?: obj.obj("task_details")
         val srcStepInfo = stepMeta?.obj("sourceTrajectoryStepInfo")
             ?: stepMeta?.obj("source_trajectory_step_info")
@@ -2058,7 +2081,7 @@ public object JsonStepAndSummaryDecoder {
             executionId = nonEmpty(stepMeta?.str("executionId")) ?: nonEmpty(stepMeta?.str("execution_id")),
             completedAtEpochMs = parseProtoTimestampEpochMs(stepMeta?.get("completedAt") ?: stepMeta?.get("completed_at")) ?: 0L,
             movedToBackgroundAtEpochMs = parseProtoTimestampEpochMs(taskMeta?.get("movedToBackgroundAt") ?: taskMeta?.get("moved_to_background_at")) ?: 0L,
-            toolSummary = nonEmpty(stepMeta?.str("toolSummary")) ?: nonEmpty(stepMeta?.str("tool_summary")) ?: renderTitle,
+            toolSummary = nonEmpty(stepMeta?.str("toolSummary")) ?: nonEmpty(stepMeta?.str("tool_summary")) ?: effectiveRenderTitle,
             toolAction = nonEmpty(stepMeta?.str("toolAction")) ?: nonEmpty(stepMeta?.str("tool_action")),
             errorIsBenign = obj.obj("error")?.let { it.bool("isBenign") ?: it.bool("is_benign") } ?: false,
             requestedInteraction = interaction,

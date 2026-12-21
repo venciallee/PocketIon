@@ -833,6 +833,9 @@ public enum ProtobufStepCodec {
         var viewFilePayload: ViewFilePayload?
         var searchPayload: SearchPayload?
         var renderTitle: String?
+        var renderMarkdown: String?
+        var renderHidden = false
+        var metadataToolName: String?
         var executionId: String?
         var completedAt: Date?
         var movedAt: Date?
@@ -884,6 +887,14 @@ public enum ProtobufStepCodec {
                         let field = Int(key >> 3)
                         let wire = Int(key & 7)
                         switch (field, wire) {
+                        case (4, 2):
+                            guard let toolCallBytes = readLengthDelimited(from: nested, offset: &cursor) else { break }
+                            if let rawName = nonEmpty(extractStringField(toolCallBytes, targetField: 2)) {
+                                let stripped = rawName.hasPrefix("default_api:")
+                                    ? String(rawName.dropFirst("default_api:".count))
+                                    : rawName
+                                metadataToolName = stripped.lowercased()
+                            }
                         case (1, 2), (8, 2):
                             guard let bytes = readLengthDelimited(from: nested, offset: &cursor) else { break }
                             if let timestamp = decodeStepTimestamp(bytes) {
@@ -1141,6 +1152,8 @@ public enum ProtobufStepCodec {
                                 ?? extractMessageField(info, targetField: 9).flatMap { nonEmpty(extractStringField($0, targetField: 1)) }
                             let prefix = nonEmpty(extractStringField(info, targetField: 5)) ?? ""
                             renderTitle = title.map { prefix.isEmpty || $0.hasPrefix(prefix) ? $0 : prefix + " " + $0 }
+                            renderMarkdown = nonEmpty(extractStringField(info, targetField: 2, allowNewlines: true))
+                            renderHidden = (extractVarintField(info, targetField: 4) ?? 0) != 0
                         }
                         let isGenericCandidate = rawType == 132 || stepType == .generic || stepType == .unspecified
                         if isGenericCandidate && stepType != .ephemeralMessage,
@@ -1195,12 +1208,47 @@ public enum ProtobufStepCodec {
             plannerPayload = PlannerResponsePayload(response: "")
         }
 
+        // Reconcile `PROD_UI` stripped `update_steps` / `update_focus` / `step_render_info.hidden` steps
+        // AFTER all step fields are parsed so wire order (`metadata` f5 vs `generic` f140) never matters.
+        if requestedInteraction == nil
+            && stepStatus != .waiting
+            && stepStatus != .blocked
+            && stepStatus != .error
+            && errorMessagePayload == nil {
+            let isUpdateStepsMeta = metadataToolName == "update_steps" || metadataToolName == "updatesteps"
+            let isUpdateFocusMeta = metadataToolName == "update_focus" || metadataToolName == "updatefocus"
+            let hasNoVisibleToolPayload = runCommandPayload == nil
+                && codeActionPayload == nil
+                && viewFilePayload == nil
+                && searchPayload == nil
+                && subagentPayload == nil
+                && dynamicWorkflowPayload == nil
+                && swarmBoardPayload == nil
+                && mcpToolCallPayload == nil
+                && plannerPayload == nil
+            let isHiddenGeneric = renderHidden
+                && (stepType == .generic || stepType == .unspecified || stepType == .ephemeralMessage)
+                && hasNoVisibleToolPayload
+            if isUpdateStepsMeta || isUpdateFocusMeta || isHiddenGeneric {
+                stepType = .ephemeralMessage
+                unknownPayloadSummary = nil
+                if stepPlanPayload == nil && (isUpdateStepsMeta || renderHidden),
+                   let parsed = StepPlanPayload.parseFromMarkdown(renderMarkdown) {
+                    stepPlanPayload = parsed
+                }
+                if focusUpdateText == nil && isUpdateFocusMeta, let renderTitle {
+                    focusUpdateText = renderTitle
+                }
+            }
+        }
+
         let rawTypeName: String? = (stepType == .unspecified && rawType > 0)
             ? "STEP_TYPE_\(rawType)"
             : nil
         let fallbackSummary: String? = ((stepType == .unspecified || stepType == .generic) && plannerPayload == nil)
             ? unknownPayloadSummary
             : nil
+        let effectiveRenderTitle: String? = (renderHidden || stepType == .ephemeralMessage) ? nil : renderTitle
 
         // Reconcile `requestedInteraction` + `runCommandPayload` AFTER all step fields are parsed
         // (field 56 can appear before or after field 28, and upstream `CascadeRunCommandInteractionSpec`
@@ -1250,7 +1298,7 @@ public enum ProtobufStepCodec {
             errorMessage: errorMessagePayload,
             errorIsBenign: errorIsBenign,
             executionId: executionId, completedAt: completedAt, movedToBackgroundAt: movedAt,
-            toolSummary: toolSummary ?? renderTitle, toolAction: toolAction,
+            toolSummary: toolSummary ?? effectiveRenderTitle, toolAction: toolAction,
             requestedInteraction: requestedInteraction,
             recordedExecutionMode: recordedMode,
             recordedModelId: recordedModelId,

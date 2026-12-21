@@ -976,6 +976,9 @@ public object ProtobufStepCodec {
         var viewFilePayload: ViewFilePayload? = null
         var searchPayload: SearchPayload? = null
         var renderTitle: String? = null
+        var renderMarkdown: String? = null
+        var renderHidden = false
+        var metadataToolName: String? = null
         var executionId: String? = null
         var completedAtMs = 0L
         var movedAtMs = 0L
@@ -1030,10 +1033,14 @@ public object ProtobufStepCodec {
                             val key = readVarint(nested, meta)?.toInt() ?: break
                             val field = key ushr 3
                             val wire = key and 7
-                            if (wire == 2 && (field == 1 || field == 8 || field == 12 || field == 20 || field == 30 || field == 31)) {
+                            if (wire == 2 && (field == 1 || field == 4 || field == 8 || field == 12 || field == 20 || field == 30 || field == 31)) {
                                 val value = readLengthDelimited(nested, meta) ?: break
                                 when (field) {
                                     1 -> timestampMillis(value)?.let { createdAtEpochMs = it }
+                                    4 -> nonEmpty(extractStringField(value, 2))
+                                        ?.removePrefix("default_api:")
+                                        ?.lowercase()
+                                        ?.let { metadataToolName = it }
                                     8 -> completedAtMs = timestampMillis(value) ?: 0L
                                     20 -> {
                                         nonEmpty(extractStringField(value, 1))?.let { sourceTrajectoryId = it }
@@ -1314,6 +1321,8 @@ public object ProtobufStepCodec {
                                     ?: extractMessageField(info, 9)?.let { nonEmpty(extractStringField(it, 1)) }
                                 val prefix = nonEmpty(extractStringField(info, 5))
                                 renderTitle = title?.let { if (prefix == null || it.startsWith(prefix)) it else "$prefix $it" }
+                                renderMarkdown = nonEmpty(extractStringField(info, 2, allowNewlines = true))
+                                renderHidden = (extractVarintField(info, 4) ?: 0UL) != 0UL
                             }
                         }
                         val isGenericCandidate = rawType == 132 ||
@@ -1395,6 +1404,40 @@ public object ProtobufStepCodec {
             plannerPayload = PlannerResponsePayload(response = "")
         }
 
+        // Reconcile `PROD_UI` stripped `update_steps` / `update_focus` / `step_render_info.hidden` steps
+        // AFTER all step fields are parsed so wire order (`metadata` f5 vs `generic` f140) never matters.
+        if (requestedInteraction == null &&
+            stepStatus != CortexStepStatus.WAITING &&
+            stepStatus != CortexStepStatus.BLOCKED &&
+            stepStatus != CortexStepStatus.ERROR &&
+            errorMessagePayload == null
+        ) {
+            val isUpdateStepsMeta = metadataToolName == "update_steps" || metadataToolName == "updatesteps"
+            val isUpdateFocusMeta = metadataToolName == "update_focus" || metadataToolName == "updatefocus"
+            val hasNoVisibleToolPayload = runCommandPayload == null &&
+                codeActionPayload == null &&
+                viewFilePayload == null &&
+                searchPayload == null &&
+                subagentPayload == null &&
+                dynamicWorkflowPayload == null &&
+                swarmBoardPayload == null &&
+                mcpToolCallPayload == null &&
+                plannerPayload == null
+            val isHiddenGeneric = renderHidden &&
+                (stepType == CortexStepType.GENERIC || stepType == CortexStepType.UNSPECIFIED || stepType == CortexStepType.EPHEMERAL_MESSAGE) &&
+                hasNoVisibleToolPayload
+            if (isUpdateStepsMeta || isUpdateFocusMeta || isHiddenGeneric) {
+                stepType = CortexStepType.EPHEMERAL_MESSAGE
+                fallbackSummary = null
+                if (stepPlanPayload == null && (isUpdateStepsMeta || renderHidden)) {
+                    StepPlanPayload.parseFromMarkdown(renderMarkdown)?.let { stepPlanPayload = it }
+                }
+                if (focusUpdateText == null && isUpdateFocusMeta && renderTitle != null) {
+                    focusUpdateText = renderTitle
+                }
+            }
+        }
+
         val finalRawTypeName = if (stepType == CortexStepType.UNSPECIFIED) rawTypeName else null
         val finalFallbackSummary = if ((stepType == CortexStepType.UNSPECIFIED || stepType == CortexStepType.GENERIC) &&
             plannerPayload == null
@@ -1402,6 +1445,11 @@ public object ProtobufStepCodec {
             fallbackSummary
         } else {
             null
+        }
+        val effectiveRenderTitle = if (renderHidden || stepType == CortexStepType.EPHEMERAL_MESSAGE) {
+            null
+        } else {
+            renderTitle
         }
 
         // Reconcile `requestedInteraction` + `runCommandPayload` AFTER all step fields are parsed
@@ -1452,7 +1500,7 @@ public object ProtobufStepCodec {
             errorMessage = errorMessagePayload,
             errorIsBenign = errorIsBenign,
             executionId = executionId, completedAtEpochMs = completedAtMs,
-            movedToBackgroundAtEpochMs = movedAtMs, toolSummary = toolSummary ?: renderTitle, toolAction = toolAction,
+            movedToBackgroundAtEpochMs = movedAtMs, toolSummary = toolSummary ?: effectiveRenderTitle, toolAction = toolAction,
             requestedInteraction = requestedInteraction,
             recordedExecutionMode = recordedMode,
             recordedModelId = recordedModelId,

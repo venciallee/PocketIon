@@ -225,6 +225,39 @@ public data class StepPlanPayload(
             if (hasInProgress || completedCount > 0) return StepPlanOverallStatus.IN_PROGRESS
             return StepPlanOverallStatus.PENDING
         }
+
+    public companion object {
+        /**
+         * Parses Antigravity `stepRenderInfo.markdown` checklist lines emitted under
+         * `CLIENT_TRAJECTORY_VERBOSITY_PROD_UI` (where `generic.args.steps` is stripped):
+         * `- [x] Done`, `- [>] In progress`, `- [ ] Pending`, `- [-] Skipped`, `- [!] Failed`.
+         */
+        public fun parseFromMarkdown(raw: String?): StepPlanPayload? {
+            if (raw.isNullOrBlank()) return null
+            val items = mutableListOf<StepPlanItem>()
+            for (line in raw.lineSequence()) {
+                val trimmed = line.trim()
+                if (trimmed.length < 6) continue
+                if (!trimmed.startsWith("- [") && !trimmed.startsWith("* [")) continue
+                val closeIdx = trimmed.indexOf(']', startIndex = 3)
+                if (closeIdx < 3 || closeIdx > 4) continue
+                val marker = trimmed.substring(3, closeIdx)
+                val status = when (marker) {
+                    "x", "X" -> StepPlanStatus.DONE
+                    ">", "~" -> StepPlanStatus.IN_PROGRESS
+                    " ", "" -> StepPlanStatus.PENDING
+                    "-" -> StepPlanStatus.SKIPPED
+                    "!" -> StepPlanStatus.FAILED
+                    else -> continue
+                }
+                val title = trimmed.substring(closeIdx + 1).trim()
+                if (title.isNotEmpty()) {
+                    items.add(StepPlanItem(title = title, status = status))
+                }
+            }
+            return if (items.isEmpty()) null else StepPlanPayload(steps = items)
+        }
+    }
 }
 
 /**
