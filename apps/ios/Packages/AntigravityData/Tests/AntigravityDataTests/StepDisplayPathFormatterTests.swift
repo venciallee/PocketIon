@@ -87,7 +87,7 @@ final class StepDisplayPathFormatterTests: XCTestCase {
         )
         XCTAssertEqual(
             planReadStep.stepSentence(workspacePath: "/Users/dev/code/sample-svc").text,
-            "Read ~/.gemini/antigravity/brain/abc-123/implementation_plan.md"
+            "Reading implementation_plan.md"
         )
 
         XCTAssertEqual(
@@ -167,8 +167,10 @@ final class StepDisplayPathFormatterTests: XCTestCase {
                 deletions: 2
             )
         )
-        XCTAssertEqual(editStep.stepSentence(workspacePath: workspace).text, "Edited internal/router.go")
-        XCTAssertEqual(editStep.stepSentence(workspacePath: workspace, isChinese: true).text, "编辑 internal/router.go")
+        XCTAssertEqual(editStep.stepSentence(workspacePath: workspace).text, "Edited router.go")
+        XCTAssertEqual(editStep.stepSentence(workspacePath: workspace).verb, "Edited")
+        XCTAssertEqual(editStep.stepSentence(workspacePath: workspace).objectText, "router.go")
+        XCTAssertEqual(editStep.stepSentence(workspacePath: workspace, isChinese: true).text, "编辑 router.go")
 
         let brainReadStep = CascadeStep(
             cascadeId: "cas-1",
@@ -189,8 +191,8 @@ final class StepDisplayPathFormatterTests: XCTestCase {
             status: .done,
             viewFile: ViewFilePayload(fileUri: "file:///Users/dev/code/sample-svc/internal")
         )
-        XCTAssertEqual(listDirStep.stepSentence(workspacePath: workspace).text, "Explored internal")
-        XCTAssertEqual(listDirStep.stepSentence(workspacePath: workspace, isChinese: true).text, "浏览 internal")
+        XCTAssertEqual(listDirStep.stepSentence(workspacePath: workspace).text, "Explored internal/")
+        XCTAssertEqual(listDirStep.stepSentence(workspacePath: workspace, isChinese: true).text, "浏览 internal/")
 
         let searchStep = CascadeStep(
             cascadeId: "cas-1",
@@ -199,8 +201,30 @@ final class StepDisplayPathFormatterTests: XCTestCase {
             status: .done,
             search: SearchPayload(query: "TestRetry", scopeDirectory: workspace, matchCount: 3)
         )
-        XCTAssertEqual(searchStep.stepSentence(workspacePath: workspace).text, "Searched TestRetry")
-        XCTAssertEqual(searchStep.stepSentence(workspacePath: workspace, isChinese: true).text, "搜索 TestRetry")
+        XCTAssertEqual(searchStep.stepSentence(workspacePath: workspace).text, "Searched for “TestRetry”")
+        XCTAssertEqual(searchStep.stepSentence(workspacePath: workspace, isChinese: true).text, "搜索 “TestRetry”")
+
+        let tmpReadRunning = CascadeStep(
+            cascadeId: "cas-1",
+            stepIndex: 8,
+            type: .viewFile,
+            status: .inProgress,
+            viewFile: ViewFilePayload(fileUri: "/tmp/ledger-fix-lock-order/internal/ratelimit/testdata/bucket_refill_test.go")
+        )
+        let tmpSentence = tmpReadRunning.stepSentence(workspacePath: workspace)
+        XCTAssertEqual(tmpSentence.text, "Reading bucket_refill_test.go")
+        XCTAssertEqual(tmpSentence.verb, "Reading")
+        XCTAssertEqual(tmpSentence.objectText, "bucket_refill_test.go")
+
+        let urlReadStep = CascadeStep(
+            cascadeId: "cas-1",
+            stepIndex: 9,
+            type: .readUrlContent,
+            status: .done,
+            plannerResponse: PlannerResponsePayload(response: "https://docs.github.com/en/rest/issues")
+        )
+        XCTAssertEqual(urlReadStep.stepSentence(workspacePath: workspace).text, "Read docs.github.com")
+        XCTAssertEqual(urlReadStep.stepSentence(workspacePath: workspace).objectText, "docs.github.com")
 
         let thoughtStep = CascadeStep(
             cascadeId: "cas-1",
@@ -264,5 +288,120 @@ final class StepDisplayPathFormatterTests: XCTestCase {
         XCTAssertNil(groups[0].1.stepPlan, "Earlier group in turn 1 must be stripped of plan")
         XCTAssertEqual(groups[1].1.stepPlan, plan, "Newest group in turn 1 must carry turnStepPlan across interim message")
         XCTAssertNil(groups[2].1.stepPlan, "Turn 2 without update_steps must have no plan")
+    }
+
+    func testStepsV4FoldSummaryRunningRailWaitingAndParallelSubagents() {
+        let meta = CascadeEvidenceGroupMetadata(
+            cachedWorkedDurationSeconds: 5400,
+            filesChangedCount: 6,
+            failedCommandCount: 1,
+            commandsCount: 12,
+            filesReadCount: 20,
+            searchesCount: 5,
+            subagentsCount: 0,
+            failedStepsCount: 1,
+            outcome: .completed
+        )
+        XCTAssertEqual(
+            meta.formatFoldTitle(durationSeconds: 5400, isChinese: false),
+            "Worked for 1h 30m · 6 edits, 12 commands"
+        )
+        XCTAssertEqual(
+            meta.formatFoldTitle(durationSeconds: 5400, isChinese: true),
+            "工作了 1 小时 30 分 · 编辑 6 个文件，运行 12 条命令"
+        )
+        XCTAssertEqual(meta.formatFoldFailedSuffix(isChinese: false), " · 1 failed")
+        XCTAssertEqual(meta.formatFoldFailedSuffix(isChinese: true), " · 1 项失败")
+
+        let runningSteps: [CascadeStep] = (1...12).map { idx in
+            CascadeStep(
+                cascadeId: "cas-rail",
+                stepIndex: idx,
+                type: idx == 12 ? .viewFile : .runCommand,
+                status: idx == 12 ? .inProgress : .done,
+                runCommand: idx == 12 ? nil : RunCommandPayload(commandId: "c-\(idx)", commandLine: "go test ./...", cwd: "/tmp/wt"),
+                viewFile: idx == 12 ? ViewFilePayload(fileUri: "/tmp/wt/bucket_test.go") : nil
+            )
+        }
+        let items = CascadeDisplayItem.buildDisplayItems(from: runningSteps)
+        let rows = CascadeTimelineRow.flatten(
+            items: items,
+            expandedEvidenceGroupIds: [],
+            initialExpandedStepLimit: CascadeTimelineRow.defaultInitialExpandedStepLimit,
+            autoExpandTrailingRunning: true
+        )
+        // Header + ShowMore(4) + 8 steps; rail positions start with .first on ShowMore and end with .last + isLiveTail on step 12.
+        guard case .evidenceShowMoreRow(_, let remaining, let showMorePos) = rows[1] else {
+            return XCTFail("Expected show-more row as first rail item")
+        }
+        XCTAssertEqual(remaining, 4)
+        XCTAssertEqual(showMorePos, .first)
+        guard case .evidenceStepRow(_, let tailStep, let tailPos, let isLiveTail) = rows.last else {
+            return XCTFail("Expected live tail step row at end of running rail")
+        }
+        XCTAssertEqual(tailStep.stepIndex, 12)
+        XCTAssertEqual(tailPos, .last)
+        XCTAssertTrue(isLiveTail)
+
+        // Waiting tail attaches onto the trailing rail
+        let waitingStep = CascadeStep(
+            cascadeId: "cas-rail",
+            stepIndex: 13,
+            type: .runCommand,
+            status: .waiting,
+            runCommand: RunCommandPayload(commandId: "c-13", commandLine: "vegeta attack -rate=2000/s", cwd: "/tmp/wt"),
+            requestedInteraction: RequestedInteraction(kind: .runCommand)
+        )
+        let waitingRows = CascadeTimelineRow.flatten(
+            items: items,
+            expandedEvidenceGroupIds: [],
+            initialExpandedStepLimit: CascadeTimelineRow.defaultInitialExpandedStepLimit,
+            autoExpandTrailingRunning: false,
+            trailingWaitingStep: waitingStep
+        )
+        guard case .evidenceWaitingRow(_, let attachedWait, let waitPos) = waitingRows.last else {
+            return XCTFail("Expected waiting row at end of rail")
+        }
+        XCTAssertEqual(attachedWait.stepIndex, 13)
+        XCTAssertEqual(waitPos, .last)
+        XCTAssertEqual(StepDisplayPathFormatter.waitingAskTitle(for: waitingStep, isChinese: false), "Run a command")
+
+        // Parallel subagents collapse into one rail row ("Ran 3 subagents")
+        let subSteps: [CascadeStep] = (1...3).map { idx in
+            CascadeStep(
+                cascadeId: "cas-sub",
+                stepIndex: idx,
+                type: .subagentInvocation,
+                status: .done,
+                subagent: SubagentPayload(subagentId: "s-\(idx)", role: "Worker \(idx)", typeName: "research", status: .done)
+            )
+        }
+        let subItems = CascadeDisplayItem.buildDisplayItems(from: subSteps)
+        let subRows = CascadeTimelineRow.flatten(items: subItems, expandedEvidenceGroupIds: [subItems[0].id])
+        guard case .toolGroup(_, let subSummary, false, let subPos) = subRows[1] else {
+            return XCTFail("Expected collapsed parallel subagents toolGroup row")
+        }
+        XCTAssertEqual(subSummary.subagents, 3)
+        XCTAssertEqual(subSummary.formatTitle(isChinese: false), "Ran 3 subagents")
+        XCTAssertEqual(subSummary.formatTitle(isChinese: true), "运行了 3 个子代理")
+        XCTAssertEqual(subPos, .only)
+
+        // Complete capitalized command summaries stay plain sentences without prepending "Ran "
+        let pushedStep = CascadeStep(
+            cascadeId: "cas-rail",
+            stepIndex: 14,
+            type: .runCommand,
+            status: .done,
+            runCommand: RunCommandPayload(commandId: "c-14", commandLine: "git push", cwd: ".", summary: "Pushed feat/rate-limiter")
+        )
+        XCTAssertEqual(pushedStep.stepSentence(isChinese: false).text, "Pushed feat/rate-limiter")
+        let nounSummaryStep = CascadeStep(
+            cascadeId: "cas-rail",
+            stepIndex: 15,
+            type: .runCommand,
+            status: .done,
+            runCommand: RunCommandPayload(commandId: "c-15", commandLine: "go test -race ./...", cwd: ".", summary: "the race tests")
+        )
+        XCTAssertEqual(nounSummaryStep.stepSentence(isChinese: false).text, "Ran the race tests")
     }
 }

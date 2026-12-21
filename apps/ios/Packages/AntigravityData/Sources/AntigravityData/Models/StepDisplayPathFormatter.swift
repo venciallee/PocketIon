@@ -1,15 +1,56 @@
 import Foundation
 
-/// Single-sentence process step presentation matching Antigravity desktop (`v2-ds-process-weight`).
-/// When `monoCommandFallback` is non-nil (a `run_command` without `toolSummary`), the UI renders
-/// `"Ran "` (zh `"运行 "`) followed by `monoCommandFallback` in mono.
+/// Single-sentence process step presentation matching Steps v4 (`v2-ds-steps-rail`).
+///
+/// Structured into `verb` (grey 400 / body 500 live), `objectText` (one step brighter 500;
+/// monospace `0.9em` ONLY when `monoCommandFallback` is non-nil), and optional `metaSuffix` (muted).
+/// `text` always holds the complete flat sentence for accessibility, full-screen titles, and tests.
 public struct StepSentence: Equatable, Sendable {
     public let text: String
     public let monoCommandFallback: String?
+    public let verb: String
+    public let objectText: String?
+    public let metaSuffix: String?
 
-    public init(text: String, monoCommandFallback: String? = nil) {
+    public init(
+        text: String,
+        monoCommandFallback: String? = nil,
+        verb: String? = nil,
+        objectText: String? = nil,
+        metaSuffix: String? = nil
+    ) {
         self.text = text
         self.monoCommandFallback = monoCommandFallback
+        self.verb = verb ?? text
+        self.objectText = objectText
+        self.metaSuffix = metaSuffix
+    }
+
+    public static func fromParts(
+        verb: String,
+        objectText: String? = nil,
+        metaSuffix: String? = nil,
+        monoCommandFallback: String? = nil
+    ) -> StepSentence {
+        let cleanObj = (objectText?.isEmpty == false) ? objectText : nil
+        let cleanMeta = (metaSuffix?.isEmpty == false) ? metaSuffix : nil
+        var joined = verb
+        if let cleanObj {
+            if !verb.isEmpty && !verb.hasSuffix(" ") {
+                joined += " "
+            }
+            joined += cleanObj
+        }
+        if let cleanMeta {
+            joined += cleanMeta
+        }
+        return StepSentence(
+            text: joined,
+            monoCommandFallback: monoCommandFallback,
+            verb: verb,
+            objectText: cleanObj,
+            metaSuffix: cleanMeta
+        )
     }
 }
 
@@ -58,6 +99,131 @@ public enum StepDisplayPathFormatter {
         }
 
         return collapseHomeDirectoryPrefix(stripped)
+    }
+
+    /// Steps v4 "Names, not paths": extracts the bare file name (or `dir/` for folders) from any
+    /// path, including paths outside the workspace or home directory (e.g. `/tmp/worktree/.../bucket.go`
+    /// -> `bucket.go`). Full paths remain in detail sheets via `cleanDisplayPath`.
+    public static func shortDisplayName(
+        _ raw: String,
+        isDirectory: Bool = false
+    ) -> String {
+        let stripped = stripFileSchemeAndDecode(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !stripped.isEmpty else { return "" }
+        var trimmed = stripped
+        while trimmed.count > 1 && (trimmed.hasSuffix("/") || trimmed.hasSuffix("\\")) {
+            trimmed.removeLast()
+        }
+        if trimmed == "/" || trimmed == "\\" { return "/" }
+        if trimmed == "." { return isDirectory ? "./" : "." }
+        let base: String
+        if let lastSep = trimmed.lastIndex(where: { $0 == "/" || $0 == "\\" }) {
+            base = String(trimmed[trimmed.index(after: lastSep)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            base = trimmed
+        }
+        guard !base.isEmpty else { return "" }
+        return isDirectory ? "\(base)/" : base
+    }
+
+    /// Extracts just the host name from a URL for Steps v4 web-read rows
+    /// (e.g. `https://docs.github.com/en/rest/issues` -> `docs.github.com`).
+    public static func shortHostName(_ rawUrl: String) -> String {
+        let trimmed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let afterScheme: Substring
+        if let range = trimmed.range(of: "://") {
+            afterScheme = trimmed[range.upperBound...]
+        } else {
+            afterScheme = Substring(trimmed)
+        }
+        let authority: Substring
+        if let sep = afterScheme.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) {
+            authority = afterScheme[..<sep]
+        } else {
+            authority = afterScheme
+        }
+        let withoutUser: Substring
+        if let at = authority.lastIndex(of: "@") {
+            withoutUser = authority[authority.index(after: at)...]
+        } else {
+            withoutUser = authority
+        }
+        let host: String
+        if withoutUser.hasPrefix("[") {
+            host = String(withoutUser)
+        } else if let colon = withoutUser.firstIndex(of: ":") {
+            host = String(withoutUser[..<colon])
+        } else {
+            host = String(withoutUser)
+        }
+        let cleaned = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? trimmed : cleaned
+    }
+
+    /// Formats a concise output-source step sentence for reading an earlier command's `output.txt`
+    /// on the Steps v4 rail (matching live/done tense).
+    public static func outputSourceSentence(
+        source: String,
+        isLive: Bool = false,
+        isChinese: Bool = false
+    ) -> StepSentence {
+        let cleanSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isChinese {
+            let verb = isLive ? "正在读取" : "读取"
+            return StepSentence.fromParts(verb: verb, objectText: cleanSource, metaSuffix: " 的输出")
+        }
+        let verb = isLive ? "Reading the output of" : "Read the output of"
+        return StepSentence.fromParts(verb: verb, objectText: cleanSource)
+    }
+
+    /// O(1) lookup variant backed by a precomputed `stepIndex -> CascadeStep` map for list rendering.
+    public static func outputSource(for step: CascadeStep, stepsByIndex: [Int: CascadeStep]) -> String? {
+        guard step.activityLabel == nil, let uri = step.viewFile?.fileUri, let ref = parseAgentStepFile(uri),
+              ref.fileName == "output.txt", ref.stepNumber < step.stepIndex,
+              let source = stepsByIndex[ref.stepNumber],
+              source.cascadeId == step.cascadeId,
+              let command = source.runCommand else { return nil }
+        let words = command.commandLine.split(whereSeparator: { $0.isWhitespace })
+        guard let program = words.first else { return nil }
+        let name = String(program.split(separator: "/").last ?? program)
+        guard name.allSatisfy({ $0.isLetter || $0.isNumber || "._-".contains($0) }) else { return nil }
+        if ["go", "git", "gh", "swift", "npm", "cargo"].contains(name),
+           words.count > 1, words[1].allSatisfy({ $0.isLetter || $0 == "-" }), !words[1].hasPrefix("-") {
+            return String("\(name) \(words[1])".prefix(32))
+        }
+        return String(name.prefix(32))
+    }
+
+    /// Concise ask title for the amber `Waiting for you · <ask>` tail row on the Steps v4 rail.
+    public static func waitingAskTitle(
+        for step: CascadeStep,
+        isChinese: Bool = false
+    ) -> String {
+        let req = step.effectiveRequestedInteraction
+        switch req?.kind {
+        case .runCommand:
+            return isChinese ? "运行命令" : "Run a command"
+        case .filePermission:
+            return isChinese ? "访问文件" : "File access"
+        case .permission:
+            return isChinese ? "授予权限" : "Grant permission"
+        case .mcp:
+            return isChinese ? "调用 MCP 工具" : "Run an MCP tool"
+        case .askQuestion, .elicitation:
+            return isChinese ? "回答问题" : "Answer a question"
+        case .executeUrl, .downloadUrl:
+            return isChinese ? "打开网页" : "Open a URL"
+        case .browserUpload:
+            return isChinese ? "上传文件" : "Upload a file"
+        case .workflowScript:
+            return isChinese ? "运行工作流" : "Run a workflow"
+        default:
+            if step.type == .runCommand {
+                return isChinese ? "运行命令" : "Run a command"
+            }
+            return isChinese ? "需要确认" : "Approve action"
+        }
     }
 
     /// Detects an agent brain step artifact path (`…/brain/<id>/…/steps/<N>/<filename>`).
@@ -151,6 +317,7 @@ public enum StepDisplayPathFormatter {
         workspacePath: String? = nil,
         isChinese: Bool = false
     ) -> StepSentence {
+        let isLive = step.status == .inProgress || step.status == .pending
         if let cmd = step.runCommand {
             if let rawSummary = (step.activityLabel ?? cmd.summary)?.trimmingCharacters(in: .whitespacesAndNewlines),
                !rawSummary.isEmpty, rawSummary != cmd.commandLine.trimmingCharacters(in: .whitespacesAndNewlines) {
@@ -161,21 +328,25 @@ public enum StepDisplayPathFormatter {
                 )
                 if cleanSummary.lowercased().hasPrefix("watch ") {
                     let target = cleanSummary.dropFirst(6)
-                    if step.status == .inProgress || step.status == .pending {
+                    if isLive {
                         return StepSentence(text: isChinese ? "正在监听 \(target)…" : "Watching \(target)…")
                     }
                     if cmd.isFailedExit { return StepSentence(text: isChinese ? "监听 \(target)" : "Watch \(target)") }
                     return StepSentence(text: isChinese ? "已监听 \(target)" : "Watched \(target)")
                 }
-                if step.status == .inProgress || step.status == .pending {
-                    if step.toolAction != nil || cleanSummary.lowercased().hasPrefix("running ") { return StepSentence(text: cleanSummary) }
+                let firstScalar = cleanSummary.unicodeScalars.first
+                let looksLikeFullSentence = firstScalar.map { $0.properties.isUppercase || $0.value >= 0x4E00 } ?? false
+                if isLive {
+                    if step.toolAction != nil || looksLikeFullSentence || cleanSummary.lowercased().hasPrefix("running ") {
+                        return StepSentence(text: cleanSummary)
+                    }
                     return StepSentence(text: isChinese ? "正在运行 \(cleanSummary)" : "Running \(cleanSummary)")
                 }
                 let verb = isChinese ? "运行" : "Ran"
                 let lower = cleanSummary.lowercased()
                 let alreadyPrefixed = isChinese
-                    ? cleanSummary.hasPrefix("运行")
-                    : (lower.hasPrefix("ran ") || lower == "ran")
+                    ? (cleanSummary.hasPrefix("运行") || looksLikeFullSentence)
+                    : (lower.hasPrefix("ran ") || lower == "ran" || looksLikeFullSentence)
                 let sentence = alreadyPrefixed ? cleanSummary : "\(verb) \(cleanSummary)"
                 return StepSentence(text: sentence)
             }
@@ -187,9 +358,8 @@ public enum StepDisplayPathFormatter {
             }).joined(separator: " ")
             guard !safe.isEmpty else { return StepSentence(text: isChinese ? "终端操作" : "Terminal action") }
             let short = String(safe.prefix(32)) + (safe.count > 32 || safe != words.joined(separator: " ") ? "…" : "")
-            let live = step.status == .inProgress || step.status == .pending
-            let verb = live ? (isChinese ? "正在运行" : "Running") : (isChinese ? "运行" : "Ran")
-            return StepSentence(text: "\(verb) \(short)", monoCommandFallback: short)
+            let verb = isLive ? (isChinese ? "正在运行" : "Running") : (isChinese ? "运行" : "Ran")
+            return StepSentence.fromParts(verb: verb, objectText: short, monoCommandFallback: short)
         }
 
         if let label = step.activityLabel, step.codeAction == nil {
@@ -197,35 +367,47 @@ public enum StepDisplayPathFormatter {
         }
         if let ca = step.codeAction {
             let rawPath = ca.targetFileUri.isEmpty ? ca.fileName : ca.targetFileUri
-            let cleanTarget = ca.hasResolvedFilePath
-                ? cleanDisplayPath(rawPath, workspacePath: workspacePath)
-                : ""
-            let target = cleanTarget.isEmpty ? cleanDisplayPath(ca.fileName, workspacePath: workspacePath) : cleanTarget
+            let shortName = ca.hasResolvedFilePath ? shortDisplayName(rawPath) : ""
+            let target = shortName.isEmpty ? shortDisplayName(ca.fileName) : shortName
+            let verb = isLive ? (isChinese ? "正在编辑" : "Editing") : (isChinese ? "编辑" : "Edited")
             if target.isEmpty {
-                return StepSentence(text: isChinese ? "编辑文件" : "Edited file")
+                return StepSentence(text: isLive ? (isChinese ? "正在编辑文件" : "Editing file") : (isChinese ? "编辑文件" : "Edited file"))
             }
-            return StepSentence(text: isChinese ? "编辑 \(target)" : "Edited \(target)")
+            return StepSentence.fromParts(verb: verb, objectText: target)
         }
 
         if let vf = step.viewFile {
             if step.type == .listDirectory {
                 let rawPath = vf.fileUri.isEmpty ? vf.fileName : vf.fileUri
-                let target = cleanDisplayPath(rawPath, workspacePath: workspacePath)
+                let target = shortDisplayName(rawPath, isDirectory: true)
+                let verb = isLive ? (isChinese ? "正在浏览" : "Exploring") : (isChinese ? "浏览" : "Explored")
                 if target.isEmpty {
-                    return StepSentence(text: isChinese ? "浏览工作区" : "Explored workspace")
+                    return StepSentence(text: isLive ? (isChinese ? "正在浏览工作区" : "Exploring workspace") : (isChinese ? "浏览工作区" : "Explored workspace"))
                 }
-                return StepSentence(text: isChinese ? "浏览 \(target)" : "Explored \(target)")
+                return StepSentence.fromParts(verb: verb, objectText: target)
             }
-            if let agentLabel = formatAgentStepFileLabel(vf.fileUri, isChinese: isChinese) {
-                return StepSentence(text: agentLabel)
+            if let ref = parseAgentStepFile(vf.fileUri) {
+                if ref.fileName == "output.txt" {
+                    let label: String
+                    if isLive {
+                        label = isChinese ? "正在读取之前命令的输出" : "Reading an earlier command’s output"
+                    } else {
+                        label = isChinese ? "读取之前命令的输出" : "Read an earlier command’s output"
+                    }
+                    return StepSentence(text: label)
+                }
+                let verb = isLive ? (isChinese ? "正在读取" : "Reading") : (isChinese ? "读取" : "Read")
+                let meta = isChinese ? " · 第 \(ref.stepNumber) 步" : " · step \(ref.stepNumber)"
+                return StepSentence.fromParts(verb: verb, objectText: ref.fileName, metaSuffix: meta)
             }
             let rawPath = vf.fileUri.isEmpty ? vf.fileName : vf.fileUri
-            let cleanTarget = cleanDisplayPath(rawPath, workspacePath: workspacePath)
-            let target = cleanTarget.isEmpty ? cleanDisplayPath(vf.fileName, workspacePath: workspacePath) : cleanTarget
+            let shortName = shortDisplayName(rawPath)
+            let target = shortName.isEmpty ? shortDisplayName(vf.fileName) : shortName
+            let verb = isLive ? (isChinese ? "正在读取" : "Reading") : (isChinese ? "读取" : "Read")
             if target.isEmpty {
-                return StepSentence(text: isChinese ? "读取文件" : "Read file")
+                return StepSentence(text: isLive ? (isChinese ? "正在读取文件" : "Reading file") : (isChinese ? "读取文件" : "Read file"))
             }
-            return StepSentence(text: isChinese ? "读取 \(target)" : "Read \(target)")
+            return StepSentence.fromParts(verb: verb, objectText: target)
         }
 
         if let sc = step.search {
@@ -235,32 +417,59 @@ public enum StepDisplayPathFormatter {
                 isChinese: isChinese
             )
             if cleanQuery.isEmpty {
-                return StepSentence(text: isChinese ? "搜索工作区" : "Searched workspace")
+                return StepSentence(
+                    text: isLive
+                        ? (isChinese ? "正在搜索工作区" : "Searching workspace")
+                        : (isChinese ? "搜索工作区" : "Searched workspace")
+                )
             }
-            return StepSentence(text: isChinese ? "搜索 \(cleanQuery)" : "Searched \(cleanQuery)")
+            let verb = isLive
+                ? (isChinese ? "正在搜索" : "Searching for")
+                : (isChinese ? "搜索" : "Searched for")
+            return StepSentence.fromParts(verb: verb, objectText: "“\(cleanQuery)”")
         }
 
         if step.type == .readUrlContent {
             let rawUrl = step.plannerResponse?.response.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let cleanUrl = sanitizeDisplayText(rawUrl, workspacePath: workspacePath, isChinese: isChinese)
-            if cleanUrl.isEmpty {
-                return StepSentence(text: isChinese ? "读取网页" : "Read web page")
+            let host = shortHostName(rawUrl)
+            let verb = isLive ? (isChinese ? "正在读取" : "Reading") : (isChinese ? "读取" : "Read")
+            if host.isEmpty {
+                return StepSentence(text: isLive ? (isChinese ? "正在读取网页" : "Reading web page") : (isChinese ? "读取网页" : "Read web page"))
             }
-            return StepSentence(text: isChinese ? "读取 \(cleanUrl)" : "Read \(cleanUrl)")
+            return StepSentence.fromParts(verb: verb, objectText: host)
         }
 
         if step.type == .browserSubagent {
             let raw = (step.plannerResponse?.response ?? step.displayToolSummary ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            let clean = sanitizeDisplayText(raw, workspacePath: workspacePath, isChinese: isChinese)
+            let clean = raw.contains("://")
+                ? shortHostName(raw)
+                : sanitizeDisplayText(raw, workspacePath: workspacePath, isChinese: isChinese)
+            let verb = isLive ? (isChinese ? "正在浏览" : "Exploring") : (isChinese ? "浏览" : "Explored")
             if clean.isEmpty {
-                return StepSentence(text: isChinese ? "浏览网页" : "Explored web page")
+                return StepSentence(text: isLive ? (isChinese ? "正在浏览网页" : "Exploring web page") : (isChinese ? "浏览网页" : "Explored web page"))
             }
-            return StepSentence(text: isChinese ? "浏览 \(clean)" : "Explored \(clean)")
+            return StepSentence.fromParts(verb: verb, objectText: clean)
+        }
+
+        if let sub = step.subagent {
+            let role = sub.role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? (sub.typeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? (isChinese ? "子代理" : "subagent")
+                    : sub.typeName.trimmingCharacters(in: .whitespacesAndNewlines))
+                : sub.role.trimmingCharacters(in: .whitespacesAndNewlines)
+            let verb = isLive ? (isChinese ? "正在运行" : "Running") : (isChinese ? "运行" : "Ran")
+            return StepSentence.fromParts(verb: verb, objectText: role)
+        } else if step.type == .subagentInvocation {
+            let verb = isLive ? (isChinese ? "正在运行" : "Running") : (isChinese ? "运行" : "Ran")
+            return StepSentence.fromParts(verb: verb, objectText: isChinese ? "子代理" : "subagent")
         }
 
         if let thinking = step.plannerResponse?.thinking?.trimmingCharacters(in: .whitespacesAndNewlines),
            !thinking.isEmpty {
+            if isLive {
+                return StepSentence(text: isChinese ? "正在思考" : "Thinking")
+            }
             let seconds = Int(step.plannerResponse?.thinkingDurationSeconds ?? 0)
             if seconds > 0 {
                 return StepSentence(text: isChinese ? "思考 \(seconds)s" : "Thought for \(seconds)s")
@@ -278,16 +487,31 @@ public enum StepDisplayPathFormatter {
             return StepSentence(text: cleanSummary)
         }
 
-        return StepSentence(text: isChinese ? "执行工具" : "Ran tool")
+        return StepSentence(
+            text: isLive
+                ? (isChinese ? "正在执行工具" : "Running tool")
+                : (isChinese ? "执行工具" : "Ran tool")
+        )
     }
 
     /// Formats a single-string label for an agent brain step file (`"Read output.txt · step 52"`).
     public static func formatAgentStepFileLabel(
         _ raw: String,
-        isChinese: Bool = false
+        isChinese: Bool = false,
+        isLive: Bool = false
     ) -> String? {
         guard let ref = parseAgentStepFile(raw) else { return nil }
-        if ref.fileName == "output.txt" { return isChinese ? "读取之前命令的输出" : "Read an earlier command’s output" }
+        if ref.fileName == "output.txt" {
+            if isLive {
+                return isChinese ? "正在读取之前命令的输出" : "Reading an earlier command’s output"
+            }
+            return isChinese ? "读取之前命令的输出" : "Read an earlier command’s output"
+        }
+        if isLive {
+            return isChinese
+                ? "正在读取 \(ref.fileName) · 第 \(ref.stepNumber) 步"
+                : "Reading \(ref.fileName) · step \(ref.stepNumber)"
+        }
         return isChinese
             ? "读取 \(ref.fileName) · 第 \(ref.stepNumber) 步"
             : "Read \(ref.fileName) · step \(ref.stepNumber)"

@@ -169,6 +169,10 @@ enum class AndroidShowcaseScene(val rawValue: String) {
     CONVERSATION_OVERVIEW("UE07C_CONVERSATION_OVERVIEW"),
     MODEL_USAGE("UE09B_MODEL_USAGE"),
     LIVE_UPDATE_NOTIFICATION("UE13B_LIVE_UPDATE_NOTIFICATION"),
+    STEPS_RAIL_RUNNING("UE07E_STEPS_RAIL_RUNNING"),
+    STEPS_RAIL_DONE("UE07F_STEPS_RAIL_DONE"),
+    STEPS_RAIL_OPEN("UE07G_STEPS_RAIL_OPEN"),
+    STEPS_RAIL_WAITING("UE07H_STEPS_RAIL_WAITING"),
 }
 
 /**
@@ -194,13 +198,21 @@ fun AntigravityAppRoot(
         if (initialVerifyScene != null) {
             EsddVerificationFixtures.configureCoordinatorForVerifyScene(coordinator, initialVerifyScene)
         } else if (initialShowcaseScene != null) {
-            val baseScene = when (initialShowcaseScene) {
-                AndroidShowcaseScene.CONVERSATION_OVERVIEW,
-                AndroidShowcaseScene.LIVE_UPDATE_NOTIFICATION -> EsddVerifySceneCase.CHAT_AND_COMPOSER
-                AndroidShowcaseScene.MODEL_USAGE -> EsddVerifySceneCase.MODEL_AND_MODE
-                else -> EsddVerifySceneCase.AGENTS_HOME
+            when (initialShowcaseScene) {
+                AndroidShowcaseScene.STEPS_RAIL_RUNNING -> EsddVerificationFixtures.configureStepsRailShowcase(coordinator, "running")
+                AndroidShowcaseScene.STEPS_RAIL_DONE -> EsddVerificationFixtures.configureStepsRailShowcase(coordinator, "done")
+                AndroidShowcaseScene.STEPS_RAIL_OPEN -> EsddVerificationFixtures.configureStepsRailShowcase(coordinator, "open")
+                AndroidShowcaseScene.STEPS_RAIL_WAITING -> EsddVerificationFixtures.configureStepsRailShowcase(coordinator, "waiting")
+                else -> {
+                    val baseScene = when (initialShowcaseScene) {
+                        AndroidShowcaseScene.CONVERSATION_OVERVIEW,
+                        AndroidShowcaseScene.LIVE_UPDATE_NOTIFICATION -> EsddVerifySceneCase.CHAT_AND_COMPOSER
+                        AndroidShowcaseScene.MODEL_USAGE -> EsddVerifySceneCase.MODEL_AND_MODE
+                        else -> EsddVerifySceneCase.AGENTS_HOME
+                    }
+                    EsddVerificationFixtures.configureCoordinatorForVerifyScene(coordinator, baseScene)
+                }
             }
-            EsddVerificationFixtures.configureCoordinatorForVerifyScene(coordinator, baseScene)
         }
         initialVerifyScene ?: initialShowcaseScene
     }
@@ -2036,4 +2048,8 @@ private fun routeForShowcaseScene(scene: AndroidShowcaseScene): AppRoute = when 
     AndroidShowcaseScene.CONVERSATION_OVERVIEW,
     AndroidShowcaseScene.LIVE_UPDATE_NOTIFICATION -> AppRoute.CascadeChat("cas-rate-limiter")
     AndroidShowcaseScene.MODEL_USAGE -> AppRoute.ModelAndMode
+    AndroidShowcaseScene.STEPS_RAIL_RUNNING -> AppRoute.CascadeChat("steps-rail-running")
+    AndroidShowcaseScene.STEPS_RAIL_DONE -> AppRoute.CascadeChat("steps-rail-done")
+    AndroidShowcaseScene.STEPS_RAIL_OPEN -> AppRoute.CascadeChat("steps-rail-open")
+    AndroidShowcaseScene.STEPS_RAIL_WAITING -> AppRoute.CascadeChat("steps-rail-waiting")
 }

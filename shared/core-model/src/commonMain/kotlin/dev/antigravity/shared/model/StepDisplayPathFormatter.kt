@@ -1,14 +1,48 @@
 package dev.antigravity.shared.model
 
 /**
- * Single-sentence process step presentation matching Antigravity desktop (`v2-ds-process-weight`).
- * When [monoCommandFallback] is non-null (a `run_command` without `toolSummary`), the UI renders
- * `"Ran "` (zh `"运行 "`) followed by [monoCommandFallback] in monospace.
+ * Single-sentence process step presentation matching Steps v4 (`v2-ds-steps-rail`).
+ *
+ * Structured into [verb] (grey 400 / body 500 live), [objectText] (one step brighter 500;
+ * monospace `0.9em` ONLY when [monoCommandFallback] is non-null), and optional [metaSuffix] (muted).
+ * [text] always holds the complete flat sentence for accessibility, full-screen titles, and tests.
  */
 public data class StepSentence(
     public val text: String,
     public val monoCommandFallback: String? = null,
-)
+    public val verb: String = text,
+    public val objectText: String? = null,
+    public val metaSuffix: String? = null,
+) {
+    public companion object {
+        public fun fromParts(
+            verb: String,
+            objectText: String? = null,
+            metaSuffix: String? = null,
+            monoCommandFallback: String? = null,
+        ): StepSentence {
+            val cleanObj = objectText?.takeIf { it.isNotEmpty() }
+            val cleanMeta = metaSuffix?.takeIf { it.isNotEmpty() }
+            val joined = buildString {
+                append(verb)
+                if (cleanObj != null) {
+                    if (verb.isNotEmpty() && !verb.endsWith(" ")) append(' ')
+                    append(cleanObj)
+                }
+                if (cleanMeta != null) {
+                    append(cleanMeta)
+                }
+            }
+            return StepSentence(
+                text = joined,
+                monoCommandFallback = monoCommandFallback,
+                verb = verb,
+                objectText = cleanObj,
+                metaSuffix = cleanMeta,
+            )
+        }
+    }
+}
 
 /**
  * Parsed metadata for an Antigravity agent step file under `…/brain/<id>/…/steps/<N>/<file>`.
@@ -67,6 +101,102 @@ public object StepDisplayPathFormatter {
         return collapseHomeDirectoryPrefix(stripped)
     }
 
+    /**
+     * Steps v4 "Names, not paths": extracts the bare file name (or `dir/` for folders) from any
+     * path, including paths outside the workspace or home directory (e.g. `/tmp/worktree/.../bucket.go`
+     * -> `bucket.go`). Full paths remain in detail sheets via [cleanDisplayPath].
+     */
+    public fun shortDisplayName(
+        raw: String,
+        isDirectory: Boolean = false,
+    ): String {
+        val stripped = stripFileSchemeAndDecode(raw).trim()
+        if (stripped.isEmpty()) return ""
+        val trimmed = stripped.trimEnd('/', '\\')
+        if (trimmed.isEmpty()) return "/"
+        if (trimmed == ".") return if (isDirectory) "./" else "."
+        val lastSlash = maxOf(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
+        val base = if (lastSlash >= 0) trimmed.substring(lastSlash + 1).trim() else trimmed
+        if (base.isEmpty()) return ""
+        return if (isDirectory) "$base/" else base
+    }
+
+    /**
+     * Extracts just the host name from a URL for Steps v4 web-read rows
+     * (e.g. `https://docs.github.com/en/rest/issues` -> `docs.github.com`).
+     */
+    public fun shortHostName(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return ""
+        val schemeIdx = trimmed.indexOf("://")
+        val afterScheme = if (schemeIdx >= 0) trimmed.substring(schemeIdx + 3) else trimmed
+        val authEnd = afterScheme.indexOfAny(charArrayOf('/', '?', '#')).let {
+            if (it >= 0) afterScheme.substring(0, it) else afterScheme
+        }
+        val withoutUser = authEnd.substringAfterLast('@')
+        val host = if (withoutUser.startsWith("[")) {
+            withoutUser
+        } else {
+            withoutUser.substringBefore(':')
+        }.trim()
+        return host.ifEmpty { trimmed }
+    }
+
+    /**
+     * Formats a concise output-source step sentence for reading an earlier command's `output.txt`
+     * on the Steps v4 rail (matching live/done tense).
+     */
+    public fun outputSourceSentence(
+        source: String,
+        isLive: Boolean = false,
+        isChinese: Boolean = false,
+    ): StepSentence {
+        val cleanSource = source.trim()
+        return if (isChinese) {
+            val verb = if (isLive) "正在读取" else "读取"
+            StepSentence.fromParts(verb = verb, objectText = cleanSource, metaSuffix = " 的输出")
+        } else {
+            val verb = if (isLive) "Reading the output of" else "Read the output of"
+            StepSentence.fromParts(verb = verb, objectText = cleanSource)
+        }
+    }
+
+    /**
+     * Concise ask title for the amber `Waiting for you · <ask>` tail row on the Steps v4 rail.
+     */
+    public fun waitingAskTitle(
+        step: CascadeStep,
+        isChinese: Boolean = false,
+    ): String {
+        val req = step.effectiveRequestedInteraction
+        return when (req?.kind) {
+            RequestedInteraction.MemberKind.RUN_COMMAND ->
+                if (isChinese) "运行命令" else "Run a command"
+            RequestedInteraction.MemberKind.FILE_PERMISSION ->
+                if (isChinese) "访问文件" else "File access"
+            RequestedInteraction.MemberKind.PERMISSION ->
+                if (isChinese) "授予权限" else "Grant permission"
+            RequestedInteraction.MemberKind.MCP ->
+                if (isChinese) "调用 MCP 工具" else "Run an MCP tool"
+            RequestedInteraction.MemberKind.ASK_QUESTION,
+            RequestedInteraction.MemberKind.ELICITATION ->
+                if (isChinese) "回答问题" else "Answer a question"
+            RequestedInteraction.MemberKind.EXECUTE_URL,
+            RequestedInteraction.MemberKind.DOWNLOAD_URL ->
+                if (isChinese) "打开网页" else "Open a URL"
+            RequestedInteraction.MemberKind.BROWSER_UPLOAD ->
+                if (isChinese) "上传文件" else "Upload a file"
+            RequestedInteraction.MemberKind.WORKFLOW_SCRIPT ->
+                if (isChinese) "运行工作流" else "Run a workflow"
+            else ->
+                if (step.type == CortexStepType.RUN_COMMAND) {
+                    if (isChinese) "运行命令" else "Run a command"
+                } else {
+                    if (isChinese) "需要确认" else "Approve action"
+                }
+        }
+    }
+
     public fun parseAgentStepFile(raw: String): AgentStepFileReference? {
         val stripped = stripFileSchemeAndDecode(raw)
         if (stripped.isEmpty()) return null
@@ -97,13 +227,22 @@ public object StepDisplayPathFormatter {
     public fun formatAgentStepFileLabel(
         raw: String,
         isChinese: Boolean = false,
+        isLive: Boolean = false,
     ): String? {
         val ref = parseAgentStepFile(raw) ?: return null
-        if (ref.fileName == "output.txt") return if (isChinese) "读取之前命令的输出" else "Read an earlier command’s output"
-        return if (isChinese) {
-            "读取 ${ref.fileName} · 第 ${ref.stepNumber} 步"
-        } else {
-            "Read ${ref.fileName} · step ${ref.stepNumber}"
+        if (ref.fileName == "output.txt") {
+            return when {
+                isLive && isChinese -> "正在读取之前命令的输出"
+                isLive -> "Reading an earlier command’s output"
+                isChinese -> "读取之前命令的输出"
+                else -> "Read an earlier command’s output"
+            }
+        }
+        return when {
+            isLive && isChinese -> "正在读取 ${ref.fileName} · 第 ${ref.stepNumber} 步"
+            isLive -> "Reading ${ref.fileName} · step ${ref.stepNumber}"
+            isChinese -> "读取 ${ref.fileName} · 第 ${ref.stepNumber} 步"
+            else -> "Read ${ref.fileName} · step ${ref.stepNumber}"
         }
     }
 
@@ -181,6 +320,7 @@ public object StepDisplayPathFormatter {
         workspacePath: String? = null,
         isChinese: Boolean = false,
     ): StepSentence {
+        val isLive = step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING
         val cmd = step.runCommand
         if (cmd != null) {
             val rawSummary = (step.activityLabel ?: cmd.summary)?.trim()
@@ -192,23 +332,26 @@ public object StepDisplayPathFormatter {
                 )
                 if (cleanSummary.startsWith("Watch ", ignoreCase = true)) {
                     val target = cleanSummary.drop(6)
-                    val active = step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING
                     return StepSentence(text = when {
-                        active -> if (isChinese) "正在监听 $target…" else "Watching $target…"
+                        isLive -> if (isChinese) "正在监听 $target…" else "Watching $target…"
                         cmd.isFailedExit -> if (isChinese) "监听 $target" else "Watch $target"
                         else -> if (isChinese) "已监听 $target" else "Watched $target"
                     })
                 }
-                if (step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING) {
-                    if (step.toolAction != null || cleanSummary.startsWith("Running ", true)) return StepSentence(cleanSummary)
+                val firstChar = cleanSummary.firstOrNull()
+                val looksLikeFullSentence = firstChar != null && (firstChar.isUpperCase() || firstChar.code >= 0x4E00)
+                if (isLive) {
+                    if (step.toolAction != null || looksLikeFullSentence || cleanSummary.startsWith("Running ", true)) {
+                        return StepSentence(cleanSummary)
+                    }
                     return StepSentence(if (isChinese) "正在运行 $cleanSummary" else "Running $cleanSummary")
                 }
                 val verb = if (isChinese) "运行" else "Ran"
                 val lower = cleanSummary.lowercase()
                 val alreadyPrefixed = if (isChinese) {
-                    cleanSummary.startsWith("运行")
+                    cleanSummary.startsWith("运行") || looksLikeFullSentence
                 } else {
-                    lower.startsWith("ran ") || lower == "ran"
+                    lower.startsWith("ran ") || lower == "ran" || looksLikeFullSentence
                 }
                 val sentence = if (alreadyPrefixed) cleanSummary else "$verb $cleanSummary"
                 return StepSentence(text = sentence)
@@ -222,9 +365,8 @@ public object StepDisplayPathFormatter {
             if (safe.isBlank()) return StepSentence(text = if (isChinese) "终端操作" else "Terminal action")
             val short = safe.take(32).trimEnd { it.isHighSurrogate() } +
                 if (safe.length > 32 || safe != words.joinToString(" ")) "…" else ""
-            val live = step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING
-            val verb = if (live) (if (isChinese) "正在运行" else "Running") else (if (isChinese) "运行" else "Ran")
-            return StepSentence(text = "$verb $short", monoCommandFallback = short)
+            val verb = if (isLive) (if (isChinese) "正在运行" else "Running") else (if (isChinese) "运行" else "Ran")
+            return StepSentence.fromParts(verb = verb, objectText = short, monoCommandFallback = short)
         }
 
         if (step.activityLabel != null && step.codeAction == null) {
@@ -233,38 +375,52 @@ public object StepDisplayPathFormatter {
         val ca = step.codeAction
         if (ca != null) {
             val rawPath = ca.targetFileUri.ifEmpty { ca.fileName }
-            val cleanTarget = if (ca.hasResolvedFilePath) {
-                cleanDisplayPath(rawPath, workspacePath = workspacePath)
+            val shortName = if (ca.hasResolvedFilePath) {
+                shortDisplayName(rawPath)
             } else {
                 ""
             }
-            val target = cleanTarget.ifEmpty { cleanDisplayPath(ca.fileName, workspacePath = workspacePath) }
+            val target = shortName.ifEmpty { shortDisplayName(ca.fileName) }
+            val verb = if (isLive) (if (isChinese) "正在编辑" else "Editing") else (if (isChinese) "编辑" else "Edited")
             if (target.isEmpty()) {
-                return StepSentence(text = if (isChinese) "编辑文件" else "Edited file")
+                return StepSentence(text = if (isLive) (if (isChinese) "正在编辑文件" else "Editing file") else (if (isChinese) "编辑文件" else "Edited file"))
             }
-            return StepSentence(text = if (isChinese) "编辑 $target" else "Edited $target")
+            return StepSentence.fromParts(verb = verb, objectText = target)
         }
 
         val vf = step.viewFile
         if (vf != null) {
             if (step.type == CortexStepType.LIST_DIRECTORY) {
                 val rawPath = vf.fileUri.ifEmpty { vf.fileName }
-                val target = cleanDisplayPath(rawPath, workspacePath = workspacePath)
+                val target = shortDisplayName(rawPath, isDirectory = true)
+                val verb = if (isLive) (if (isChinese) "正在浏览" else "Exploring") else (if (isChinese) "浏览" else "Explored")
                 if (target.isEmpty()) {
-                    return StepSentence(text = if (isChinese) "浏览工作区" else "Explored workspace")
+                    return StepSentence(text = if (isLive) (if (isChinese) "正在浏览工作区" else "Exploring workspace") else (if (isChinese) "浏览工作区" else "Explored workspace"))
                 }
-                return StepSentence(text = if (isChinese) "浏览 $target" else "Explored $target")
+                return StepSentence.fromParts(verb = verb, objectText = target)
             }
-            formatAgentStepFileLabel(vf.fileUri, isChinese = isChinese)?.let {
-                return StepSentence(text = it)
+            parseAgentStepFile(vf.fileUri)?.let { ref ->
+                if (ref.fileName == "output.txt") {
+                    val label = when {
+                        isLive && isChinese -> "正在读取之前命令的输出"
+                        isLive -> "Reading an earlier command’s output"
+                        isChinese -> "读取之前命令的输出"
+                        else -> "Read an earlier command’s output"
+                    }
+                    return StepSentence(text = label)
+                }
+                val verb = if (isLive) (if (isChinese) "正在读取" else "Reading") else (if (isChinese) "读取" else "Read")
+                val meta = if (isChinese) " · 第 ${ref.stepNumber} 步" else " · step ${ref.stepNumber}"
+                return StepSentence.fromParts(verb = verb, objectText = ref.fileName, metaSuffix = meta)
             }
             val rawPath = vf.fileUri.ifEmpty { vf.fileName }
-            val cleanTarget = cleanDisplayPath(rawPath, workspacePath = workspacePath)
-            val target = cleanTarget.ifEmpty { cleanDisplayPath(vf.fileName, workspacePath = workspacePath) }
+            val shortName = shortDisplayName(rawPath)
+            val target = shortName.ifEmpty { shortDisplayName(vf.fileName) }
+            val verb = if (isLive) (if (isChinese) "正在读取" else "Reading") else (if (isChinese) "读取" else "Read")
             if (target.isEmpty()) {
-                return StepSentence(text = if (isChinese) "读取文件" else "Read file")
+                return StepSentence(text = if (isLive) (if (isChinese) "正在读取文件" else "Reading file") else (if (isChinese) "读取文件" else "Read file"))
             }
-            return StepSentence(text = if (isChinese) "读取 $target" else "Read $target")
+            return StepSentence.fromParts(verb = verb, objectText = target)
         }
 
         val sc = step.search
@@ -275,31 +431,56 @@ public object StepDisplayPathFormatter {
                 isChinese = isChinese,
             )
             if (cleanQuery.isEmpty()) {
-                return StepSentence(text = if (isChinese) "搜索工作区" else "Searched workspace")
+                return StepSentence(
+                    text = if (isLive) {
+                        if (isChinese) "正在搜索工作区" else "Searching workspace"
+                    } else {
+                        if (isChinese) "搜索工作区" else "Searched workspace"
+                    },
+                )
             }
-            return StepSentence(text = if (isChinese) "搜索 $cleanQuery" else "Searched $cleanQuery")
+            val verb = if (isLive) {
+                if (isChinese) "正在搜索" else "Searching for"
+            } else {
+                if (isChinese) "搜索" else "Searched for"
+            }
+            return StepSentence.fromParts(verb = verb, objectText = "“$cleanQuery”")
         }
 
         if (step.type == CortexStepType.READ_URL_CONTENT) {
             val rawUrl = step.plannerResponse?.response?.trim().orEmpty()
-            val cleanUrl = sanitizeDisplayText(rawUrl, workspacePath = workspacePath, isChinese = isChinese)
-            if (cleanUrl.isEmpty()) {
-                return StepSentence(text = if (isChinese) "读取网页" else "Read web page")
+            val host = shortHostName(rawUrl)
+            val verb = if (isLive) (if (isChinese) "正在读取" else "Reading") else (if (isChinese) "读取" else "Read")
+            if (host.isEmpty()) {
+                return StepSentence(text = if (isLive) (if (isChinese) "正在读取网页" else "Reading web page") else (if (isChinese) "读取网页" else "Read web page"))
             }
-            return StepSentence(text = if (isChinese) "读取 $cleanUrl" else "Read $cleanUrl")
+            return StepSentence.fromParts(verb = verb, objectText = host)
         }
 
         if (step.type == CortexStepType.BROWSER_SUBAGENT) {
             val raw = (step.plannerResponse?.response ?: step.displayToolSummary ?: "").trim()
-            val clean = sanitizeDisplayText(raw, workspacePath = workspacePath, isChinese = isChinese)
+            val clean = if (raw.contains("://")) shortHostName(raw) else sanitizeDisplayText(raw, workspacePath = workspacePath, isChinese = isChinese)
+            val verb = if (isLive) (if (isChinese) "正在浏览" else "Exploring") else (if (isChinese) "浏览" else "Explored")
             if (clean.isEmpty()) {
-                return StepSentence(text = if (isChinese) "浏览网页" else "Explored web page")
+                return StepSentence(text = if (isLive) (if (isChinese) "正在浏览网页" else "Exploring web page") else (if (isChinese) "浏览网页" else "Explored web page"))
             }
-            return StepSentence(text = if (isChinese) "浏览 $clean" else "Explored $clean")
+            return StepSentence.fromParts(verb = verb, objectText = clean)
+        }
+
+        val sub = step.subagent
+        if (sub != null || step.type == CortexStepType.SUBAGENT_INVOCATION) {
+            val role = sub?.role?.trim()?.takeIf { it.isNotEmpty() }
+                ?: sub?.typeName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: if (isChinese) "子代理" else "subagent"
+            val verb = if (isLive) (if (isChinese) "正在运行" else "Running") else (if (isChinese) "运行" else "Ran")
+            return StepSentence.fromParts(verb = verb, objectText = role)
         }
 
         val thinking = step.plannerResponse?.thinking?.trim()
         if (!thinking.isNullOrEmpty()) {
+            if (isLive) {
+                return StepSentence(text = if (isChinese) "正在思考" else "Thinking")
+            }
             val seconds = step.plannerResponse?.thinkingDurationSeconds?.toInt() ?: 0
             return if (seconds > 0) {
                 StepSentence(text = if (isChinese) "思考 ${seconds}s" else "Thought for ${seconds}s")
@@ -318,7 +499,13 @@ public object StepDisplayPathFormatter {
             return StepSentence(text = cleanSummary)
         }
 
-        return StepSentence(text = if (isChinese) "执行工具" else "Ran tool")
+        return StepSentence(
+            text = if (isLive) {
+                if (isChinese) "正在执行工具" else "Running tool"
+            } else {
+                if (isChinese) "执行工具" else "Ran tool"
+            },
+        )
     }
 
     public fun sanitizeDisplayText(

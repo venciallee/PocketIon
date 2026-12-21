@@ -24,9 +24,20 @@ public struct AntigravityApp: App {
             initialStore = AntigravitySessionStore.makeESDDVerificationStore()
             initialStore.configureForVerifyScene(launchCase)
         } else if let showcaseCase {
-            initialStore = showcaseCase == .richMediaStress
-                ? AntigravitySessionStore.makeRichMediaStressVerificationStore()
-                : AntigravitySessionStore.makeESDDVerificationStore()
+            switch showcaseCase {
+            case .richMediaStress:
+                initialStore = AntigravitySessionStore.makeRichMediaStressVerificationStore()
+            case .stepsRailRunning:
+                initialStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .running)
+            case .stepsRailDone:
+                initialStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .done)
+            case .stepsRailOpen:
+                initialStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .open)
+            case .stepsRailWaiting:
+                initialStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .waiting)
+            default:
+                initialStore = AntigravitySessionStore.makeESDDVerificationStore()
+            }
             initialStore.isInitialSessionCheckComplete = true
             if showcaseCase == .conversationOverview || showcaseCase == .liveActivityLive {
                 initialStore.configureForVerifyScene(.chatAndComposer)
@@ -400,9 +411,21 @@ public struct AntigravityApp: App {
         }
         if let showcaseCase = DebugSceneFactory.resolveShowcaseDeepLink(url) {
             let deepLinkAppearance = DebugSceneFactory.resolveDeepLinkAppearance(url)
-            let showcaseStore = showcaseCase == .richMediaStress
-                ? AntigravitySessionStore.makeRichMediaStressVerificationStore()
-                : AntigravitySessionStore.makeESDDVerificationStore()
+            let showcaseStore: AntigravitySessionStore
+            switch showcaseCase {
+            case .richMediaStress:
+                showcaseStore = AntigravitySessionStore.makeRichMediaStressVerificationStore()
+            case .stepsRailRunning:
+                showcaseStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .running)
+            case .stepsRailDone:
+                showcaseStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .done)
+            case .stepsRailOpen:
+                showcaseStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .open)
+            case .stepsRailWaiting:
+                showcaseStore = AntigravitySessionStore.makeStepsRailVerificationStore(mode: .waiting)
+            default:
+                showcaseStore = AntigravitySessionStore.makeESDDVerificationStore()
+            }
             if let deepLinkAppearance {
                 showcaseStore.appearancePreferences.appearanceMode = deepLinkAppearance
             }

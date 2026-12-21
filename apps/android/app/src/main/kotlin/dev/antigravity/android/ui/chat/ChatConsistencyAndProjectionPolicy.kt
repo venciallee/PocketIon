@@ -246,14 +246,18 @@ internal fun isReadableBodyRow(row: CascadeTimelineRow): Boolean = when (row) {
     is CascadeTimelineRow.EvidenceGroupHeader,
     is CascadeTimelineRow.ToolGroup,
     is CascadeTimelineRow.EvidenceStepRow,
-    is CascadeTimelineRow.EvidenceShowMoreRow -> false
+    is CascadeTimelineRow.EvidenceShowMoreRow,
+    is CascadeTimelineRow.EvidenceLiveStatusRow,
+    is CascadeTimelineRow.EvidenceWaitingRow -> false
 }
 
 internal fun isAnyDisplayContentRow(row: CascadeTimelineRow): Boolean = when (row) {
     is CascadeTimelineRow.SingleStep,
     is CascadeTimelineRow.EvidenceGroupHeader,
     is CascadeTimelineRow.ToolGroup,
-    is CascadeTimelineRow.EvidenceStepRow -> true
+    is CascadeTimelineRow.EvidenceStepRow,
+    is CascadeTimelineRow.EvidenceLiveStatusRow,
+    is CascadeTimelineRow.EvidenceWaitingRow -> true
     is CascadeTimelineRow.EvidenceShowMoreRow -> false
 }
 

@@ -328,6 +328,17 @@ public enum AntigravityTheme {
         light: RGB(0xC27A0E, alpha: 0.10)
     )
     public static let surfaceCodeBlock = surfaceCode
+
+    /// Steps v4 vertical rail hairline (`rgba(255,255,255,0.14)` dark / `rgba(12,13,16,0.13)` light).
+    public static let stepsRailLine = dynamicColor(
+        dark: RGB(white: 1.0, alpha: 0.14),
+        light: RGB(0x0C0D10, alpha: 0.13)
+    )
+    /// Steps v4 completed dot fill (`muted` at 0.75 dark / 0.60 light).
+    public static let stepsRailDoneDot = dynamicColor(
+        dark: RGB(0x808288, alpha: 0.75),
+        light: RGB(0x686B72, alpha: 0.60)
+    )
     public static let surfaceInlineCode = dynamicColor(dark: PocketIonPalette.bubbleDark, light: PocketIonPalette.wellLight)
     public static let inkInlineCode = dynamicColor(dark: RGB(0xE2E4E9), light: RGB(0x1B44A6))
     public static let surfaceKbd = surfaceWell

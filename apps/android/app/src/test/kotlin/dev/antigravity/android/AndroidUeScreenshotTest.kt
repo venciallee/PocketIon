@@ -7,9 +7,12 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.antigravity.android.ui.AndroidShowcaseScene
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.EsddVerifySceneCase
@@ -269,6 +272,78 @@ class AndroidUeScreenshotTest {
             scene = EsddVerifySceneCase.SETTINGS,
             fileName = "UE15_SETTINGS",
             touchTargetTags = listOf("btn-settings-back", "btn-scan-new-qr", "row-settings-hosts", "row-settings-appearance", "row-settings-language", "row-settings-permissions", "row-settings-about"),
+        )
+    }
+
+    private fun captureStepsRailShowcase(
+        showcase: AndroidShowcaseScene,
+        fileName: String,
+        darkTheme: Boolean,
+        beforeCapture: () -> Unit = {},
+    ) {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        composeRule.setContent {
+            Box(modifier = Modifier.size(width = 412.dp, height = 915.dp)) {
+                AntigravityAppRoot(
+                    coordinator = coordinator,
+                    initialShowcaseScene = showcase,
+                    darkThemeOverride = darkTheme,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        beforeCapture()
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage("build/outputs/android_ue/$fileName.png")
+    }
+
+    @Test
+    fun capture_STEPS_RAIL_RUNNING_DARK() {
+        captureStepsRailShowcase(
+            showcase = AndroidShowcaseScene.STEPS_RAIL_RUNNING,
+            fileName = "STEPS_RAIL_RUNNING_DARK",
+            darkTheme = true,
+        )
+    }
+
+    @Test
+    fun capture_STEPS_RAIL_RUNNING_LIGHT() {
+        captureStepsRailShowcase(
+            showcase = AndroidShowcaseScene.STEPS_RAIL_RUNNING,
+            fileName = "STEPS_RAIL_RUNNING_LIGHT",
+            darkTheme = false,
+        )
+    }
+
+    @Test
+    fun capture_STEPS_RAIL_DONE_LIGHT() {
+        captureStepsRailShowcase(
+            showcase = AndroidShowcaseScene.STEPS_RAIL_DONE,
+            fileName = "STEPS_RAIL_DONE_LIGHT",
+            darkTheme = false,
+        )
+    }
+
+    @Test
+    fun capture_STEPS_RAIL_OPEN_LIGHT() {
+        captureStepsRailShowcase(
+            showcase = AndroidShowcaseScene.STEPS_RAIL_OPEN,
+            fileName = "STEPS_RAIL_OPEN_LIGHT",
+            darkTheme = false,
+            beforeCapture = {
+                composeRule.onNodeWithTag("row-worked-for-steps-rail-open-group-1", useUnmergedTree = true).performClick()
+                composeRule.waitForIdle()
+                composeRule.onNodeWithText("Ran the race tests", substring = true).performClick()
+            },
+        )
+    }
+
+    @Test
+    fun capture_STEPS_RAIL_WAITING_LIGHT() {
+        captureStepsRailShowcase(
+            showcase = AndroidShowcaseScene.STEPS_RAIL_WAITING,
+            fileName = "STEPS_RAIL_WAITING_LIGHT",
+            darkTheme = false,
         )
     }
 }

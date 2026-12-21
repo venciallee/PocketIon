@@ -60,7 +60,8 @@ public enum class CortexStepStatus(public val rawValue: Int) {
                 upper.contains("PENDING") || upper.contains("QUEUED") -> PENDING
                 upper.contains("ERROR") || upper.contains("FAIL") -> ERROR
                 upper.contains("CANCEL") || upper.contains("ABORT") ||
-                    upper.contains("STOP") || upper.contains("INTERRUPT") -> CANCELLED
+                    upper.contains("STOP") || upper.contains("INTERRUPT") ||
+                    upper.contains("SKIP") -> CANCELLED
                 upper.contains("DONE") || upper.contains("COMPLETE") ||
                     upper.contains("FINISH") -> DONE
                 else -> UNSPECIFIED
@@ -128,7 +129,8 @@ public enum class CortexStepType(public val rawValue: Int) {
 
     public val isGroupableEvidenceStep: Boolean
         get() = when (this) {
-            CODE_ACTION, VIEW_FILE, LIST_DIRECTORY, SEARCH, VIEW_CONTENT_CHUNK, RUN_COMMAND, GENERIC -> true
+            CODE_ACTION, VIEW_FILE, LIST_DIRECTORY, SEARCH, VIEW_CONTENT_CHUNK,
+            RUN_COMMAND, READ_URL_CONTENT, SUBAGENT_INVOCATION, GENERIC -> true
             else -> false
         }
 
@@ -961,6 +963,14 @@ public data class CascadeStep(
     public val isOptimisticLocal: Boolean = false,
 ) {
     public val showsStepError: Boolean get() = status == CortexStepStatus.ERROR && !errorIsBenign
+    public val isRailFailed: Boolean get() = showsStepError || runCommand?.isFailedExit == true
+    public val isSkippedStep: Boolean
+        get() = status == CortexStepStatus.CANCELLED &&
+            !showsStepError &&
+            requestedInteraction == null &&
+            type != CortexStepType.USER_INPUT &&
+            type != CortexStepType.PLANNER_RESPONSE &&
+            type != CortexStepType.NOTIFY_USER
     public val id: String get() = "$cascadeId-$stepIndex"
 
     /** Stable UI identity preserved across optimistic send -> server confirmation -> draft migration. */
@@ -2987,6 +2997,11 @@ public sealed interface CascadeDisplayItem {
         public val cachedWorkedDurationSeconds: Int? = null,
         public val filesChangedCount: Int = countDistinctChangedFiles(steps),
         public val outcome: EvidenceGroupOutcome = EvidenceGroupOutcome.COMPLETED,
+        public val commandsCount: Int = countCommands(steps),
+        public val filesReadCount: Int = countFilesRead(steps),
+        public val searchesCount: Int = countSearches(steps),
+        public val subagentsCount: Int = countSubagents(steps),
+        public val failedStepsCount: Int = countFailedSteps(steps),
     ) : CascadeDisplayItem {
         public val isRunningWork: Boolean
             get() = hasActiveWork || steps.any {
@@ -3017,7 +3032,132 @@ public sealed interface CascadeDisplayItem {
         public fun formatWorkedDuration(overrideSeconds: Int? = null): String =
             formatDurationSeconds(overrideSeconds ?: resolveWorkedDurationSeconds())
 
+        /**
+         * Steps v4 fold summary counts (`"6 edits, 12 commands"` / zh `"编辑 6 个文件，运行 12 条命令"`):
+         * picks up to the two biggest kinds, prioritizing edits and commands before subagents/reads/searches.
+         */
+        public fun formatFoldCountsSummary(isChinese: Boolean = false): String? =
+            formatFoldCountsSummary(
+                edits = filesChangedCount,
+                commands = commandsCount,
+                subagents = subagentsCount,
+                reads = filesReadCount,
+                searches = searchesCount,
+                isChinese = isChinese,
+            )
+
+        public fun formatFoldTitle(
+            resolvedOutcome: EvidenceGroupOutcome = outcome,
+            overrideSeconds: Int? = null,
+            isChinese: Boolean = false,
+        ): String {
+            val sec = overrideSeconds ?: resolveWorkedDurationSeconds()
+            val dur = if (isChinese) formatDurationSecondsChinese(sec) else formatDurationSeconds(sec)
+            val base = when (resolvedOutcome) {
+                EvidenceGroupOutcome.COMPLETED ->
+                    if (isChinese) "工作了 $dur" else "Worked for $dur"
+                EvidenceGroupOutcome.STOPPED ->
+                    if (isChinese) "已停止 · 用时 $dur" else "Stopped after $dur"
+                EvidenceGroupOutcome.FAILED ->
+                    if (isChinese) "执行失败 · 用时 $dur" else "Failed after $dur"
+            }
+            val counts = formatFoldCountsSummary(isChinese = isChinese)
+            return if (counts != null) "$base · $counts" else base
+        }
+
+        public fun formatFoldFailedSuffix(isChinese: Boolean = false): String? {
+            if (failedStepsCount <= 0) return null
+            return if (isChinese) " · $failedStepsCount 项失败" else " · $failedStepsCount failed"
+        }
+
         public companion object {
+            public fun countCommands(steps: List<CascadeStep>): Int =
+                steps.count { it.runCommand != null || it.type == CortexStepType.RUN_COMMAND }
+
+            public fun countFilesRead(steps: List<CascadeStep>): Int =
+                steps.count {
+                    it.type == CortexStepType.VIEW_FILE ||
+                        it.type == CortexStepType.LIST_DIRECTORY ||
+                        it.type == CortexStepType.VIEW_CONTENT_CHUNK ||
+                        it.type == CortexStepType.READ_URL_CONTENT
+                }
+
+            public fun countSearches(steps: List<CascadeStep>): Int =
+                steps.count { it.type == CortexStepType.SEARCH || it.search != null }
+
+            public fun countSubagents(steps: List<CascadeStep>): Int =
+                steps.count { it.type == CortexStepType.SUBAGENT_INVOCATION || it.subagent != null }
+
+            public fun countFailedSteps(steps: List<CascadeStep>): Int =
+                steps.count { it.isRailFailed }
+
+            public fun formatFoldCountsSummary(
+                edits: Int,
+                commands: Int,
+                subagents: Int,
+                reads: Int,
+                searches: Int,
+                isChinese: Boolean = false,
+            ): String? {
+                val primary = mutableListOf<String>()
+                if (edits > 0) {
+                    primary.add(
+                        if (isChinese) "编辑 $edits 个文件"
+                        else if (edits == 1) "1 edit" else "$edits edits",
+                    )
+                }
+                if (commands > 0) {
+                    primary.add(
+                        if (isChinese) "运行 $commands 条命令"
+                        else if (commands == 1) "1 command" else "$commands commands",
+                    )
+                }
+                if (primary.size >= 2) {
+                    return primary.take(2).joinToString(if (isChinese) "，" else ", ")
+                }
+                val secondary = mutableListOf<Pair<Int, String>>()
+                if (subagents > 0) {
+                    secondary.add(
+                        subagents to (
+                            if (isChinese) "运行 $subagents 个子代理"
+                            else if (subagents == 1) "1 subagent" else "$subagents subagents"
+                        ),
+                    )
+                }
+                if (reads > 0) {
+                    secondary.add(
+                        reads to (
+                            if (isChinese) "读取 $reads 个文件"
+                            else if (reads == 1) "1 file read" else "$reads files read"
+                        ),
+                    )
+                }
+                if (searches > 0) {
+                    secondary.add(
+                        searches to (
+                            if (isChinese) "搜索 $searches 次"
+                            else if (searches == 1) "1 search" else "$searches searches"
+                        ),
+                    )
+                }
+                secondary.sortByDescending { it.first }
+                val combined = (primary + secondary.map { it.second }).take(2)
+                if (combined.isEmpty()) return null
+                return combined.joinToString(if (isChinese) "，" else ", ")
+            }
+
+            public fun formatDurationSecondsChinese(seconds: Int): String {
+                val s = maxOf(1, seconds)
+                if (s < 60) return "${s} 秒"
+                if (s < 3600) {
+                    val mins = s / 60
+                    val rem = s % 60
+                    return if (rem == 0) "${mins} 分" else "${mins} 分 ${rem} 秒"
+                }
+                val hours = s / 3600
+                val mins = (s % 3600) / 60
+                return if (mins == 0) "${hours} 小时" else "${hours} 小时 ${mins} 分"
+            }
             public fun computeWorkedDurationSeconds(
                 steps: List<CascadeStep>,
                 absorbedThinkingSeconds: Int = 0,
@@ -3576,12 +3716,66 @@ public sealed interface CascadeTimelineRow {
         public val commands: Int = 0,
         public val edits: Int = 0,
         public val other: Boolean = false,
-    ) : CascadeTimelineRow
+        public val subagents: Int = 0,
+        public val isLive: Boolean = false,
+        public val position: EvidenceRowPosition = EvidenceRowPosition.MIDDLE,
+    ) : CascadeTimelineRow {
+        public fun formatTitle(isChinese: Boolean = false): String {
+            if (subagents > 0 && files == 0 && searches == 0 && commands == 0 && edits == 0 && !other) {
+                return if (isLive) {
+                    if (isChinese) "正在运行 $subagents 个子代理"
+                    else if (subagents == 1) "Running 1 subagent" else "Running $subagents subagents"
+                } else {
+                    if (isChinese) "运行了 $subagents 个子代理"
+                    else if (subagents == 1) "Ran 1 subagent" else "Ran $subagents subagents"
+                }
+            }
+            val explored = files > 0 || searches > 0 || other
+            val parts = buildList {
+                if (files > 0) {
+                    add(
+                        if (isChinese) "浏览了 $files 个文件"
+                        else if (files == 1) "Explored 1 file" else "Explored $files files",
+                    )
+                } else if (other) {
+                    add(if (isChinese) "已查看" else "Explored")
+                }
+                if (searches > 0) {
+                    add(
+                        if (isChinese) "$searches 次搜索"
+                        else if (searches == 1) "1 search" else "$searches searches",
+                    )
+                }
+                if (commands > 0) {
+                    val verb = if (isEmpty()) "Ran" else "ran"
+                    add(
+                        if (isChinese) "执行了 $commands 条命令"
+                        else if (commands == 1) "$verb 1 command" else "$verb $commands commands",
+                    )
+                }
+                if (edits > 0) {
+                    val verb = if (isEmpty()) "Edited" else "edited"
+                    add(
+                        if (isChinese) "编辑了 $edits 个文件"
+                        else if (edits == 1) "$verb 1 file" else "$verb $edits files",
+                    )
+                }
+                if (subagents > 0) {
+                    add(
+                        if (isChinese) "$subagents 个子代理"
+                        else if (subagents == 1) "1 subagent" else "$subagents subagents",
+                    )
+                }
+            }
+            return parts.joinToString(if (isChinese) " · " else " · ")
+        }
+    }
 
     public data class EvidenceStepRow(
         public val groupId: String,
         public val step: CascadeStep,
         public val position: EvidenceRowPosition,
+        public val isLiveTail: Boolean = false,
     ) : CascadeTimelineRow {
         override val id: String get() = "$groupId-step-${step.id}"
     }
@@ -3589,12 +3783,46 @@ public sealed interface CascadeTimelineRow {
     public data class EvidenceShowMoreRow(
         public val groupId: String,
         public val remainingCount: Int,
+        public val position: EvidenceRowPosition = EvidenceRowPosition.FIRST,
     ) : CascadeTimelineRow {
         override val id: String get() = "$groupId-show-more"
     }
 
+    /**
+     * Synthetic live spinner tail on the rail while a turn is actively streaming between tool steps
+     * (when all steps in the trailing group are already DONE and no waiting gate is pending).
+     */
+    public data class EvidenceLiveStatusRow(
+        public val groupId: String,
+        public val label: String?,
+        public val position: EvidenceRowPosition = EvidenceRowPosition.LAST,
+    ) : CascadeTimelineRow {
+        override val id: String get() = "$groupId-live-status"
+    }
+
+    /**
+     * Amber waiting mark at the bottom of the Steps v4 rail (`Waiting for you · <ask>`),
+     * followed immediately by the approval panel (`v2-ios-steps-rail-waiting-light`).
+     */
+    public data class EvidenceWaitingRow(
+        public val groupId: String,
+        public val step: CascadeStep,
+        public val position: EvidenceRowPosition = EvidenceRowPosition.LAST,
+    ) : CascadeTimelineRow {
+        override val id: String get() = "$groupId-waiting-${step.id}"
+    }
+
     public companion object {
         public const val DEFAULT_INITIAL_EXPANDED_STEP_LIMIT: Int = 8
+
+        private fun withRailPosition(row: CascadeTimelineRow, pos: EvidenceRowPosition): CascadeTimelineRow = when (row) {
+            is EvidenceShowMoreRow -> row.copy(position = pos)
+            is ToolGroup -> row.copy(position = pos)
+            is EvidenceStepRow -> row.copy(position = pos)
+            is EvidenceLiveStatusRow -> row.copy(position = pos)
+            is EvidenceWaitingRow -> row.copy(position = pos)
+            else -> row
+        }
 
         public fun flatten(
             items: List<CascadeDisplayItem>,
@@ -3602,8 +3830,11 @@ public sealed interface CascadeTimelineRow {
             trailingDisplayItemId: String? = items.lastOrNull()?.id,
             additionalEvidenceStepsByGroup: Map<String, Int> = emptyMap(),
             initialExpandedStepLimit: Int? = null,
+            autoExpandTrailingRunning: Boolean = false,
+            trailingWaitingStep: CascadeStep? = null,
         ): List<CascadeTimelineRow> {
             val out = ArrayList<CascadeTimelineRow>(items.size)
+            var attachedWaitingRow = false
             for (item in items) {
                 val isTrailing = item.id == trailingDisplayItemId
                 when (item) {
@@ -3612,7 +3843,9 @@ public sealed interface CascadeTimelineRow {
                     }
 
                     is CascadeDisplayItem.EvidenceGroup -> {
-                        val isExpanded = item.id in expandedEvidenceGroupIds && item.steps.isNotEmpty()
+                        val isAutoRail = isTrailing && (autoExpandTrailingRunning || trailingWaitingStep != null)
+                        val isExpanded = (isAutoRail || item.id in expandedEvidenceGroupIds) &&
+                            (item.steps.isNotEmpty() || (isTrailing && trailingWaitingStep != null))
                         out.add(
                             EvidenceGroupHeader(
                                 group = item,
@@ -3621,6 +3854,7 @@ public sealed interface CascadeTimelineRow {
                             )
                         )
                         if (isExpanded) {
+                            val railStartIdx = out.size
                             val total = item.steps.size
                             val limit = initialExpandedStepLimit?.takeIf { it > 0 } ?: total
                             val start = (total - limit - (additionalEvidenceStepsByGroup[item.id] ?: 0)).coerceAtLeast(0)
@@ -3632,10 +3866,46 @@ public sealed interface CascadeTimelineRow {
                                     end = idx + 1
                                     open = true
                                     val first = item.steps[idx]
-                                    val webGroup = first.executionId != null || first.activityLabel != null
-                                    if (webGroup || first.isExploration) {
+                                    val isSubagentRun = first.type == CortexStepType.SUBAGENT_INVOCATION || first.subagent != null
+                                    val webGroup = first.executionId != null
+                                    val isCurrentLiveTail = isTrailing &&
+                                        autoExpandTrailingRunning &&
+                                        trailingWaitingStep == null &&
+                                        idx == total - 1 &&
+                                        (first.status == CortexStepStatus.IN_PROGRESS || first.status == CortexStepStatus.PENDING)
+                                    if (isSubagentRun) {
                                         while (end < total) {
                                             val next = item.steps[end]
+                                            if (next.type != CortexStepType.SUBAGENT_INVOCATION && next.subagent == null) break
+                                            end++
+                                        }
+                                        if (end - idx > 1) {
+                                            val key = "subagents-" + first.id
+                                            val anyLive = (idx until end).any { j ->
+                                                val st = item.steps[j].status
+                                                st == CortexStepStatus.IN_PROGRESS || st == CortexStepStatus.PENDING
+                                            }
+                                            open = key in expandedEvidenceGroupIds
+                                            out.add(
+                                                ToolGroup(
+                                                    id = key,
+                                                    files = 0,
+                                                    searches = 0,
+                                                    expanded = open,
+                                                    subagents = end - idx,
+                                                    isLive = anyLive,
+                                                ),
+                                            )
+                                        }
+                                    } else if (!isCurrentLiveTail && (webGroup || first.isExploration)) {
+                                        while (end < total) {
+                                            val next = item.steps[end]
+                                            val isNextLiveTail = isTrailing &&
+                                                autoExpandTrailingRunning &&
+                                                trailingWaitingStep == null &&
+                                                end == total - 1 &&
+                                                (next.status == CortexStepStatus.IN_PROGRESS || next.status == CortexStepStatus.PENDING)
+                                            if (isNextLiveTail) break
                                             if (next.executionId != first.executionId || (!webGroup && !next.isExploration)) break
                                             end++
                                         }
@@ -3645,40 +3915,78 @@ public sealed interface CascadeTimelineRow {
                                             var searches = 0
                                             var commands = 0
                                             var edits = 0
+                                            var subagents = 0
                                             var other = false
                                             for (j in idx until end) {
                                                 val step = item.steps[j]
                                                 when {
                                                     step.runCommand != null || step.type == CortexStepType.RUN_COMMAND -> commands++
                                                     step.codeAction != null || step.type == CortexStepType.CODE_ACTION -> edits++
+                                                    step.type == CortexStepType.SUBAGENT_INVOCATION || step.subagent != null -> subagents++
                                                     step.type == CortexStepType.SEARCH -> searches++
                                                     step.isExploration -> files++
                                                     else -> other = true
                                                 }
                                             }
                                             open = key in expandedEvidenceGroupIds
-                                            out.add(ToolGroup(key, files, searches, open, commands, edits, other))
+                                            out.add(ToolGroup(key, files, searches, open, commands, edits, other, subagents))
                                         }
                                     }
                                 }
                                 if (!open) continue
-                                val pos = when {
-                                    total - start == 1 -> EvidenceRowPosition.ONLY
-                                    idx == start -> EvidenceRowPosition.FIRST
-                                    idx == total - 1 -> EvidenceRowPosition.LAST
-                                    else -> EvidenceRowPosition.MIDDLE
-                                }
+                                val step = item.steps[idx]
+                                val isLiveStep = isTrailing &&
+                                    autoExpandTrailingRunning &&
+                                    trailingWaitingStep == null &&
+                                    idx == total - 1 &&
+                                    (step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING)
                                 out.add(
                                     EvidenceStepRow(
                                         groupId = item.id,
-                                        step = item.steps[idx],
-                                        position = pos,
+                                        step = step,
+                                        position = EvidenceRowPosition.MIDDLE,
+                                        isLiveTail = isLiveStep,
                                     )
                                 )
+                            }
+                            if (isTrailing && trailingWaitingStep != null) {
+                                out.add(EvidenceWaitingRow(groupId = item.id, step = trailingWaitingStep))
+                                attachedWaitingRow = true
+                            } else if (isTrailing && autoExpandTrailingRunning) {
+                                val lastRow = out.lastOrNull()
+                                val hasLiveTailRow = (lastRow is EvidenceStepRow && lastRow.isLiveTail) ||
+                                    (lastRow is ToolGroup && lastRow.isLive)
+                                if (!hasLiveTailRow && out.size > railStartIdx) {
+                                    out.add(
+                                        EvidenceLiveStatusRow(
+                                            groupId = item.id,
+                                            label = item.latestFocus?.trim()?.takeIf { it.isNotEmpty() },
+                                        )
+                                    )
+                                }
+                            }
+                            val railCount = out.size - railStartIdx
+                            for (offset in 0 until railCount) {
+                                val pos = when {
+                                    railCount == 1 -> EvidenceRowPosition.ONLY
+                                    offset == 0 -> EvidenceRowPosition.FIRST
+                                    offset == railCount - 1 -> EvidenceRowPosition.LAST
+                                    else -> EvidenceRowPosition.MIDDLE
+                                }
+                                out[railStartIdx + offset] = withRailPosition(out[railStartIdx + offset], pos)
                             }
                         }
                     }
                 }
+            }
+            if (trailingWaitingStep != null && !attachedWaitingRow) {
+                out.add(
+                    EvidenceWaitingRow(
+                        groupId = "waiting-${trailingWaitingStep.cascadeId}",
+                        step = trailingWaitingStep,
+                        position = EvidenceRowPosition.ONLY,
+                    )
+                )
             }
             return out
         }

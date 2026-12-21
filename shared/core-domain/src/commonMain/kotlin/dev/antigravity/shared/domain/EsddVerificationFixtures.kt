@@ -1192,4 +1192,436 @@ public object EsddVerificationFixtures {
             }
         }
     }
+
+    /**
+     * Deterministic offline Steps v4 showcase scenarios (`running`, `done`, `open`, `waiting`)
+     * mirroring `docs/ue/ios/v2-ios-steps-rail-*.png` and `docs/ue/android/v2-and-steps-rail-running.png`.
+     */
+    public fun configureStepsRailShowcase(
+        coordinator: AntigravityCoreCoordinator,
+        mode: String,
+    ): String {
+        configureCoordinatorForVerifyScene(coordinator, EsddVerifySceneCase.CHAT_AND_COMPOSER)
+        val normalized = mode.trim().lowercase()
+        val cid = "steps-rail-$normalized"
+        val nowMs = dev.antigravity.shared.protocol.currentTimeMillis()
+        val ws = "file:///Users/dev/code/ledger-svc"
+        val steps = mutableListOf<CascadeStep>()
+
+        when (normalized) {
+            "running" -> {
+                val turnStartMs = nowMs - 1_930_000L // 32:10
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 0,
+                        type = CortexStepType.USER_INPUT,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = turnStartMs - 20_000L,
+                        userInput = "Add a token-bucket limiter to POST /transfers.",
+                    ),
+                )
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 1,
+                        type = CortexStepType.PLANNER_RESPONSE,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = turnStartMs - 10_000L,
+                        plannerResponse = PlannerResponsePayload(
+                            response = "Found it: two goroutines refill the same bucket. Fixing the lock order, then I\u2019ll push and open the PR.",
+                        ),
+                    ),
+                )
+                for (i in 2..77) {
+                    steps.add(
+                        CascadeStep(
+                            cascadeId = cid,
+                            stepIndex = i,
+                            type = CortexStepType.VIEW_FILE,
+                            status = CortexStepStatus.DONE,
+                            createdAtEpochMs = turnStartMs + i * 1_000L,
+                            viewFile = ViewFilePayload(fileUri = "$ws/internal/ratelimit/probe_$i.go", startLine = 1, endLine = 40),
+                        ),
+                    )
+                }
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 78,
+                        type = CortexStepType.PLANNER_RESPONSE,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = nowMs - 36_000L,
+                        completedAtEpochMs = nowMs - 30_000L,
+                        plannerResponse = PlannerResponsePayload(
+                            response = "",
+                            thinking = "Checked goroutine refill lock acquisition order across bucket and router.",
+                        ),
+                    ),
+                )
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 79,
+                        type = CortexStepType.RUN_COMMAND,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = nowMs - 28_000L,
+                        runCommand = RunCommandPayload(
+                            commandId = "cmd-fail-79",
+                            commandLine = "go test ./internal/ratelimit",
+                            cwd = "/Users/dev/code/ledger-svc",
+                            exitCode = 1,
+                            outputPreview = "--- FAIL: TestBucketConcurrentRefill (0.04s)\n    bucket_test.go:84: data race detected",
+                            durationMs = 1200,
+                        ),
+                    ),
+                )
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 80,
+                        type = CortexStepType.VIEW_FILE,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = nowMs - 24_000L,
+                        viewFile = ViewFilePayload(fileUri = "file:///tmp/test-output.log", startLine = 1, endLine = 40),
+                        toolSummary = "Read the test output",
+                    ),
+                )
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 81,
+                        type = CortexStepType.CODE_ACTION,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = nowMs - 20_000L,
+                        codeAction = CodeActionPayload(
+                            targetFileUri = "$ws/internal/ratelimit/bucket.go",
+                            description = "Fix lock order",
+                            additions = 8,
+                            deletions = 2,
+                        ),
+                    ),
+                )
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 82,
+                        type = CortexStepType.RUN_COMMAND,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = nowMs - 16_000L,
+                        runCommand = RunCommandPayload(
+                            commandId = "cmd-race-82",
+                            commandLine = "go test -race ./...",
+                            cwd = "/Users/dev/code/ledger-svc",
+                            exitCode = 0,
+                            outputPreview = "ok ledger-svc/internal/ratelimit 1.204s\nok ledger-svc/internal/router 0.388s",
+                            durationMs = 1600,
+                            summary = "the race tests",
+                        ),
+                    ),
+                )
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 83,
+                        type = CortexStepType.GENERIC,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = nowMs - 10_000L,
+                        toolSummary = "Explored 4 files · 1 search",
+                    ),
+                )
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 84,
+                        type = CortexStepType.RUN_COMMAND,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = nowMs - 5_000L,
+                        runCommand = RunCommandPayload(
+                            commandId = "cmd-push-84",
+                            commandLine = "git push -u origin feat/rate-limiter",
+                            cwd = "/Users/dev/code/ledger-svc",
+                            exitCode = 0,
+                            outputPreview = "To github.com:demo/ledger-svc.git\n * [new branch] feat/rate-limiter -> feat/rate-limiter",
+                            durationMs = 900,
+                            summary = "Pushed feat/rate-limiter",
+                        ),
+                    ),
+                )
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 85,
+                        type = CortexStepType.VIEW_FILE,
+                        status = CortexStepStatus.IN_PROGRESS,
+                        createdAtEpochMs = nowMs - 1_000L,
+                        viewFile = ViewFilePayload(fileUri = "$ws/internal/ratelimit/bucket_test.go", startLine = 1, endLine = 120),
+                    ),
+                )
+            }
+            "done", "open" -> {
+                val turnStartMs = nowMs - 5_400_000L // 1h 30m
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 0,
+                        type = CortexStepType.USER_INPUT,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = turnStartMs - 10_000L,
+                        userInput = "Add a token-bucket limiter to POST /transfers.",
+                    ),
+                )
+                for (i in 1..78) {
+                    if (i <= 5) {
+                        steps.add(
+                            CascadeStep(
+                                cascadeId = cid,
+                                stepIndex = i,
+                                type = CortexStepType.CODE_ACTION,
+                                status = CortexStepStatus.DONE,
+                                createdAtEpochMs = turnStartMs + i * 40_000L,
+                                codeAction = CodeActionPayload(
+                                    targetFileUri = "$ws/internal/ratelimit/part_$i.go",
+                                    description = "Edit",
+                                    additions = 6,
+                                    deletions = 1,
+                                ),
+                            ),
+                        )
+                    } else if (i <= 15) {
+                        steps.add(
+                            CascadeStep(
+                                cascadeId = cid,
+                                stepIndex = i,
+                                type = CortexStepType.RUN_COMMAND,
+                                status = CortexStepStatus.DONE,
+                                createdAtEpochMs = turnStartMs + i * 40_000L,
+                                runCommand = RunCommandPayload(
+                                    commandId = "cmd-early-$i",
+                                    commandLine = "go test ./...",
+                                    cwd = "/Users/dev/code/ledger-svc",
+                                    exitCode = 0,
+                                    durationMs = 500,
+                                ),
+                            ),
+                        )
+                    } else {
+                        steps.add(
+                            CascadeStep(
+                                cascadeId = cid,
+                                stepIndex = i,
+                                type = CortexStepType.VIEW_FILE,
+                                status = CortexStepStatus.DONE,
+                                createdAtEpochMs = turnStartMs + i * 40_000L,
+                                viewFile = ViewFilePayload(fileUri = "$ws/internal/ratelimit/file_$i.go", startLine = 1, endLine = 40),
+                            ),
+                        )
+                    }
+                }
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 79,
+                        type = CortexStepType.CODE_ACTION,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = nowMs - 40_000L,
+                        codeAction = CodeActionPayload(
+                            targetFileUri = "$ws/internal/ratelimit/bucket.go",
+                            description = "Fix lock order",
+                            additions = 8,
+                            deletions = 2,
+                        ),
+                    ),
+                )
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 80,
+                        type = CortexStepType.RUN_COMMAND,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = nowMs - 30_000L,
+                        runCommand = RunCommandPayload(
+                            commandId = "cmd-race-open-80",
+                            commandLine = "go test -race ./...",
+                            cwd = "/Users/dev/code/ledger-svc",
+                            exitCode = 0,
+                            outputPreview = "ok ledger-svc/internal/ratelimit 1.204s\nok ledger-svc/internal/router 0.388s",
+                            durationMs = 1600,
+                            summary = "the race tests",
+                        ),
+                    ),
+                )
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 81,
+                        type = CortexStepType.RUN_COMMAND,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = nowMs - 20_000L,
+                        runCommand = RunCommandPayload(
+                            commandId = "cmd-pr-81",
+                            commandLine = "gh pr create --title 'Add rate limiter'",
+                            cwd = "/Users/dev/code/ledger-svc",
+                            exitCode = 0,
+                            durationMs = 800,
+                            summary = "Opened PR #42 on GitHub",
+                        ),
+                    ),
+                )
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 82,
+                        type = CortexStepType.GENERIC,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = nowMs - 10_000L,
+                        completedAtEpochMs = nowMs,
+                        toolSummary = "Watched CI for PR #42 · passed",
+                    ),
+                )
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 83,
+                        type = CortexStepType.PLANNER_RESPONSE,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = nowMs,
+                        plannerResponse = PlannerResponsePayload(
+                            response = "All checks on PR #42 passed. Merged it into main and synced the local branch.",
+                        ),
+                    ),
+                )
+            }
+            else -> { // waiting
+                val turnStartMs = nowMs - 180_000L
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 0,
+                        type = CortexStepType.USER_INPUT,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = turnStartMs - 10_000L,
+                        userInput = "Add a token-bucket limiter and load test staging.",
+                    ),
+                )
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 1,
+                        type = CortexStepType.PLANNER_RESPONSE,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = turnStartMs,
+                        plannerResponse = PlannerResponsePayload(
+                            response = "Tests pass. Next I\u2019ll load test staging.",
+                        ),
+                    ),
+                )
+                for (i in 2..13) {
+                    steps.add(
+                        CascadeStep(
+                            cascadeId = cid,
+                            stepIndex = i,
+                            type = CortexStepType.VIEW_FILE,
+                            status = CortexStepStatus.DONE,
+                            createdAtEpochMs = turnStartMs + i * 4_000L,
+                            viewFile = ViewFilePayload(fileUri = "$ws/internal/ratelimit/check_$i.go", startLine = 1, endLine = 40),
+                        ),
+                    )
+                }
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 14,
+                        type = CortexStepType.CODE_ACTION,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = nowMs - 25_000L,
+                        codeAction = CodeActionPayload(
+                            targetFileUri = "$ws/internal/ratelimit/ratelimit.go",
+                            description = "Add limiter",
+                            additions = 24,
+                            deletions = 3,
+                        ),
+                    ),
+                )
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 15,
+                        type = CortexStepType.RUN_COMMAND,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = nowMs - 18_000L,
+                        runCommand = RunCommandPayload(
+                            commandId = "cmd-unit-15",
+                            commandLine = "go test ./internal/...",
+                            cwd = "/Users/dev/code/ledger-svc",
+                            exitCode = 0,
+                            durationMs = 1100,
+                            summary = "the unit tests",
+                        ),
+                    ),
+                )
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 16,
+                        type = CortexStepType.RUN_COMMAND,
+                        status = CortexStepStatus.CANCELLED,
+                        createdAtEpochMs = nowMs - 10_000L,
+                        runCommand = RunCommandPayload(
+                            commandId = "cmd-skip-16",
+                            commandLine = "go test -bench=.",
+                            cwd = "/Users/dev/code/ledger-svc",
+                            summary = "Benchmark the old limiter",
+                        ),
+                    ),
+                )
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 17,
+                        type = CortexStepType.RUN_COMMAND,
+                        status = CortexStepStatus.WAITING,
+                        createdAtEpochMs = nowMs - 2_000L,
+                        runCommand = RunCommandPayload(
+                            commandId = "cmd-load-17",
+                            commandLine = "vegeta attack -rate=2000/s",
+                            cwd = "/Users/dev/code/ledger-svc",
+                        ),
+                        requestedInteraction = RequestedInteraction(
+                            kind = RequestedInteraction.MemberKind.RUN_COMMAND,
+                            rawSummary = "Run load test against staging",
+                        ),
+                    ),
+                )
+            }
+        }
+
+        val summaryStatus = when (normalized) {
+            "running" -> CortexStepStatus.IN_PROGRESS
+            "waiting" -> CortexStepStatus.WAITING
+            else -> CortexStepStatus.DONE
+        }
+        coordinator.conversationSyncStore.upsertSummary(
+            CascadeSummary(
+                cascadeId = cid,
+                title = "Add rate limiter",
+                projectSlug = "ledger-svc",
+                workspaceUri = ws,
+                status = summaryStatus,
+                stepCount = steps.size,
+                currentStepIndex = steps.size,
+                totalSteps = steps.size,
+                updatedAtEpochMs = nowMs,
+                originHostName = macHost.hostname,
+                originInstanceUuid = macHost.instanceId,
+                hasResolvedTitle = true,
+            ),
+        )
+        coordinator.chatStore.seedFixtureSteps(
+            stepsByCascade = mapOf(cid to steps),
+            questions = emptyList(),
+        )
+        coordinator.chatStore.setActiveCascade(cid)
+        return cid
+    }
 }

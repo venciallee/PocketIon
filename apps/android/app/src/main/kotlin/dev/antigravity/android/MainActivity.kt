@@ -486,6 +486,10 @@ class MainActivity : FragmentActivity() {
                 "ue07c", "conversation-overview", "overview" -> AndroidShowcaseScene.CONVERSATION_OVERVIEW
                 "ue09b", "model-usage", "usage" -> AndroidShowcaseScene.MODEL_USAGE
                 "ue13b", "live-update-notification", "live-notification" -> AndroidShowcaseScene.LIVE_UPDATE_NOTIFICATION
+                "ue07e", "steps-rail-running" -> AndroidShowcaseScene.STEPS_RAIL_RUNNING
+                "ue07f", "steps-rail-done" -> AndroidShowcaseScene.STEPS_RAIL_DONE
+                "ue07g", "steps-rail-open" -> AndroidShowcaseScene.STEPS_RAIL_OPEN
+                "ue07h", "steps-rail-waiting" -> AndroidShowcaseScene.STEPS_RAIL_WAITING
                 else -> null
             }
         }

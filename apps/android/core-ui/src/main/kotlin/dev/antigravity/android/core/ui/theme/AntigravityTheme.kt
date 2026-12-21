@@ -162,6 +162,10 @@ data class AntigravityExtendedColors(
     val slotCoralText: Color = if (isDark) Color(0xFFF48A81) else Color(0xFFC2352C),
     val slotNeutral: Color = if (isDark) Color(0xFFE8EAEE) else Color(0xFF161B26),
     val slotNeutralText: Color = if (isDark) Color(0xFFE8EAEE) else Color(0xFF161B26),
+    /** Steps v4 vertical rail hairline (`rgba(255,255,255,0.14)` dark / `rgba(12,13,16,0.13)` light). */
+    val stepsRailLine: Color = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFF0C0D10).copy(alpha = 0.13f),
+    /** Steps v4 completed dot fill (`muted` at 0.75 dark / 0.60 light). */
+    val stepsRailDoneDot: Color = if (isDark) Color(0xFF808288).copy(alpha = 0.75f) else Color(0xFF686B72).copy(alpha = 0.60f),
 ) {
     /** Alias for long body text (Board 001 Body: `#D4D6DA` / `#2A2C31`). */
     val inkBody: Color

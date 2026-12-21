@@ -106,10 +106,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -121,9 +123,12 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag as semanticsTestTag
+import androidx.compose.ui.semantics.text as semanticsText
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -169,6 +174,7 @@ import dev.antigravity.shared.model.ApprovalCodeWellMetrics
 import dev.antigravity.shared.model.ApprovalDisplayFormatter
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.CascadeTimelineRow
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
@@ -1171,43 +1177,487 @@ private fun UserInputStepView(
 }
 
 // ---------------------------------------------------------------------------
-// v2-ds-process-weight & v2-ds-turn-expanded — Quiet Process Layer & Expandable Command Row
+// Steps v4 (`v2_steps_rail.py`) — One Rail, One Line, Names Not Paths
 // ---------------------------------------------------------------------------
 
-private val EvidenceStepIndent = 16.dp
-private val EvidenceSummaryMinHeight = 44.dp
-private val EvidenceStepRowMinHeight = 32.dp
+private val StepsRailGutterWidth = 24.dp
+private val StepsRailRowHeight = 40.dp
+private val StepsRailMarkGapRadius = 8.dp
+private val StepsRailTextLeadingFromGutter = 4.dp
+private val StepsRailFontSize = 15.sp
+private val StepsRailMonoFontSize = 14.sp
+private val StepsRailDiffFontSize = 12.3.sp
+private val StepsRailChevronSize = 11.dp
+private val StepsRailChevronGap = 5.dp
+private val StepsRailDiffGap = 6.dp
+private val StepsRailDoneDotSize = 6.dp
+private val StepsRailStatusDotSize = 7.dp
+private val StepsRailFoldRingSize = 8.dp
+private val StepsRailSkipRingSize = 9.dp
+private val StepsRailSpinnerSize = 14.dp
+private val StepsRailSpinnerStroke = 1.8.dp
+private val StepsRailRingStroke = 1.5.dp
+
+private val EvidenceStepIndent = StepsRailGutterWidth + StepsRailTextLeadingFromGutter
+private val EvidenceSummaryMinHeight = StepsRailRowHeight
+private val EvidenceStepRowMinHeight = StepsRailRowHeight
+
+internal enum class StepsRailMarkKind {
+    DONE,
+    LIVE,
+    FAIL,
+    WAIT,
+    FOLD,
+    SKIP,
+}
+
+internal enum class StepsRailChevronDirection {
+    RIGHT,
+    DOWN,
+}
+
+/**
+ * Steps v4 rail container: draws the 24dp gutter's 1px vertical hairline (leaving a 4dp gap around
+ * marks via `c ± 8dp`, stretching continuously past expanded detail boxes) and centered status mark
+ * in a single `drawBehind` pass with zero extra layout/intrinsic measurement passes.
+ */
+@Composable
+private fun StepsRailRowContainer(
+    mark: StepsRailMarkKind,
+    position: EvidenceRowPosition,
+    animated: Boolean = true,
+    spinnerTestTag: String? = null,
+    modifier: Modifier = Modifier,
+    detail: @Composable () -> Unit = {},
+    rowContent: @Composable () -> Unit,
+) {
+    val colors = LocalPocketIonStyle.current.colors
+    val hasTopLine = position == EvidenceRowPosition.MIDDLE || position == EvidenceRowPosition.LAST
+    val hasBottomLine = position == EvidenceRowPosition.FIRST || position == EvidenceRowPosition.MIDDLE
+    val railColor = colors.stepsRailLine
+    val doneDotColor = colors.stepsRailDoneDot
+    val failColor = colors.slotCoral
+    val waitColor = colors.slotAmber
+    val mutedColor = colors.inkMuted
+    val secColor = colors.inkSecondary
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .drawBehind {
+                val centerX = StepsRailGutterWidth.toPx() / 2f
+                val centerY = StepsRailRowHeight.toPx() / 2f
+                val gapR = StepsRailMarkGapRadius.toPx()
+                val lineStrokePx = 1f
+
+                if (hasTopLine) {
+                    val topEnd = (centerY - gapR).coerceAtLeast(0f)
+                    if (topEnd > 0f) {
+                        drawLine(
+                            color = railColor,
+                            start = Offset(centerX, 0f),
+                            end = Offset(centerX, topEnd),
+                            strokeWidth = lineStrokePx,
+                        )
+                    }
+                }
+                if (hasBottomLine) {
+                    val botStart = centerY + gapR
+                    if (size.height > botStart) {
+                        drawLine(
+                            color = railColor,
+                            start = Offset(centerX, botStart),
+                            end = Offset(centerX, size.height),
+                            strokeWidth = lineStrokePx,
+                        )
+                    }
+                }
+
+                when (mark) {
+                    StepsRailMarkKind.DONE -> {
+                        drawCircle(
+                            color = doneDotColor,
+                            radius = StepsRailDoneDotSize.toPx() / 2f,
+                            center = Offset(centerX, centerY),
+                        )
+                    }
+                    StepsRailMarkKind.FAIL -> {
+                        drawCircle(
+                            color = failColor,
+                            radius = StepsRailStatusDotSize.toPx() / 2f,
+                            center = Offset(centerX, centerY),
+                        )
+                    }
+                    StepsRailMarkKind.WAIT -> {
+                        drawCircle(
+                            color = waitColor,
+                            radius = StepsRailStatusDotSize.toPx() / 2f,
+                            center = Offset(centerX, centerY),
+                        )
+                    }
+                    StepsRailMarkKind.FOLD -> {
+                        val sw = StepsRailRingStroke.toPx()
+                        drawCircle(
+                            color = mutedColor,
+                            radius = (StepsRailFoldRingSize.toPx() - sw) / 2f,
+                            center = Offset(centerX, centerY),
+                            style = Stroke(width = sw),
+                        )
+                    }
+                    StepsRailMarkKind.SKIP -> {
+                        val sw = StepsRailRingStroke.toPx()
+                        val dashOn = 2.4.dp.toPx()
+                        val dashOff = 2.1.dp.toPx()
+                        drawCircle(
+                            color = mutedColor,
+                            radius = (StepsRailSkipRingSize.toPx() - sw) / 2f,
+                            center = Offset(centerX, centerY),
+                            style = Stroke(
+                                width = sw,
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(dashOn, dashOff), 0f),
+                            ),
+                        )
+                    }
+                    StepsRailMarkKind.LIVE -> {
+                        if (!animated) {
+                            val sw = StepsRailSpinnerStroke.toPx()
+                            val d = StepsRailSpinnerSize.toPx() - sw
+                            val radius = d / 2f
+                            drawCircle(
+                                color = secColor.copy(alpha = 0.16f),
+                                radius = radius,
+                                center = Offset(centerX, centerY),
+                                style = Stroke(width = sw),
+                            )
+                            drawArc(
+                                color = secColor,
+                                startAngle = -90f,
+                                sweepAngle = 250f,
+                                useCenter = false,
+                                topLeft = Offset(centerX - radius, centerY - radius),
+                                size = androidx.compose.ui.geometry.Size(d, d),
+                                style = Stroke(width = sw, cap = StrokeCap.Round),
+                            )
+                        }
+                    }
+                }
+            },
+    ) {
+        if (mark == StepsRailMarkKind.LIVE && animated) {
+            Box(
+                modifier = Modifier
+                    .width(StepsRailGutterWidth)
+                    .height(StepsRailRowHeight),
+                contentAlignment = Alignment.Center,
+            ) {
+                PocketIonBrandRingSpinner(
+                    modifier = if (spinnerTestTag != null) Modifier.testTag(spinnerTestTag) else Modifier,
+                    size = StepsRailSpinnerSize,
+                    strokeWidth = StepsRailSpinnerStroke,
+                    tint = secColor,
+                    trackColor = secColor.copy(alpha = 0.16f),
+                    animated = true,
+                )
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = StepsRailGutterWidth),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(StepsRailRowHeight)
+                    .padding(start = StepsRailTextLeadingFromGutter),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                rowContent()
+            }
+            detail()
+        }
+    }
+}
+
+/**
+ * One-line Steps v4 sentence (`15sp`): verb 400 (`inkSecondary`), object 500 (`inkBody`; mono `14sp`
+ * only for command fallback), live body 500 + object `inkReading` 500 + tabular clock, middle-truncating
+ * ONLY the object so file extensions stay visible, with the 11dp muted chevron immediately after text.
+ */
+@Composable
+private fun StepsRailSentenceLine(
+    sentence: StepSentence,
+    isLive: Boolean = false,
+    isFailed: Boolean = false,
+    isSkipped: Boolean = false,
+    diffAdditions: Int = 0,
+    diffDeletions: Int = 0,
+    chevron: StepsRailChevronDirection? = null,
+    turnStartedAtEpochMs: Long? = null,
+    staticElapsedFallback: String? = null,
+    animated: Boolean = true,
+    labelTestTag: String? = null,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val isChinese = LocalAppLanguage.current.isChinese
+    val verbColor = if (isLive) colors.inkBody else colors.inkSecondary
+    val objectColor = if (isLive) colors.inkReading else colors.inkBody
+    val verbWeight = if (isLive) FontWeight.Medium else FontWeight.Normal
+    val monoFamily = style.typography.mono.fontFamily ?: FontFamily.Monospace
+    val baseStyle = MaterialTheme.typography.bodyMedium.copy(
+        fontSize = StepsRailFontSize,
+        lineHeight = 20.sp,
+    )
+    val obj = sentence.objectText
+    val usesSplitParts = !isSkipped && !obj.isNullOrEmpty()
+    val failedSuffix = if (isFailed && !isSkipped) {
+        if (isChinese) " · 失败" else " · failed"
+    } else {
+        ""
+    }
+    val combinedSentenceText = remember(sentence.text, failedSuffix) {
+        sentence.text + failedSuffix
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (usesSplitParts) {
+                    Modifier.semantics { semanticsText = AnnotatedString(combinedSentenceText) }
+                } else {
+                    Modifier
+                },
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val textTagMod = if (labelTestTag != null) Modifier.testTag(labelTestTag) else Modifier
+        when {
+            isSkipped -> {
+                Text(
+                    text = sentence.text,
+                    style = baseStyle.copy(
+                        fontWeight = FontWeight.Normal,
+                        textDecoration = TextDecoration.LineThrough,
+                    ),
+                    color = colors.inkMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = textTagMod.weight(1f, fill = false),
+                )
+            }
+            !obj.isNullOrEmpty() -> {
+                if (sentence.verb.isNotEmpty()) {
+                    Text(
+                        text = sentence.verb + " ",
+                        style = baseStyle.copy(fontWeight = verbWeight),
+                        color = verbColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.clearAndSetSemantics {},
+                    )
+                }
+                Text(
+                    text = obj,
+                    style = if (sentence.monoCommandFallback != null) {
+                        baseStyle.copy(
+                            fontFamily = monoFamily,
+                            fontSize = StepsRailMonoFontSize,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    } else {
+                        baseStyle.copy(fontWeight = FontWeight.Medium)
+                    },
+                    color = objectColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis,
+                    modifier = Modifier
+                        .clearAndSetSemantics {
+                            if (labelTestTag != null) {
+                                semanticsTestTag = labelTestTag
+                            }
+                        }
+                        .weight(1f, fill = false),
+                )
+                val meta = sentence.metaSuffix
+                if (!meta.isNullOrEmpty()) {
+                    Text(
+                        text = meta,
+                        style = baseStyle.copy(fontWeight = FontWeight.Normal),
+                        color = colors.inkMuted,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.clearAndSetSemantics {},
+                    )
+                }
+            }
+            else -> {
+                Text(
+                    text = sentence.text,
+                    style = baseStyle.copy(fontWeight = verbWeight),
+                    color = verbColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = textTagMod.weight(1f, fill = false),
+                )
+            }
+        }
+
+        if (isFailed && !isSkipped) {
+            Text(
+                text = tr(" · failed", " · 失败"),
+                style = baseStyle.copy(fontWeight = FontWeight.Medium),
+                color = colors.slotCoralText,
+                maxLines = 1,
+                softWrap = false,
+                modifier = if (usesSplitParts) Modifier.clearAndSetSemantics {} else Modifier,
+            )
+        }
+
+        if ((diffAdditions > 0 || diffDeletions > 0) && !isSkipped) {
+            Spacer(Modifier.width(StepsRailDiffGap))
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (diffAdditions > 0) {
+                    Text(
+                        text = "+$diffAdditions",
+                        style = style.typography.mono.copy(
+                            fontSize = StepsRailDiffFontSize,
+                            fontWeight = FontWeight.Normal,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = colors.diffAdditionText,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                if (diffDeletions > 0) {
+                    Text(
+                        text = "−$diffDeletions",
+                        style = style.typography.mono.copy(
+                            fontSize = StepsRailDiffFontSize,
+                            fontWeight = FontWeight.Normal,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = colors.diffDeletionText,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+
+        if (isLive) {
+            TurnElapsedClockText(
+                startedAtEpochMs = turnStartedAtEpochMs,
+                animated = animated,
+                staticFallback = staticElapsedFallback,
+                prefixSpaces = "  ",
+            )
+        }
+
+        if (chevron != null && !isLive && !isSkipped) {
+            Spacer(Modifier.width(StepsRailChevronGap))
+            Icon(
+                imageVector = if (chevron == StepsRailChevronDirection.DOWN) {
+                    Icons.Rounded.ExpandMore
+                } else {
+                    Icons.Rounded.ChevronRight
+                },
+                contentDescription = null,
+                tint = colors.inkMuted,
+                modifier = Modifier.size(if (chevron == StepsRailChevronDirection.DOWN) 14.dp else 13.dp),
+            )
+        }
+    }
+}
 
 @Composable
-private fun stepSentenceAnnotatedString(
-    sentence: StepSentence,
-    monoFontFamily: FontFamily,
-    failedExitCode: Int? = null,
-    mutedColor: Color = MaterialTheme.colorScheme.outline,
-    errorColor: Color = LocalPocketIonStyle.current.colors.statusError,
-): AnnotatedString {
-    val ranPrefix = sentence.monoCommandFallback?.let { sentence.text.removeSuffix(it) }.orEmpty()
-    val failedText = failedExitCode?.let { code ->
-        tr("Exited with code $code", "退出码 $code")
+internal fun StepsRailToolGroupRow(
+    row: CascadeTimelineRow.ToolGroup,
+    animated: Boolean = true,
+    onToggle: () -> Unit,
+) {
+    val isChinese = LocalAppLanguage.current.isChinese
+    val isLast = row.position == EvidenceRowPosition.LAST || row.position == EvidenceRowPosition.ONLY
+    val label = remember(row, isChinese) { row.formatTitle(isChinese = isChinese) }
+    StepsRailRowContainer(
+        mark = if (row.isLive) StepsRailMarkKind.LIVE else StepsRailMarkKind.DONE,
+        position = row.position,
+        animated = animated,
+        modifier = Modifier
+            .padding(bottom = if (isLast) 10.dp else 0.dp)
+            .clickable(role = Role.Button, onClick = onToggle)
+            .testTag(row.id),
+    ) {
+        StepsRailSentenceLine(
+            sentence = StepSentence(text = label),
+            isLive = row.isLive,
+            chevron = if (row.expanded) StepsRailChevronDirection.DOWN else StepsRailChevronDirection.RIGHT,
+            animated = animated,
+        )
     }
-    return buildAnnotatedString {
-        val monoCmd = sentence.monoCommandFallback
-        if (!monoCmd.isNullOrEmpty()) {
-            append(ranPrefix)
-            withStyle(SpanStyle(fontFamily = monoFontFamily)) {
-                append(monoCmd)
-            }
-        } else {
-            append(sentence.text)
-        }
-        if (failedText != null) {
-            withStyle(SpanStyle(color = mutedColor)) {
-                append(" · ")
-            }
-            withStyle(SpanStyle(color = errorColor)) {
-                append(failedText)
-            }
-        }
+}
+
+@Composable
+internal fun StepsRailLiveStatusRow(
+    groupId: String,
+    label: String?,
+    position: EvidenceRowPosition,
+    turnStartedAtEpochMs: Long?,
+    staticElapsedFallback: String? = null,
+    animated: Boolean = true,
+) {
+    val isLast = position == EvidenceRowPosition.LAST || position == EvidenceRowPosition.ONLY
+    val text = label?.trim()?.takeIf { it.isNotEmpty() } ?: tr("Working…", "执行中…")
+    StepsRailRowContainer(
+        mark = StepsRailMarkKind.LIVE,
+        position = position,
+        animated = animated,
+        modifier = Modifier
+            .padding(bottom = if (isLast) 10.dp else 0.dp)
+            .testTag("row-running-step-$groupId"),
+    ) {
+        StepsRailSentenceLine(
+            sentence = StepSentence(text = text),
+            isLive = true,
+            chevron = null,
+            turnStartedAtEpochMs = turnStartedAtEpochMs,
+            staticElapsedFallback = staticElapsedFallback,
+            animated = animated,
+        )
+    }
+}
+
+@Composable
+internal fun StepsRailWaitingRow(
+    step: CascadeStep,
+    position: EvidenceRowPosition,
+) {
+    val isChinese = LocalAppLanguage.current.isChinese
+    val askTitle = remember(step, isChinese) {
+        StepDisplayPathFormatter.waitingAskTitle(step = step, isChinese = isChinese)
+    }
+    val sentence = remember(askTitle, isChinese) {
+        StepSentence.fromParts(
+            verb = if (isChinese) "等待你确认 ·" else "Waiting for you ·",
+            objectText = askTitle,
+        )
+    }
+    StepsRailRowContainer(
+        mark = StepsRailMarkKind.WAIT,
+        position = position,
+        animated = false,
+        modifier = Modifier
+            .padding(bottom = 10.dp)
+            .testTag("row-waiting-rail-${step.stepIndex}"),
+    ) {
+        StepsRailSentenceLine(
+            sentence = sentence,
+            isLive = true,
+            chevron = null,
+            animated = false,
+        )
     }
 }
 
@@ -1221,7 +1671,7 @@ internal data class CommandOutputFullScreenPreview(
 )
 
 /**
- * Isolated leaf turn elapsed clock (`3:02`, `11:29`, `tnum`) anchored strictly to host-supplied
+ * Isolated leaf turn elapsed clock (`3:02`, `32:10`, `tnum`) anchored strictly to host-supplied
  * [startedAtEpochMs] (never resets when opening a running chat). Only this text node recomposes
  * while ticking, keeping the surrounding timeline and plan box static.
  */
@@ -1230,6 +1680,7 @@ private fun TurnElapsedClockText(
     startedAtEpochMs: Long?,
     animated: Boolean,
     staticFallback: String? = null,
+    prefixSpaces: String = "",
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalPocketIonStyle.current.colors
@@ -1256,28 +1707,28 @@ private fun TurnElapsedClockText(
 
     val label = when {
         validStartEpochMs != null && elapsedSec > 0 ->
-            CascadeDisplayItem.EvidenceGroup.formatDurationSeconds(elapsedSec)
+            CascadeDisplayItem.EvidenceGroup.formatClockElapsedSeconds(elapsedSec)
         !staticFallback.isNullOrBlank() -> staticFallback
         else -> return
     }
 
     Text(
-        text = label,
+        text = "$prefixSpaces$label",
         style = MaterialTheme.typography.bodyMedium.copy(
+            fontSize = StepsRailFontSize,
             fontWeight = FontWeight.Normal,
             fontFeatureSettings = "tnum",
         ),
-        color = MaterialTheme.colorScheme.outline,
+        color = colors.inkMuted,
         maxLines = 1,
+        softWrap = false,
         modifier = modifier.testTag("chat-live-turn-clock"),
     )
 }
 
 /**
- * UE v3 Simple single live running line at the bottom of an active turn (`v2-and-chat-running`,
- * `v2-ds-turn-states`, `v2-and-chat-offline`):
- * `[12dp spinner]  <Agent's summary sentence>  <muted host-anchored turn clock>`.
- * No card, no border, no background fill, no "Working…" label, no raw tool subtitle, no shimmer.
+ * Standalone live running line (when no tool rail exists yet):
+ * `[14dp spinner in 24dp rail gutter]  <Agent's summary sentence>  <muted host-anchored turn clock>`.
  */
 @Composable
 internal fun LiveTurnRunningLine(
@@ -1293,56 +1744,28 @@ internal fun LiveTurnRunningLine(
     disclosureRotation: Float = 0f,
 ) {
     val colors = LocalPocketIonStyle.current.colors
+    val clickMod = if (onClick != null) {
+        Modifier.clickable(role = Role.Button, onClick = onClick)
+    } else {
+        Modifier
+    }
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().then(clickMod),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = EvidenceStepRowMinHeight)
-                .then(
-                    if (onClick != null) {
-                        Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(role = Role.Button, onClick = onClick)
-                    } else {
-                        Modifier
-                    },
-                )
-                .padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        StepsRailRowContainer(
+            mark = StepsRailMarkKind.LIVE,
+            position = EvidenceRowPosition.ONLY,
+            animated = animated,
         ) {
-            PocketIonBrandRingSpinner(
-                size = 12.dp,
-                strokeWidth = 1.8.dp,
-                tint = colors.inkSecondary,
-                trackColor = colors.inkMuted.copy(alpha = 0.25f),
+            StepsRailSentenceLine(
+                sentence = StepSentence(text = title),
+                isLive = true,
+                chevron = null,
+                turnStartedAtEpochMs = if (showClock) turnStartedAtEpochMs else null,
+                staticElapsedFallback = if (showClock) staticElapsedFallback else null,
                 animated = animated,
             )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    lineHeight = 20.sp,
-                ),
-                color = colors.inkSecondary,
-                maxLines = 2,
-                overflow = if (titleIsPath) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            if (showClock) {
-                TurnElapsedClockText(
-                    startedAtEpochMs = turnStartedAtEpochMs,
-                    animated = animated,
-                    staticFallback = staticElapsedFallback,
-                )
-            }
-            if (onClick != null) {
-                Icon(Icons.Rounded.ChevronRight, null, Modifier.size(16.dp).rotate(disclosureRotation))
-            }
         }
         if (!offlineStatusSubtitle.isNullOrBlank()) {
             Text(
@@ -1354,7 +1777,7 @@ internal fun LiveTurnRunningLine(
                 color = colors.inkMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 20.dp),
+                modifier = Modifier.padding(start = EvidenceStepIndent),
             )
         }
     }
@@ -1366,8 +1789,13 @@ private fun ExpandableCommandRowContent(
     command: RunCommandPayload,
     sentence: StepSentence,
     isRunning: Boolean,
+    isLiveTail: Boolean = false,
+    isSkipped: Boolean = false,
     isExpanded: Boolean,
     isInsideEvidenceCard: Boolean,
+    railPosition: EvidenceRowPosition = EvidenceRowPosition.ONLY,
+    turnStartedAtEpochMs: Long? = null,
+    animated: Boolean = true,
     workspacePath: String? = null,
     onToggleExpanded: () -> Unit,
     onOpenFullScreen: (() -> Unit)?,
@@ -1375,8 +1803,6 @@ private fun ExpandableCommandRowContent(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val isChinese = LocalAppLanguage.current.isChinese
-    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
-    val outlineColor = MaterialTheme.colorScheme.outline
     val clipboard = LocalClipboardManager.current
     var didCopyCommand by remember(command.commandId, command.commandLine) { mutableStateOf(false) }
 
@@ -1386,12 +1812,6 @@ private fun ExpandableCommandRowContent(
             didCopyCommand = false
         }
     }
-
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (isExpanded) 90f else 0f,
-        animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = style.reducedMotion),
-        label = "cmd-row-chevron-${command.commandId}",
-    )
 
     val sanitizedCommandLine = remember(command.commandLine, workspacePath, isChinese) {
         StepDisplayPathFormatter.sanitizeDisplayText(
@@ -1420,189 +1840,155 @@ private fun ExpandableCommandRowContent(
     val expandSizeSpec = remember(style.reducedMotion) {
         AntigravityMotion.Springs.fastSpatial<IntSize>(reducedMotion = style.reducedMotion)
     }
-    val headerText = stepSentenceAnnotatedString(
-        sentence = sentence,
-        monoFontFamily = style.typography.mono.fontFamily ?: FontFamily.Monospace,
-        failedExitCode = if (command.isFailedExit) command.exitCode else null,
-        mutedColor = outlineColor,
-        errorColor = outlineColor,
-    )
+    val isFailed = showsStepError || command.isFailedExit
+    val railMark = when {
+        isSkipped -> StepsRailMarkKind.SKIP
+        isFailed -> StepsRailMarkKind.FAIL
+        isLiveTail || (isRunning && command.exitCode == null) -> StepsRailMarkKind.LIVE
+        else -> StepsRailMarkKind.DONE
+    }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        // Entire sentence row acts as the expand/collapse toggle
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = EvidenceStepRowMinHeight)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(role = Role.Button, onClick = onToggleExpanded)
-                .padding(vertical = 4.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (showsStepError) {
-                Text(tr("Error", "出错"), color = colors.statusError, style = MaterialTheme.typography.labelSmall)
-            }
-            if (isRunning && command.exitCode == null) {
-                Box(
-                    modifier = Modifier.size(16.dp).alignBy { it.measuredHeight / 2 },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    PocketIonBrandRingSpinner(
-                        modifier = Modifier.testTag("command-spinner-" + command.commandId),
-                        size = 12.dp,
-                    )
-                }
-            }
-            Text(
-                text = headerText,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Normal,
-                ),
-                color = onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).testTag("command-label-" + command.commandId).alignBy { text ->
-                    // Subtract the distance between baselines to exclude any wrapped line.
-                    val first = text[androidx.compose.ui.layout.FirstBaseline]
-                    val last = text[androidx.compose.ui.layout.LastBaseline]
-                    (text.measuredHeight - (last - first)) / 2
-                },
-            )
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = outlineColor,
-                modifier = Modifier
-                    .size(14.dp)
-                    .alignBy { it.measuredHeight / 2 }
-                    .rotate(chevronRotation),
-            )
-        }
-
-        AnimatedVisibility(
-            visible = isExpanded,
-            enter = expandVertically(animationSpec = expandSizeSpec, expandFrom = Alignment.Top) +
-                fadeIn(animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 150)),
-            exit = shrinkVertically(animationSpec = expandSizeSpec, shrinkTowards = Alignment.Top) +
-                fadeOut(animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 120)),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = if (isInsideEvidenceCard) 8.dp else 4.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+    StepsRailRowContainer(
+        mark = railMark,
+        position = if (isInsideEvidenceCard) railPosition else EvidenceRowPosition.ONLY,
+        animated = animated,
+        spinnerTestTag = "command-spinner-${command.commandId}",
+        detail = {
+            AnimatedVisibility(
+                visible = isExpanded,
+                enter = expandVertically(animationSpec = expandSizeSpec, expandFrom = Alignment.Top) +
+                    fadeIn(animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 150)),
+                exit = shrinkVertically(animationSpec = expandSizeSpec, shrinkTowards = Alignment.Top) +
+                    fadeOut(animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 120)),
             ) {
-                Text(
-                    text = sanitizedCommandLine,
-                    style = style.typography.mono.copy(fontSize = 12.sp, lineHeight = 17.sp),
-                    color = onSurfaceVariant,
-                )
-
-                if (tailPreview != null && tailPreview.tailLines.isNotEmpty()) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp),
-                        color = colors.surfaceCodeBlock,
-                        shadowElevation = 0.dp,
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            if (tailPreview.hiddenAboveCount > 0) {
-                                Text(
-                                    text = tr(
-                                        "··· ${tailPreview.hiddenAboveCount} lines above",
-                                        "··· 上方还有 ${tailPreview.hiddenAboveCount} 行",
-                                    ),
-                                    style = style.typography.mono.copy(fontSize = 11.sp),
-                                    color = outlineColor,
-                                    modifier = Modifier.padding(bottom = 2.dp),
-                                )
-                            }
-                            tailPreview.tailLines.forEach { line ->
-                                Text(
-                                    text = line.ifEmpty { " " },
-                                    style = style.typography.mono.copy(fontSize = 11.sp, lineHeight = 15.sp),
-                                    color = outlineColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Row(
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(start = StepsRailTextLeadingFromGutter, bottom = 8.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.surfaceCodeBlock,
+                    border = BorderStroke(1.dp, colors.cardBorder),
+                    shadowElevation = 0.dp,
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable(role = Role.Button) {
-                                clipboard.setText(AnnotatedString(command.commandLine))
-                                didCopyCommand = true
-                            }
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            .fillMaxWidth()
+                            .padding(horizontal = 11.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(
-                            imageVector = if (didCopyCommand) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                            contentDescription = null,
-                            tint = if (didCopyCommand) colors.statusDone else outlineColor,
-                            modifier = Modifier.size(13.dp),
-                        )
                         Text(
-                            text = if (didCopyCommand) tr("Copied", "已复制") else tr("Copy", "复制"),
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            color = if (didCopyCommand) colors.statusDone else outlineColor,
+                            text = "$ $sanitizedCommandLine",
+                            style = style.typography.mono.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                            color = colors.inkBody,
                         )
-                    }
 
-                    if (onOpenFullScreen != null) {
-                        Text(
-                            text = "·",
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                            color = outlineColor,
-                        )
+                        if (tailPreview != null && tailPreview.tailLines.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                if (tailPreview.hiddenAboveCount > 0) {
+                                    Text(
+                                        text = tr(
+                                            "··· ${tailPreview.hiddenAboveCount} lines above",
+                                            "··· 上方还有 ${tailPreview.hiddenAboveCount} 行",
+                                        ),
+                                        style = style.typography.mono.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                                        color = colors.inkMuted,
+                                    )
+                                }
+                                tailPreview.tailLines.forEach { line ->
+                                    Text(
+                                        text = line.ifEmpty { " " },
+                                        style = style.typography.mono.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                                        color = colors.inkSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+
                         Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable(role = Role.Button, onClick = onOpenFullScreen)
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.OpenInFull,
-                                contentDescription = null,
-                                tint = outlineColor,
-                                modifier = Modifier.size(13.dp),
-                            )
-                            Text(
-                                text = tr("Full screen", "全屏"),
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                color = outlineColor,
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable(role = Role.Button) {
+                                        clipboard.setText(AnnotatedString(command.commandLine))
+                                        didCopyCommand = true
+                                    }
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (didCopyCommand) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                    contentDescription = null,
+                                    tint = if (didCopyCommand) colors.statusDone else colors.inkSecondary,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                                Text(
+                                    text = if (didCopyCommand) tr("Copied", "已复制") else tr("Copy", "复制"),
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = if (didCopyCommand) colors.statusDone else colors.inkSecondary,
+                                )
+                            }
+
+                            if (onOpenFullScreen != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable(role = Role.Button, onClick = onOpenFullScreen)
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.OpenInFull,
+                                        contentDescription = null,
+                                        tint = colors.inkSecondary,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(
+                                        text = tr("Full screen", "全屏"),
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        color = colors.inkSecondary,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
+        },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(StepsRailRowHeight)
+                .clickable(role = Role.Button, onClick = onToggleExpanded),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            StepsRailSentenceLine(
+                sentence = sentence,
+                isLive = isLiveTail,
+                isFailed = isFailed,
+                isSkipped = isSkipped,
+                chevron = if (isLiveTail) null else if (isExpanded) StepsRailChevronDirection.DOWN else StepsRailChevronDirection.RIGHT,
+                turnStartedAtEpochMs = if (isLiveTail) turnStartedAtEpochMs else null,
+                animated = animated,
+                labelTestTag = "command-label-${command.commandId}",
+            )
         }
     }
 }
@@ -2011,7 +2397,8 @@ internal fun EvidenceGroupHeaderRow(
             )
         }
 
-        val showPrimaryRow = !isRunning || hasLiveContent
+        val suppressRunningHeaderForRail = isRunning && expanded && item.steps.isNotEmpty()
+        val showPrimaryRow = (!isRunning || hasLiveContent) && !suppressRunningHeaderForRail
         if (showPrimaryRow) {
             Crossfade(
                 targetState = isRunning,
@@ -2057,16 +2444,15 @@ internal fun EvidenceGroupHeaderRow(
                         )
                     }
                 } else {
-                    val durationLabel = remember(baseDurationSeconds) {
-                        CascadeDisplayItem.EvidenceGroup.formatDurationSeconds(baseDurationSeconds)
+                    val summaryTitle = remember(item, resolvedOutcome, baseDurationSeconds, isChinese) {
+                        item.formatFoldTitle(
+                            resolvedOutcome = resolvedOutcome,
+                            overrideSeconds = baseDurationSeconds,
+                            isChinese = isChinese,
+                        )
                     }
-                    val summaryTitle = when (resolvedOutcome) {
-                        CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED ->
-                            tr("Worked for $durationLabel", "已执行 $durationLabel")
-                        CascadeDisplayItem.EvidenceGroupOutcome.STOPPED ->
-                            tr("Stopped after $durationLabel", "已停止 · 用时 $durationLabel")
-                        CascadeDisplayItem.EvidenceGroupOutcome.FAILED ->
-                            tr("Failed after $durationLabel", "执行失败 · 用时 $durationLabel")
+                    val failedSuffix = remember(item.failedStepsCount, isChinese) {
+                        item.formatFoldFailedSuffix(isChinese = isChinese)
                     }
                     val planMeta = plan?.let {
                         tr(
@@ -2083,6 +2469,16 @@ internal fun EvidenceGroupHeaderRow(
                         ) {
                             append(summaryTitle)
                         }
+                        if (failedSuffix != null) {
+                            withStyle(
+                                SpanStyle(
+                                    color = colors.slotCoralText,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                            ) {
+                                append(failedSuffix)
+                            }
+                        }
                         if (planMeta != null) {
                             withStyle(
                                 SpanStyle(
@@ -2094,12 +2490,11 @@ internal fun EvidenceGroupHeaderRow(
                                 append(planMeta)
                             }
                         }
-
                     }
 
                     Row(
                         modifier = Modifier
-                            .defaultMinSize(minHeight = EvidenceSummaryMinHeight)
+                            .height(StepsRailRowHeight)
                             .clip(RoundedCornerShape(8.dp))
                             .then(
                                 when {
@@ -2108,15 +2503,14 @@ internal fun EvidenceGroupHeaderRow(
                                     else -> Modifier
                                 },
                             )
-                            .padding(end = 12.dp, top = 8.dp, bottom = 8.dp)
                             .testTag("row-worked-for-${item.id}"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(StepsRailChevronGap),
                     ) {
                         Text(
                             text = summaryAnnotated,
                             style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 14.sp,
+                                fontSize = StepsRailFontSize,
                                 fontWeight = FontWeight.Medium,
                                 lineHeight = 20.sp,
                             ),
@@ -2126,12 +2520,10 @@ internal fun EvidenceGroupHeaderRow(
                         )
                         if (canExpandRow) {
                             Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
+                                imageVector = if (isSummaryExpanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight,
                                 contentDescription = null,
                                 tint = colors.inkMuted,
-                                modifier = Modifier
-                                    .size(14.dp)
-                                    .rotate(chevronRotation),
+                                modifier = Modifier.size(if (isSummaryExpanded) 14.dp else 13.dp),
                             )
                         }
                     }
@@ -2161,6 +2553,7 @@ internal fun EvidenceGroupHeaderRow(
 internal fun EvidenceShowMoreVirtualizedRow(
     groupId: String,
     remainingCount: Int,
+    position: EvidenceRowPosition = EvidenceRowPosition.FIRST,
     onShowMore: () -> Unit,
 ) {
     var revealing by remember(groupId, remainingCount) { mutableStateOf(false) }
@@ -2170,36 +2563,23 @@ internal fun EvidenceShowMoreVirtualizedRow(
             onShowMore()
         }
     }
-    val outlineColor = MaterialTheme.colorScheme.outline
+    val isLast = position == EvidenceRowPosition.LAST || position == EvidenceRowPosition.ONLY
+    val label = tr("$remainingCount earlier steps", "前面还有 $remainingCount 步")
 
-    Box(
+    StepsRailRowContainer(
+        mark = if (revealing) StepsRailMarkKind.LIVE else StepsRailMarkKind.FOLD,
+        position = position,
+        animated = true,
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = EvidenceStepIndent, end = 4.dp, bottom = 10.dp),
+            .padding(bottom = if (isLast) 10.dp else 0.dp)
+            .clickable(enabled = !revealing, role = Role.Button) { revealing = true }
+            .testTag("row-worked-for-show-more-$groupId"),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = EvidenceStepRowMinHeight)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(enabled = !revealing, role = Role.Button) { revealing = true }
-                .padding(vertical = 4.dp)
-                .testTag("row-worked-for-show-more-$groupId"),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = tr("$remainingCount earlier steps", "前面还有 $remainingCount 步"),
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-                color = outlineColor,
-            )
-            if (revealing) {
-                Spacer(Modifier.width(6.dp))
-                PocketIonBrandRingSpinner(size = 12.dp)
-            }
-        }
+        StepsRailSentenceLine(
+            sentence = StepSentence(text = label),
+            isLive = false,
+            chevron = if (revealing) null else StepsRailChevronDirection.RIGHT,
+        )
     }
 }
 
@@ -2234,8 +2614,12 @@ private fun runningStepTitle(
 @Composable
 internal fun EvidenceStepVirtualizedRow(
     step: CascadeStep,
+    groupId: String? = null,
     outputSource: String? = null,
     position: EvidenceRowPosition,
+    isLiveTail: Boolean = false,
+    turnStartedAtEpochMs: Long? = null,
+    animated: Boolean = true,
     onOpenFileDiff: (filePath: String, stepIndex: Int?) -> Unit,
     onOpenPlanReview: () -> Unit,
     onOpenCommandDetail: ((ApprovalCommandDetailPreview) -> Unit)? = null,
@@ -2248,208 +2632,39 @@ internal fun EvidenceStepVirtualizedRow(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val isChinese = LocalAppLanguage.current.isChinese
-    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
-    val outlineColor = MaterialTheme.colorScheme.outline
     val uriHandler = LocalUriHandler.current
     val isLast = position == EvidenceRowPosition.LAST || position == EvidenceRowPosition.ONLY
     val ev = step
-    val sentence = remember(ev, workspacePath, isChinese, outputSource) {
-        if (outputSource != null) StepSentence(text = if (isChinese) "读取 $outputSource 的输出" else "Read the output of $outputSource")
-        else ev.stepSentence(workspacePath = workspacePath, isChinese = isChinese)
+    val isStepLive = isLiveTail || ev.status == CortexStepStatus.IN_PROGRESS || ev.status == CortexStepStatus.PENDING
+    val isSkipped = ev.isSkippedStep
+    val isFailed = ev.isRailFailed
+    val railMark = when {
+        isSkipped -> StepsRailMarkKind.SKIP
+        isFailed -> StepsRailMarkKind.FAIL
+        isStepLive -> StepsRailMarkKind.LIVE
+        else -> StepsRailMarkKind.DONE
     }
-    val stepLabel = stepSentenceAnnotatedString(
-        sentence = sentence,
-        monoFontFamily = style.typography.mono.fontFamily ?: FontFamily.Monospace,
-    )
-    val sentenceAnnotated = if (ev.showsStepError && ev.runCommand == null) {
-        buildAnnotatedString {
-            withStyle(SpanStyle(color = colors.statusError)) { append("● ") }
-            append(stepLabel)
+    val sentence = remember(ev, workspacePath, isChinese, outputSource, isStepLive) {
+        if (outputSource != null) {
+            StepDisplayPathFormatter.outputSourceSentence(
+                source = outputSource,
+                isLive = isStepLive,
+                isChinese = isChinese,
+            )
+        } else {
+            ev.stepSentence(workspacePath = workspacePath, isChinese = isChinese)
         }
-    } else stepLabel
+    }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(
-                start = EvidenceStepIndent,
-                end = 4.dp,
-                bottom = if (isLast) 10.dp else 0.dp,
-            ),
+            .then(if (isLiveTail && groupId != null) Modifier.testTag("row-running-step-$groupId") else Modifier)
+            .padding(bottom = if (isLast) 10.dp else 0.dp),
     ) {
         val ca = ev.codeAction
         val vf = ev.viewFile
         when {
-            ca != null -> {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = EvidenceStepRowMinHeight)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable {
-                            val lower = ca.targetFileUri.lowercase()
-                            if (ca.isArtifactFile && lower.contains("plan") && lower.endsWith(".md")) {
-                                onOpenPlanReview()
-                            } else {
-                                onOpenFileDiff(ca.targetFileUri, ev.stepIndex)
-                            }
-                        }
-                        .padding(vertical = 4.dp)
-                        .testTag("evidence-code-action-${ev.stepIndex}"),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = sentenceAnnotated,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Normal,
-                        ),
-                        color = onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (ca.additions > 0 || ca.deletions > 0) {
-                        Row(
-                            modifier = Modifier.padding(top = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            if (ca.additions > 0) {
-                                Text(
-                                    text = "+${ca.additions}",
-                                    style = style.typography.mono.copy(
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        fontFeatureSettings = "tnum",
-                                    ),
-                                    color = colors.diffAdditionText,
-                                )
-                            }
-                            if (ca.deletions > 0) {
-                                Text(
-                                    text = "−${ca.deletions}",
-                                    style = style.typography.mono.copy(
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        fontFeatureSettings = "tnum",
-                                    ),
-                                    color = colors.diffDeletionText,
-                                )
-                            }
-                        }
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = outlineColor,
-                        modifier = Modifier
-                            .padding(top = 3.dp)
-                            .size(14.dp),
-                    )
-                }
-            }
-
-            vf != null -> {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = EvidenceStepRowMinHeight)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onOpenFileDiff(vf.fileUri, ev.stepIndex) }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = sentenceAnnotated,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Normal,
-                        ),
-                        color = onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = outlineColor,
-                        modifier = Modifier
-                            .padding(top = 3.dp)
-                            .size(14.dp),
-                    )
-                }
-            }
-
-            ev.search != null -> {
-                val sc = requireNotNull(ev.search)
-                val cleanQuery = remember(sc.query, workspacePath, isChinese) {
-                    StepDisplayPathFormatter.sanitizeDisplayText(
-                        text = sc.query,
-                        workspacePath = workspacePath,
-                        isChinese = isChinese,
-                    )
-                }
-                var searchExpanded by remember(ev.id) { mutableStateOf(false) }
-                val searchChevronRotation by animateFloatAsState(
-                    targetValue = if (searchExpanded) 90f else 0f,
-                    animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = style.reducedMotion),
-                    label = "search-row-chevron-${ev.id}",
-                )
-                val expandSizeSpec = remember(style.reducedMotion) {
-                    AntigravityMotion.Springs.fastSpatial<IntSize>(reducedMotion = style.reducedMotion)
-                }
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = EvidenceStepRowMinHeight)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(role = Role.Button) { searchExpanded = !searchExpanded }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = sentenceAnnotated,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Normal,
-                            ),
-                            color = onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = null,
-                            tint = outlineColor,
-                            modifier = Modifier
-                                .padding(top = 3.dp)
-                                .size(14.dp)
-                                .rotate(searchChevronRotation),
-                        )
-                    }
-                    AnimatedVisibility(
-                        visible = searchExpanded && cleanQuery.isNotEmpty(),
-                        enter = expandVertically(animationSpec = expandSizeSpec, expandFrom = Alignment.Top) +
-                            fadeIn(animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 150)),
-                        exit = shrinkVertically(animationSpec = expandSizeSpec, shrinkTowards = Alignment.Top) +
-                            fadeOut(animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 120)),
-                    ) {
-                        Text(
-                            text = cleanQuery,
-                            style = style.typography.mono.copy(fontSize = 12.sp),
-                            color = outlineColor,
-                            modifier = Modifier.padding(bottom = 6.dp),
-                        )
-                    }
-                }
-            }
-
             ev.runCommand != null -> {
                 val cmd = requireNotNull(ev.runCommand)
                 var localExpanded by remember(ev.id) { mutableStateOf(false) }
@@ -2461,8 +2676,13 @@ internal fun EvidenceStepVirtualizedRow(
                     showsStepError = ev.showsStepError,
                     sentence = sentence,
                     isRunning = isCmdRunning,
+                    isLiveTail = isLiveTail,
+                    isSkipped = isSkipped,
                     isExpanded = effectiveExpanded,
                     isInsideEvidenceCard = true,
+                    railPosition = position,
+                    turnStartedAtEpochMs = turnStartedAtEpochMs,
+                    animated = animated,
                     workspacePath = workspacePath,
                     onToggleExpanded = {
                         if (onToggleTerminalExpanded != null) {
@@ -2497,40 +2717,129 @@ internal fun EvidenceStepVirtualizedRow(
                 )
             }
 
-            ev.type == CortexStepType.READ_URL_CONTENT || ev.type == CortexStepType.BROWSER_SUBAGENT -> {
-                val rawUrl = ev.plannerResponse?.response?.trim().orEmpty()
-                Row(
+            ca != null -> {
+                StepsRailRowContainer(
+                    mark = railMark,
+                    position = position,
+                    animated = animated,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = EvidenceStepRowMinHeight)
-                        .clip(RoundedCornerShape(8.dp))
                         .clickable {
-                            if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
-                                runCatching { uriHandler.openUri(rawUrl) }
+                            val lower = ca.targetFileUri.lowercase()
+                            if (ca.isArtifactFile && lower.contains("plan") && lower.endsWith(".md")) {
+                                onOpenPlanReview()
+                            } else {
+                                onOpenFileDiff(ca.targetFileUri, ev.stepIndex)
                             }
                         }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .testTag("evidence-code-action-${ev.stepIndex}"),
                 ) {
-                    Text(
-                        text = sentenceAnnotated,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Normal,
-                        ),
-                        color = onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                    StepsRailSentenceLine(
+                        sentence = sentence,
+                        isLive = isLiveTail,
+                        isFailed = isFailed,
+                        isSkipped = isSkipped,
+                        diffAdditions = ca.additions,
+                        diffDeletions = ca.deletions,
+                        chevron = if (isLiveTail) null else StepsRailChevronDirection.RIGHT,
+                        turnStartedAtEpochMs = if (isLiveTail) turnStartedAtEpochMs else null,
+                        animated = animated,
                     )
-                    Icon(
-                        imageVector = Icons.Rounded.OpenInNew,
-                        contentDescription = null,
-                        tint = outlineColor,
+                }
+            }
+
+            vf != null -> {
+                StepsRailRowContainer(
+                    mark = railMark,
+                    position = position,
+                    animated = animated,
+                    modifier = Modifier.clickable { onOpenFileDiff(vf.fileUri, ev.stepIndex) },
+                ) {
+                    StepsRailSentenceLine(
+                        sentence = sentence,
+                        isLive = isLiveTail,
+                        isFailed = isFailed,
+                        isSkipped = isSkipped,
+                        chevron = if (isLiveTail) null else StepsRailChevronDirection.RIGHT,
+                        turnStartedAtEpochMs = if (isLiveTail) turnStartedAtEpochMs else null,
+                        animated = animated,
+                    )
+                }
+            }
+
+            ev.search != null -> {
+                val sc = requireNotNull(ev.search)
+                val cleanQuery = remember(sc.query, workspacePath, isChinese) {
+                    StepDisplayPathFormatter.sanitizeDisplayText(
+                        text = sc.query,
+                        workspacePath = workspacePath,
+                        isChinese = isChinese,
+                    )
+                }
+                var searchExpanded by remember(ev.id) { mutableStateOf(false) }
+                val expandSizeSpec = remember(style.reducedMotion) {
+                    AntigravityMotion.Springs.fastSpatial<IntSize>(reducedMotion = style.reducedMotion)
+                }
+                StepsRailRowContainer(
+                    mark = railMark,
+                    position = position,
+                    animated = animated,
+                    detail = {
+                        AnimatedVisibility(
+                            visible = searchExpanded && cleanQuery.isNotEmpty(),
+                            enter = expandVertically(animationSpec = expandSizeSpec, expandFrom = Alignment.Top) +
+                                fadeIn(animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 150)),
+                            exit = shrinkVertically(animationSpec = expandSizeSpec, shrinkTowards = Alignment.Top) +
+                                fadeOut(animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 120)),
+                        ) {
+                            Text(
+                                text = cleanQuery,
+                                style = style.typography.mono.copy(fontSize = 12.sp),
+                                color = colors.inkSecondary,
+                                modifier = Modifier.padding(start = StepsRailTextLeadingFromGutter, bottom = 8.dp),
+                            )
+                        }
+                    },
+                ) {
+                    Box(
                         modifier = Modifier
-                            .padding(top = 3.dp)
-                            .size(14.dp),
+                            .fillMaxWidth()
+                            .height(StepsRailRowHeight)
+                            .clickable(role = Role.Button) { searchExpanded = !searchExpanded },
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        StepsRailSentenceLine(
+                            sentence = sentence,
+                            isLive = isLiveTail,
+                            isFailed = isFailed,
+                            isSkipped = isSkipped,
+                            chevron = if (isLiveTail) null else if (searchExpanded) StepsRailChevronDirection.DOWN else StepsRailChevronDirection.RIGHT,
+                            turnStartedAtEpochMs = if (isLiveTail) turnStartedAtEpochMs else null,
+                            animated = animated,
+                        )
+                    }
+                }
+            }
+
+            ev.type == CortexStepType.READ_URL_CONTENT || ev.type == CortexStepType.BROWSER_SUBAGENT -> {
+                val rawUrl = ev.plannerResponse?.response?.trim().orEmpty()
+                StepsRailRowContainer(
+                    mark = railMark,
+                    position = position,
+                    animated = animated,
+                    modifier = Modifier.clickable {
+                        if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
+                            runCatching { uriHandler.openUri(rawUrl) }
+                        }
+                    },
+                ) {
+                    StepsRailSentenceLine(
+                        sentence = sentence,
+                        isLive = isLiveTail,
+                        isFailed = isFailed,
+                        isSkipped = isSkipped,
+                        chevron = if (isLiveTail) null else StepsRailChevronDirection.RIGHT,
+                        turnStartedAtEpochMs = if (isLiveTail) turnStartedAtEpochMs else null,
+                        animated = animated,
                     )
                 }
             }
@@ -2538,81 +2847,64 @@ internal fun EvidenceStepVirtualizedRow(
             !ev.plannerResponse?.thinking.isNullOrBlank() -> {
                 val thinkingText = ev.plannerResponse?.thinking?.trim().orEmpty()
                 var thoughtExpanded by remember(ev.id) { mutableStateOf(false) }
-                val thoughtChevron by animateFloatAsState(
-                    targetValue = if (thoughtExpanded) 90f else 0f,
-                    animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = style.reducedMotion),
-                    label = "thought-evidence-chevron-${ev.id}",
-                )
                 val expandSizeSpec = remember(style.reducedMotion) {
                     AntigravityMotion.Springs.fastSpatial<IntSize>(reducedMotion = style.reducedMotion)
                 }
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
+                StepsRailRowContainer(
+                    mark = railMark,
+                    position = position,
+                    animated = animated,
+                    detail = {
+                        AnimatedVisibility(
+                            visible = thoughtExpanded,
+                            enter = expandVertically(animationSpec = expandSizeSpec, expandFrom = Alignment.Top) +
+                                fadeIn(animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 150)),
+                            exit = shrinkVertically(animationSpec = expandSizeSpec, shrinkTowards = Alignment.Top) +
+                                fadeOut(animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 120)),
+                        ) {
+                            Text(
+                                text = thinkingText,
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                                color = colors.inkSecondary,
+                                modifier = Modifier.padding(start = StepsRailTextLeadingFromGutter, bottom = 8.dp),
+                            )
+                        }
+                    },
+                ) {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = EvidenceStepRowMinHeight)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(role = Role.Button) { thoughtExpanded = !thoughtExpanded }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            .height(StepsRailRowHeight)
+                            .clickable(role = Role.Button) { thoughtExpanded = !thoughtExpanded },
+                        contentAlignment = Alignment.CenterStart,
                     ) {
-                        Text(
-                            text = sentenceAnnotated,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Normal,
-                            ),
-                            color = onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = null,
-                            tint = outlineColor,
-                            modifier = Modifier
-                                .padding(top = 3.dp)
-                                .size(14.dp)
-                                .rotate(thoughtChevron),
-                        )
-                    }
-                    AnimatedVisibility(
-                        visible = thoughtExpanded,
-                        enter = expandVertically(animationSpec = expandSizeSpec, expandFrom = Alignment.Top) +
-                            fadeIn(animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 150)),
-                        exit = shrinkVertically(animationSpec = expandSizeSpec, shrinkTowards = Alignment.Top) +
-                            fadeOut(animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 120)),
-                    ) {
-                        Text(
-                            text = thinkingText,
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                            color = outlineColor,
-                            modifier = Modifier.padding(bottom = 6.dp),
+                        StepsRailSentenceLine(
+                            sentence = sentence,
+                            isLive = isLiveTail,
+                            isFailed = isFailed,
+                            isSkipped = isSkipped,
+                            chevron = if (isLiveTail) null else if (thoughtExpanded) StepsRailChevronDirection.DOWN else StepsRailChevronDirection.RIGHT,
+                            turnStartedAtEpochMs = if (isLiveTail) turnStartedAtEpochMs else null,
+                            animated = animated,
                         )
                     }
                 }
             }
 
             else -> {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = EvidenceStepRowMinHeight)
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.Top,
+                StepsRailRowContainer(
+                    mark = railMark,
+                    position = position,
+                    animated = animated,
                 ) {
-                    Text(
-                        text = sentenceAnnotated,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Normal,
-                        ),
-                        color = onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                    StepsRailSentenceLine(
+                        sentence = sentence,
+                        isLive = isLiveTail,
+                        isFailed = isFailed,
+                        isSkipped = isSkipped,
+                        chevron = null,
+                        turnStartedAtEpochMs = if (isLiveTail) turnStartedAtEpochMs else null,
+                        animated = animated,
                     )
                 }
             }

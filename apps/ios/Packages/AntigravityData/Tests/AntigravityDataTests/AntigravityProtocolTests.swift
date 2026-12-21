@@ -2999,9 +2999,9 @@ final class AntigravityProtocolTests: XCTestCase {
         let summaryRows = CascadeTimelineRow.flatten(items: streamedItems, expandedEvidenceGroupIds: ["cid-demo-group-81"])
         let expandedRows = summaryRows
         XCTAssertEqual(expandedRows.count, 4)
-        if case .evidenceStepRow(let gId, let s0, let pos0) = expandedRows[1],
-           case .evidenceStepRow(_, let s1, let pos1) = expandedRows[2],
-           case .evidenceStepRow(_, let s2, let pos2) = expandedRows[3] {
+        if case .evidenceStepRow(let gId, let s0, let pos0, _) = expandedRows[1],
+           case .evidenceStepRow(_, let s1, let pos1, _) = expandedRows[2],
+           case .evidenceStepRow(_, let s2, let pos2, _) = expandedRows[3] {
             XCTAssertEqual(gId, "cid-demo-group-81")
             XCTAssertEqual(s0.stepIndex, 81)
             XCTAssertEqual(pos0, .first)
@@ -10986,7 +10986,7 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         let mixed = CascadeDisplayItem.buildDisplayItems(from: Array(fortyTwoSteps.prefix(2)) + [okCmd])
         let outer = mixed.first?.id ?? ""
         let groups = CascadeTimelineRow.flatten(items: mixed, expandedEvidenceGroupIds: [outer])
-        guard groups.count == 3, case .toolGroup(let key, let summary, false) = groups[1], summary.files == 2, summary.searches == 0 else {
+        guard groups.count == 3, case .toolGroup(let key, let summary, false, _) = groups[1], summary.files == 2, summary.searches == 0 else {
             return XCTFail("Adjacent reads should collapse without hiding the standalone command")
         }
         let opened = CascadeTimelineRow.flatten(items: mixed, expandedEvidenceGroupIds: [outer, key])
@@ -11000,11 +11000,11 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
                 initialExpandedStepLimit: CascadeTimelineRow.defaultInitialExpandedStepLimit
             )
             if hidden > 0 {
-                guard case .evidenceShowMoreRow(_, let count) = rows[1] else { return XCTFail("Earlier control must precede steps") }
+                guard case .evidenceShowMoreRow(_, let count, _) = rows[1] else { return XCTFail("Earlier control must precede steps") }
                 XCTAssertEqual(count, hidden)
             }
             let indexes = rows.compactMap { row -> Int? in
-                if case .evidenceStepRow(_, let step, _) = row { return step.stepIndex }
+                if case .evidenceStepRow(_, let step, _, _) = row { return step.stepIndex }
                 return nil
             }
             XCTAssertEqual(indexes, Array((hidden + 1)...42))
@@ -11104,7 +11104,7 @@ final class FoldedProcessTests: XCTestCase {
                                                          additionalEvidenceStepsByGroup: [key: extra],
                                                          initialExpandedStepLimit: CascadeTimelineRow.defaultInitialExpandedStepLimit)
                     let indices = rows.compactMap { row -> Int? in
-                        if case .evidenceStepRow(_, let step, _) = row { return step.stepIndex }
+                        if case .evidenceStepRow(_, let step, _, _) = row { return step.stepIndex }
                         return nil
                     }
                     XCTAssertEqual(indices, Array(max(1, count - 7 - extra)...count))
@@ -11166,7 +11166,7 @@ final class ExecutionProjectionTests: XCTestCase {
         // Multi-execution group still folds the 2-step `run-a` sub-group alongside `run-b`.
         guard case .evidenceGroup(let mergedId, _, _) = mergedItems.first else { return XCTFail("Missing merged group") }
         let rows = CascadeTimelineRow.flatten(items: mergedItems, expandedEvidenceGroupIds: [mergedId])
-        guard rows.count == 3, case .toolGroup(let key, let summary, false) = rows[1] else { return XCTFail("Missing folded mixed tools") }
+        guard rows.count == 3, case .toolGroup(let key, let summary, false, _) = rows[1] else { return XCTFail("Missing folded mixed tools") }
         XCTAssertEqual(summary.commands, 1)
         XCTAssertTrue(summary.other)
         XCTAssertEqual(CascadeTimelineRow.flatten(items: mergedItems, expandedEvidenceGroupIds: [mergedId, key]).count, 5)

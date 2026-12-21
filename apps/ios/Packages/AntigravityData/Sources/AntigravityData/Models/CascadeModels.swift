@@ -66,7 +66,7 @@ public enum CortexStepStatus: Int, Codable, Sendable, CaseIterable {
         if upper.contains("ERROR") || upper.contains("FAIL") {
             return .error
         }
-        if upper.contains("CANCEL") || upper.contains("ABORT") || upper.contains("STOP") || upper.contains("INTERRUPT") {
+        if upper.contains("CANCEL") || upper.contains("ABORT") || upper.contains("STOP") || upper.contains("INTERRUPT") || upper.contains("SKIP") {
             return .cancelled
         }
         if upper.contains("DONE") || upper.contains("COMPLETE") || upper.contains("FINISH") {
@@ -160,7 +160,8 @@ public enum CortexStepType: Int, Codable, Sendable, CaseIterable {
     /// call that can be grouped into a collapsible `Working` / `Worked for` evidence row when consecutive.
     public var isGroupableEvidenceStep: Bool {
         switch self {
-        case .codeAction, .viewFile, .listDirectory, .search, .viewContentChunk, .runCommand, .generic:
+        case .codeAction, .viewFile, .listDirectory, .search, .viewContentChunk,
+             .runCommand, .readUrlContent, .subagentInvocation, .generic:
             return true
         default:
             return false
@@ -2684,6 +2685,11 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
     public var cachedWorkedDurationSeconds: Int?
     public var filesChangedCount: Int
     public var failedCommandCount: Int
+    public var commandsCount: Int
+    public var filesReadCount: Int
+    public var searchesCount: Int
+    public var subagentsCount: Int
+    public var failedStepsCount: Int
     public var outcome: CascadeEvidenceGroupOutcome
 
     public var changedFileCount: Int {
@@ -2703,6 +2709,11 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
         cachedWorkedDurationSeconds: Int? = nil,
         filesChangedCount: Int = 0,
         failedCommandCount: Int = 0,
+        commandsCount: Int = 0,
+        filesReadCount: Int = 0,
+        searchesCount: Int = 0,
+        subagentsCount: Int = 0,
+        failedStepsCount: Int = 0,
         outcome: CascadeEvidenceGroupOutcome = .completed
     ) {
         self.absorbedThinkingSeconds = absorbedThinkingSeconds
@@ -2714,6 +2725,11 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
         self.cachedWorkedDurationSeconds = cachedWorkedDurationSeconds
         self.filesChangedCount = filesChangedCount
         self.failedCommandCount = failedCommandCount
+        self.commandsCount = commandsCount
+        self.filesReadCount = filesReadCount
+        self.searchesCount = searchesCount
+        self.subagentsCount = subagentsCount
+        self.failedStepsCount = failedStepsCount
         self.outcome = outcome
     }
 
@@ -2740,6 +2756,128 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
                 count += 1
             }
         }
+    }
+
+    public static func countCommands(in steps: [CascadeStep]) -> Int {
+        steps.reduce(into: 0) { count, step in
+            if step.runCommand != nil || step.type == .runCommand { count += 1 }
+        }
+    }
+
+    public static func countFilesRead(in steps: [CascadeStep]) -> Int {
+        steps.reduce(into: 0) { count, step in
+            switch step.type {
+            case .viewFile, .listDirectory, .viewContentChunk, .readUrlContent:
+                count += 1
+            default:
+                break
+            }
+        }
+    }
+
+    public static func countSearches(in steps: [CascadeStep]) -> Int {
+        steps.reduce(into: 0) { count, step in
+            if step.type == .search || step.search != nil { count += 1 }
+        }
+    }
+
+    public static func countSubagents(in steps: [CascadeStep]) -> Int {
+        steps.reduce(into: 0) { count, step in
+            if step.type == .subagentInvocation || step.subagent != nil { count += 1 }
+        }
+    }
+
+    public static func countFailedSteps(in steps: [CascadeStep]) -> Int {
+        steps.reduce(into: 0) { count, step in
+            if step.isRailFailed { count += 1 }
+        }
+    }
+
+    public func formatFoldCountsSummary(isChinese: Bool = false) -> String? {
+        Self.formatFoldCountsSummary(
+            edits: filesChangedCount,
+            commands: commandsCount,
+            subagents: subagentsCount,
+            reads: filesReadCount,
+            searches: searchesCount,
+            isChinese: isChinese
+        )
+    }
+
+    public static func formatFoldCountsSummary(
+        edits: Int,
+        commands: Int,
+        subagents: Int,
+        reads: Int,
+        searches: Int,
+        isChinese: Bool = false
+    ) -> String? {
+        var primary: [String] = []
+        if edits > 0 {
+            primary.append(isChinese ? "编辑 \(edits) 个文件" : (edits == 1 ? "1 edit" : "\(edits) edits"))
+        }
+        if commands > 0 {
+            primary.append(isChinese ? "运行 \(commands) 条命令" : (commands == 1 ? "1 command" : "\(commands) commands"))
+        }
+        if primary.count >= 2 {
+            return primary.prefix(2).joined(separator: isChinese ? "，" : ", ")
+        }
+        var secondary: [(Int, String)] = []
+        if subagents > 0 {
+            secondary.append((subagents, isChinese ? "运行 \(subagents) 个子代理" : (subagents == 1 ? "1 subagent" : "\(subagents) subagents")))
+        }
+        if reads > 0 {
+            secondary.append((reads, isChinese ? "读取 \(reads) 个文件" : (reads == 1 ? "1 file read" : "\(reads) files read")))
+        }
+        if searches > 0 {
+            secondary.append((searches, isChinese ? "搜索 \(searches) 次" : (searches == 1 ? "1 search" : "\(searches) searches")))
+        }
+        secondary.sort { $0.0 > $1.0 }
+        let combined = Array((primary + secondary.map(\.1)).prefix(2))
+        guard !combined.isEmpty else { return nil }
+        return combined.joined(separator: isChinese ? "，" : ", ")
+    }
+
+    public func formatFoldTitle(
+        resolvedOutcome: CascadeEvidenceGroupOutcome? = nil,
+        durationSeconds: Int,
+        isChinese: Bool = false
+    ) -> String {
+        let effectiveOutcome = resolvedOutcome ?? outcome
+        let dur = isChinese
+            ? Self.formatWorkedDurationSecondsChinese(durationSeconds)
+            : Self.formatWorkedDurationSeconds(durationSeconds)
+        let base: String
+        switch effectiveOutcome {
+        case .completed:
+            base = isChinese ? "工作了 \(dur)" : "Worked for \(dur)"
+        case .stopped:
+            base = isChinese ? "已停止 · 用时 \(dur)" : "Stopped after \(dur)"
+        case .failed:
+            base = isChinese ? "运行失败 · 用时 \(dur)" : "Failed after \(dur)"
+        }
+        if let counts = formatFoldCountsSummary(isChinese: isChinese) {
+            return "\(base) · \(counts)"
+        }
+        return base
+    }
+
+    public func formatFoldFailedSuffix(isChinese: Bool = false) -> String? {
+        guard failedStepsCount > 0 else { return nil }
+        return isChinese ? " · \(failedStepsCount) 项失败" : " · \(failedStepsCount) failed"
+    }
+
+    public static func formatWorkedDurationSecondsChinese(_ seconds: Int) -> String {
+        let s = Swift.max(1, seconds)
+        if s < 60 { return "\(s) 秒" }
+        if s < 3600 {
+            let mins = s / 60
+            let rem = s % 60
+            return rem == 0 ? "\(mins) 分" : "\(mins) 分 \(rem) 秒"
+        }
+        let hours = s / 3600
+        let mins = (s % 3600) / 60
+        return mins == 0 ? "\(hours) 小时" : "\(hours) 小时 \(mins) 分"
     }
 
     public static func formatClockElapsedSeconds(_ seconds: Int) -> String {
@@ -2950,6 +3088,11 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
             }()
             let filesChangedCount = CascadeEvidenceGroupMetadata.countDistinctChangedFiles(in: bufferSteps)
             let failedCommandCount = CascadeEvidenceGroupMetadata.countFailedCommands(in: bufferSteps)
+            let commandsCount = CascadeEvidenceGroupMetadata.countCommands(in: bufferSteps)
+            let filesReadCount = CascadeEvidenceGroupMetadata.countFilesRead(in: bufferSteps)
+            let searchesCount = CascadeEvidenceGroupMetadata.countSearches(in: bufferSteps)
+            let subagentsCount = CascadeEvidenceGroupMetadata.countSubagents(in: bufferSteps)
+            let failedStepsCount = CascadeEvidenceGroupMetadata.countFailedSteps(in: bufferSteps)
             let rawMetadata = CascadeEvidenceGroupMetadata(
                 absorbedThinkingSeconds: bufferAbsorbedThinkingSec,
                 startedAt: bufferStart,
@@ -2959,6 +3102,11 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
                 hasActiveWork: bufferHasActiveWork,
                 filesChangedCount: filesChangedCount,
                 failedCommandCount: failedCommandCount,
+                commandsCount: commandsCount,
+                filesReadCount: filesReadCount,
+                searchesCount: searchesCount,
+                subagentsCount: subagentsCount,
+                failedStepsCount: failedStepsCount,
                 outcome: groupOutcome
             )
             let cachedDuration: Int
@@ -3282,8 +3430,24 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
 
 public extension CascadeStep {
     /// True when this step renders a visible row inside an expanded `CascadeDisplayItem.evidenceGroup`.
+    var isRailFailed: Bool {
+        showsStepError || runCommand?.isFailedExit == true
+    }
+
+    var isSkippedStep: Bool {
+        status == .cancelled
+            && !showsStepError
+            && requestedInteraction == nil
+            && type != .userInput
+            && type != .plannerResponse
+            && type != .notifyUser
+    }
+
     var hasVisibleEvidenceRowContent: Bool {
-        if codeAction != nil || viewFile != nil || search != nil || runCommand != nil {
+        if codeAction != nil || viewFile != nil || search != nil || runCommand != nil || subagent != nil {
+            return true
+        }
+        if type == .readUrlContent || type == .subagentInvocation {
             return true
         }
         if let summary = displayToolSummary, !summary.isEmpty {
@@ -3294,7 +3458,7 @@ public extension CascadeStep {
     }
 }
 
-/// Corner-radius position of an individual flattened step row inside an expanded `.evidenceGroup`.
+/// Corner-radius / rail-segment position of an individual flattened step row inside an expanded `.evidenceGroup`.
 public enum EvidenceRowPosition: Sendable, Equatable {
     case only
     case first
@@ -3311,7 +3475,57 @@ public struct ToolGroupSummary: Sendable, Equatable {
     public fileprivate(set) var searches = 0
     public fileprivate(set) var commands = 0
     public fileprivate(set) var edits = 0
+    public fileprivate(set) var subagents = 0
     public fileprivate(set) var other = false
+    public fileprivate(set) var isLive = false
+
+    public init(
+        files: Int = 0,
+        searches: Int = 0,
+        commands: Int = 0,
+        edits: Int = 0,
+        subagents: Int = 0,
+        other: Bool = false,
+        isLive: Bool = false
+    ) {
+        self.files = files
+        self.searches = searches
+        self.commands = commands
+        self.edits = edits
+        self.subagents = subagents
+        self.other = other
+        self.isLive = isLive
+    }
+
+    public func formatTitle(isChinese: Bool = false) -> String {
+        if subagents > 0 && files == 0 && searches == 0 && commands == 0 && edits == 0 && !other {
+            if isLive {
+                return isChinese ? "正在运行 \(subagents) 个子代理" : (subagents == 1 ? "Running 1 subagent" : "Running \(subagents) subagents")
+            }
+            return isChinese ? "运行了 \(subagents) 个子代理" : (subagents == 1 ? "Ran 1 subagent" : "Ran \(subagents) subagents")
+        }
+        var parts: [String] = []
+        if files > 0 {
+            parts.append(isChinese ? "浏览了 \(files) 个文件" : (files == 1 ? "Explored 1 file" : "Explored \(files) files"))
+        } else if other {
+            parts.append(isChinese ? "已查看" : "Explored")
+        }
+        if searches > 0 {
+            parts.append(isChinese ? "\(searches) 次搜索" : (searches == 1 ? "1 search" : "\(searches) searches"))
+        }
+        if commands > 0 {
+            let verb = parts.isEmpty ? "Ran" : "ran"
+            parts.append(isChinese ? "执行了 \(commands) 条命令" : (commands == 1 ? "\(verb) 1 command" : "\(verb) \(commands) commands"))
+        }
+        if edits > 0 {
+            let verb = parts.isEmpty ? "Edited" : "edited"
+            parts.append(isChinese ? "编辑了 \(edits) 个文件" : (edits == 1 ? "\(verb) 1 file" : "\(verb) \(edits) files"))
+        }
+        if subagents > 0 {
+            parts.append(isChinese ? "\(subagents) 个子代理" : (subagents == 1 ? "1 subagent" : "\(subagents) subagents"))
+        }
+        return parts.joined(separator: " · ")
+    }
 }
 
 public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
@@ -3325,15 +3539,27 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
         isExpanded: Bool,
         isTrailingItem: Bool
     )
-    case toolGroup(key: String, summary: ToolGroupSummary, expanded: Bool)
+    case toolGroup(key: String, summary: ToolGroupSummary, expanded: Bool, position: EvidenceRowPosition = .middle)
     case evidenceStepRow(
         groupId: String,
         step: CascadeStep,
-        position: EvidenceRowPosition
+        position: EvidenceRowPosition,
+        isLiveTail: Bool = false
     )
     case evidenceShowMoreRow(
         groupId: String,
-        remainingCount: Int
+        remainingCount: Int,
+        position: EvidenceRowPosition = .first
+    )
+    case evidenceLiveStatusRow(
+        groupId: String,
+        label: String?,
+        position: EvidenceRowPosition = .last
+    )
+    case evidenceWaitingRow(
+        groupId: String,
+        step: CascadeStep,
+        position: EvidenceRowPosition = .last
     )
 
     public var id: String {
@@ -3342,27 +3568,51 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
             return "\(step.id)-\(step.type.rawValue)"
         case .evidenceGroupHeader(let groupId, _, _, _, _, _, _):
             return groupId
-        case .toolGroup(let key, _, _):
+        case .toolGroup(let key, _, _, _):
             return key
-        case .evidenceStepRow(let groupId, let step, _):
+        case .evidenceStepRow(let groupId, let step, _, _):
             return "\(groupId)-step-\(step.id)"
-        case .evidenceShowMoreRow(let groupId, _):
+        case .evidenceShowMoreRow(let groupId, _, _):
             return "\(groupId)-show-more"
+        case .evidenceLiveStatusRow(let groupId, _, _):
+            return "\(groupId)-live-status"
+        case .evidenceWaitingRow(let groupId, let step, _):
+            return "\(groupId)-waiting-\(step.id)"
         }
     }
 
     public static let defaultInitialExpandedStepLimit: Int = 8
+
+    private static func withRailPosition(_ row: CascadeTimelineRow, _ position: EvidenceRowPosition) -> CascadeTimelineRow {
+        switch row {
+        case .evidenceShowMoreRow(let groupId, let remaining, _):
+            return .evidenceShowMoreRow(groupId: groupId, remainingCount: remaining, position: position)
+        case .toolGroup(let key, let summary, let expanded, _):
+            return .toolGroup(key: key, summary: summary, expanded: expanded, position: position)
+        case .evidenceStepRow(let groupId, let step, _, let isLiveTail):
+            return .evidenceStepRow(groupId: groupId, step: step, position: position, isLiveTail: isLiveTail)
+        case .evidenceLiveStatusRow(let groupId, let label, _):
+            return .evidenceLiveStatusRow(groupId: groupId, label: label, position: position)
+        case .evidenceWaitingRow(let groupId, let step, _):
+            return .evidenceWaitingRow(groupId: groupId, step: step, position: position)
+        default:
+            return row
+        }
+    }
 
     public static func flatten(
         items: [CascadeDisplayItem],
         expandedEvidenceGroupIds: Set<String>,
         trailingDisplayItemId: String? = nil,
         additionalEvidenceStepsByGroup: [String: Int] = [:],
-        initialExpandedStepLimit: Int? = nil
+        initialExpandedStepLimit: Int? = nil,
+        autoExpandTrailingRunning: Bool = false,
+        trailingWaitingStep: CascadeStep? = nil
     ) -> [CascadeTimelineRow] {
         let effectiveTrailingId = trailingDisplayItemId ?? CascadeDisplayItem.effectiveTrailingWorkItemId(in: items)
         var rows: [CascadeTimelineRow] = []
         rows.reserveCapacity(items.count)
+        var attachedWaitingRow = false
 
         for item in items {
             let isTrailing = (item.id == effectiveTrailingId)
@@ -3371,12 +3621,12 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                 rows.append(.singleStep(step, isTrailingItem: isTrailing))
 
             case .evidenceGroup(let groupId, let steps, let metadata):
-                // The collapsed path must not allocate an array of all loaded tool payloads.
-                let wantsRows = expandedEvidenceGroupIds.contains(groupId)
+                let isAutoRail = isTrailing && (autoExpandTrailingRunning || trailingWaitingStep != nil)
+                let wantsRows = isAutoRail || expandedEvidenceGroupIds.contains(groupId)
                 let active = steps.last { ($0.status == .inProgress || $0.status == .pending) && $0.hasVisibleEvidenceRowContent }
                 let currentStep = active ?? steps.last(where: \.hasVisibleEvidenceRowContent)
                 let hasActiveStep = metadata.hasActiveWork || active != nil
-                let isExpanded = wantsRows && currentStep != nil
+                let isExpanded = wantsRows && (currentStep != nil || (isTrailing && trailingWaitingStep != nil))
                 var resolvedMetadata = metadata
                 if resolvedMetadata.cachedWorkedDurationSeconds == nil {
                     resolvedMetadata.cachedWorkedDurationSeconds = steps.resolveWorkedDurationSeconds(metadata: metadata)
@@ -3386,6 +3636,21 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                 }
                 if resolvedMetadata.failedCommandCount == 0 && !steps.isEmpty {
                     resolvedMetadata.failedCommandCount = CascadeEvidenceGroupMetadata.countFailedCommands(in: steps)
+                }
+                if resolvedMetadata.commandsCount == 0 && !steps.isEmpty {
+                    resolvedMetadata.commandsCount = CascadeEvidenceGroupMetadata.countCommands(in: steps)
+                }
+                if resolvedMetadata.filesReadCount == 0 && !steps.isEmpty {
+                    resolvedMetadata.filesReadCount = CascadeEvidenceGroupMetadata.countFilesRead(in: steps)
+                }
+                if resolvedMetadata.searchesCount == 0 && !steps.isEmpty {
+                    resolvedMetadata.searchesCount = CascadeEvidenceGroupMetadata.countSearches(in: steps)
+                }
+                if resolvedMetadata.subagentsCount == 0 && !steps.isEmpty {
+                    resolvedMetadata.subagentsCount = CascadeEvidenceGroupMetadata.countSubagents(in: steps)
+                }
+                if resolvedMetadata.failedStepsCount == 0 && !steps.isEmpty {
+                    resolvedMetadata.failedStepsCount = CascadeEvidenceGroupMetadata.countFailedSteps(in: steps)
                 }
                 rows.append(
                     .evidenceGroupHeader(
@@ -3399,6 +3664,7 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                     )
                 )
                 if isExpanded {
+                    let railStartIdx = rows.count
                     let visibleSteps = steps.filter(\.hasVisibleEvidenceRowContent)
                     let total = visibleSteps.count
                     let limit = initialExpandedStepLimit.flatMap { $0 > 0 ? $0 : nil } ?? total
@@ -3413,16 +3679,48 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                         if idx == end {
                             end = idx + 1
                             open = true
-                            let webGroup = step.executionId != nil || step.activityLabel != nil
-                            if webGroup || step.isExploration {
+                            let isSubagentRun = step.type == .subagentInvocation || step.subagent != nil
+                            let webGroup = step.executionId != nil
+                            let isCurrentLiveTail = isTrailing
+                                && autoExpandTrailingRunning
+                                && trailingWaitingStep == nil
+                                && idx == total - 1
+                                && (step.status == .inProgress || step.status == .pending)
+                            if isSubagentRun {
+                                while end < total && (visibleSteps[end].type == .subagentInvocation || visibleSteps[end].subagent != nil) {
+                                    end += 1
+                                }
+                                if end - idx > 1 {
+                                    let key = "subagents-" + step.id
+                                    let anyLive = visibleSteps[idx..<end].contains { $0.status == .inProgress || $0.status == .pending }
+                                    open = expandedEvidenceGroupIds.contains(key)
+                                    rows.append(
+                                        .toolGroup(
+                                            key: key,
+                                            summary: ToolGroupSummary(subagents: end - idx, isLive: anyLive),
+                                            expanded: open
+                                        )
+                                    )
+                                }
+                            } else if !isCurrentLiveTail && (webGroup || step.isExploration) {
                                 while end < total && visibleSteps[end].executionId == step.executionId &&
-                                        (webGroup || visibleSteps[end].isExploration) { end += 1 }
+                                        (webGroup || visibleSteps[end].isExploration) {
+                                    let nextStep = visibleSteps[end]
+                                    let isNextLiveTail = isTrailing
+                                        && autoExpandTrailingRunning
+                                        && trailingWaitingStep == nil
+                                        && end == total - 1
+                                        && (nextStep.status == .inProgress || nextStep.status == .pending)
+                                    if isNextLiveTail { break }
+                                    end += 1
+                                }
                                 if end - idx > 1 && end - idx < total - start {
                                     let key = "tools-" + (webGroup ? step.id : visibleSteps[end - 1].id)
                                     var summary = ToolGroupSummary()
                                     for member in visibleSteps[idx..<end] {
                                         if member.runCommand != nil || member.type == .runCommand { summary.commands += 1 }
                                         else if member.codeAction != nil || member.type == .codeAction { summary.edits += 1 }
+                                        else if member.type == .subagentInvocation || member.subagent != nil { summary.subagents += 1 }
                                         else if member.type == .search { summary.searches += 1 }
                                         else if member.isExploration { summary.files += 1 }
                                         else { summary.other = true }
@@ -3433,20 +3731,60 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                             }
                         }
                         guard open else { continue }
-                        let position: EvidenceRowPosition
-                        if total - start == 1 {
-                            position = .only
-                        } else if idx == start {
-                            position = .first
-                        } else if idx == total - 1 {
-                            position = .last
-                        } else {
-                            position = .middle
+                        let isLiveStep = isTrailing
+                            && autoExpandTrailingRunning
+                            && trailingWaitingStep == nil
+                            && idx == total - 1
+                            && (step.status == .inProgress || step.status == .pending)
+                        rows.append(.evidenceStepRow(groupId: groupId, step: step, position: .middle, isLiveTail: isLiveStep))
+                    }
+                    if isTrailing, let waitingStep = trailingWaitingStep {
+                        rows.append(.evidenceWaitingRow(groupId: groupId, step: waitingStep))
+                        attachedWaitingRow = true
+                    } else if isTrailing && autoExpandTrailingRunning {
+                        let hasLiveTailRow: Bool = {
+                            guard let lastRow = rows.last else { return false }
+                            switch lastRow {
+                            case .evidenceStepRow(_, _, _, let isLiveTail): return isLiveTail
+                            case .toolGroup(_, let summary, _, _): return summary.isLive
+                            default: return false
+                            }
+                        }()
+                        if !hasLiveTailRow && rows.count > railStartIdx {
+                            let cleanFocus = resolvedMetadata.latestFocus?.trimmingCharacters(in: .whitespacesAndNewlines)
+                            rows.append(
+                                .evidenceLiveStatusRow(
+                                    groupId: groupId,
+                                    label: (cleanFocus?.isEmpty == false) ? cleanFocus : nil
+                                )
+                            )
                         }
-                        rows.append(.evidenceStepRow(groupId: groupId, step: step, position: position))
+                    }
+                    let railCount = rows.count - railStartIdx
+                    for offset in 0..<railCount {
+                        let pos: EvidenceRowPosition
+                        if railCount == 1 {
+                            pos = .only
+                        } else if offset == 0 {
+                            pos = .first
+                        } else if offset == railCount - 1 {
+                            pos = .last
+                        } else {
+                            pos = .middle
+                        }
+                        rows[railStartIdx + offset] = withRailPosition(rows[railStartIdx + offset], pos)
                     }
                 }
             }
+        }
+        if let waitingStep = trailingWaitingStep, !attachedWaitingRow {
+            rows.append(
+                .evidenceWaitingRow(
+                    groupId: "waiting-\(waitingStep.cascadeId)",
+                    step: waitingStep,
+                    position: .only
+                )
+            )
         }
         return rows
     }

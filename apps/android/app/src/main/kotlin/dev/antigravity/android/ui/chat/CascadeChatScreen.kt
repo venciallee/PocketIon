@@ -4229,18 +4229,34 @@ fun CascadeChatScreen(
                 }
                 val lastActiveStep = chatState.activeSteps.lastOrNull()
                 val effectiveExpandedIds = chatState.expandedEvidenceGroupIds
-                val trailingDisplayItemId = displayItems.lastOrNull()?.id
+                val trailingDisplayItemId = displayItems.lastOrNull()?.let { last ->
+                    if (last is CascadeDisplayItem.Single && last.step.isWaitingForUser) {
+                        displayItems.dropLast(1).lastOrNull { !(it is CascadeDisplayItem.Single && it.step.isWaitingForUser) }?.id ?: last.id
+                    } else {
+                        last.id
+                    }
+                }
+                val isTrailingAutoRailActive = isCascadeStreaming ||
+                    (coordinator.isVerificationMode && (displayItems.lastOrNull() as? CascadeDisplayItem.EvidenceGroup)?.isRunningWork == true)
+                val trailingDockedWaitingForRail = pendingWaitingStep?.takeIf { waiting ->
+                    val req = waiting.effectiveRequestedInteraction
+                    req != null &&
+                        req.kind != RequestedInteraction.MemberKind.ASK_QUESTION &&
+                        req.kind != RequestedInteraction.MemberKind.ELICITATION
+                }
                 val shouldOffloadRowFlatten = !coordinator.isVerificationMode && renderedItems.size > 120
                 val flattenWindowKey = remember(
                     projectionVersionKey,
                     boundedWindow.visibleStartIndex,
                     boundedWindow.visibleEndIndexExclusive,
                     trailingDisplayItemId,
+                    isTrailingAutoRailActive,
+                    trailingDockedWaitingForRail?.id,
                 ) {
                     Triple(
                         projectionVersionKey,
                         boundedWindow.visibleStartIndex to boundedWindow.visibleEndIndexExclusive,
-                        trailingDisplayItemId,
+                        Triple(trailingDisplayItemId, isTrailingAutoRailActive, trailingDockedWaitingForRail?.id),
                     )
                 }
                 val syncFlattenedRows = remember(
@@ -4259,6 +4275,8 @@ fun CascadeChatScreen(
                             trailingDisplayItemId = trailingDisplayItemId,
                             additionalEvidenceStepsByGroup = chatState.additionalEvidenceStepsByGroup,
                             initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
+                            autoExpandTrailingRunning = isTrailingAutoRailActive,
+                            trailingWaitingStep = trailingDockedWaitingForRail,
                         )
                         lastValidProjectionCache.publish(
                             cascadeId = activeCascadeId,
@@ -4282,6 +4300,8 @@ fun CascadeChatScreen(
                     val expandedIds = effectiveExpandedIds
                     val revealedIds = chatState.additionalEvidenceStepsByGroup
                     val trailingId = trailingDisplayItemId
+                    val autoRail = isTrailingAutoRailActive
+                    val waitingForRail = trailingDockedWaitingForRail
                     val itemsSnapshot = renderedItems
                     val computed = withContext(Dispatchers.Default) {
                         CascadeTimelineRow.flatten(
@@ -4290,6 +4310,8 @@ fun CascadeChatScreen(
                             trailingDisplayItemId = trailingId,
                             additionalEvidenceStepsByGroup = revealedIds,
                             initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
+                            autoExpandTrailingRunning = autoRail,
+                            trailingWaitingStep = waitingForRail,
                         )
                     }
                     value = (targetCid to targetVersion) to computed
@@ -4314,9 +4336,12 @@ fun CascadeChatScreen(
                     for (row in rawRenderedRows) {
                         val keep = if (row is CascadeTimelineRow.EvidenceGroupHeader && row.isTrailingItem) {
                             val group = row.group
-                            val isRunningGroup = isCascadeStreaming || (coordinator.isVerificationMode && group.isRunningWork)
+                            val isRunningGroup = isCascadeStreaming ||
+                                (coordinator.isVerificationMode && group.isRunningWork) ||
+                                trailingDockedWaitingForRail != null
                             val hasPlan = group.stepPlan?.steps?.isNotEmpty() == true
-                            !(isRunningGroup && group.steps.isEmpty() && !hasPlan)
+                            val suppressedForRail = isRunningGroup && row.isExpanded && group.steps.isNotEmpty() && !hasPlan
+                            !(isRunningGroup && group.steps.isEmpty() && !hasPlan) && !suppressedForRail
                         } else {
                             true
                         }
@@ -4374,6 +4399,14 @@ fun CascadeChatScreen(
                 val lastRenderedRowId = renderedRows.lastOrNull()?.id
                 val isSendingActiveMessage = chatState.hasInFlightSend(activeCascadeId)
                 val trailingEvidenceHeaderRendersLiveLine = run {
+                    if (renderedRows.any {
+                            (it is CascadeTimelineRow.EvidenceStepRow && it.isLiveTail) ||
+                                it is CascadeTimelineRow.EvidenceLiveStatusRow ||
+                                it is CascadeTimelineRow.EvidenceWaitingRow
+                        }
+                    ) {
+                        return@run true
+                    }
                     val lastHeader = renderedRows.lastOrNull { it is CascadeTimelineRow.EvidenceGroupHeader } as? CascadeTimelineRow.EvidenceGroupHeader
                         ?: return@run false
                     val isHeaderRunning = lastHeader.isTrailingItem &&
@@ -5409,6 +5442,8 @@ fun CascadeChatScreen(
                                     else -> "evidence_row_generic"
                                 }
                                 is CascadeTimelineRow.EvidenceShowMoreRow -> "evidence_show_more"
+                                is CascadeTimelineRow.EvidenceLiveStatusRow -> "evidence_live_status"
+                                is CascadeTimelineRow.EvidenceWaitingRow -> "evidence_waiting"
                                 is CascadeTimelineRow.SingleStep -> {
                                     val resp = row.step.plannerResponse?.response
                                     if (resp != null && (
@@ -5462,22 +5497,13 @@ fun CascadeChatScreen(
                             }
 
                             is CascadeTimelineRow.ToolGroup -> {
-                                val files = row.files
-                                val searches = row.searches
-                                val explored = files > 0 || searches > 0 || row.other
-                                val verb = if (explored) "ran" else "Ran"
-                                val label = listOfNotNull(
-                                    if (files > 0) tr(if (files == 1) "Explored 1 file" else "Explored $files files", "浏览了 $files 个文件")
-                                    else if (row.other) tr("Explored", "已查看") else null,
-                                    if (searches > 0) tr(if (searches == 1) "1 search" else "$searches searches", "$searches 次搜索") else null,
-                                    if (row.commands > 0) tr(if (row.commands == 1) "$verb command" else "$verb commands", "执行了命令") else null,
-                                    if (row.edits > 0) tr(if (explored || row.commands > 0) "edited files" else "Edited files", "编辑了文件") else null,
-                                ).joinToString(tr(", ", "，"))
-                                androidx.compose.material3.TextButton(modifier = Modifier.testTag(row.id), onClick = {
-                                    coordinator.chatStore.toggleEvidenceGroupExpanded(row.id)
-                                }) {
-                                    Text(label + if (row.expanded) " ⌄" else " ›", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                                StepsRailToolGroupRow(
+                                    row = row,
+                                    animated = !coordinator.isVerificationMode,
+                                    onToggle = {
+                                        coordinator.chatStore.toggleEvidenceGroupExpanded(row.id)
+                                    },
+                                )
                             }
                             is CascadeTimelineRow.EvidenceStepRow -> {
                                 val stepCmd = row.step.runCommand
@@ -5488,8 +5514,12 @@ fun CascadeChatScreen(
                                 }
                                 EvidenceStepVirtualizedRow(
                                     step = row.step,
+                                    groupId = row.groupId,
                                     outputSource = dev.antigravity.shared.model.StepDisplayPathFormatter.outputSource(row.step, runCommandStepsByIndex),
                                     position = row.position,
+                                    isLiveTail = row.isLiveTail,
+                                    turnStartedAtEpochMs = if (row.isLiveTail) activeTurnStartedAtEpochMs else null,
+                                    animated = !coordinator.isVerificationMode,
                                     onOpenFileDiff = onOpenFileDiff,
                                     onOpenPlanReview = onOpenPlanReview,
                                     isTerminalExpanded = isCmdExpanded,
@@ -5508,9 +5538,27 @@ fun CascadeChatScreen(
                                 EvidenceShowMoreVirtualizedRow(
                                     groupId = row.groupId,
                                     remainingCount = row.remainingCount,
+                                    position = row.position,
                                     onShowMore = {
                                         coordinator.chatStore.revealEarlierEvidenceSteps(row.groupId)
                                     },
+                                )
+                            }
+
+                            is CascadeTimelineRow.EvidenceLiveStatusRow -> {
+                                StepsRailLiveStatusRow(
+                                    groupId = row.groupId,
+                                    label = row.label,
+                                    position = row.position,
+                                    turnStartedAtEpochMs = activeTurnStartedAtEpochMs,
+                                    animated = !coordinator.isVerificationMode,
+                                )
+                            }
+
+                            is CascadeTimelineRow.EvidenceWaitingRow -> {
+                                StepsRailWaitingRow(
+                                    step = row.step,
+                                    position = row.position,
                                 )
                             }
 
