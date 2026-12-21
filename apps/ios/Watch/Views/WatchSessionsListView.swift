@@ -16,14 +16,15 @@ public struct WatchSessionsListView: View {
             VStack(alignment: .leading, spacing: 0) {
                 topActionBar
 
-                if store.snapshot.sessions.isEmpty {
+                let sessions = store.displayedSessions
+                if sessions.isEmpty {
                     emptyStateCard
                         .padding(.horizontal, WatchMetrics.listHorizontalInset)
                         .padding(.top, WatchMetrics.listStackGap)
                         .padding(.bottom, WatchMetrics.scrollBottomClearanceList)
                 } else {
                     LazyVStack(spacing: WatchMetrics.listStackGap) {
-                        ForEach(store.snapshot.sessions) { session in
+                        ForEach(sessions) { session in
                             sessionRowCard(session)
                         }
                     }
@@ -68,9 +69,11 @@ public struct WatchSessionsListView: View {
         }
     }
 
-    /// Single cohesive `30pt` Liquid Glass capsule (`144`) exposing both `watch.home.devicesButton`
-    /// and `watch.home.activeDeviceLabel` cleanly with zero visual seam.
+    /// Single cohesive `30pt` Liquid Glass capsule (`144` & `v2-watch-home-*`) naming the exact broken link
+    /// (`No iPhone` / `No network` / coral host dot) without adding a banner above the fold.
     private var deviceSwitcherGlassPill: some View {
+        let link = store.homeLinkState
+        let labelText = link.topChipLabel ?? store.snapshot.activeDeviceName
         let statusColor = store.snapshot.activeDeviceOnline
             ? WatchTheme.slotEmerald
             : WatchTheme.slotCoralGlyph
@@ -80,12 +83,20 @@ public struct WatchSessionsListView: View {
                 WatchHaptics.click()
                 store.navigationPath.append(.devices)
             } label: {
-                Circle()
-                    .fill(statusColor)
-                    .frame(width: WatchMetrics.glassPillDotSize, height: WatchMetrics.glassPillDotSize)
-                    .padding(.leading, WatchMetrics.glassPillHorizontalPadding)
-                    .padding(.trailing, WatchSpacing.xs)
-                    .frame(height: WatchMetrics.glassPillHeight)
+                Group {
+                    if let symbolName = link.topChipSymbolName {
+                        Image(systemName: symbolName)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(WatchTheme.slotCoralGlyph)
+                    } else {
+                        Circle()
+                            .fill(statusColor)
+                            .frame(width: WatchMetrics.glassPillDotSize, height: WatchMetrics.glassPillDotSize)
+                    }
+                }
+                .padding(.leading, WatchMetrics.glassPillHorizontalPadding)
+                .padding(.trailing, WatchSpacing.xs)
+                .frame(height: WatchMetrics.glassPillHeight)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Devices")
@@ -95,7 +106,7 @@ public struct WatchSessionsListView: View {
                 WatchHaptics.click()
                 store.navigationPath.append(.devices)
             } label: {
-                Text(store.snapshot.activeDeviceName)
+                Text(labelText)
                     .font(WatchTypography.glassPill)
                     .foregroundStyle(WatchTheme.v2InkPrimary)
                     .lineLimit(1)
@@ -150,6 +161,17 @@ public struct WatchSessionsListView: View {
     }
 
     private func markVariant(for session: WatchSessionSnapshot) -> WatchMarkVariant {
+        if session.status == .done {
+            return .done
+        }
+        let hasQueued = !store.localQueuedMessages(for: session.cascadeId).isEmpty || session.latestQueuedBubble != nil
+        if hasQueued {
+            return .cached(hasPendingApproval: false)
+        }
+        let sessionLink = store.linkState(for: session)
+        if !sessionLink.isOk {
+            return .cached(hasPendingApproval: session.status == .waitingApproval)
+        }
         switch session.status {
         case .waitingApproval:
             return .waitingApproval
@@ -166,41 +188,115 @@ public struct WatchSessionsListView: View {
 
     @ViewBuilder
     private func sessionSubtitleView(for session: WatchSessionSnapshot) -> some View {
-        switch session.status {
-        case .waitingApproval:
-            Text(session.statusSubtitle.isEmpty ? "Needs approval" : session.statusSubtitle)
-                .font(WatchTypography.rowSubtitle)
-                .foregroundStyle(WatchTheme.slotAmber)
-        case .running:
-            Text(session.statusSubtitle.isEmpty ? "Running" : session.statusSubtitle)
-                .font(WatchTypography.rowSubtitle)
-                .foregroundStyle(WatchTheme.v2InkSecondary)
-        case .done:
-            if session.additions > 0 || session.deletions > 0 {
+        let localQueued = store.localQueuedMessages(for: session.cascadeId).last
+        let snapshotQueued = session.latestQueuedBubble
+        let sessionLink = store.linkState(for: session)
+
+        if let queued = localQueued {
+            if queued.state == .failed {
                 (
-                    Text("Done · ")
-                        .foregroundStyle(WatchTheme.v2InkSecondary)
-                    + Text("+\(session.additions)")
-                        .foregroundStyle(WatchTheme.slotEmerald)
-                    + Text(" ")
-                        .foregroundStyle(WatchTheme.v2InkSecondary)
-                    + Text("\u{2212}\(session.deletions)")
+                    Text("Not sent")
+                        .fontWeight(.semibold)
                         .foregroundStyle(WatchTheme.slotCoralGlyph)
+                    + Text(" · Send again")
+                        .foregroundStyle(WatchTheme.v2InkSecondary)
                 )
                 .font(WatchTypography.rowSubtitle)
             } else {
-                Text(session.statusSubtitle.isEmpty ? "Done" : session.statusSubtitle)
+                (
+                    Text("Queued")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(WatchTheme.slotAmber)
+                    + Text(" · \(queued.rowReason)")
+                        .foregroundStyle(WatchTheme.v2InkSecondary)
+                )
+                .font(WatchTypography.rowSubtitle)
+            }
+        } else if let queuedBubble = snapshotQueued {
+            if queuedBubble.deliveryState == .failed {
+                (
+                    Text("Not sent")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(WatchTheme.slotCoralGlyph)
+                    + Text(" · Send again")
+                        .foregroundStyle(WatchTheme.v2InkSecondary)
+                )
+                .font(WatchTypography.rowSubtitle)
+            } else {
+                (
+                    Text("Queued")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(WatchTheme.slotAmber)
+                    + Text(" · \(queuedBubble.queuedReason ?? sessionLink.queuedRowSuffix)")
+                        .foregroundStyle(WatchTheme.v2InkSecondary)
+                )
+                .font(WatchTypography.rowSubtitle)
+            }
+        } else if !sessionLink.isOk && session.status != .done {
+            if session.status == .waitingApproval {
+                HStack(spacing: 4) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(WatchTheme.v2InkMuted)
+                    Text(lockedApprovalRowLabel(for: sessionLink))
+                        .font(WatchTypography.rowSubtitle)
+                        .foregroundStyle(WatchTheme.v2InkSecondary)
+                }
+            } else if case .hostOffline(let hostName) = sessionLink {
+                Text("\(hostName) offline")
+                    .font(WatchTypography.rowSubtitle)
+                    .foregroundStyle(WatchTheme.v2InkMuted)
+            } else {
+                Text("Cached · \(store.cachedAgeLabel())")
+                    .font(WatchTypography.rowSubtitle)
+                    .foregroundStyle(WatchTheme.v2InkMuted)
+            }
+        } else {
+            switch session.status {
+            case .waitingApproval:
+                Text(session.statusSubtitle.isEmpty ? "Needs approval" : session.statusSubtitle)
+                    .font(WatchTypography.rowSubtitle)
+                    .foregroundStyle(WatchTheme.slotAmber)
+            case .running:
+                Text(session.statusSubtitle.isEmpty ? "Running" : session.statusSubtitle)
+                    .font(WatchTypography.rowSubtitle)
+                    .foregroundStyle(WatchTheme.v2InkSecondary)
+            case .done:
+                if session.additions > 0 || session.deletions > 0 {
+                    (
+                        Text("Done · ")
+                            .foregroundStyle(WatchTheme.v2InkSecondary)
+                        + Text("+\(session.additions)")
+                            .foregroundStyle(WatchTheme.slotEmerald)
+                        + Text(" ")
+                            .foregroundStyle(WatchTheme.v2InkSecondary)
+                        + Text("\u{2212}\(session.deletions)")
+                            .foregroundStyle(WatchTheme.slotCoralGlyph)
+                    )
+                    .font(WatchTypography.rowSubtitle)
+                } else {
+                    Text(session.statusSubtitle.isEmpty ? "Done" : session.statusSubtitle)
+                        .font(WatchTypography.rowSubtitle)
+                        .foregroundStyle(WatchTheme.v2InkSecondary)
+                }
+            case .error:
+                Text(session.statusSubtitle.isEmpty ? "Needs attention" : session.statusSubtitle)
+                    .font(WatchTypography.rowSubtitle)
+                    .foregroundStyle(WatchTheme.slotCoralGlyph)
+            case .idle:
+                Text(session.statusSubtitle.isEmpty ? "Ready" : session.statusSubtitle)
                     .font(WatchTypography.rowSubtitle)
                     .foregroundStyle(WatchTheme.v2InkSecondary)
             }
-        case .error:
-            Text(session.statusSubtitle.isEmpty ? "Needs attention" : session.statusSubtitle)
-                .font(WatchTypography.rowSubtitle)
-                .foregroundStyle(WatchTheme.slotCoralGlyph)
-        case .idle:
-            Text(session.statusSubtitle.isEmpty ? "Ready" : session.statusSubtitle)
-                .font(WatchTypography.rowSubtitle)
-                .foregroundStyle(WatchTheme.v2InkSecondary)
+        }
+    }
+
+    private func lockedApprovalRowLabel(for link: WatchLinkState) -> String {
+        switch link {
+        case .hostOffline(let name):
+            return "\(name) offline"
+        case .phoneUnreachable, .phoneNoNetwork, .ok:
+            return "Needs approval"
         }
     }
 

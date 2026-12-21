@@ -1,5 +1,6 @@
 package dev.antigravity.shared.model
 
+import kotlin.math.ceil
 import kotlinx.serialization.Serializable
 
 @Serializable(with = PrimaryTabSerializer::class)
@@ -1192,7 +1193,7 @@ public object RemoteConnectionChannelSerializer : ResilientEnumSerializer<Remote
 public data class RemoteHostInstance(
     public val instanceId: String,
     public val hostname: String,
-    public val version: String = "v2.32.0",
+    public val version: String = "",
     public val channel: RemoteConnectionChannel = RemoteConnectionChannel.CLOUD_RELAY,
     public val endpointUrl: String,
     public val isOnline: Boolean = true,
@@ -2528,6 +2529,7 @@ public enum class SlashCommandCategory {
     APP_AND_CLI,
     APP_ONLY,
     CUSTOM_SKILL,
+    POCKET_ION,
 }
 
 public object SlashCommandCategorySerializer : ResilientEnumSerializer<SlashCommandCategory>(
@@ -2577,6 +2579,9 @@ public data class SlashCommandItem(
     /** True when this command belongs under the `Skills` section in the `/` picker. */
     public val isSkillSection: Boolean
         get() = category == SlashCommandCategory.CUSTOM_SKILL || isBuiltInSkill
+
+    public val isPocketIonSection: Boolean
+        get() = category == SlashCommandCategory.POCKET_ION
 
     public companion object {
         /**
@@ -2781,6 +2786,19 @@ public data class SlashCommandItem(
                 scopeLabel = "Built-in",
                 isBuiltInSkill = true,
             ),
+            SlashCommandItem(
+                command = "/feedback",
+                title = "Report an issue",
+                summary = "Open a GitHub issue for PocketIon",
+                icon = SemanticIcon.COMMAND_FEEDBACK,
+                category = SlashCommandCategory.POCKET_ION,
+                availableInRemoteAgent = true,
+                aliases = listOf("/bug", "/issue"),
+                executionKind = SlashCommandExecutionKind.CLIENT_ACTION,
+                availableInNewConversation = true,
+                scopeLabel = null,
+                isBuiltInSkill = false,
+            ),
         )
 
         public fun commands(
@@ -2828,10 +2846,11 @@ public data class SlashCommandItem(
                     )
                 }
             }
-            // Place workspace/global/plugin skills right ahead of built-in skills so user skills stay prominent.
-            val actions = baseCommands.filterNot { it.isSkillSection }
+            // Place workspace/global/plugin skills right ahead of built-in skills, and PocketIon app commands last (nearest thumb).
+            val actions = baseCommands.filterNot { it.isSkillSection || it.isPocketIonSection }
             val builtInSkills = baseCommands.filter { it.isSkillSection }
-            return actions + dynamicSkills + builtInSkills
+            val pocketIonCommands = baseCommands.filter { it.isPocketIonSection }
+            return actions + dynamicSkills + builtInSkills + pocketIonCommands
         }
 
         /**
@@ -2923,15 +2942,37 @@ public data class SlashCommandItem(
         }
 
         /**
-         * Matches an exact standalone client-action command (including aliases like `/clear` -> `/new`).
+         * Matches an exact standalone client-action command (including aliases like `/clear` -> `/new`),
+         * as well as `/feedback <optional title>` (and `/bug ...`, `/issue ...`) which is ALWAYS intercepted
+         * locally and never forwarded to Antigravity.
          */
         public fun matchImmediateClientAction(draft: String): SlashCommandItem? {
-            val normalized = draft.trim().lowercase()
-            if (!normalized.startsWith("/") || normalized.contains(' ')) return null
-            return allCommands.firstOrNull { item ->
-                item.executionKind == SlashCommandExecutionKind.CLIENT_ACTION &&
-                    (item.command.lowercase() == normalized || item.aliases.any { it.lowercase() == normalized })
+            val trimmed = draft.trim()
+            if (!trimmed.startsWith("/")) return null
+            val firstWhitespace = trimmed.indexOfFirst { it.isWhitespace() }
+            val firstToken = (if (firstWhitespace >= 0) trimmed.substring(0, firstWhitespace) else trimmed).lowercase()
+            if (firstWhitespace < 0) {
+                return allCommands.firstOrNull { item ->
+                    item.executionKind == SlashCommandExecutionKind.CLIENT_ACTION &&
+                        (item.command.lowercase() == firstToken || item.aliases.any { it.lowercase() == firstToken })
+                }
             }
+            val feedbackItem = allCommands.firstOrNull { it.command.equals("/feedback", ignoreCase = true) } ?: return null
+            val matchesFeedback = feedbackItem.command.equals(firstToken, ignoreCase = true) ||
+                feedbackItem.aliases.any { it.equals(firstToken, ignoreCase = true) }
+            return if (matchesFeedback) feedbackItem else null
+        }
+
+        /**
+         * Extracts optional inline title text following `/feedback` (e.g. `"/feedback Voice stops on lock"` -> `"Voice stops on lock"`).
+         */
+        public fun extractFeedbackInitialTitle(draft: String): String? {
+            val trimmed = draft.trim()
+            val matched = matchImmediateClientAction(trimmed) ?: return null
+            if (!matched.command.equals("/feedback", ignoreCase = true)) return null
+            val firstWhitespace = trimmed.indexOfFirst { it.isWhitespace() }
+            if (firstWhitespace < 0) return null
+            return trimmed.substring(firstWhitespace).trim().takeIf { it.isNotEmpty() }
         }
     }
 }
@@ -3005,9 +3046,14 @@ public sealed interface AgentsHostFilterScope {
  * safely below gRPC's 4 MB (`4,194,304` B) message ceiling across both 1-hop Cloud and 2-hop Desktop Relay.
  */
 public object InlineMediaBudget {
-    public const val MAX_SINGLE_IMAGE_BYTES: Int = 560 * 1024
+    public const val MAX_SINGLE_IMAGE_BYTES: Int = 960 * 1024
     public const val MAX_TOTAL_TURN_IMAGE_BYTES: Int = 1536 * 1024
     public const val MIN_PER_IMAGE_FLOOR_BYTES: Int = 180 * 1024
+    public const val MAX_PASSTHROUGH_DIMENSION_PX: Int = 3200
+    public const val MAX_PNG_PRESERVE_PIXELS: Int = 2_600_000
+    public const val THUMBNAIL_FILL_MAX_CEILING_PX: Int = 1600
+    public const val THUMBNAIL_IDENTITY_CACHE_MAX_SIDE_PX: Int = 960
+    public const val THUMBNAIL_MAX_UPSCALE_FACTOR: Double = 1.25
 
     public fun perImageByteBudget(totalImageCount: Int): Int {
         val count = maxOf(1, totalImageCount)
@@ -3018,9 +3064,60 @@ public object InlineMediaBudget {
     }
 
     public fun maxDimensionPx(byteBudget: Int): Int = when {
-        byteBudget >= 480 * 1024 -> 1440
-        byteBudget >= 340 * 1024 -> 1280
-        else -> 1080
+        byteBudget >= 700 * 1024 -> 2048
+        byteBudget >= 480 * 1024 -> 1680
+        byteBudget >= 340 * 1024 -> 1440
+        else -> 1200
+    }
+
+    /**
+     * Computes the longest-edge decode target (in pixels) needed so a `scaledToFill` / `ContentScale.Crop`
+     * thumbnail covers `(targetWidthPx, targetHeightPx)` at native screen pixel density without
+     * upscaling the short edge of tall mobile screenshots or wide desktop captures.
+     */
+    public fun aspectAwareFillMaxPixelSide(
+        sourceWidthPx: Int,
+        sourceHeightPx: Int,
+        targetWidthPx: Int,
+        targetHeightPx: Int,
+        maxCeilingPx: Int = THUMBNAIL_FILL_MAX_CEILING_PX,
+    ): Int {
+        val ceiling = maxOf(1, maxCeilingPx)
+        val safeTargetW = maxOf(1, targetWidthPx)
+        val safeTargetH = maxOf(1, targetHeightPx)
+        if (sourceWidthPx <= 0 || sourceHeightPx <= 0) {
+            return minOf(ceiling, maxOf(safeTargetW, safeTargetH))
+        }
+        val fillScale = maxOf(
+            safeTargetW.toDouble() / sourceWidthPx.toDouble(),
+            safeTargetH.toDouble() / sourceHeightPx.toDouble(),
+        )
+        val effectiveScale = minOf(1.0, fillScale)
+        val requiredLongest = ceil(maxOf(sourceWidthPx, sourceHeightPx).toDouble() * effectiveScale).toInt()
+        return requiredLongest.coerceIn(1, ceiling)
+    }
+
+    /**
+     * Returns `true` when rendering an image of size `(imageWidthPx, imageHeightPx)` into a
+     * `scaledToFill` / `ContentScale.Crop` tile of `(targetWidthPx, targetHeightPx)` would require
+     * upscaling beyond [maxUpscaleFactor], signaling that a tiny server thumbnail should upgrade
+     * asynchronously from its full-resolution `uri`.
+     */
+    public fun isThumbnailResolutionInsufficient(
+        imageWidthPx: Int,
+        imageHeightPx: Int,
+        targetWidthPx: Int,
+        targetHeightPx: Int,
+        maxUpscaleFactor: Double = THUMBNAIL_MAX_UPSCALE_FACTOR,
+    ): Boolean {
+        if (imageWidthPx <= 0 || imageHeightPx <= 0 || targetWidthPx <= 0 || targetHeightPx <= 0) {
+            return true
+        }
+        val requiredUpscale = maxOf(
+            targetWidthPx.toDouble() / imageWidthPx.toDouble(),
+            targetHeightPx.toDouble() / imageHeightPx.toDouble(),
+        )
+        return requiredUpscale > maxUpscaleFactor
     }
 
     public fun estimatedRawBytesFromBase64(base64Length: Int): Int =

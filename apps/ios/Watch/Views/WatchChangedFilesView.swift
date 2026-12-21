@@ -335,16 +335,25 @@ public struct WatchChangedFilesView: View {
     // MARK: - Bottom Action Dock (`150` / `151`)
 
     private var bottomActionDock: some View {
-        WatchBottomActionDock {
+        let link = store.linkState(for: session)
+        return WatchBottomActionDock {
             if showsCompactReviewBar {
-                // Honest label: Watch compact action flips local reviewed state (no AcknowledgeCascadeCodeEdit RPC).
-                WatchPrimaryCTAButton(
-                    isReviewed ? "Reviewed" : "Mark reviewed",
-                    isConfirmed: isReviewed,
-                    enableDoubleTap: !isReviewed,
-                    accessibilityId: "watch.changes.acceptAll"
-                ) {
-                    store.acceptAllChanges(for: cascadeId)
+                if link.isBlockedForApproval {
+                    WatchLockedApprovalDock(
+                        linkState: link,
+                        buttonTitle: "Mark reviewed",
+                        accessibilityId: "watch.changes.acceptAll"
+                    )
+                } else {
+                    // Honest label: Watch compact action flips local reviewed state (no AcknowledgeCascadeCodeEdit RPC).
+                    WatchPrimaryCTAButton(
+                        isReviewed ? "Reviewed" : "Mark reviewed",
+                        isConfirmed: isReviewed,
+                        enableDoubleTap: !isReviewed,
+                        accessibilityId: "watch.changes.acceptAll"
+                    ) {
+                        store.acceptAllChanges(for: cascadeId)
+                    }
                 }
             } else {
                 WatchPrimaryCTAButton(

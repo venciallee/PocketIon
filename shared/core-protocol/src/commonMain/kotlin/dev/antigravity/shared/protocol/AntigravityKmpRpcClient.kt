@@ -124,7 +124,7 @@ public data class BackendHandshakeResult(
     public val workspaces: List<WorkspaceInfo>,
     public val summaries: List<CascadeSummary>,
     public val cloudProjects: List<ProjectWorkspace> = emptyList(),
-    public val serverVersion: String = "v2.33.0",
+    public val serverVersion: String = "",
     public val resolvedHostname: String? = null,
     public val resolvedInstanceUuid: String? = null,
     public val resolvedAuthUser: String? = null,
@@ -4124,7 +4124,7 @@ public class AntigravityKmpRpcClient(
         var resolvedName: String? = null
         var selectedUuid: String? = currentResolvedInstanceUuid()
         var isSelectedOnline = true
-        var serverVersion = "v2.33.0"
+        var serverVersion = ""
         var allRelayInstances = emptyList<RelayInstanceInfo>()
         var initialSyncCompleted = false
         var controlPlaneRttMs: Int? = null

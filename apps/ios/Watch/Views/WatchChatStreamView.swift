@@ -22,6 +22,14 @@ public struct WatchChatStreamView: View {
             ?? WatchVerificationFixtures.makeSnapshot(for: .chatStream).sessions[0]
     }
 
+    private var sessionLinkState: WatchLinkState {
+        store.linkState(for: session)
+    }
+
+    private var renderedMessages: [WatchChatBubbleItem] {
+        store.displayedMessages(for: session)
+    }
+
     private var activePendingApproval: WatchPendingApproval? {
         guard session.status == .waitingApproval else { return nil }
         return session.pendingApproval
@@ -44,7 +52,7 @@ public struct WatchChatStreamView: View {
     }
 
     private var headlineSummaryMessage: WatchChatBubbleItem? {
-        session.recentMessages.last(where: { !$0.isUser }) ?? session.recentMessages.last
+        renderedMessages.last(where: { !$0.isUser }) ?? renderedMessages.last
     }
 
     public var body: some View {
@@ -64,6 +72,13 @@ public struct WatchChatStreamView: View {
                             approvalFocusedStream(approval)
                         } else {
                             standardChatStream
+                        }
+
+                        if !sessionLinkState.isOk && session.status != .done {
+                            Text(cachedLineText)
+                                .font(WatchTypography.metaCompact)
+                                .foregroundStyle(WatchTheme.v2InkMuted)
+                                .accessibilityIdentifier("watch.chat.cachedLabel")
                         }
 
                         if let artifact = session.artifactSummary {
@@ -132,36 +147,50 @@ public struct WatchChatStreamView: View {
         }
     }
 
+    private var cachedLineText: String {
+        if case .hostOffline(let name) = sessionLinkState {
+            return "\(name) offline · \(store.cachedAgeLabel())"
+        }
+        return "Cached · \(store.cachedAgeLabel())"
+    }
+
     @ViewBuilder
     private var stepIndicatorMark: some View {
-        switch session.status {
-        case .running:
-            WatchProgressRing(
-                progress: clampedTotalSteps > 1 ? stepProgressFraction : nil,
-                size: WatchMetrics.markHeaderRingSize,
-                tint: WatchTheme.v2InkGlyph,
-                isAnimated: !store.isVerificationMode
-            )
-        case .waitingApproval:
-            WatchPocketIonMark(
-                variant: .openRingOnly(tint: WatchTheme.v2InkGlyph),
-                size: WatchMetrics.markHeaderRingSize
-            )
-        case .done:
-            WatchPocketIonMark(
-                variant: .openRingOnly(tint: WatchTheme.slotEmerald),
-                size: WatchMetrics.markHeaderRingSize
-            )
-        case .error:
-            WatchPocketIonMark(
-                variant: .openRingOnly(tint: WatchTheme.slotCoralGlyph),
-                size: WatchMetrics.markHeaderRingSize
-            )
-        case .idle:
+        if !sessionLinkState.isOk && session.status != .done {
             WatchPocketIonMark(
                 variant: .openRingOnly(tint: WatchTheme.v2InkMuted),
                 size: WatchMetrics.markHeaderRingSize
             )
+        } else {
+            switch session.status {
+            case .running:
+                WatchProgressRing(
+                    progress: clampedTotalSteps > 1 ? stepProgressFraction : nil,
+                    size: WatchMetrics.markHeaderRingSize,
+                    tint: WatchTheme.v2InkGlyph,
+                    isAnimated: !store.isVerificationMode
+                )
+            case .waitingApproval:
+                WatchPocketIonMark(
+                    variant: .openRingOnly(tint: WatchTheme.v2InkGlyph),
+                    size: WatchMetrics.markHeaderRingSize
+                )
+            case .done:
+                WatchPocketIonMark(
+                    variant: .openRingOnly(tint: WatchTheme.slotEmerald),
+                    size: WatchMetrics.markHeaderRingSize
+                )
+            case .error:
+                WatchPocketIonMark(
+                    variant: .openRingOnly(tint: WatchTheme.slotCoralGlyph),
+                    size: WatchMetrics.markHeaderRingSize
+                )
+            case .idle:
+                WatchPocketIonMark(
+                    variant: .openRingOnly(tint: WatchTheme.v2InkMuted),
+                    size: WatchMetrics.markHeaderRingSize
+                )
+            }
         }
     }
 
@@ -187,7 +216,7 @@ public struct WatchChatStreamView: View {
 
         pendingCommandCard(approval)
 
-        let remainingMessages = session.recentMessages.filter { $0.id != headlineSummaryMessage?.id }
+        let remainingMessages = renderedMessages.filter { $0.id != headlineSummaryMessage?.id }
         ForEach(remainingMessages) { message in
             messageRow(message)
         }
@@ -233,7 +262,7 @@ public struct WatchChatStreamView: View {
 
     @ViewBuilder
     private var standardChatStream: some View {
-        ForEach(session.recentMessages) { message in
+        ForEach(renderedMessages) { message in
             messageRow(message)
         }
     }
@@ -241,25 +270,29 @@ public struct WatchChatStreamView: View {
     @ViewBuilder
     private func messageRow(_ message: WatchChatBubbleItem) -> some View {
         if message.isUser {
-            HStack {
-                Spacer(minLength: WatchSpacing.xs)
-                HStack(spacing: WatchSpacing.xs) {
-                    if message.isVoiceInput {
-                        Image(systemName: "mic")
-                            .font(WatchTypography.metaCompact)
-                            .foregroundStyle(WatchTheme.v2InkSecondary)
+            if let state = message.deliveryState, state == .queued || state == .failed {
+                queuedUserMessageRow(message, state: state)
+            } else {
+                HStack {
+                    Spacer(minLength: WatchSpacing.xs)
+                    HStack(spacing: WatchSpacing.xs) {
+                        if message.isVoiceInput {
+                            Image(systemName: "mic")
+                                .font(WatchTypography.metaCompact)
+                                .foregroundStyle(WatchTheme.v2InkSecondary)
+                        }
+                        Text(message.text)
+                            .font(WatchTypography.meta)
+                            .foregroundStyle(WatchTheme.v2InkPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Text(message.text)
-                        .font(WatchTypography.meta)
-                        .foregroundStyle(WatchTheme.v2InkPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, WatchMetrics.sessionRowHorizontalPadding)
+                    .padding(.vertical, WatchSpacing.sm)
+                    .background(
+                        RoundedRectangle(cornerRadius: WatchMetrics.contentCardCornerRadius, style: .continuous)
+                            .fill(WatchTheme.platterFill)
+                    )
                 }
-                .padding(.horizontal, WatchMetrics.sessionRowHorizontalPadding)
-                .padding(.vertical, WatchSpacing.sm)
-                .background(
-                    RoundedRectangle(cornerRadius: WatchMetrics.contentCardCornerRadius, style: .continuous)
-                        .fill(WatchTheme.platterFill)
-                )
             }
         } else {
             Text(message.text)
@@ -267,6 +300,78 @@ public struct WatchChatStreamView: View {
                 .foregroundStyle(WatchTheme.v2InkBody)
                 .lineSpacing(WatchTypography.bodyLineSpacing)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// Dashed user bubble with honest `Queued · Waiting for iPhone` or coral `Not sent · Send again` tail (`v2-watch-chat-queued`).
+    private func queuedUserMessageRow(_ message: WatchChatBubbleItem, state: WatchQueuedDeliveryState) -> some View {
+        let isFailed = (state == .failed)
+        let reason = message.queuedReason ?? sessionLinkState.queuedBubbleSuffix
+
+        return VStack(alignment: .trailing, spacing: WatchSpacing.xs) {
+            HStack {
+                Spacer(minLength: WatchSpacing.lg)
+                Text(message.text)
+                    .font(WatchTypography.body)
+                    .foregroundStyle(WatchTheme.v2InkBody)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, WatchMetrics.sessionRowHorizontalPadding)
+                    .padding(.vertical, 7)
+                    .background(
+                        RoundedRectangle(cornerRadius: WatchMetrics.contentCardCornerRadius, style: .continuous)
+                            .fill(Color.white.opacity(0.10))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: WatchMetrics.contentCardCornerRadius, style: .continuous)
+                                    .stroke(
+                                        Color.white.opacity(0.22),
+                                        style: StrokeStyle(lineWidth: 1, dash: [4, 3])
+                                    )
+                            )
+                    )
+            }
+
+            HStack(spacing: 4) {
+                Spacer(minLength: 0)
+                Image(systemName: "clock")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(isFailed ? WatchTheme.slotCoralGlyph : WatchTheme.slotAmber)
+
+                if isFailed {
+                    Text("Not sent")
+                        .font(WatchTypography.metaCompact)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(WatchTheme.slotCoralGlyph)
+                    Text("·")
+                        .font(WatchTypography.metaCompact)
+                        .foregroundStyle(WatchTheme.v2InkSecondary)
+                    Button {
+                        WatchHaptics.click()
+                        if let commandId = message.commandId {
+                            store.retryQueuedMessage(commandId: commandId)
+                        } else {
+                            store.openVoiceInput(for: session.cascadeId)
+                        }
+                    } label: {
+                        Text("Send again")
+                            .font(WatchTypography.metaCompact)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(WatchTheme.v2InkGlyph)
+                            .underline()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("watch.chat.sendAgain")
+                } else {
+                    Text("Queued")
+                        .font(WatchTypography.metaCompact)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(WatchTheme.slotAmber)
+                    Text("· \(reason)")
+                        .font(WatchTypography.metaCompact)
+                        .foregroundStyle(WatchTheme.v2InkSecondary)
+                        .lineLimit(1)
+                }
+            }
+            .accessibilityIdentifier(isFailed ? "watch.chat.failedTail" : "watch.chat.queuedTail")
         }
     }
 

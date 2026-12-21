@@ -819,6 +819,12 @@ public class AntigravityCoreCoordinator(
     public val syncState: StateFlow<ConversationSyncState>
         get() = conversationSyncStore.state
 
+    private val _lastRecordedErrorCode = MutableStateFlow<String?>(null)
+    public val lastRecordedErrorCode: StateFlow<String?> = _lastRecordedErrorCode.asStateFlow()
+
+    private val _lastRecordedErrorEpochMs = MutableStateFlow<Long?>(null)
+    public val lastRecordedErrorEpochMs: StateFlow<Long?> = _lastRecordedErrorEpochMs.asStateFlow()
+
     public fun isSummaryStreamHealthy(): Boolean =
         conversationSyncStore.state.value.isStreamHealthy
 

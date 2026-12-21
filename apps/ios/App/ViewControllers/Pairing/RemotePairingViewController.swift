@@ -43,6 +43,7 @@ public struct RemotePairingViewController: View {
         case qrScanner
         case googleSignIn
         case rateFallback
+        case feedbackIssue
 
         var id: String { rawValue }
     }
@@ -516,6 +517,15 @@ public struct RemotePairingViewController: View {
             case .rateFallback:
                 rateFallbackSheet
                     .pocketIonModalSheetPresentation(preset: .compactLarge)
+            case .feedbackIssue:
+                FeedbackIssueSheetView(
+                    initialTitle: nil,
+                    environment: settingsFeedbackEnvironment,
+                    language: lang,
+                    onPosted: {},
+                    onClose: { activeModalSheet = nil }
+                )
+                .pocketIonModalSheetPresentation(preset: .largeOnly)
             }
         }
     }
@@ -1810,18 +1820,88 @@ public struct RemotePairingViewController: View {
         }
     }
 
+    private var settingsFeedbackEnvironment: FeedbackEnvironmentSnapshot {
+        #if canImport(UIKit)
+        let deviceName = UIDevice.current.model
+        let osVer = "iOS \(UIDevice.current.systemVersion)"
+        #else
+        let deviceName = "iPhone"
+        let osVer = "iOS"
+        #endif
+        let appBuild = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "1"
+        let connLabel: String = {
+            if !store.hasPairedBackend { return "Offline" }
+            switch store.activeHost.channel {
+            case .cloudRelay: return "Cloud relay"
+            case .directHost: return "LAN"
+            }
+        }()
+        let relTime: String? = store.lastRecordedErrorTimestamp.map { ts in
+            let sec = max(0, Int(Date().timeIntervalSince(ts)))
+            if sec < 60 { return "\(sec)s ago" }
+            if sec < 3600 { return "\(sec / 60)m ago" }
+            return "\(sec / 3600)h ago"
+        }
+        return FeedbackEnvironmentSnapshot(
+            deviceModel: deviceName,
+            osVersion: osVer,
+            appVersion: appShortVersion,
+            appBuild: appBuild,
+            desktopVersion: store.activeHost.version,
+            connectionLabel: connLabel,
+            lastErrorCode: store.lastRecordedErrorCode,
+            lastErrorRelativeTime: relTime
+        )
+    }
+
     private var aboutPocketIonEntryCard: some View {
         let hasUpdate = store.latestAppUpdateResult?.isUpdateAvailable == true
+        let githubService = GitHubFeedbackService.shared
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
             PocketIonSectionEyebrow(lang.t("Help & about", "帮助与关于"))
 
             PocketIonGroupedCard {
-                settingsExternalLinkRow(
+                settingsNavigationRow(
                     title: lang.t("Feedback", "问题反馈"),
-                    urlString: PocketIonAppMetadata.feedbackURLString,
+                    value: "/feedback",
                     leading: .badge(systemName: "ellipsis.message.fill", slot: .cyan),
                     accessibilityId: "row-settings-feedback"
-                )
+                ) {
+                    presentModalSheet(.feedbackIssue)
+                }
+
+                if let handle = githubService.connectedHandle, githubService.isConnected {
+                    PocketIonInsetDivider()
+                    HStack(spacing: PocketIonSpacing.s12) {
+                        AntigravityIconBadge(systemName: "person.crop.circle.badge.checkmark", slot: .emerald)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(lang.t("GitHub account", "已连接 GitHub"))
+                                .pocketIonFont(.subhead, maxPointSize: 16)
+                                .fontWeight(.medium)
+                                .foregroundStyle(AntigravityTheme.inkReading)
+                            Text("@\(handle)")
+                                .pocketIonFont(.caption1, maxPointSize: 13)
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                        }
+                        Spacer()
+                        Button(role: .destructive) {
+                            AntigravityHaptics.lightImpact()
+                            githubService.disconnect()
+                        } label: {
+                            Text(lang.t("Disconnect", "断开"))
+                                .pocketIonFont(.caption1, maxPointSize: 13)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                                .padding(.horizontal, PocketIonSpacing.s10)
+                                .padding(.vertical, PocketIonSpacing.s6)
+                                .background(PocketIonAccentSlot.coral.softCarrierFill, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("btn-settings-github-disconnect")
+                    }
+                    .padding(.horizontal, PocketIonSpacing.s14)
+                    .padding(.vertical, PocketIonSpacing.s10)
+                }
 
                 PocketIonInsetDivider()
 

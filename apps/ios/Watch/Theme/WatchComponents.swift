@@ -348,6 +348,8 @@ public enum WatchMarkVariant: Equatable, Sendable {
     case error
     /// Muted open ring + secondary prompt.
     case idle
+    /// Static grey open ring + grey prompt for cached/offline rows, optionally preserving the amber approval dot.
+    case cached(hasPendingApproval: Bool = false)
     /// Monochrome open ring + prompt in a custom tint (`003` app icon tile & empty state).
     case brandOnly(tint: Color = WatchTheme.v2InkPrimary)
     /// Open ring only (no inner prompt), used next to `4/7` step indicator in `146`.
@@ -384,7 +386,7 @@ public struct WatchPocketIonMark: View {
             return WatchTheme.slotEmerald
         case .error:
             return WatchTheme.slotCoralGlyph
-        case .idle:
+        case .idle, .cached:
             return WatchTheme.v2InkMuted
         case .brandOnly(let tint), .openRingOnly(let tint):
             return tint
@@ -397,6 +399,8 @@ public struct WatchPocketIonMark: View {
             return WatchTheme.v2InkGlyph
         case .idle:
             return WatchTheme.v2InkBody
+        case .cached:
+            return WatchTheme.v2InkMuted
         case .brandOnly(let tint):
             return tint
         case .openRingOnly:
@@ -413,6 +417,8 @@ public struct WatchPocketIonMark: View {
         switch variant {
         case .waitingApproval:
             return WatchTheme.slotAmber
+        case .cached(let hasPendingApproval):
+            return hasPendingApproval ? WatchTheme.slotAmber : nil
         case .error:
             return WatchTheme.slotCoralGlyph
         default:
@@ -1175,43 +1181,118 @@ public struct WatchCollapsibleSection<Header: View, BodyContent: View>: View {
     }
 }
 
+// MARK: - Locked Approval Dock (`v2-watch-approve-blocked*`)
+
+/// Locked bottom dock replacing `Hold to allow` / `Deny` when any link in `Watch <-> iPhone <-> internet <-> host`
+/// is broken. Shows the concise reason above a 40pt muted locked capsule and automatically unlocks when live again.
+public struct WatchLockedApprovalDock: View {
+    public let linkState: WatchLinkState
+    public var buttonTitle: String
+    public var accessibilityId: String
+
+    public init(
+        linkState: WatchLinkState,
+        buttonTitle: String = "Hold to allow",
+        accessibilityId: String = "watch.approval.allow"
+    ) {
+        self.linkState = linkState
+        self.buttonTitle = buttonTitle
+        self.accessibilityId = accessibilityId
+    }
+
+    private var reasonText: String {
+        linkState.approvalBlockedReason ?? "Needs iPhone to approve"
+    }
+
+    public var body: some View {
+        VStack(spacing: WatchMetrics.bottomActionGap) {
+            HStack(spacing: 6) {
+                Image(systemName: linkState.approvalBlockedSymbolName)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(WatchTheme.slotCoralGlyph)
+                Text(reasonText)
+                    .font(WatchTypography.meta)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(WatchTheme.v2InkSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: WatchMetrics.secondaryTextButtonHeight)
+            .accessibilityIdentifier("watch.approval.blockedReason")
+
+            HStack(spacing: 7) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text(buttonTitle)
+                    .font(WatchTypography.cta)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(WatchTheme.v2InkMuted)
+            .frame(maxWidth: .infinity)
+            .frame(height: WatchMetrics.primaryCTAHeight)
+            .background(
+                Capsule()
+                    .fill(WatchTheme.platterFillSubtle)
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(WatchTheme.platterFillSubtle, lineWidth: 1)
+                    )
+            )
+            .accessibilityLabel("\(buttonTitle), unavailable: \(reasonText)")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier(accessibilityId)
+        }
+    }
+}
+
 // MARK: - OLED Capsule Toast Banner (`PocketIonWatchApp`)
 
 /// Floating OLED capsule toast notification with subtle hairline rim and zero offscreen blur overhead.
 public struct WatchToastBanner: View {
     public let message: String
+    public var showsClockIcon: Bool
     public var accessibilityId: String
 
     public init(
         _ message: String,
+        showsClockIcon: Bool = false,
         accessibilityId: String = "watch.toast.banner"
     ) {
         self.message = message
+        self.showsClockIcon = showsClockIcon
         self.accessibilityId = accessibilityId
     }
 
     public var body: some View {
-        Text(message)
-            .font(WatchTypography.toast)
-            .foregroundStyle(WatchTheme.v2InkPrimary)
-            .multilineTextAlignment(.center)
-            .lineLimit(2)
-            .minimumScaleFactor(0.85)
-            .padding(.horizontal, WatchMetrics.inlineCardHorizontalPadding)
-            .padding(.vertical, 6)
-            .background(
-                Capsule()
-                    .fill(WatchTheme.obsidianWell.opacity(0.96))
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(WatchTheme.glassBorder, lineWidth: 1)
-                    )
-            )
-            .padding(.horizontal, WatchSpacing.mdPlus)
-            .padding(.bottom, WatchMetrics.topBarTopOffset)
-            // The toast floats over the bottom CTA dock; let taps reach the buttons under it.
-            .allowsHitTesting(false)
-            .accessibilityIdentifier(accessibilityId)
+        HStack(spacing: 6) {
+            if showsClockIcon {
+                Image(systemName: "clock")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(WatchTheme.slotAmber)
+            }
+            Text(message)
+                .font(WatchTypography.toast)
+                .foregroundStyle(WatchTheme.v2InkPrimary)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .minimumScaleFactor(0.85)
+        }
+        .padding(.horizontal, WatchMetrics.inlineCardHorizontalPadding)
+        .padding(.vertical, 6)
+        .background(
+            Capsule()
+                .fill(WatchTheme.obsidianWell.opacity(0.96))
+                .overlay(
+                    Capsule()
+                        .strokeBorder(WatchTheme.glassBorder, lineWidth: 1)
+                )
+        )
+        .padding(.horizontal, WatchSpacing.mdPlus)
+        .padding(.bottom, WatchMetrics.topBarTopOffset)
+        // The toast floats over the bottom CTA dock; let taps reach the buttons under it.
+        .allowsHitTesting(false)
+        .accessibilityIdentifier(accessibilityId)
     }
 }
 

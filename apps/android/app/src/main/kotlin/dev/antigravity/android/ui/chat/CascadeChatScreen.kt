@@ -895,6 +895,8 @@ fun CascadeChatScreen(
     var fullScreenCommandOutputPreview by remember(activeCascadeId) {
         mutableStateOf<CommandOutputFullScreenPreview?>(null)
     }
+    var isFeedbackSheetOpen by remember { mutableStateOf(false) }
+    var feedbackInitialTitle by remember { mutableStateOf<String?>(null) }
     val terminalExpansionOverrides = remember(activeCascadeId) {
         androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
     }
@@ -1153,12 +1155,19 @@ fun CascadeChatScreen(
         }
     }
 
-    fun handleChatClientSlashAction(cmd: SlashCommandItem): Boolean {
+    fun handleChatClientSlashAction(cmd: SlashCommandItem, rawDraftForArgs: String? = null): Boolean {
         if (cmd.executionKind != SlashCommandExecutionKind.CLIENT_ACTION) return false
+        isSlashPopupDismissed = false
+        if (cmd.command.equals("/feedback", ignoreCase = true)) {
+            feedbackInitialTitle = rawDraftForArgs?.let { SlashCommandItem.extractFeedbackInitialTitle(it) }
+            keyboardController?.hide()
+            focusManager.clearFocus()
+            isFeedbackSheetOpen = true
+            return true
+        }
         localDraftText = ""
         hasPendingLocalDraftEdit = false
         coordinator.chatStore.setDraftInputText("")
-        isSlashPopupDismissed = false
         when (cmd.command.lowercase()) {
             "/model" -> onOpenModelAndMode()
             "/permissions" -> onOpenPermissionsPreset()
@@ -1190,16 +1199,25 @@ fun CascadeChatScreen(
 
     fun submitComposerDraft(strategyOverride: MessageDeliveryStrategy? = null) {
         voiceController.stopRecording()
-        if (isPendingDraftSendBlocked) return
         val rawDraft = localDraftText
         val text = rawDraft.trim()
         val attachments = workspaceState.attachedComposerChips
         val hasWorkflow = !chatState.composerWorkflowCommand.isNullOrBlank()
+
+        if (!hasWorkflow) {
+            val feedbackAction = SlashCommandItem.matchImmediateClientAction(text)
+            if (feedbackAction != null && feedbackAction.command.equals("/feedback", ignoreCase = true)) {
+                handleChatClientSlashAction(feedbackAction, rawDraftForArgs = text)
+                return
+            }
+        }
+
+        if (isPendingDraftSendBlocked) return
         if (text.isEmpty() && attachments.isEmpty() && !hasWorkflow) return
 
         if (!hasWorkflow) {
             val clientAction = SlashCommandItem.matchImmediateClientAction(text)
-            if (clientAction != null && handleChatClientSlashAction(clientAction)) {
+            if (clientAction != null && handleChatClientSlashAction(clientAction, rawDraftForArgs = text)) {
                 return
             }
         }
@@ -6508,6 +6526,46 @@ fun CascadeChatScreen(
         ApprovalCommandDetailBottomSheet(
             preview = ApprovalCommandDetailPreview.fromCommandOutput(preview = preview),
             onDismiss = { fullScreenCommandOutputPreview = null },
+        )
+    }
+
+    if (isFeedbackSheetOpen) {
+        val lastErrCode by coordinator.lastRecordedErrorCode.collectAsStateWithLifecycle()
+        val lastErrTs by coordinator.lastRecordedErrorEpochMs.collectAsStateWithLifecycle()
+        val activeHost = connectionState.activeHost
+        val connLabel = when {
+            !connectionState.hasPairedBackend -> "Offline"
+            activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY -> "Cloud relay"
+            else -> "LAN"
+        }
+        val relTime = lastErrTs?.let { ts ->
+            val sec = ((dev.antigravity.shared.protocol.currentTimeMillis() - ts) / 1000L).coerceAtLeast(0L)
+            when {
+                sec < 60L -> "${sec}s ago"
+                sec < 3600L -> "${sec / 60L}m ago"
+                else -> "${sec / 3600L}h ago"
+            }
+        }
+        dev.antigravity.android.ui.feedback.FeedbackIssueSheet(
+            environment = dev.antigravity.shared.model.FeedbackEnvironmentSnapshot(
+                deviceModel = android.os.Build.MODEL ?: "Android",
+                osVersion = "Android ${android.os.Build.VERSION.RELEASE ?: ""}".trim(),
+                appVersion = dev.antigravity.android.BuildConfig.VERSION_NAME,
+                appBuild = dev.antigravity.android.BuildConfig.VERSION_CODE.toString(),
+                desktopVersion = activeHost?.version,
+                connectionLabel = connLabel,
+                lastErrorCode = lastErrCode,
+                lastErrorRelativeTime = relTime,
+            ),
+            initialTitle = feedbackInitialTitle,
+            onPosted = {
+                localDraftText = ""
+                hasPendingLocalDraftEdit = false
+                coordinator.chatStore.setDraftInputText("")
+            },
+            onDismiss = {
+                isFeedbackSheetOpen = false
+            },
         )
     }
     }

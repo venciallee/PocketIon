@@ -681,4 +681,314 @@ final class WatchCompanionTests: XCTestCase {
             "CI passed and PR is ready."
         ])
     }
+
+    // MARK: - Watch Offline States (`v2-ds-watch-offline`): Link State, Approval Guards, Queued Messages
+
+    func testWatchLinkStatePriorityAndHumanCopy() {
+        // 1. Phone unreachable wins even if cached snapshot claims phone & host were online
+        let unreachable = WatchLinkState.resolve(
+            isPhoneReachable: false,
+            phoneOnline: true,
+            hostOnline: true,
+            hostName: "MacBook Pro"
+        )
+        XCTAssertEqual(unreachable, .phoneUnreachable)
+        XCTAssertEqual(unreachable.topChipLabel, "No iPhone")
+        XCTAssertEqual(unreachable.topChipSymbolName, "iphone.slash")
+        XCTAssertEqual(unreachable.approvalBlockedReason, "Needs iPhone to approve")
+        XCTAssertEqual(unreachable.queuedToastText, "Queued for iPhone")
+        XCTAssertEqual(unreachable.queuedBubbleSuffix, "Waiting for iPhone")
+        XCTAssertEqual(unreachable.voiceQueueChipText, "Sends when iPhone is back")
+        XCTAssertTrue(unreachable.isBlockedForApproval)
+
+        // 2. Phone reachable but no internet -> phoneNoNetwork (never mislabelled as MacBook offline)
+        let noNetwork = WatchLinkState.resolve(
+            isPhoneReachable: true,
+            phoneOnline: false,
+            hostOnline: false,
+            hostName: "MacBook Pro"
+        )
+        XCTAssertEqual(noNetwork, .phoneNoNetwork)
+        XCTAssertEqual(noNetwork.topChipLabel, "No network")
+        XCTAssertEqual(noNetwork.topChipSymbolName, "wifi.slash")
+        XCTAssertEqual(noNetwork.approvalBlockedReason, "iPhone has no network")
+        XCTAssertEqual(noNetwork.queuedToastText, "Queued · No network")
+        XCTAssertEqual(noNetwork.voiceQueueChipText, "Sends when iPhone is online")
+        XCTAssertTrue(noNetwork.isBlockedForApproval)
+
+        // 3. Phone reachable & online, host offline -> hostOffline
+        let hostDown = WatchLinkState.resolve(
+            isPhoneReachable: true,
+            phoneOnline: true,
+            hostOnline: false,
+            hostName: "MacBook Pro"
+        )
+        XCTAssertEqual(hostDown, .hostOffline(hostName: "MacBook Pro"))
+        XCTAssertNil(hostDown.topChipLabel)
+        XCTAssertEqual(hostDown.approvalBlockedReason, "MacBook Pro is offline")
+        XCTAssertEqual(hostDown.queuedToastText, "Queued · MacBook Pro offline")
+        XCTAssertTrue(hostDown.isBlockedForApproval)
+
+        // 4. All links up -> ok
+        let ok = WatchLinkState.resolve(
+            isPhoneReachable: true,
+            phoneOnline: true,
+            hostOnline: true,
+            hostName: "MacBook Pro"
+        )
+        XCTAssertEqual(ok, .ok)
+        XCTAssertFalse(ok.isBlockedForApproval)
+        XCTAssertNil(ok.approvalBlockedReason)
+    }
+
+    func testWatchSnapshotOfflineFieldsRoundTripAndLegacyDecodeDefaults() throws {
+        // Legacy snapshot JSON without phoneOnline / queuedMessageStatuses / hostOnline / deliveryState decodes cleanly
+        let legacyJson = Data("""
+        {
+          "version": 1,
+          "generatedAt": "2026-06-01T12:00:00Z",
+          "activeDeviceId": "mac-1",
+          "activeDeviceName": "MacBook Pro",
+          "activeDeviceKind": "laptop",
+          "activeDeviceOnline": true,
+          "devices": [],
+          "sessions": [
+            {
+              "cascadeId": "cas-1",
+              "title": "Demo",
+              "status": "running",
+              "recentMessages": [
+                { "id": "m1", "isUser": true, "text": "hello" }
+              ]
+            }
+          ]
+        }
+        """.utf8)
+        let decodedLegacy = try XCTUnwrap(WatchConnectivityCodec.decodeSnapshot(from: legacyJson))
+        XCTAssertTrue(decodedLegacy.phoneOnline)
+        XCTAssertTrue(decodedLegacy.queuedMessageStatuses.isEmpty)
+        XCTAssertNil(decodedLegacy.sessions.first?.hostOnline)
+        XCTAssertNil(decodedLegacy.sessions.first?.recentMessages.first?.deliveryState)
+
+        // New fields round-trip and participate in contentEquals
+        var snapA = WatchVerificationFixtures.makeSnapshot(for: .sessions)
+        snapA.phoneOnline = false
+        snapA.queuedMessageStatuses = [
+            WatchQueuedMessageStatus(commandId: "cmd-1", cascadeId: "cas-1", state: .queued)
+        ]
+        var snapB = snapA
+        XCTAssertTrue(snapA.contentEquals(snapB))
+        snapB.phoneOnline = true
+        XCTAssertFalse(snapA.contentEquals(snapB))
+
+        let encoded = try XCTUnwrap(WatchConnectivityCodec.encodeSnapshot(snapA))
+        let decoded = try XCTUnwrap(WatchConnectivityCodec.decodeSnapshot(from: encoded))
+        XCTAssertFalse(decoded.phoneOnline)
+        XCTAssertEqual(decoded.queuedMessageStatuses.first?.commandId, "cmd-1")
+        XCTAssertEqual(decoded.queuedMessageStatuses.first?.state, .queued)
+
+        // CommandAck payload round-trip + legacy ack compatibility
+        let ack = WatchCommandAck(accepted: false, reason: "iPhone has no network", updatedSnapshot: snapA)
+        let ackPayload = WatchConnectivityCodec.encodeCommandAckPayload(ack)
+        let decodedAck = WatchConnectivityCodec.decodeCommandAckPayload(ackPayload)
+        XCTAssertFalse(decodedAck.accepted)
+        XCTAssertEqual(decodedAck.reason, "iPhone has no network")
+        XCTAssertEqual(decodedAck.updatedSnapshot?.phoneOnline, false)
+
+        let legacyAck = WatchConnectivityCodec.decodeCommandAckPayload(["ack": true])
+        XCTAssertTrue(legacyAck.accepted)
+        XCTAssertNil(legacyAck.reason)
+
+        // Resilient enum decoding for WatchQueuedDeliveryState
+        let unknownDelivery = try JSONDecoder().decode(WatchQueuedDeliveryState.self, from: Data(#""futureDeliveryV9""#.utf8))
+        XCTAssertEqual(unknownDelivery, .queued)
+    }
+
+    @MainActor
+    func testWatchProjectorDistinguishesPhoneNoNetworkFromHostOfflineAndProjectsOutboxState() {
+        let store = AntigravitySessionStore.makeLiveStore()
+        let macHost = RemoteHostInstance(
+            instanceId: "mac-1",
+            hostname: "MacBook Pro",
+            version: "2.42.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/mac-1")!,
+            isOnline: false,
+            latencyMs: 0
+        )
+        store.hosts = [macHost]
+        store.activeHost = macHost
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = false
+        store.isCloudOnline = true
+        store.isCloudReauthRequired = false
+        store.isDeviceNetworkReachable = true
+        store.availableRelayInstances = [
+            RelayInstanceInfo(uuid: "mac-1", name: "MacBook Pro", status: .disconnected)
+        ]
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: "cas-local",
+                title: "Add rate limiter",
+                projectSlug: "svc",
+                workspaceUri: "file:///Users/dev/svc",
+                branchName: "main",
+                status: .waiting,
+                stepCount: 4,
+                currentStepIndex: 4,
+                totalSteps: 7,
+                isCloud: false,
+                originInstanceUuid: "mac-1",
+                originHostName: "MacBook Pro"
+            ),
+            CascadeSummary(
+                cascadeId: "cas-cloud",
+                title: "Dark mode settings",
+                projectSlug: "ui",
+                workspaceUri: "file:///Users/dev/ui",
+                branchName: "main",
+                status: .inProgress,
+                stepCount: 2,
+                currentStepIndex: 2,
+                totalSteps: 5,
+                isCloud: true
+            )
+        ]
+        store.stepsByCascadeId["cas-cloud"] = [
+            CascadeStep(
+                cascadeId: "cas-cloud",
+                stepIndex: 0,
+                type: .userInput,
+                status: .pending,
+                userInput: "Use the system accent color",
+                isQueuedInOutbox: true
+            )
+        ]
+
+        // Case 1: Phone has internet, MacBook offline, Cloud online -> local session hostOnline=false, cloud session hostOnline=true
+        let hostOfflineSnap = WatchCompanionProjector.project(from: store)
+        XCTAssertTrue(hostOfflineSnap.phoneOnline)
+        let localSession = hostOfflineSnap.sessions.first(where: { $0.cascadeId == "cas-local" })
+        let cloudSession = hostOfflineSnap.sessions.first(where: { $0.cascadeId == "cas-cloud" })
+        XCTAssertEqual(localSession?.isHostOnline(in: hostOfflineSnap), false)
+        XCTAssertEqual(cloudSession?.isHostOnline(in: hostOfflineSnap), true)
+        XCTAssertEqual(cloudSession?.recentMessages.first?.deliveryState, .queued)
+
+        // Case 2: Phone loses internet -> phoneOnline=false, both MacBook and Cloud become unreachable
+        store.isDeviceNetworkReachable = false
+        let noNetSnap = WatchCompanionProjector.project(from: store)
+        XCTAssertFalse(noNetSnap.phoneOnline)
+        XCTAssertEqual(noNetSnap.sessions.first(where: { $0.cascadeId == "cas-local" })?.isHostOnline(in: noNetSnap), false)
+        XCTAssertEqual(noNetSnap.sessions.first(where: { $0.cascadeId == "cas-cloud" })?.isHostOnline(in: noNetSnap), false)
+        XCTAssertEqual(noNetSnap.sessions.first(where: { $0.cascadeId == "cas-cloud" })?.recentMessages.first?.queuedReason, "No network")
+    }
+
+    @MainActor
+    func testWatchApprovalCommandValidatorEnforcesLivePathFreshnessAndPendingStep() {
+        let now = Date()
+        let store = AntigravitySessionStore.makeLiveStore()
+        let macHost = RemoteHostInstance(
+            instanceId: "mac-1",
+            hostname: "MacBook Pro",
+            version: "2.42.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/mac-1")!,
+            isOnline: true,
+            latencyMs: 22
+        )
+        store.hosts = [macHost]
+        store.activeHost = macHost
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.availableRelayInstances = [
+            RelayInstanceInfo(uuid: "mac-1", name: "MacBook Pro", status: .connected)
+        ]
+        let cid = "cas-approve-guard"
+        store.activeCascadeId = cid
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Rate limiter",
+                projectSlug: "svc",
+                workspaceUri: "file:///Users/dev/svc",
+                branchName: "main",
+                status: .waiting,
+                stepCount: 5,
+                currentStepIndex: 5,
+                totalSteps: 7,
+                isCloud: false,
+                originInstanceUuid: "mac-1",
+                originHostName: "MacBook Pro"
+            )
+        ]
+        store.stepsByCascadeId[cid] = [
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 5,
+                type: .runCommand,
+                status: .waiting,
+                runCommand: RunCommandPayload(commandId: "cmd-5", commandLine: "vegeta attack -rate=2000/s", cwd: "/Users/dev/svc")
+            )
+        ]
+
+        let validCmd = WatchRemoteCommand(
+            kind: .approveCommand,
+            cascadeId: cid,
+            stepIndex: 5,
+            wristVerified: true,
+            createdAt: now.addingTimeInterval(-5)
+        )
+        XCTAssertTrue(WatchApprovalCommandValidator.validate(validCmd, in: store, deliveredViaQueuedTransfer: false, now: now).isAllowed)
+
+        // 1. Delivered via queued transferUserInfo -> rejected
+        let fromQueue = WatchApprovalCommandValidator.validate(validCmd, in: store, deliveredViaQueuedTransfer: true, now: now)
+        XCTAssertFalse(fromQueue.isAllowed)
+
+        // 2. Older than 30s -> rejected
+        let staleCmd = WatchRemoteCommand(
+            kind: .approveCommand,
+            cascadeId: cid,
+            stepIndex: 5,
+            wristVerified: true,
+            createdAt: now.addingTimeInterval(-45)
+        )
+        XCTAssertTrue(staleCmd.isApprovalExpired(now: now))
+        XCTAssertFalse(WatchApprovalCommandValidator.validate(staleCmd, in: store, deliveredViaQueuedTransfer: false, now: now).isAllowed)
+
+        // 3. Mismatched stepIndex (already resolved or moved on) -> rejected
+        let wrongStep = WatchRemoteCommand(
+            kind: .approveCommand,
+            cascadeId: cid,
+            stepIndex: 4,
+            wristVerified: true,
+            createdAt: now
+        )
+        XCTAssertFalse(WatchApprovalCommandValidator.validate(wrongStep, in: store, deliveredViaQueuedTransfer: false, now: now).isAllowed)
+
+        // 4. iPhone has no network -> rejected with honest message
+        store.isDeviceNetworkReachable = false
+        let noNet = WatchApprovalCommandValidator.validate(validCmd, in: store, deliveredViaQueuedTransfer: false, now: now)
+        XCTAssertFalse(noNet.isAllowed)
+        XCTAssertEqual(noNet.rejectionReason, "iPhone has no network")
+
+        // 5. Host offline while phone online -> rejected with host name
+        store.isDeviceNetworkReachable = true
+        store.isLiveBackendConnected = false
+        store.availableRelayInstances = [
+            RelayInstanceInfo(uuid: "mac-1", name: "MacBook Pro", status: .disconnected)
+        ]
+        let hostOff = WatchApprovalCommandValidator.validate(validCmd, in: store, deliveredViaQueuedTransfer: false, now: now)
+        XCTAssertFalse(hostOff.isAllowed)
+        XCTAssertEqual(hostOff.rejectionReason, "MacBook Pro is offline")
+
+        // 6. Command classification check
+        XCTAssertTrue(WatchRemoteCommandKind.approveCommand.requiresLivePathOnly)
+        XCTAssertTrue(WatchRemoteCommandKind.denyCommand.requiresLivePathOnly)
+        XCTAssertTrue(WatchRemoteCommandKind.proceedPlan.requiresLivePathOnly)
+        XCTAssertTrue(WatchRemoteCommandKind.acceptAllChanges.requiresLivePathOnly)
+        XCTAssertFalse(WatchRemoteCommandKind.sendVoiceReply.requiresLivePathOnly)
+        XCTAssertTrue(WatchRemoteCommandKind.sendVoiceReply.allowsOfflineQueueing)
+        XCTAssertTrue(WatchRemoteCommandKind.createVoiceTask.allowsOfflineQueueing)
+    }
 }

@@ -25,6 +25,13 @@ public struct WatchVoiceInputView: View {
         store.voicePhase
     }
 
+    private var targetLinkState: WatchLinkState {
+        if let targetSession = store.voiceTargetSession {
+            return store.linkState(for: targetSession)
+        }
+        return store.homeLinkState
+    }
+
     private var phaseTone: WatchIconTone {
         switch activePhase {
         case .listening:
@@ -61,7 +68,11 @@ public struct WatchVoiceInputView: View {
                     Spacer(minLength: WatchSpacing.md)
 
                     VStack(spacing: WatchSpacing.lg) {
-                        stateVisualArea
+                        if let offlineChip = targetLinkState.voiceQueueChipText {
+                            offlineQueueChip(text: offlineChip, symbol: targetLinkState.approvalBlockedSymbolName)
+                        } else {
+                            stateVisualArea
+                        }
                         transcriptArea
                     }
                     .padding(.horizontal, WatchMetrics.contentHorizontalInset)
@@ -118,6 +129,26 @@ public struct WatchVoiceInputView: View {
             .accessibilityIdentifier("watch.voice.targetSelector")
         }
         .padding(.horizontal, WatchMetrics.contentHorizontalInset)
+    }
+
+    // MARK: - Offline Queue Chip (`v2-watch-voice-offline`)
+
+    private func offlineQueueChip(text: String, symbol: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(WatchTheme.v2InkSecondary)
+            Text(text)
+                .font(WatchTypography.metaCompact)
+                .fontWeight(.semibold)
+                .foregroundStyle(WatchTheme.v2InkSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 26)
+        .background(WatchGlassCapsuleBackground())
+        .accessibilityIdentifier("watch.voice.offlineChip")
     }
 
     // MARK: - Waveform & Path A Phase Visual (`152` + `159`)
@@ -204,7 +235,7 @@ public struct WatchVoiceInputView: View {
                 store.launchNativeWatchDictationFallback()
             } label: {
                 Text(
-                    activePhase == .thinking
+                    activePhase == .thinking && store.canStreamVoiceToPhone
                         ? "Transcribing on iPhone…"
                         : (store.voiceEngine.isMuted ? "Microphone muted" : "Speak your instruction…")
                 )
@@ -296,7 +327,7 @@ public struct WatchVoiceInputView: View {
                 }
                 .buttonStyle(WatchTactileButtonStyle())
                 .watchPrimaryDoubleTap()
-                .accessibilityLabel("Send")
+                .accessibilityLabel(targetLinkState.isOk ? "Send" : "Send, queues until iPhone is back")
                 .accessibilityIdentifier("watch.voice.sendButton")
             }
         }

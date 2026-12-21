@@ -1632,7 +1632,7 @@ public struct RemoteHostInstance: Codable, Sendable, Equatable, Identifiable {
     public init(
         instanceId: String,
         hostname: String,
-        version: String = "v2.32.0",
+        version: String = "",
         channel: RemoteConnectionChannel = .cloudRelay,
         endpointURL: URL,
         isOnline: Bool = true,
@@ -3377,6 +3377,7 @@ public enum SlashCommandCategory: String, ResilientStringEnum, CaseIterable {
     case appAndCLI = "App & CLI"
     case appOnly = "App Only"
     case customSkill = "Skill"
+    case pocketIon = "PocketIon"
 
     public static var unknownFallback: SlashCommandCategory { .featured }
 }
@@ -3415,6 +3416,11 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
     /// True when this command belongs under the `Skills` section in the `/` picker.
     public var isSkillSection: Bool {
         category == .customSkill || isBuiltInSkill
+    }
+
+    /// True when this command belongs under the dedicated `PocketIon` section (never sent to the agent).
+    public var isPocketIonSection: Bool {
+        category == .pocketIon
     }
 
     public init(
@@ -3664,6 +3670,19 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
             availableInRemoteAgent: false,
             scopeLabel: "Built-in",
             isBuiltInSkill: true
+        ),
+        SlashCommandItem(
+            command: "/feedback",
+            title: "Report an issue",
+            summary: "Open a GitHub issue for PocketIon",
+            icon: .commandFeedback,
+            category: .pocketIon,
+            availableInRemoteAgent: true,
+            aliases: ["/bug", "/issue"],
+            executionKind: .clientAction,
+            availableInNewConversation: true,
+            scopeLabel: nil,
+            isBuiltInSkill: false
         )
     ]
 
@@ -3714,9 +3733,10 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
                 )
             }
         }
-        let actions = baseCommands.filter { !$0.isSkillSection }
+        let actions = baseCommands.filter { !$0.isSkillSection && !$0.isPocketIonSection }
         let builtInSkills = baseCommands.filter { $0.isSkillSection }
-        return actions + dynamicSkills + builtInSkills
+        let pocketIonCommands = baseCommands.filter { $0.isPocketIonSection }
+        return actions + dynamicSkills + builtInSkills + pocketIonCommands
     }
 
     /// Detects an active trailing `/command` token in `draft` (including composable chains
@@ -3814,14 +3834,39 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
         return "\(prefix)\(item.command) "
     }
 
-    /// Matches an exact standalone client-action command (including aliases like `/clear` -> `/new`).
+    /// Matches an exact standalone client-action command (including aliases like `/clear` -> `/new`),
+    /// as well as `/feedback <optional title>` (and `/bug ...`, `/issue ...`) which is ALWAYS intercepted
+    /// locally and never forwarded to Antigravity.
     public static func matchImmediateClientAction(for draft: String) -> SlashCommandItem? {
-        let normalized = draft.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard normalized.hasPrefix("/"), !normalized.contains(where: \.isWhitespace) else { return nil }
-        return allCommands.first { item in
-            item.executionKind == .clientAction &&
-                (item.command.lowercased() == normalized || item.aliases.contains(where: { $0.lowercased() == normalized }))
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") else { return nil }
+        let firstToken = String(trimmed.prefix(while: { !$0.isWhitespace })).lowercased()
+        let hasRemainder = trimmed.count > firstToken.count
+        if !hasRemainder {
+            return allCommands.first { item in
+                item.executionKind == .clientAction &&
+                    (item.command.lowercased() == firstToken || item.aliases.contains(where: { $0.lowercased() == firstToken }))
+            }
         }
+        // Only `/feedback` (and its aliases) accepts inline trailing text as an initial title.
+        guard let feedbackItem = allCommands.first(where: { $0.command.lowercased() == "/feedback" }),
+              feedbackItem.command.lowercased() == firstToken
+                || feedbackItem.aliases.contains(where: { $0.lowercased() == firstToken }) else {
+            return nil
+        }
+        return feedbackItem
+    }
+
+    /// Extracts optional inline title text following `/feedback` (e.g. `"/feedback Voice stops on lock"` -> `"Voice stops on lock"`).
+    public static func extractFeedbackInitialTitle(from draft: String) -> String? {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let matched = matchImmediateClientAction(for: trimmed),
+              matched.command.lowercased() == "/feedback" else {
+            return nil
+        }
+        let firstTokenEnd = trimmed.firstIndex(where: \.isWhitespace) ?? trimmed.endIndex
+        let remainder = trimmed[firstTokenEnd...].trimmingCharacters(in: .whitespacesAndNewlines)
+        return remainder.isEmpty ? nil : remainder
     }
 }
 
@@ -3909,9 +3954,14 @@ public struct PendingDraftConversation: Codable, Sendable, Equatable {
 /// (`~2.73 MB` after double Base64 encoding inside JSON `media[].inlineData` + JSPB `ProxyCommand`),
 /// safely below gRPC's 4 MB (`4,194,304` B) message ceiling across both 1-hop Cloud and 2-hop Desktop Relay.
 public enum InlineMediaBudget {
-    public static let maxSingleImageBytes: Int = 560 * 1024
+    public static let maxSingleImageBytes: Int = 960 * 1024
     public static let maxTotalTurnImageBytes: Int = 1536 * 1024
     public static let minPerImageFloorBytes: Int = 180 * 1024
+    public static let maxPassthroughDimensionPx: Int = 3200
+    public static let maxPngPreservePixels: Int = 2_600_000
+    public static let thumbnailFillMaxCeilingPx: Int = 1600
+    public static let thumbnailIdentityCacheMaxSidePx: Int = 960
+    public static let thumbnailMaxUpscaleFactor: Double = 1.25
 
     public static func perImageByteBudget(totalImageCount: Int) -> Int {
         let count = max(1, totalImageCount)
@@ -3922,13 +3972,62 @@ public enum InlineMediaBudget {
     }
 
     public static func maxDimensionPx(forByteBudget byteBudget: Int) -> Int {
+        if byteBudget >= 700 * 1024 {
+            return 2048
+        }
         if byteBudget >= 480 * 1024 {
-            return 1440
+            return 1680
         }
         if byteBudget >= 340 * 1024 {
-            return 1280
+            return 1440
         }
-        return 1080
+        return 1200
+    }
+
+    /// Computes the longest-edge decode target (in pixels) needed so a `scaledToFill` / `ContentScale.Crop`
+    /// thumbnail covers `(targetWidthPx, targetHeightPx)` at native screen pixel density without
+    /// upscaling the short edge of tall mobile screenshots or wide desktop captures.
+    public static func aspectAwareFillMaxPixelSide(
+        sourceWidthPx: Int,
+        sourceHeightPx: Int,
+        targetWidthPx: Int,
+        targetHeightPx: Int,
+        maxCeilingPx: Int = thumbnailFillMaxCeilingPx
+    ) -> Int {
+        let ceiling = max(1, maxCeilingPx)
+        let safeTargetW = max(1, targetWidthPx)
+        let safeTargetH = max(1, targetHeightPx)
+        guard sourceWidthPx > 0, sourceHeightPx > 0 else {
+            return min(ceiling, max(safeTargetW, safeTargetH))
+        }
+        let fillScale = max(
+            Double(safeTargetW) / Double(sourceWidthPx),
+            Double(safeTargetH) / Double(sourceHeightPx)
+        )
+        let effectiveScale = min(1.0, fillScale)
+        let requiredLongest = Int(ceil(Double(max(sourceWidthPx, sourceHeightPx)) * effectiveScale))
+        return max(1, min(ceiling, requiredLongest))
+    }
+
+    /// Returns `true` when rendering an image of size `(imageWidthPx, imageHeightPx)` into a
+    /// `scaledToFill` / `ContentScale.Crop` tile of `(targetWidthPx, targetHeightPx)` would require
+    /// upscaling beyond `maxUpscaleFactor`, signaling that a tiny server thumbnail should upgrade
+    /// asynchronously from its full-resolution `uri`.
+    public static func isThumbnailResolutionInsufficient(
+        imageWidthPx: Int,
+        imageHeightPx: Int,
+        targetWidthPx: Int,
+        targetHeightPx: Int,
+        maxUpscaleFactor: Double = thumbnailMaxUpscaleFactor
+    ) -> Bool {
+        guard imageWidthPx > 0, imageHeightPx > 0, targetWidthPx > 0, targetHeightPx > 0 else {
+            return true
+        }
+        let requiredUpscale = max(
+            Double(targetWidthPx) / Double(imageWidthPx),
+            Double(targetHeightPx) / Double(imageHeightPx)
+        )
+        return requiredUpscale > maxUpscaleFactor
     }
 
     public static func estimatedRawBytesFromBase64(_ base64Length: Int) -> Int {

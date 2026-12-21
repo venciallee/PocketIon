@@ -47,7 +47,7 @@ public enum class RelayInstanceStatus(public val rawCode: Int) {
 public data class RelayInstanceInfo(
     public val uuid: String,
     public val name: String,
-    public val version: String = "v2.32.0",
+    public val version: String = "",
     public val supportsChunking: Boolean = true,
     public val status: RelayInstanceStatus = RelayInstanceStatus.CONNECTED,
     public val updatedAtEpochMs: Long? = null,

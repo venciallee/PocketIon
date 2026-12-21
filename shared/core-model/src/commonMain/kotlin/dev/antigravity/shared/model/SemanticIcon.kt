@@ -63,6 +63,7 @@ public enum class SemanticIcon {
     COMMAND_CONVERSATIONS,
     COMMAND_MIGRATE,
     COMMAND_CUSTOM_SKILL,
+    COMMAND_FEEDBACK,
 }
 
 public object SemanticIconSerializer : ResilientEnumSerializer<SemanticIcon>(

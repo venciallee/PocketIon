@@ -601,6 +601,8 @@ fun AgentsHomeScreen(
     var isSlashPopupForced by remember { mutableStateOf(false) }
     var isMentionPopupDismissed by remember { mutableStateOf(false) }
     var isAddContextOverlayOpen by remember { mutableStateOf(false) }
+    var isFeedbackSheetOpen by remember { mutableStateOf(false) }
+    var feedbackInitialTitle by remember { mutableStateOf<String?>(null) }
     var mentionBrowseFilter by remember { mutableStateOf<dev.antigravity.shared.model.MentionBrowseCategory?>(null) }
     var mentionHostSearchResult by remember { mutableStateOf(dev.antigravity.shared.model.WorkspaceFileSearchResult.empty) }
     var isSearchingMentionHostFiles by remember { mutableStateOf(false) }
@@ -647,10 +649,17 @@ fun AgentsHomeScreen(
         }
     }
 
-    fun handleHomeClientSlashAction(cmd: SlashCommandItem): Boolean {
+    fun handleHomeClientSlashAction(cmd: SlashCommandItem, rawDraftForArgs: String? = null): Boolean {
         if (cmd.executionKind != SlashCommandExecutionKind.CLIENT_ACTION) return false
-        updateHomeDraft("")
         isSlashPopupDismissed = false
+        if (cmd.command.equals("/feedback", ignoreCase = true)) {
+            feedbackInitialTitle = rawDraftForArgs?.let { SlashCommandItem.extractFeedbackInitialTitle(it) }
+            keyboardController?.hide()
+            focusManager.clearFocus()
+            isFeedbackSheetOpen = true
+            return true
+        }
+        updateHomeDraft("")
         when (cmd.command.lowercase()) {
             "/model" -> onOpenModelPicker()
             "/permissions" -> onOpenPermissionsPreset(isSelectedProjectCloud)
@@ -679,7 +688,7 @@ fun AgentsHomeScreen(
         }
         if (workflowPrefix.isEmpty()) {
             val clientAction = SlashCommandItem.matchImmediateClientAction(text)
-            if (clientAction != null && handleHomeClientSlashAction(clientAction)) {
+            if (clientAction != null && handleHomeClientSlashAction(clientAction, rawDraftForArgs = text)) {
                 return
             }
         }
@@ -2971,6 +2980,44 @@ fun AgentsHomeScreen(
                     isBranchSheetOpen = false
                 },
                 onDismiss = { isBranchSheetOpen = false },
+            )
+        }
+
+        if (isFeedbackSheetOpen) {
+            val lastErrCode by coordinator.lastRecordedErrorCode.collectAsStateWithLifecycle()
+            val lastErrTs by coordinator.lastRecordedErrorEpochMs.collectAsStateWithLifecycle()
+            val activeHost = connectionState.activeHost
+            val connLabel = when {
+                !connectionState.hasPairedBackend -> "Offline"
+                activeHost?.channel == dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY -> "Cloud relay"
+                else -> "LAN"
+            }
+            val relTime = lastErrTs?.let { ts ->
+                val sec = ((dev.antigravity.shared.protocol.currentTimeMillis() - ts) / 1000L).coerceAtLeast(0L)
+                when {
+                    sec < 60L -> "${sec}s ago"
+                    sec < 3600L -> "${sec / 60L}m ago"
+                    else -> "${sec / 3600L}h ago"
+                }
+            }
+            dev.antigravity.android.ui.feedback.FeedbackIssueSheet(
+                environment = dev.antigravity.shared.model.FeedbackEnvironmentSnapshot(
+                    deviceModel = android.os.Build.MODEL ?: "Android",
+                    osVersion = "Android ${android.os.Build.VERSION.RELEASE ?: ""}".trim(),
+                    appVersion = dev.antigravity.android.BuildConfig.VERSION_NAME,
+                    appBuild = dev.antigravity.android.BuildConfig.VERSION_CODE.toString(),
+                    desktopVersion = activeHost?.version,
+                    connectionLabel = connLabel,
+                    lastErrorCode = lastErrCode,
+                    lastErrorRelativeTime = relTime,
+                ),
+                initialTitle = feedbackInitialTitle,
+                onPosted = {
+                    updateHomeDraft("")
+                },
+                onDismiss = {
+                    isFeedbackSheetOpen = false
+                },
             )
         }
 

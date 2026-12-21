@@ -1293,6 +1293,8 @@ public final class AntigravitySessionStore {
         }
     }
     public private(set) var compatibilityNoticeRevision: UInt64 = 0
+    public var lastRecordedErrorCode: String? = nil
+    public var lastRecordedErrorTimestamp: Date? = nil
     public var isCloudReauthRequired: Bool = false
     public var isPresentingCloudReauthSheet: Bool = false
     public var shouldClearCookiesOnNextCloudReauth: Bool = false
