@@ -2674,6 +2674,398 @@
       "y": 1940,
       "title": "Android · 审批 · 选了“本会话允许”之后",
       "page": "v2"
+    },
+    "v2-ds-compat.dc.html": {
+      "h": 2070,
+      "w": 1720,
+      "x": 38114,
+      "y": 0,
+      "title": "v3 · PC ↔ 手机版本兼容：A 提示条 / B 电脑端过旧 / C 手机端过旧 / D 无法确认",
+      "page": "v2"
+    },
+    "v2-ds-auto-cards.dc.html": {
+      "h": 1530,
+      "w": 1720,
+      "x": 39914,
+      "y": 0,
+      "title": "v3 · 对话里的自动化卡片（对齐 Antigravity 2.42.0）",
+      "page": "v2"
+    },
+    "v2-ds-settings-3.dc.html": {
+      "h": 1060,
+      "w": 1720,
+      "x": 41714,
+      "y": 0,
+      "title": "v3 · 设置三段式：Preferences / Agent / System",
+      "page": "v2"
+    },
+    "v2-ios-compat-banner.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 38114,
+      "y": 2160,
+      "title": "iOS · 电脑端稍旧 · 顶部提示条（深色）",
+      "page": "v2"
+    },
+    "v2-ios-compat-banner-light.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 38584,
+      "y": 2160,
+      "title": "iOS · 电脑端稍旧 · 顶部提示条（浅色）",
+      "page": "v2"
+    },
+    "v2-ios-compat-steps.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 39054,
+      "y": 2160,
+      "title": "iOS · 电脑端升级步骤（底部弹窗）",
+      "page": "v2"
+    },
+    "v2-ios-compat-pc-old.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 39524,
+      "y": 2160,
+      "title": "iOS · 电脑端过旧 · 阻断卡片（深色）",
+      "page": "v2"
+    },
+    "v2-ios-compat-pc-old-light.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 39994,
+      "y": 2160,
+      "title": "iOS · 电脑端过旧 · 阻断卡片（浅色）",
+      "page": "v2"
+    },
+    "v2-ios-compat-app-old.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 40464,
+      "y": 2160,
+      "title": "iOS · 手机端过旧 · 阻断卡片",
+      "page": "v2"
+    },
+    "v2-ios-compat-verify.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 40934,
+      "y": 2160,
+      "title": "iOS · 无法确认版本（深色）",
+      "page": "v2"
+    },
+    "v2-ios-compat-verify-light.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 41404,
+      "y": 2160,
+      "title": "iOS · 无法确认版本（浅色）",
+      "page": "v2"
+    },
+    "v2-ios-compat-offline-cache.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 41874,
+      "y": 2160,
+      "title": "iOS · 离线只读浏览",
+      "page": "v2"
+    },
+    "v2-and-compat-banner.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 42344,
+      "y": 2160,
+      "title": "Android · 电脑端稍旧 · 提示条",
+      "page": "v2"
+    },
+    "v2-and-compat-pc-old.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 42836,
+      "y": 2160,
+      "title": "Android · 电脑端过旧 · 对话框",
+      "page": "v2"
+    },
+    "v2-and-compat-verify.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 43328,
+      "y": 2160,
+      "title": "Android · 无法确认版本 · 对话框",
+      "page": "v2"
+    },
+    "v2-ios-auto-card.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 43820,
+      "y": 2160,
+      "title": "iOS · 自动化卡片 · 未开启（深色）",
+      "page": "v2"
+    },
+    "v2-ios-auto-card-light.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 44290,
+      "y": 2160,
+      "title": "iOS · 自动化卡片 · 未开启（浅色）",
+      "page": "v2"
+    },
+    "v2-ios-auto-card-running.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 44760,
+      "y": 2160,
+      "title": "iOS · 自动化卡片 · 运行中",
+      "page": "v2"
+    },
+    "v2-ios-settings-3.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 45230,
+      "y": 2160,
+      "title": "iOS · 设置三段式（深色）",
+      "page": "v2"
+    },
+    "v2-ios-settings-3-light.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 45700,
+      "y": 2160,
+      "title": "iOS · 设置三段式（浅色）",
+      "page": "v2"
+    },
+    "v2-ds-feedback.dc.html": {
+      "h": 2340,
+      "w": 1720,
+      "x": 46250,
+      "y": 0,
+      "title": "v3 · /feedback → GitHub Issue（规格）",
+      "page": "v2"
+    },
+    "v2-ios-feedback-slash.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 46250,
+      "y": 2440,
+      "title": "iOS · /feedback 在斜杠菜单",
+      "page": "v2"
+    },
+    "v2-ios-feedback-sheet.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 46720,
+      "y": 2440,
+      "title": "iOS · 反馈确认 sheet（深色）",
+      "page": "v2"
+    },
+    "v2-ios-feedback-sheet-light.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 47190,
+      "y": 2440,
+      "title": "iOS · 反馈确认 sheet（浅色）",
+      "page": "v2"
+    },
+    "v2-ios-feedback-preview.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 47660,
+      "y": 2440,
+      "title": "iOS · 预览 Issue 原文",
+      "page": "v2"
+    },
+    "v2-ios-feedback-connect.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 48130,
+      "y": 2440,
+      "title": "iOS · 首次连接 GitHub（一次性码）",
+      "page": "v2"
+    },
+    "v2-ios-feedback-done.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 48600,
+      "y": 2440,
+      "title": "iOS · Issue 已提交",
+      "page": "v2"
+    },
+    "v2-ios-feedback-failed.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 49070,
+      "y": 2440,
+      "title": "iOS · 提交失败",
+      "page": "v2"
+    },
+    "v2-ios-feedback-help.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 49540,
+      "y": 2440,
+      "title": "iOS · 设置 › Help & feedback",
+      "page": "v2"
+    },
+    "v2-and-feedback-slash.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 50010,
+      "y": 2440,
+      "title": "Android · /feedback 在斜杠菜单",
+      "page": "v2"
+    },
+    "v2-and-feedback-sheet.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 50502,
+      "y": 2440,
+      "title": "Android · 反馈确认 sheet",
+      "page": "v2"
+    },
+    "v2-and-feedback-done.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 50994,
+      "y": 2440,
+      "title": "Android · Issue 已提交",
+      "page": "v2"
+    },
+    "v2-ds-watch-offline.dc.html": {
+      "h": 2170,
+      "w": 1720,
+      "x": 51600,
+      "y": 0,
+      "title": "v3 · Watch 断联/无网兜底（规格 + 状态矩阵）",
+      "page": "v2"
+    },
+    "v2-watch-home-no-iphone.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 51600,
+      "y": 2270,
+      "title": "Watch · W01 未连接 iPhone",
+      "page": "v2"
+    },
+    "v2-watch-home-no-network.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 51868,
+      "y": 2270,
+      "title": "Watch · W01 iPhone 无网络",
+      "page": "v2"
+    },
+    "v2-watch-home-host-offline.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 52136,
+      "y": 2270,
+      "title": "Watch · W01 主机离线（现状）",
+      "page": "v2"
+    },
+    "v2-watch-devices-no-iphone.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 52404,
+      "y": 2270,
+      "title": "Watch · W02 iPhone 未连接",
+      "page": "v2"
+    },
+    "v2-watch-devices-no-network.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 52672,
+      "y": 2270,
+      "title": "Watch · W02 iPhone 无网络",
+      "page": "v2"
+    },
+    "v2-watch-approve-blocked.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 52940,
+      "y": 2270,
+      "title": "Watch · W08 审批锁定（无 iPhone）",
+      "page": "v2"
+    },
+    "v2-watch-approve-blocked-network.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 53208,
+      "y": 2270,
+      "title": "Watch · W08 审批锁定（无网络）",
+      "page": "v2"
+    },
+    "v2-watch-voice-offline.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 53476,
+      "y": 2270,
+      "title": "Watch · W07 手表听写 · 排队",
+      "page": "v2"
+    },
+    "v2-watch-chat-queued.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 53744,
+      "y": 2270,
+      "title": "Watch · W03 排队中的回复",
+      "page": "v2"
+    },
+    "v2-ds-steps-rail.dc.html": {
+      "h": 2260,
+      "w": 1720,
+      "x": 54200,
+      "y": 0,
+      "title": "v4 · Step 轨道：一条线、一行字、只写文件名（规格）",
+      "page": "v2"
+    },
+    "v2-ios-steps-rail-running-light.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 54200,
+      "y": 2360,
+      "title": "iOS · Step 轨道 · 运行中（浅色）",
+      "page": "v2"
+    },
+    "v2-ios-steps-rail-running.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 54670,
+      "y": 2360,
+      "title": "iOS · Step 轨道 · 运行中（深色）",
+      "page": "v2"
+    },
+    "v2-ios-steps-rail-done-light.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 55140,
+      "y": 2360,
+      "title": "iOS · Step · 完成后折叠（浅色）",
+      "page": "v2"
+    },
+    "v2-ios-steps-rail-open-light.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 55610,
+      "y": 2360,
+      "title": "iOS · Step · 展开 + 命令详情（浅色）",
+      "page": "v2"
+    },
+    "v2-ios-steps-rail-waiting-light.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 56080,
+      "y": 2360,
+      "title": "iOS · Step · 等你审批（浅色）",
+      "page": "v2"
+    },
+    "v2-and-steps-rail-running.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 56550,
+      "y": 2360,
+      "title": "Android · Step 轨道 · 运行中",
+      "page": "v2"
     }
   },
   "createdOnFiles": {
@@ -3267,7 +3659,56 @@
     "v2-ios-approve-scopes.dc.html",
     "v2-ios-approve-scoped.dc.html",
     "v2-and-approve-scopes.dc.html",
-    "v2-and-approve-scoped.dc.html"
+    "v2-and-approve-scoped.dc.html",
+    "v2-ds-compat.dc.html",
+    "v2-ds-auto-cards.dc.html",
+    "v2-ds-settings-3.dc.html",
+    "v2-ios-compat-banner.dc.html",
+    "v2-ios-compat-banner-light.dc.html",
+    "v2-ios-compat-steps.dc.html",
+    "v2-ios-compat-pc-old.dc.html",
+    "v2-ios-compat-pc-old-light.dc.html",
+    "v2-ios-compat-app-old.dc.html",
+    "v2-ios-compat-verify.dc.html",
+    "v2-ios-compat-verify-light.dc.html",
+    "v2-ios-compat-offline-cache.dc.html",
+    "v2-and-compat-banner.dc.html",
+    "v2-and-compat-pc-old.dc.html",
+    "v2-and-compat-verify.dc.html",
+    "v2-ios-auto-card.dc.html",
+    "v2-ios-auto-card-light.dc.html",
+    "v2-ios-auto-card-running.dc.html",
+    "v2-ios-settings-3.dc.html",
+    "v2-ios-settings-3-light.dc.html",
+    "v2-ds-feedback.dc.html",
+    "v2-ios-feedback-slash.dc.html",
+    "v2-ios-feedback-sheet.dc.html",
+    "v2-ios-feedback-sheet-light.dc.html",
+    "v2-ios-feedback-preview.dc.html",
+    "v2-ios-feedback-connect.dc.html",
+    "v2-ios-feedback-done.dc.html",
+    "v2-ios-feedback-failed.dc.html",
+    "v2-ios-feedback-help.dc.html",
+    "v2-and-feedback-slash.dc.html",
+    "v2-and-feedback-sheet.dc.html",
+    "v2-and-feedback-done.dc.html",
+    "v2-ds-watch-offline.dc.html",
+    "v2-watch-home-no-iphone.dc.html",
+    "v2-watch-home-no-network.dc.html",
+    "v2-watch-home-host-offline.dc.html",
+    "v2-watch-devices-no-iphone.dc.html",
+    "v2-watch-devices-no-network.dc.html",
+    "v2-watch-approve-blocked.dc.html",
+    "v2-watch-approve-blocked-network.dc.html",
+    "v2-watch-voice-offline.dc.html",
+    "v2-watch-chat-queued.dc.html",
+    "v2-ds-steps-rail.dc.html",
+    "v2-ios-steps-rail-running-light.dc.html",
+    "v2-ios-steps-rail-running.dc.html",
+    "v2-ios-steps-rail-done-light.dc.html",
+    "v2-ios-steps-rail-open-light.dc.html",
+    "v2-ios-steps-rail-waiting-light.dc.html",
+    "v2-and-steps-rail-running.dc.html"
   ],
   "pages": [
     {
