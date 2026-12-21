@@ -9278,7 +9278,6 @@ class AndroidInteractiveE2eTest {
                 preserveCloudOnline = false,
             )
             coordinator.settingsStore.resetCustomizations()
-            gateEnabled.set(true)
 
             composeRule.setContent {
                 dev.antigravity.android.core.ui.theme.AntigravityTheme {
