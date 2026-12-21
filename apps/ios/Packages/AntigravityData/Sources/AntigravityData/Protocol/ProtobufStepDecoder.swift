@@ -821,6 +821,7 @@ public enum ProtobufStepCodec {
         var createdAt: Date = Date(timeIntervalSince1970: 0)
 
         var userInputText: String?
+        var userInputItems: [UserInputItem] = []
         var attachedMentions: [String] = []
         var attachedMedia: [StepMediaAttachment] = []
         var recordedMode: CascadeExecutionMode?
@@ -972,6 +973,7 @@ public enum ProtobufStepCodec {
                 if let nested = readLengthDelimited(from: data, offset: &offset) {
                     let parsed = decodeUserInput(nested, stepIndex: defaultIndex)
                     userInputText = parsed.text
+                    userInputItems = parsed.items
                     attachedMentions = parsed.mentions
                     attachedMedia = parsed.media
                     recordedMode = parsed.mode
@@ -1287,6 +1289,7 @@ public enum ProtobufStepCodec {
             status: stepStatus,
             createdAt: createdAt,
             userInput: userInputText,
+            userInputItems: userInputItems,
             attachedMentions: attachedMentions,
             attachedMedia: attachedMedia,
             plannerResponse: plannerPayload,
@@ -1318,6 +1321,7 @@ public enum ProtobufStepCodec {
 
     private static func decodeUserInput(_ data: Data, stepIndex: Int = 0) -> (
         text: String?,
+        items: [UserInputItem],
         mentions: [String],
         media: [StepMediaAttachment],
         mode: CascadeExecutionMode?,
@@ -1327,6 +1331,7 @@ public enum ProtobufStepCodec {
         var queryText: String?
         var userResponseText: String?
         var itemTexts: [String] = []
+        var orderedItems: [UserInputItem] = []
         var mentions: [String] = []
         var mediaItems: [StepMediaAttachment] = []
         var recordedMode: CascadeExecutionMode?
@@ -1350,41 +1355,18 @@ public enum ProtobufStepCodec {
                 }
             case (3, 2): // repeated TextOrScopeItem items (field 1 = text, field 2 = item)
                 if let itemData = readLengthDelimited(from: data, offset: &offset) {
-                    if let t = nonEmpty(extractStringField(itemData, targetField: 1)) {
-                        itemTexts.append(t)
+                    if let rawText = extractStringField(itemData, targetField: 1), !rawText.isEmpty {
+                        orderedItems.append(.text(rawText))
+                        if let nonEmptyText = nonEmpty(rawText) {
+                            itemTexts.append(nonEmptyText)
+                        }
                     }
-                    if let scopeData = extractMessageField(itemData, targetField: 2) {
-                        if let fileData = extractMessageField(scopeData, targetField: 1),
-                           let fileUri = nonEmpty(extractStringField(fileData, targetField: 5))
-                            ?? nonEmpty(extractStringField(fileData, targetField: 1)) {
-                            let name = URL(string: fileUri)?.lastPathComponent ?? (fileUri as NSString).lastPathComponent
-                            let chip = name.hasPrefix("@") ? name : "@\(name)"
-                            if !name.isEmpty && !mentions.contains(chip) {
-                                mentions.append(chip)
-                            }
-                        }
-                        if let dirData = extractMessageField(scopeData, targetField: 2),
-                           let dirUri = nonEmpty(extractStringField(dirData, targetField: 5))
-                            ?? nonEmpty(extractStringField(dirData, targetField: 1)) {
-                            let trimmed = dirUri.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                            let name = URL(string: trimmed)?.lastPathComponent ?? (trimmed as NSString).lastPathComponent
-                            let chip = name.isEmpty ? "" : "@\(name)/"
-                            if !chip.isEmpty && !mentions.contains(chip) {
-                                mentions.append(chip)
-                            }
-                        }
-                        if let quoteData = extractMessageField(scopeData, targetField: 10),
-                           let quoteUri = nonEmpty(extractStringField(quoteData, targetField: 1)),
-                           !mentions.contains(quoteUri) {
-                            mentions.append(quoteUri)
-                        }
-                        if let convData = extractMessageField(scopeData, targetField: 23),
-                           let convLabel = nonEmpty(extractStringField(convData, targetField: 2))
-                            ?? nonEmpty(extractStringField(convData, targetField: 1)) {
-                            let chip = convLabel.hasPrefix("@") ? convLabel : "@\(convLabel)"
-                            if !mentions.contains(chip) {
-                                mentions.append(chip)
-                            }
+                    if let scopeData = extractMessageField(itemData, targetField: 2),
+                       let scopeItem = decodeContextScopeItem(scopeData) {
+                        orderedItems.append(scopeItem)
+                        let chip = formatScopeMentionChip(scopeItem)
+                        if !chip.isEmpty && !mentions.contains(chip) {
+                            mentions.append(chip)
                         }
                     }
                 }
@@ -1439,7 +1421,337 @@ public enum ProtobufStepCodec {
 
         let joinedItems = nonEmpty(itemTexts.joined(separator: "\n"))
         let resolvedText = userResponseText ?? joinedItems ?? queryText
-        return (resolvedText, mentions, mediaItems, recordedMode, recordedModelId)
+        return (resolvedText, orderedItems, mentions, mediaItems, recordedMode, recordedModelId)
+    }
+
+    private static func formatScopeMentionChip(_ item: UserInputItem) -> String {
+        guard let label = item.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty else {
+            return ""
+        }
+        switch item.scopeKind {
+        case .slashCommand:
+            return label.hasPrefix("/") ? label : "/\(label)"
+        case .directory:
+            let base = label.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard !base.isEmpty else { return "" }
+            return base.hasPrefix("@") ? "\(base)/" : "@\(base)/"
+        case .fileLineRange, .quote, .textBlock:
+            return label
+        default:
+            return (label.hasPrefix("@") || label.hasPrefix("/")) ? label : "@\(label)"
+        }
+    }
+
+    private static func basenameFromUri(_ uri: String) -> String {
+        let stripped = uri.replacingOccurrences(of: "file://", with: "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let last = (stripped as NSString).lastPathComponent
+        return last.isEmpty ? stripped : last
+    }
+
+    private static func formatLineRangeLabel(_ base: String, startLine: Int?, endLine: Int?) -> String {
+        if let start = startLine, let end = endLine, end > start {
+            return "\(base) #L\(start)-\(end)"
+        }
+        if let start = startLine, start > 0 {
+            return "\(base) #L\(start)"
+        }
+        return base
+    }
+
+    private static func classifyTextBlockScope(
+        label: String?,
+        content: String?,
+        fileUri: String?,
+        startLine: Int?,
+        endLine: Int?
+    ) -> UserInputItem {
+        let trimmedLabel = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let lower = trimmedLabel.lowercased()
+        if lower == "quote" || lower.hasPrefix("quote") {
+            let preview = content?.trimmingCharacters(in: .whitespacesAndNewlines)
+                .components(separatedBy: .newlines).first.map { String($0.prefix(80)) }
+            return .scope(.quote, label: "Quote", secondaryLabel: preview)
+        }
+        if let match = sideQuestionMatch(trimmedLabel) {
+            return .scope(.sideQuestion, label: match.title, targetUri: "conversation://\(match.convId)")
+        }
+        if lower == "code_block" || lower.hasPrefix("code_block") {
+            let display = (fileUri?.isEmpty == false) ? basenameFromUri(fileUri!) : "Code block"
+            return .scope(.codeBlock, label: display, targetUri: fileUri)
+        }
+        if lower.hasPrefix("mcp app:") {
+            let appName = trimmedLabel.split(separator: ":", maxSplits: 1).dropFirst().first
+                .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+            return .scope(.mcpApp, label: appName.isEmpty ? "MCP App" : appName)
+        }
+        if let uri = fileUri, !uri.isEmpty {
+            let base = basenameFromUri(uri)
+            let rangeLabel = formatLineRangeLabel(base, startLine: startLine, endLine: endLine)
+            let kind: ContextScopeKind = (startLine ?? 0) > 0 ? .fileLineRange : .textBlock
+            return .scope(kind, label: rangeLabel, targetUri: uri)
+        }
+        if trimmedLabel.hasPrefix("file://") || (trimmedLabel.hasPrefix("/") && trimmedLabel.dropFirst().contains("/")) {
+            let cleaned = trimmedLabel.components(separatedBy: "#").first?.components(separatedBy: ":").first ?? trimmedLabel
+            let base = basenameFromUri(cleaned)
+            let rangeLabel = formatLineRangeLabel(base, startLine: startLine, endLine: endLine)
+            return .scope(.fileLineRange, label: rangeLabel, targetUri: trimmedLabel)
+        }
+        let fallback: String
+        if !trimmedLabel.isEmpty {
+            fallback = trimmedLabel
+        } else if let firstLine = content?.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: .newlines).first, !firstLine.isEmpty {
+            fallback = String(firstLine.prefix(40))
+        } else {
+            fallback = "Text block"
+        }
+        return .scope(.textBlock, label: fallback)
+    }
+
+    private static func sideQuestionMatch(_ text: String) -> (convId: String, title: String)? {
+        let pattern = #"^Side question\s*\(conversation\s+([^)]+)\)\s*:\s*(.*)$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              match.numberOfRanges >= 3,
+              let idRange = Range(match.range(at: 1), in: text),
+              let titleRange = Range(match.range(at: 2), in: text) else {
+            return nil
+        }
+        let convId = String(text[idRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawTitle = String(text[titleRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (convId, rawTitle.isEmpty ? "Side question" : rawTitle)
+    }
+
+    private static func decodeContextScopeItem(_ scopeData: Data) -> UserInputItem? {
+        var offset = 0
+        while offset < scopeData.count {
+            guard let tag = readVarint(from: scopeData, offset: &offset) else { break }
+            let fieldNumber = Int(tag >> 3)
+            let wireType = Int(tag & 0x07)
+            guard wireType == 2 else {
+                skipField(wireType: wireType, data: scopeData, offset: &offset)
+                continue
+            }
+            guard let nested = readLengthDelimited(from: scopeData, offset: &offset) else { continue }
+            var decoded: UserInputItem?
+            switch fieldNumber {
+            case 1: // PathScopeItem (file): 1=absolute_path, 5=absolute_uri (field 6 is map entry, NOT label)
+                if let uri = nonEmpty(extractStringField(nested, targetField: 5))
+                    ?? nonEmpty(extractStringField(nested, targetField: 1)) {
+                    decoded = .scope(.file, label: basenameFromUri(uri), targetUri: uri)
+                }
+            case 2: // PathScopeItem (directory): 1=absolute_path, 5=absolute_uri
+                if let uri = nonEmpty(extractStringField(nested, targetField: 5))
+                    ?? nonEmpty(extractStringField(nested, targetField: 1)) {
+                    decoded = .scope(.directory, label: basenameFromUri(uri), targetUri: uri)
+                }
+            case 3: // RepositoryScopeItem: 1=repo_info (GitRepoInfo: 1=name, 5=repo_name, 7=base_git_url)
+                let repoInfo = extractMessageField(nested, targetField: 1)
+                let repoName = repoInfo.flatMap { nonEmpty(extractStringField($0, targetField: 5)) ?? nonEmpty(extractStringField($0, targetField: 1)) }
+                let baseUrl = repoInfo.flatMap { nonEmpty(extractStringField($0, targetField: 7)) }
+                let uri: String?
+                if let baseUrl, let repoName {
+                    let trimmedBase = baseUrl.hasSuffix("/") ? String(baseUrl.dropLast()) : baseUrl
+                    uri = "\(trimmedBase)/\(repoName)"
+                } else {
+                    uri = baseUrl
+                }
+                let label = repoName.map { ($0 as NSString).lastPathComponent }.flatMap { $0.isEmpty ? repoName : $0 } ?? "Repository"
+                decoded = .scope(.repository, label: label, targetUri: uri)
+            case 4: // CodeContextItem: 1=absolute_path, 3=node_name, 5=start_line, 6=end_line, 16=absolute_uri
+                let uri = nonEmpty(extractStringField(nested, targetField: 16))
+                    ?? nonEmpty(extractStringField(nested, targetField: 1))
+                let name = nonEmpty(extractStringField(nested, targetField: 3))
+                    ?? uri.map(basenameFromUri)
+                    ?? "Code context"
+                decoded = .scope(.codeContext, label: name, targetUri: uri)
+            case 6: // CciWithSubrange: 1=cci (CodeContextItem)
+                let cciMsg = extractMessageField(nested, targetField: 1)
+                let uri = cciMsg.flatMap { nonEmpty(extractStringField($0, targetField: 16)) ?? nonEmpty(extractStringField($0, targetField: 1)) }
+                let name = cciMsg.flatMap { nonEmpty(extractStringField($0, targetField: 3)) }
+                    ?? uri.map(basenameFromUri)
+                    ?? "code"
+                let startLine = cciMsg.flatMap { extractVarintField($0, targetField: 5).map(Int.init) }
+                let endLine = cciMsg.flatMap { extractVarintField($0, targetField: 6).map(Int.init) }
+                decoded = .scope(.cciWithSubrange, label: formatLineRangeLabel(name, startLine: startLine, endLine: endLine), targetUri: uri)
+            case 7: // RepositoryPathScopeItem: 1=repo_info, 2=relative_path, 3=is_dir
+                let relPath = nonEmpty(extractStringField(nested, targetField: 2))
+                decoded = .scope(.repositoryPath, label: relPath ?? "Repository path", targetUri: relPath)
+            case 8: // KnowledgeBaseScopeItem (slack): 1=document_id, 3=display_name, 6=url
+                let url = nonEmpty(extractStringField(nested, targetField: 6))
+                let label = nonEmpty(extractStringField(nested, targetField: 3))
+                    ?? nonEmpty(extractStringField(nested, targetField: 1))
+                    ?? "Slack"
+                decoded = .scope(.slack, label: label, targetUri: url)
+            case 9: // KnowledgeBaseScopeItem (github): 1=document_id, 3=display_name, 6=url
+                let url = nonEmpty(extractStringField(nested, targetField: 6))
+                let label = nonEmpty(extractStringField(nested, targetField: 3))
+                    ?? url.map { UserPromptCapsuleParser.formatLinkDisplayLabel($0) }
+                    ?? nonEmpty(extractStringField(nested, targetField: 1))
+                    ?? "GitHub"
+                decoded = .scope(.github, label: label, targetUri: url)
+            case 10: // FileLineRange: 1=absolute_uri, 2=start_line, 3=end_line
+                let uri = nonEmpty(extractStringField(nested, targetField: 1))
+                let startLine = extractVarintField(nested, targetField: 2).map(Int.init)
+                let endLine = extractVarintField(nested, targetField: 3).map(Int.init)
+                let base = uri.map(basenameFromUri) ?? "File"
+                let label = formatLineRangeLabel(base, startLine: startLine, endLine: endLine)
+                var target = uri
+                if let u = uri, let s = startLine, s > 0, !u.contains("#L") {
+                    if let e = endLine, e > s {
+                        target = "\(u)#L\(s)-\(e)"
+                    } else {
+                        target = "\(u)#L\(s)"
+                    }
+                }
+                decoded = .scope(.fileLineRange, label: label, targetUri: target)
+            case 11: // TextBlock: 1=content, 2=file_line_range (FileLineRange), 3=label, 4=display_label
+                let content = nonEmpty(extractStringField(nested, targetField: 1))
+                let rangeMsg = extractMessageField(nested, targetField: 2)
+                let fileUri = rangeMsg.flatMap { nonEmpty(extractStringField($0, targetField: 1)) }
+                let startLine = rangeMsg.flatMap { extractVarintField($0, targetField: 2).map(Int.init) }
+                let endLine = rangeMsg.flatMap { extractVarintField($0, targetField: 3).map(Int.init) }
+                let label = nonEmpty(extractStringField(nested, targetField: 3))
+                let displayLabel = nonEmpty(extractStringField(nested, targetField: 4))
+                let resolved = classifyTextBlockScope(label: label, content: content, fileUri: fileUri, startLine: startLine, endLine: endLine)
+                if let displayLabel, resolved.scopeKind == .mcpApp {
+                    decoded = .scope(.mcpApp, label: displayLabel, targetUri: resolved.targetUri, secondaryLabel: resolved.secondaryLabel)
+                } else {
+                    decoded = resolved
+                }
+            case 12: // KnowledgeBaseScopeItem (jira): 1=document_id, 3=display_name, 6=url
+                let url = nonEmpty(extractStringField(nested, targetField: 6))
+                let label = nonEmpty(extractStringField(nested, targetField: 3))
+                    ?? nonEmpty(extractStringField(nested, targetField: 1))
+                    ?? "Jira"
+                decoded = .scope(.jira, label: label, targetUri: url)
+            case 13: // KnowledgeBaseScopeItem (google_drive): 1=document_id, 3=display_name, 6=url
+                let url = nonEmpty(extractStringField(nested, targetField: 6))
+                let label = nonEmpty(extractStringField(nested, targetField: 3))
+                    ?? url.map { UserPromptCapsuleParser.formatLinkDisplayLabel($0) }
+                    ?? nonEmpty(extractStringField(nested, targetField: 1))
+                    ?? "Google Drive"
+                decoded = .scope(.googleDrive, label: label, targetUri: url)
+            case 14: // ConsoleLogScopeItem: 1=lines, 2=server_address
+                let addr = nonEmpty(extractStringField(nested, targetField: 2))
+                decoded = .scope(.consoleLog, label: addr.map { "console-logs (\($0))" } ?? "console-logs")
+            case 15: // DOMElementScopeItem: 1=tag_name, 2=outer_html, 3=id, 4=react_component_name
+                var parts: [String] = []
+                if let t = nonEmpty(extractStringField(nested, targetField: 1)) { parts.append(t) }
+                if let elId = nonEmpty(extractStringField(nested, targetField: 3)) { parts.append(elId) }
+                if let comp = nonEmpty(extractStringField(nested, targetField: 4)) { parts.append(comp) }
+                decoded = .scope(.domElement, label: parts.isEmpty ? "dom-element" : parts.joined(separator: ":"))
+            case 16: // RecipeScopeItem: 1=recipe_id, 2=title, 3=description, 4=system_prompt, 5=uri
+                let uri = nonEmpty(extractStringField(nested, targetField: 5))
+                let label = nonEmpty(extractStringField(nested, targetField: 2))
+                    ?? uri.map(basenameFromUri)
+                    ?? nonEmpty(extractStringField(nested, targetField: 1))
+                    ?? "Workflow"
+                decoded = .scope(.recipe, label: label, targetUri: uri)
+            case 17: // KnowledgeBaseScopeItem (knowledge): 1=document_id, 3=display_name, 6=url
+                let url = nonEmpty(extractStringField(nested, targetField: 6))
+                let label = nonEmpty(extractStringField(nested, targetField: 3))
+                    ?? nonEmpty(extractStringField(nested, targetField: 1))
+                    ?? "Knowledge"
+                decoded = .scope(.knowledge, label: label, targetUri: url)
+            case 18: // RuleScopeItem: 1=rule_path, 2=rule_name, 3=description
+                let path = nonEmpty(extractStringField(nested, targetField: 1))
+                let label = nonEmpty(extractStringField(nested, targetField: 2)) ?? path.map(basenameFromUri) ?? "Rule"
+                decoded = .scope(.rule, label: label, targetUri: path)
+            case 19: // McpResourceItem: 1=uri, 2=name, 3=description, 4=mime_type, 5=server_name, 6=title
+                let uri = nonEmpty(extractStringField(nested, targetField: 1))
+                let name = nonEmpty(extractStringField(nested, targetField: 2))
+                let server = nonEmpty(extractStringField(nested, targetField: 5))
+                let title = nonEmpty(extractStringField(nested, targetField: 6))
+                let fallbackName: String
+                if let server, let name {
+                    fallbackName = "\(server)/\(name)"
+                } else {
+                    fallbackName = name ?? uri ?? "MCP resource"
+                }
+                decoded = .scope(.mcpResource, label: title ?? fallbackName, targetUri: uri)
+            case 20: // BrowserPageScopeItem: 1=url, 2=title
+                let url = nonEmpty(extractStringField(nested, targetField: 1))
+                let label = nonEmpty(extractStringField(nested, targetField: 2))
+                    ?? url.map { UserPromptCapsuleParser.formatLinkDisplayLabel($0) }
+                    ?? "Browser page"
+                decoded = .scope(.browserPage, label: label, targetUri: url)
+            case 21: // BrowserCodeBlockScopeItem: 1=url, 2=title
+                let url = nonEmpty(extractStringField(nested, targetField: 1))
+                let label = nonEmpty(extractStringField(nested, targetField: 2)) ?? "browser:code-block"
+                decoded = .scope(.browserCodeBlock, label: label, targetUri: url)
+            case 22: // BrowserTextScopeItem: 1=url, 2=visible_text
+                let url = nonEmpty(extractStringField(nested, targetField: 1))
+                let preview = nonEmpty(extractStringField(nested, targetField: 2))
+                    .flatMap { $0.components(separatedBy: .newlines).first }
+                    .map { String($0.prefix(40)) }
+                decoded = .scope(.browserText, label: preview ?? "browser:text", targetUri: url)
+            case 23: // ConversationScopeItem: 1=id, 2=title
+                let id = nonEmpty(extractStringField(nested, targetField: 1))
+                let title = nonEmpty(extractStringField(nested, targetField: 2))
+                decoded = .scope(.conversation, label: title ?? id ?? "Conversation", targetUri: id.map { "conversation://\($0)" })
+            case 24: // UserActivityScopeItem: 1=id, 2=branch, 3=current
+                let id = nonEmpty(extractStringField(nested, targetField: 1))
+                let branch = nonEmpty(extractStringField(nested, targetField: 2))
+                decoded = .scope(.userActivity, label: branch ?? "current", targetUri: id)
+            case 25: // TerminalScopeItem: 1=process_id, 2=name, 3=last_command, 4=selectionContent
+                let name = nonEmpty(extractStringField(nested, targetField: 2))
+                    ?? nonEmpty(extractStringField(nested, targetField: 1))
+                    ?? "terminal"
+                let selection = nonEmpty(extractStringField(nested, targetField: 4))
+                    .map { $0.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .map { String($0.prefix(25)) }
+                let label = (selection?.isEmpty == false) ? "\(name): \(selection!)" : name
+                decoded = .scope(.terminal, label: label)
+            case 26: // McpPromptScopeItem: 1=server_name, 2=name, 3=description
+                let server = nonEmpty(extractStringField(nested, targetField: 1))
+                let name = nonEmpty(extractStringField(nested, targetField: 2))
+                let label: String
+                if let server, let name {
+                    label = "mcp:\(server):\(name)"
+                } else {
+                    label = name ?? "MCP prompt"
+                }
+                decoded = .scope(.mcpPrompt, label: label)
+            case 27: // SlashCommandScopeItem: 1=info (SlashCommandInfo: 1=name, 2=model_facing_text, 3=type[2=SKILL], 5=definition_path, 6=display_name)
+                let infoMsg = extractMessageField(nested, targetField: 1)
+                let name = infoMsg.flatMap { nonEmpty(extractStringField($0, targetField: 6)) ?? nonEmpty(extractStringField($0, targetField: 1)) }
+                    ?? "command"
+                let cmdType = infoMsg.flatMap { extractVarintField($0, targetField: 3).map(Int.init) } ?? 0
+                let isSkill = cmdType == 2
+                let kind: ContextScopeKind = isSkill ? .skill : .slashCommand
+                let display = isSkill
+                    ? (name.hasPrefix("/") ? String(name.dropFirst()) : name)
+                    : (name.hasPrefix("/") ? name : "/\(name)")
+                let uri = infoMsg.flatMap { nonEmpty(extractStringField($0, targetField: 5)) }
+                decoded = .scope(kind, label: display, targetUri: uri)
+            case 28: // DynamicContextScopeItem: 1=provider_label, 2=item_value, 3=item_label, 4=uri
+                let rawLabel = nonEmpty(extractStringField(nested, targetField: 3))
+                    ?? nonEmpty(extractStringField(nested, targetField: 2))
+                    ?? nonEmpty(extractStringField(nested, targetField: 1))
+                    ?? "Context"
+                let firstLine = rawLabel.components(separatedBy: .newlines).first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let uri = nonEmpty(extractStringField(nested, targetField: 4))
+                decoded = .scope(.dynamicContext, label: firstLine.isEmpty ? "Context" : firstLine, targetUri: uri)
+            case 29: // LinkScopeItem: 1=url, 2=title, 3=description, 4=display_label, 5=provider
+                let url = nonEmpty(extractStringField(nested, targetField: 1))
+                let label = nonEmpty(extractStringField(nested, targetField: 4))
+                    ?? nonEmpty(extractStringField(nested, targetField: 2))
+                    ?? url.map { UserPromptCapsuleParser.formatLinkDisplayLabel($0) }
+                    ?? "Link"
+                decoded = .scope(.link, label: label, targetUri: url)
+            case 30: // PluginScopeItem: 1=name, 2=display_name, 3=path, 4=logo
+                let name = nonEmpty(extractStringField(nested, targetField: 1))
+                let displayName = nonEmpty(extractStringField(nested, targetField: 2))
+                let path = nonEmpty(extractStringField(nested, targetField: 3))
+                let label = displayName ?? name ?? path.map(basenameFromUri) ?? "Plugin"
+                decoded = .scope(.plugin, label: label, targetUri: name.map { "customization://\($0)" } ?? path)
+            default:
+                break
+            }
+            if let decoded { return decoded }
+        }
+        return nil
     }
 
     private static func tryDecodeProtoImageData(

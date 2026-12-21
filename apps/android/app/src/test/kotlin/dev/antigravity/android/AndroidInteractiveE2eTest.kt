@@ -709,12 +709,16 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("btn-chat-more").performClick()
         composeRule.onNodeWithTag("chat-more-menu").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("chat-menu-overview").fetchSemanticsNodes().size)
-        composeRule.onNodeWithTag("chat-menu-rename").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-chat-overview").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-menu-pin").assertIsDisplayed()
-        composeRule.onNodeWithTag("chat-menu-archive").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-menu-rename").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-menu-export-summary").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-menu-sync-latest").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-menu-background-tasks").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-menu-copy-id").assertIsDisplayed()
         composeRule.onNodeWithText("Copy ID").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-chat-artifacts").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-menu-archive").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-menu-delete").assertIsDisplayed()
 
         // Removed legacy / verbose items must never reappear in the simplified chat header menu
         listOf(
@@ -726,6 +730,7 @@ class AndroidInteractiveE2eTest {
             "Rules & Skills",
             "Permissions",
             "Refresh Trajectory Steps",
+            "Background Tasks & Swarm",
         ).forEach { removedLabel ->
             assertEquals(
                 "Legacy menu item '$removedLabel' must not appear in simplified chat header menu",
@@ -734,8 +739,8 @@ class AndroidInteractiveE2eTest {
             )
         }
 
-        // Open Artifacts sheet directly from overflow menu
-        composeRule.onNodeWithTag("btn-chat-artifacts").performClick()
+        // Open Overview sheet directly from overflow menu
+        composeRule.onNodeWithTag("btn-chat-overview").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sheet-conversation-overview").assertIsDisplayed()
         composeRule.onNodeWithText("Artifacts").assertIsDisplayed()
@@ -6865,35 +6870,36 @@ class AndroidInteractiveE2eTest {
             composeRule.onAllNodesWithTag("project-header-ledger-svc").fetchSemanticsNodes().size,
         )
 
-        // 2. Long-press a conversation inside the pinned project -> shows Unpin Project + Pin This Conversation + Copy >
+        // 2. Long-press a conversation inside the pinned project -> opens anchored DropdownMenu (NOT bottom sheet)
         composeRule.onNodeWithTag("conversation-row-cas-flaky-settlement").performTouchInput { longClick() }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("context-menu-sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("action-rename").assertIsDisplayed()
-        composeRule.onNodeWithTag("action-pin").assertIsDisplayed()
-        composeRule.onNodeWithTag("action-pin-project").assertIsDisplayed()
-        composeRule.onNodeWithTag("action-unread").assertIsDisplayed()
-        composeRule.onNodeWithTag("action-copy").assertIsDisplayed()
-        composeRule.onNodeWithTag("action-archive").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("action-delete").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("home-row-context-menu").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("context-menu-sheet").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("chat-menu-pin").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-menu-unread").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-menu-rename").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-menu-export-summary").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-menu-copy-id").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-menu-archive").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-menu-delete").assertIsDisplayed()
 
-        // Expand Copy submenu -> verifies all 3 browser-aligned copy targets
-        composeRule.onNodeWithTag("action-copy").performScrollTo().performClick()
+        // Tap Copy ID -> posts "ID copied" feedback
+        composeRule.onNodeWithTag("chat-menu-copy-id").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("action-copy-name").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("action-copy-id").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("action-copy-project").performScrollTo().assertIsDisplayed()
+        assertEquals("ID copied", coordinator.currentActionFeedback.value?.textEn)
 
-        // Unpin Entire Project from conversation context sheet -> project returns to Projects
-        composeRule.onNodeWithTag("action-pin-project").performScrollTo().performClick()
+        // Unpin Entire Project from project header menu -> project returns to Projects
+        composeRule.onNodeWithTag("project-header-ledger-svc").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("project-menu-pin-ledger-svc").performClick()
         composeRule.waitForIdle()
         assertFalse(coordinator.isProjectPinned("ledger-svc"))
 
         // 3. Long-press running conversation -> exposes contextual Stop & Rename dialog
         composeRule.onNodeWithTag("conversation-row-cas-rate-limiter").performTouchInput { longClick() }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("action-stop").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("action-rename").performScrollTo().performClick()
+        composeRule.onNodeWithTag("chat-menu-stop").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-menu-rename").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("rename-dialog-input").performTextReplacement("Renamed Rate Limiter Task")
         composeRule.onNodeWithTag("rename-dialog-save").performClick()
@@ -6906,7 +6912,7 @@ class AndroidInteractiveE2eTest {
         // Stop active conversation from context menu
         composeRule.onNodeWithTag("conversation-row-cas-rate-limiter").performTouchInput { longClick() }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("action-stop").performScrollTo().performClick()
+        composeRule.onNodeWithTag("chat-menu-stop").performClick()
         composeRule.waitForIdle()
         assertEquals(
             CortexStepStatus.CANCELLED,
@@ -6916,7 +6922,7 @@ class AndroidInteractiveE2eTest {
         // 4. Delete requires explicit confirmation (Safety by Default)
         composeRule.onNodeWithTag("conversation-row-cas-upgrade-go").performTouchInput { longClick() }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("action-delete").performScrollTo().performClick()
+        composeRule.onNodeWithTag("chat-menu-delete").performClick()
         composeRule.waitForIdle()
         // Not deleted yet until confirmed
         assertTrue(coordinator.syncState.value.summaries.any { it.cascadeId == "cas-upgrade-go" })

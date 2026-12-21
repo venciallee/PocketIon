@@ -114,7 +114,7 @@ class UserPromptCapsuleParserTest {
         assertEquals(
             listOf(
                 PromptCapsule(PromptCapsuleKind.FILE, "AGENTS.md", "@AGENTS.md"),
-                PromptCapsule(PromptCapsuleKind.FOLDER, "shared/", "@shared/"),
+                PromptCapsule(PromptCapsuleKind.FOLDER, "shared", "@shared/"),
                 PromptCapsule(PromptCapsuleKind.SKILL, "go-testing", "Skill · go-testing"),
             ),
             parsed.remainingChips,
@@ -143,5 +143,45 @@ class UserPromptCapsuleParserTest {
             UserPromptCapsuleParser.leadingSlashCommandRanges("/plan /grill-me fix bug"),
         )
         assertTrue(UserPromptCapsuleParser.leadingSlashCommandRanges("/Users/dev/file").isEmpty())
+    }
+
+    @Test
+    fun classifiesAbsoluteUnixPathsAsFolderOrFileNeverSlashCommand() {
+        val folderParsed = UserPromptCapsuleParser.parse(
+            promptText = "检查一下 @[/Users/dev/Downloads/sample-folder] 里的文件",
+        )
+        assertTrue(folderParsed.hasInlineCapsules)
+        val folderCapsule = folderParsed.segments.filterIsInstance<UserPromptInlineSegment.Capsule>().single().capsule
+        assertEquals(PromptCapsuleKind.FOLDER, folderCapsule.kind)
+        assertEquals("sample-folder", folderCapsule.label)
+
+        val fileParsed = UserPromptCapsuleParser.parse(
+            promptText = "查看 @[/Users/dev/Downloads/sample-folder/Main.kt]",
+        )
+        val fileCapsule = fileParsed.segments.filterIsInstance<UserPromptInlineSegment.Capsule>().single().capsule
+        assertEquals(PromptCapsuleKind.FILE, fileCapsule.kind)
+        assertEquals("Main.kt", fileCapsule.label)
+    }
+
+    @Test
+    fun preservesExactInlineOrderFromStructuredUserInputItems() {
+        val items = listOf(
+            UserInputItem.text("Check "),
+            UserInputItem.scope(ContextScopeKind.DIRECTORY, "sample-folder", targetUri = "/Users/dev/Downloads/sample-folder"),
+            UserInputItem.text(" and "),
+            UserInputItem.scope(ContextScopeKind.FILE_LINE_RANGE, "Main.kt #L10-25", targetUri = "/Users/dev/Main.kt#L10-25"),
+            UserInputItem.text(" using "),
+            UserInputItem.scope(ContextScopeKind.SKILL, "go-testing"),
+        )
+        val parsed = UserPromptCapsuleParser.parse(
+            promptText = "Check @[/Users/dev/Downloads/sample-folder] and Main.kt using go-testing",
+            userInputItems = items,
+        )
+        assertTrue(parsed.hasInlineCapsules)
+        assertEquals(6, parsed.segments.size)
+        val capsules = parsed.segments.filterIsInstance<UserPromptInlineSegment.Capsule>().map { it.capsule }
+        assertEquals(listOf(PromptCapsuleKind.FOLDER, PromptCapsuleKind.FILE, PromptCapsuleKind.SKILL), capsules.map { it.kind })
+        assertEquals(listOf("sample-folder", "Main.kt #L10-25", "go-testing"), capsules.map { it.label })
+        assertEquals("Check @sample-folder and @Main.kt #L10-25 using @go-testing", parsed.accessibilityText)
     }
 }

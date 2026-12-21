@@ -1731,29 +1731,34 @@ final class AntigravityInteractiveUITests: XCTestCase {
             app.buttons["chat-diff-pill"].exists,
             "UE v3 chat header must not show standalone +128/-14 nav diff pill"
         )
-        // UE v3 Simple: the overflow button is `btn-chat-more-menu` and opens the custom
-        // `chat-more-menu-popover`; each row carries a stable `chat-menu-*` identifier.
+        // UE v4: the overflow button is `btn-chat-more-menu` and opens a native SwiftUI `Menu`
+        // (`UIMenu` exposes each action row by its visible label rather than `.accessibilityIdentifier`).
         let chatMoreButton = app.buttons[PocketIonAccessibilityID.ChatMenu.moreButton]
         XCTAssertTrue(
             chatMoreButton.waitForExistence(timeout: 5),
             "Chat header must expose top-right overflow menu button"
         )
         chatMoreButton.tap()
-        let chatMenuPopover = app.descendants(matching: .any)[PocketIonAccessibilityID.ChatMenu.popover].firstMatch
-        XCTAssertTrue(chatMenuPopover.waitForExistence(timeout: 4), "Tapping ••• must open the chat overflow popover")
-        let renameMenuItem = app.buttons[PocketIonAccessibilityID.ChatMenu.rename]
-        let pinMenuItem = app.buttons[PocketIonAccessibilityID.ChatMenu.pin]
-        let archiveMenuItem = app.buttons[PocketIonAccessibilityID.ChatMenu.archive]
-        let copyIdMenuItem = app.buttons[PocketIonAccessibilityID.ChatMenu.copyId]
+        let renameMenuItem = app.buttons["Rename"].firstMatch
+        let pinButton = app.buttons["Pin"].firstMatch
+        let unpinButton = app.buttons["Unpin"].firstMatch
+        let archiveButton = app.buttons["Archive"].firstMatch
+        let unarchiveButton = app.buttons["Unarchive"].firstMatch
+        let copyIdMenuItem = app.buttons["Copy ID"].firstMatch
+        let backgroundTasksMenuItem = app.buttons["Background tasks"].firstMatch
+        let deleteMenuItem = app.buttons["Delete"].firstMatch
         XCTAssertTrue(
             renameMenuItem.waitForExistence(timeout: 4),
             "Chat overflow menu must include Rename"
         )
-        XCTAssertTrue(pinMenuItem.exists, "Chat overflow menu must include Pin/Unpin")
-        XCTAssertTrue(archiveMenuItem.exists, "Chat overflow menu must include Archive/Unarchive")
+        XCTAssertTrue(pinButton.exists || unpinButton.exists, "Chat overflow menu must include Pin/Unpin")
+        XCTAssertTrue(archiveButton.exists || unarchiveButton.exists, "Chat overflow menu must include Archive/Unarchive")
         XCTAssertTrue(copyIdMenuItem.exists, "Chat overflow menu must include concise single-line Copy ID")
-        XCTAssertEqual(copyIdMenuItem.label, "Copy ID", "Copy ID row must keep its concise single-line title")
+        XCTAssertTrue(backgroundTasksMenuItem.exists, "Chat overflow menu must include Background tasks")
+        XCTAssertTrue(deleteMenuItem.exists, "Chat overflow menu must include Delete")
         for removedTitle in [
+            "Artifacts",
+            "Background Tasks & Swarm",
             "Conversation Overview",
             "Copy Conversation ID",
             "Start Voice Mode",
@@ -1764,36 +1769,33 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Refresh Trajectory Steps",
         ] {
             XCTAssertFalse(
-                chatMenuPopover.buttons[removedTitle].exists,
-                "Simplified chat overflow menu must not contain '\(removedTitle)'"
+                app.buttons[removedTitle].exists,
+                "Unified chat overflow menu must not contain '\(removedTitle)'"
             )
         }
-        // Toggle Pin -> reopen menu and verify it flips to Unpin, then open Artifacts (first row of `•••`) and close cleanly
-        if pinMenuItem.label == "Pin" {
-            pinMenuItem.tap()
+        // Toggle Pin -> reopen menu and verify it flips to Unpin, then open Overview (first row of `•••`) and close cleanly
+        if pinButton.exists {
+            pinButton.tap()
             XCTAssertTrue(waitForNonExistence(renameMenuItem, timeout: 3))
             chatMoreButton.tap()
-            XCTAssertTrue(pinMenuItem.waitForExistence(timeout: 4))
-            // Poll the live label: an NSPredicate expectation on an XCUIElement can miss the
-            // change and time out even though the menu already shows "Unpin" (Batch #37).
             XCTAssertTrue(
-                waitForLabel(of: pinMenuItem, toEqual: "Unpin", timeout: 4),
-                "Tapping Pin in chat overflow menu must flip the action to Unpin (saw: \(pinMenuItem.label))"
+                unpinButton.waitForExistence(timeout: 4),
+                "Tapping Pin in chat overflow menu must flip the action to Unpin"
             )
         }
-        let artifactsMenuItem = app.buttons[PocketIonAccessibilityID.ChatMenu.artifacts]
+        let overviewMenuItem = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Overview")).firstMatch
         XCTAssertTrue(
-            artifactsMenuItem.waitForExistence(timeout: 4),
-            "Artifacts entry must be the first row of the chat overflow menu"
+            overviewMenuItem.waitForExistence(timeout: 4),
+            "Overview entry must be the first row of the chat overflow menu"
         )
-        artifactsMenuItem.tap()
-        let artifactsSheet = app.descendants(matching: .any)["sheet_conversation_overview"].firstMatch
+        overviewMenuItem.tap()
+        let overviewSheet = app.descendants(matching: .any)["sheet_conversation_overview"].firstMatch
         XCTAssertTrue(
-            artifactsSheet.waitForExistence(timeout: 5),
-            "Opening Artifacts must present sheet_conversation_overview"
+            overviewSheet.waitForExistence(timeout: 5),
+            "Opening Overview must present sheet_conversation_overview"
         )
         app.buttons["btn-close-overview"].firstMatch.tap()
-        XCTAssertTrue(waitForNonExistence(artifactsSheet, timeout: 4))
+        XCTAssertTrue(waitForNonExistence(overviewSheet, timeout: 4))
 
         performEdgeSwipeBack(in: app)
         XCTAssertTrue(

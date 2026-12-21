@@ -38,9 +38,11 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.IndeterminateCheckBox
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.WrapText
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -562,6 +564,10 @@ private fun PocketIonMarkdownBlockItem(
                 catalogId = block.catalogId,
                 title = block.title,
             )
+        }
+
+        is MarkdownBlock.CredentialCard -> {
+            PocketIonMarkdownCredentialCard(card = block)
         }
 
         is MarkdownBlock.Image -> {
@@ -1597,6 +1603,7 @@ private fun buildPocketIonInlineAnnotatedString(
                 }
                 is MarkdownInline.Link -> {
                     val plainLabel = node.plainText.ifBlank { node.destination }
+                    val linkKind = dev.antigravity.shared.markdown.MarkdownLinkKind.detect(node.destination)
                     if (AntigravityMarkdownParser.isGitHubPullRequestUrl(node.destination)) {
                         appendInlineContent(
                             id = GITHUB_PR_INLINE_ICON_ID,
@@ -1609,7 +1616,8 @@ private fun buildPocketIonInlineAnnotatedString(
                             styles = TextLinkStyles(
                                 style = SpanStyle(
                                     color = linkColor,
-                                    textDecoration = TextDecoration.Underline,
+                                    fontWeight = if (linkKind.isSpecialPill) FontWeight.Medium else null,
+                                    textDecoration = if (linkKind.isSpecialPill) TextDecoration.None else TextDecoration.Underline,
                                 ),
                             ),
                             linkInteractionListener = { onLinkClick(node.destination, plainLabel) },
@@ -1644,6 +1652,16 @@ private fun buildPocketIonInlineAnnotatedString(
                         ),
                     )
                     append(node.label)
+                    pop()
+                }
+                is MarkdownInline.ChatMention -> {
+                    pushStyle(
+                        SpanStyle(
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.accentPeriwinkle,
+                        ),
+                    )
+                    append(node.plainText)
                     pop()
                 }
             }
@@ -1787,3 +1805,106 @@ private fun estimateMarkdownBlockLines(blocks: List<MarkdownBlock>): Int =
             else -> 1
         }
     }
+
+@Composable
+internal fun PocketIonMarkdownCredentialCard(
+    card: MarkdownBlock.CredentialCard,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val displayTitle = card.label?.takeIf { it.isNotBlank() }
+        ?: card.envVar?.takeIf { it.isNotBlank() }
+        ?: card.pluginId?.takeIf { it.isNotBlank() }
+        ?: card.kind
+    val metadataRows = remember(card) {
+        buildList {
+            card.envVar?.takeIf { it.isNotBlank() }?.let { add("ENV" to it) }
+            card.pluginId?.takeIf { it.isNotBlank() }?.let { add("Plugin" to it) }
+            card.allowedHosts?.takeIf { it.isNotBlank() }?.let { add("Hosts" to it) }
+            card.headerName?.takeIf { it.isNotBlank() }?.let { header ->
+                val formatted = card.headerPrefix?.takeIf { it.isNotBlank() }?.let { "$it $header" } ?: header
+                add("Header" to formatted)
+            }
+            card.location?.takeIf { it.isNotBlank() }?.let { add("Location" to it) }
+            card.projectId?.takeIf { it.isNotBlank() }?.let { add("Project" to it) }
+        }
+    }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(style.radii.card),
+        color = colors.surfaceCard,
+        border = BorderStroke(1.dp, colors.cardBorder),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                AntigravityIconBadge(
+                    icon = Icons.Rounded.Lock,
+                    tone = AntigravityIconTone.AMBER,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = displayTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colors.inkReading,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = card.kind.uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = colors.inkSecondary,
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = colors.surfaceWell,
+                ) {
+                    Text(
+                        text = "Read-only",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.inkSecondary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+            card.reason?.takeIf { it.isNotBlank() }?.let { reason ->
+                Text(
+                    text = reason,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.inkSecondary,
+                )
+            }
+            if (metadataRows.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    metadataRows.forEach { (key, value) ->
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = key,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.inkMuted,
+                            )
+                            Text(
+                                text = value,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = colors.inkReading,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

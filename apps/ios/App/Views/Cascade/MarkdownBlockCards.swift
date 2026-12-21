@@ -1422,3 +1422,93 @@ internal struct MarkdownMathBlockCardView: View {
         )
     }
 }
+
+// MARK: - `<credential-card>` Read-Only Native Card
+
+internal struct MarkdownCredentialCardView: View {
+    let data: MarkdownCredentialCardData
+    @Environment(\.appLanguage) private var lang
+
+    private var displayTitle: String {
+        if let label = data.label, !label.isEmpty { return label }
+        if let envVar = data.envVar, !envVar.isEmpty { return envVar }
+        if let pluginId = data.pluginId, !pluginId.isEmpty { return pluginId }
+        return data.kind
+    }
+
+    private var metadataChips: [(key: String, value: String)] {
+        var rows: [(String, String)] = []
+        if let envVar = data.envVar { rows.append(("ENV", envVar)) }
+        if let pluginId = data.pluginId { rows.append(("Plugin", pluginId)) }
+        if let hosts = data.allowedHosts { rows.append(("Hosts", hosts)) }
+        if let header = data.headerName {
+            let formatted = data.headerPrefix.map { "\($0) \(header)" } ?? header
+            rows.append(("Header", formatted))
+        }
+        if let location = data.location { rows.append(("Location", location)) }
+        if let projectId = data.projectId { rows.append(("Project", projectId)) }
+        return rows
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+            HStack(spacing: PocketIonSpacing.s10) {
+                AntigravityIconBadge(systemName: "key.fill", tone: .amber)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(displayTitle)
+                        .pocketIonFont(.calloutSemibold)
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .lineLimit(2)
+
+                    Text(data.kind.uppercased())
+                        .pocketIonFont(.monoSmall)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                }
+
+                Spacer(minLength: 4)
+
+                Text(lang.t("Read-only", "只读"))
+                    .pocketIonFont(.caption2Bold)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(AntigravityTheme.surfaceWell, in: Capsule())
+            }
+
+            if let reason = data.reason, !reason.isEmpty {
+                Text(reason)
+                    .pocketIonFont(.footnote)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !metadataChips.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(metadataChips.enumerated()), id: \.offset) { _, row in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(row.key)
+                                .pocketIonFont(.caption2Bold)
+                                .foregroundStyle(AntigravityTheme.inkMuted)
+                                .frame(minWidth: 52, alignment: .leading)
+                            Text(row.value)
+                                .pocketIonFont(.monoSmall)
+                                .foregroundStyle(AntigravityTheme.inkReading)
+                                .lineLimit(2)
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(PocketIonSpacing.s12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AntigravityTheme.surfaceCard)
+        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
+        )
+    }
+}

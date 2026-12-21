@@ -1037,28 +1037,39 @@ public struct TurnDiffReviewViewController: View {
 
             // Stable `Menu` anchor (zero dynamic `.id` / `.animation` per SKILL.md §4)
             Menu {
-                Button {
-                    AntigravityHaptics.selection()
-                    presentedSheet = .file(file)
-                } label: {
-                    Label(lang.t("Open file", "打开文件"), systemImage: "arrow.up.right")
-                }
+                Section {
+                    Button {
+                        AntigravityHaptics.selection()
+                        presentedSheet = .file(file)
+                    } label: {
+                        Label(lang.t("Open file", "打开文件"), systemImage: "arrow.up.right")
+                    }
 
-                Button {
-                    AntigravityHaptics.selection()
-                    #if canImport(UIKit)
-                    UIPasteboard.general.string = file.displayPath
-                    #endif
-                } label: {
-                    Label(lang.t("Copy path", "复制路径"), systemImage: "doc.on.doc")
+                    Button {
+                        AntigravityHaptics.selection()
+                        #if canImport(UIKit)
+                        UIPasteboard.general.string = file.displayPath
+                        #endif
+                        store.postActionFeedback(
+                            ActionFeedback(
+                                kind: .general,
+                                textEn: "Path copied",
+                                textZh: "已复制路径",
+                                tone: .success
+                            )
+                        )
+                    } label: {
+                        Label(lang.t("Copy path", "复制路径"), systemImage: "doc.on.doc")
+                    }
                 }
 
                 if canRevert(file) {
-                    Divider()
-                    Button(role: .destructive) {
-                        revertTarget = file
-                    } label: {
-                        Label(lang.t("Revert file", "还原此文件"), systemImage: "arrow.uturn.backward")
+                    Section {
+                        Button(role: .destructive) {
+                            revertTarget = file
+                        } label: {
+                            Label(lang.t("Revert file", "还原此文件"), systemImage: "arrow.uturn.backward")
+                        }
                     }
                 }
             } label: {

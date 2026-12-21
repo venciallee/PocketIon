@@ -845,12 +845,14 @@ public struct StepMediaAttachment: Codable, Equatable, Hashable, Sendable, Ident
                 appendMentionIfMissing(mention)
             }
         }
-        if mergedMedia == remote.attachedMedia && mergedMentions == remote.attachedMentions {
+        let mergedItems = remote.userInputItems.isEmpty ? local.userInputItems : remote.userInputItems
+        if mergedMedia == remote.attachedMedia && mergedMentions == remote.attachedMentions && mergedItems == remote.userInputItems {
             return remote
         }
         var copy = remote
         copy.attachedMedia = mergedMedia
         copy.attachedMentions = mergedMentions
+        copy.userInputItems = mergedItems
         return copy
     }
 
@@ -1103,6 +1105,7 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
     public var status: CortexStepStatus
     public var createdAt: Date
     public var userInput: String?
+    public var userInputItems: [UserInputItem]
     public var attachedMentions: [String]
     public var attachedMedia: [StepMediaAttachment]
     public var isQueuedInOutbox: Bool
@@ -1166,6 +1169,7 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         status: CortexStepStatus,
         createdAt: Date = Date(),
         userInput: String? = nil,
+        userInputItems: [UserInputItem] = [],
         attachedMentions: [String] = [],
         attachedMedia: [StepMediaAttachment] = [],
         isQueuedInOutbox: Bool = false,
@@ -1211,6 +1215,7 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         self.status = status
         self.createdAt = createdAt
         self.userInput = userInput
+        self.userInputItems = userInputItems
         self.attachedMentions = attachedMentions
         self.attachedMedia = attachedMedia
         self.isQueuedInOutbox = isQueuedInOutbox
@@ -1252,7 +1257,7 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case cascadeId, stepIndex, type, status, createdAt, userInput, attachedMentions, attachedMedia, isQueuedInOutbox, deliveryStrategy
+        case cascadeId, stepIndex, type, status, createdAt, userInput, userInputItems, attachedMentions, attachedMedia, isQueuedInOutbox, deliveryStrategy
         case plannerResponse, taskBoundary, runCommand, codeAction, viewFile, search, errorMessage, errorIsBenign, requestedInteraction
         case recordedExecutionMode, recordedModelId, subagent, dynamicWorkflow, swarmBoard, mcpToolCall
         case voiceSummary, rawTypeName, fallbackSummary, sourceTrajectoryId, sourceStepIndex
@@ -1269,6 +1274,7 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         self.status = (try? c.decode(CortexStepStatus.self, forKey: .status)) ?? .unspecified
         self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         self.userInput = try c.decodeIfPresent(String.self, forKey: .userInput)
+        self.userInputItems = try c.decodeIfPresent([UserInputItem].self, forKey: .userInputItems) ?? []
         self.attachedMentions = try c.decodeIfPresent([String].self, forKey: .attachedMentions) ?? []
         self.attachedMedia = try c.decodeIfPresent([StepMediaAttachment].self, forKey: .attachedMedia) ?? []
         self.isQueuedInOutbox = try c.decodeIfPresent(Bool.self, forKey: .isQueuedInOutbox) ?? false
@@ -1595,7 +1601,7 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         switch type {
         case .userInput:
             let hasText = !(userInput ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            return hasText || !attachedMentions.isEmpty || !attachedMedia.isEmpty
+            return hasText || !userInputItems.isEmpty || !attachedMentions.isEmpty || !attachedMedia.isEmpty
         case .plannerResponse, .notifyUser:
             let hasResponse = !(plannerResponse?.response ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let hasThinking = !(plannerResponse?.thinking ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1635,7 +1641,7 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         switch type {
         case .userInput:
             let hasText = !(userInput ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            return hasText || !attachedMentions.isEmpty || !attachedMedia.isEmpty
+            return hasText || !userInputItems.isEmpty || !attachedMentions.isEmpty || !attachedMedia.isEmpty
         case .plannerResponse, .notifyUser:
             let hasResponse = !(plannerResponse?.response ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let hasThinking = !(plannerResponse?.thinking ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

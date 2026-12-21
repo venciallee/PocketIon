@@ -2273,7 +2273,7 @@ public struct AgentsSidebarDrawerPanelView: View {
     @State private var renameTargetRow: DrawerConversationRow? = nil
     @State private var renameDraftTitle: String = ""
     @State private var deleteTargetRow: DrawerConversationRow? = nil
-    @State private var copiedFeedbackMessage: String? = nil
+    // Copy feedback is routed to the app-level PocketIonToast host via store.postActionFeedback.
     @State private var stickyTracker = DrawerStickyTracker()
     @State private var preloadCoalescer = DrawerScrollPreloadCoalescer()
     @State private var sideEffectState = DrawerPanelSideEffectState()
@@ -3325,17 +3325,14 @@ public struct AgentsSidebarDrawerPanelView: View {
         #if canImport(UIKit)
         UIPasteboard.general.string = trimmed
         #endif
-        sideEffectState.copiedFeedbackTask?.cancel()
-        withAnimation(.easeOut(duration: 0.16)) {
-            copiedFeedbackMessage = lang.t("Copied \(label)", "已复制\(label)")
-        }
-        sideEffectState.copiedFeedbackTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(1600))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeIn(duration: 0.18)) {
-                copiedFeedbackMessage = nil
-            }
-        }
+        store.postActionFeedback(
+            ActionFeedback(
+                kind: .general,
+                textEn: "Copied \(label)",
+                textZh: "已复制\(label)",
+                tone: .success
+            )
+        )
     }
 
     private func computeStructuralScopeKey() -> Int {
@@ -3852,33 +3849,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                 .ignoresSafeArea(edges: .vertical)
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
-        .overlay(alignment: .bottom) {
-            if let message = copiedFeedbackMessage {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.statusDone)
-                    Text(message)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.textPrimary)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(
-                    Capsule()
-                        .fill(AntigravityTheme.surfacePopover)
-                )
-                .overlay(
-                    Capsule()
-                        .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-                )
-                .shadow(color: AntigravityTheme.glassShadow, radius: 12, x: 0, y: 4)
-                .padding(.bottom, 64)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .accessibilityIdentifier("drawer-copy-toast")
-            }
-        }
+
         .alert(
             lang.t("Rename Conversation", "重命名会话"),
             isPresented: Binding(
@@ -4838,121 +4809,59 @@ public struct AgentsSidebarDrawerPanelView: View {
         .padding(.leading, outerLeading)
         .padding(.trailing, PocketIonSpacing.s10)
         .contextMenu {
-            let showProjectPinSplit = row.projectId != nil && store.displayOptions.groupBy == .project
-            Button {
-                store.togglePinCascade(row.id)
-            } label: {
-                let pinTitle: String = {
-                    if showProjectPinSplit {
-                        return row.isPinned
-                            ? lang.t("Unpin this conversation", "取消置顶此会话")
-                            : lang.t("Pin this conversation", "置顶此会话")
-                    }
-                    return row.isPinned ? lang.t("Unpin", "取消置顶") : lang.t("Pin", "置顶")
-                }()
-                Label(pinTitle, systemImage: row.isPinned ? "pin.slash" : "pin")
-            }
-
-            if showProjectPinSplit, let projectId = row.projectId {
-                let isProjectPinned = store.isProjectPinned(projectId)
-                Button {
-                    withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                        store.toggleProjectPinnedPersisted(projectId)
-                    }
-                } label: {
-                    Label(
-                        isProjectPinned
-                            ? lang.t("Unpin project", "取消置顶项目")
-                            : lang.t("Pin entire project", "置顶整个项目"),
-                        systemImage: isProjectPinned ? "pin.slash" : "pin"
-                    )
-                }
-            }
-
-            Button {
-                renameDraftTitle = row.title
-                renameTargetRow = row
-            } label: {
-                Label(lang.t("Rename", "重命名"), systemImage: "pencil")
-            }
-
-            Button {
-                store.toggleUnreadCascade(row.id)
-            } label: {
-                Label(
-                    row.isUnread ? lang.t("Mark as read", "标为已读") : lang.t("Mark as unread", "标为未读"),
-                    systemImage: "circle.inset.filled"
-                )
-            }
-
-            Button {
-                let summary = store.summaries.first(where: { $0.cascadeId == row.id })
-                let markdown = ConversationSummaryExportBuilder.markdown(
-                    for: summary,
-                    fallbackTitle: row.title,
-                    projectName: row.projectDisplayName,
-                    language: lang,
-                    store: store
-                )
-                #if canImport(UIKit)
-                ConversationSummaryExportBuilder.presentShareSheet(markdown: markdown)
-                #else
-                copyTextWithToast(markdown, label: lang.t("summary", "摘要"))
-                #endif
-            } label: {
-                Label(lang.t("Export summary", "导出摘要"), systemImage: "square.and.arrow.up")
-            }
-
-            Divider()
-
-            Menu {
-                Button {
-                    copyTextWithToast(row.title, label: lang.t("conversation name", "会话名称"))
-                } label: {
-                    Label(lang.t("Conversation Name", "会话名称"), systemImage: "text.quote")
-                }
-
-                Button {
-                    copyTextWithToast(row.id, label: lang.t("conversation ID", "会话 ID"))
-                } label: {
-                    Label(lang.t("Conversation ID", "会话 ID"), systemImage: "number")
-                }
-
-                if let projectName = row.projectDisplayName, !projectName.isEmpty {
-                    Button {
-                        copyTextWithToast(projectName, label: lang.t("project name", "项目名称"))
-                    } label: {
-                        Label(lang.t("Project Name", "项目名称"), systemImage: "folder")
-                    }
-                }
-            } label: {
-                Label(lang.t("Copy", "复制"), systemImage: "doc.on.doc")
-            }
-
-            Divider()
-
-            if row.isActive {
-                Button {
+            let menuGroups = ConversationMenuModel.build(
+                surface: .list,
+                conversation: ConversationMenuConversationState(
+                    cascadeId: row.id,
+                    isRunning: row.isActive,
+                    isPinned: row.isPinned,
+                    isUnread: row.isUnread,
+                    isArchived: row.isArchived
+                ),
+                host: store.activeHost
+            )
+            ConversationMenuView(
+                groups: menuGroups,
+                isChinese: lang == .zhHans,
+                onStop: {
                     store.stopCascadeStreaming(row.id)
-                } label: {
-                    Label(lang.t("Stop", "停止"), systemImage: "stop.circle")
+                },
+                onPinToggle: {
+                    store.togglePinCascade(row.id)
+                },
+                onUnreadToggle: {
+                    store.toggleUnreadCascade(row.id)
+                },
+                onRename: {
+                    renameDraftTitle = row.title
+                    renameTargetRow = row
+                },
+                onExportSummary: {
+                    let summary = store.summaries.first(where: { $0.cascadeId == row.id })
+                    let markdown = ConversationSummaryExportBuilder.markdown(
+                        for: summary,
+                        fallbackTitle: row.title,
+                        projectName: row.projectDisplayName,
+                        language: lang,
+                        store: store
+                    )
+                    #if canImport(UIKit)
+                    ConversationSummaryExportBuilder.presentShareSheet(markdown: markdown)
+                    #endif
+                },
+                onCopyID: {
+                    #if canImport(UIKit)
+                    UIPasteboard.general.string = row.id
+                    #endif
+                    store.notifyConversationIdCopied(row.id)
+                },
+                onArchiveToggle: {
+                    store.setCascadeArchived(row.id, isArchived: !row.isArchived)
+                },
+                onDelete: {
+                    deleteTargetRow = row
                 }
-            }
-
-            Button {
-                store.setCascadeArchived(row.id, isArchived: !row.isArchived)
-            } label: {
-                Label(
-                    row.isArchived ? lang.t("Unarchive", "取消归档") : lang.t("Archive", "归档"),
-                    systemImage: row.isArchived ? "tray.and.arrow.up" : "archivebox"
-                )
-            }
-
-            Button(role: .destructive) {
-                deleteTargetRow = row
-            } label: {
-                Label(lang.t("Delete", "删除"), systemImage: "trash")
-            }
+            )
         } preview: {
             drawerConversationPreviewCard(for: row)
         }

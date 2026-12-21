@@ -611,6 +611,7 @@ extension AntigravityRPCClient {
                 appendDecodedMediaObject(mediaObj, idx: idx)
             }
         }
+        var userInputItems: [UserInputItem] = []
         var recordedMode: CascadeExecutionMode?
         var recordedModelId: String?
         var decodedClientMessageId: String? = nonEmptyString(obj["clientMessageId"]?.stringValue)
@@ -647,101 +648,18 @@ extension AntigravityRPCClient {
                 ?? nonEmptyString(uiObj["message"]?.stringValue)
                 ?? nonEmptyString(itemsJoined)
             if let itemArr = uiObj["items"]?.arrayValue {
-                func addChip(_ raw: String?, prefix: String = "@") {
-                    guard let trimmed = nonEmptyString(raw)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                          !trimmed.isEmpty else { return }
-                    let chip = (!prefix.isEmpty && !trimmed.hasPrefix(prefix) && !trimmed.hasPrefix("@") && !trimmed.hasPrefix("/"))
-                        ? "\(prefix)\(trimmed)"
-                        : trimmed
-                    if !mentions.contains(chip) { mentions.append(chip) }
-                }
                 for item in itemArr {
-                    guard let innerItem = item.objectValue?["item"]?.objectValue else { continue }
-                    if let fileObj = innerItem["file"]?.objectValue {
-                        if let fileLabel = nonEmptyString(fileObj["label"]?.stringValue) {
-                            if !mentions.contains(fileLabel) { mentions.append(fileLabel) }
-                        } else if let uri = nonEmptyString(fileObj["absoluteUri"]?.stringValue)
-                            ?? nonEmptyString(fileObj["absolute_uri"]?.stringValue) {
-                            let base = (uri.replacingOccurrences(of: "file://", with: "") as NSString).lastPathComponent
-                            addChip(base, prefix: "@")
-                        }
+                    guard let itemObj = item.objectValue else { continue }
+                    if let rawText = itemObj["text"]?.stringValue ?? itemObj["chunk"]?.objectValue?["text"]?.stringValue,
+                       !rawText.isEmpty {
+                        userInputItems.append(.text(rawText))
                     }
-                    if let dirObj = innerItem["directory"]?.objectValue,
-                       let uri = nonEmptyString(dirObj["absoluteUri"]?.stringValue)
-                        ?? nonEmptyString(dirObj["absolute_uri"]?.stringValue) {
-                        let base = (uri.replacingOccurrences(of: "file://", with: "") as NSString).lastPathComponent
-                        addChip(base, prefix: "@")
-                    }
-                    if let ruleObj = innerItem["rule"]?.objectValue {
-                        let pathLast = (nonEmptyString(ruleObj["rulePath"]?.stringValue)
-                            ?? nonEmptyString(ruleObj["rule_path"]?.stringValue))
-                            .map { ($0 as NSString).lastPathComponent }
-                        let ruleLabel = nonEmptyString(ruleObj["ruleName"]?.stringValue)
-                            ?? nonEmptyString(ruleObj["rule_name"]?.stringValue)
-                            ?? pathLast
-                        addChip(ruleLabel, prefix: "@")
-                    }
-                    if let convObj = innerItem["conversation"]?.objectValue {
-                        addChip(nonEmptyString(convObj["title"]?.stringValue) ?? nonEmptyString(convObj["id"]?.stringValue), prefix: "@")
-                    }
-                    if let pluginObj = innerItem["plugin"]?.objectValue {
-                        let pluginLabel = nonEmptyString(pluginObj["displayName"]?.stringValue)
-                            ?? nonEmptyString(pluginObj["display_name"]?.stringValue)
-                            ?? nonEmptyString(pluginObj["name"]?.stringValue)
-                            ?? nonEmptyString(pluginObj["path"]?.stringValue)
-                        addChip(pluginLabel, prefix: "@")
-                    }
-                    if let slashObj = (innerItem["slashCommand"] ?? innerItem["slash_command"])?.objectValue {
-                        let infoObj = slashObj["info"]?.objectValue
-                        let cmdLabel = nonEmptyString(infoObj?["displayName"]?.stringValue)
-                            ?? nonEmptyString(infoObj?["display_name"]?.stringValue)
-                            ?? nonEmptyString(infoObj?["name"]?.stringValue)
-                        addChip(cmdLabel, prefix: "/")
-                    }
-                    if let termObj = innerItem["terminal"]?.objectValue {
-                        let termLabel = nonEmptyString(termObj["name"]?.stringValue)
-                            ?? nonEmptyString(termObj["processId"]?.stringValue)
-                            ?? nonEmptyString(termObj["process_id"]?.stringValue)
-                        addChip(termLabel, prefix: "@")
-                    }
-                    if let rangeObj = (innerItem["fileLineRange"] ?? innerItem["file_line_range"])?.objectValue,
-                       let uri = nonEmptyString(rangeObj["absoluteUri"]?.stringValue)
-                        ?? nonEmptyString(rangeObj["absolute_uri"]?.stringValue) {
-                        let base = (uri.replacingOccurrences(of: "file://", with: "") as NSString).lastPathComponent
-                        let startLine = rangeObj["startLine"]?.intValue ?? rangeObj["start_line"]?.intValue
-                        let endLine = rangeObj["endLine"]?.intValue ?? rangeObj["end_line"]?.intValue
-                        let formatted: String
-                        if let s = startLine, let e = endLine, e > s {
-                            formatted = "\(base):\(s)-\(e)"
-                        } else if let s = startLine {
-                            formatted = "\(base):\(s)"
-                        } else {
-                            formatted = base
-                        }
-                        if !formatted.isEmpty && !mentions.contains(formatted) { mentions.append(formatted) }
-                    }
-                    if let textBlockObj = (innerItem["textBlock"] ?? innerItem["text_block"])?.objectValue,
-                       let label = nonEmptyString(textBlockObj["label"]?.stringValue),
-                       !mentions.contains(label) {
-                        mentions.append(label)
-                    }
-                    if let driveObj = (innerItem["googleDrive"] ?? innerItem["google_drive"])?.objectValue {
-                        let driveLabel = nonEmptyString(driveObj["displayName"]?.stringValue)
-                            ?? nonEmptyString(driveObj["display_name"]?.stringValue)
-                            ?? nonEmptyString(driveObj["url"]?.stringValue)
-                        addChip(driveLabel, prefix: "@")
-                    }
-                    if let mentionObj = innerItem["mention"]?.objectValue {
-                        let label = nonEmptyString(mentionObj["label"]?.stringValue)
-                            ?? nonEmptyString(mentionObj["targetUri"]?.stringValue)
-                            ?? nonEmptyString(mentionObj["target_uri"]?.stringValue)
-                        addChip(label, prefix: "@")
-                    }
-                    if let quoteObj = (innerItem["codeQuote"] ?? innerItem["code_quote"])?.objectValue {
-                        if let label = nonEmptyString(quoteObj["label"]?.stringValue)
-                            ?? nonEmptyString(quoteObj["uri"]?.stringValue),
-                           !mentions.contains(label) {
-                            mentions.append(label)
+                    if let innerItem = itemObj["item"]?.objectValue,
+                       let scopeItem = Self.decodeJSONContextScopeItem(innerItem) {
+                        userInputItems.append(scopeItem)
+                        let chip = Self.formatJSONScopeMentionChip(scopeItem)
+                        if !chip.isEmpty && !mentions.contains(chip) {
+                            mentions.append(chip)
                         }
                     }
                 }
@@ -774,7 +692,7 @@ extension AntigravityRPCClient {
                     recordedModelId = nil
                 }
             }
-            if stepType == .unspecified && (userText != nil || !mentions.isEmpty || !attachedMedia.isEmpty) {
+            if stepType == .unspecified && (userText != nil || !userInputItems.isEmpty || !mentions.isEmpty || !attachedMedia.isEmpty) {
                 stepType = .userInput
             }
         }
@@ -1492,6 +1410,7 @@ extension AntigravityRPCClient {
             status: stepStatus,
             createdAt: createdDate,
             userInput: userText,
+            userInputItems: userInputItems,
             attachedMentions: mentions,
             attachedMedia: attachedMedia,
             plannerResponse: plannerPayload,
@@ -2626,5 +2545,297 @@ extension AntigravityRPCClient {
         case .turbo, .inheritGlobal, .none:
             return .turbo
         }
+    }
+
+    private static func formatJSONScopeMentionChip(_ item: UserInputItem) -> String {
+        guard let label = item.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty else {
+            return ""
+        }
+        switch item.scopeKind {
+        case .slashCommand:
+            return label.hasPrefix("/") ? label : "/\(label)"
+        case .directory:
+            let base = label.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard !base.isEmpty else { return "" }
+            return base.hasPrefix("@") ? "\(base)/" : "@\(base)/"
+        case .fileLineRange, .quote, .textBlock:
+            return label
+        default:
+            return (label.hasPrefix("@") || label.hasPrefix("/")) ? label : "@\(label)"
+        }
+    }
+
+    private static func jsonBasenameFromUri(_ uri: String) -> String {
+        let stripped = uri.replacingOccurrences(of: "file://", with: "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let last = (stripped as NSString).lastPathComponent
+        return last.isEmpty ? stripped : last
+    }
+
+    private static func jsonFormatLineRangeLabel(_ base: String, startLine: Int?, endLine: Int?) -> String {
+        if let start = startLine, let end = endLine, end > start {
+            return "\(base) #L\(start)-\(end)"
+        }
+        if let start = startLine, start > 0 {
+            return "\(base) #L\(start)"
+        }
+        return base
+    }
+
+    private static func jsonSideQuestionMatch(_ text: String) -> (convId: String, title: String)? {
+        let pattern = #"^Side question\s*\(conversation\s+([^)]+)\)\s*:\s*(.*)$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              match.numberOfRanges >= 3,
+              let idRange = Range(match.range(at: 1), in: text),
+              let titleRange = Range(match.range(at: 2), in: text) else {
+            return nil
+        }
+        let convId = String(text[idRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawTitle = String(text[titleRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (convId, rawTitle.isEmpty ? "Side question" : rawTitle)
+    }
+
+    private static func classifyJSONTextBlockScope(
+        label: String?,
+        content: String?,
+        fileUri: String?,
+        startLine: Int?,
+        endLine: Int?
+    ) -> UserInputItem {
+        let trimmedLabel = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let lower = trimmedLabel.lowercased()
+        if lower == "quote" || lower.hasPrefix("quote") {
+            let preview = content?.trimmingCharacters(in: .whitespacesAndNewlines)
+                .components(separatedBy: .newlines).first.map { String($0.prefix(80)) }
+            return .scope(.quote, label: "Quote", secondaryLabel: preview)
+        }
+        if let match = jsonSideQuestionMatch(trimmedLabel) {
+            return .scope(.sideQuestion, label: match.title, targetUri: "conversation://\(match.convId)")
+        }
+        if lower == "code_block" || lower.hasPrefix("code_block") {
+            let display = (fileUri?.isEmpty == false) ? jsonBasenameFromUri(fileUri!) : "Code block"
+            return .scope(.codeBlock, label: display, targetUri: fileUri)
+        }
+        if lower.hasPrefix("mcp app:") {
+            let appName = trimmedLabel.split(separator: ":", maxSplits: 1).dropFirst().first
+                .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+            return .scope(.mcpApp, label: appName.isEmpty ? "MCP App" : appName)
+        }
+        if let uri = fileUri, !uri.isEmpty {
+            let base = jsonBasenameFromUri(uri)
+            let rangeLabel = jsonFormatLineRangeLabel(base, startLine: startLine, endLine: endLine)
+            let kind: ContextScopeKind = (startLine ?? 0) > 0 ? .fileLineRange : .textBlock
+            return .scope(kind, label: rangeLabel, targetUri: uri)
+        }
+        if trimmedLabel.hasPrefix("file://") || (trimmedLabel.hasPrefix("/") && trimmedLabel.dropFirst().contains("/")) {
+            let cleaned = trimmedLabel.components(separatedBy: "#").first?.components(separatedBy: ":").first ?? trimmedLabel
+            let base = jsonBasenameFromUri(cleaned)
+            let rangeLabel = jsonFormatLineRangeLabel(base, startLine: startLine, endLine: endLine)
+            return .scope(.fileLineRange, label: rangeLabel, targetUri: trimmedLabel)
+        }
+        let fallback: String
+        if !trimmedLabel.isEmpty {
+            fallback = trimmedLabel
+        } else if let firstLine = content?.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: .newlines).first, !firstLine.isEmpty {
+            fallback = String(firstLine.prefix(40))
+        } else {
+            fallback = "Text block"
+        }
+        return .scope(.textBlock, label: fallback)
+    }
+
+    private static func decodeJSONContextScopeItem(_ innerItem: [String: JSONValue]) -> UserInputItem? {
+        if let o = innerItem["file"]?.objectValue {
+            let uri = nonEmptyString(o["absoluteUri"]?.stringValue) ?? nonEmptyString(o["absolute_uri"]?.stringValue) ?? nonEmptyString(o["relativePath"]?.stringValue) ?? nonEmptyString(o["relative_path"]?.stringValue)
+            let label = nonEmptyString(o["label"]?.stringValue) ?? uri.map(jsonBasenameFromUri) ?? "File"
+            return .scope(.file, label: label, targetUri: uri)
+        }
+        if let o = innerItem["directory"]?.objectValue {
+            let uri = nonEmptyString(o["absoluteUri"]?.stringValue) ?? nonEmptyString(o["absolute_uri"]?.stringValue) ?? nonEmptyString(o["relativePath"]?.stringValue) ?? nonEmptyString(o["relative_path"]?.stringValue)
+            let label = nonEmptyString(o["label"]?.stringValue) ?? uri.map(jsonBasenameFromUri) ?? "Folder"
+            return .scope(.directory, label: label, targetUri: uri)
+        }
+        if let o = innerItem["repository"]?.objectValue {
+            let repoInfo = (o["repoInfo"] ?? o["repo_info"])?.objectValue
+            let repoName = nonEmptyString(repoInfo?["repoName"]?.stringValue) ?? nonEmptyString(repoInfo?["repo_name"]?.stringValue) ?? nonEmptyString(repoInfo?["name"]?.stringValue)
+                ?? nonEmptyString(o["repoName"]?.stringValue) ?? nonEmptyString(o["repo_name"]?.stringValue) ?? nonEmptyString(o["name"]?.stringValue)
+            let baseUrl = nonEmptyString(repoInfo?["baseGitUrl"]?.stringValue) ?? nonEmptyString(repoInfo?["base_git_url"]?.stringValue)
+            let derivedUri: String? = (baseUrl != nil && repoName != nil) ? "\(baseUrl!.trimmingCharacters(in: CharacterSet(charactersIn: "/")))/\(repoName!)" : baseUrl
+            let uri = derivedUri ?? nonEmptyString(o["absoluteUri"]?.stringValue) ?? nonEmptyString(o["absolute_uri"]?.stringValue) ?? nonEmptyString(o["path"]?.stringValue)
+            let label = repoName.map { ($0 as NSString).lastPathComponent }.flatMap { $0.isEmpty ? repoName : $0 } ?? uri.map(jsonBasenameFromUri) ?? "Repository"
+            return .scope(.repository, label: label, targetUri: uri)
+        }
+        if let o = (innerItem["codeContext"] ?? innerItem["code_context"])?.objectValue {
+            let uri = nonEmptyString(o["fileUri"]?.stringValue) ?? nonEmptyString(o["file_uri"]?.stringValue) ?? nonEmptyString(o["absoluteUri"]?.stringValue) ?? nonEmptyString(o["absolute_uri"]?.stringValue)
+            let label = nonEmptyString(o["nodeName"]?.stringValue) ?? nonEmptyString(o["node_name"]?.stringValue) ?? nonEmptyString(o["name"]?.stringValue) ?? uri.map(jsonBasenameFromUri) ?? "Code context"
+            return .scope(.codeContext, label: label, targetUri: uri)
+        }
+        if let o = (innerItem["cciWithSubrange"] ?? innerItem["cci_with_subrange"])?.objectValue {
+            let cci = o["cci"]?.objectValue
+            let name = nonEmptyString(cci?["nodeName"]?.stringValue) ?? nonEmptyString(cci?["node_name"]?.stringValue) ?? nonEmptyString(cci?["name"]?.stringValue)
+                ?? nonEmptyString(o["nodeName"]?.stringValue) ?? nonEmptyString(o["node_name"]?.stringValue) ?? nonEmptyString(o["name"]?.stringValue) ?? "Code range"
+            let startLine = o["startLine"]?.intValue ?? o["start_line"]?.intValue
+            let endLine = o["endLine"]?.intValue ?? o["end_line"]?.intValue
+            return .scope(.cciWithSubrange, label: jsonFormatLineRangeLabel(name, startLine: startLine, endLine: endLine))
+        }
+        if let o = (innerItem["repositoryPath"] ?? innerItem["repository_path"])?.objectValue {
+            let path = nonEmptyString(o["relativePath"]?.stringValue) ?? nonEmptyString(o["relative_path"]?.stringValue) ?? nonEmptyString(o["path"]?.stringValue) ?? nonEmptyString(o["absoluteUri"]?.stringValue) ?? nonEmptyString(o["absolute_uri"]?.stringValue)
+            return .scope(.repositoryPath, label: path.map(jsonBasenameFromUri) ?? "Repository path", targetUri: path)
+        }
+        if let o = innerItem["slack"]?.objectValue {
+            let url = nonEmptyString(o["url"]?.stringValue) ?? nonEmptyString(o["permalink"]?.stringValue)
+            let label = nonEmptyString(o["displayName"]?.stringValue) ?? nonEmptyString(o["display_name"]?.stringValue) ?? nonEmptyString(o["channelName"]?.stringValue) ?? nonEmptyString(o["channel_name"]?.stringValue) ?? nonEmptyString(o["title"]?.stringValue) ?? nonEmptyString(o["name"]?.stringValue) ?? "Slack"
+            return .scope(.slack, label: label, targetUri: url)
+        }
+        if let o = innerItem["github"]?.objectValue {
+            let url = nonEmptyString(o["url"]?.stringValue)
+            let label = nonEmptyString(o["displayName"]?.stringValue) ?? nonEmptyString(o["display_name"]?.stringValue) ?? nonEmptyString(o["title"]?.stringValue) ?? nonEmptyString(o["name"]?.stringValue) ?? url.map { UserPromptCapsuleParser.formatLinkDisplayLabel($0) } ?? "GitHub"
+            return .scope(.github, label: label, targetUri: url)
+        }
+        if let o = (innerItem["fileLineRange"] ?? innerItem["file_line_range"])?.objectValue {
+            let uri = nonEmptyString(o["absoluteUri"]?.stringValue) ?? nonEmptyString(o["absolute_uri"]?.stringValue)
+            let startLine = o["startLine"]?.intValue ?? o["start_line"]?.intValue
+            let endLine = o["endLine"]?.intValue ?? o["end_line"]?.intValue
+            let base = uri.map(jsonBasenameFromUri) ?? nonEmptyString(o["label"]?.stringValue) ?? "File"
+            let label = jsonFormatLineRangeLabel(base, startLine: startLine, endLine: endLine)
+            var target = uri
+            if let u = uri, let s = startLine, s > 0, !u.contains("#L") {
+                if let e = endLine, e > s { target = "\(u)#L\(s)-\(e)" } else { target = "\(u)#L\(s)" }
+            }
+            return .scope(.fileLineRange, label: label, targetUri: target)
+        }
+        if let o = (innerItem["textBlock"] ?? innerItem["text_block"])?.objectValue {
+            let label = nonEmptyString(o["label"]?.stringValue)
+            let displayLabel = nonEmptyString(o["displayLabel"]?.stringValue) ?? nonEmptyString(o["display_label"]?.stringValue)
+            let content = nonEmptyString(o["content"]?.stringValue) ?? nonEmptyString(o["text"]?.stringValue)
+            let rangeObj = (o["fileLineRange"] ?? o["file_line_range"])?.objectValue
+            let fileUri = nonEmptyString(rangeObj?["absoluteUri"]?.stringValue) ?? nonEmptyString(rangeObj?["absolute_uri"]?.stringValue)
+                ?? nonEmptyString(o["fileUri"]?.stringValue) ?? nonEmptyString(o["file_uri"]?.stringValue) ?? nonEmptyString(o["absoluteUri"]?.stringValue) ?? nonEmptyString(o["absolute_uri"]?.stringValue)
+            let startLine = rangeObj?["startLine"]?.intValue ?? rangeObj?["start_line"]?.intValue ?? o["startLine"]?.intValue ?? o["start_line"]?.intValue
+            let endLine = rangeObj?["endLine"]?.intValue ?? rangeObj?["end_line"]?.intValue ?? o["endLine"]?.intValue ?? o["end_line"]?.intValue
+            let resolved = classifyJSONTextBlockScope(label: label, content: content, fileUri: fileUri, startLine: startLine, endLine: endLine)
+            if let displayLabel, resolved.scopeKind == .mcpApp {
+                return .scope(.mcpApp, label: displayLabel, targetUri: resolved.targetUri, secondaryLabel: resolved.secondaryLabel)
+            }
+            return resolved
+        }
+        if let o = innerItem["jira"]?.objectValue {
+            let key = nonEmptyString(o["displayName"]?.stringValue) ?? nonEmptyString(o["display_name"]?.stringValue) ?? nonEmptyString(o["key"]?.stringValue) ?? nonEmptyString(o["issueKey"]?.stringValue) ?? nonEmptyString(o["issue_key"]?.stringValue)
+            let title = nonEmptyString(o["title"]?.stringValue) ?? nonEmptyString(o["summary"]?.stringValue)
+            let url = nonEmptyString(o["url"]?.stringValue)
+            return .scope(.jira, label: key ?? title ?? "Jira", targetUri: url, secondaryLabel: (key != nil && title != key) ? title : nil)
+        }
+        if let o = (innerItem["googleDrive"] ?? innerItem["google_drive"])?.objectValue {
+            let url = nonEmptyString(o["url"]?.stringValue)
+            let label = nonEmptyString(o["displayName"]?.stringValue) ?? nonEmptyString(o["display_name"]?.stringValue) ?? nonEmptyString(o["title"]?.stringValue) ?? nonEmptyString(o["name"]?.stringValue) ?? url.map { UserPromptCapsuleParser.formatLinkDisplayLabel($0) } ?? "Google Drive"
+            return .scope(.googleDrive, label: label, targetUri: url)
+        }
+        if let o = (innerItem["consoleLog"] ?? innerItem["console_log"])?.objectValue {
+            let label = nonEmptyString(o["label"]?.stringValue) ?? nonEmptyString(o["title"]?.stringValue) ?? "Console log"
+            return .scope(.consoleLog, label: label)
+        }
+        if let o = (innerItem["domElement"] ?? innerItem["dom_element"])?.objectValue {
+            let label = nonEmptyString(o["label"]?.stringValue) ?? nonEmptyString(o["selector"]?.stringValue) ?? nonEmptyString(o["tagName"]?.stringValue) ?? nonEmptyString(o["tag_name"]?.stringValue) ?? "DOM element"
+            return .scope(.domElement, label: label)
+        }
+        if let o = innerItem["recipe"]?.objectValue {
+            let label = nonEmptyString(o["title"]?.stringValue) ?? nonEmptyString(o["name"]?.stringValue) ?? nonEmptyString(o["id"]?.stringValue) ?? "Workflow"
+            return .scope(.recipe, label: label, targetUri: nonEmptyString(o["uri"]?.stringValue))
+        }
+        if let o = innerItem["knowledge"]?.objectValue {
+            let label = nonEmptyString(o["displayName"]?.stringValue) ?? nonEmptyString(o["display_name"]?.stringValue) ?? nonEmptyString(o["title"]?.stringValue) ?? nonEmptyString(o["name"]?.stringValue) ?? nonEmptyString(o["documentId"]?.stringValue) ?? nonEmptyString(o["id"]?.stringValue) ?? "Knowledge"
+            return .scope(.knowledge, label: label, targetUri: nonEmptyString(o["url"]?.stringValue) ?? nonEmptyString(o["uri"]?.stringValue))
+        }
+        if let o = innerItem["rule"]?.objectValue {
+            let path = nonEmptyString(o["rulePath"]?.stringValue) ?? nonEmptyString(o["rule_path"]?.stringValue) ?? nonEmptyString(o["path"]?.stringValue)
+            let label = nonEmptyString(o["ruleName"]?.stringValue) ?? nonEmptyString(o["rule_name"]?.stringValue) ?? nonEmptyString(o["name"]?.stringValue) ?? path.map(jsonBasenameFromUri) ?? "Rule"
+            return .scope(.rule, label: label, targetUri: nonEmptyString(o["uri"]?.stringValue) ?? path)
+        }
+        if let o = (innerItem["mcpResource"] ?? innerItem["mcp_resource"])?.objectValue {
+            let uri = nonEmptyString(o["uri"]?.stringValue)
+            let label = nonEmptyString(o["title"]?.stringValue) ?? nonEmptyString(o["name"]?.stringValue) ?? uri ?? "MCP resource"
+            return .scope(.mcpResource, label: label, targetUri: uri)
+        }
+        if let o = (innerItem["browserPage"] ?? innerItem["browser_page"])?.objectValue {
+            let url = nonEmptyString(o["url"]?.stringValue)
+            let label = nonEmptyString(o["title"]?.stringValue) ?? url.map { UserPromptCapsuleParser.formatLinkDisplayLabel($0) } ?? "Browser page"
+            return .scope(.browserPage, label: label, targetUri: url)
+        }
+        if let o = (innerItem["browserCodeBlock"] ?? innerItem["browser_code_block"])?.objectValue {
+            let url = nonEmptyString(o["url"]?.stringValue)
+            let label = nonEmptyString(o["label"]?.stringValue) ?? nonEmptyString(o["title"]?.stringValue) ?? "Browser code"
+            return .scope(.browserCodeBlock, label: label, targetUri: url)
+        }
+        if let o = (innerItem["browserText"] ?? innerItem["browser_text"])?.objectValue {
+            let url = nonEmptyString(o["url"]?.stringValue)
+            let label = nonEmptyString(o["label"]?.stringValue) ?? nonEmptyString(o["title"]?.stringValue) ?? "Browser text"
+            return .scope(.browserText, label: label, targetUri: url)
+        }
+        if let o = innerItem["conversation"]?.objectValue {
+            let id = nonEmptyString(o["id"]?.stringValue) ?? nonEmptyString(o["cascadeId"]?.stringValue) ?? nonEmptyString(o["cascade_id"]?.stringValue)
+            let title = nonEmptyString(o["title"]?.stringValue)
+            return .scope(.conversation, label: title ?? id ?? "Conversation", targetUri: id.map { "conversation://\($0)" })
+        }
+        if let o = (innerItem["userActivity"] ?? innerItem["user_activity"])?.objectValue {
+            let commit = nonEmptyString(o["commitHash"]?.stringValue) ?? nonEmptyString(o["commit_hash"]?.stringValue)
+            let label = nonEmptyString(o["branch"]?.stringValue) ?? nonEmptyString(o["title"]?.stringValue) ?? nonEmptyString(o["label"]?.stringValue) ?? commit.map { String($0.prefix(7)) } ?? "current"
+            return .scope(.userActivity, label: label, targetUri: nonEmptyString(o["id"]?.stringValue))
+        }
+        if let o = innerItem["terminal"]?.objectValue {
+            let label = nonEmptyString(o["name"]?.stringValue) ?? nonEmptyString(o["title"]?.stringValue) ?? nonEmptyString(o["processId"]?.stringValue) ?? nonEmptyString(o["process_id"]?.stringValue) ?? "terminal"
+            return .scope(.terminal, label: label)
+        }
+        if let o = (innerItem["mcpPrompt"] ?? innerItem["mcp_prompt"])?.objectValue {
+            let server = nonEmptyString(o["serverName"]?.stringValue) ?? nonEmptyString(o["server_name"]?.stringValue)
+            let name = nonEmptyString(o["name"]?.stringValue)
+            let combined = (server != nil && name != nil) ? "mcp:\(server!):\(name!)" : name
+            let label = nonEmptyString(o["title"]?.stringValue) ?? combined ?? "MCP prompt"
+            return .scope(.mcpPrompt, label: label)
+        }
+        if let o = (innerItem["slashCommand"] ?? innerItem["slash_command"])?.objectValue {
+            let info = o["info"]?.objectValue
+            let name = nonEmptyString(info?["displayName"]?.stringValue) ?? nonEmptyString(info?["display_name"]?.stringValue) ?? nonEmptyString(info?["name"]?.stringValue)
+                ?? nonEmptyString(o["displayName"]?.stringValue) ?? nonEmptyString(o["display_name"]?.stringValue) ?? nonEmptyString(o["name"]?.stringValue) ?? "command"
+            let sourceStr = nonEmptyString(info?["source"]?.stringValue) ?? nonEmptyString(info?["type"]?.stringValue) ?? nonEmptyString(info?["kind"]?.stringValue)
+                ?? nonEmptyString(o["source"]?.stringValue) ?? nonEmptyString(o["type"]?.stringValue)
+            let isSkill = (sourceStr?.localizedCaseInsensitiveContains("SKILL") == true)
+                || info?["type"]?.intValue == 2
+                || info?["isSkill"]?.boolValue == true || info?["is_skill"]?.boolValue == true
+            let kind: ContextScopeKind = isSkill ? .skill : .slashCommand
+            let display = isSkill
+                ? (name.hasPrefix("/") ? String(name.dropFirst()) : name)
+                : (name.hasPrefix("/") ? name : "/\(name)")
+            let uri = nonEmptyString(info?["definitionPath"]?.stringValue) ?? nonEmptyString(info?["definition_path"]?.stringValue) ?? nonEmptyString(info?["uri"]?.stringValue) ?? nonEmptyString(o["uri"]?.stringValue)
+            return .scope(kind, label: display, targetUri: uri)
+        }
+        if let o = (innerItem["dynamicContext"] ?? innerItem["dynamic_context"])?.objectValue {
+            let rawLabel = nonEmptyString(o["itemLabel"]?.stringValue) ?? nonEmptyString(o["item_label"]?.stringValue) ?? nonEmptyString(o["itemValue"]?.stringValue) ?? nonEmptyString(o["item_value"]?.stringValue) ?? nonEmptyString(o["providerLabel"]?.stringValue) ?? nonEmptyString(o["provider_label"]?.stringValue)
+                ?? nonEmptyString(o["label"]?.stringValue) ?? nonEmptyString(o["title"]?.stringValue) ?? nonEmptyString(o["name"]?.stringValue) ?? "Context"
+            let firstLine = rawLabel.components(separatedBy: .newlines).first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return .scope(.dynamicContext, label: firstLine.isEmpty ? "Context" : firstLine, targetUri: nonEmptyString(o["uri"]?.stringValue))
+        }
+        if let o = innerItem["link"]?.objectValue {
+            let url = nonEmptyString(o["url"]?.stringValue)
+            let label = nonEmptyString(o["displayLabel"]?.stringValue) ?? nonEmptyString(o["display_label"]?.stringValue) ?? nonEmptyString(o["label"]?.stringValue) ?? nonEmptyString(o["title"]?.stringValue) ?? url.map { UserPromptCapsuleParser.formatLinkDisplayLabel($0) } ?? "Link"
+            return .scope(.link, label: label, targetUri: url)
+        }
+        if let o = innerItem["plugin"]?.objectValue {
+            let id = nonEmptyString(o["id"]?.stringValue)
+            let path = nonEmptyString(o["path"]?.stringValue)
+            let label = nonEmptyString(o["displayName"]?.stringValue) ?? nonEmptyString(o["display_name"]?.stringValue) ?? nonEmptyString(o["name"]?.stringValue) ?? path.map(jsonBasenameFromUri) ?? id ?? "Plugin"
+            return .scope(.plugin, label: label, targetUri: id.map { "customization://\($0)" } ?? path)
+        }
+        if let o = innerItem["mention"]?.objectValue {
+            let uri = nonEmptyString(o["targetUri"]?.stringValue) ?? nonEmptyString(o["target_uri"]?.stringValue)
+            guard let label = nonEmptyString(o["label"]?.stringValue) ?? uri.map(jsonBasenameFromUri) else { return nil }
+            return .scope(.unknown, label: label, targetUri: uri)
+        }
+        if let o = (innerItem["codeQuote"] ?? innerItem["code_quote"])?.objectValue {
+            let uri = nonEmptyString(o["uri"]?.stringValue)
+            let label = nonEmptyString(o["label"]?.stringValue) ?? uri.map(jsonBasenameFromUri) ?? "Quote"
+            return .scope(.quote, label: label, targetUri: uri)
+        }
+        return nil
     }
 }

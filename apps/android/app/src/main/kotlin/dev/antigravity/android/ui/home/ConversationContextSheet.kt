@@ -136,7 +136,7 @@ fun ConversationContextSheetScreen(
     val pinProjectLabel = if (isProjectPinned) {
         tr("Unpin Project", "取消置顶项目")
     } else {
-        tr("Pin Entire Project", "置顶整个项目")
+        tr("Copy ID", "复制 ID")
     }
     val renameLabel = tr("Rename", "重命名")
     val unreadLabel = if (isUnread) tr("Mark as read", "标为已读") else tr("Mark as unread", "标为未读")

@@ -2,6 +2,7 @@ package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.markdown.AntigravityMarkdownParser
 import dev.antigravity.shared.markdown.MarkdownBlock
+import dev.antigravity.shared.model.ActionFeedback
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AgentsQuickFilter
@@ -235,6 +236,14 @@ public class AntigravityCoreCoordinator(
     public val capabilityNotice: StateFlow<CapabilityNoticeEvent?> = _capabilityNotice.asStateFlow()
     private val _capabilityErrorBanner = MutableStateFlow<String?>(null)
     public val capabilityErrorBanner: StateFlow<String?> = _capabilityErrorBanner.asStateFlow()
+    private var nextActionFeedbackRevision: Long = 0L
+    private val _currentActionFeedback = MutableStateFlow<ActionFeedback?>(null)
+    public val currentActionFeedback: StateFlow<ActionFeedback?> = _currentActionFeedback.asStateFlow()
+    private var currentActionFeedbackHandler: (() -> Unit)? = null
+    private var actionFeedbackDismissJob: Job? = null
+    private val pendingActionFeedbackJobs = mutableMapOf<String, Job>()
+    internal var actionFeedbackPendingDelayMs: Long = ActionFeedback.PENDING_SPINNER_DELAY_MS
+    internal var actionFeedbackAutoDismissEnabled: Boolean = true
     private var hostSwitchJob: Job? = null
     @kotlin.concurrent.Volatile
     private var hostSwitchGeneration: Long = 0L
@@ -1914,6 +1923,146 @@ public class AntigravityCoreCoordinator(
 
     private fun reportCapabilityError(message: String) {
         presentCapabilityNotice(message)
+    }
+
+    public fun postActionFeedback(
+        feedback: ActionFeedback,
+        onAction: (() -> Unit)? = null,
+    ) {
+        actionFeedbackDismissJob?.cancel()
+        actionFeedbackDismissJob = null
+        _currentActionFeedback.value = feedback
+        currentActionFeedbackHandler = onAction
+        val dismissMs = feedback.autoDismissMs
+        if (actionFeedbackAutoDismissEnabled && dismissMs != null) {
+            val feedbackId = feedback.id
+            actionFeedbackDismissJob = scope.launch {
+                try {
+                    kotlinx.coroutines.delay(dismissMs)
+                    dismissActionFeedback(id = feedbackId)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Best-effort timer dismissal; never crash host scope
+                }
+            }
+        }
+    }
+
+    public fun dismissActionFeedback(id: String? = null) {
+        if (id != null && _currentActionFeedback.value?.id != id) return
+        actionFeedbackDismissJob?.cancel()
+        actionFeedbackDismissJob = null
+        _currentActionFeedback.value = null
+        currentActionFeedbackHandler = null
+    }
+
+    public fun invokeCurrentActionFeedbackAction() {
+        val handler = currentActionFeedbackHandler
+        dismissActionFeedback()
+        handler?.invoke()
+    }
+
+    public fun notifyConversationIdCopied(cascadeId: String) {
+        if (cascadeId.isBlank()) return
+        postActionFeedback(ActionFeedback.idCopied(id = nextActionFeedbackId("copy")))
+    }
+
+    private fun nextActionFeedbackId(prefix: String): String {
+        val rev = ++nextActionFeedbackRevision
+        return "$prefix-$rev"
+    }
+
+    private fun schedulePendingActionFeedback(operationKey: String, feedback: ActionFeedback) {
+        cancelPendingActionFeedback(operationKey)
+        val delayMs = actionFeedbackPendingDelayMs
+        pendingActionFeedbackJobs[operationKey] = scope.launch {
+            try {
+                if (delayMs > 0L) {
+                    kotlinx.coroutines.delay(delayMs)
+                }
+                pendingActionFeedbackJobs.remove(operationKey)
+                postActionFeedback(feedback)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort pending spinner; never crash host scope
+            }
+        }
+    }
+
+    private fun cancelPendingActionFeedback(operationKey: String) {
+        pendingActionFeedbackJobs.remove(operationKey)?.cancel()
+    }
+
+    private fun resolveActionFailureReason(error: Throwable?): Pair<String, String> {
+        val activeHost = connectionStore.state.value.activeHost
+        val hostName = activeHost?.hostname?.trim()?.takeIf { it.isNotEmpty() }
+        val isOffline = when {
+            activeHost?.isOnline == false -> true
+            error == null -> !connectionStore.state.value.isConnected
+            ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) -> true
+            else -> {
+                val msg = error.message.orEmpty().lowercase()
+                msg.contains("offline") ||
+                    msg.contains("not connected") ||
+                    msg.contains("connection refused") ||
+                    msg.contains("timed out")
+            }
+        }
+        val isUnimplemented = error != null && ProtocolCompatibilityEngine.isMethodUnimplementedError(error)
+        return ActionFeedback.resolveFailureReason(
+            hostName = hostName,
+            isHostOffline = isOffline,
+            isMethodUnimplemented = isUnimplemented,
+        )
+    }
+
+    public fun syncLatestMessagesWithFeedback(cascadeId: String) {
+        if (cascadeId.isBlank()) return
+        val beforeSteps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
+        val beforeCount = beforeSteps.size
+        val beforeLastIndex = beforeSteps.lastOrNull()?.stepIndex ?: -1
+        val syncingId = nextActionFeedbackId("sync")
+        postActionFeedback(ActionFeedback.syncing(id = syncingId))
+        scope.launch {
+            try {
+                refreshLatestSteps(cascadeId = cascadeId)
+                val errorText = chatStore.state.value.stepLoadErrorText
+                if (!errorText.isNullOrBlank()) {
+                    val (reasonEn, reasonZh) = resolveActionFailureReason(null)
+                    postActionFeedback(
+                        ActionFeedback.failedSync(
+                            id = nextActionFeedbackId("sync-fail"),
+                            reasonEn = reasonEn,
+                            reasonZh = reasonZh,
+                        ),
+                        onAction = { syncLatestMessagesWithFeedback(cascadeId) },
+                    )
+                    return@launch
+                }
+                val afterSteps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
+                val afterCount = afterSteps.size
+                val afterLastIndex = afterSteps.lastOrNull()?.stepIndex ?: -1
+                if (afterCount > beforeCount || afterLastIndex > beforeLastIndex) {
+                    dismissActionFeedback(id = syncingId)
+                } else {
+                    postActionFeedback(ActionFeedback.upToDate(id = nextActionFeedbackId("sync-ok")))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                val (reasonEn, reasonZh) = resolveActionFailureReason(e)
+                postActionFeedback(
+                    ActionFeedback.failedSync(
+                        id = nextActionFeedbackId("sync-fail"),
+                        reasonEn = reasonEn,
+                        reasonZh = reasonZh,
+                    ),
+                    onAction = { syncLatestMessagesWithFeedback(cascadeId) },
+                )
+            }
+        }
     }
 
     @Throws(Throwable::class)
@@ -10749,30 +10898,73 @@ public class AntigravityCoreCoordinator(
         val previousPinned = existing?.isPinned ?: false
         val nextPinned = !previousPinned
         conversationSyncStore.setPinned(cascadeId, isPinned = nextPinned, recordOverride = true)
-        if (!isVerificationMode && (connectionStore.state.value.isConnected || connectionStore.state.value.hasPairedBackend)) {
-            scope.launch {
-                try {
-                    val client = awaitActiveClientIfConnecting() ?: return@launch
-                    performLiveCapabilityWrite(
-                        client = client,
-                        capability = HostCapability.CONVERSATION_ANNOTATIONS,
-                        onUnsupported = ::reportCapabilityError,
-                        rollback = {
-                            conversationSyncStore.clearPendingPinOverride(cascadeId)
-                            conversationSyncStore.setPinned(cascadeId, isPinned = previousPinned, recordOverride = false)
-                        },
-                    ) { rpc ->
-                        rpc.pinCascade(
-                            cascadeId = cascadeId,
-                            isPinned = nextPinned,
-                            instanceUuidOverride = existing?.originInstanceUuid,
-                        )
-                    }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    reportCapabilityError(e.message ?: "Failed to update pin state")
+        val conn = connectionStore.state.value
+        val needsHostConfirm = !isVerificationMode && (conn.isConnected || conn.hasPairedBackend)
+        if (!needsHostConfirm) {
+            postActionFeedback(
+                ActionFeedback.confirmedPin(
+                    id = nextActionFeedbackId("pin"),
+                    isPinned = nextPinned,
+                ),
+            )
+            return
+        }
+        val opKey = "pin:$cascadeId"
+        schedulePendingActionFeedback(
+            operationKey = opKey,
+            feedback = ActionFeedback.pendingPin(
+                id = nextActionFeedbackId("pin-pending"),
+                isPinning = nextPinned,
+            ),
+        )
+        scope.launch {
+            try {
+                val client = awaitActiveClientIfConnecting()
+                if (client == null) {
+                    cancelPendingActionFeedback(opKey)
+                    conversationSyncStore.clearPendingPinOverride(cascadeId)
+                    conversationSyncStore.setPinned(cascadeId, isPinned = previousPinned, recordOverride = false)
+                    val (reasonEn, reasonZh) = resolveActionFailureReason(null)
+                    postActionFeedback(
+                        ActionFeedback.failedPin(
+                            id = nextActionFeedbackId("pin-fail"),
+                            isPinning = nextPinned,
+                            reasonEn = reasonEn,
+                            reasonZh = reasonZh,
+                        ),
+                        onAction = { toggleConversationPinned(cascadeId) },
+                    )
+                    return@launch
                 }
+                client.pinCascade(
+                    cascadeId = cascadeId,
+                    isPinned = nextPinned,
+                    instanceUuidOverride = existing?.originInstanceUuid,
+                )
+                cancelPendingActionFeedback(opKey)
+                postActionFeedback(
+                    ActionFeedback.confirmedPin(
+                        id = nextActionFeedbackId("pin"),
+                        isPinned = nextPinned,
+                    ),
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                cancelPendingActionFeedback(opKey)
+                throw e
+            } catch (e: Throwable) {
+                cancelPendingActionFeedback(opKey)
+                conversationSyncStore.clearPendingPinOverride(cascadeId)
+                conversationSyncStore.setPinned(cascadeId, isPinned = previousPinned, recordOverride = false)
+                val (reasonEn, reasonZh) = resolveActionFailureReason(e)
+                postActionFeedback(
+                    ActionFeedback.failedPin(
+                        id = nextActionFeedbackId("pin-fail"),
+                        isPinning = nextPinned,
+                        reasonEn = reasonEn,
+                        reasonZh = reasonZh,
+                    ),
+                    onAction = { toggleConversationPinned(cascadeId) },
+                )
             }
         }
     }
@@ -11001,27 +11193,80 @@ public class AntigravityCoreCoordinator(
         conversationSyncStore.setArchived(cascadeId = cascadeId, isArchived = isArchived)
         val conn = connectionStore.state.value
         val canDispatch = conn.isConnected || conn.hasPairedBackend || (existing?.isCloud == true && conn.isCloudOnline)
-        if (!isVerificationMode && existing != null && canDispatch) {
-            scope.launch {
-                try {
-                    val client = awaitActiveClientIfConnecting() ?: return@launch
-                    performLiveCapabilityWrite(
-                        client = client,
-                        capability = HostCapability.CONVERSATION_ANNOTATIONS,
-                        onUnsupported = ::reportCapabilityError,
-                        rollback = { conversationSyncStore.upsertSummary(existing) },
-                    ) { rpc ->
-                        rpc.archiveCascade(
-                            cascadeId = cascadeId,
-                            isArchived = isArchived,
-                            instanceUuidOverride = existing.originInstanceUuid,
-                        )
-                    }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    reportCapabilityError(e.message ?: if (isArchived) "Failed to archive conversation" else "Failed to unarchive conversation")
+        val needsHostConfirm = !isVerificationMode && existing != null && canDispatch
+        if (!needsHostConfirm) {
+            postActionFeedback(
+                ActionFeedback.confirmedArchive(
+                    id = nextActionFeedbackId("archive"),
+                    isArchived = isArchived,
+                ),
+                onAction = if (isArchived) {
+                    { setConversationArchived(cascadeId = cascadeId, isArchived = false) }
+                } else {
+                    null
+                },
+            )
+            return
+        }
+        val opKey = "archive:$cascadeId"
+        schedulePendingActionFeedback(
+            operationKey = opKey,
+            feedback = ActionFeedback.pendingArchive(
+                id = nextActionFeedbackId("archive-pending"),
+                isArchiving = isArchived,
+            ),
+        )
+        scope.launch {
+            try {
+                val client = awaitActiveClientIfConnecting()
+                if (client == null) {
+                    cancelPendingActionFeedback(opKey)
+                    conversationSyncStore.upsertSummary(existing)
+                    val (reasonEn, reasonZh) = resolveActionFailureReason(null)
+                    postActionFeedback(
+                        ActionFeedback.failedArchive(
+                            id = nextActionFeedbackId("archive-fail"),
+                            isArchiving = isArchived,
+                            reasonEn = reasonEn,
+                            reasonZh = reasonZh,
+                        ),
+                        onAction = { setConversationArchived(cascadeId = cascadeId, isArchived = isArchived) },
+                    )
+                    return@launch
                 }
+                client.archiveCascade(
+                    cascadeId = cascadeId,
+                    isArchived = isArchived,
+                    instanceUuidOverride = existing.originInstanceUuid,
+                )
+                cancelPendingActionFeedback(opKey)
+                postActionFeedback(
+                    ActionFeedback.confirmedArchive(
+                        id = nextActionFeedbackId("archive"),
+                        isArchived = isArchived,
+                    ),
+                    onAction = if (isArchived) {
+                        { setConversationArchived(cascadeId = cascadeId, isArchived = false) }
+                    } else {
+                        null
+                    },
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                cancelPendingActionFeedback(opKey)
+                throw e
+            } catch (e: Throwable) {
+                cancelPendingActionFeedback(opKey)
+                conversationSyncStore.upsertSummary(existing)
+                val (reasonEn, reasonZh) = resolveActionFailureReason(e)
+                postActionFeedback(
+                    ActionFeedback.failedArchive(
+                        id = nextActionFeedbackId("archive-fail"),
+                        isArchiving = isArchived,
+                        reasonEn = reasonEn,
+                        reasonZh = reasonZh,
+                    ),
+                    onAction = { setConversationArchived(cascadeId = cascadeId, isArchived = isArchived) },
+                )
             }
         }
     }

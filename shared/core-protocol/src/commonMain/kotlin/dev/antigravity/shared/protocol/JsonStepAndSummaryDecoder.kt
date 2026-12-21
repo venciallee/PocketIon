@@ -9,6 +9,7 @@ import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CascadeSummaryTitleResolver
 import dev.antigravity.shared.model.CodeActionPayload
+import dev.antigravity.shared.model.ContextScopeKind
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.DownloadUrlInteractionSpec
@@ -33,6 +34,8 @@ import dev.antigravity.shared.model.SubagentPayload
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.SwarmMemberItem
 import dev.antigravity.shared.model.TaskBoundaryPayload
+import dev.antigravity.shared.model.UserInputItem
+import dev.antigravity.shared.model.UserPromptCapsuleParser
 import dev.antigravity.shared.model.ViewFilePayload
 import dev.antigravity.shared.model.WaitingInteractionPreviewFormatter
 import dev.antigravity.shared.model.WorkflowPhaseItem
@@ -1226,6 +1229,7 @@ public object JsonStepAndSummaryDecoder {
             val mediaObj = mediaEl as? JsonObject ?: return@forEachIndexed
             appendDecodedMediaObject(mediaObj, idx)
         }
+        val userInputItems = mutableListOf<UserInputItem>()
         var recordedMode: CascadeExecutionMode? = null
         var recordedModelId: String? = null
         var decodedClientMessageId: String? = nonEmpty(obj.str("clientMessageId")) ?: nonEmpty(obj.str("client_message_id"))
@@ -1261,113 +1265,17 @@ public object JsonStepAndSummaryDecoder {
                 ?: nonEmpty(itemsJoined)
 
             uiObj.arr("items")?.forEach { itemEl ->
-                val innerItem = (itemEl as? JsonObject)?.obj("item") ?: return@forEach
-                fun addChip(raw: String?, prefix: String = "@") {
-                    val trimmed = raw?.trim().orEmpty()
-                    if (trimmed.isEmpty()) return
-                    val chip = if (prefix.isNotEmpty() && !trimmed.startsWith(prefix) && !trimmed.startsWith("@") && !trimmed.startsWith("/")) {
-                        "$prefix$trimmed"
-                    } else {
-                        trimmed
-                    }
-                    if (chip !in mentions) mentions.add(chip)
+                val itemObj = itemEl as? JsonObject ?: return@forEach
+                val rawText = itemObj.str("text") ?: itemObj.obj("chunk")?.str("text")
+                if (!rawText.isNullOrEmpty()) {
+                    userInputItems.add(UserInputItem.text(rawText))
                 }
-                val fileObj = innerItem.obj("file")
-                if (fileObj != null) {
-                    val label = nonEmpty(fileObj.str("label"))
-                    if (label != null) {
-                        if (label !in mentions) mentions.add(label)
-                    } else {
-                        val absUri = nonEmpty(fileObj.str("absoluteUri")) ?: nonEmpty(fileObj.str("absolute_uri"))
-                        if (absUri != null) {
-                            val base = ResolvedEmbedResource.normalizePath(absUri).trimEnd('/').substringAfterLast('/')
-                            addChip(base, prefix = "@")
-                        }
-                    }
-                }
-                val dirObj = innerItem.obj("directory")
-                if (dirObj != null) {
-                    val absUri = nonEmpty(dirObj.str("absoluteUri")) ?: nonEmpty(dirObj.str("absolute_uri"))
-                    if (absUri != null) {
-                        val base = ResolvedEmbedResource.normalizePath(absUri).trimEnd('/').substringAfterLast('/')
-                        addChip(base, prefix = "@")
-                    }
-                }
-                val ruleObj = innerItem.obj("rule")
-                if (ruleObj != null) {
-                    val ruleLabel = nonEmpty(ruleObj.str("ruleName"))
-                        ?: nonEmpty(ruleObj.str("rule_name"))
-                        ?: nonEmpty(ruleObj.str("rulePath"))?.substringAfterLast('/')
-                        ?: nonEmpty(ruleObj.str("rule_path"))?.substringAfterLast('/')
-                    addChip(ruleLabel, prefix = "@")
-                }
-                val convObj = innerItem.obj("conversation")
-                if (convObj != null) {
-                    addChip(nonEmpty(convObj.str("title")) ?: nonEmpty(convObj.str("id")), prefix = "@")
-                }
-                val pluginObj = innerItem.obj("plugin")
-                if (pluginObj != null) {
-                    val pluginLabel = nonEmpty(pluginObj.str("displayName"))
-                        ?: nonEmpty(pluginObj.str("display_name"))
-                        ?: nonEmpty(pluginObj.str("name"))
-                        ?: nonEmpty(pluginObj.str("path"))
-                    addChip(pluginLabel, prefix = "@")
-                }
-                val slashObj = innerItem.obj("slashCommand") ?: innerItem.obj("slash_command")
-                if (slashObj != null) {
-                    val infoObj = slashObj.obj("info")
-                    val cmdLabel = nonEmpty(infoObj?.str("displayName"))
-                        ?: nonEmpty(infoObj?.str("display_name"))
-                        ?: nonEmpty(infoObj?.str("name"))
-                    addChip(cmdLabel, prefix = "/")
-                }
-                val termObj = innerItem.obj("terminal")
-                if (termObj != null) {
-                    val termLabel = nonEmpty(termObj.str("name"))
-                        ?: nonEmpty(termObj.str("processId"))
-                        ?: nonEmpty(termObj.str("process_id"))
-                    addChip(termLabel, prefix = "@")
-                }
-                val rangeObj = innerItem.obj("fileLineRange") ?: innerItem.obj("file_line_range")
-                if (rangeObj != null) {
-                    val absUri = nonEmpty(rangeObj.str("absoluteUri")) ?: nonEmpty(rangeObj.str("absolute_uri"))
-                    if (absUri != null) {
-                        val base = ResolvedEmbedResource.normalizePath(absUri).trimEnd('/').substringAfterLast('/')
-                        val startLine = rangeObj.int("startLine") ?: rangeObj.int("start_line")
-                        val endLine = rangeObj.int("endLine") ?: rangeObj.int("end_line")
-                        val formatted = when {
-                            startLine != null && endLine != null && endLine > startLine -> "$base:$startLine-$endLine"
-                            startLine != null -> "$base:$startLine"
-                            else -> base
-                        }
-                        if (formatted.isNotEmpty() && formatted !in mentions) mentions.add(formatted)
-                    }
-                }
-                val textBlockObj = innerItem.obj("textBlock") ?: innerItem.obj("text_block")
-                if (textBlockObj != null) {
-                    val label = nonEmpty(textBlockObj.str("label"))
-                    if (label != null && label !in mentions) mentions.add(label)
-                }
-                val driveObj = innerItem.obj("googleDrive") ?: innerItem.obj("google_drive")
-                if (driveObj != null) {
-                    val driveLabel = nonEmpty(driveObj.str("displayName"))
-                        ?: nonEmpty(driveObj.str("display_name"))
-                        ?: nonEmpty(driveObj.str("url"))
-                    addChip(driveLabel, prefix = "@")
-                }
-                val mentionObj = innerItem.obj("mention")
-                if (mentionObj != null) {
-                    val label = nonEmpty(mentionObj.str("label"))
-                        ?: nonEmpty(mentionObj.str("targetUri"))
-                        ?: nonEmpty(mentionObj.str("target_uri"))
-                    addChip(label, prefix = "@")
-                }
-                val quoteObj = innerItem.obj("codeQuote") ?: innerItem.obj("code_quote")
-                if (quoteObj != null) {
-                    val label = nonEmpty(quoteObj.str("label")) ?: nonEmpty(quoteObj.str("uri"))
-                    if (label != null && label !in mentions) {
-                        mentions.add(label)
-                    }
+                val innerItem = itemObj.obj("item") ?: return@forEach
+                val scopeItem = decodeJsonContextScopeItem(innerItem)
+                if (scopeItem != null) {
+                    userInputItems.add(scopeItem)
+                    val chip = formatJsonScopeMentionChip(scopeItem)
+                    if (chip.isNotEmpty() && chip !in mentions) mentions.add(chip)
                 }
             }
             uiObj.arr("media")?.forEachIndexed { idx, mediaEl ->
@@ -1394,7 +1302,7 @@ public object JsonStepAndSummaryDecoder {
                     recordedModelId = candModel
                 }
             }
-            if (stepType == CortexStepType.UNSPECIFIED && (userText != null || mentions.isNotEmpty() || attachedMedia.isNotEmpty())) {
+            if (stepType == CortexStepType.UNSPECIFIED && (userText != null || userInputItems.isNotEmpty() || mentions.isNotEmpty() || attachedMedia.isNotEmpty())) {
                 stepType = CortexStepType.USER_INPUT
             }
         }
@@ -2069,6 +1977,7 @@ public object JsonStepAndSummaryDecoder {
             status = stepStatus,
             createdAtEpochMs = createdAtMs,
             userInput = userText,
+            userInputItems = userInputItems,
             attachedMentions = mentions,
             attachedMedia = attachedMedia,
             plannerResponse = plannerPayload,
@@ -2909,4 +2818,261 @@ public object JsonStepAndSummaryDecoder {
             "T${pad(hour.toLong(), 2)}:${pad(minute.toLong(), 2)}:${pad(second.toLong(), 2)}" +
             ".${pad(millis.toLong(), 3)}Z"
     }
+
+    private fun formatJsonScopeMentionChip(item: UserInputItem): String {
+        val label = item.label?.trim().orEmpty()
+        if (label.isEmpty()) return ""
+        return when (item.scopeKind) {
+            ContextScopeKind.SLASH_COMMAND -> if (label.startsWith("/")) label else "/$label"
+            ContextScopeKind.DIRECTORY -> {
+                val base = label.trimEnd('/')
+                if (base.isEmpty()) "" else if (base.startsWith("@")) "$base/" else "@$base/"
+            }
+            ContextScopeKind.FILE_LINE_RANGE, ContextScopeKind.QUOTE, ContextScopeKind.TEXT_BLOCK -> label
+            else -> if (label.startsWith("@") || label.startsWith("/")) label else "@$label"
+        }
+    }
+
+    private fun jsonBasenameFromUri(uri: String): String {
+        val normalized = ResolvedEmbedResource.normalizePath(uri).trimEnd('/')
+        return normalized.substringAfterLast('/').ifEmpty { normalized }
+    }
+
+    private fun jsonFormatLineRangeLabel(base: String, startLine: Int?, endLine: Int?): String = when {
+        startLine != null && endLine != null && endLine > startLine -> "$base #L$startLine-$endLine"
+        startLine != null && startLine > 0 -> "$base #L$startLine"
+        else -> base
+    }
+
+    private fun classifyJsonTextBlockScope(
+        label: String?,
+        content: String?,
+        fileUri: String?,
+        startLine: Int?,
+        endLine: Int?,
+    ): UserInputItem {
+        val trimmedLabel = label?.trim().orEmpty()
+        if (trimmedLabel.equals("Quote", ignoreCase = true) || trimmedLabel.startsWith("Quote", ignoreCase = true)) {
+            val preview = content?.trim()?.lineSequence()?.firstOrNull()?.take(80)
+            return UserInputItem.scope(ContextScopeKind.QUOTE, "Quote", secondaryLabel = preview)
+        }
+        val sideQuestionMatch = JSON_SIDE_QUESTION_REGEX.matchEntire(trimmedLabel)
+        if (sideQuestionMatch != null) {
+            val convId = sideQuestionMatch.groupValues[1].trim()
+            val title = sideQuestionMatch.groupValues[2].trim().ifEmpty { "Side question" }
+            return UserInputItem.scope(ContextScopeKind.SIDE_QUESTION, title, targetUri = "conversation://$convId")
+        }
+        if (trimmedLabel.equals("code_block", ignoreCase = true) || trimmedLabel.startsWith("code_block", ignoreCase = true)) {
+            val display = if (!fileUri.isNullOrBlank()) jsonBasenameFromUri(fileUri) else "Code block"
+            return UserInputItem.scope(ContextScopeKind.CODE_BLOCK, display, targetUri = fileUri)
+        }
+        if (trimmedLabel.startsWith("MCP App:", ignoreCase = true)) {
+            val appName = trimmedLabel.substringAfter(":").trim().ifEmpty { "MCP App" }
+            return UserInputItem.scope(ContextScopeKind.MCP_APP, appName)
+        }
+        if (!fileUri.isNullOrBlank()) {
+            val base = jsonBasenameFromUri(fileUri)
+            val rangeLabel = jsonFormatLineRangeLabel(base, startLine, endLine)
+            val kind = if (startLine != null && startLine > 0) ContextScopeKind.FILE_LINE_RANGE else ContextScopeKind.TEXT_BLOCK
+            return UserInputItem.scope(kind, rangeLabel, targetUri = fileUri)
+        }
+        if (trimmedLabel.startsWith("file://") || (trimmedLabel.startsWith("/") && trimmedLabel.indexOf('/', 1) > 0)) {
+            val base = jsonBasenameFromUri(trimmedLabel.substringBefore("#").substringBefore(":"))
+            val rangeLabel = jsonFormatLineRangeLabel(base, startLine, endLine)
+            return UserInputItem.scope(ContextScopeKind.FILE_LINE_RANGE, rangeLabel, targetUri = trimmedLabel)
+        }
+        val fallback = trimmedLabel.ifEmpty { content?.trim()?.lineSequence()?.firstOrNull()?.take(40) ?: "Text block" }
+        return UserInputItem.scope(ContextScopeKind.TEXT_BLOCK, fallback)
+    }
+
+    private fun decodeJsonContextScopeItem(innerItem: JsonObject): UserInputItem? {
+        innerItem.obj("file")?.let { o ->
+            val uri = nonEmpty(o.str("absoluteUri")) ?: nonEmpty(o.str("absolute_uri")) ?: nonEmpty(o.str("relativePath")) ?: nonEmpty(o.str("relative_path"))
+            val label = nonEmpty(o.str("label")) ?: uri?.let { jsonBasenameFromUri(it) } ?: "File"
+            return UserInputItem.scope(ContextScopeKind.FILE, label, targetUri = uri)
+        }
+        innerItem.obj("directory")?.let { o ->
+            val uri = nonEmpty(o.str("absoluteUri")) ?: nonEmpty(o.str("absolute_uri")) ?: nonEmpty(o.str("relativePath")) ?: nonEmpty(o.str("relative_path"))
+            val label = nonEmpty(o.str("label")) ?: uri?.let { jsonBasenameFromUri(it) } ?: "Folder"
+            return UserInputItem.scope(ContextScopeKind.DIRECTORY, label, targetUri = uri)
+        }
+        innerItem.obj("repository")?.let { o ->
+            val repoInfo = o.obj("repoInfo") ?: o.obj("repo_info")
+            val repoName = nonEmpty(repoInfo?.str("repoName")) ?: nonEmpty(repoInfo?.str("repo_name")) ?: nonEmpty(repoInfo?.str("name"))
+                ?: nonEmpty(o.str("repoName")) ?: nonEmpty(o.str("repo_name")) ?: nonEmpty(o.str("name"))
+            val baseUrl = nonEmpty(repoInfo?.str("baseGitUrl")) ?: nonEmpty(repoInfo?.str("base_git_url"))
+            val uri = (if (baseUrl != null && repoName != null) "${baseUrl.trimEnd('/')}/$repoName" else baseUrl)
+                ?: nonEmpty(o.str("absoluteUri")) ?: nonEmpty(o.str("absolute_uri")) ?: nonEmpty(o.str("path"))
+            val label = repoName?.substringAfterLast('/')?.ifEmpty { repoName } ?: uri?.let { jsonBasenameFromUri(it) } ?: "Repository"
+            return UserInputItem.scope(ContextScopeKind.REPOSITORY, label, targetUri = uri)
+        }
+        (innerItem.obj("codeContext") ?: innerItem.obj("code_context"))?.let { o ->
+            val uri = nonEmpty(o.str("fileUri")) ?: nonEmpty(o.str("file_uri")) ?: nonEmpty(o.str("absoluteUri")) ?: nonEmpty(o.str("absolute_uri"))
+            val label = nonEmpty(o.str("nodeName")) ?: nonEmpty(o.str("node_name")) ?: nonEmpty(o.str("name")) ?: uri?.let { jsonBasenameFromUri(it) } ?: "Code context"
+            return UserInputItem.scope(ContextScopeKind.CODE_CONTEXT, label, targetUri = uri)
+        }
+        (innerItem.obj("cciWithSubrange") ?: innerItem.obj("cci_with_subrange"))?.let { o ->
+            val cci = o.obj("cci")
+            val name = nonEmpty(cci?.str("nodeName")) ?: nonEmpty(cci?.str("node_name")) ?: nonEmpty(cci?.str("name"))
+                ?: nonEmpty(o.str("nodeName")) ?: nonEmpty(o.str("node_name")) ?: nonEmpty(o.str("name")) ?: "Code range"
+            val startLine = o.int("startLine") ?: o.int("start_line")
+            val endLine = o.int("endLine") ?: o.int("end_line")
+            return UserInputItem.scope(ContextScopeKind.CCI_WITH_SUBRANGE, jsonFormatLineRangeLabel(name, startLine, endLine))
+        }
+        (innerItem.obj("repositoryPath") ?: innerItem.obj("repository_path"))?.let { o ->
+            val path = nonEmpty(o.str("relativePath")) ?: nonEmpty(o.str("relative_path")) ?: nonEmpty(o.str("path")) ?: nonEmpty(o.str("absoluteUri")) ?: nonEmpty(o.str("absolute_uri"))
+            val label = path?.let { jsonBasenameFromUri(it) } ?: "Repository path"
+            return UserInputItem.scope(ContextScopeKind.REPOSITORY_PATH, label, targetUri = path)
+        }
+        innerItem.obj("slack")?.let { o ->
+            val url = nonEmpty(o.str("url")) ?: nonEmpty(o.str("permalink"))
+            val label = nonEmpty(o.str("displayName")) ?: nonEmpty(o.str("display_name")) ?: nonEmpty(o.str("channelName")) ?: nonEmpty(o.str("channel_name")) ?: nonEmpty(o.str("title")) ?: nonEmpty(o.str("name")) ?: "Slack"
+            return UserInputItem.scope(ContextScopeKind.SLACK, label, targetUri = url)
+        }
+        innerItem.obj("github")?.let { o ->
+            val url = nonEmpty(o.str("url"))
+            val label = nonEmpty(o.str("displayName")) ?: nonEmpty(o.str("display_name")) ?: nonEmpty(o.str("title")) ?: nonEmpty(o.str("name")) ?: url?.let { UserPromptCapsuleParser.formatLinkDisplayLabel(it) } ?: "GitHub"
+            return UserInputItem.scope(ContextScopeKind.GITHUB, label, targetUri = url)
+        }
+        (innerItem.obj("fileLineRange") ?: innerItem.obj("file_line_range"))?.let { o ->
+            val uri = nonEmpty(o.str("absoluteUri")) ?: nonEmpty(o.str("absolute_uri"))
+            val startLine = o.int("startLine") ?: o.int("start_line")
+            val endLine = o.int("endLine") ?: o.int("end_line")
+            val base = uri?.let { jsonBasenameFromUri(it) } ?: nonEmpty(o.str("label")) ?: "File"
+            val label = jsonFormatLineRangeLabel(base, startLine, endLine)
+            val target = if (uri != null && startLine != null && startLine > 0 && !uri.contains("#L")) {
+                if (endLine != null && endLine > startLine) "$uri#L$startLine-$endLine" else "$uri#L$startLine"
+            } else uri
+            return UserInputItem.scope(ContextScopeKind.FILE_LINE_RANGE, label, targetUri = target)
+        }
+        (innerItem.obj("textBlock") ?: innerItem.obj("text_block"))?.let { o ->
+            val label = nonEmpty(o.str("label"))
+            val displayLabel = nonEmpty(o.str("displayLabel")) ?: nonEmpty(o.str("display_label"))
+            val content = nonEmpty(o.str("content")) ?: nonEmpty(o.str("text"))
+            val rangeObj = o.obj("fileLineRange") ?: o.obj("file_line_range")
+            val fileUri = nonEmpty(rangeObj?.str("absoluteUri")) ?: nonEmpty(rangeObj?.str("absolute_uri"))
+                ?: nonEmpty(o.str("fileUri")) ?: nonEmpty(o.str("file_uri")) ?: nonEmpty(o.str("absoluteUri")) ?: nonEmpty(o.str("absolute_uri"))
+            val startLine = rangeObj?.int("startLine") ?: rangeObj?.int("start_line") ?: o.int("startLine") ?: o.int("start_line")
+            val endLine = rangeObj?.int("endLine") ?: rangeObj?.int("end_line") ?: o.int("endLine") ?: o.int("end_line")
+            val resolved = classifyJsonTextBlockScope(label, content, fileUri, startLine, endLine)
+            return if (displayLabel != null && resolved.scopeKind == ContextScopeKind.MCP_APP) resolved.copy(label = displayLabel) else resolved
+        }
+        innerItem.obj("jira")?.let { o ->
+            val key = nonEmpty(o.str("displayName")) ?: nonEmpty(o.str("display_name")) ?: nonEmpty(o.str("key")) ?: nonEmpty(o.str("issueKey")) ?: nonEmpty(o.str("issue_key"))
+            val title = nonEmpty(o.str("title")) ?: nonEmpty(o.str("summary"))
+            val url = nonEmpty(o.str("url"))
+            return UserInputItem.scope(ContextScopeKind.JIRA, key ?: title ?: "Jira", targetUri = url, secondaryLabel = if (key != null && title != key) title else null)
+        }
+        (innerItem.obj("googleDrive") ?: innerItem.obj("google_drive"))?.let { o ->
+            val url = nonEmpty(o.str("url"))
+            val label = nonEmpty(o.str("displayName")) ?: nonEmpty(o.str("display_name")) ?: nonEmpty(o.str("title")) ?: nonEmpty(o.str("name")) ?: url?.let { UserPromptCapsuleParser.formatLinkDisplayLabel(it) } ?: "Google Drive"
+            return UserInputItem.scope(ContextScopeKind.GOOGLE_DRIVE, label, targetUri = url)
+        }
+        (innerItem.obj("consoleLog") ?: innerItem.obj("console_log"))?.let { o ->
+            val label = nonEmpty(o.str("label")) ?: nonEmpty(o.str("title")) ?: "Console log"
+            return UserInputItem.scope(ContextScopeKind.CONSOLE_LOG, label)
+        }
+        (innerItem.obj("domElement") ?: innerItem.obj("dom_element"))?.let { o ->
+            val label = nonEmpty(o.str("label")) ?: nonEmpty(o.str("selector")) ?: nonEmpty(o.str("tagName")) ?: nonEmpty(o.str("tag_name")) ?: "DOM element"
+            return UserInputItem.scope(ContextScopeKind.DOM_ELEMENT, label)
+        }
+        innerItem.obj("recipe")?.let { o ->
+            val label = nonEmpty(o.str("title")) ?: nonEmpty(o.str("name")) ?: nonEmpty(o.str("id")) ?: "Workflow"
+            val uri = nonEmpty(o.str("uri"))
+            return UserInputItem.scope(ContextScopeKind.RECIPE, label, targetUri = uri)
+        }
+        innerItem.obj("knowledge")?.let { o ->
+            val label = nonEmpty(o.str("displayName")) ?: nonEmpty(o.str("display_name")) ?: nonEmpty(o.str("title")) ?: nonEmpty(o.str("name")) ?: nonEmpty(o.str("documentId")) ?: nonEmpty(o.str("id")) ?: "Knowledge"
+            val uri = nonEmpty(o.str("url")) ?: nonEmpty(o.str("uri"))
+            return UserInputItem.scope(ContextScopeKind.KNOWLEDGE, label, targetUri = uri)
+        }
+        innerItem.obj("rule")?.let { o ->
+            val path = nonEmpty(o.str("rulePath")) ?: nonEmpty(o.str("rule_path")) ?: nonEmpty(o.str("path"))
+            val label = nonEmpty(o.str("ruleName")) ?: nonEmpty(o.str("rule_name")) ?: nonEmpty(o.str("name")) ?: path?.let { jsonBasenameFromUri(it) } ?: "Rule"
+            val uri = nonEmpty(o.str("uri")) ?: path
+            return UserInputItem.scope(ContextScopeKind.RULE, label, targetUri = uri)
+        }
+        (innerItem.obj("mcpResource") ?: innerItem.obj("mcp_resource"))?.let { o ->
+            val uri = nonEmpty(o.str("uri"))
+            val label = nonEmpty(o.str("title")) ?: nonEmpty(o.str("name")) ?: uri ?: "MCP resource"
+            return UserInputItem.scope(ContextScopeKind.MCP_RESOURCE, label, targetUri = uri)
+        }
+        (innerItem.obj("browserPage") ?: innerItem.obj("browser_page"))?.let { o ->
+            val url = nonEmpty(o.str("url"))
+            val label = nonEmpty(o.str("title")) ?: url?.let { UserPromptCapsuleParser.formatLinkDisplayLabel(it) } ?: "Browser page"
+            return UserInputItem.scope(ContextScopeKind.BROWSER_PAGE, label, targetUri = url)
+        }
+        (innerItem.obj("browserCodeBlock") ?: innerItem.obj("browser_code_block"))?.let { o ->
+            val url = nonEmpty(o.str("url"))
+            val label = nonEmpty(o.str("label")) ?: nonEmpty(o.str("title")) ?: "Browser code"
+            return UserInputItem.scope(ContextScopeKind.BROWSER_CODE_BLOCK, label, targetUri = url)
+        }
+        (innerItem.obj("browserText") ?: innerItem.obj("browser_text"))?.let { o ->
+            val url = nonEmpty(o.str("url"))
+            val label = nonEmpty(o.str("label")) ?: nonEmpty(o.str("title")) ?: "Browser text"
+            return UserInputItem.scope(ContextScopeKind.BROWSER_TEXT, label, targetUri = url)
+        }
+        innerItem.obj("conversation")?.let { o ->
+            val id = nonEmpty(o.str("id")) ?: nonEmpty(o.str("cascadeId")) ?: nonEmpty(o.str("cascade_id"))
+            val title = nonEmpty(o.str("title"))
+            return UserInputItem.scope(ContextScopeKind.CONVERSATION, title ?: id ?: "Conversation", targetUri = id?.let { "conversation://$it" })
+        }
+        (innerItem.obj("userActivity") ?: innerItem.obj("user_activity"))?.let { o ->
+            val label = nonEmpty(o.str("branch")) ?: nonEmpty(o.str("title")) ?: nonEmpty(o.str("label")) ?: nonEmpty(o.str("commitHash"))?.take(7) ?: nonEmpty(o.str("commit_hash"))?.take(7) ?: "current"
+            return UserInputItem.scope(ContextScopeKind.USER_ACTIVITY, label, targetUri = nonEmpty(o.str("id")))
+        }
+        innerItem.obj("terminal")?.let { o ->
+            val label = nonEmpty(o.str("name")) ?: nonEmpty(o.str("title")) ?: nonEmpty(o.str("processId")) ?: nonEmpty(o.str("process_id")) ?: "terminal"
+            return UserInputItem.scope(ContextScopeKind.TERMINAL, label)
+        }
+        (innerItem.obj("mcpPrompt") ?: innerItem.obj("mcp_prompt"))?.let { o ->
+            val server = nonEmpty(o.str("serverName")) ?: nonEmpty(o.str("server_name"))
+            val name = nonEmpty(o.str("name"))
+            val label = nonEmpty(o.str("title")) ?: (if (server != null && name != null) "mcp:$server:$name" else name) ?: "MCP prompt"
+            return UserInputItem.scope(ContextScopeKind.MCP_PROMPT, label)
+        }
+        (innerItem.obj("slashCommand") ?: innerItem.obj("slash_command"))?.let { o ->
+            val info = o.obj("info")
+            val name = nonEmpty(info?.str("displayName")) ?: nonEmpty(info?.str("display_name")) ?: nonEmpty(info?.str("name"))
+                ?: nonEmpty(o.str("displayName")) ?: nonEmpty(o.str("display_name")) ?: nonEmpty(o.str("name")) ?: "command"
+            val sourceStr = nonEmpty(info?.str("source")) ?: nonEmpty(info?.str("type")) ?: nonEmpty(info?.str("kind"))
+                ?: nonEmpty(o.str("source")) ?: nonEmpty(o.str("type"))
+            val isSkill = sourceStr?.contains("SKILL", ignoreCase = true) == true ||
+                info?.int("type") == 2 ||
+                info?.bool("isSkill") == true || info?.bool("is_skill") == true
+            val kind = if (isSkill) ContextScopeKind.SKILL else ContextScopeKind.SLASH_COMMAND
+            val display = if (isSkill) name.removePrefix("/") else if (name.startsWith("/")) name else "/$name"
+            val uri = nonEmpty(info?.str("definitionPath")) ?: nonEmpty(info?.str("definition_path")) ?: nonEmpty(info?.str("uri")) ?: nonEmpty(o.str("uri"))
+            return UserInputItem.scope(kind, display, targetUri = uri)
+        }
+        (innerItem.obj("dynamicContext") ?: innerItem.obj("dynamic_context"))?.let { o ->
+            val label = nonEmpty(o.str("itemLabel")) ?: nonEmpty(o.str("item_label")) ?: nonEmpty(o.str("itemValue")) ?: nonEmpty(o.str("item_value")) ?: nonEmpty(o.str("providerLabel")) ?: nonEmpty(o.str("provider_label"))
+                ?: nonEmpty(o.str("label")) ?: nonEmpty(o.str("title")) ?: nonEmpty(o.str("name")) ?: "Context"
+            return UserInputItem.scope(ContextScopeKind.DYNAMIC_CONTEXT, label.lineSequence().firstOrNull()?.trim().orEmpty().ifEmpty { "Context" }, targetUri = nonEmpty(o.str("uri")))
+        }
+        innerItem.obj("link")?.let { o ->
+            val url = nonEmpty(o.str("url"))
+            val label = nonEmpty(o.str("displayLabel")) ?: nonEmpty(o.str("display_label")) ?: nonEmpty(o.str("label")) ?: nonEmpty(o.str("title")) ?: url?.let { UserPromptCapsuleParser.formatLinkDisplayLabel(it) } ?: "Link"
+            return UserInputItem.scope(ContextScopeKind.LINK, label, targetUri = url)
+        }
+        innerItem.obj("plugin")?.let { o ->
+            val id = nonEmpty(o.str("id"))
+            val path = nonEmpty(o.str("path"))
+            val label = nonEmpty(o.str("displayName")) ?: nonEmpty(o.str("display_name")) ?: nonEmpty(o.str("name")) ?: path?.let { jsonBasenameFromUri(it) } ?: id ?: "Plugin"
+            return UserInputItem.scope(ContextScopeKind.PLUGIN, label, targetUri = id?.let { "customization://$it" } ?: path)
+        }
+        innerItem.obj("mention")?.let { o ->
+            val uri = nonEmpty(o.str("targetUri")) ?: nonEmpty(o.str("target_uri"))
+            val label = nonEmpty(o.str("label")) ?: uri?.let { jsonBasenameFromUri(it) } ?: return null
+            return UserInputItem.scope(ContextScopeKind.UNKNOWN, label, targetUri = uri)
+        }
+        (innerItem.obj("codeQuote") ?: innerItem.obj("code_quote"))?.let { o ->
+            val uri = nonEmpty(o.str("uri"))
+            val label = nonEmpty(o.str("label")) ?: uri?.let { jsonBasenameFromUri(it) } ?: "Quote"
+            return UserInputItem.scope(ContextScopeKind.QUOTE, label, targetUri = uri)
+        }
+        return null
+    }
+
+    private val JSON_SIDE_QUESTION_REGEX = Regex("^Side question\\s*\\(conversation\\s+([^)]+)\\)\\s*:\\s*(.*)$", RegexOption.IGNORE_CASE)
 }

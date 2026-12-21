@@ -420,6 +420,9 @@ internal struct AntigravityMarkdownBlocksView: View {
         case .pluginCard(_, let catalogId, let title):
             MarkdownPluginCardView(catalogId: catalogId, explicitTitle: title)
 
+        case .credentialCard(_, let data):
+            MarkdownCredentialCardView(data: data)
+
         case .image(_, let alt, let src, let title):
             MarkdownImageBlockView(alt: alt, src: src, title: title, store: store)
 
@@ -706,6 +709,12 @@ internal enum MarkdownInlineBuilder {
                 fnSeg.swiftUI.foregroundColor = PocketIonAccentSlot.ionBlue.textColor
                 fnSeg.swiftUI.baselineOffset = baseSize * 0.28
                 output.append(fnSeg)
+            case .chatMention(let handle, let raw):
+                let text = (raw?.isEmpty == false) ? raw! : (handle.hasPrefix("@") ? handle : "@\(handle)")
+                var mentionSeg = AttributedString(text)
+                mentionSeg.swiftUI.font = .system(size: baseSize, weight: .semibold)
+                mentionSeg.swiftUI.foregroundColor = AntigravityTheme.accentPeriwinkle
+                output.append(mentionSeg)
             }
         }
     }

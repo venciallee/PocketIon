@@ -17,15 +17,24 @@ internal enum PromptCapsuleColors {
     static let mentionBorder: Color = AntigravityTheme.attachmentChipBorder
     static let mentionForeground: Color = AntigravityTheme.inkReading
 
-    static func iconColor(for kind: PromptCapsuleKind) -> Color {
-        switch kind {
-        case .slashCommand, .skill:
-            return PocketIonAccentSlot.ionBlue.glyphColor
-        case .conversation, .rule, .plugin:
-            return PocketIonAccentSlot.violet.glyphColor
-        case .file, .folder, .terminal, .mention:
-            return AntigravityTheme.inkSecondary
+    static func inlineForeground(for kind: PromptCapsuleKind) -> Color {
+        if kind.isSlashStyle {
+            return slashForeground
         }
+        if kind.isNavigable {
+            return AntigravityTheme.accentPeriwinkle
+        }
+        return AntigravityTheme.inkReading
+    }
+
+    static func iconColor(for kind: PromptCapsuleKind) -> Color {
+        if kind.isSlashStyle {
+            return PocketIonAccentSlot.ionBlue.glyphColor
+        }
+        if kind.isNavigable {
+            return AntigravityTheme.accentPeriwinkle
+        }
+        return AntigravityTheme.inkSecondary
     }
 
     #if canImport(UIKit)
@@ -33,7 +42,8 @@ internal enum PromptCapsuleColors {
         fill: UIColor,
         border: UIColor,
         foreground: UIColor,
-        icon: UIColor
+        icon: UIColor,
+        drawPillChrome: Bool
     ) {
         let traits = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
         if kind.isSlashStyle {
@@ -41,14 +51,16 @@ internal enum PromptCapsuleColors {
                 fill: UIColor(slashFill).resolvedColor(with: traits),
                 border: UIColor(slashBorder).resolvedColor(with: traits),
                 foreground: UIColor(slashForeground).resolvedColor(with: traits),
-                icon: UIColor(PocketIonAccentSlot.ionBlue.glyphColor).resolvedColor(with: traits)
+                icon: UIColor(PocketIonAccentSlot.ionBlue.glyphColor).resolvedColor(with: traits),
+                drawPillChrome: true
             )
         } else {
             return (
-                fill: UIColor(mentionFill).resolvedColor(with: traits),
-                border: UIColor(mentionBorder).resolvedColor(with: traits),
-                foreground: UIColor(mentionForeground).resolvedColor(with: traits),
-                icon: UIColor(iconColor(for: kind)).resolvedColor(with: traits)
+                fill: .clear,
+                border: .clear,
+                foreground: UIColor(inlineForeground(for: kind)).resolvedColor(with: traits),
+                icon: UIColor(iconColor(for: kind)).resolvedColor(with: traits),
+                drawPillChrome: false
             )
         }
     }
@@ -97,8 +109,12 @@ internal struct PromptCapsulePillView: View {
 
             Text(capsule.label)
                 .pocketIonFont(isFileOrFolder ? .monoSmall : .footnoteSemibold, maxPointSize: 15)
-                .fontWeight(isSlash || isFileOrFolder ? .semibold : .medium)
-                .foregroundStyle(isSlash ? PromptCapsuleColors.slashForeground : PromptCapsuleColors.mentionForeground)
+                .fontWeight(isSlash ? .semibold : .medium)
+                .foregroundStyle(
+                    showRemoveIcon
+                        ? (isSlash ? PromptCapsuleColors.slashForeground : PromptCapsuleColors.mentionForeground)
+                        : PromptCapsuleColors.inlineForeground(for: capsule.kind)
+                )
                 .lineLimit(1)
 
             if showRemoveIcon {
@@ -116,16 +132,17 @@ internal struct PromptCapsulePillView: View {
                     .accessibilityHidden(true)
             }
         }
-        .padding(.leading, (isFileOrFolder || capsule.kind.sfSymbolName != nil) ? PocketIonMetrics.AttachmentChip.leadingPadding : PocketIonSpacing.s10)
-        .padding(.trailing, showRemoveIcon ? PocketIonMetrics.AttachmentChip.trailingPadding : PocketIonSpacing.s10)
+        .padding(.leading, showRemoveIcon ? ((isFileOrFolder || capsule.kind.sfSymbolName != nil) ? PocketIonMetrics.AttachmentChip.leadingPadding : PocketIonSpacing.s10) : (isSlash ? PocketIonSpacing.s10 : PocketIonSpacing.s4))
+        .padding(.trailing, showRemoveIcon ? PocketIonMetrics.AttachmentChip.trailingPadding : (isSlash ? PocketIonSpacing.s10 : PocketIonSpacing.s4))
         .frame(height: pillHeight)
-        .modifier(PromptCapsuleSurfaceModifier(isSlash: isSlash))
+        .modifier(PromptCapsuleSurfaceModifier(isSlash: isSlash, isBorderlessInline: !showRemoveIcon && !isSlash))
         .fixedSize(horizontal: true, vertical: false)
     }
 }
 
 private struct PromptCapsuleSurfaceModifier: ViewModifier {
     let isSlash: Bool
+    var isBorderlessInline: Bool = false
 
     func body(content: Content) -> some View {
         if isSlash {
@@ -135,6 +152,8 @@ private struct PromptCapsuleSurfaceModifier: ViewModifier {
                     Capsule()
                         .strokeBorder(PromptCapsuleColors.slashBorder, lineWidth: 1)
                 )
+        } else if isBorderlessInline {
+            content
         } else {
             content
                 .pocketIonGlassNestedSurface(.composerNestedChip, in: Capsule())
@@ -179,7 +198,8 @@ private final class InlinePromptCapsuleImageCache: @unchecked Sendable {
         }
 
         let palette = PromptCapsuleColors.resolvedUIColors(for: capsule.kind, isDark: isDark)
-        let pillFontSize = max(11.5, bodyFontSize - 2.0)
+        let drawChrome = palette.drawPillChrome
+        let pillFontSize = drawChrome ? max(11.5, bodyFontSize - 2.0) : max(13.0, bodyFontSize - 0.5)
         let pillFont = UIFont.systemFont(
             ofSize: pillFontSize,
             weight: capsule.kind.isSlashStyle ? .semibold : .medium
@@ -190,21 +210,23 @@ private final class InlinePromptCapsuleImageCache: @unchecked Sendable {
         ]
 
         let symbolImage: UIImage? = capsule.kind.sfSymbolName.flatMap { name in
-            let cfg = UIImage.SymbolConfiguration(pointSize: max(10.5, pillFontSize - 1.5), weight: .semibold)
+            let cfg = UIImage.SymbolConfiguration(pointSize: max(11.0, pillFontSize - 1.5), weight: .medium)
             return UIImage(systemName: name, withConfiguration: cfg)?.withTintColor(palette.icon, renderingMode: .alwaysOriginal)
         }
 
-        let leftPad: CGFloat = symbolImage != nil ? 7.0 : 8.5
-        let rightPad: CGFloat = 8.5
-        let iconGap: CGFloat = symbolImage != nil ? 4.5 : 0.0
-        let outerHorizontalInset: CGFloat = 2.0
-        let outerVerticalInset: CGFloat = 1.5
+        let leftPad: CGFloat = drawChrome ? (symbolImage != nil ? 7.0 : 8.5) : 1.5
+        let rightPad: CGFloat = drawChrome ? 8.5 : 2.0
+        let iconGap: CGFloat = symbolImage != nil ? (drawChrome ? 4.5 : 3.5) : 0.0
+        let outerHorizontalInset: CGFloat = drawChrome ? 2.0 : 1.0
+        let outerVerticalInset: CGFloat = drawChrome ? 1.5 : 0.5
         let iconSize = symbolImage?.size ?? .zero
         let maxTextWidth = max(44.0, maxPillWidth - leftPad - rightPad - iconSize.width - iconGap)
 
         let rawTextSize = (capsule.label as NSString).size(withAttributes: attrs)
         let textWidth = min(ceil(rawTextSize.width), maxTextWidth)
-        let pillHeight = ceil(max(pillFont.lineHeight + 5.5, iconSize.height + 6.5))
+        let pillHeight = drawChrome
+            ? ceil(max(pillFont.lineHeight + 5.5, iconSize.height + 6.5))
+            : ceil(max(pillFont.lineHeight + 2.0, iconSize.height + 2.0))
         let pillWidth = ceil(leftPad + iconSize.width + iconGap + textWidth + rightPad)
         let canvasSize = CGSize(
             width: pillWidth + outerHorizontalInset * 2.0,
@@ -216,21 +238,23 @@ private final class InlinePromptCapsuleImageCache: @unchecked Sendable {
         format.opaque = false
 
         let image = UIGraphicsImageRenderer(size: canvasSize, format: format).image { _ in
-            let strokeInset: CGFloat = 0.5
-            let pillRect = CGRect(
-                x: outerHorizontalInset + strokeInset,
-                y: outerVerticalInset + strokeInset,
-                width: pillWidth - strokeInset * 2.0,
-                height: pillHeight - strokeInset * 2.0
-            )
-            let path = UIBezierPath(roundedRect: pillRect, cornerRadius: pillRect.height / 2.0)
+            if drawChrome {
+                let strokeInset: CGFloat = 0.5
+                let pillRect = CGRect(
+                    x: outerHorizontalInset + strokeInset,
+                    y: outerVerticalInset + strokeInset,
+                    width: pillWidth - strokeInset * 2.0,
+                    height: pillHeight - strokeInset * 2.0
+                )
+                let path = UIBezierPath(roundedRect: pillRect, cornerRadius: pillRect.height / 2.0)
 
-            palette.fill.setFill()
-            path.fill()
+                palette.fill.setFill()
+                path.fill()
 
-            palette.border.setStroke()
-            path.lineWidth = 0.85
-            path.stroke()
+                palette.border.setStroke()
+                path.lineWidth = 0.85
+                path.stroke()
+            }
 
             var cursorX = outerHorizontalInset + leftPad
             if let symbolImage {

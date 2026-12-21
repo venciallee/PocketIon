@@ -160,6 +160,7 @@ public enum class MarkdownDesktopOnlyLinkKind(
             "data",
             "cloud",
             "conversation",
+            "customization",
         )
 
         public fun fromQueryToken(token: String?): MarkdownDesktopOnlyLinkKind =
@@ -221,6 +222,71 @@ public enum class MarkdownDesktopOnlyLinkKind(
             }
 
             return null
+        }
+    }
+}
+
+/**
+ * Semantic classification for Markdown link destinations, powering Antigravity-aligned
+ * inline URI pills (`conversation://`, `customization://`, `file://`, `sidecar://`) and
+ * entity URL decoration hints (Google Drive Docs/Sheets/Slides/Folder and GitHub PRs).
+ */
+public enum class MarkdownLinkKind {
+    CONVERSATION,
+    CUSTOMIZATION,
+    FILE,
+    FOLDER,
+    SIDECAR,
+    GOOGLE_DRIVE_DOC,
+    GOOGLE_DRIVE_SHEET,
+    GOOGLE_DRIVE_SLIDE,
+    GOOGLE_DRIVE_FOLDER,
+    GOOGLE_DRIVE,
+    GITHUB_PR,
+    STANDARD;
+
+    public val isSpecialPill: Boolean
+        get() = this != STANDARD
+
+    public val shortHintLabel: String?
+        get() = when (this) {
+            GOOGLE_DRIVE_DOC -> "Docs"
+            GOOGLE_DRIVE_SHEET -> "Sheets"
+            GOOGLE_DRIVE_SLIDE -> "Slides"
+            GOOGLE_DRIVE_FOLDER -> "Drive Folder"
+            GOOGLE_DRIVE -> "Drive"
+            GITHUB_PR -> "PR"
+            else -> null
+        }
+
+    public companion object {
+        private val GITHUB_PR_PATTERN = Regex("github\\.com/[^/]+/[^/]+/pull/\\d+", RegexOption.IGNORE_CASE)
+
+        public fun detect(destination: String): MarkdownLinkKind {
+            val trimmed = destination.trim()
+            if (trimmed.isEmpty()) return STANDARD
+            val lower = trimmed.lowercase()
+            return when {
+                lower.startsWith("conversation://") -> CONVERSATION
+                lower.startsWith("customization://") -> CUSTOMIZATION
+                lower.startsWith("sidecar://") -> SIDECAR
+                lower.startsWith("file://") -> {
+                    val withoutScheme = trimmed.removePrefix("file://").removePrefix("FILE://")
+                    val pathOnly = withoutScheme.substringBefore("#").substringBefore("?")
+                    val hasLineAnchor = withoutScheme.contains("#L", ignoreCase = true)
+                    val lastSeg = pathOnly.trimEnd('/').substringAfterLast('/')
+                    val looksLikeFile = hasLineAnchor ||
+                        (lastSeg.contains('.') && !lastSeg.startsWith('.') && lastSeg.substringAfterLast('.').length in 1..12)
+                    if (pathOnly.endsWith("/") || !looksLikeFile) FOLDER else FILE
+                }
+                lower.contains("docs.google.com/document") -> GOOGLE_DRIVE_DOC
+                lower.contains("docs.google.com/spreadsheets") -> GOOGLE_DRIVE_SHEET
+                lower.contains("docs.google.com/presentation") -> GOOGLE_DRIVE_SLIDE
+                lower.contains("drive.google.com/drive/folders") -> GOOGLE_DRIVE_FOLDER
+                lower.contains("drive.google.com") -> GOOGLE_DRIVE
+                GITHUB_PR_PATTERN.containsMatchIn(trimmed) -> GITHUB_PR
+                else -> STANDARD
+            }
         }
     }
 }
@@ -307,6 +373,14 @@ public sealed interface MarkdownInline {
     public data class FootnoteRef(public val label: String) : MarkdownInline {
         override val plainText: String get() = "[$label]"
     }
+
+    public data class ChatMention(
+        public val handle: String,
+        public val raw: String? = null,
+    ) : MarkdownInline {
+        override val plainText: String
+            get() = raw?.takeIf { it.isNotBlank() } ?: "@${handle.removePrefix("@")}"
+    }
 }
 
 public sealed interface MarkdownBlock {
@@ -376,6 +450,20 @@ public sealed interface MarkdownBlock {
         override val id: Int,
         public val catalogId: String,
         public val title: String?,
+    ) : MarkdownBlock
+
+    public data class CredentialCard(
+        override val id: Int,
+        public val kind: String,
+        public val label: String? = null,
+        public val pluginId: String? = null,
+        public val envVar: String? = null,
+        public val allowedHosts: String? = null,
+        public val headerName: String? = null,
+        public val headerPrefix: String? = null,
+        public val location: String? = null,
+        public val projectId: String? = null,
+        public val reason: String? = null,
     ) : MarkdownBlock
 
     public data class Image(

@@ -203,6 +203,17 @@ import dev.antigravity.android.ui.chat.MentionAutocompletePopup
 import dev.antigravity.android.ui.chat.SlashCommandAutocompletePopup
 import dev.antigravity.android.ui.chat.VoiceComposerInputCard
 import dev.antigravity.android.ui.chat.VoiceLanguageDropdownMenu
+import android.content.Intent
+import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
+import dev.antigravity.android.core.ui.components.PocketIonModalDialog
+import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
+import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.platform.LocalContext
+import dev.antigravity.android.ui.chat.ConversationMenuDropdown
+import dev.antigravity.shared.model.ConversationMenuModel
+import dev.antigravity.shared.model.ConversationMenuSurface
 import dev.antigravity.android.ui.chat.formatComposerModelPillParts
 import dev.antigravity.android.ui.chat.isComposerExpandedState
 import dev.antigravity.android.ui.chat.rememberVoiceDictationController
@@ -3730,6 +3741,9 @@ fun AgentsSidebarDrawerContent(
     val scope = rememberCoroutineScope()
     var isPullRefreshing by remember { mutableStateOf(false) }
     val pullRefreshState = rememberPullToRefreshState()
+    var renameMenuTarget by remember { mutableStateOf<CascadeSummary?>(null) }
+    var renameMenuDraft by remember { mutableStateOf("") }
+    var deleteMenuTarget by remember { mutableStateOf<CascadeSummary?>(null) }
     val isDrawerSyncing = !coordinator.isVerificationMode &&
         connectionState.hasPairedBackend &&
         (connectionState.isConnecting || syncState.isRefreshing || isPullRefreshing)
@@ -3944,6 +3958,9 @@ fun AgentsSidebarDrawerContent(
         // Scrollable Pinned & Projects list — memoized so drawer open/close state transitions
         // never recompute project grouping on the settle-animation frame.
         val clipboardManager = LocalClipboardManager.current
+        val drawerContext = LocalContext.current
+        val isChineseLang = LocalAppLanguage.current.isChinese
+        var expandedMenuCascadeId by remember { mutableStateOf<String?>(null) }
         val groupBy = displayOptions.groupBy
         fun computeDrawerSections(): SidebarDrawerSections {
             return if (groupBy == DisplayGroupBy.NONE) {
@@ -4482,7 +4499,57 @@ fun AgentsSidebarDrawerContent(
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
                                 animated = !coordinator.isVerificationMode,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
-                                onLongClick = { onLongPressConversation(entry.summary.cascadeId) },
+                                isMenuExpanded = expandedMenuCascadeId == entry.summary.cascadeId,
+                                onLongClick = { expandedMenuCascadeId = entry.summary.cascadeId },
+                                menuContent = {
+                                    val rowGroups = remember(
+                                        entry.summary,
+                                        connectionState.activeHost,
+                                    ) {
+                                        ConversationMenuModel.build(
+                                            surface = ConversationMenuSurface.LIST,
+                                            conversation = entry.summary,
+                                            host = connectionState.activeHost,
+                                            isRunningOverride = entry.summary.status == CortexStepStatus.IN_PROGRESS,
+                                        )
+                                    }
+                                    ConversationMenuDropdown(
+                                        expanded = expandedMenuCascadeId == entry.summary.cascadeId,
+                                        groups = rowGroups,
+                                        isChinese = isChineseLang,
+                                        onDismissRequest = { expandedMenuCascadeId = null },
+                                        menuTestTag = "home-row-context-menu",
+                                        onStop = { coordinator.stopConversation(entry.summary.cascadeId) },
+                                        onPinToggle = { coordinator.toggleConversationPinned(entry.summary.cascadeId) },
+                                        onUnreadToggle = { coordinator.toggleConversationUnread(entry.summary.cascadeId) },
+                                        onRename = {
+                                            renameMenuDraft = coordinator.displayTitleForSummary(entry.summary)
+                                            renameMenuTarget = entry.summary
+                                        },
+                                        onExportSummary = {
+                                            val title = coordinator.displayTitleForSummary(entry.summary)
+                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_SUBJECT, title)
+                                                putExtra(Intent.EXTRA_TEXT, "# $title\n\nID: ${entry.summary.cascadeId}")
+                                            }
+                                            runCatching {
+                                                drawerContext.startActivity(Intent.createChooser(shareIntent, null))
+                                            }
+                                        },
+                                        onCopyId = {
+                                            clipboardManager.setText(AnnotatedString(entry.summary.cascadeId))
+                                            coordinator.notifyConversationIdCopied(entry.summary.cascadeId)
+                                        },
+                                        onArchiveToggle = {
+                                            coordinator.setConversationArchived(
+                                                entry.summary.cascadeId,
+                                                isArchived = !entry.summary.isArchived,
+                                            )
+                                        },
+                                        onDelete = { deleteMenuTarget = entry.summary },
+                                    )
+                                },
                             )
                         }
 
@@ -4611,7 +4678,57 @@ fun AgentsSidebarDrawerContent(
                                     displayTitle = coordinator.displayTitleForSummary(entry.summary),
                                     animated = !coordinator.isVerificationMode,
                                     onClick = { onOpenConversation(entry.summary.cascadeId) },
-                                    onLongClick = { onLongPressConversation(entry.summary.cascadeId) },
+                                    isMenuExpanded = expandedMenuCascadeId == entry.summary.cascadeId,
+                                onLongClick = { expandedMenuCascadeId = entry.summary.cascadeId },
+                                menuContent = {
+                                    val rowGroups = remember(
+                                        entry.summary,
+                                        connectionState.activeHost,
+                                    ) {
+                                        ConversationMenuModel.build(
+                                            surface = ConversationMenuSurface.LIST,
+                                            conversation = entry.summary,
+                                            host = connectionState.activeHost,
+                                            isRunningOverride = entry.summary.status == CortexStepStatus.IN_PROGRESS,
+                                        )
+                                    }
+                                    ConversationMenuDropdown(
+                                        expanded = expandedMenuCascadeId == entry.summary.cascadeId,
+                                        groups = rowGroups,
+                                        isChinese = isChineseLang,
+                                        onDismissRequest = { expandedMenuCascadeId = null },
+                                        menuTestTag = "home-row-context-menu",
+                                        onStop = { coordinator.stopConversation(entry.summary.cascadeId) },
+                                        onPinToggle = { coordinator.toggleConversationPinned(entry.summary.cascadeId) },
+                                        onUnreadToggle = { coordinator.toggleConversationUnread(entry.summary.cascadeId) },
+                                        onRename = {
+                                            renameMenuDraft = coordinator.displayTitleForSummary(entry.summary)
+                                            renameMenuTarget = entry.summary
+                                        },
+                                        onExportSummary = {
+                                            val title = coordinator.displayTitleForSummary(entry.summary)
+                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_SUBJECT, title)
+                                                putExtra(Intent.EXTRA_TEXT, "# $title\n\nID: ${entry.summary.cascadeId}")
+                                            }
+                                            runCatching {
+                                                drawerContext.startActivity(Intent.createChooser(shareIntent, null))
+                                            }
+                                        },
+                                        onCopyId = {
+                                            clipboardManager.setText(AnnotatedString(entry.summary.cascadeId))
+                                            coordinator.notifyConversationIdCopied(entry.summary.cascadeId)
+                                        },
+                                        onArchiveToggle = {
+                                            coordinator.setConversationArchived(
+                                                entry.summary.cascadeId,
+                                                isArchived = !entry.summary.isArchived,
+                                            )
+                                        },
+                                        onDelete = { deleteMenuTarget = entry.summary },
+                                    )
+                                },
                                 )
                             }
                         }
@@ -4626,7 +4743,57 @@ fun AgentsSidebarDrawerContent(
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
                                 animated = !coordinator.isVerificationMode,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
-                                onLongClick = { onLongPressConversation(entry.summary.cascadeId) },
+                                isMenuExpanded = expandedMenuCascadeId == entry.summary.cascadeId,
+                                onLongClick = { expandedMenuCascadeId = entry.summary.cascadeId },
+                                menuContent = {
+                                    val rowGroups = remember(
+                                        entry.summary,
+                                        connectionState.activeHost,
+                                    ) {
+                                        ConversationMenuModel.build(
+                                            surface = ConversationMenuSurface.LIST,
+                                            conversation = entry.summary,
+                                            host = connectionState.activeHost,
+                                            isRunningOverride = entry.summary.status == CortexStepStatus.IN_PROGRESS,
+                                        )
+                                    }
+                                    ConversationMenuDropdown(
+                                        expanded = expandedMenuCascadeId == entry.summary.cascadeId,
+                                        groups = rowGroups,
+                                        isChinese = isChineseLang,
+                                        onDismissRequest = { expandedMenuCascadeId = null },
+                                        menuTestTag = "home-row-context-menu",
+                                        onStop = { coordinator.stopConversation(entry.summary.cascadeId) },
+                                        onPinToggle = { coordinator.toggleConversationPinned(entry.summary.cascadeId) },
+                                        onUnreadToggle = { coordinator.toggleConversationUnread(entry.summary.cascadeId) },
+                                        onRename = {
+                                            renameMenuDraft = coordinator.displayTitleForSummary(entry.summary)
+                                            renameMenuTarget = entry.summary
+                                        },
+                                        onExportSummary = {
+                                            val title = coordinator.displayTitleForSummary(entry.summary)
+                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_SUBJECT, title)
+                                                putExtra(Intent.EXTRA_TEXT, "# $title\n\nID: ${entry.summary.cascadeId}")
+                                            }
+                                            runCatching {
+                                                drawerContext.startActivity(Intent.createChooser(shareIntent, null))
+                                            }
+                                        },
+                                        onCopyId = {
+                                            clipboardManager.setText(AnnotatedString(entry.summary.cascadeId))
+                                            coordinator.notifyConversationIdCopied(entry.summary.cascadeId)
+                                        },
+                                        onArchiveToggle = {
+                                            coordinator.setConversationArchived(
+                                                entry.summary.cascadeId,
+                                                isArchived = !entry.summary.isArchived,
+                                            )
+                                        },
+                                        onDelete = { deleteMenuTarget = entry.summary },
+                                    )
+                                },
                             )
                         }
 
@@ -4658,7 +4825,57 @@ fun AgentsSidebarDrawerContent(
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
                                 animated = !coordinator.isVerificationMode,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
-                                onLongClick = { onLongPressConversation(entry.summary.cascadeId) },
+                                isMenuExpanded = expandedMenuCascadeId == entry.summary.cascadeId,
+                                onLongClick = { expandedMenuCascadeId = entry.summary.cascadeId },
+                                menuContent = {
+                                    val rowGroups = remember(
+                                        entry.summary,
+                                        connectionState.activeHost,
+                                    ) {
+                                        ConversationMenuModel.build(
+                                            surface = ConversationMenuSurface.LIST,
+                                            conversation = entry.summary,
+                                            host = connectionState.activeHost,
+                                            isRunningOverride = entry.summary.status == CortexStepStatus.IN_PROGRESS,
+                                        )
+                                    }
+                                    ConversationMenuDropdown(
+                                        expanded = expandedMenuCascadeId == entry.summary.cascadeId,
+                                        groups = rowGroups,
+                                        isChinese = isChineseLang,
+                                        onDismissRequest = { expandedMenuCascadeId = null },
+                                        menuTestTag = "home-row-context-menu",
+                                        onStop = { coordinator.stopConversation(entry.summary.cascadeId) },
+                                        onPinToggle = { coordinator.toggleConversationPinned(entry.summary.cascadeId) },
+                                        onUnreadToggle = { coordinator.toggleConversationUnread(entry.summary.cascadeId) },
+                                        onRename = {
+                                            renameMenuDraft = coordinator.displayTitleForSummary(entry.summary)
+                                            renameMenuTarget = entry.summary
+                                        },
+                                        onExportSummary = {
+                                            val title = coordinator.displayTitleForSummary(entry.summary)
+                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_SUBJECT, title)
+                                                putExtra(Intent.EXTRA_TEXT, "# $title\n\nID: ${entry.summary.cascadeId}")
+                                            }
+                                            runCatching {
+                                                drawerContext.startActivity(Intent.createChooser(shareIntent, null))
+                                            }
+                                        },
+                                        onCopyId = {
+                                            clipboardManager.setText(AnnotatedString(entry.summary.cascadeId))
+                                            coordinator.notifyConversationIdCopied(entry.summary.cascadeId)
+                                        },
+                                        onArchiveToggle = {
+                                            coordinator.setConversationArchived(
+                                                entry.summary.cascadeId,
+                                                isArchived = !entry.summary.isArchived,
+                                            )
+                                        },
+                                        onDelete = { deleteMenuTarget = entry.summary },
+                                    )
+                                },
                             )
                         }
                     }
@@ -4818,6 +5035,60 @@ fun AgentsSidebarDrawerContent(
                 iconSize = style.iconSizes.composer,
             )
         }
+    }
+
+    renameMenuTarget?.let { target ->
+        val trimmed = renameMenuDraft.trim()
+        PocketIonModalDialog(
+            title = tr("Rename conversation", "重命名会话"),
+            onDismiss = { renameMenuTarget = null },
+            dialogTestTag = "dialog-home-rename-conversation",
+            actions = {
+                PocketIonTextActionButton(
+                    text = tr("Cancel", "取消"),
+                    onClick = { renameMenuTarget = null },
+                )
+                PocketIonPrimaryButton(
+                    text = tr("Save", "保存"),
+                    enabled = trimmed.isNotEmpty(),
+                    size = PocketIonButtonSize.SMALL_40,
+                    onClick = {
+                        coordinator.renameConversation(target.cascadeId, trimmed)
+                        renameMenuTarget = null
+                    },
+                    modifier = Modifier.testTag("rename-dialog-save"),
+                )
+            },
+        ) {
+            OutlinedTextField(
+                value = renameMenuDraft,
+                onValueChange = { renameMenuDraft = it },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("rename-dialog-input"),
+            )
+        }
+    }
+
+    deleteMenuTarget?.let { target ->
+        PocketIonConfirmDialog(
+            title = tr("Delete conversation?", "删除此会话？"),
+            message = tr(
+                "This conversation will be permanently deleted.",
+                "此会话将被永久删除，无法恢复。",
+            ),
+            confirmText = tr("Delete", "删除"),
+            cancelText = tr("Cancel", "取消"),
+            isDestructive = true,
+            onDismiss = { deleteMenuTarget = null },
+            onConfirm = {
+                coordinator.deleteConversation(target.cascadeId)
+                deleteMenuTarget = null
+            },
+            dialogTestTag = "dialog-home-delete-conversation",
+            confirmTestTag = "delete-dialog-confirm",
+        )
     }
 }
 
@@ -5843,7 +6114,7 @@ private fun DrawerProjectHeaderRow(
                             text = if (isPinnedGroup) {
                                 tr("Unpin project", "取消置顶项目")
                             } else {
-                                tr("Pin project", "置顶项目")
+                                tr("Pin entire project", "置顶整个项目")
                             },
                             color = colors.inkReading,
                         )
@@ -5945,8 +6216,10 @@ private fun DrawerConversationRow(
     indentLevel: Int = if (indented) 1 else 0,
     displayTitle: String = summary.title,
     animated: Boolean = true,
+    isMenuExpanded: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    menuContent: @Composable () -> Unit = {},
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -5958,50 +6231,53 @@ private fun DrawerConversationRow(
         else -> spacing.s16
     }
     val activePillBg = colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.16f else 0.14f)
-    val containerModifier = if (isSelected) {
-        Modifier
-            .fillMaxWidth()
-            .padding(start = outerStartPadding, end = spacing.s12, top = spacing.s2, bottom = spacing.s2)
-            .clip(RoundedCornerShape(style.radii.drawer))
-            .background(activePillBg)
-    } else {
-        Modifier
-            .fillMaxWidth()
-            .padding(start = outerStartPadding, end = spacing.s12, top = spacing.s2, bottom = spacing.s2)
-            .clip(RoundedCornerShape(style.radii.drawer))
-    }
+    val pressedPillBg = colors.inkReading.copy(alpha = if (colors.isDark) 0.12f else 0.08f)
+    val containerModifier = Modifier
+        .fillMaxWidth()
+        .padding(start = outerStartPadding, end = spacing.s12, top = spacing.s2, bottom = spacing.s2)
+        .clip(RoundedCornerShape(style.radii.drawer))
+        .let { base ->
+            when {
+                isMenuExpanded -> base.background(pressedPillBg)
+                isSelected -> base.background(activePillBg)
+                else -> base
+            }
+        }
 
-    Row(
-        modifier = containerModifier
-            .defaultMinSize(minHeight = style.metrics.minTouchTarget)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(
-                start = innerStartPadding,
-                end = spacing.s14,
-                top = spacing.s12,
-                bottom = spacing.s12,
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = containerModifier
+                .defaultMinSize(minHeight = style.metrics.minTouchTarget)
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .padding(
+                    start = innerStartPadding,
+                    end = spacing.s14,
+                    top = spacing.s12,
+                    bottom = spacing.s12,
+                )
+                .testTag("conversation-row-${summary.cascadeId}"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
+        ) {
+            Text(
+                text = displayTitle,
+                style = style.typography.rowTitle.copy(
+                    fontWeight = if (isSelected || summary.isUnread) FontWeight.Medium else FontWeight.Normal,
+                ),
+                color = colors.inkReading,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-            .testTag("conversation-row-${summary.cascadeId}"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.s10),
-    ) {
-        Text(
-            text = displayTitle,
-            style = style.typography.rowTitle.copy(
-                fontWeight = if (isSelected || summary.isUnread) FontWeight.Medium else FontWeight.Normal,
-            ),
-            color = colors.inkReading,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
 
-        DrawerConversationTrailingIndicator(
-            summary = summary,
-            hasFailedSend = hasFailedSend,
-            isRetryingSend = isRetryingSend,
-            animated = animated,
-        )
+            DrawerConversationTrailingIndicator(
+                summary = summary,
+                hasFailedSend = hasFailedSend,
+                isRetryingSend = isRetryingSend,
+                animated = animated,
+            )
+        }
+        menuContent()
     }
 }
 

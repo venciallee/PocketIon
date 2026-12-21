@@ -451,6 +451,20 @@ enum KmpModelConverters {
             status: stepStatus,
             createdAt: createdDate,
             userInput: native(kmp.userInput),
+            userInputItems: kmp.userInputItems.map { item in
+                let kind = item.scopeKind.map {
+                    AntigravityData.ContextScopeKind.fromWireName(
+                        KmpBridgeHelpers.shared.contextScopeKindName(kind: $0)
+                    )
+                }
+                return AntigravityData.UserInputItem(
+                    text: native(item.text),
+                    scopeKind: kind,
+                    label: native(item.label),
+                    targetUri: native(item.targetUri),
+                    secondaryLabel: native(item.secondaryLabel)
+                )
+            },
             attachedMentions: nativeArray(kmp.attachedMentions),
             attachedMedia: kmp.attachedMedia.map { m in
                 AntigravityData.StepMediaAttachment(

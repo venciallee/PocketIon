@@ -1,0 +1,248 @@
+import Foundation
+
+public enum ActionFeedbackKind: String, Sendable, Equatable, Hashable {
+    case pin
+    case unpin
+    case archive
+    case unarchive
+    case sync
+    case copyID
+    case general
+}
+
+public enum ActionFeedbackTone: String, Sendable, Equatable, Hashable {
+    case neutral
+    case progress
+    case success
+    case error
+}
+
+public struct ActionFeedbackAction: Sendable, Equatable, Hashable, Identifiable {
+    public let id: String
+    public let labelEn: String
+    public let labelZh: String
+
+    public init(id: String, labelEn: String, labelZh: String) {
+        self.id = id
+        self.labelEn = labelEn
+        self.labelZh = labelZh
+    }
+
+    public func localizedLabel(isChinese: Bool) -> String {
+        isChinese ? labelZh : labelEn
+    }
+}
+
+/// App-level transient result toast payload.
+/// Pure Swift 6 model (no UIKit/SwiftUI); callbacks are held separately by the store.
+public struct ActionFeedback: Sendable, Equatable, Hashable, Identifiable {
+    public static let pendingSpinnerDelayMilliseconds: UInt64 = 600
+    public static let autoDismissNoActionMilliseconds: UInt64 = 2000
+    public static let autoDismissWithActionMilliseconds: UInt64 = 4000
+
+    public let id: String
+    public let kind: ActionFeedbackKind
+    public let textEn: String
+    public let textZh: String
+    public let action: ActionFeedbackAction?
+    public let tone: ActionFeedbackTone
+    public let autoDismissMilliseconds: UInt64?
+
+    public init(
+        id: String = UUID().uuidString,
+        kind: ActionFeedbackKind,
+        textEn: String,
+        textZh: String,
+        action: ActionFeedbackAction? = nil,
+        tone: ActionFeedbackTone = .neutral,
+        autoDismissMilliseconds: UInt64? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.textEn = textEn
+        self.textZh = textZh
+        self.action = action
+        self.tone = tone
+        if let autoDismissMilliseconds {
+            self.autoDismissMilliseconds = autoDismissMilliseconds
+        } else {
+            self.autoDismissMilliseconds = Self.defaultAutoDismissMilliseconds(
+                tone: tone,
+                hasAction: action != nil
+            )
+        }
+    }
+
+    public static func defaultAutoDismissMilliseconds(tone: ActionFeedbackTone, hasAction: Bool) -> UInt64? {
+        if tone == .progress {
+            return nil
+        }
+        return hasAction ? autoDismissWithActionMilliseconds : autoDismissNoActionMilliseconds
+    }
+
+    public func localizedText(isChinese: Bool) -> String {
+        isChinese ? textZh : textEn
+    }
+
+    public var sfSymbolName: String {
+        switch tone {
+        case .error:
+            return "exclamationmark.triangle.fill"
+        case .progress:
+            return "arrow.trianglehead.2.clockwise"
+        case .success, .neutral:
+            switch kind {
+            case .pin: return "pin.fill"
+            case .unpin: return "pin.slash"
+            case .archive: return "archivebox"
+            case .unarchive: return "tray.and.arrow.up"
+            case .sync: return "checkmark.circle.fill"
+            case .copyID: return "doc.on.doc"
+            case .general: return "checkmark.circle.fill"
+            }
+        }
+    }
+
+    public static func resolveFailureReason(
+        hostName: String?,
+        isHostOffline: Bool,
+        isMethodUnimplemented: Bool
+    ) -> (en: String, zh: String) {
+        if isHostOffline {
+            let trimmed = hostName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !trimmed.isEmpty {
+                return ("\(trimmed) is offline", "\(trimmed) 已离线")
+            }
+            return ("Host is offline", "主机已离线")
+        }
+        if isMethodUnimplemented {
+            return ("Needs a newer Antigravity", "需要更新版 Antigravity")
+        }
+        return ("Try again", "请重试")
+    }
+
+    public static func pendingPin(id: String = UUID().uuidString, isPinning: Bool) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: isPinning ? .pin : .unpin,
+            textEn: isPinning ? "Pinning\u{2026}" : "Unpinning\u{2026}",
+            textZh: isPinning ? "正在置顶\u{2026}" : "正在取消置顶\u{2026}",
+            tone: .progress
+        )
+    }
+
+    public static func confirmedPin(id: String = UUID().uuidString, isPinned: Bool) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: isPinned ? .pin : .unpin,
+            textEn: isPinned ? "Pinned to the top" : "Unpinned",
+            textZh: isPinned ? "已置顶" : "已取消置顶",
+            tone: .success
+        )
+    }
+
+    public static func failedPin(
+        id: String = UUID().uuidString,
+        isPinning: Bool,
+        reasonEn: String,
+        reasonZh: String,
+        retryActionId: String = "retry_pin"
+    ) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: isPinning ? .pin : .unpin,
+            textEn: isPinning ? "Couldn't pin \u{00B7} \(reasonEn)" : "Couldn't unpin \u{00B7} \(reasonEn)",
+            textZh: isPinning ? "置顶失败 \u{00B7} \(reasonZh)" : "取消置顶失败 \u{00B7} \(reasonZh)",
+            action: ActionFeedbackAction(id: retryActionId, labelEn: "Try again", labelZh: "重试"),
+            tone: .error
+        )
+    }
+
+    public static func pendingArchive(id: String = UUID().uuidString, isArchiving: Bool) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: isArchiving ? .archive : .unarchive,
+            textEn: isArchiving ? "Archiving\u{2026}" : "Unarchiving\u{2026}",
+            textZh: isArchiving ? "正在归档\u{2026}" : "正在取消归档\u{2026}",
+            tone: .progress
+        )
+    }
+
+    public static func confirmedArchive(
+        id: String = UUID().uuidString,
+        isArchived: Bool,
+        undoActionId: String = "undo_archive"
+    ) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: isArchived ? .archive : .unarchive,
+            textEn: isArchived ? "Archived" : "Moved back to the list",
+            textZh: isArchived ? "已归档" : "已移回列表",
+            action: isArchived ? ActionFeedbackAction(id: undoActionId, labelEn: "Undo", labelZh: "撤销") : nil,
+            tone: .success
+        )
+    }
+
+    public static func failedArchive(
+        id: String = UUID().uuidString,
+        isArchiving: Bool,
+        reasonEn: String,
+        reasonZh: String,
+        retryActionId: String = "retry_archive"
+    ) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: isArchiving ? .archive : .unarchive,
+            textEn: isArchiving ? "Couldn't archive \u{00B7} \(reasonEn)" : "Couldn't unarchive \u{00B7} \(reasonEn)",
+            textZh: isArchiving ? "归档失败 \u{00B7} \(reasonZh)" : "取消归档失败 \u{00B7} \(reasonZh)",
+            action: ActionFeedbackAction(id: retryActionId, labelEn: "Try again", labelZh: "重试"),
+            tone: .error
+        )
+    }
+
+    public static func syncing(id: String = UUID().uuidString) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: .sync,
+            textEn: "Syncing\u{2026}",
+            textZh: "正在同步\u{2026}",
+            tone: .progress
+        )
+    }
+
+    public static func upToDate(id: String = UUID().uuidString) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: .sync,
+            textEn: "Up to date",
+            textZh: "已是最新",
+            tone: .success
+        )
+    }
+
+    public static func failedSync(
+        id: String = UUID().uuidString,
+        reasonEn: String,
+        reasonZh: String,
+        retryActionId: String = "retry_sync"
+    ) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: .sync,
+            textEn: "Couldn't sync \u{00B7} \(reasonEn)",
+            textZh: "同步失败 \u{00B7} \(reasonZh)",
+            action: ActionFeedbackAction(id: retryActionId, labelEn: "Try again", labelZh: "重试"),
+            tone: .error
+        )
+    }
+
+    public static func idCopied(id: String = UUID().uuidString) -> ActionFeedback {
+        ActionFeedback(
+            id: id,
+            kind: .copyID,
+            textEn: "ID copied",
+            textZh: "已复制 ID",
+            tone: .success
+        )
+    }
+}

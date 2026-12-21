@@ -9,6 +9,7 @@ import dev.antigravity.shared.model.CascadeExecutionMode
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CodeActionPayload
+import dev.antigravity.shared.model.ContextScopeKind
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.DownloadUrlInteractionSpec
@@ -35,6 +36,8 @@ import dev.antigravity.shared.model.SubagentPayload
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.SwarmMemberItem
 import dev.antigravity.shared.model.TaskBoundaryPayload
+import dev.antigravity.shared.model.UserInputItem
+import dev.antigravity.shared.model.UserPromptCapsuleParser
 import dev.antigravity.shared.model.ViewFilePayload
 import dev.antigravity.shared.model.WorkflowPhaseItem
 import dev.antigravity.shared.model.WorkflowScriptInteractionSpec
@@ -964,6 +967,7 @@ public object ProtobufStepCodec {
         var createdAtEpochMs = 0L
 
         var userInputText: String? = null
+        var userInputItems: List<UserInputItem> = emptyList()
         var attachedMentions: List<String> = emptyList()
         var attachedMedia: List<StepMediaAttachment> = emptyList()
         var recordedMode: CascadeExecutionMode? = null
@@ -1115,6 +1119,7 @@ public object ProtobufStepCodec {
                     readLengthDelimited(data, cursor)?.let { nested ->
                         val parsed = decodeUserInput(nested, defaultIndex)
                         userInputText = parsed.text
+                        userInputItems = parsed.items
                         attachedMentions = parsed.mentions
                         attachedMedia = parsed.media
                         recordedMode = parsed.mode
@@ -1489,6 +1494,7 @@ public object ProtobufStepCodec {
             status = stepStatus,
             createdAtEpochMs = createdAtEpochMs,
             userInput = userInputText,
+            userInputItems = userInputItems,
             attachedMentions = attachedMentions,
             attachedMedia = attachedMedia,
             plannerResponse = plannerPayload,
@@ -1520,6 +1526,7 @@ public object ProtobufStepCodec {
 
     private data class ParsedUserInput(
         val text: String?,
+        val items: List<UserInputItem>,
         val mentions: List<String>,
         val media: List<StepMediaAttachment>,
         val mode: CascadeExecutionMode?,
@@ -1531,6 +1538,7 @@ public object ProtobufStepCodec {
         var queryText: String? = null
         var userResponseText: String? = null
         val itemTexts = mutableListOf<String>()
+        val orderedItems = mutableListOf<UserInputItem>()
         val mentions = mutableListOf<String>()
         val mediaItems = mutableListOf<StepMediaAttachment>()
         var recordedMode: CascadeExecutionMode? = null
@@ -1547,33 +1555,18 @@ public object ProtobufStepCodec {
                     readLengthDelimited(data, cursor)?.let { nonEmpty(it.decodeToString())?.let { s -> userResponseText = s } }
                 fieldNumber == 3 && wireType == 2 ->
                     readLengthDelimited(data, cursor)?.let { itemData ->
-                        nonEmpty(extractStringField(itemData, 1))?.let { itemTexts.add(it) }
+                        val rawText = extractStringField(itemData, 1)
+                        if (!rawText.isNullOrEmpty()) {
+                            orderedItems.add(UserInputItem.text(rawText))
+                            nonEmpty(rawText)?.let { itemTexts.add(it) }
+                        }
                         val scopeData = extractMessageField(itemData, 2)
                         if (scopeData != null) {
-                            val fileData = extractMessageField(scopeData, 1)
-                            val fileUri = fileData?.let { nonEmpty(extractStringField(it, 5)) ?: nonEmpty(extractStringField(it, 1)) }
-                            if (fileUri != null) {
-                                val name = ResolvedEmbedResource.normalizePath(fileUri).trimEnd('/').substringAfterLast('/')
-                                val chip = if (name.startsWith("@")) name else "@$name"
-                                if (name.isNotEmpty() && chip !in mentions) mentions.add(chip)
-                            }
-                            val dirData = extractMessageField(scopeData, 2)
-                            val dirUri = dirData?.let { nonEmpty(extractStringField(it, 5)) ?: nonEmpty(extractStringField(it, 1)) }
-                            if (dirUri != null) {
-                                val name = ResolvedEmbedResource.normalizePath(dirUri).trimEnd('/').substringAfterLast('/')
-                                val chip = if (name.isNotEmpty()) "@$name/" else ""
+                            val scopeItem = decodeContextScopeItem(scopeData)
+                            if (scopeItem != null) {
+                                orderedItems.add(scopeItem)
+                                val chip = formatScopeMentionChip(scopeItem)
                                 if (chip.isNotEmpty() && chip !in mentions) mentions.add(chip)
-                            }
-                            val quoteData = extractMessageField(scopeData, 10)
-                            val quoteUri = quoteData?.let { nonEmpty(extractStringField(it, 1)) }
-                            if (quoteUri != null && quoteUri !in mentions) {
-                                mentions.add(quoteUri)
-                            }
-                            val convData = extractMessageField(scopeData, 23)
-                            val convLabel = convData?.let { nonEmpty(extractStringField(it, 2)) ?: nonEmpty(extractStringField(it, 1)) }
-                            if (convLabel != null) {
-                                val chip = if (convLabel.startsWith("@")) convLabel else "@$convLabel"
-                                if (chip !in mentions) mentions.add(chip)
                             }
                         }
                     }
@@ -1625,8 +1618,283 @@ public object ProtobufStepCodec {
             }
         }
         val joinedItems = nonEmpty(itemTexts.joinToString("\n"))
-        return ParsedUserInput(userResponseText ?: joinedItems ?: queryText, mentions, mediaItems, recordedMode, recordedModelId)
+        return ParsedUserInput(userResponseText ?: joinedItems ?: queryText, orderedItems, mentions, mediaItems, recordedMode, recordedModelId)
     }
+
+    private fun formatScopeMentionChip(item: UserInputItem): String {
+        val label = item.label?.trim().orEmpty()
+        if (label.isEmpty()) return ""
+        return when (item.scopeKind) {
+            ContextScopeKind.SLASH_COMMAND -> if (label.startsWith("/")) label else "/$label"
+            ContextScopeKind.DIRECTORY -> {
+                val base = label.trimEnd('/')
+                if (base.isEmpty()) "" else if (base.startsWith("@")) "$base/" else "@$base/"
+            }
+            ContextScopeKind.FILE_LINE_RANGE, ContextScopeKind.QUOTE, ContextScopeKind.TEXT_BLOCK -> label
+            else -> if (label.startsWith("@") || label.startsWith("/")) label else "@$label"
+        }
+    }
+
+    private fun basenameFromUri(uri: String): String {
+        val normalized = ResolvedEmbedResource.normalizePath(uri).trimEnd('/')
+        return normalized.substringAfterLast('/').ifEmpty { normalized }
+    }
+
+    private fun formatLineRangeLabel(base: String, startLine: Int?, endLine: Int?): String = when {
+        startLine != null && endLine != null && endLine > startLine -> "$base #L$startLine-$endLine"
+        startLine != null && startLine > 0 -> "$base #L$startLine"
+        else -> base
+    }
+
+    private fun classifyTextBlockScope(label: String?, content: String?, fileUri: String?, startLine: Int?, endLine: Int?): UserInputItem {
+        val trimmedLabel = label?.trim().orEmpty()
+        if (trimmedLabel.equals("Quote", ignoreCase = true) || trimmedLabel.startsWith("Quote", ignoreCase = true)) {
+            val preview = content?.trim()?.lineSequence()?.firstOrNull()?.take(80)
+            return UserInputItem.scope(ContextScopeKind.QUOTE, "Quote", secondaryLabel = preview)
+        }
+        val sideQuestionMatch = SIDE_QUESTION_REGEX.matchEntire(trimmedLabel)
+        if (sideQuestionMatch != null) {
+            val convId = sideQuestionMatch.groupValues[1].trim()
+            val title = sideQuestionMatch.groupValues[2].trim().ifEmpty { "Side question" }
+            return UserInputItem.scope(ContextScopeKind.SIDE_QUESTION, title, targetUri = "conversation://$convId")
+        }
+        if (trimmedLabel.equals("code_block", ignoreCase = true) || trimmedLabel.startsWith("code_block", ignoreCase = true)) {
+            val display = if (!fileUri.isNullOrBlank()) basenameFromUri(fileUri) else "Code block"
+            return UserInputItem.scope(ContextScopeKind.CODE_BLOCK, display, targetUri = fileUri)
+        }
+        if (trimmedLabel.startsWith("MCP App:", ignoreCase = true)) {
+            val appName = trimmedLabel.substringAfter(":").trim().ifEmpty { "MCP App" }
+            return UserInputItem.scope(ContextScopeKind.MCP_APP, appName)
+        }
+        if (!fileUri.isNullOrBlank()) {
+            val base = basenameFromUri(fileUri)
+            val rangeLabel = formatLineRangeLabel(base, startLine, endLine)
+            val kind = if (startLine != null && startLine > 0) ContextScopeKind.FILE_LINE_RANGE else ContextScopeKind.TEXT_BLOCK
+            return UserInputItem.scope(kind, rangeLabel, targetUri = fileUri)
+        }
+        if (trimmedLabel.startsWith("file://") || (trimmedLabel.startsWith("/") && trimmedLabel.indexOf('/', 1) > 0)) {
+            val base = basenameFromUri(trimmedLabel.substringBefore("#").substringBefore(":"))
+            val rangeLabel = formatLineRangeLabel(base, startLine, endLine)
+            return UserInputItem.scope(ContextScopeKind.FILE_LINE_RANGE, rangeLabel, targetUri = trimmedLabel)
+        }
+        val fallback = trimmedLabel.ifEmpty { content?.trim()?.lineSequence()?.firstOrNull()?.take(40) ?: "Text block" }
+        return UserInputItem.scope(ContextScopeKind.TEXT_BLOCK, fallback)
+    }
+
+    private fun decodeContextScopeItem(scopeData: ByteArray): UserInputItem? {
+        val cursor = Cursor()
+        while (cursor.offset < scopeData.size) {
+            val tag = readVarint(scopeData, cursor) ?: break
+            val fieldNumber = (tag shr 3).toInt()
+            val wireType = (tag and 0x07UL).toInt()
+            if (wireType != 2) {
+                skipField(wireType, scopeData, cursor)
+                continue
+            }
+            val nested = readLengthDelimited(scopeData, cursor) ?: continue
+            val decoded: UserInputItem? = when (fieldNumber) {
+                1 -> { // PathScopeItem (file): 1=absolute_path, 5=absolute_uri (field 6 is map entry, NOT label)
+                    val uri = nonEmpty(extractStringField(nested, 5)) ?: nonEmpty(extractStringField(nested, 1))
+                    uri?.let { UserInputItem.scope(ContextScopeKind.FILE, basenameFromUri(it), targetUri = it) }
+                }
+                2 -> { // PathScopeItem (directory): 1=absolute_path, 5=absolute_uri
+                    val uri = nonEmpty(extractStringField(nested, 5)) ?: nonEmpty(extractStringField(nested, 1))
+                    uri?.let { UserInputItem.scope(ContextScopeKind.DIRECTORY, basenameFromUri(it), targetUri = it) }
+                }
+                3 -> { // RepositoryScopeItem: 1=repo_info (GitRepoInfo: 1=name, 5=repo_name, 7=base_git_url)
+                    val repoInfo = extractMessageField(nested, 1)
+                    val repoName = repoInfo?.let { nonEmpty(extractStringField(it, 5)) ?: nonEmpty(extractStringField(it, 1)) }
+                    val baseUrl = repoInfo?.let { nonEmpty(extractStringField(it, 7)) }
+                    val uri = if (baseUrl != null && repoName != null) "${baseUrl.trimEnd('/')}/$repoName" else baseUrl
+                    val label = repoName?.substringAfterLast('/')?.ifEmpty { repoName } ?: "Repository"
+                    UserInputItem.scope(ContextScopeKind.REPOSITORY, label, targetUri = uri)
+                }
+                4 -> { // CodeContextItem: 1=absolute_path, 3=node_name, 5=start_line, 6=end_line, 16=absolute_uri
+                    val uri = nonEmpty(extractStringField(nested, 16)) ?: nonEmpty(extractStringField(nested, 1))
+                    val nodeName = nonEmpty(extractStringField(nested, 3))
+                    val name = nodeName ?: uri?.let { basenameFromUri(it) } ?: "Code context"
+                    UserInputItem.scope(ContextScopeKind.CODE_CONTEXT, name, targetUri = uri)
+                }
+                6 -> { // CciWithSubrange: 1=cci (CodeContextItem)
+                    val cciMsg = extractMessageField(nested, 1)
+                    val uri = cciMsg?.let { nonEmpty(extractStringField(it, 16)) ?: nonEmpty(extractStringField(it, 1)) }
+                    val name = cciMsg?.let { nonEmpty(extractStringField(it, 3)) }
+                        ?: uri?.let { basenameFromUri(it) }
+                        ?: "code"
+                    val startLine = cciMsg?.let { extractVarintField(it, 5)?.toInt() }
+                    val endLine = cciMsg?.let { extractVarintField(it, 6)?.toInt() }
+                    UserInputItem.scope(ContextScopeKind.CCI_WITH_SUBRANGE, formatLineRangeLabel(name, startLine, endLine), targetUri = uri)
+                }
+                7 -> { // RepositoryPathScopeItem: 1=repo_info, 2=relative_path, 3=is_dir
+                    val relPath = nonEmpty(extractStringField(nested, 2))
+                    val label = relPath ?: "Repository path"
+                    UserInputItem.scope(ContextScopeKind.REPOSITORY_PATH, label, targetUri = relPath)
+                }
+                8 -> { // KnowledgeBaseScopeItem (slack): 1=document_id, 3=display_name, 6=url
+                    val url = nonEmpty(extractStringField(nested, 6))
+                    val label = nonEmpty(extractStringField(nested, 3)) ?: nonEmpty(extractStringField(nested, 1)) ?: "Slack"
+                    UserInputItem.scope(ContextScopeKind.SLACK, label, targetUri = url)
+                }
+                9 -> { // KnowledgeBaseScopeItem (github): 1=document_id, 3=display_name, 6=url
+                    val url = nonEmpty(extractStringField(nested, 6))
+                    val label = nonEmpty(extractStringField(nested, 3)) ?: url?.let { UserPromptCapsuleParser.formatLinkDisplayLabel(it) } ?: nonEmpty(extractStringField(nested, 1)) ?: "GitHub"
+                    UserInputItem.scope(ContextScopeKind.GITHUB, label, targetUri = url)
+                }
+                10 -> { // FileLineRange: 1=absolute_uri, 2=start_line, 3=end_line
+                    val uri = nonEmpty(extractStringField(nested, 1))
+                    val startLine = extractVarintField(nested, 2)?.toInt()
+                    val endLine = extractVarintField(nested, 3)?.toInt()
+                    val base = uri?.let { basenameFromUri(it) } ?: "File"
+                    val label = formatLineRangeLabel(base, startLine, endLine)
+                    val target = if (uri != null && startLine != null && startLine > 0 && !uri.contains("#L")) {
+                        if (endLine != null && endLine > startLine) "$uri#L$startLine-$endLine" else "$uri#L$startLine"
+                    } else uri
+                    UserInputItem.scope(ContextScopeKind.FILE_LINE_RANGE, label, targetUri = target)
+                }
+                11 -> { // TextBlock: 1=content, 2=file_line_range (FileLineRange), 3=label, 4=display_label
+                    val content = nonEmpty(extractStringField(nested, 1))
+                    val rangeMsg = extractMessageField(nested, 2)
+                    val fileUri = rangeMsg?.let { nonEmpty(extractStringField(it, 1)) }
+                    val startLine = rangeMsg?.let { extractVarintField(it, 2)?.toInt() }
+                    val endLine = rangeMsg?.let { extractVarintField(it, 3)?.toInt() }
+                    val label = nonEmpty(extractStringField(nested, 3))
+                    val displayLabel = nonEmpty(extractStringField(nested, 4))
+                    val resolved = classifyTextBlockScope(label, content, fileUri, startLine, endLine)
+                    if (displayLabel != null && resolved.scopeKind == ContextScopeKind.MCP_APP) {
+                        resolved.copy(label = displayLabel)
+                    } else {
+                        resolved
+                    }
+                }
+                12 -> { // KnowledgeBaseScopeItem (jira): 1=document_id, 3=display_name, 6=url
+                    val url = nonEmpty(extractStringField(nested, 6))
+                    val label = nonEmpty(extractStringField(nested, 3)) ?: nonEmpty(extractStringField(nested, 1)) ?: "Jira"
+                    UserInputItem.scope(ContextScopeKind.JIRA, label, targetUri = url)
+                }
+                13 -> { // KnowledgeBaseScopeItem (google_drive): 1=document_id, 3=display_name, 6=url
+                    val url = nonEmpty(extractStringField(nested, 6))
+                    val label = nonEmpty(extractStringField(nested, 3)) ?: url?.let { UserPromptCapsuleParser.formatLinkDisplayLabel(it) } ?: nonEmpty(extractStringField(nested, 1)) ?: "Google Drive"
+                    UserInputItem.scope(ContextScopeKind.GOOGLE_DRIVE, label, targetUri = url)
+                }
+                14 -> { // ConsoleLogScopeItem: 1=lines (repeated msg), 2=server_address
+                    val addr = nonEmpty(extractStringField(nested, 2))
+                    UserInputItem.scope(ContextScopeKind.CONSOLE_LOG, addr?.let { "console-logs ($it)" } ?: "console-logs")
+                }
+                15 -> { // DOMElementScopeItem: 1=tag_name, 2=outer_html, 3=id, 4=react_component_name
+                    val parts = buildList {
+                        nonEmpty(extractStringField(nested, 1))?.let { add(it) }
+                        nonEmpty(extractStringField(nested, 3))?.let { add(it) }
+                        nonEmpty(extractStringField(nested, 4))?.let { add(it) }
+                    }
+                    val label = if (parts.isNotEmpty()) parts.joinToString(":") else "dom-element"
+                    UserInputItem.scope(ContextScopeKind.DOM_ELEMENT, label)
+                }
+                16 -> { // RecipeScopeItem: 1=recipe_id, 2=title, 3=description, 4=system_prompt, 5=uri
+                    val uri = nonEmpty(extractStringField(nested, 5))
+                    val label = nonEmpty(extractStringField(nested, 2)) ?: uri?.let { basenameFromUri(it) } ?: nonEmpty(extractStringField(nested, 1)) ?: "Workflow"
+                    UserInputItem.scope(ContextScopeKind.RECIPE, label, targetUri = uri)
+                }
+                17 -> { // KnowledgeBaseScopeItem (knowledge): 1=document_id, 3=display_name, 6=url
+                    val url = nonEmpty(extractStringField(nested, 6))
+                    val label = nonEmpty(extractStringField(nested, 3)) ?: nonEmpty(extractStringField(nested, 1)) ?: "Knowledge"
+                    UserInputItem.scope(ContextScopeKind.KNOWLEDGE, label, targetUri = url)
+                }
+                18 -> { // RuleScopeItem: 1=rule_path, 2=rule_name, 3=description
+                    val path = nonEmpty(extractStringField(nested, 1))
+                    val label = nonEmpty(extractStringField(nested, 2)) ?: path?.let { basenameFromUri(it) } ?: "Rule"
+                    UserInputItem.scope(ContextScopeKind.RULE, label, targetUri = path)
+                }
+                19 -> { // McpResourceItem: 1=uri, 2=name, 3=description, 4=mime_type, 5=server_name, 6=title
+                    val uri = nonEmpty(extractStringField(nested, 1))
+                    val name = nonEmpty(extractStringField(nested, 2))
+                    val server = nonEmpty(extractStringField(nested, 5))
+                    val title = nonEmpty(extractStringField(nested, 6))
+                    val fallbackName = if (server != null && name != null) "$server/$name" else name ?: uri ?: "MCP resource"
+                    UserInputItem.scope(ContextScopeKind.MCP_RESOURCE, title ?: fallbackName, targetUri = uri)
+                }
+                20 -> { // BrowserPageScopeItem: 1=url, 2=title
+                    val url = nonEmpty(extractStringField(nested, 1))
+                    val label = nonEmpty(extractStringField(nested, 2)) ?: url?.let { UserPromptCapsuleParser.formatLinkDisplayLabel(it) } ?: "Browser page"
+                    UserInputItem.scope(ContextScopeKind.BROWSER_PAGE, label, targetUri = url)
+                }
+                21 -> { // BrowserCodeBlockScopeItem: 1=url, 2=title
+                    val url = nonEmpty(extractStringField(nested, 1))
+                    val label = nonEmpty(extractStringField(nested, 2)) ?: "browser:code-block"
+                    UserInputItem.scope(ContextScopeKind.BROWSER_CODE_BLOCK, label, targetUri = url)
+                }
+                22 -> { // BrowserTextScopeItem: 1=url, 2=visible_text
+                    val url = nonEmpty(extractStringField(nested, 1))
+                    val preview = nonEmpty(extractStringField(nested, 2))?.lineSequence()?.firstOrNull()?.take(40)
+                    UserInputItem.scope(ContextScopeKind.BROWSER_TEXT, preview ?: "browser:text", targetUri = url)
+                }
+                23 -> { // ConversationScopeItem: 1=id, 2=title
+                    val id = nonEmpty(extractStringField(nested, 1))
+                    val title = nonEmpty(extractStringField(nested, 2))
+                    val label = title ?: id ?: "Conversation"
+                    UserInputItem.scope(ContextScopeKind.CONVERSATION, label, targetUri = id?.let { "conversation://$it" })
+                }
+                24 -> { // UserActivityScopeItem: 1=id, 2=branch, 3=current
+                    val branch = nonEmpty(extractStringField(nested, 2))
+                    val id = nonEmpty(extractStringField(nested, 1))
+                    UserInputItem.scope(ContextScopeKind.USER_ACTIVITY, branch ?: "current", targetUri = id)
+                }
+                25 -> { // TerminalScopeItem: 1=process_id, 2=name, 3=last_command, 4=selectionContent
+                    val name = nonEmpty(extractStringField(nested, 2)) ?: nonEmpty(extractStringField(nested, 1)) ?: "terminal"
+                    val selection = nonEmpty(extractStringField(nested, 4))?.replace(Regex("\\s+"), " ")?.trim()?.take(25)
+                    val label = if (!selection.isNullOrEmpty()) "$name: $selection" else name
+                    UserInputItem.scope(ContextScopeKind.TERMINAL, label)
+                }
+                26 -> { // McpPromptScopeItem: 1=server_name, 2=name, 3=description
+                    val server = nonEmpty(extractStringField(nested, 1))
+                    val name = nonEmpty(extractStringField(nested, 2))
+                    val label = when {
+                        server != null && name != null -> "mcp:$server:$name"
+                        name != null -> name
+                        else -> "MCP prompt"
+                    }
+                    UserInputItem.scope(ContextScopeKind.MCP_PROMPT, label)
+                }
+                27 -> { // SlashCommandScopeItem: 1=info (SlashCommandInfo: 1=name, 2=model_facing_text, 3=type[2=SKILL], 5=definition_path, 6=display_name)
+                    val infoMsg = extractMessageField(nested, 1)
+                    val name = infoMsg?.let { nonEmpty(extractStringField(it, 6)) ?: nonEmpty(extractStringField(it, 1)) } ?: "command"
+                    val cmdType = infoMsg?.let { extractVarintField(it, 3)?.toInt() } ?: 0
+                    val isSkill = cmdType == 2
+                    val kind = if (isSkill) ContextScopeKind.SKILL else ContextScopeKind.SLASH_COMMAND
+                    val display = if (isSkill) name.removePrefix("/") else if (name.startsWith("/")) name else "/$name"
+                    val uri = infoMsg?.let { nonEmpty(extractStringField(it, 5)) }
+                    UserInputItem.scope(kind, display, targetUri = uri)
+                }
+                28 -> { // DynamicContextScopeItem: 1=provider_label, 2=item_value, 3=item_label, 4=uri, 5=icon_uri, 6=description
+                    val label = nonEmpty(extractStringField(nested, 3))
+                        ?: nonEmpty(extractStringField(nested, 2))
+                        ?: nonEmpty(extractStringField(nested, 1))
+                        ?: "Context"
+                    val uri = nonEmpty(extractStringField(nested, 4))
+                    UserInputItem.scope(ContextScopeKind.DYNAMIC_CONTEXT, label.lineSequence().firstOrNull()?.trim().orEmpty().ifEmpty { "Context" }, targetUri = uri)
+                }
+                29 -> { // LinkScopeItem: 1=url, 2=title, 3=description, 4=display_label, 5=provider
+                    val url = nonEmpty(extractStringField(nested, 1))
+                    val label = nonEmpty(extractStringField(nested, 4))
+                        ?: nonEmpty(extractStringField(nested, 2))
+                        ?: url?.let { UserPromptCapsuleParser.formatLinkDisplayLabel(it) }
+                        ?: "Link"
+                    UserInputItem.scope(ContextScopeKind.LINK, label, targetUri = url)
+                }
+                30 -> { // PluginScopeItem: 1=name, 2=display_name, 3=path, 4=logo
+                    val name = nonEmpty(extractStringField(nested, 1))
+                    val displayName = nonEmpty(extractStringField(nested, 2))
+                    val path = nonEmpty(extractStringField(nested, 3))
+                    val label = displayName ?: name ?: path?.let { basenameFromUri(it) } ?: "Plugin"
+                    UserInputItem.scope(ContextScopeKind.PLUGIN, label, targetUri = name?.let { "customization://$it" } ?: path)
+                }
+                else -> null
+            }
+            if (decoded != null) return decoded
+        }
+        return null
+    }
+
+    private val SIDE_QUESTION_REGEX = Regex("^Side question\\s*\\(conversation\\s+([^)]+)\\)\\s*:\\s*(.*)$", RegexOption.IGNORE_CASE)
 
     private fun tryDecodeProtoImageData(
         data: ByteArray,

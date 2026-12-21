@@ -57,7 +57,7 @@ public struct CascadeTimelineCompleteness: Sendable, Equatable {
         switch step.type {
         case .userInput:
             let hasText = !(step.userInput ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            return hasText || !step.attachedMedia.isEmpty || !step.attachedMentions.isEmpty
+            return hasText || !step.userInputItems.isEmpty || !step.attachedMedia.isEmpty || !step.attachedMentions.isEmpty
         case .plannerResponse, .notifyUser:
             let hasResponse = !(step.plannerResponse?.response ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)

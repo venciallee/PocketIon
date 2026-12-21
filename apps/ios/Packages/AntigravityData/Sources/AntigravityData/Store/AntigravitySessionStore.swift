@@ -1596,6 +1596,12 @@ public final class AntigravitySessionStore {
     @ObservationIgnored public var liveCookieSeeder: (@Sendable (String, String) async -> Void)? = nil
     @ObservationIgnored public var liveCookieCleaner: (@Sendable () async -> Void)? = nil
     @ObservationIgnored public var liveSessionRenewer: (@Sendable (String, String) async -> CloudRelaySilentRenewalOutcome?)? = nil
+    public var currentActionFeedback: ActionFeedback? = nil
+    @ObservationIgnored internal var actionFeedbackActionHandler: (@MainActor () -> Void)? = nil
+    @ObservationIgnored internal var actionFeedbackDismissTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var pendingActionFeedbackTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored internal var actionFeedbackPendingDelayNanoseconds: UInt64 = ActionFeedback.pendingSpinnerDelayMilliseconds * 1_000_000
+    @ObservationIgnored internal var actionFeedbackAutoDismissEnabled: Bool = true
     @ObservationIgnored internal var lastProactiveCloudRenewalCheckAt: Date = .distantPast
     internal var pendingPinOverrideByCascadeId: [String: PendingPinOverride] = [:]
     internal var pendingUnreadOverrideByCascadeId: [String: PendingUnreadOverride] = [:]

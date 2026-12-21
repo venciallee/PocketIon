@@ -212,6 +212,9 @@ public class SettingsAndCustomizationStore(
 ) {
     public var persistPreferences: Boolean = true
 
+    /** Monotonic epoch bumped on every explicit permission preset write so stale in-flight reads cannot revert newer user writes. */
+    private val permissionWriteEpoch = MutableStateFlow(0L)
+
     private val _state: MutableStateFlow<SettingsState> = run {
         val loadedAppearance = loadPersistedAppearance(preferencesStore)
         val loadedLocalPreset = loadPersistedLocalPermissionPreset(preferencesStore, loadedAppearance)
@@ -436,6 +439,7 @@ public class SettingsAndCustomizationStore(
         cascadeId: String,
         preset: AgentPermissionPreset,
     ) {
+        permissionWriteEpoch.update { it + 1L }
         val previousState = _state.value
         val resolved = preset.resolveForRuntime(isRemote = false)
         _state.update {
@@ -539,12 +543,17 @@ public class SettingsAndCustomizationStore(
             markPermissionsHostDisconnected()
             return null
         }
+        val epochBeforeRead = permissionWriteEpoch.value
         _state.update { it.copy(isSyncingPermissions = true, permissionSyncError = null) }
         return try {
             val snapshot = client.fetchSyncedPermissionSettings(
                 instanceUuidOverride = instanceUuidOverride,
                 originHostName = originHostName,
             )
+            if (permissionWriteEpoch.value != epochBeforeRead) {
+                _state.update { it.copy(isSyncingPermissions = false) }
+                return null
+            }
             applySyncedPermissionSnapshot(snapshot)
             snapshot
         } catch (c: CancellationException) {
@@ -591,6 +600,7 @@ public class SettingsAndCustomizationStore(
             return PermissionPresetWriteResult(succeeded = false, errorMessage = offlineMsg)
         }
 
+        permissionWriteEpoch.update { it + 1L }
         val previousState = _state.value
         var updatedAppearance: AppAppearancePreferences? = null
         _state.update { prev ->

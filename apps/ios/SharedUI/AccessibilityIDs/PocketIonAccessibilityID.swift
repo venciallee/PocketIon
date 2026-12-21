@@ -47,18 +47,23 @@ public enum PocketIonAccessibilityID {
         public static let permission = "ctx-menu-permission"
     }
 
-    /// Chat header overflow menu (`CascadeChatViewController`).
+    /// Chat header overflow menu (`CascadeChatViewController` / `ConversationMenuView`).
     public enum ChatMenu {
         public static let moreButton = "btn-chat-more-menu"
         public static let popover = "chat-more-menu-popover"
-        public static let artifacts = "chat-menu-artifacts"
+        public static let stop = "chat-menu-stop"
+        public static let overview = "chat-menu-overview"
+        public static let artifacts = overview
         public static let rename = "chat-menu-rename"
         public static let fork = "chat-menu-fork"
         public static let pin = "chat-menu-pin"
+        public static let unread = "chat-menu-unread"
+        public static let exportSummary = "chat-menu-export-summary"
         public static let archive = "chat-menu-archive"
         public static let syncLatest = "chat-menu-sync-latest"
         public static let activity = "chat-menu-activity"
         public static let copyId = "chat-menu-copy-id"
+        public static let delete = "chat-menu-delete"
     }
 
     /// Inline queued messages under the running turn (`UserPromptCapsuleViews`).

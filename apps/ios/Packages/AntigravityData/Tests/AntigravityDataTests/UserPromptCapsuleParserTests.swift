@@ -97,7 +97,7 @@ final class UserPromptCapsuleParserTests: XCTestCase {
             parsed.remainingChips,
             [
                 PromptCapsule(kind: .file, label: "AGENTS.md", rawToken: "@AGENTS.md"),
-                PromptCapsule(kind: .folder, label: "shared/", rawToken: "@shared/"),
+                PromptCapsule(kind: .folder, label: "shared", rawToken: "@shared/"),
                 PromptCapsule(kind: .skill, label: "go-testing", rawToken: "Skill · go-testing"),
             ]
         )
@@ -116,5 +116,51 @@ final class UserPromptCapsuleParserTests: XCTestCase {
         let second = UserPromptCapsuleParser.parse(promptText: complex, attachedMentions: ["@AGENTS.md"])
         XCTAssertEqual(first, second)
         XCTAssertTrue(first.hasInlineCapsules)
+    }
+
+    func testClassifiesAbsoluteUnixPathsAsFolderOrFileNeverSlashCommand() {
+        let folderParsed = UserPromptCapsuleParser.parse(
+            promptText: "检查一下 @[/Users/dev/Downloads/sample-folder] 里的文件"
+        )
+        XCTAssertTrue(folderParsed.hasInlineCapsules)
+        let capsules = folderParsed.segments.compactMap { seg -> PromptCapsule? in
+            if case .capsule(let c) = seg { return c } else { return nil }
+        }
+        XCTAssertEqual(capsules.count, 1)
+        XCTAssertEqual(capsules[0].kind, .folder)
+        XCTAssertEqual(capsules[0].label, "sample-folder")
+
+        let fileParsed = UserPromptCapsuleParser.parse(
+            promptText: "查看 @[/Users/dev/Downloads/sample-folder/Main.swift]"
+        )
+        let fileCapsules = fileParsed.segments.compactMap { seg -> PromptCapsule? in
+            if case .capsule(let c) = seg { return c } else { return nil }
+        }
+        XCTAssertEqual(fileCapsules.count, 1)
+        XCTAssertEqual(fileCapsules[0].kind, .file)
+        XCTAssertEqual(fileCapsules[0].label, "Main.swift")
+    }
+
+    func testPreservesExactInlineOrderFromStructuredUserInputItems() {
+        let items: [UserInputItem] = [
+            .text("Check "),
+            .scope(.directory, label: "sample-folder", targetUri: "/Users/dev/Downloads/sample-folder"),
+            .text(" and "),
+            .scope(.fileLineRange, label: "Main.swift #L10-25", targetUri: "/Users/dev/Main.swift#L10-25"),
+            .text(" using "),
+            .scope(.skill, label: "go-testing"),
+        ]
+        let parsed = UserPromptCapsuleParser.parse(
+            promptText: "Check @[/Users/dev/Downloads/sample-folder] and Main.swift using go-testing",
+            userInputItems: items
+        )
+        XCTAssertTrue(parsed.hasInlineCapsules)
+        XCTAssertEqual(parsed.segments.count, 6)
+        let capsules = parsed.segments.compactMap { seg -> PromptCapsule? in
+            if case .capsule(let c) = seg { return c } else { return nil }
+        }
+        XCTAssertEqual(capsules.map(\.kind), [.folder, .file, .skill])
+        XCTAssertEqual(capsules.map(\.label), ["sample-folder", "Main.swift #L10-25", "go-testing"])
+        XCTAssertEqual(parsed.accessibilityText, "Check @sample-folder and @Main.swift #L10-25 using @go-testing")
     }
 }

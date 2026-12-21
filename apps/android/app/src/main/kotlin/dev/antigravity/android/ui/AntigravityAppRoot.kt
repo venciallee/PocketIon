@@ -13,19 +13,51 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.sp
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -103,6 +135,9 @@ import dev.antigravity.android.ui.review.SingleFileDiffSheet
 import dev.antigravity.android.ui.review.TurnDiffReviewScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.CapabilityNoticeEvent
+import dev.antigravity.shared.model.ActionFeedback
+import dev.antigravity.shared.model.ActionFeedbackKind
+import dev.antigravity.shared.model.ActionFeedbackTone
 import dev.antigravity.shared.domain.EsddVerificationFixtures
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AppAppearanceMode
@@ -242,6 +277,8 @@ fun AntigravityAppRoot(
     }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.syncState.value.projects })
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
     val capabilityNotice by coordinator.capabilityNotice.collectAsStateWithLifecycle()
+    val currentActionFeedback by coordinator.currentActionFeedback.collectAsStateWithLifecycle()
+    val actionSnackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -1959,6 +1996,137 @@ fun AntigravityAppRoot(
                                 coordinator.dismissCapabilityErrorIfRevision(finishedRevision)
                             },
                         )
+                    }
+                }
+
+                val isChineseLocale = settingsState.appearance.language.isChinese
+                LaunchedEffect(currentActionFeedback?.id, isChineseLocale) {
+                    val feedback = currentActionFeedback
+                    if (feedback == null) {
+                        actionSnackbarHostState.currentSnackbarData?.dismiss()
+                        return@LaunchedEffect
+                    }
+                    actionSnackbarHostState.currentSnackbarData?.dismiss()
+                    val result = actionSnackbarHostState.showSnackbar(
+                        message = feedback.localizedText(isChineseLocale),
+                        actionLabel = feedback.action?.localizedLabel(isChineseLocale),
+                        duration = SnackbarDuration.Indefinite,
+                    )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        coordinator.invokeCurrentActionFeedbackAction()
+                    } else if (result == SnackbarResult.Dismissed && coordinator.currentActionFeedback.value?.id == feedback.id) {
+                        coordinator.dismissActionFeedback(id = feedback.id)
+                    }
+                }
+
+                val snackbarBottomOffset = if (currentRoute is AppRoute.CascadeChat) 84.dp else 16.dp
+                SnackbarHost(
+                    hostState = actionSnackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = snackbarBottomOffset)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                ) { snackbarData ->
+                    val feedback = currentActionFeedback
+                    var dragOffsetX by remember(snackbarData) { mutableFloatStateOf(0f) }
+                    val style = LocalPocketIonStyle.current
+                    val colors = style.colors
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = colors.surfacePopover,
+                        border = BorderStroke(1.dp, colors.cardBorder),
+                        shadowElevation = 8.dp,
+                        modifier = Modifier
+                            .offset { IntOffset(dragOffsetX.roundToInt(), 0) }
+                            .pointerInput(snackbarData) {
+                                detectHorizontalDragGestures(
+                                    onDragEnd = {
+                                        if (abs(dragOffsetX) > 72f) {
+                                            snackbarData.dismiss()
+                                            coordinator.dismissActionFeedback(id = feedback?.id)
+                                        }
+                                        dragOffsetX = 0f
+                                    },
+                                    onDragCancel = { dragOffsetX = 0f },
+                                ) { _, dragAmount ->
+                                    dragOffsetX += dragAmount
+                                }
+                            }
+                            .testTag("action-feedback-snackbar"),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(
+                                start = 14.dp,
+                                end = if (snackbarData.visuals.actionLabel != null) 6.dp else 14.dp,
+                                top = 8.dp,
+                                bottom = 8.dp,
+                            ),
+                        ) {
+                            when (feedback?.tone) {
+                                ActionFeedbackTone.PROGRESS -> {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = colors.inkReading,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                                ActionFeedbackTone.ERROR -> {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = colors.destructiveForeground,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                else -> {
+                                    val icon = when (feedback?.kind) {
+                                        ActionFeedbackKind.PIN, ActionFeedbackKind.UNPIN -> Icons.Rounded.PushPin
+                                        ActionFeedbackKind.ARCHIVE -> Icons.Rounded.Archive
+                                        ActionFeedbackKind.UNARCHIVE -> Icons.Rounded.Unarchive
+                                        ActionFeedbackKind.COPY_ID -> Icons.Rounded.ContentCopy
+                                        else -> Icons.Rounded.CheckCircle
+                                    }
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = colors.inkReading,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = snackbarData.visuals.message,
+                                style = style.typography.rowTitle.copy(
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = colors.inkReading,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            snackbarData.visuals.actionLabel?.let { actionLabel ->
+                                TextButton(
+                                    onClick = { snackbarData.performAction() },
+                                    modifier = Modifier.testTag("action-feedback-snackbar-action"),
+                                ) {
+                                    Text(
+                                        text = actionLabel,
+                                        style = style.typography.rowTitle.copy(
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        color = colors.accentPeriwinkle,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
