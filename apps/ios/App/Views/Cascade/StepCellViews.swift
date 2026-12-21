@@ -61,6 +61,7 @@ private struct RelativeTimeLabelView: View {
 public struct UserPromptContextBubbleView: View {
     public let promptText: String?
     public let contextChips: [String]
+    public let userInputItems: [UserInputItem]
     public let attachedMedia: [StepMediaAttachment]
     public let store: AntigravitySessionStore?
     public let isQueuedInOutbox: Bool
@@ -88,6 +89,7 @@ public struct UserPromptContextBubbleView: View {
     public init(
         promptText: String? = nil,
         contextChips: [String] = ["@transfers.go", "Skill · go-testing"],
+        userInputItems: [UserInputItem] = [],
         attachedMedia: [StepMediaAttachment] = [],
         store: AntigravitySessionStore? = nil,
         isQueuedInOutbox: Bool = false,
@@ -107,6 +109,7 @@ public struct UserPromptContextBubbleView: View {
     ) {
         self.promptText = promptText
         self.contextChips = contextChips
+        self.userInputItems = userInputItems
         self.attachedMedia = attachedMedia
         self.store = store
         self.isQueuedInOutbox = isQueuedInOutbox
@@ -131,8 +134,12 @@ public struct UserPromptContextBubbleView: View {
 
     private var copyablePromptText: String {
         let raw = promptText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !raw.isEmpty else { return "" }
-        let parsed = UserPromptCapsuleParser.parse(promptText: raw, attachedMentions: contextChips)
+        guard !raw.isEmpty || !userInputItems.isEmpty else { return "" }
+        let parsed = UserPromptCapsuleParser.parse(
+            promptText: raw.isEmpty ? nil : raw,
+            attachedMentions: contextChips,
+            userInputItems: userInputItems
+        )
         return parsed.hasInlineCapsules ? parsed.accessibilityText : raw
     }
 
@@ -257,9 +264,11 @@ public struct UserPromptContextBubbleView: View {
         let rawRemainingContextChips = contextChips.filter { !handledMediaLabelsLower.contains($0.lowercased()) }
         let parsedPrompt = UserPromptCapsuleParser.parse(
             promptText: promptText,
-            attachedMentions: rawRemainingContextChips
+            attachedMentions: rawRemainingContextChips,
+            userInputItems: userInputItems
         )
         let hasTextBubbleBody = !(promptText?.isEmpty ?? true)
+            || !parsedPrompt.segments.isEmpty
             || !parsedPrompt.remainingChips.isEmpty
 
         return VStack(alignment: .trailing, spacing: PocketIonSpacing.s6) {
@@ -351,12 +360,10 @@ public struct UserPromptContextBubbleView: View {
 
                 if hasTextBubbleBody {
                     VStack(alignment: .leading, spacing: 7) {
-                        if let promptText, !promptText.isEmpty {
-                            if parsedPrompt.hasInlineCapsules {
-                                UserPromptInlineTextView(parsed: parsedPrompt)
-                            } else {
-                                AntigravityMarkdownView(markdown: promptText, variant: .userBubble, store: store)
-                            }
+                        if parsedPrompt.hasInlineCapsules {
+                            UserPromptInlineTextView(parsed: parsedPrompt)
+                        } else if let promptText, !promptText.isEmpty {
+                            AntigravityMarkdownView(markdown: promptText, variant: .userBubble, store: store)
                         }
 
                         if !parsedPrompt.remainingChips.isEmpty {
@@ -3095,6 +3102,7 @@ public struct CascadeStepCellView: View {
                 UserPromptContextBubbleView(
                     promptText: step.userInput,
                     contextChips: step.attachedMentions,
+                    userInputItems: step.userInputItems,
                     attachedMedia: step.attachedMedia,
                     store: store,
                     isQueuedInOutbox: step.isQueuedInOutbox,

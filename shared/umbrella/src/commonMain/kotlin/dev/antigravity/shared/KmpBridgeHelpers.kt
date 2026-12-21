@@ -22,6 +22,7 @@ import dev.antigravity.shared.model.BrowserUploadInteractionSpec
 import dev.antigravity.shared.model.CascadeExecutionMode
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.ComposerAttachmentChip
+import dev.antigravity.shared.model.ContextScopeKind
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.DownloadUrlInteractionSpec
@@ -422,6 +423,8 @@ public object KmpBridgeHelpers {
     }
 
     public fun stepPlanStatusRaw(status: StepPlanStatus): String = status.wireValue
+
+    public fun contextScopeKindName(kind: ContextScopeKind): String = kind.name
 
     public fun relayStatusFromRaw(rawCode: Int): RelayInstanceStatus =
         RelayInstanceStatus.fromRawCode(rawCode)

@@ -17,16 +17,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -82,11 +92,13 @@ internal data class PromptCapsuleVisualColors(
     val border: Color,
     val foreground: Color,
     val iconTint: Color,
+    val drawPillChrome: Boolean = true,
 )
 
 internal fun resolvePromptCapsuleColors(
     kind: PromptCapsuleKind,
     colors: AntigravityExtendedColors,
+    isInlineUserTag: Boolean = false,
 ): PromptCapsuleVisualColors {
     return if (kind.isSlashStyle) {
         PromptCapsuleVisualColors(
@@ -94,20 +106,25 @@ internal fun resolvePromptCapsuleColors(
             border = colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.34f else 0.25f),
             foreground = colors.slotIonBlueText,
             iconTint = colors.slotIonBlue,
+            drawPillChrome = true,
+        )
+    } else if (isInlineUserTag) {
+        val isNav = kind.isNavigable
+        PromptCapsuleVisualColors(
+            fill = Color.Transparent,
+            border = Color.Transparent,
+            foreground = if (isNav) colors.accentPeriwinkle else colors.inkReading,
+            iconTint = if (isNav) colors.accentPeriwinkle else colors.inkSecondary,
+            drawPillChrome = false,
         )
     } else {
-        val iconTint = when (kind) {
-            PromptCapsuleKind.CONVERSATION,
-            PromptCapsuleKind.RULE,
-            PromptCapsuleKind.PLUGIN,
-            -> colors.slotIonBlue
-            else -> colors.inkSecondary
-        }
+        val iconTint = if (kind.isNavigable) colors.accentPeriwinkle else colors.inkSecondary
         PromptCapsuleVisualColors(
             fill = if (colors.isDark) colors.tonalButtonBackground else colors.surfaceWell,
             border = colors.cardBorder,
             foreground = colors.inkReading,
             iconTint = iconTint,
+            drawPillChrome = true,
         )
     }
 }
@@ -118,9 +135,20 @@ internal fun promptCapsuleIcon(kind: PromptCapsuleKind): ImageVector? = when (ki
     PromptCapsuleKind.CONVERSATION -> Icons.Rounded.ChatBubbleOutline
     PromptCapsuleKind.FILE -> Icons.Rounded.Description
     PromptCapsuleKind.FOLDER -> Icons.Rounded.Folder
+    PromptCapsuleKind.REPOSITORY -> Icons.Rounded.AccountTree
+    PromptCapsuleKind.CODE -> Icons.Rounded.Code
+    PromptCapsuleKind.QUOTE -> Icons.Rounded.FormatQuote
     PromptCapsuleKind.RULE -> Icons.Rounded.Gavel
     PromptCapsuleKind.PLUGIN -> Icons.Rounded.Extension
+    PromptCapsuleKind.MCP -> Icons.Rounded.Build
     PromptCapsuleKind.TERMINAL -> Icons.Rounded.Terminal
+    PromptCapsuleKind.CONSOLE -> Icons.Rounded.Terminal
+    PromptCapsuleKind.BROWSER -> Icons.Rounded.Language
+    PromptCapsuleKind.GOOGLE_DRIVE -> Icons.Rounded.CloudQueue
+    PromptCapsuleKind.LINK -> Icons.Rounded.Link
+    PromptCapsuleKind.KNOWLEDGE -> Icons.AutoMirrored.Rounded.MenuBook
+    PromptCapsuleKind.ACTIVITY -> Icons.Rounded.History
+    PromptCapsuleKind.DYNAMIC_CONTEXT -> Icons.Rounded.Tune
     PromptCapsuleKind.MENTION -> Icons.Rounded.AlternateEmail
 }
 
@@ -137,8 +165,12 @@ internal fun PromptCapsuleChip(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val palette = resolvePromptCapsuleColors(capsule.kind, colors)
     val isComposerChip = onRemove != null
+    val palette = resolvePromptCapsuleColors(
+        kind = capsule.kind,
+        colors = colors,
+        isInlineUserTag = !isComposerChip && !isBinaryAttachment,
+    )
     val isFileOrFolder = !isBinaryAttachment &&
         (capsule.kind == PromptCapsuleKind.FILE || capsule.kind == PromptCapsuleKind.FOLDER)
     val leadingIcon = if (isBinaryAttachment) Icons.Rounded.AttachFile else promptCapsuleIcon(capsule.kind)
@@ -147,7 +179,7 @@ internal fun PromptCapsuleChip(
 
     // Board 057: Composer attachment chips are 32dp r8 tonal chips with MIT file icon + 13sp mono + 16dp ×
     val chipShape = if (isComposerChip) RoundedCornerShape(style.radii.chip) else CircleShape
-    val chipBorder = if (isComposerChip && !capsule.kind.isSlashStyle) {
+    val chipBorder = if (!palette.drawPillChrome || (isComposerChip && !capsule.kind.isSlashStyle)) {
         null
     } else {
         BorderStroke(0.9.dp, palette.border)
@@ -238,10 +270,10 @@ internal fun UserPromptInlineText(
         fontWeight = FontWeight.SemiBold,
         lineHeight = 16.sp,
     )
-    val mentionTextStyle = MaterialTheme.typography.labelMedium.copy(
-        fontSize = 12.5.sp,
+    val mentionTextStyle = MaterialTheme.typography.bodyMedium.copy(
+        fontSize = 14.5.sp,
         fontWeight = FontWeight.Medium,
-        lineHeight = 16.sp,
+        lineHeight = 20.sp,
     )
 
     val (annotated, inlineContent) = remember(parsed, colors.isDark, density.density, density.fontScale) {
@@ -262,27 +294,40 @@ internal fun UserPromptInlineText(
                         }
                         appendInlineContent(id = id, alternateText = altText)
 
+                        val drawChrome = capsule.kind.isSlashStyle
                         val icon = promptCapsuleIcon(capsule.kind)
-                        val pillStyle: TextStyle = if (capsule.kind.isSlashStyle) slashTextStyle else mentionTextStyle
+                        val pillStyle: TextStyle = if (drawChrome) slashTextStyle else mentionTextStyle
                         val measured = textMeasurer.measure(
                             text = capsule.label,
                             style = pillStyle,
                             maxLines = 1,
                         )
-                        val maxPillWidthPx = with(density) { 240.dp.toPx() }
-                        val outerHorizontalPx = with(density) { 4.dp.toPx() } // 2.dp breathing margin on each side
-                        val outerVerticalPx = with(density) { 3.dp.toPx() }   // 1.5.dp breathing margin top & bottom
-                        val iconExtraPx = with(density) { if (icon != null) (12.dp + 4.dp).toPx() else 0f }
-                        val horizontalPaddingPx = with(density) {
-                            (if (icon != null) 7.dp else 8.5.dp).toPx() + 8.5.dp.toPx()
+                        val maxPillWidthPx = with(density) { 248.dp.toPx() }
+                        val outerHorizontalPx = with(density) { (if (drawChrome) 4.dp else 2.dp).toPx() }
+                        val outerVerticalPx = with(density) { (if (drawChrome) 3.dp else 1.dp).toPx() }
+                        val iconExtraPx = with(density) {
+                            if (icon != null) (if (drawChrome) (12.dp + 4.dp) else (13.5.dp + 3.5.dp)).toPx() else 0f
                         }
-                        // Add a tiny safety cushion (+3dp) so font rendering differences never trigger premature ellipsis
+                        val horizontalPaddingPx = with(density) {
+                            if (drawChrome) {
+                                (if (icon != null) 7.dp else 8.5.dp).toPx() + 8.5.dp.toPx()
+                            } else {
+                                3.dp.toPx()
+                            }
+                        }
                         val rawWidthPx = measured.size.width + iconExtraPx + horizontalPaddingPx + outerHorizontalPx + with(density) { 3.dp.toPx() }
                         val clampedWidthPx = rawWidthPx.coerceAtMost(maxPillWidthPx)
-                        val pillHeightPx = maxOf(
-                            measured.size.height + with(density) { 5.5.dp.toPx() },
-                            with(density) { 21.5.dp.toPx() },
-                        ) + outerVerticalPx
+                        val pillHeightPx = if (drawChrome) {
+                            maxOf(
+                                measured.size.height + with(density) { 5.5.dp.toPx() },
+                                with(density) { 21.5.dp.toPx() },
+                            ) + outerVerticalPx
+                        } else {
+                            maxOf(
+                                measured.size.height + with(density) { 2.dp.toPx() },
+                                with(density) { 20.dp.toPx() },
+                            ) + outerVerticalPx
+                        }
 
                         val widthSp = with(density) { clampedWidthPx.toSp() }
                         val heightSp = with(density) { pillHeightPx.toSp() }
@@ -295,37 +340,44 @@ internal fun UserPromptInlineText(
                             ),
                         ) {
                             val liveColors = LocalAntigravityColors.current
-                            val palette = resolvePromptCapsuleColors(capsule.kind, liveColors)
+                            val palette = resolvePromptCapsuleColors(
+                                kind = capsule.kind,
+                                colors = liveColors,
+                                isInlineUserTag = true,
+                            )
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(horizontal = 2.dp, vertical = 1.5.dp),
+                                    .padding(
+                                        horizontal = if (palette.drawPillChrome) 2.dp else 1.dp,
+                                        vertical = if (palette.drawPillChrome) 1.5.dp else 0.5.dp,
+                                    ),
                             ) {
                                 Surface(
                                     shape = CircleShape,
                                     color = palette.fill,
-                                    border = BorderStroke(0.85.dp, palette.border),
+                                    border = if (palette.drawPillChrome) BorderStroke(0.85.dp, palette.border) else null,
                                     modifier = Modifier.fillMaxSize(),
                                 ) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .padding(
-                                                start = if (icon != null) 6.5.dp else 8.dp,
-                                                end = 8.dp,
+                                                start = if (palette.drawPillChrome) (if (icon != null) 6.5.dp else 8.dp) else 1.dp,
+                                                end = if (palette.drawPillChrome) 8.dp else 2.dp,
                                             ),
                                         contentAlignment = Alignment.CenterStart,
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(if (palette.drawPillChrome) 4.dp else 3.5.dp),
                                         ) {
                                             if (icon != null) {
                                                 Icon(
                                                     imageVector = icon,
                                                     contentDescription = null,
                                                     tint = palette.iconTint,
-                                                    modifier = Modifier.size(12.dp),
+                                                    modifier = Modifier.size(if (palette.drawPillChrome) 12.dp else 13.5.dp),
                                                 )
                                             }
                                             Text(

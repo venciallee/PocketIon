@@ -253,6 +253,121 @@ public enum MarkdownDesktopOnlyLinkKind: String, Sendable, Equatable, Hashable {
     }
 }
 
+/// Semantic classification for Markdown link destinations, powering Antigravity-aligned
+/// inline URI pills (`conversation://`, `customization://`, `file://`, `sidecar://`) and
+/// entity URL decoration hints (Google Drive Docs/Sheets/Slides/Folder and GitHub PRs).
+public enum MarkdownLinkKind: String, Sendable, Equatable, Hashable {
+    case conversation
+    case customization
+    case file
+    case folder
+    case sidecar
+    case googleDriveDoc
+    case googleDriveSheet
+    case googleDriveSlide
+    case googleDriveFolder
+    case googleDrive
+    case githubPR
+    case standard
+
+    public var isSpecialPill: Bool {
+        self != .standard
+    }
+
+    public var sfSymbolName: String? {
+        switch self {
+        case .conversation: return "bubble.left"
+        case .customization: return "wrench.and.screwdriver"
+        case .file: return "doc.text"
+        case .folder: return "folder"
+        case .sidecar: return "puzzlepiece.extension"
+        case .googleDriveDoc: return "doc.richtext"
+        case .googleDriveSheet: return "tablecells"
+        case .googleDriveSlide: return "rectangle.on.rectangle"
+        case .googleDriveFolder: return "folder"
+        case .googleDrive: return "externaldrive"
+        case .githubPR: return "arrow.triangle.pull"
+        case .standard: return nil
+        }
+    }
+
+    public var shortHintLabel: String? {
+        switch self {
+        case .googleDriveDoc: return "Docs"
+        case .googleDriveSheet: return "Sheets"
+        case .googleDriveSlide: return "Slides"
+        case .googleDriveFolder: return "Drive Folder"
+        case .googleDrive: return "Drive"
+        case .githubPR: return "PR"
+        default: return nil
+        }
+    }
+
+    public static func detect(from destination: String) -> MarkdownLinkKind {
+        let trimmed = destination.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .standard }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("conversation://") { return .conversation }
+        if lower.hasPrefix("customization://") { return .customization }
+        if lower.hasPrefix("sidecar://") { return .sidecar }
+        if lower.hasPrefix("file://") {
+            let withoutScheme = String(trimmed.dropFirst(7))
+            let pathOnly = withoutScheme.components(separatedBy: "#").first?.components(separatedBy: "?").first ?? withoutScheme
+            let hasLineAnchor = withoutScheme.range(of: "#L", options: .caseInsensitive) != nil
+            let lastSeg = (pathOnly.trimmingCharacters(in: CharacterSet(charactersIn: "/")) as NSString).lastPathComponent
+            let ext = (lastSeg as NSString).pathExtension
+            let looksLikeFile = hasLineAnchor || (!ext.isEmpty && !lastSeg.hasPrefix(".") && ext.count <= 12)
+            return (pathOnly.hasSuffix("/") || !looksLikeFile) ? .folder : .file
+        }
+        if lower.contains("docs.google.com/document") { return .googleDriveDoc }
+        if lower.contains("docs.google.com/spreadsheets") { return .googleDriveSheet }
+        if lower.contains("docs.google.com/presentation") { return .googleDriveSlide }
+        if lower.contains("drive.google.com/drive/folders") { return .googleDriveFolder }
+        if lower.contains("drive.google.com") { return .googleDrive }
+        if lower.contains("github.com/") && lower.contains("/pull/") {
+            return .githubPR
+        }
+        return .standard
+    }
+}
+
+public struct MarkdownCredentialCardData: Sendable, Equatable, Hashable {
+    public let kind: String
+    public let label: String?
+    public let pluginId: String?
+    public let envVar: String?
+    public let allowedHosts: String?
+    public let headerName: String?
+    public let headerPrefix: String?
+    public let location: String?
+    public let projectId: String?
+    public let reason: String?
+
+    public init(
+        kind: String,
+        label: String? = nil,
+        pluginId: String? = nil,
+        envVar: String? = nil,
+        allowedHosts: String? = nil,
+        headerName: String? = nil,
+        headerPrefix: String? = nil,
+        location: String? = nil,
+        projectId: String? = nil,
+        reason: String? = nil
+    ) {
+        self.kind = kind
+        self.label = label
+        self.pluginId = pluginId
+        self.envVar = envVar
+        self.allowedHosts = allowedHosts
+        self.headerName = headerName
+        self.headerPrefix = headerPrefix
+        self.location = location
+        self.projectId = projectId
+        self.reason = reason
+    }
+}
+
 public struct MarkdownFootnoteItem: Sendable, Equatable, Identifiable {
     public let id: String
     public let label: String
@@ -292,6 +407,7 @@ public indirect enum MarkdownInline: Sendable, Equatable, Hashable {
     case inlineMath(String)
     case inlineImage(alt: String, src: String)
     case footnoteRef(String)
+    case chatMention(handle: String, raw: String?)
 
     /// Returns `true` only when `nodes` contains pill-styled inline elements (`code`, `keyboardKey`,
     /// `highlight`, or `inlineImage`) that require custom TextKit `InlineCodePillLayoutManager`
@@ -310,7 +426,7 @@ public indirect enum MarkdownInline: Sendable, Equatable, Hashable {
                 if requiresPillLayoutManager(children) {
                     return true
                 }
-            case .text, .softBreak, .superscript, .subscriptText, .inlineMath, .footnoteRef:
+            case .text, .softBreak, .superscript, .subscriptText, .inlineMath, .footnoteRef, .chatMention:
                 continue
             }
         }
@@ -335,7 +451,7 @@ public indirect enum MarkdownInline: Sendable, Equatable, Hashable {
                     return true
                 }
             case .text, .softBreak, .code, .keyboardKey, .superscript, .subscriptText,
-                 .inlineMath, .inlineImage, .footnoteRef:
+                 .inlineMath, .inlineImage, .footnoteRef, .chatMention:
                 continue
             }
         }
@@ -367,6 +483,9 @@ public indirect enum MarkdownInline: Sendable, Equatable, Hashable {
             return alt.isEmpty ? src : alt
         case .footnoteRef(let label):
             return "[\(label)]"
+        case .chatMention(let handle, let raw):
+            if let raw, !raw.isEmpty { return raw }
+            return handle.hasPrefix("@") ? handle : "@\(handle)"
         }
     }
 }
@@ -383,6 +502,7 @@ public indirect enum MarkdownBlock: Sendable, Equatable, Identifiable {
     case mathBlock(id: Int, latex: String)
     case agentEmbed(id: Int, src: String, title: String?, kind: MarkdownEmbedKind, attributes: [String: String], isStreamingIncomplete: Bool)
     case pluginCard(id: Int, catalogId: String, title: String?)
+    case credentialCard(id: Int, data: MarkdownCredentialCardData)
     case image(id: Int, alt: String, src: String, title: String?)
     case details(id: Int, summary: [MarkdownInline], blocks: [MarkdownBlock], isOpenByDefault: Bool)
     case carousel(id: Int, slides: [[MarkdownBlock]])
@@ -402,6 +522,7 @@ public indirect enum MarkdownBlock: Sendable, Equatable, Identifiable {
              .mathBlock(let id, _),
              .agentEmbed(let id, _, _, _, _, _),
              .pluginCard(let id, _, _),
+             .credentialCard(let id, _),
              .image(let id, _, _, _),
              .details(let id, _, _, _),
              .carousel(let id, _),
@@ -503,7 +624,7 @@ public enum AntigravityMarkdownParser: Sendable {
         "details", "summary", "table", "thead", "tbody", "tfoot", "tr", "th", "td",
         "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "blockquote", "pre",
         "ul", "ol", "li", "hr", "figure", "figcaption", "section", "article",
-        "aside", "header", "footer", "nav", "agent-embed", "plugin-card"
+        "aside", "header", "footer", "nav", "agent-embed", "plugin-card", "credential-card"
     ]
 
     private struct ParseContext {
@@ -921,6 +1042,23 @@ public enum AntigravityMarkdownParser: Sendable {
                 continue
             }
 
+            // 5b. Antigravity `<credential-card ...>` Block
+            if hasCaseInsensitivePrefix(trimmed, "<credential-card") {
+                listIndentStack.removeAll()
+                let parsedCard = consumeCustomElementBlock(
+                    lines: lines,
+                    startIndex: index,
+                    tagName: "credential-card"
+                )
+                index = parsedCard.nextIndex
+                let data = makeCredentialCardData(from: parsedCard.attributes)
+                blocks.append(.credentialCard(id: allocateId(&nextId), data: data))
+                if !parsedCard.trailingRemainder.isEmpty {
+                    blocks.append(contentsOf: parseBlocks(from: parsedCard.trailingRemainder, nextId: &nextId, context: context))
+                }
+                continue
+            }
+
             // 6. Collapsible HTML `<details><summary>...</summary>...</details>` Block
             if hasCaseInsensitivePrefix(trimmed, "<details") {
                 listIndentStack.removeAll()
@@ -1308,7 +1446,7 @@ public enum AntigravityMarkdownParser: Sendable {
         makeTextBlock: (String, Int) -> MarkdownBlock
     ) -> [MarkdownBlock] {
         let lower = text.lowercased()
-        guard lower.contains("<agent-embed") || lower.contains("<plugin-card") else {
+        guard lower.contains("<agent-embed") || lower.contains("<plugin-card") || lower.contains("<credential-card") else {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return [] }
             return [makeTextBlock(text, allocateId(&nextId))]
@@ -1362,6 +1500,8 @@ public enum AntigravityMarkdownParser: Sendable {
                     ?? "plugin"
                 let title = found.attributes["title"] ?? found.attributes["name"]
                 result.append(.pluginCard(id: allocateId(&nextId), catalogId: catalogId, title: title))
+            } else if found.tagName == "credential-card" {
+                result.append(.credentialCard(id: allocateId(&nextId), data: makeCredentialCardData(from: found.attributes)))
             }
 
             cursor = found.range.upperBound
@@ -1380,6 +1520,7 @@ public enum AntigravityMarkdownParser: Sendable {
         if leadingSpaces < 4 && trimmedLead.hasPrefix(">") { return true }
         if hasCaseInsensitivePrefix(trimmed, "<agent-embed")
             || hasCaseInsensitivePrefix(trimmed, "<plugin-card")
+            || hasCaseInsensitivePrefix(trimmed, "<credential-card")
             || hasCaseInsensitivePrefix(trimmed, "<details")
             || hasCaseInsensitivePrefix(trimmed, "<table")
             || hasCaseInsensitivePrefix(trimmed, "<pre")
@@ -1722,6 +1863,22 @@ public enum AntigravityMarkdownParser: Sendable {
             let alt = attrs["alt"] ?? attrs["title"] ?? ""
             guard !src.isEmpty else { return ([], gtIdx + 1) }
             return ([.inlineImage(alt: alt, src: src)], gtIdx + 1)
+        }
+        if lowerTag == "chat-mention" {
+            let bodyStart = gtIdx + 1
+            let closeRange = isSelfClosing ? nil : findClosingHTMLTag(chars, tagName: lowerTag, from: bodyStart, end: end)
+            let innerText = closeRange.map { decodeEntitiesInString(String(chars[bodyStart..<$0.openStart])).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+            let nextIdx = closeRange?.afterClose ?? (gtIdx + 1)
+            let rawHandle = attrs["data-handle"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+                ?? attrs["handle"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+                ?? (innerText.isEmpty ? nil : innerText)
+            guard let rawHandle, !rawHandle.isEmpty else {
+                return ([], nextIdx)
+            }
+            let cleanHandle = rawHandle.hasPrefix("@") ? String(rawHandle.dropFirst()) : rawHandle
+            let rawAttr = attrs["data-raw"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedRaw = (rawAttr?.isEmpty == false) ? rawAttr : (innerText.isEmpty ? nil : innerText)
+            return ([.chatMention(handle: cleanHandle, raw: resolvedRaw)], nextIdx)
         }
         if isSelfClosing {
             return ([], gtIdx + 1)
@@ -2093,6 +2250,11 @@ public enum AntigravityMarkdownParser: Sendable {
                 if hasCaseInsensitivePrefix(tail, "<plugin-card") {
                     matchedOffset = i
                     matchedTagName = "plugin-card"
+                    break
+                }
+                if hasCaseInsensitivePrefix(tail, "<credential-card") {
+                    matchedOffset = i
+                    matchedTagName = "credential-card"
                     break
                 }
             }
@@ -3046,5 +3208,26 @@ public enum AntigravityMarkdownParser: Sendable {
             i += 1
         }
         return nil
+    }
+
+    private static func makeCredentialCardData(from attrs: [String: String]) -> MarkdownCredentialCardData {
+        func nonBlank(_ key: String) -> String? {
+            guard let v = attrs[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty else {
+                return nil
+            }
+            return v
+        }
+        return MarkdownCredentialCardData(
+            kind: nonBlank("kind") ?? "credential",
+            label: nonBlank("label"),
+            pluginId: nonBlank("plugin-id"),
+            envVar: nonBlank("env-var"),
+            allowedHosts: nonBlank("allowed-hosts"),
+            headerName: nonBlank("header-name"),
+            headerPrefix: nonBlank("header-prefix"),
+            location: nonBlank("location"),
+            projectId: nonBlank("project-id"),
+            reason: nonBlank("reason")
+        )
     }
 }

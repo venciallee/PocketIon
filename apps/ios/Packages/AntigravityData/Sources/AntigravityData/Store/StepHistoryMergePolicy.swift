@@ -438,6 +438,7 @@ public enum StepHistoryMergePolicy {
         if step.voiceSummary != nil { score += 150 }
         score += step.attachedMedia.count * 200
         score += step.attachedMentions.count * 50
+        score += step.userInputItems.count * 60
         score += (step.plannerResponse?.referencedFiles.count ?? 0) * 40
         if !(step.displayToolSummary ?? "").isEmpty { score += 40 }
         switch step.status {
@@ -535,6 +536,9 @@ public enum StepHistoryMergePolicy {
         }
         if candidate.attachedMentions.isEmpty && !existing.attachedMentions.isEmpty {
             candidate.attachedMentions = existing.attachedMentions
+        }
+        if candidate.userInputItems.isEmpty && !existing.userInputItems.isEmpty {
+            candidate.userInputItems = existing.userInputItems
         }
         if candidate.createdAt.timeIntervalSince1970 <= 1.0 && existing.createdAt.timeIntervalSince1970 > 1.0 {
             candidate.createdAt = existing.createdAt

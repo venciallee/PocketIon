@@ -628,12 +628,14 @@ public data class StepMediaAttachment(
                     }
                 }
             }
-            return if (mergedMedia == remote.attachedMedia && mergedMentions == remote.attachedMentions) {
+            val mergedItems = if (remote.userInputItems.isNotEmpty()) remote.userInputItems else local.userInputItems
+            return if (mergedMedia == remote.attachedMedia && mergedMentions == remote.attachedMentions && mergedItems == remote.userInputItems) {
                 remote
             } else {
                 remote.copy(
                     attachedMedia = mergedMedia,
                     attachedMentions = mergedMentions,
+                    userInputItems = mergedItems,
                 )
             }
         }
@@ -923,6 +925,7 @@ public data class CascadeStep(
     public val status: CortexStepStatus,
     public val createdAtEpochMs: Long = 0L,
     public val userInput: String? = null,
+    public val userInputItems: List<UserInputItem> = emptyList(),
     public val attachedMentions: List<String> = emptyList(),
     public val attachedMedia: List<StepMediaAttachment> = emptyList(),
     public val isQueuedInOutbox: Boolean = false,
@@ -1158,7 +1161,7 @@ public data class CascadeStep(
             }
             return when (type) {
                 CortexStepType.USER_INPUT ->
-                    !userInput.isNullOrBlank() || attachedMentions.isNotEmpty() || attachedMedia.isNotEmpty()
+                    !userInput.isNullOrBlank() || userInputItems.isNotEmpty() || attachedMentions.isNotEmpty() || attachedMedia.isNotEmpty()
                 CortexStepType.PLANNER_RESPONSE, CortexStepType.NOTIFY_USER ->
                     !plannerResponse?.response.isNullOrBlank() || !plannerResponse?.thinking.isNullOrBlank()
                 else -> !plannerResponse?.response.isNullOrBlank()
@@ -1199,7 +1202,7 @@ public data class CascadeStep(
             }
             return when (type) {
                 CortexStepType.USER_INPUT ->
-                    !userInput.isNullOrBlank() || attachedMentions.isNotEmpty() || attachedMedia.isNotEmpty()
+                    !userInput.isNullOrBlank() || userInputItems.isNotEmpty() || attachedMentions.isNotEmpty() || attachedMedia.isNotEmpty()
                 CortexStepType.PLANNER_RESPONSE, CortexStepType.NOTIFY_USER ->
                     !plannerResponse?.response.isNullOrBlank() ||
                         !plannerResponse?.thinking.isNullOrBlank() ||
@@ -2325,6 +2328,12 @@ public data class CascadeStep(
                 mediaMerged.status
             }
             val resolvedUserInput = pickRicherText(existing.userInput, mediaMerged.userInput, allowReplace = false)
+            val resolvedUserInputItems = when {
+                mediaMerged.userInputItems.size >= existing.userInputItems.size && mediaMerged.userInputItems.isNotEmpty() ->
+                    mediaMerged.userInputItems
+                existing.userInputItems.isNotEmpty() -> existing.userInputItems
+                else -> mediaMerged.userInputItems
+            }
             val resolvedPlanner = mergePlannerPayload(existing.plannerResponse, mediaMerged.plannerResponse, allowReplace = false)
             val resolvedRunCmd = mergeRunCommandPayload(existing.runCommand, mediaMerged.runCommand, allowReplace = false)
             val resolvedCodeAct = mergeCodeActionPayload(existing.codeAction, mediaMerged.codeAction, allowReplace = false)
@@ -2361,6 +2370,7 @@ public data class CascadeStep(
                 movedToBackgroundAtEpochMs = if (sameExecution && incoming.movedToBackgroundAtEpochMs == 0L) existing.movedToBackgroundAtEpochMs else incoming.movedToBackgroundAtEpochMs,
                 createdAtEpochMs = timestamp,
                 userInput = resolvedUserInput,
+                userInputItems = resolvedUserInputItems,
                 plannerResponse = resolvedPlanner,
                 taskBoundary = mediaMerged.taskBoundary ?: existing.taskBoundary,
                 runCommand = resolvedRunCmd,
@@ -2609,6 +2619,7 @@ public data class CascadeStep(
             return when (step.type) {
                 CortexStepType.USER_INPUT ->
                     !step.userInput.isNullOrBlank() ||
+                        step.userInputItems.isNotEmpty() ||
                         step.attachedMentions.isNotEmpty() ||
                         step.attachedMedia.isNotEmpty()
                 CortexStepType.PLANNER_RESPONSE,

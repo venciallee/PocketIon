@@ -1026,6 +1026,10 @@ private fun MarkdownBlockItem(
             }
         }
 
+        is MarkdownBlock.CredentialCard -> {
+            PocketIonMarkdownCredentialCard(card = block)
+        }
+
         is MarkdownBlock.Image -> {
             val label = block.title?.takeIf { it.isNotBlank() }
                 ?: block.alt.takeIf { it.isNotBlank() }
@@ -1912,6 +1916,17 @@ private fun AnnotatedString.Builder.appendMarkdownInlines(
                     ),
                 ) {
                     append("[${inline.label}]")
+                }
+            }
+
+            is MarkdownInline.ChatMention -> {
+                withStyle(
+                    SpanStyle(
+                        color = colors.accentPeriwinkle,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                ) {
+                    append(inline.plainText)
                 }
             }
         }

@@ -428,6 +428,41 @@ public object AntigravityMarkdownParser {
                 continue
             }
 
+            // Standalone <credential-card ...>
+            if (trimmed.lowercase().startsWith("<credential-card")) {
+                val sb = StringBuilder(trimmed)
+                var endIdx = i
+                if (!trimmed.contains("/>") && !trimmed.lowercase().contains("</credential-card>")) {
+                    var j = i + 1
+                    while (j < lines.size && !lines[j].trim().endsWith(">") && !lines[j].lowercase().contains("</credential-card>")) {
+                        sb.append(' ').append(lines[j].trim())
+                        j += 1
+                    }
+                    if (j < lines.size && (lines[j].trim().endsWith(">") || lines[j].lowercase().contains("</credential-card>"))) {
+                        sb.append(' ').append(lines[j].trim())
+                        endIdx = j
+                    }
+                }
+                val attrs = parseHtmlAttributes(sb.toString())
+                blocks.add(
+                    MarkdownBlock.CredentialCard(
+                        id = idCounter.next(),
+                        kind = attrs["kind"]?.ifBlank { null } ?: "credential",
+                        label = attrs["label"]?.ifBlank { null },
+                        pluginId = attrs["plugin-id"]?.ifBlank { null },
+                        envVar = attrs["env-var"]?.ifBlank { null },
+                        allowedHosts = attrs["allowed-hosts"]?.ifBlank { null },
+                        headerName = attrs["header-name"]?.ifBlank { null },
+                        headerPrefix = attrs["header-prefix"]?.ifBlank { null },
+                        location = attrs["location"]?.ifBlank { null },
+                        projectId = attrs["project-id"]?.ifBlank { null },
+                        reason = attrs["reason"]?.ifBlank { null },
+                    ),
+                )
+                i = endIdx + 1
+                continue
+            }
+
             // Standalone <agent-embed ...> (complete or streaming incomplete)
             if (trimmed.lowercase().startsWith("<agent-embed")) {
                 val block = parseStandaloneAgentEmbed(trimmed, idCounter)
@@ -877,11 +912,27 @@ public object AntigravityMarkdownParser {
         if (gt <= start + 1) return null
         val tagBody = raw.substring(start + 1, gt).trim()
         if (tagBody.isEmpty() || tagBody.startsWith('/')) return null
-        val tagName = tagBody.takeWhile { it.isLetterOrDigit() }.lowercase()
+        val tagName = tagBody.takeWhile { it.isLetterOrDigit() || it == '-' }.lowercase()
 
         // Self-closing <br> / <br/>
         if (tagName == "br") {
             return MarkdownInline.SoftBreak to (gt + 1)
+        }
+
+        // Swarm <chat-mention data-handle="..." data-raw="..."> (self-closing or paired)
+        if (tagName == "chat-mention") {
+            val attrs = parseHtmlAttributes(tagBody)
+            val isSelfClosing = tagBody.trimEnd().endsWith("/")
+            val closeTag = "</chat-mention>"
+            val closeIdx = if (isSelfClosing) -1 else raw.indexOf(closeTag, gt + 1, ignoreCase = true)
+            val inner = if (closeIdx >= 0) decodeHtmlEntities(raw.substring(gt + 1, closeIdx)).trim() else ""
+            val endPos = if (closeIdx >= 0) closeIdx + closeTag.length else gt + 1
+            val handle = attrs["data-handle"]?.trim()?.takeIf { it.isNotEmpty() }
+                ?: attrs["handle"]?.trim()?.takeIf { it.isNotEmpty() }
+                ?: inner.removePrefix("@").takeIf { it.isNotEmpty() }
+                ?: return null
+            val rawAttr = attrs["data-raw"]?.trim()?.takeIf { it.isNotEmpty() } ?: inner.takeIf { it.isNotEmpty() }
+            return MarkdownInline.ChatMention(handle = handle.removePrefix("@"), raw = rawAttr) to endPos
         }
 
         if (tagName !in supportedInlineHtmlPairedTags) return null
@@ -1074,6 +1125,7 @@ public object AntigravityMarkdownParser {
             isListStart(line) ||
             lower.startsWith("<agent-embed") ||
             lower.startsWith("<plugin-card") ||
+            lower.startsWith("<credential-card") ||
             lower.startsWith("<details") ||
             lower.startsWith("<table") ||
             lower.startsWith("<pre") ||

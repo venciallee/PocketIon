@@ -734,15 +734,16 @@ private fun UserInputStepView(
     }
 
     val text = step.userInput?.takeIf { it.isNotBlank() }
-        ?: if (imageMedia.isEmpty() && step.attachedMentions.isEmpty()) {
+        ?: if (imageMedia.isEmpty() && step.attachedMentions.isEmpty() && step.userInputItems.isEmpty()) {
             "Add a token-bucket limiter to POST /transfers. Per tenant, configurable."
         } else {
             null
         }
-    val parsedPrompt = remember(text, remainingMentions) {
+    val parsedPrompt = remember(text, remainingMentions, step.userInputItems) {
         UserPromptCapsuleParser.parse(
             promptText = text,
             attachedMentions = remainingMentions,
+            userInputItems = step.userInputItems,
         )
     }
     val copyableText = remember(text, parsedPrompt) {
@@ -901,16 +902,14 @@ private fun UserInputStepView(
                             modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            if (!text.isNullOrBlank()) {
-                                if (parsedPrompt.hasInlineCapsules) {
-                                    UserPromptInlineText(parsed = parsedPrompt)
-                                } else {
-                                    Text(
-                                        text = text,
-                                        style = style.typography.body.copy(fontSize = 15.sp, lineHeight = 22.sp),
-                                        color = colors.inkReading,
-                                    )
-                                }
+                            if (parsedPrompt.hasInlineCapsules) {
+                                UserPromptInlineText(parsed = parsedPrompt)
+                            } else if (!text.isNullOrBlank()) {
+                                Text(
+                                    text = text,
+                                    style = style.typography.body.copy(fontSize = 15.sp, lineHeight = 22.sp),
+                                    color = colors.inkReading,
+                                )
                             }
 
                             if (parsedPrompt.remainingChips.isNotEmpty()) {

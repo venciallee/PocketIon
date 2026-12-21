@@ -3,6 +3,143 @@ package dev.antigravity.shared.model
 import kotlinx.serialization.Serializable
 
 /**
+ * Semantic category for all 29 `exa.codeium_common_pb.ContextScopeItem` `oneof scope_item` cases
+ * (plus structured sub-forms of `text_block` and `slash_command`), forward-compatible via
+ * [ContextScopeKindSerializer].
+ */
+@Serializable(with = ContextScopeKindSerializer::class)
+public enum class ContextScopeKind {
+    FILE,
+    DIRECTORY,
+    REPOSITORY,
+    CODE_CONTEXT,
+    CCI_WITH_SUBRANGE,
+    REPOSITORY_PATH,
+    SLACK,
+    GITHUB,
+    FILE_LINE_RANGE,
+    TEXT_BLOCK,
+    QUOTE,
+    SIDE_QUESTION,
+    CODE_BLOCK,
+    MCP_APP,
+    JIRA,
+    GOOGLE_DRIVE,
+    CONSOLE_LOG,
+    DOM_ELEMENT,
+    RECIPE,
+    KNOWLEDGE,
+    RULE,
+    MCP_RESOURCE,
+    BROWSER_PAGE,
+    BROWSER_CODE_BLOCK,
+    BROWSER_TEXT,
+    CONVERSATION,
+    USER_ACTIVITY,
+    TERMINAL,
+    MCP_PROMPT,
+    SLASH_COMMAND,
+    SKILL,
+    DYNAMIC_CONTEXT,
+    LINK,
+    PLUGIN,
+    UNKNOWN,
+    ;
+
+    public fun toPromptCapsuleKind(): PromptCapsuleKind = when (this) {
+        FILE, FILE_LINE_RANGE -> PromptCapsuleKind.FILE
+        DIRECTORY, REPOSITORY_PATH -> PromptCapsuleKind.FOLDER
+        REPOSITORY -> PromptCapsuleKind.REPOSITORY
+        CODE_CONTEXT, CCI_WITH_SUBRANGE, CODE_BLOCK, DOM_ELEMENT, BROWSER_CODE_BLOCK -> PromptCapsuleKind.CODE
+        QUOTE, TEXT_BLOCK, BROWSER_TEXT -> PromptCapsuleKind.QUOTE
+        CONVERSATION, SIDE_QUESTION -> PromptCapsuleKind.CONVERSATION
+        RULE -> PromptCapsuleKind.RULE
+        TERMINAL -> PromptCapsuleKind.TERMINAL
+        CONSOLE_LOG -> PromptCapsuleKind.CONSOLE
+        BROWSER_PAGE -> PromptCapsuleKind.BROWSER
+        GOOGLE_DRIVE -> PromptCapsuleKind.GOOGLE_DRIVE
+        LINK, GITHUB, JIRA, SLACK -> PromptCapsuleKind.LINK
+        KNOWLEDGE, RECIPE -> PromptCapsuleKind.KNOWLEDGE
+        PLUGIN -> PromptCapsuleKind.PLUGIN
+        MCP_RESOURCE, MCP_APP, MCP_PROMPT -> PromptCapsuleKind.MCP
+        USER_ACTIVITY -> PromptCapsuleKind.ACTIVITY
+        SLASH_COMMAND -> PromptCapsuleKind.SLASH_COMMAND
+        SKILL -> PromptCapsuleKind.SKILL
+        DYNAMIC_CONTEXT -> PromptCapsuleKind.DYNAMIC_CONTEXT
+        UNKNOWN -> PromptCapsuleKind.MENTION
+    }
+}
+
+public object ContextScopeKindSerializer : ResilientEnumSerializer<ContextScopeKind>(
+    serialName = "dev.antigravity.shared.model.ContextScopeKind",
+    entriesProvider = { ContextScopeKind.entries },
+    fallbackProvider = { ContextScopeKind.UNKNOWN },
+)
+
+/**
+ * Ordered inline chunk from `CortexStepUserInput.items` (`repeated TextOrScopeItem`).
+ * Either a plain text run (`scopeKind == null`) or a typed `ContextScopeItem` reference
+ * (`scopeKind != null`).
+ */
+@Serializable
+public data class UserInputItem(
+    public val text: String? = null,
+    public val scopeKind: ContextScopeKind? = null,
+    public val label: String? = null,
+    public val targetUri: String? = null,
+    public val secondaryLabel: String? = null,
+) {
+    public val isText: Boolean
+        get() = scopeKind == null
+
+    public val isScopeItem: Boolean
+        get() = scopeKind != null
+
+    public val plainText: String
+        get() = if (isText) {
+            text.orEmpty()
+        } else {
+            val clean = label?.trim().orEmpty()
+            if (clean.isEmpty()) "" else if (scopeKind == ContextScopeKind.SLASH_COMMAND) clean else "@$clean"
+        }
+
+    public fun toPromptCapsule(): PromptCapsule? {
+        val kind = scopeKind ?: return null
+        val capsuleKind = kind.toPromptCapsuleKind()
+        val display = label?.trim().orEmpty().ifEmpty { secondaryLabel?.trim().orEmpty() }
+        if (display.isEmpty()) return null
+        val normalizedLabel = if (capsuleKind == PromptCapsuleKind.SLASH_COMMAND && !display.startsWith("/")) {
+            "/$display"
+        } else {
+            display
+        }
+        return PromptCapsule(
+            kind = capsuleKind,
+            label = normalizedLabel,
+            rawToken = targetUri?.takeIf { it.isNotBlank() } ?: normalizedLabel,
+            targetUri = targetUri?.takeIf { it.isNotBlank() },
+            scopeKind = kind,
+        )
+    }
+
+    public companion object {
+        public fun text(value: String): UserInputItem = UserInputItem(text = value)
+
+        public fun scope(
+            kind: ContextScopeKind,
+            label: String,
+            targetUri: String? = null,
+            secondaryLabel: String? = null,
+        ): UserInputItem = UserInputItem(
+            scopeKind = kind,
+            label = label,
+            targetUri = targetUri?.takeIf { it.isNotBlank() },
+            secondaryLabel = secondaryLabel?.takeIf { it.isNotBlank() },
+        )
+    }
+}
+
+/**
  * Semantic category for `/` slash command and `@` context mention capsules rendered inside
  * user prompt bubbles and the composer strip.
  */
@@ -13,18 +150,48 @@ public enum class PromptCapsuleKind {
     CONVERSATION,
     FILE,
     FOLDER,
+    REPOSITORY,
+    CODE,
+    QUOTE,
     RULE,
     PLUGIN,
+    MCP,
     TERMINAL,
+    CONSOLE,
+    BROWSER,
+    GOOGLE_DRIVE,
+    LINK,
+    KNOWLEDGE,
+    ACTIVITY,
+    DYNAMIC_CONTEXT,
     MENTION,
     ;
 
     /**
-     * `true` for action/command capsules (`/swarm`, `/plan`, skills) styled with the Periwinkle
-     * accent capsule; `false` for neutral elevated `@` context reference capsules with semantic icons.
+     * `true` for `/` slash command tokens (`/swarm`, `/plan`) rendered with slash accent styling.
      */
     public val isSlashStyle: Boolean
         get() = this == SLASH_COMMAND || this == SKILL
+
+    /**
+     * `true` for navigable context references styled in Antigravity Browser's `text-link`
+     * (`accentPeriwinkle`) inline style (files, folders, repositories, conversations, links,
+     * Google Drive docs, skills, knowledge/workflows). `false` for non-navigable context items
+     * rendered in `inkReading` with an `inkSecondary` icon.
+     */
+    public val isNavigable: Boolean
+        get() = when (this) {
+            FILE,
+            FOLDER,
+            REPOSITORY,
+            CONVERSATION,
+            LINK,
+            GOOGLE_DRIVE,
+            SKILL,
+            KNOWLEDGE,
+            -> true
+            else -> false
+        }
 }
 
 public object PromptCapsuleKindSerializer : ResilientEnumSerializer<PromptCapsuleKind>(
@@ -41,6 +208,8 @@ public data class PromptCapsule(
     public val kind: PromptCapsuleKind,
     public val label: String,
     public val rawToken: String = label,
+    public val targetUri: String? = null,
+    public val scopeKind: ContextScopeKind? = null,
 )
 
 /**
@@ -82,9 +251,9 @@ public data class ParsedUserPrompt(
 }
 
 /**
- * Linear-time parser that turns leading `/command` tokens and inline `@[kind:"label"]` / `@mention`
- * references in user messages into structured inline capsules, while deduplicating any matching
- * entries in `attachedMentions` so bubbles never leak raw upstream syntax or show duplicate chips.
+ * Linear-time parser that turns structured `CortexStepUserInput.items` (or fallback leading `/command`
+ * tokens and inline `@[kind:"label"]` / `@mention` references) in user messages into structured
+ * inline capsules, while deduplicating any matching entries in `attachedMentions`.
  */
 public object UserPromptCapsuleParser {
 
@@ -95,12 +264,20 @@ public object UserPromptCapsuleParser {
         "@folder:" to PromptCapsuleKind.FOLDER,
         "@dir:" to PromptCapsuleKind.FOLDER,
         "@directory:" to PromptCapsuleKind.FOLDER,
+        "@repo:" to PromptCapsuleKind.REPOSITORY,
+        "@repository:" to PromptCapsuleKind.REPOSITORY,
         "@plugin:" to PromptCapsuleKind.PLUGIN,
-        "@mcp:" to PromptCapsuleKind.PLUGIN,
+        "@mcp:" to PromptCapsuleKind.MCP,
         "@terminal:" to PromptCapsuleKind.TERMINAL,
+        "@console:" to PromptCapsuleKind.CONSOLE,
         "@skill:" to PromptCapsuleKind.SKILL,
-        "@workflow:" to PromptCapsuleKind.SKILL,
-        "@drive:" to PromptCapsuleKind.FILE,
+        "@workflow:" to PromptCapsuleKind.KNOWLEDGE,
+        "@knowledge:" to PromptCapsuleKind.KNOWLEDGE,
+        "@drive:" to PromptCapsuleKind.GOOGLE_DRIVE,
+        "@link:" to PromptCapsuleKind.LINK,
+        "@browser:" to PromptCapsuleKind.BROWSER,
+        "@quote:" to PromptCapsuleKind.QUOTE,
+        "@code:" to PromptCapsuleKind.CODE,
     )
 
     private fun mayContainInlineCapsuleSyntax(text: String): Boolean {
@@ -116,7 +293,11 @@ public object UserPromptCapsuleParser {
     public fun parse(
         promptText: String?,
         attachedMentions: List<String> = emptyList(),
+        userInputItems: List<UserInputItem> = emptyList(),
     ): ParsedUserPrompt {
+        if (userInputItems.isNotEmpty()) {
+            return parseFromStructuredItems(userInputItems, attachedMentions)
+        }
         val text = promptText.orEmpty()
         if (text.isEmpty() && attachedMentions.isEmpty()) {
             return ParsedUserPrompt(segments = emptyList(), remainingChips = emptyList())
@@ -132,6 +313,7 @@ public object UserPromptCapsuleParser {
         fun recordConsumed(capsule: PromptCapsule) {
             consumedKeys.addAll(normalizationKeys(capsule.rawToken))
             consumedKeys.addAll(normalizationKeys(capsule.label))
+            capsule.targetUri?.let { consumedKeys.addAll(normalizationKeys(it)) }
         }
 
         val segments = mutableListOf<UserPromptInlineSegment>()
@@ -252,19 +434,7 @@ public object UserPromptCapsuleParser {
         }
 
         // 3. Deduplicate attachedMentions against inline capsules and against each other
-        val remainingChips = mutableListOf<PromptCapsule>()
-        val seenRemaining = mutableSetOf<String>()
-        for (raw in attachedMentions) {
-            val trimmed = raw.trim()
-            if (trimmed.isEmpty()) continue
-            val capsule = classifyChip(trimmed)
-            val keys = normalizationKeys(trimmed) + normalizationKeys(capsule.label)
-            if (keys.any { it in consumedKeys }) continue
-            val dedupKey = "${capsule.kind.name}:${capsule.label.lowercase()}"
-            if (seenRemaining.add(dedupKey)) {
-                remainingChips.add(capsule)
-            }
-        }
+        val remainingChips = deduplicateRemainingChips(attachedMentions, consumedKeys)
 
         return ParsedUserPrompt(
             segments = segments,
@@ -272,8 +442,82 @@ public object UserPromptCapsuleParser {
         )
     }
 
+    private fun parseFromStructuredItems(
+        items: List<UserInputItem>,
+        attachedMentions: List<String>,
+    ): ParsedUserPrompt {
+        val segments = mutableListOf<UserPromptInlineSegment>()
+        val consumedKeys = mutableSetOf<String>()
+
+        fun recordConsumed(capsule: PromptCapsule) {
+            consumedKeys.addAll(normalizationKeys(capsule.rawToken))
+            consumedKeys.addAll(normalizationKeys(capsule.label))
+            capsule.targetUri?.let { consumedKeys.addAll(normalizationKeys(it)) }
+        }
+
+        var atStartBeforeAnyCapsule = true
+        for (item in items) {
+            if (item.isScopeItem) {
+                val capsule = item.toPromptCapsule() ?: continue
+                segments.add(UserPromptInlineSegment.Capsule(capsule))
+                recordConsumed(capsule)
+                atStartBeforeAnyCapsule = false
+            } else {
+                val chunk = item.text.orEmpty()
+                if (chunk.isEmpty()) continue
+                if (atStartBeforeAnyCapsule && mayContainInlineCapsuleSyntax(chunk)) {
+                    val sub = parse(promptText = chunk, attachedMentions = emptyList())
+                    for (seg in sub.segments) {
+                        when (seg) {
+                            is UserPromptInlineSegment.Text -> appendTextSegment(segments, seg.value)
+                            is UserPromptInlineSegment.Capsule -> {
+                                segments.add(seg)
+                                recordConsumed(seg.capsule)
+                                atStartBeforeAnyCapsule = false
+                            }
+                        }
+                    }
+                    if (chunk.any { !it.isWhitespace() }) {
+                        atStartBeforeAnyCapsule = false
+                    }
+                } else {
+                    appendTextSegment(segments, chunk)
+                    if (chunk.any { !it.isWhitespace() }) {
+                        atStartBeforeAnyCapsule = false
+                    }
+                }
+            }
+        }
+
+        val remainingChips = deduplicateRemainingChips(attachedMentions, consumedKeys)
+        return ParsedUserPrompt(segments = segments, remainingChips = remainingChips)
+    }
+
+    private fun deduplicateRemainingChips(
+        attachedMentions: List<String>,
+        consumedKeys: Set<String>,
+    ): List<PromptCapsule> {
+        val remainingChips = mutableListOf<PromptCapsule>()
+        val seenRemaining = mutableSetOf<String>()
+        for (raw in attachedMentions) {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) continue
+            val capsule = classifyChip(trimmed)
+            val keys = normalizationKeys(trimmed) + normalizationKeys(capsule.label) +
+                (capsule.targetUri?.let { normalizationKeys(it) } ?: emptySet())
+            if (keys.any { it in consumedKeys }) continue
+            val dedupKey = "${capsule.kind.name}:${capsule.label.lowercase()}"
+            if (seenRemaining.add(dedupKey)) {
+                remainingChips.add(capsule)
+            }
+        }
+        return remainingChips
+    }
+
     /**
      * Classifies a raw chip label (from `attachedMentions` or composer) into a typed [PromptCapsule].
+     * Never misclassifies multi-segment Unix absolute paths (`/Users/dev/Downloads/sample-folder`)
+     * as `SLASH_COMMAND`.
      */
     public fun classifyChip(raw: String): PromptCapsule {
         val trimmed = raw.trim()
@@ -281,7 +525,12 @@ public object UserPromptCapsuleParser {
             return PromptCapsule(kind = PromptCapsuleKind.MENTION, label = "", rawToken = raw)
         }
         if (trimmed.startsWith("/")) {
-            return PromptCapsule(kind = PromptCapsuleKind.SLASH_COMMAND, label = trimmed, rawToken = trimmed)
+            if (isValidSlashCommandToken(trimmed)) {
+                return PromptCapsule(kind = PromptCapsuleKind.SLASH_COMMAND, label = trimmed, rawToken = trimmed)
+            }
+            if (looksLikeAbsoluteUnixPath(trimmed)) {
+                return classifyPathLikeToken(trimmed, rawToken = trimmed)
+            }
         }
         val lower = trimmed.lowercase()
         if (lower.startsWith("skill · ") || lower.startsWith("skill:")) {
@@ -297,16 +546,29 @@ public object UserPromptCapsuleParser {
             if (lower.startsWith(prefix)) {
                 val payload = trimmed.substring(prefix.length).trim()
                 val label = cleanDisplayLabel(kind, payload).ifEmpty { trimmed.removePrefix("@") }
-                return PromptCapsule(kind = kind, label = label, rawToken = trimmed)
+                val uri = payload.takeIf { it.contains('/') || it.contains("://") }
+                return PromptCapsule(kind = kind, label = label, rawToken = trimmed, targetUri = uri)
             }
         }
 
         val withoutAt = trimmed.removePrefix("@").trim()
+        if (withoutAt.startsWith("file://", ignoreCase = true) || looksLikeAbsoluteUnixPath(withoutAt)) {
+            return classifyPathLikeToken(withoutAt, rawToken = trimmed)
+        }
+        if (hasHttpScheme(withoutAt)) {
+            return PromptCapsule(
+                kind = PromptCapsuleKind.LINK,
+                label = formatLinkDisplayLabel(withoutAt),
+                rawToken = trimmed,
+                targetUri = withoutAt,
+            )
+        }
         if (withoutAt.endsWith("/") && withoutAt.length > 1) {
             return PromptCapsule(
                 kind = PromptCapsuleKind.FOLDER,
                 label = cleanDisplayLabel(PromptCapsuleKind.FOLDER, withoutAt),
                 rawToken = trimmed,
+                targetUri = withoutAt.takeIf { it.dropLast(1).contains('/') },
             )
         }
         if (looksLikeFileReference(withoutAt)) {
@@ -314,6 +576,7 @@ public object UserPromptCapsuleParser {
                 kind = PromptCapsuleKind.FILE,
                 label = cleanDisplayLabel(PromptCapsuleKind.FILE, withoutAt),
                 rawToken = trimmed,
+                targetUri = withoutAt.takeIf { '/' in it },
             )
         }
         return PromptCapsule(
@@ -321,6 +584,26 @@ public object UserPromptCapsuleParser {
             label = withoutAt.ifEmpty { trimmed },
             rawToken = trimmed,
         )
+    }
+
+    private fun classifyPathLikeToken(pathOrUri: String, rawToken: String): PromptCapsule {
+        val clean = pathOrUri.removePrefix("file://").trim()
+        val hasTrailingSlash = clean.endsWith("/") && clean.length > 1
+        return if (!hasTrailingSlash && looksLikeFileReference(clean)) {
+            PromptCapsule(
+                kind = PromptCapsuleKind.FILE,
+                label = cleanDisplayLabel(PromptCapsuleKind.FILE, clean),
+                rawToken = rawToken,
+                targetUri = pathOrUri,
+            )
+        } else {
+            PromptCapsule(
+                kind = PromptCapsuleKind.FOLDER,
+                label = cleanDisplayLabel(PromptCapsuleKind.FOLDER, clean),
+                rawToken = rawToken,
+                targetUri = pathOrUri,
+            )
+        }
     }
 
     /**
@@ -341,7 +624,7 @@ public object UserPromptCapsuleParser {
             ComposerAttachmentChip.Kind.TERMINAL_LOG -> PromptCapsuleKind.TERMINAL
             ComposerAttachmentChip.Kind.SKILL,
             ComposerAttachmentChip.Kind.WORKFLOW,
-            -> if (trimmed.startsWith("/")) PromptCapsuleKind.SLASH_COMMAND else PromptCapsuleKind.SKILL
+            -> if (trimmed.startsWith("/") && isValidSlashCommandToken(trimmed)) PromptCapsuleKind.SLASH_COMMAND else PromptCapsuleKind.SKILL
             ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT,
             ComposerAttachmentChip.Kind.AUDIO_CLIP,
             ComposerAttachmentChip.Kind.VIDEO_CLIP,
@@ -354,7 +637,12 @@ public object UserPromptCapsuleParser {
                 cleanDisplayLabel(kind, stripped).ifEmpty { trimmed.removePrefix("@") }
             }
         }
-        return PromptCapsule(kind = kind, label = cleanLabel, rawToken = trimmed)
+        return PromptCapsule(
+            kind = kind,
+            label = cleanLabel,
+            rawToken = trimmed,
+            targetUri = chip.targetUri?.takeIf { it.isNotBlank() },
+        )
     }
 
     /**
@@ -431,8 +719,9 @@ public object UserPromptCapsuleParser {
 
         val label = cleanDisplayLabel(kind, rawPayload)
         if (label.isEmpty()) return null
+        val uri = rawPayload.takeIf { it.startsWith("/") || it.contains("://") }
         return InlineMatch(
-            capsule = PromptCapsule(kind = kind, label = label, rawToken = rawToken),
+            capsule = PromptCapsule(kind = kind, label = label, rawToken = rawToken, targetUri = uri),
             nextIndex = closeBracket + 1,
         )
     }
@@ -456,8 +745,9 @@ public object UserPromptCapsuleParser {
             val label = cleanDisplayLabel(kind, rawPayload)
             if (label.isEmpty()) return null
             val rawToken = text.substring(start, end)
+            val uri = rawPayload.takeIf { it.startsWith("/") || it.contains("://") }
             return InlineMatch(
-                capsule = PromptCapsule(kind = kind, label = label, rawToken = rawToken),
+                capsule = PromptCapsule(kind = kind, label = label, rawToken = rawToken, targetUri = uri),
                 nextIndex = end,
             )
         }
@@ -484,13 +774,24 @@ public object UserPromptCapsuleParser {
     }
 
     private fun mapBracketKind(kindWord: String): PromptCapsuleKind = when (kindWord) {
-        "conversation", "chat", "cascade" -> PromptCapsuleKind.CONVERSATION
-        "file", "code", "file_line_range", "drive", "artifact" -> PromptCapsuleKind.FILE
-        "folder", "dir", "directory" -> PromptCapsuleKind.FOLDER
+        "conversation", "chat", "cascade", "side_question" -> PromptCapsuleKind.CONVERSATION
+        "file", "file_line_range", "artifact" -> PromptCapsuleKind.FILE
+        "folder", "dir", "directory", "repository_path" -> PromptCapsuleKind.FOLDER
+        "repo", "repository" -> PromptCapsuleKind.REPOSITORY
+        "code", "code_context", "cci_with_subrange", "code_block", "dom_element", "browser_code_block" -> PromptCapsuleKind.CODE
+        "quote", "text_block", "browser_text" -> PromptCapsuleKind.QUOTE
         "rule" -> PromptCapsuleKind.RULE
-        "plugin", "mcp" -> PromptCapsuleKind.PLUGIN
+        "plugin" -> PromptCapsuleKind.PLUGIN
+        "mcp", "mcp_resource", "mcp_prompt", "mcp_app" -> PromptCapsuleKind.MCP
         "terminal" -> PromptCapsuleKind.TERMINAL
-        "skill", "workflow" -> PromptCapsuleKind.SKILL
+        "console", "console_log" -> PromptCapsuleKind.CONSOLE
+        "browser", "browser_page" -> PromptCapsuleKind.BROWSER
+        "drive", "google_drive" -> PromptCapsuleKind.GOOGLE_DRIVE
+        "link", "github", "jira", "slack" -> PromptCapsuleKind.LINK
+        "knowledge", "recipe", "workflow" -> PromptCapsuleKind.KNOWLEDGE
+        "user_activity", "activity" -> PromptCapsuleKind.ACTIVITY
+        "dynamic_context" -> PromptCapsuleKind.DYNAMIC_CONTEXT
+        "skill" -> PromptCapsuleKind.SKILL
         "slash", "slash_command", "command" -> PromptCapsuleKind.SLASH_COMMAND
         else -> PromptCapsuleKind.MENTION
     }
@@ -507,10 +808,47 @@ public object UserPromptCapsuleParser {
             PromptCapsuleKind.FOLDER -> {
                 val normalized = trimmed.removePrefix("file://").trimEnd('/')
                 val base = if ('/' in normalized) normalized.substringAfterLast('/') else normalized
-                if (base.isEmpty()) trimmed else "$base/"
+                base.ifEmpty { trimmed }
             }
+            PromptCapsuleKind.LINK -> formatLinkDisplayLabel(trimmed)
             else -> trimmed
         }
+    }
+
+    private fun hasHttpScheme(value: String): Boolean {
+        val lower = value.lowercase()
+        return lower.startsWith("https://") || lower.startsWith("http://")
+    }
+
+    public fun formatLinkDisplayLabel(url: String): String {
+        val trimmed = url.trim()
+        val withoutScheme = when {
+            trimmed.startsWith("https://", ignoreCase = true) -> trimmed.substring(8)
+            trimmed.startsWith("http://", ignoreCase = true) -> trimmed.substring(7)
+            else -> trimmed
+        }.removePrefix("www.").trimEnd('/')
+
+        val cleanPath = withoutScheme.substringBefore('?').substringBefore('#')
+        val segments = cleanPath.split('/').filter { it.isNotEmpty() }
+        if (segments.isNotEmpty()) {
+            val host = segments[0].lowercase()
+            if (host == "github.com" && segments.size >= 5 &&
+                (segments[3].equals("pull", ignoreCase = true) || segments[3].equals("issues", ignoreCase = true)) &&
+                segments[4].all { it.isDigit() }
+            ) {
+                return "${segments[1]}/${segments[2]}#${segments[4]}"
+            }
+            if ((host.contains("gerrit") || host.endsWith("-review.googlesource.com")) && segments.size >= 4) {
+                val plusIdx = segments.indexOf("+")
+                if (plusIdx >= 0 && plusIdx + 1 < segments.size && segments[plusIdx + 1].all { it.isDigit() }) {
+                    return "CL ${segments[plusIdx + 1]}"
+                }
+            }
+            if (host == "chat.google.com" || host.endsWith(".chat.google.com")) {
+                return "Google Chat"
+            }
+        }
+        return if (withoutScheme.length <= 42) withoutScheme else withoutScheme.take(39) + "…"
     }
 
     private fun stripKnownPrefix(raw: String): String {
@@ -536,6 +874,10 @@ public object UserPromptCapsuleParser {
             out.add(stripped.lowercase())
             out.add("@${stripped.lowercase()}")
             val normalizedPath = stripped.removePrefix("file://").trimEnd('/')
+            if (normalizedPath.isNotEmpty()) {
+                out.add(normalizedPath.lowercase())
+                out.add("@${normalizedPath.lowercase()}")
+            }
             if ('/' in normalizedPath) {
                 val base = normalizedPath.substringAfterLast('/')
                 if (base.isNotEmpty()) {
@@ -545,7 +887,7 @@ public object UserPromptCapsuleParser {
                 }
             }
         }
-        if (trimmed.startsWith("/")) {
+        if (trimmed.startsWith("/") && isValidSlashCommandToken(trimmed)) {
             out.add(trimmed.removePrefix("/").lowercase())
         }
         return out
@@ -589,6 +931,12 @@ public object UserPromptCapsuleParser {
         return true
     }
 
+    private fun looksLikeAbsoluteUnixPath(token: String): Boolean {
+        if (token.length < 2 || token[0] != '/') return false
+        val secondSlash = token.indexOf('/', startIndex = 1)
+        return secondSlash > 1
+    }
+
     private fun isMentionBoundary(text: String, index: Int): Boolean {
         if (index == 0) return true
         val prev = text[index - 1]
@@ -614,8 +962,10 @@ public object UserPromptCapsuleParser {
     }
 
     private fun looksLikeFileReference(name: String): Boolean {
-        if (name.isEmpty() || name.contains(' ')) return false
-        val base = name.substringBefore(':').substringAfterLast('/')
+        if (name.isEmpty()) return false
+        val beforeLine = name.substringBefore('#').substringBefore(':')
+        val base = beforeLine.substringAfterLast('/')
+        if (base.isEmpty() || base.contains(' ')) return false
         val dot = base.lastIndexOf('.')
         if (dot <= 0 || dot >= base.lastIndex) return false
         val ext = base.substring(dot + 1)

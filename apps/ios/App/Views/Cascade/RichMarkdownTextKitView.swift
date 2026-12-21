@@ -607,6 +607,13 @@ internal enum SwiftUIInlinePillTextBuilder {
                 fnStyle.isFootnoteRef = true
                 fnStyle.isBold = true
                 runs.append(StyledRun(text: label, style: fnStyle, pillGroupId: nil, pillKind: nil))
+
+            case .chatMention(let handle, let raw):
+                let text = (raw?.isEmpty == false) ? raw! : (handle.hasPrefix("@") ? handle : "@\(handle)")
+                var mentionStyle = style
+                mentionStyle.isBold = true
+                mentionStyle.linkDestination = "chat-mention://\(handle)"
+                runs.append(StyledRun(text: text, style: mentionStyle, pillGroupId: nil, pillKind: nil))
             }
         }
     }
@@ -989,6 +996,10 @@ internal enum UIKitInlineAttributedBuilder {
             case .footnoteRef(let label):
                 let font = UIFont.systemFont(ofSize: max(10.0, baseSize * 0.72), weight: .semibold)
                 output.append(NSAttributedString(string: label, attributes: [.font: font]))
+            case .chatMention(let handle, let raw):
+                let text = (raw?.isEmpty == false) ? raw! : (handle.hasPrefix("@") ? handle : "@\(handle)")
+                let font = UIFont.systemFont(ofSize: baseSize, weight: .semibold)
+                output.append(NSAttributedString(string: text, attributes: [.font: font]))
             }
         }
         return output

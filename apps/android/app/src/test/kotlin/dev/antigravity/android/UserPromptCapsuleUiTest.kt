@@ -8,6 +8,8 @@ import androidx.compose.ui.test.onNodeWithText
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.chat.PromptCapsuleChip
 import dev.antigravity.android.ui.chat.UserPromptInlineText
+import dev.antigravity.shared.model.ContextScopeKind
+import dev.antigravity.shared.model.UserInputItem
 import dev.antigravity.shared.model.UserPromptCapsuleParser
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -63,5 +65,31 @@ class UserPromptCapsuleUiTest {
         composeRule.onNodeWithText("@[conversation:", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("AGENTS.md").assertIsDisplayed()
         composeRule.onNodeWithText("go-testing").assertIsDisplayed()
+    }
+
+    @Test
+    fun rendersStructuredUserInputItemsInlineWithoutRawAbsolutePathLeak() {
+        val items = listOf(
+            UserInputItem.text("Check "),
+            UserInputItem.scope(
+                ContextScopeKind.DIRECTORY,
+                "sample-folder",
+                targetUri = "/Users/dev/Downloads/sample-folder",
+            ),
+            UserInputItem.text(" please"),
+        )
+        val parsed = UserPromptCapsuleParser.parse(
+            promptText = "Check @[/Users/dev/Downloads/sample-folder] please",
+            userInputItems = items,
+        )
+
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = true) {
+                UserPromptInlineText(parsed = parsed)
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Check @sample-folder please").assertIsDisplayed()
+        composeRule.onNodeWithText("/Users/dev/", substring = true).assertDoesNotExist()
     }
 }

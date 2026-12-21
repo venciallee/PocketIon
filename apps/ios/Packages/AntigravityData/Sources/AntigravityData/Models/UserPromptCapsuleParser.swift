@@ -1,5 +1,191 @@
 import Foundation
 
+/// Semantic category for all 29 `exa.codeium_common_pb.ContextScopeItem` `oneof scope_item` cases
+/// (plus structured sub-forms of `text_block` and `slash_command`), forward-compatible via
+/// `ResilientStringEnum`. Mirrors `dev.antigravity.shared.model.ContextScopeKind`.
+public enum ContextScopeKind: String, ResilientStringEnum, Hashable {
+    case file
+    case directory
+    case repository
+    case codeContext
+    case cciWithSubrange
+    case repositoryPath
+    case slack
+    case github
+    case fileLineRange
+    case textBlock
+    case quote
+    case sideQuestion
+    case codeBlock
+    case mcpApp
+    case jira
+    case googleDrive
+    case consoleLog
+    case domElement
+    case recipe
+    case knowledge
+    case rule
+    case mcpResource
+    case browserPage
+    case browserCodeBlock
+    case browserText
+    case conversation
+    case userActivity
+    case terminal
+    case mcpPrompt
+    case slashCommand
+    case skill
+    case dynamicContext
+    case link
+    case plugin
+    case unknown
+
+    public static var unknownFallback: ContextScopeKind { .unknown }
+
+    /// Parses either Swift camelCase raw values or Kotlin `ContextScopeKind.name` SCREAMING_SNAKE_CASE.
+    public static func fromWireName(_ raw: String) -> ContextScopeKind {
+        if let direct = ContextScopeKind(rawValue: raw) { return direct }
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
+        case "FILE": return .file
+        case "DIRECTORY": return .directory
+        case "REPOSITORY": return .repository
+        case "CODE_CONTEXT": return .codeContext
+        case "CCI_WITH_SUBRANGE": return .cciWithSubrange
+        case "REPOSITORY_PATH": return .repositoryPath
+        case "SLACK": return .slack
+        case "GITHUB": return .github
+        case "FILE_LINE_RANGE": return .fileLineRange
+        case "TEXT_BLOCK": return .textBlock
+        case "QUOTE": return .quote
+        case "SIDE_QUESTION": return .sideQuestion
+        case "CODE_BLOCK": return .codeBlock
+        case "MCP_APP": return .mcpApp
+        case "JIRA": return .jira
+        case "GOOGLE_DRIVE": return .googleDrive
+        case "CONSOLE_LOG": return .consoleLog
+        case "DOM_ELEMENT": return .domElement
+        case "RECIPE": return .recipe
+        case "KNOWLEDGE": return .knowledge
+        case "RULE": return .rule
+        case "MCP_RESOURCE": return .mcpResource
+        case "BROWSER_PAGE": return .browserPage
+        case "BROWSER_CODE_BLOCK": return .browserCodeBlock
+        case "BROWSER_TEXT": return .browserText
+        case "CONVERSATION": return .conversation
+        case "USER_ACTIVITY": return .userActivity
+        case "TERMINAL": return .terminal
+        case "MCP_PROMPT": return .mcpPrompt
+        case "SLASH_COMMAND": return .slashCommand
+        case "SKILL": return .skill
+        case "DYNAMIC_CONTEXT": return .dynamicContext
+        case "LINK": return .link
+        case "PLUGIN": return .plugin
+        default: return .unknown
+        }
+    }
+
+    public var promptCapsuleKind: PromptCapsuleKind {
+        switch self {
+        case .file, .fileLineRange: return .file
+        case .directory, .repositoryPath: return .folder
+        case .repository: return .repository
+        case .codeContext, .cciWithSubrange, .codeBlock, .domElement, .browserCodeBlock: return .code
+        case .quote, .textBlock, .browserText: return .quote
+        case .conversation, .sideQuestion: return .conversation
+        case .rule: return .rule
+        case .terminal: return .terminal
+        case .consoleLog: return .console
+        case .browserPage: return .browser
+        case .googleDrive: return .googleDrive
+        case .link, .github, .jira, .slack: return .link
+        case .knowledge, .recipe: return .knowledge
+        case .plugin: return .plugin
+        case .mcpResource, .mcpApp, .mcpPrompt: return .mcp
+        case .userActivity: return .activity
+        case .slashCommand: return .slashCommand
+        case .skill: return .skill
+        case .dynamicContext: return .dynamicContext
+        case .unknown: return .mention
+        }
+    }
+}
+
+/// Ordered inline chunk from `CortexStepUserInput.items` (`repeated TextOrScopeItem`).
+/// Either a plain text run (`scopeKind == nil`) or a typed `ContextScopeItem` reference
+/// (`scopeKind != nil`). Mirrors `dev.antigravity.shared.model.UserInputItem`.
+public struct UserInputItem: Codable, Sendable, Equatable, Hashable {
+    public let text: String?
+    public let scopeKind: ContextScopeKind?
+    public let label: String?
+    public let targetUri: String?
+    public let secondaryLabel: String?
+
+    public init(
+        text: String? = nil,
+        scopeKind: ContextScopeKind? = nil,
+        label: String? = nil,
+        targetUri: String? = nil,
+        secondaryLabel: String? = nil
+    ) {
+        self.text = text
+        self.scopeKind = scopeKind
+        self.label = label
+        self.targetUri = targetUri
+        self.secondaryLabel = secondaryLabel
+    }
+
+    public static func text(_ value: String) -> UserInputItem {
+        UserInputItem(text: value)
+    }
+
+    public static func scope(
+        _ kind: ContextScopeKind,
+        label: String,
+        targetUri: String? = nil,
+        secondaryLabel: String? = nil
+    ) -> UserInputItem {
+        let cleanUri = targetUri?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanSecondary = secondaryLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return UserInputItem(
+            scopeKind: kind,
+            label: label,
+            targetUri: (cleanUri?.isEmpty == false) ? cleanUri : nil,
+            secondaryLabel: (cleanSecondary?.isEmpty == false) ? cleanSecondary : nil
+        )
+    }
+
+    public var isText: Bool { scopeKind == nil }
+    public var isScopeItem: Bool { scopeKind != nil }
+
+    public var plainText: String {
+        if isText { return text ?? "" }
+        let clean = (label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return "" }
+        return scopeKind == .slashCommand ? clean : "@\(clean)"
+    }
+
+    public func toPromptCapsule() -> PromptCapsule? {
+        guard let kind = scopeKind else { return nil }
+        let capsuleKind = kind.promptCapsuleKind
+        let primary = (label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallback = (secondaryLabel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let display = primary.isEmpty ? fallback : primary
+        guard !display.isEmpty else { return nil }
+        let normalizedLabel = (capsuleKind == .slashCommand && !display.hasPrefix("/"))
+            ? "/\(display)"
+            : display
+        let cleanUri = targetUri?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nonEmptyUri = (cleanUri?.isEmpty == false) ? cleanUri : nil
+        return PromptCapsule(
+            kind: capsuleKind,
+            label: normalizedLabel,
+            rawToken: nonEmptyUri ?? normalizedLabel,
+            targetUri: nonEmptyUri,
+            scopeKind: kind
+        )
+    }
+}
+
 /// Semantic category for `/` slash command and `@` context mention capsules rendered inside
 /// user prompt bubbles and the composer strip.
 /// Mirrors `dev.antigravity.shared.model.PromptCapsuleKind`.
@@ -9,17 +195,40 @@ public enum PromptCapsuleKind: String, ResilientStringEnum, Hashable {
     case conversation
     case file
     case folder
+    case repository
+    case code
+    case quote
     case rule
     case plugin
+    case mcp
     case terminal
+    case console
+    case browser
+    case googleDrive
+    case link
+    case knowledge
+    case activity
+    case dynamicContext
     case mention
 
     public static var unknownFallback: PromptCapsuleKind { .mention }
 
-    /// `true` for action/command capsules (`/swarm`, `/plan`, skills) styled with the Periwinkle
-    /// accent capsule; `false` for neutral elevated `@` context reference capsules with semantic icons.
+    /// `true` for action/command capsules (`/swarm`, `/plan`, skills).
     public var isSlashStyle: Bool {
         self == .slashCommand || self == .skill
+    }
+
+    /// `true` for navigable context references styled in Antigravity Browser's `text-link`
+    /// (`accentPeriwinkle`) inline style (files, folders, repositories, conversations, links,
+    /// Google Drive docs, skills, knowledge/workflows). `false` for non-navigable context items
+    /// rendered in `inkReading` with an `inkSecondary` icon.
+    public var isNavigable: Bool {
+        switch self {
+        case .file, .folder, .repository, .conversation, .link, .googleDrive, .skill, .knowledge:
+            return true
+        default:
+            return false
+        }
     }
 
     /// SF Symbol name representing this capsule's semantic kind.
@@ -30,9 +239,20 @@ public enum PromptCapsuleKind: String, ResilientStringEnum, Hashable {
         case .conversation: return "bubble.left"
         case .file: return "doc.text"
         case .folder: return "folder"
-        case .rule: return "list.bullet.rectangle"
+        case .repository: return "shippingbox"
+        case .code: return "chevron.left.forwardslash.chevron.right"
+        case .quote: return "quote.opening"
+        case .rule: return "book.closed"
         case .plugin: return "puzzlepiece.extension"
+        case .mcp: return "wrench.and.screwdriver"
         case .terminal: return "terminal"
+        case .console: return "terminal"
+        case .browser: return "globe"
+        case .googleDrive: return "externaldrive"
+        case .link: return "link"
+        case .knowledge: return "doc.richtext"
+        case .activity: return "point.topleft.down.to.point.bottomright.curvepath"
+        case .dynamicContext: return "sparkles"
         case .mention: return "at"
         }
     }
@@ -43,11 +263,21 @@ public struct PromptCapsule: Codable, Sendable, Equatable, Hashable {
     public let kind: PromptCapsuleKind
     public let label: String
     public let rawToken: String
+    public let targetUri: String?
+    public let scopeKind: ContextScopeKind?
 
-    public init(kind: PromptCapsuleKind, label: String, rawToken: String? = nil) {
+    public init(
+        kind: PromptCapsuleKind,
+        label: String,
+        rawToken: String? = nil,
+        targetUri: String? = nil,
+        scopeKind: ContextScopeKind? = nil
+    ) {
         self.kind = kind
         self.label = label
         self.rawToken = rawToken ?? label
+        self.targetUri = targetUri
+        self.scopeKind = scopeKind
     }
 }
 
@@ -89,9 +319,9 @@ public struct ParsedUserPrompt: Sendable, Equatable {
     }
 }
 
-/// Linear-time parser (1:1 parity with KMP `UserPromptCapsuleParser`) that turns leading `/command`
-/// tokens and inline `@[kind:"label"]` / `@mention` references in user messages into structured
-/// inline capsules while deduplicating matching entries in `attachedMentions`.
+/// Linear-time parser (1:1 parity with KMP `UserPromptCapsuleParser`) that turns structured
+/// `CortexStepUserInput.items` (or fallback leading `/command` tokens and inline `@[kind:"label"]`
+/// / `@mention` references) into structured inline capsules while deduplicating `attachedMentions`.
 public enum UserPromptCapsuleParser {
 
     private static let explicitPrefixes: [(String, PromptCapsuleKind)] = [
@@ -101,17 +331,26 @@ public enum UserPromptCapsuleParser {
         ("@folder:", .folder),
         ("@dir:", .folder),
         ("@directory:", .folder),
+        ("@repo:", .repository),
+        ("@repository:", .repository),
         ("@plugin:", .plugin),
-        ("@mcp:", .plugin),
+        ("@mcp:", .mcp),
         ("@terminal:", .terminal),
+        ("@console:", .console),
         ("@skill:", .skill),
-        ("@workflow:", .skill),
-        ("@drive:", .file),
+        ("@workflow:", .knowledge),
+        ("@knowledge:", .knowledge),
+        ("@drive:", .googleDrive),
+        ("@link:", .link),
+        ("@browser:", .browser),
+        ("@quote:", .quote),
+        ("@code:", .code),
     ]
 
     private struct ParseCacheKey: Hashable, Sendable {
         let promptText: String
         let attachedMentions: [String]
+        let userInputItems: [UserInputItem]
     }
 
     private final class ParseCache: @unchecked Sendable {
@@ -168,22 +407,82 @@ public enum UserPromptCapsuleParser {
 
     public static func parse(
         promptText: String?,
-        attachedMentions: [String] = []
+        attachedMentions: [String] = [],
+        userInputItems: [UserInputItem] = []
     ) -> ParsedUserPrompt {
         let text = promptText ?? ""
-        if text.isEmpty && attachedMentions.isEmpty {
+        if userInputItems.isEmpty && text.isEmpty && attachedMentions.isEmpty {
             return ParsedUserPrompt(segments: [], remainingChips: [])
         }
-        if attachedMentions.isEmpty && !mayContainInlineCapsuleSyntax(text) {
+        if userInputItems.isEmpty && attachedMentions.isEmpty && !mayContainInlineCapsuleSyntax(text) {
             return ParsedUserPrompt(segments: [.text(text)], remainingChips: [])
         }
-        let cacheKey = ParseCacheKey(promptText: text, attachedMentions: attachedMentions)
+        let cacheKey = ParseCacheKey(
+            promptText: text,
+            attachedMentions: attachedMentions,
+            userInputItems: userInputItems
+        )
         if let cached = parseCache.get(cacheKey) {
             return cached
         }
-        let parsed = parseUncached(text: text, attachedMentions: attachedMentions)
+        let parsed = userInputItems.isEmpty
+            ? parseUncached(text: text, attachedMentions: attachedMentions)
+            : parseFromStructuredItems(items: userInputItems, attachedMentions: attachedMentions)
         parseCache.set(parsed, for: cacheKey)
         return parsed
+    }
+
+    private static func parseFromStructuredItems(
+        items: [UserInputItem],
+        attachedMentions: [String]
+    ) -> ParsedUserPrompt {
+        var segments: [UserPromptInlineSegment] = []
+        var consumedKeys = Set<String>()
+
+        func recordConsumed(_ capsule: PromptCapsule) {
+            consumedKeys.formUnion(normalizationKeys(capsule.rawToken))
+            consumedKeys.formUnion(normalizationKeys(capsule.label))
+            if let uri = capsule.targetUri {
+                consumedKeys.formUnion(normalizationKeys(uri))
+            }
+        }
+
+        var atStartBeforeAnyCapsule = true
+        for item in items {
+            if item.isScopeItem {
+                guard let capsule = item.toPromptCapsule() else { continue }
+                segments.append(.capsule(capsule))
+                recordConsumed(capsule)
+                atStartBeforeAnyCapsule = false
+            } else {
+                let chunk = item.text ?? ""
+                guard !chunk.isEmpty else { continue }
+                if atStartBeforeAnyCapsule && mayContainInlineCapsuleSyntax(chunk) {
+                    let sub = parseUncached(text: chunk, attachedMentions: [])
+                    for seg in sub.segments {
+                        switch seg {
+                        case .text(let s):
+                            appendTextSegment(&segments, s)
+                        case .capsule(let c):
+                            segments.append(.capsule(c))
+                            recordConsumed(c)
+                            atStartBeforeAnyCapsule = false
+                        }
+                    }
+                    if chunk.contains(where: { !$0.isWhitespace }) {
+                        atStartBeforeAnyCapsule = false
+                    }
+                } else {
+                    appendTextSegment(&segments, chunk)
+                    if chunk.contains(where: { !$0.isWhitespace }) {
+                        atStartBeforeAnyCapsule = false
+                    }
+                }
+            }
+        }
+
+        let remainingChips = deduplicateRemainingChips(attachedMentions: attachedMentions, consumedKeys: consumedKeys)
+        return ParsedUserPrompt(segments: segments, remainingChips: remainingChips)
     }
 
     private static func parseUncached(
@@ -195,6 +494,9 @@ public enum UserPromptCapsuleParser {
         func recordConsumed(_ capsule: PromptCapsule) {
             consumedKeys.formUnion(normalizationKeys(capsule.rawToken))
             consumedKeys.formUnion(normalizationKeys(capsule.label))
+            if let uri = capsule.targetUri {
+                consumedKeys.formUnion(normalizationKeys(uri))
+            }
         }
 
         var segments: [UserPromptInlineSegment] = []
@@ -306,21 +608,31 @@ public enum UserPromptCapsuleParser {
         }
 
         // 3. Deduplicate attachedMentions against inline capsules and against each other
+        let remainingChips = deduplicateRemainingChips(attachedMentions: attachedMentions, consumedKeys: consumedKeys)
+        return ParsedUserPrompt(segments: segments, remainingChips: remainingChips)
+    }
+
+    private static func deduplicateRemainingChips(
+        attachedMentions: [String],
+        consumedKeys: Set<String>
+    ) -> [PromptCapsule] {
         var remainingChips: [PromptCapsule] = []
         var seenRemaining = Set<String>()
         for raw in attachedMentions {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
             let capsule = classifyChip(trimmed)
-            let keys = normalizationKeys(trimmed).union(normalizationKeys(capsule.label))
+            var keys = normalizationKeys(trimmed).union(normalizationKeys(capsule.label))
+            if let uri = capsule.targetUri {
+                keys.formUnion(normalizationKeys(uri))
+            }
             if !keys.isDisjoint(with: consumedKeys) { continue }
             let dedupKey = "\(capsule.kind.rawValue):\(capsule.label.lowercased())"
             if seenRemaining.insert(dedupKey).inserted {
                 remainingChips.append(capsule)
             }
         }
-
-        return ParsedUserPrompt(segments: segments, remainingChips: remainingChips)
+        return remainingChips
     }
 
     public static func classifyChip(_ raw: String) -> PromptCapsule {
@@ -329,7 +641,12 @@ public enum UserPromptCapsuleParser {
             return PromptCapsule(kind: .mention, label: "", rawToken: raw)
         }
         if trimmed.hasPrefix("/") {
-            return PromptCapsule(kind: .slashCommand, label: trimmed, rawToken: trimmed)
+            if isValidSlashCommandToken(trimmed) {
+                return PromptCapsule(kind: .slashCommand, label: trimmed, rawToken: trimmed)
+            }
+            if looksLikeAbsoluteUnixPath(trimmed) {
+                return classifyPathLikeToken(trimmed, rawToken: trimmed)
+            }
         }
         let lower = trimmed.lowercased()
         if lower.hasPrefix("skill · ") || lower.hasPrefix("skill:") {
@@ -352,27 +669,65 @@ public enum UserPromptCapsuleParser {
                 let payload = String(trimmed.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
                 let label = cleanDisplayLabel(kind: kind, rawPayload: payload)
                 let fallback = trimmed.hasPrefix("@") ? String(trimmed.dropFirst()) : trimmed
-                return PromptCapsule(kind: kind, label: label.isEmpty ? fallback : label, rawToken: trimmed)
+                let uri = (payload.contains("/") || payload.contains("://")) ? payload : nil
+                return PromptCapsule(kind: kind, label: label.isEmpty ? fallback : label, rawToken: trimmed, targetUri: uri)
             }
         }
 
         let withoutAt = (trimmed.hasPrefix("@") ? String(trimmed.dropFirst()) : trimmed)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        let withoutAtLower = withoutAt.lowercased()
+        if withoutAtLower.hasPrefix("file://") || looksLikeAbsoluteUnixPath(withoutAt) {
+            return classifyPathLikeToken(withoutAt, rawToken: trimmed)
+        }
+        if withoutAtLower.hasPrefix("https://") || withoutAtLower.hasPrefix("http://") {
+            return PromptCapsule(
+                kind: .link,
+                label: formatLinkDisplayLabel(withoutAt),
+                rawToken: trimmed,
+                targetUri: withoutAt
+            )
+        }
         if withoutAt.hasSuffix("/") && withoutAt.count > 1 {
             return PromptCapsule(
                 kind: .folder,
                 label: cleanDisplayLabel(kind: .folder, rawPayload: withoutAt),
-                rawToken: trimmed
+                rawToken: trimmed,
+                targetUri: withoutAt.dropLast().contains("/") ? withoutAt : nil
             )
         }
         if looksLikeFileReference(withoutAt) {
             return PromptCapsule(
                 kind: .file,
                 label: cleanDisplayLabel(kind: .file, rawPayload: withoutAt),
-                rawToken: trimmed
+                rawToken: trimmed,
+                targetUri: withoutAt.contains("/") ? withoutAt : nil
             )
         }
         return PromptCapsule(kind: .mention, label: withoutAt.isEmpty ? trimmed : withoutAt, rawToken: trimmed)
+    }
+
+    private static func classifyPathLikeToken(_ pathOrUri: String, rawToken: String) -> PromptCapsule {
+        var clean = pathOrUri
+        if clean.lowercased().hasPrefix("file://") {
+            clean = String(clean.dropFirst("file://".count))
+        }
+        clean = clean.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasTrailingSlash = clean.hasSuffix("/") && clean.count > 1
+        if !hasTrailingSlash && looksLikeFileReference(clean) {
+            return PromptCapsule(
+                kind: .file,
+                label: cleanDisplayLabel(kind: .file, rawPayload: clean),
+                rawToken: rawToken,
+                targetUri: pathOrUri
+            )
+        }
+        return PromptCapsule(
+            kind: .folder,
+            label: cleanDisplayLabel(kind: .folder, rawPayload: clean),
+            rawToken: rawToken,
+            targetUri: pathOrUri
+        )
     }
 
     public static func fromComposerChip(_ chip: ComposerAttachmentChip) -> PromptCapsule {
@@ -392,7 +747,7 @@ public enum UserPromptCapsuleParser {
         case .terminalLog:
             kind = .terminal
         case .skill, .action:
-            kind = trimmed.hasPrefix("/") ? .slashCommand : .skill
+            kind = (trimmed.hasPrefix("/") && isValidSlashCommandToken(trimmed)) ? .slashCommand : .skill
         }
         let cleanLabel: String
         if kind == .slashCommand {
@@ -402,7 +757,54 @@ public enum UserPromptCapsuleParser {
             let cleaned = cleanDisplayLabel(kind: kind, rawPayload: stripped)
             cleanLabel = cleaned.isEmpty ? (trimmed.hasPrefix("@") ? String(trimmed.dropFirst()) : trimmed) : cleaned
         }
-        return PromptCapsule(kind: kind, label: cleanLabel, rawToken: trimmed)
+        let cleanUri = chip.targetUri.trimmingCharacters(in: .whitespacesAndNewlines)
+        return PromptCapsule(
+            kind: kind,
+            label: cleanLabel,
+            rawToken: trimmed,
+            targetUri: cleanUri.isEmpty ? nil : cleanUri
+        )
+    }
+
+    // MARK: - Link Label Formatter
+
+    public static func formatLinkDisplayLabel(_ url: String) -> String {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        var stripped = trimmed
+        if stripped.lowercased().hasPrefix("https://") {
+            stripped = String(stripped.dropFirst(8))
+        } else if stripped.lowercased().hasPrefix("http://") {
+            stripped = String(stripped.dropFirst(7))
+        }
+        if stripped.lowercased().hasPrefix("www.") {
+            stripped = String(stripped.dropFirst(4))
+        }
+        while stripped.hasSuffix("/") { stripped.removeLast() }
+
+        let beforeQuery = stripped.split(separator: "?", maxSplits: 1).first.map(String.init) ?? stripped
+        let cleanPath = beforeQuery.split(separator: "#", maxSplits: 1).first.map(String.init) ?? beforeQuery
+        let segments = cleanPath.split(separator: "/").map(String.init)
+        if !segments.isEmpty {
+            let host = segments[0].lowercased()
+            if host == "github.com", segments.count >= 5,
+               (segments[3].caseInsensitiveCompare("pull") == .orderedSame
+                || segments[3].caseInsensitiveCompare("issues") == .orderedSame),
+               !segments[4].isEmpty,
+               segments[4].allSatisfy(\.isNumber) {
+                return "\(segments[1])/\(segments[2])#\(segments[4])"
+            }
+            if (host.contains("gerrit") || host.hasSuffix("-review.googlesource.com")),
+               let plusIdx = segments.firstIndex(of: "+"),
+               plusIdx + 1 < segments.count,
+               !segments[plusIdx + 1].isEmpty,
+               segments[plusIdx + 1].allSatisfy(\.isNumber) {
+                return "CL \(segments[plusIdx + 1])"
+            }
+            if host == "chat.google.com" || host.hasSuffix(".chat.google.com") {
+                return "Google Chat"
+            }
+        }
+        return stripped.count <= 42 ? stripped : String(stripped.prefix(39)) + "…"
     }
 
     // MARK: - Private Helpers
@@ -460,8 +862,9 @@ public enum UserPromptCapsuleParser {
 
         let label = cleanDisplayLabel(kind: kind, rawPayload: rawPayload)
         guard !label.isEmpty else { return nil }
+        let uri = (rawPayload.hasPrefix("/") || rawPayload.contains("://")) ? rawPayload : nil
         return InlineMatch(
-            capsule: PromptCapsule(kind: kind, label: label, rawToken: rawToken),
+            capsule: PromptCapsule(kind: kind, label: label, rawToken: rawToken, targetUri: uri),
             nextIndex: closeBracket + 1
         )
     }
@@ -485,8 +888,9 @@ public enum UserPromptCapsuleParser {
             let label = cleanDisplayLabel(kind: kind, rawPayload: rawPayload)
             guard !label.isEmpty else { return nil }
             let rawToken = String(chars[start..<end])
+            let uri = (rawPayload.hasPrefix("/") || rawPayload.contains("://")) ? rawPayload : nil
             return InlineMatch(
-                capsule: PromptCapsule(kind: kind, label: label, rawToken: rawToken),
+                capsule: PromptCapsule(kind: kind, label: label, rawToken: rawToken, targetUri: uri),
                 nextIndex: end
             )
         }
@@ -506,7 +910,13 @@ public enum UserPromptCapsuleParser {
             guard candidate.caseInsensitiveCompare(target) == .orderedSame else { continue }
             if end < chars.count && isAsciiWordChar(chars[end]) { continue }
             return InlineMatch(
-                capsule: PromptCapsule(kind: matcher.capsule.kind, label: matcher.capsule.label, rawToken: candidate),
+                capsule: PromptCapsule(
+                    kind: matcher.capsule.kind,
+                    label: matcher.capsule.label,
+                    rawToken: candidate,
+                    targetUri: matcher.capsule.targetUri,
+                    scopeKind: matcher.capsule.scopeKind
+                ),
                 nextIndex: end
             )
         }
@@ -515,13 +925,24 @@ public enum UserPromptCapsuleParser {
 
     private static func mapBracketKind(_ kindWord: String) -> PromptCapsuleKind {
         switch kindWord {
-        case "conversation", "chat", "cascade": return .conversation
-        case "file", "code", "file_line_range", "drive", "artifact": return .file
-        case "folder", "dir", "directory": return .folder
+        case "conversation", "chat", "cascade", "side_question": return .conversation
+        case "file", "file_line_range", "artifact": return .file
+        case "folder", "dir", "directory", "repository_path": return .folder
+        case "repo", "repository": return .repository
+        case "code", "code_context", "cci_with_subrange", "code_block", "dom_element", "browser_code_block": return .code
+        case "quote", "text_block", "browser_text": return .quote
         case "rule": return .rule
-        case "plugin", "mcp": return .plugin
+        case "plugin": return .plugin
+        case "mcp", "mcp_resource", "mcp_prompt", "mcp_app": return .mcp
         case "terminal": return .terminal
-        case "skill", "workflow": return .skill
+        case "console", "console_log": return .console
+        case "browser", "browser_page": return .browser
+        case "drive", "google_drive": return .googleDrive
+        case "link", "github", "jira", "slack": return .link
+        case "knowledge", "recipe", "workflow": return .knowledge
+        case "user_activity", "activity": return .activity
+        case "dynamic_context": return .dynamicContext
+        case "skill": return .skill
         case "slash", "slash_command", "command": return .slashCommand
         default: return .mention
         }
@@ -535,7 +956,7 @@ public enum UserPromptCapsuleParser {
             return trimmed.hasPrefix("/") ? trimmed : "/\(trimmed)"
         case .file:
             var normalized = trimmed
-            if normalized.hasPrefix("file://") {
+            if normalized.lowercased().hasPrefix("file://") {
                 normalized = String(normalized.dropFirst("file://".count))
             }
             while normalized.hasSuffix("/") { normalized.removeLast() }
@@ -545,7 +966,7 @@ public enum UserPromptCapsuleParser {
             return normalized
         case .folder:
             var normalized = trimmed
-            if normalized.hasPrefix("file://") {
+            if normalized.lowercased().hasPrefix("file://") {
                 normalized = String(normalized.dropFirst("file://".count))
             }
             while normalized.hasSuffix("/") { normalized.removeLast() }
@@ -555,7 +976,9 @@ public enum UserPromptCapsuleParser {
             } else {
                 base = normalized
             }
-            return base.isEmpty ? trimmed : "\(base)/"
+            return base.isEmpty ? trimmed : base
+        case .link:
+            return formatLinkDisplayLabel(trimmed)
         default:
             return trimmed
         }
@@ -586,10 +1009,14 @@ public enum UserPromptCapsuleParser {
             out.insert(stripped.lowercased())
             out.insert("@\(stripped.lowercased())")
             var normalizedPath = stripped
-            if normalizedPath.hasPrefix("file://") {
+            if normalizedPath.lowercased().hasPrefix("file://") {
                 normalizedPath = String(normalizedPath.dropFirst("file://".count))
             }
             while normalizedPath.hasSuffix("/") { normalizedPath.removeLast() }
+            if !normalizedPath.isEmpty {
+                out.insert(normalizedPath.lowercased())
+                out.insert("@\(normalizedPath.lowercased())")
+            }
             if let lastSlash = normalizedPath.lastIndex(of: "/") {
                 let base = String(normalizedPath[normalizedPath.index(after: lastSlash)...])
                 if !base.isEmpty {
@@ -599,7 +1026,7 @@ public enum UserPromptCapsuleParser {
                 }
             }
         }
-        if trimmed.hasPrefix("/") {
+        if trimmed.hasPrefix("/") && isValidSlashCommandToken(trimmed) {
             out.insert(String(trimmed.dropFirst()).lowercased())
         }
         return out
@@ -643,6 +1070,13 @@ public enum UserPromptCapsuleParser {
         return true
     }
 
+    private static func looksLikeAbsoluteUnixPath(_ token: String) -> Bool {
+        guard token.count >= 2, token.hasPrefix("/") else { return false }
+        let afterFirst = token.dropFirst()
+        guard let secondSlash = afterFirst.firstIndex(of: "/") else { return false }
+        return secondSlash > afterFirst.startIndex
+    }
+
     private static func isMentionBoundary(_ chars: [Character], at index: Int) -> Bool {
         guard index > 0 else { return true }
         let prev = chars[index - 1]
@@ -671,9 +1105,11 @@ public enum UserPromptCapsuleParser {
     }
 
     private static func looksLikeFileReference(_ name: String) -> Bool {
-        guard !name.isEmpty, !name.contains(" ") else { return false }
-        let beforeColon = name.split(separator: ":", maxSplits: 1).first.map(String.init) ?? name
+        guard !name.isEmpty else { return false }
+        let beforeHash = name.split(separator: "#", maxSplits: 1).first.map(String.init) ?? name
+        let beforeColon = beforeHash.split(separator: ":", maxSplits: 1).first.map(String.init) ?? beforeHash
         let base = beforeColon.split(separator: "/").last.map(String.init) ?? beforeColon
+        guard !base.isEmpty, !base.contains(" ") else { return false }
         guard let dot = base.lastIndex(of: "."), dot > base.startIndex else { return false }
         let ext = String(base[base.index(after: dot)...])
         return ext.count >= 1 && ext.count <= 10 && ext.allSatisfy {
