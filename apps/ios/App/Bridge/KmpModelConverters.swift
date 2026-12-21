@@ -916,7 +916,9 @@ enum KmpModelConverters {
                 name: item.name,
                 description: item.description_,
                 scope: item.scope,
-                isEnabled: item.isEnabled
+                isEnabled: item.isEnabled,
+                path: item.path,
+                disableSlashCommand: item.disableSlashCommand
             )
         }
         let rules = kmp.rules.map { item in

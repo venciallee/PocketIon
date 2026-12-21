@@ -1383,7 +1383,11 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                     executionKind: execKind,
                     availableInNewConversation: item.availableInNewConversation,
                     scopeLabel: item.scopeLabel,
-                    isBuiltInSkill: item.isBuiltInSkill
+                    isBuiltInSkill: item.isBuiltInSkill,
+                    slashCommandType: item.slashCommandType,
+                    definitionPath: item.definitionPath,
+                    modelFacingText: item.modelFacingText,
+                    wireName: item.wireName
                 )
             }
         } catch {
