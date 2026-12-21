@@ -64,6 +64,7 @@ public enum AntigravityModalSheet: Identifiable, Sendable, Equatable {
         isRunning: Bool
     )
     case customizationsSettings
+    case feedbackIssue(initialTitle: String?)
 
     public var id: String {
         switch self {
@@ -90,6 +91,7 @@ public enum AntigravityModalSheet: Identifiable, Sendable, Equatable {
         case .commandOutput(let commandLine, _, let exitCode, _, _, _):
             return "command-output-\(commandLine.hashValue)-\(exitCode ?? -1)"
         case .customizationsSettings: return "customizations-settings"
+        case .feedbackIssue(let initialTitle): return "feedback-issue-\(initialTitle ?? "")"
         }
     }
 }

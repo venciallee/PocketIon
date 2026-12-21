@@ -26,14 +26,22 @@ public struct ChatComposerView: View {
         case openDriveSetup
     }
 
-    private enum ComposerModalSheet: String, Identifiable {
+    private enum ComposerModalSheet: Equatable, Identifiable {
         case addContext
         case modelAndMode
         case permissions
         case queuedMessages
-        case feedbackIssue
+        case feedbackIssue(initialTitle: String?)
 
-        var id: String { rawValue }
+        var id: String {
+            switch self {
+            case .addContext: return "addContext"
+            case .modelAndMode: return "modelAndMode"
+            case .permissions: return "permissions"
+            case .queuedMessages: return "queuedMessages"
+            case .feedbackIssue(let initialTitle): return "feedbackIssue-\(initialTitle ?? "")"
+            }
+        }
     }
 
     private struct PreparedMediaPayload: Sendable {
@@ -71,7 +79,6 @@ public struct ChatComposerView: View {
     @State private var attachedChipLabels: [String]
     @State private var draftMessageText: String
     @State private var activeModalSheet: ComposerModalSheet? = nil
-    @State private var feedbackInitialTitle: String? = nil
     @State private var isShowingPhotoPicker: Bool = false
     @State private var isShowingFileImporter: Bool = false
     @State private var pendingPostSheetAction: PendingPostSheetAction? = nil
@@ -1093,10 +1100,10 @@ public struct ChatComposerView: View {
                     }
                 )
 
-            case .feedbackIssue:
+            case .feedbackIssue(let initialTitle):
                 FeedbackIssueSheetView(
-                    initialTitle: feedbackInitialTitle,
-                    environment: composerFeedbackEnvironment,
+                    initialTitle: initialTitle,
+                    environment: GitHubFeedbackService.currentEnvironmentSnapshot(for: store),
                     language: lang,
                     onPosted: {
                         setCurrentDraftText("")
@@ -1455,8 +1462,10 @@ public struct ChatComposerView: View {
     @ViewBuilder
     private func composerTrailingActionSlot(isExpanded: Bool) -> some View {
         let mode = trailingActionMode
-        let isActionDisabled = (mode == .send && effectiveIsSendBlocked)
-        let isMidTurn = (mode == .send && isMidTurnStreaming)
+        let hasWorkflow = !(store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let isFeedbackDraft = !hasWorkflow && SlashCommandItem.isFeedbackCommand(currentDraftText)
+        let isActionDisabled = (mode == .send && effectiveIsSendBlocked && !isFeedbackDraft)
+        let isMidTurn = (mode == .send && isMidTurnStreaming && !isFeedbackDraft)
 
         PocketIonComposerActionButton(
             mode: mode,
@@ -1963,49 +1972,9 @@ public struct ChatComposerView: View {
 
     // MARK: - Actions
 
-    private var composerFeedbackEnvironment: FeedbackEnvironmentSnapshot {
-        #if canImport(UIKit)
-        let deviceName = UIDevice.current.model
-        let osVer = "iOS \(UIDevice.current.systemVersion)"
-        #else
-        let deviceName = "iPhone"
-        let osVer = "iOS"
-        #endif
-        let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.1"
-        let appBuild = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "1"
-        let connLabel: String = {
-            if !store.hasPairedBackend { return "Offline" }
-            switch store.activeHost.channel {
-            case .cloudRelay: return "Cloud relay"
-            case .directHost: return "LAN"
-            }
-        }()
-        let relTime: String? = store.lastRecordedErrorTimestamp.map { ts in
-            let sec = max(0, Int(Date().timeIntervalSince(ts)))
-            if sec < 60 { return "\(sec)s ago" }
-            if sec < 3600 { return "\(sec / 60)m ago" }
-            return "\(sec / 3600)h ago"
-        }
-        return FeedbackEnvironmentSnapshot(
-            deviceModel: deviceName,
-            osVersion: osVer,
-            appVersion: appVersion,
-            appBuild: appBuild,
-            desktopVersion: store.activeHost.version,
-            connectionLabel: connLabel,
-            lastErrorCode: store.lastRecordedErrorCode,
-            lastErrorRelativeTime: relTime
-        )
-    }
-
     private func handleSlashCommandSelection(_ cmd: SlashCommandItem) {
         isStandaloneSlashPopupForced = false
-        if cmd.executionKind == .clientAction {
-            if cmd.command.lowercased() == "/feedback" {
-                feedbackInitialTitle = SlashCommandItem.extractFeedbackInitialTitle(from: currentDraftText)
-                handleImmediateClientAction(cmd)
-                return
-            }
+        if !cmd.insertsDraftOnSelection {
             setCurrentDraftText("")
             handleImmediateClientAction(cmd)
             return
@@ -2014,7 +1983,7 @@ public struct ChatComposerView: View {
         setCurrentDraftText(updated)
     }
 
-    private func handleImmediateClientAction(_ cmd: SlashCommandItem) {
+    private func handleImmediateClientAction(_ cmd: SlashCommandItem, rawDraft: String? = nil) {
         dismissComposerKeyboard()
         switch cmd.command.lowercased() {
         case "/model":
@@ -2022,7 +1991,8 @@ public struct ChatComposerView: View {
         case "/permissions":
             openComposerSheet(.permissions)
         case "/feedback":
-            openComposerSheet(.feedbackIssue)
+            let initialTitle = rawDraft.flatMap { SlashCommandItem.extractFeedbackInitialTitle(from: $0) }
+            openComposerSheet(.feedbackIssue(initialTitle: initialTitle))
         case "/new":
             attachedChipLabels.removeAll()
             store.composerAttachments.removeAll()
@@ -2030,7 +2000,7 @@ public struct ChatComposerView: View {
                 _ = store.executeImmediateSlashClientAction(cmd)
             }
         default:
-            _ = store.executeImmediateSlashClientAction(cmd)
+            _ = store.executeImmediateSlashClientAction(cmd, rawDraft: rawDraft)
         }
     }
 
@@ -2098,8 +2068,7 @@ public struct ChatComposerView: View {
         if !hasWorkflow,
            let clientCmd = SlashCommandItem.matchImmediateClientAction(for: trimmed),
            clientCmd.command.lowercased() == "/feedback" {
-            feedbackInitialTitle = SlashCommandItem.extractFeedbackInitialTitle(from: trimmed)
-            handleImmediateClientAction(clientCmd)
+            handleImmediateClientAction(clientCmd, rawDraft: trimmed)
             return
         }
 

@@ -29,6 +29,10 @@
         android:theme="@style/Theme.Antigravity"
         android:usesCleartextTraffic="false">
 
+        <meta-data
+            android:name="POCKETION_GITHUB_FEEDBACK_CLIENT_ID"
+            android:value="${pocketionGitHubFeedbackClientId}" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

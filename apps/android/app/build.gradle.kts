@@ -57,6 +57,11 @@ val resolvedVersionName = (
         ?: System.getenv("POCKETAGY_VERSION_NAME")
     )?.takeIf { it.isNotBlank() } ?: repoDefaultVersionName
 
+val resolvedGitHubFeedbackClientId = (
+    providers.gradleProperty("POCKETION_GITHUB_FEEDBACK_CLIENT_ID").orNull
+        ?: System.getenv("POCKETION_GITHUB_FEEDBACK_CLIENT_ID")
+    )?.trim().orEmpty()
+
 android {
     namespace = "dev.antigravity.android"
     compileSdk = 36
@@ -68,6 +73,7 @@ android {
         targetSdk = 36
         versionCode = resolvedVersionCode
         versionName = resolvedVersionName
+        manifestPlaceholders["pocketionGitHubFeedbackClientId"] = resolvedGitHubFeedbackClientId
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

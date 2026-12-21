@@ -2908,7 +2908,7 @@ fun AgentsHomeScreen(
                             commands = homeSlashMatches,
                             onSelectCommand = { cmd ->
                                 isSlashPopupForced = false
-                                if (!handleHomeClientSlashAction(cmd)) {
+                                if (cmd.insertsDraftOnSelection || !handleHomeClientSlashAction(cmd)) {
                                     updateHomeDraft(SlashCommandItem.applySelection(cmd, draftText))
                                 }
                             },

@@ -5663,7 +5663,7 @@ private struct HomeAutocompleteOverlay: View {
         if draftState.isSlashPopupForced {
             draftState.isSlashPopupForced = false
         }
-        if cmd.executionKind == .clientAction {
+        if !cmd.insertsDraftOnSelection {
             draftState.draftText = ""
             if !store.homeDraftText.isEmpty {
                 store.homeDraftText = ""

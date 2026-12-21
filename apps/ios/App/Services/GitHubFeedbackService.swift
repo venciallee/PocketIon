@@ -2,6 +2,9 @@ import Foundation
 import Security
 import Observation
 import AntigravityData
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Manages GitHub Device Flow sign-in and public issue creation for `/feedback` (`v2-ds-feedback`).
 ///
@@ -26,8 +29,52 @@ public final class GitHubFeedbackService {
 
     /// Reads the configured GitHub App Client ID from `Info.plist` (`POCKETION_GITHUB_FEEDBACK_CLIENT_ID`).
     public var configuredClientId: String {
-        (Bundle.main.infoDictionary?["POCKETION_GITHUB_FEEDBACK_CLIENT_ID"] as? String)?
+        let raw = (Bundle.main.infoDictionary?["POCKETION_GITHUB_FEEDBACK_CLIENT_ID"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if raw.isEmpty || raw.hasPrefix("$(") {
+            return ""
+        }
+        return raw
+    }
+
+    /// True when this build has a GitHub App Client ID configured for in-app Device Flow posting.
+    public var isDeviceFlowConfigured: Bool {
+        !configuredClientId.isEmpty
+    }
+
+    public static func currentEnvironmentSnapshot(for store: AntigravitySessionStore) -> FeedbackEnvironmentSnapshot {
+        #if canImport(UIKit)
+        let deviceName = UIDevice.current.model
+        let osVer = "iOS \(UIDevice.current.systemVersion)"
+        #else
+        let deviceName = "iPhone"
+        let osVer = "iOS"
+        #endif
+        let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.1"
+        let appBuild = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "1"
+        let connLabel: String = {
+            if !store.hasPairedBackend { return "Offline" }
+            switch store.activeHost.channel {
+            case .cloudRelay: return "Cloud relay"
+            case .directHost: return "LAN"
+            }
+        }()
+        let relTime: String? = store.lastRecordedErrorTimestamp.map { ts in
+            let sec = max(0, Int(Date().timeIntervalSince(ts)))
+            if sec < 60 { return "\(sec)s ago" }
+            if sec < 3600 { return "\(sec / 60)m ago" }
+            return "\(sec / 3600)h ago"
+        }
+        return FeedbackEnvironmentSnapshot(
+            deviceModel: deviceName,
+            osVersion: osVer,
+            appVersion: appVersion,
+            appBuild: appBuild,
+            desktopVersion: store.activeHost.version,
+            connectionLabel: connLabel,
+            lastErrorCode: store.lastRecordedErrorCode,
+            lastErrorRelativeTime: relTime
+        )
     }
 
     private init() {

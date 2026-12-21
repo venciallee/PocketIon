@@ -30,7 +30,7 @@ extension AntigravitySessionStore {
     }
 
     public func applySlashCommand(_ item: SlashCommandItem) {
-        if item.executionKind == .clientAction {
+        if !item.insertsDraftOnSelection {
             composerDraftText = ""
             isSlashPopupDismissedManually = false
             _ = executeImmediateSlashClientAction(item)
@@ -40,10 +40,10 @@ extension AntigravitySessionStore {
         isSlashPopupDismissedManually = true
     }
 
-    /// Executes client-side utility slash commands (`/new`, `/clear`, `/model`, `/mode`, `/permissions`).
+    /// Executes client-side utility slash commands (`/new`, `/clear`, `/model`, `/mode`, `/permissions`, `/feedback`).
     /// Returns `true` if handled locally without sending a prompt message to the backend.
     @discardableResult
-    public func executeImmediateSlashClientAction(_ item: SlashCommandItem) -> Bool {
+    public func executeImmediateSlashClientAction(_ item: SlashCommandItem, rawDraft: String? = nil) -> Bool {
         guard item.executionKind == .clientAction else { return false }
         switch item.command.lowercased() {
         case "/model":
@@ -51,6 +51,10 @@ extension AntigravitySessionStore {
             return true
         case "/permissions":
             presentedSheet = .permissionsPreset
+            return true
+        case "/feedback":
+            let initialTitle = rawDraft.flatMap { SlashCommandItem.extractFeedbackInitialTitle(from: $0) }
+            presentedSheet = .feedbackIssue(initialTitle: initialTitle)
             return true
         case "/new":
             composerAttachments.removeAll()
@@ -116,8 +120,10 @@ extension AntigravitySessionStore {
 
         if workflowPrefix.isEmpty {
             if let clientCmd = SlashCommandItem.matchImmediateClientAction(for: trimmed) {
-                composerDraftText = ""
-                _ = executeImmediateSlashClientAction(clientCmd)
+                if clientCmd.command.lowercased() != "/feedback" {
+                    composerDraftText = ""
+                }
+                _ = executeImmediateSlashClientAction(clientCmd, rawDraft: trimmed)
                 return true
             }
         }

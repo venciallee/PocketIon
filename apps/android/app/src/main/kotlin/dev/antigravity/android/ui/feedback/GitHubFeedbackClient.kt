@@ -74,14 +74,18 @@ object GitHubFeedbackClient {
     }
 
     fun configuredClientId(context: Context): String {
-        return runCatching {
+        val raw = runCatching {
             val appInfo = context.packageManager.getApplicationInfo(
                 context.packageName,
                 android.content.pm.PackageManager.GET_META_DATA,
             )
             appInfo.metaData?.getString(METADATA_CLIENT_ID)?.trim().orEmpty()
         }.getOrDefault("")
+        if (raw.isEmpty() || raw.startsWith("\${")) return ""
+        return raw
     }
+
+    fun isDeviceFlowConfigured(context: Context): Boolean = configuredClientId(context).isNotEmpty()
 
     suspend fun startDeviceFlow(context: Context): Result<FeedbackDeviceFlowCode> {
         val clientId = configuredClientId(context)

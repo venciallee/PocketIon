@@ -16,20 +16,30 @@ class FeedbackModelsTest {
         assertEquals(SlashCommandCategory.POCKET_ION, last.category)
         assertTrue(last.isPocketIonSection)
         assertEquals(SlashCommandExecutionKind.CLIENT_ACTION, last.executionKind)
+        assertTrue(last.insertsDraftOnSelection)
+        assertEquals("/feedback ", SlashCommandItem.applySelection(last, "/fe"))
+        assertNull(SlashCommandItem.activeSlashContext("/feedback "))
+        val modelCmd = commands.first { it.command == "/model" }
+        assertFalse(modelCmd.insertsDraftOnSelection)
     }
 
     @Test
     fun feedbackMatchesStandaloneInlineTitleAndAliases() {
         assertEquals("/feedback", SlashCommandItem.matchImmediateClientAction("/feedback")?.command)
+        assertTrue(SlashCommandItem.isFeedbackCommand("/feedback"))
+        assertTrue(SlashCommandItem.isFeedbackCommand("/feedback "))
         assertNull(SlashCommandItem.extractFeedbackInitialTitle("/feedback"))
 
         assertEquals("/feedback", SlashCommandItem.matchImmediateClientAction("/feedback Voice stops on lock")?.command)
+        assertTrue(SlashCommandItem.isFeedbackCommand("/feedback Voice stops on lock"))
         assertEquals("Voice stops on lock", SlashCommandItem.extractFeedbackInitialTitle("/feedback Voice stops on lock"))
 
         assertEquals("/feedback", SlashCommandItem.matchImmediateClientAction("/bug Stream stalls")?.command)
+        assertTrue(SlashCommandItem.isFeedbackCommand("/bug Stream stalls"))
         assertEquals("Stream stalls", SlashCommandItem.extractFeedbackInitialTitle("/bug Stream stalls"))
 
         assertNull(SlashCommandItem.matchImmediateClientAction("/model gemini"))
+        assertFalse(SlashCommandItem.isFeedbackCommand("/model"))
     }
 
     @Test

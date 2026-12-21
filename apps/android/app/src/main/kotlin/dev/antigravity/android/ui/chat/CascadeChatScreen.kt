@@ -2389,6 +2389,8 @@ fun CascadeChatScreen(
                 }
 
                 // Always-live 3-Stage Android 16 Material 3 Expressive Chat Composer (Boards 002, 051, 057–060, 065)
+                val isFeedbackDraft = chatState.composerWorkflowCommand.isNullOrBlank() &&
+                    SlashCommandItem.isFeedbackCommand(localDraftText)
                 ChatComposerCard(
                     draftText = localDraftText,
                     onDraftChange = { updated ->
@@ -2403,14 +2405,14 @@ fun CascadeChatScreen(
                     onRemoveChip = { coordinator.workspaceStore.removeComposerChip(it) },
                     workflowCommand = chatState.composerWorkflowCommand,
                     onRemoveWorkflowCommand = { coordinator.chatStore.setComposerWorkflowCommand(null) },
-                    isSendBlocked = isPendingDraftSendBlocked,
+                    isSendBlocked = isPendingDraftSendBlocked && !isFeedbackDraft,
                     isHostOffline = isHeaderHostOffline && (isNoInternetTopLevel || isOfflinePairedTopLevel),
                     permissionPreset = activePermissionPreset,
                     modelPillParts = modelPillParts,
                     voiceController = voiceController,
                     voiceContextHint = voiceContextHint,
                     isCascadeStreaming = isCascadeStreamingForDisplay,
-                    isMidTurnStreaming = isMidTurnStreamingForDisplay,
+                    isMidTurnStreaming = isMidTurnStreamingForDisplay && !isFeedbackDraft,
                     isWaitingForApproval = hasDockedApprovalCard,
                     isWaitingForQuestion = waitingForDock != null && dockInteraction != null && isQuestionGate,
                     isExistingChat = displayItems.isNotEmpty() || chatState.activeSteps.isNotEmpty(),
@@ -6004,7 +6006,7 @@ fun CascadeChatScreen(
                     projectName = displayHeaderProject,
                     onSelectCommand = { cmd ->
                         isSlashPopupForced = false
-                        if (!handleChatClientSlashAction(cmd)) {
+                        if (cmd.insertsDraftOnSelection || !handleChatClientSlashAction(cmd)) {
                             val updated = SlashCommandItem.applySelection(cmd, localDraftText)
                             localDraftText = updated
                             coordinator.chatStore.setDraftInputText(updated)

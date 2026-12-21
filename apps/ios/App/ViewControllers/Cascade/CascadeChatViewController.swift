@@ -5475,7 +5475,7 @@ private struct CascadeAutocompleteOverlay: View {
 
     private func handleChatSlashSelection(_ cmd: SlashCommandItem) {
         draftState.isSlashPopupForced = false
-        if cmd.executionKind == .clientAction {
+        if !cmd.insertsDraftOnSelection {
             draftState.draftText = ""
             store.composerDraftText = ""
             dismissChatKeyboard()

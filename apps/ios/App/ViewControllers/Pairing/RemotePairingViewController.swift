@@ -1923,37 +1923,7 @@ public struct RemotePairingViewController: View {
     }
 
     private var settingsFeedbackEnvironment: FeedbackEnvironmentSnapshot {
-        #if canImport(UIKit)
-        let deviceName = UIDevice.current.model
-        let osVer = "iOS \(UIDevice.current.systemVersion)"
-        #else
-        let deviceName = "iPhone"
-        let osVer = "iOS"
-        #endif
-        let appBuild = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "1"
-        let connLabel: String = {
-            if !store.hasPairedBackend { return "Offline" }
-            switch store.activeHost.channel {
-            case .cloudRelay: return "Cloud relay"
-            case .directHost: return "LAN"
-            }
-        }()
-        let relTime: String? = store.lastRecordedErrorTimestamp.map { ts in
-            let sec = max(0, Int(Date().timeIntervalSince(ts)))
-            if sec < 60 { return "\(sec)s ago" }
-            if sec < 3600 { return "\(sec / 60)m ago" }
-            return "\(sec / 3600)h ago"
-        }
-        return FeedbackEnvironmentSnapshot(
-            deviceModel: deviceName,
-            osVersion: osVer,
-            appVersion: appShortVersion,
-            appBuild: appBuild,
-            desktopVersion: store.activeHost.version,
-            connectionLabel: connLabel,
-            lastErrorCode: store.lastRecordedErrorCode,
-            lastErrorRelativeTime: relTime
-        )
+        GitHubFeedbackService.currentEnvironmentSnapshot(for: store)
     }
 
     private var aboutPocketIonEntryCard: some View {

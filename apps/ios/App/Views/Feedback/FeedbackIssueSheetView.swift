@@ -276,7 +276,7 @@ public struct FeedbackIssueSheetView: View {
                     } else {
                         PocketIonCapsuleButton(
                             primaryCtaTitle,
-                            systemImage: isSubmitting ? nil : "paperplane.fill",
+                            systemImage: primaryCtaSystemImage,
                             role: .prominent,
                             size: .large,
                             isFullWidth: true,
@@ -303,19 +303,35 @@ public struct FeedbackIssueSheetView: View {
                         }
                     }
 
-                    Button {
-                        AntigravityHaptics.selection()
-                        openInBrowserFallback()
-                    } label: {
-                        Text(language.t("Open in browser instead", "改在浏览器中打开"))
-                            .pocketIonFont(.footnote, maxPointSize: 14)
-                            .fontWeight(.medium)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .padding(.vertical, PocketIonSpacing.s6)
+                    if usesDirectBrowserSubmit {
+                        Button {
+                            AntigravityHaptics.selection()
+                            copyFullReport()
+                        } label: {
+                            Text(language.t("Copy report", "复制反馈内容"))
+                                .pocketIonFont(.footnote, maxPointSize: 14)
+                                .fontWeight(.medium)
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                                .padding(.vertical, PocketIonSpacing.s6)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!draft.canSubmit)
+                        .accessibilityIdentifier("btn-feedback-copy-report")
+                    } else {
+                        Button {
+                            AntigravityHaptics.selection()
+                            openInBrowserFallback()
+                        } label: {
+                            Text(language.t("Open in browser instead", "改在浏览器中打开"))
+                                .pocketIonFont(.footnote, maxPointSize: 14)
+                                .fontWeight(.medium)
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                                .padding(.vertical, PocketIonSpacing.s6)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!draft.canSubmit)
+                        .accessibilityIdentifier("btn-feedback-open-browser")
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!draft.canSubmit)
-                    .accessibilityIdentifier("btn-feedback-open-browser")
                 }
                 .padding(.top, PocketIonSpacing.s4)
             }
@@ -325,9 +341,19 @@ public struct FeedbackIssueSheetView: View {
         }
     }
 
+    private var usesDirectBrowserSubmit: Bool {
+        !githubService.isConnected && !githubService.isDeviceFlowConfigured
+    }
+
     private var footerNoticeText: String {
         if let handle = githubService.connectedHandle, githubService.isConnected {
             return language.t("Posts publicly as @\(handle)", "将以 @\(handle) 身份公开发布")
+        }
+        if usesDirectBrowserSubmit {
+            return language.t(
+                "Opens a pre-filled public issue on github.com/\(PocketIonAppMetadata.githubOwner)/\(PocketIonAppMetadata.githubRepo).",
+                "将在浏览器打开已预填内容的 GitHub Issue 页面，确认后提交。"
+            )
         }
         return language.t(
             "First time: connect GitHub with a one-time code.",
@@ -335,9 +361,17 @@ public struct FeedbackIssueSheetView: View {
         )
     }
 
+    private var primaryCtaSystemImage: String? {
+        if isSubmitting { return nil }
+        return usesDirectBrowserSubmit ? "arrow.up.right" : "paperplane.fill"
+    }
+
     private var primaryCtaTitle: String {
         if isSubmitting {
             return language.t("Posting…", "正在提交…")
+        }
+        if usesDirectBrowserSubmit {
+            return language.t("Open on GitHub", "前往 GitHub 提交")
         }
         if activeError?.requiresReconnect == true {
             return language.t("Connect again", "重新连接 GitHub")
@@ -413,7 +447,7 @@ public struct FeedbackIssueSheetView: View {
 
                 PocketIonCapsuleButton(
                     primaryCtaTitle,
-                    systemImage: "paperplane.fill",
+                    systemImage: primaryCtaSystemImage,
                     role: .prominent,
                     size: .large,
                     isFullWidth: true,
@@ -635,6 +669,8 @@ public struct FeedbackIssueSheetView: View {
         copiedNotice = nil
         if githubService.isConnected {
             submitIssueNow()
+        } else if !githubService.isDeviceFlowConfigured {
+            openInBrowserFallback()
         } else {
             beginGitHubDeviceFlow()
         }

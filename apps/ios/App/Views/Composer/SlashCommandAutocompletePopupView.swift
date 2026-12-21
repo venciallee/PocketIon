@@ -301,6 +301,7 @@ public struct SlashCommandAutocompletePopupView: View {
         case "/mcp-app-development": return "构建、打包、主题化与调试交互式 MCP Apps"
         case "/migrate-agent-settings": return "从 Claude Code / Codex / Cursor / Gemini CLI 导入配置"
         case "/migrate-workflows": return "将旧版 Workflows 迁移为现代 Agent Skills"
+        case "/feedback": return "在 GitHub 上为 PocketIon 提交问题或建议"
         default: return cmd.summary
         }
     }

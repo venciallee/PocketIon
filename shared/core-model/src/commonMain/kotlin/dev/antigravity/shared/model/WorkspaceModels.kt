@@ -2555,6 +2555,15 @@ public data class SlashCommandItem(
         get() = category == SlashCommandCategory.POCKET_ION
 
     /**
+     * True when tapping this command in the `/` autocomplete popup should insert `"/command "`
+     * into the composer so the user can type inline text before pressing Send (e.g. `/feedback <title>`),
+     * rather than immediately running a modal/action and clearing the draft.
+     */
+    public val insertsDraftOnSelection: Boolean
+        get() = executionKind != SlashCommandExecutionKind.CLIENT_ACTION ||
+            command.equals("/feedback", ignoreCase = true)
+
+    /**
      * Resolves the model-facing instruction text for `SlashCommandInfo.modelFacingText`,
      * falling back to Antigravity Desktop `language_server`'s canonical `<SKILL>...</SKILL>`
      * template whenever a skill carries a `definitionPath` without explicit `modelFacingText`.
@@ -2979,6 +2988,12 @@ public data class SlashCommandItem(
                 feedbackItem.aliases.any { it.equals(firstToken, ignoreCase = true) }
             return if (matchesFeedback) feedbackItem else null
         }
+
+        /**
+         * Returns `true` when [draft] is a `/feedback` (or `/bug`, `/issue`) command, with or without inline title text.
+         */
+        public fun isFeedbackCommand(draft: String): Boolean =
+            matchImmediateClientAction(draft)?.command?.equals("/feedback", ignoreCase = true) == true
 
         /**
          * Extracts optional inline title text following `/feedback` (e.g. `"/feedback Voice stops on lock"` -> `"Voice stops on lock"`).

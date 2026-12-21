@@ -3397,6 +3397,13 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
         category == .pocketIon
     }
 
+    /// True when tapping this command in the `/` autocomplete popup should insert `"/command "`
+    /// into the composer so the user can type inline text before pressing Send (e.g. `/feedback <title>`),
+    /// rather than immediately running a modal/action and clearing the draft.
+    public var insertsDraftOnSelection: Bool {
+        executionKind != .clientAction || command.lowercased() == "/feedback"
+    }
+
     /// Canonical wire command name (without leading `/`) used in `SlashCommandInfo.name`.
     public var resolvedWireName: String {
         if let explicit = wireName?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
@@ -3896,6 +3903,11 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
             return nil
         }
         return feedbackItem
+    }
+
+    /// Returns `true` when `draft` is a `/feedback` (or `/bug`, `/issue`) command, with or without inline title text.
+    public static func isFeedbackCommand(_ draft: String) -> Bool {
+        matchImmediateClientAction(for: draft)?.command.lowercased() == "/feedback"
     }
 
     /// Extracts optional inline title text following `/feedback` (e.g. `"/feedback Voice stops on lock"` -> `"Voice stops on lock"`).

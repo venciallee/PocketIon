@@ -10,26 +10,55 @@ final class FeedbackIssueTests: XCTestCase {
         XCTAssertEqual(items.last?.category, .pocketIon)
         XCTAssertTrue(items.last?.isPocketIonSection == true)
         XCTAssertEqual(items.last?.executionKind, .clientAction)
+        XCTAssertTrue(items.last?.insertsDraftOnSelection == true)
+        if let feedback = items.last {
+            let applied = SlashCommandItem.applySelection(feedback, toDraft: "/fe")
+            XCTAssertEqual(applied, "/feedback ")
+            XCTAssertNil(SlashCommandItem.activeSlashContext(in: applied))
+        }
+        let modelCmd = items.first(where: { $0.command == "/model" })
+        XCTAssertFalse(modelCmd?.insertsDraftOnSelection ?? true)
     }
 
     func testFeedbackMatchesStandaloneInlineTitleAndAliases() {
         XCTAssertEqual(SlashCommandItem.matchImmediateClientAction(for: "/feedback")?.command, "/feedback")
+        XCTAssertTrue(SlashCommandItem.isFeedbackCommand("/feedback"))
+        XCTAssertTrue(SlashCommandItem.isFeedbackCommand("/feedback "))
         XCTAssertNil(SlashCommandItem.extractFeedbackInitialTitle(from: "/feedback"))
 
         XCTAssertEqual(
             SlashCommandItem.matchImmediateClientAction(for: "/feedback Voice stops on lock screen")?.command,
             "/feedback"
         )
+        XCTAssertTrue(SlashCommandItem.isFeedbackCommand("/feedback Voice stops on lock screen"))
         XCTAssertEqual(
             SlashCommandItem.extractFeedbackInitialTitle(from: "/feedback Voice stops on lock screen"),
             "Voice stops on lock screen"
         )
 
         XCTAssertEqual(SlashCommandItem.matchImmediateClientAction(for: "/bug Stream stalls")?.command, "/feedback")
+        XCTAssertTrue(SlashCommandItem.isFeedbackCommand("/bug Stream stalls"))
         XCTAssertEqual(SlashCommandItem.extractFeedbackInitialTitle(from: "/bug Stream stalls"), "Stream stalls")
 
         // Non-feedback client actions reject trailing text
         XCTAssertNil(SlashCommandItem.matchImmediateClientAction(for: "/model gemini"))
+        XCTAssertFalse(SlashCommandItem.isFeedbackCommand("/model"))
+    }
+
+    @MainActor
+    func testSessionStoreFeedbackComposeThenSendOpensFeedbackSheet() {
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        let feedbackCmd = SlashCommandItem.allCommands.first(where: { $0.command == "/feedback" })!
+
+        store.composerDraftText = "/fe"
+        store.applySlashCommand(feedbackCmd)
+        XCTAssertEqual(store.composerDraftText, "/feedback ")
+        XCTAssertNil(store.presentedSheet)
+
+        store.composerDraftText = "/feedback Tap had no effect"
+        XCTAssertTrue(store.sendCurrentDraft())
+        XCTAssertEqual(store.presentedSheet, .feedbackIssue(initialTitle: "Tap had no effect"))
+        XCTAssertEqual(store.composerDraftText, "/feedback Tap had no effect")
     }
 
     func testFeedbackMarkdownBuilderOmitsDisabledSectionsAndNeverFabricatesDesktopVersion() {

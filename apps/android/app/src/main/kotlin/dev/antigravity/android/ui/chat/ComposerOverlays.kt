@@ -626,6 +626,7 @@ private fun localizedSlashSummary(cmd: SlashCommandItem, lang: AppLanguage): Str
         "/mcp-app-development" -> "构建、打包、主题化与调试交互式 MCP Apps"
         "/migrate-agent-settings" -> "从 Claude Code / Codex / Cursor / Gemini CLI 导入配置"
         "/migrate-workflows" -> "将旧版 Workflows 迁移为现代 Agent Skills"
+        "/feedback" -> "在 GitHub 上为 PocketIon 提交问题或建议"
         else -> cmd.summary
     }
 }

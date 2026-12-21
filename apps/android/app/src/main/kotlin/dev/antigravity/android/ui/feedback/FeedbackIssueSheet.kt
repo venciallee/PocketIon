@@ -103,6 +103,8 @@ fun FeedbackIssueSheet(
     val scope = rememberCoroutineScope()
 
     val connectedHandle by GitHubFeedbackClient.connectedHandle.collectAsStateWithLifecycle()
+    val isDeviceFlowConfigured = remember(context) { GitHubFeedbackClient.isDeviceFlowConfigured(context) }
+    val usesDirectBrowserSubmit = connectedHandle.isNullOrBlank() && !isDeviceFlowConfigured
     LaunchedEffect(context) {
         GitHubFeedbackClient.refreshConnectionState(context)
     }
@@ -194,17 +196,6 @@ fun FeedbackIssueSheet(
         }
     }
 
-    fun handlePrimarySubmit() {
-        if (!draft.canSubmit || isSubmitting) return
-        activeError = null
-        copiedNotice = null
-        if (GitHubFeedbackClient.isConnected(context)) {
-            submitIssueNow()
-        } else {
-            startDeviceFlow()
-        }
-    }
-
     fun openInBrowserFallback() {
         val fallback = FeedbackMarkdownBuilder.browserFallbackUrl(draft, environment)
         if (fallback.bodyCopiedSeparately) {
@@ -212,6 +203,19 @@ fun FeedbackIssueSheet(
             copiedNotice = lang.t("Report body copied — paste it into GitHub", "正文已复制，请在浏览器粘贴提交")
         }
         runCatching { uriHandler.openUri(fallback.urlString) }
+    }
+
+    fun handlePrimarySubmit() {
+        if (!draft.canSubmit || isSubmitting) return
+        activeError = null
+        copiedNotice = null
+        if (GitHubFeedbackClient.isConnected(context)) {
+            submitIssueNow()
+        } else if (!isDeviceFlowConfigured) {
+            openInBrowserFallback()
+        } else {
+            startDeviceFlow()
+        }
     }
 
     val sheetTitle = when (step) {
@@ -474,10 +478,16 @@ fun FeedbackIssueSheet(
 
                     // Footer notice + CTAs
                     Text(
-                        text = if (!connectedHandle.isNullOrBlank()) {
-                            lang.t("Posts publicly as @$connectedHandle", "将以 @$connectedHandle 身份公开发布")
-                        } else {
-                            lang.t(
+                        text = when {
+                            !connectedHandle.isNullOrBlank() -> lang.t(
+                                "Posts publicly as @$connectedHandle",
+                                "将以 @$connectedHandle 身份公开发布",
+                            )
+                            usesDirectBrowserSubmit -> lang.t(
+                                "Opens a pre-filled public issue on github.com/${PocketIonAppMetadata.GITHUB_OWNER}/${PocketIonAppMetadata.GITHUB_REPO}.",
+                                "将在浏览器打开已预填内容的 GitHub Issue 页面，确认后提交。",
+                            )
+                            else -> lang.t(
                                 "First time: connect GitHub with a one-time code.",
                                 "首次使用需通过一次性验证码连接 GitHub。",
                             )
@@ -490,10 +500,16 @@ fun FeedbackIssueSheet(
 
                     val primaryTitle = when {
                         isSubmitting -> lang.t("Posting…", "正在提交…")
+                        usesDirectBrowserSubmit -> lang.t("Open on GitHub", "前往 GitHub 提交")
                         activeError?.requiresReconnect == true -> lang.t("Connect again", "重新连接 GitHub")
                         activeError != null -> lang.t("Try again", "重试提交")
                         !connectedHandle.isNullOrBlank() -> lang.t("Post issue", "提交 Issue")
                         else -> lang.t("Continue with GitHub", "连接 GitHub 并提交")
+                    }
+                    val primaryIcon = when {
+                        isSubmitting -> null
+                        usesDirectBrowserSubmit -> Icons.Rounded.NorthEast
+                        else -> Icons.Rounded.Send
                     }
 
                     if (activeError is FeedbackGitHubError.IssuesDisabled) {
@@ -514,7 +530,7 @@ fun FeedbackIssueSheet(
                         PocketIonPrimaryButton(
                             text = primaryTitle,
                             onClick = { handlePrimarySubmit() },
-                            leadingIcon = if (isSubmitting) null else Icons.Rounded.Send,
+                            leadingIcon = primaryIcon,
                             enabled = draft.canSubmit && !isSubmitting,
                             size = PocketIonButtonSize.REGULAR_48,
                             modifier = Modifier
@@ -534,14 +550,30 @@ fun FeedbackIssueSheet(
                         )
                     }
 
-                    PocketIonSecondaryButton(
-                        text = lang.t("Open in browser instead", "改在浏览器中打开"),
-                        onClick = { openInBrowserFallback() },
-                        enabled = draft.canSubmit,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("btn-feedback-open-browser"),
-                    )
+                    if (usesDirectBrowserSubmit) {
+                        PocketIonSecondaryButton(
+                            text = lang.t("Copy report", "复制反馈内容"),
+                            onClick = {
+                                val full = "${FeedbackMarkdownBuilder.issueTitle(draft)}\n\n${FeedbackMarkdownBuilder.issueBody(draft, environment)}"
+                                clipboard.setText(AnnotatedString(full))
+                                copiedNotice = lang.t("Report copied", "已复制反馈内容")
+                            },
+                            leadingIcon = Icons.Rounded.ContentCopy,
+                            enabled = draft.canSubmit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("btn-feedback-copy-report"),
+                        )
+                    } else {
+                        PocketIonSecondaryButton(
+                            text = lang.t("Open in browser instead", "改在浏览器中打开"),
+                            onClick = { openInBrowserFallback() },
+                            enabled = draft.canSubmit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("btn-feedback-open-browser"),
+                        )
+                    }
                 }
 
                 FeedbackSheetStep.Preview -> {
@@ -584,15 +616,16 @@ fun FeedbackIssueSheet(
                     )
 
                     PocketIonPrimaryButton(
-                        text = if (!connectedHandle.isNullOrBlank()) {
-                            lang.t("Post issue", "提交 Issue")
-                        } else {
-                            lang.t("Continue with GitHub", "连接 GitHub 并提交")
+                        text = when {
+                            usesDirectBrowserSubmit -> lang.t("Open on GitHub", "前往 GitHub 提交")
+                            !connectedHandle.isNullOrBlank() -> lang.t("Post issue", "提交 Issue")
+                            else -> lang.t("Continue with GitHub", "连接 GitHub 并提交")
                         },
                         onClick = {
                             step = FeedbackSheetStep.Compose
                             handlePrimarySubmit()
                         },
+                        leadingIcon = if (usesDirectBrowserSubmit) Icons.Rounded.NorthEast else Icons.Rounded.Send,
                         enabled = draft.canSubmit && !isSubmitting,
                         size = PocketIonButtonSize.REGULAR_48,
                         modifier = Modifier

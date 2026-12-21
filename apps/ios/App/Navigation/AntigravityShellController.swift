@@ -655,6 +655,21 @@ public struct AntigravityRootContainerView: View {
                         .pocketIonModalSheetPresentation(preset: .largeOnly)
                     case .customizationsSettings:
                         CustomizationsSettingsView(store: store, scope: .global)
+                    case .feedbackIssue(let initialTitle):
+                        FeedbackIssueSheetView(
+                            initialTitle: initialTitle,
+                            environment: GitHubFeedbackService.currentEnvironmentSnapshot(for: store),
+                            language: store.appearancePreferences.language,
+                            onPosted: {
+                                if store.activeRoute == .tabRoot {
+                                    store.homeDraftText = ""
+                                } else {
+                                    store.composerDraftText = ""
+                                }
+                            },
+                            onClose: { store.presentedSheet = nil }
+                        )
+                        .pocketIonModalSheetPresentation(preset: .largeOnly)
                     case .automationEdit(let automationId):
                         AutomationEditSheetView(
                             store: store,
