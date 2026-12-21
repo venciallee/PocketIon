@@ -275,44 +275,61 @@ public struct AntigravityGlassCapsuleButton: View {
 // MARK: - Board 002 Floating Glass Top-Bar Pills (Host Selector & Diff Counter)
 
 /// Reusable `40pt` floating Liquid Glass host-selector pill (`● MacBook Pro ⌄`) matching Board 002.
-/// Designed to sit cleanly inside a SwiftUI `Menu` label (stable anchor, zero internal `.id(...)`).
+/// Designed to sit cleanly inside a SwiftUI `Menu` label (stable anchor, zero internal `.id(...)`,
+/// and no structural view-type swaps when toggling `isLoading`).
 public struct PocketIonGlassHostPillLabel: View {
     public var hostName: String
     public var statusSlot: PocketIonAccentSlot
     public var showsChevron: Bool
     public var height: CGFloat
+    public var isLoading: Bool
 
     public init(
         hostName: String,
         statusSlot: PocketIonAccentSlot = .emerald,
         showsChevron: Bool = true,
-        height: CGFloat = PocketIonMetrics.GlassControl.hostPillHeight
+        height: CGFloat = PocketIonMetrics.GlassControl.hostPillHeight,
+        isLoading: Bool = false
     ) {
         self.hostName = hostName
         self.statusSlot = statusSlot
         self.showsChevron = showsChevron
         self.height = height
+        self.isLoading = isLoading
     }
 
     public var body: some View {
-        HStack(spacing: PocketIonMetrics.GlassControl.pillContentGap) {
-            Circle()
-                .fill(statusSlot.swatchColor)
-                .frame(
-                    width: PocketIonMetrics.GlassControl.statusDotDiameter,
-                    height: PocketIonMetrics.GlassControl.statusDotDiameter
-                )
-                .accessibilityHidden(true)
+        HStack(spacing: isLoading ? PocketIonSpacing.s8 : PocketIonMetrics.GlassControl.pillContentGap) {
+            Group {
+                if isLoading {
+                    PocketIonRingSpinner(
+                        isLoading: true,
+                        size: PocketIonMetrics.Progress.inlineRingSize - 2
+                    )
+                } else {
+                    Circle()
+                        .fill(statusSlot.swatchColor)
+                        .frame(
+                            width: PocketIonMetrics.GlassControl.statusDotDiameter,
+                            height: PocketIonMetrics.GlassControl.statusDotDiameter
+                        )
+                }
+            }
+            .fixedSize()
+            .accessibilityHidden(true)
 
             Text(hostName)
                 .pocketIonFont(.chrome, maxPointSize: 17)
                 .foregroundStyle(AntigravityTheme.inkReading)
                 .lineLimit(1)
+                .truncationMode(.tail)
+                .layoutPriority(-1)
 
             if showsChevron {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .fixedSize()
                     .accessibilityHidden(true)
             }
         }

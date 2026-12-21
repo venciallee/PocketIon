@@ -4266,4 +4266,85 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Expanding the waiting rail must reveal the skipped row"
         )
     }
+
+    /// Regression test: top Host Switcher menu must stay horizontally centered and never jump
+    /// left/right when host sync/connection state changes while the menu is open.
+    func testTopHostSwitcherMenuHorizontalStability() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+
+        let app = launchLiveApp(serverPort: server.port, hostName: "Mac")
+        let screenMidX = app.frame.midX
+        let sidebarButton = app.buttons[PocketIonAccessibilityID.Home.sidebarButton].firstMatch
+        let hostPill = app.buttons["host-switcher-pill"].firstMatch
+        let searchButton = app.buttons["btn-global-search"].firstMatch
+        XCTAssertTrue(sidebarButton.waitForExistence(timeout: 8))
+        XCTAssertTrue(hostPill.waitForExistence(timeout: 8))
+        XCTAssertTrue(searchButton.waitForExistence(timeout: 8))
+
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 10) { (hostPill.value as? String) == "Online" },
+            "Host switcher pill must reach Online before opening menu"
+        )
+        XCTAssertLessThanOrEqual(
+            sidebarButton.frame.maxX,
+            hostPill.frame.minX + 1.0,
+            "Host pill anchor must not overlap left sidebar button"
+        )
+        XCTAssertLessThanOrEqual(
+            hostPill.frame.maxX,
+            searchButton.frame.minX + 1.0,
+            "Host pill anchor must not overlap right search button"
+        )
+
+        hostPill.tap()
+
+        let allHostsOption = app.buttons["All Hosts (Cloud & Local)"].firstMatch
+        XCTAssertTrue(allHostsOption.waitForExistence(timeout: 5), "Host switcher menu must open")
+        let initialFrame = allHostsOption.frame
+        XCTAssertLessThanOrEqual(
+            abs(initialFrame.midX - screenMidX),
+            4.0,
+            "Opened host switcher menu must start centered (initial=\(initialFrame), screenMidX=\(screenMidX))"
+        )
+
+        // 1. Transition Online -> Offline while the menu remains open ("Mac" -> "Mac · Offline").
+        server.setSimulatedOffline(true)
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 15) { (hostPill.value as? String) == "Offline" },
+            "Host switcher pill must update to Offline while menu is open"
+        )
+        // Wait for UIKit's post-layout menu pass (previously shifted by -ΔW/2 = -29.67pt).
+        let reconnectOption = app.buttons["Reconnect Mac"].firstMatch
+        XCTAssertTrue(reconnectOption.waitForExistence(timeout: 5), "Menu must switch to Reconnect action when offline")
+        let offlineFrame = allHostsOption.frame
+        XCTAssertLessThanOrEqual(
+            abs(offlineFrame.midX - initialFrame.midX),
+            2.0,
+            "Host switcher menu must not shift horizontally on Offline update (initial=\(initialFrame), offline=\(offlineFrame))"
+        )
+        XCTAssertLessThanOrEqual(
+            abs(offlineFrame.midX - screenMidX),
+            4.0,
+            "Host switcher menu must stay centered on Offline update (offline=\(offlineFrame), screenMidX=\(screenMidX))"
+        )
+
+        // 2. Transition Offline -> Online while the menu remains open ("Mac · Offline" -> "Mac").
+        server.setSimulatedOffline(false)
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 15) { (hostPill.value as? String) == "Online" },
+            "Host switcher pill must recover to Online while menu is open"
+        )
+        let recoveredFrame = allHostsOption.frame
+        XCTAssertLessThanOrEqual(
+            abs(recoveredFrame.midX - initialFrame.midX),
+            2.0,
+            "Host switcher menu must not shift horizontally on Online recovery (initial=\(initialFrame), recovered=\(recoveredFrame))"
+        )
+        XCTAssertLessThanOrEqual(
+            abs(recoveredFrame.midX - screenMidX),
+            4.0,
+            "Host switcher menu must stay centered on Online recovery (recovered=\(recoveredFrame), screenMidX=\(screenMidX))"
+        )
+    }
 }
