@@ -205,6 +205,10 @@ import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.ForkConversationTarget
+import android.content.Intent
+import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
+import dev.antigravity.shared.model.ConversationMenuModel
+import dev.antigravity.shared.model.ConversationMenuSurface
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.PendingDraftConversation
@@ -817,6 +821,7 @@ fun CascadeChatScreen(
     var isHostInfoPopoverVisible by remember(activeCascadeId) { mutableStateOf(false) }
     var didCopyHostPathInPopover by remember(activeCascadeId) { mutableStateOf(false) }
     var isRenameDialogVisible by remember(activeCascadeId) { mutableStateOf(false) }
+    var isDeleteDialogVisible by remember(activeCascadeId) { mutableStateOf(false) }
     var renameDraftTitle by remember(activeCascadeId) { mutableStateOf("") }
     var isDockedApprovalExpanded by remember(activeCascadeId) { mutableStateOf(false) }
     val clipboardManager = LocalClipboardManager.current
@@ -1891,334 +1896,107 @@ fun CascadeChatScreen(
                                 )
                             }
 
-                            // v3 Simple Session Menu (`236dp r16 surfacePopover`, Artifacts +diff first)
-                            DropdownMenu(
+                            val isChinese = LocalAppLanguage.current.isChinese
+                            val chatMenuGroups = remember(
+                                activeSummary,
+                                activeCascadeId,
+                                totalAdditions,
+                                totalDeletions,
+                                latestForkableStep?.stepIndex,
+                                sessionForkTargets,
+                                hasPersistedConversation,
+                                activePendingDraft,
+                                connectionState.activeHost,
+                                isCascadeStreaming,
+                            ) {
+                                ConversationMenuModel.build(
+                                    surface = ConversationMenuSurface.CHAT,
+                                    conversation = activeSummary,
+                                    host = connectionState.activeHost,
+                                    isRunningOverride = isCascadeStreaming,
+                                    additionsOverride = totalAdditions,
+                                    deletionsOverride = totalDeletions,
+                                    hasForkableStep = latestForkableStep != null && sessionForkTargets.isNotEmpty(),
+                                    forkTargets = sessionForkTargets,
+                                    isPersistedOverride = hasPersistedConversation,
+                                    showOverview = activePendingDraft == null,
+                                )
+                            }
+                            val shareContext = LocalContext.current
+                            ConversationMenuDropdown(
                                 expanded = isHeaderMoreMenuExpanded,
+                                groups = chatMenuGroups,
+                                isChinese = isChinese,
                                 onDismissRequest = {
                                     isHeaderMoreMenuExpanded = false
                                     isHeaderForkSubmenuExpanded = false
                                 },
-                                containerColor = colors.surfacePopover,
-                                shape = RoundedCornerShape(style.radii.lg16),
-                                border = BorderStroke(1.dp, colors.cardBorder),
-                                shadowElevation = 8.dp,
-                                modifier = Modifier
-                                    .widthIn(min = 236.dp)
-                                    .testTag("chat-more-menu"),
-                            ) {
-                                if (activePendingDraft == null) {
-                                    val showDiffCounts = totalAdditions > 0 || totalDeletions > 0
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = tr("Artifacts", "产物"),
-                                                style = style.typography.rowTitle,
-                                                color = colors.inkReading,
-                                                maxLines = 1,
+                                menuTestTag = "chat-more-menu",
+                                onOverview = {
+                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenOverview()
+                                },
+                                onPinToggle = {
+                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    coordinator.toggleConversationPinned(activeCascadeId)
+                                },
+                                onRename = {
+                                    renameDraftTitle = rawTitle
+                                    isRenameDialogVisible = true
+                                },
+                                onFork = { target ->
+                                    val forkStep = latestForkableStep ?: return@ConversationMenuDropdown
+                                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                        try {
+                                            val result = coordinator.forkConversation(
+                                                cascadeId = activeCascadeId,
+                                                forkAtStepIndex = forkStep.stepIndex,
+                                                target = target,
+                                                isCloudOverride = resolvedIsCloud,
+                                                instanceUuidOverride = activeSummary?.originInstanceUuid,
                                             )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Difference,
-                                                contentDescription = null,
-                                                tint = colors.inkSecondary,
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                        },
-                                        trailingIcon = {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                            ) {
-                                                if (showDiffCounts) {
-                                                    if (totalAdditions > 0) {
-                                                        Text(
-                                                            text = "+$totalAdditions",
-                                                            style = style.typography.mono.copy(
-                                                                fontSize = 13.sp,
-                                                                fontWeight = FontWeight.Medium,
-                                                                fontFeatureSettings = "tnum",
-                                                            ),
-                                                            color = colors.diffAdditionText,
-                                                            maxLines = 1,
-                                                        )
-                                                    }
-                                                    if (totalDeletions > 0) {
-                                                        Text(
-                                                            text = "\u2212$totalDeletions",
-                                                            style = style.typography.mono.copy(
-                                                                fontSize = 13.sp,
-                                                                fontWeight = FontWeight.Medium,
-                                                                fontFeatureSettings = "tnum",
-                                                            ),
-                                                            color = colors.diffDeletionText,
-                                                            maxLines = 1,
-                                                        )
-                                                    }
-                                                }
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                                    contentDescription = null,
-                                                    tint = colors.inkSecondary,
-                                                    modifier = Modifier.size(18.dp),
-                                                )
+                                            if (result != null && result.newCascadeId.isNotBlank()) {
+                                                onOpenConversation(result.newCascadeId)
                                             }
-                                        },
-                                        onClick = {
-                                            isHeaderMoreMenuExpanded = false
-                                            headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onOpenOverview()
-                                        },
-                                        modifier = Modifier.testTag("btn-chat-artifacts"),
-                                    )
-                                    if (hasPersistedConversation) {
-                                        HorizontalDivider(
-                                            color = colors.subtleDivider,
-                                            modifier = Modifier.padding(vertical = 4.dp),
-                                        )
-                                    }
-                                }
-
-                                if (hasPersistedConversation) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = tr("Rename", "重命名"),
-                                                style = style.typography.rowTitle,
-                                                color = colors.inkReading,
-                                                maxLines = 1,
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Edit,
-                                                contentDescription = null,
-                                                tint = colors.inkSecondary,
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                        },
-                                        onClick = {
-                                            isHeaderMoreMenuExpanded = false
-                                            renameDraftTitle = rawTitle
-                                            isRenameDialogVisible = true
-                                        },
-                                        modifier = Modifier.testTag("chat-menu-rename"),
-                                    )
-
-                                    if (latestForkableStep != null && sessionForkTargets.isNotEmpty()) {
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = tr("Fork", "分叉对话"),
-                                                    style = style.typography.rowTitle,
-                                                    color = colors.inkReading,
-                                                    maxLines = 1,
-                                                )
-                                            },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.ForkLeft,
-                                                    contentDescription = null,
-                                                    tint = colors.inkSecondary,
-                                                    modifier = Modifier.size(20.dp),
-                                                )
-                                            },
-                                            trailingIcon = {
-                                                Icon(
-                                                    imageVector = if (isHeaderForkSubmenuExpanded) {
-                                                        Icons.Rounded.ExpandMore
-                                                    } else {
-                                                        Icons.AutoMirrored.Rounded.KeyboardArrowRight
-                                                    },
-                                                    contentDescription = null,
-                                                    tint = colors.inkMuted,
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                            },
-                                            onClick = {
-                                                if (sessionForkTargets.size == 1) {
-                                                    val target = sessionForkTargets.first()
-                                                    isHeaderMoreMenuExpanded = false
-                                                    isHeaderForkSubmenuExpanded = false
-                                                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                        try {
-                                                            val result = coordinator.forkConversation(
-                                                                cascadeId = activeCascadeId,
-                                                                forkAtStepIndex = latestForkableStep.stepIndex,
-                                                                target = target,
-                                                                isCloudOverride = resolvedIsCloud,
-                                                                instanceUuidOverride = activeSummary?.originInstanceUuid,
-                                                            )
-                                                            if (result != null && result.newCascadeId.isNotBlank()) {
-                                                                onOpenConversation(result.newCascadeId)
-                                                            }
-                                                        } catch (e: CancellationException) {
-                                                            throw e
-                                                        } catch (_: Throwable) {
-                                                            // Surfaced via chatStore.stepLoadErrorText
-                                                        }
-                                                    }
-                                                } else {
-                                                    isHeaderForkSubmenuExpanded = !isHeaderForkSubmenuExpanded
-                                                }
-                                            },
-                                            modifier = Modifier.testTag("chat-menu-fork"),
-                                        )
-
-                                        if (isHeaderForkSubmenuExpanded) {
-                                            sessionForkTargets.forEach { target ->
-                                                val targetTitle = when (target) {
-                                                    ForkConversationTarget.CURRENT_WORKSPACE -> tr("Same workspace", "当前工作区")
-                                                    ForkConversationTarget.NEW_WORKTREE -> tr("New git worktree", "新建 Git Worktree")
-                                                    ForkConversationTarget.NEW_WORKSPACE -> tr("New workspace", "新建工作区")
-                                                    else -> tr("Fork here", "在此分叉")
-                                                }
-                                                DropdownMenuItem(
-                                                    text = {
-                                                        Text(
-                                                            text = targetTitle,
-                                                            style = style.typography.secondary.copy(
-                                                                fontSize = 14.sp,
-                                                                fontWeight = FontWeight.Medium,
-                                                            ),
-                                                            color = colors.inkBody,
-                                                            modifier = Modifier.padding(start = 24.dp),
-                                                        )
-                                                    },
-                                                    onClick = {
-                                                        isHeaderMoreMenuExpanded = false
-                                                        isHeaderForkSubmenuExpanded = false
-                                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                            try {
-                                                                val result = coordinator.forkConversation(
-                                                                    cascadeId = activeCascadeId,
-                                                                    forkAtStepIndex = latestForkableStep.stepIndex,
-                                                                    target = target,
-                                                                    isCloudOverride = resolvedIsCloud,
-                                                                    instanceUuidOverride = activeSummary?.originInstanceUuid,
-                                                                )
-                                                                if (result != null && result.newCascadeId.isNotBlank()) {
-                                                                    onOpenConversation(result.newCascadeId)
-                                                                }
-                                                            } catch (e: CancellationException) {
-                                                                throw e
-                                                            } catch (_: Throwable) {
-                                                                // Surfaced via chatStore.stepLoadErrorText
-                                                            }
-                                                        }
-                                                    },
-                                                    modifier = Modifier.testTag("chat-menu-fork-${target.name.lowercase()}"),
-                                                )
-                                            }
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (_: Throwable) {
+                                            // Surfaced via chatStore.stepLoadErrorText
                                         }
                                     }
-
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = if (isPinned) tr("Unpin", "取消置顶") else tr("Pin", "置顶"),
-                                                style = style.typography.rowTitle,
-                                                color = colors.inkReading,
-                                                maxLines = 1,
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.PushPin,
-                                                contentDescription = null,
-                                                tint = colors.inkSecondary,
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                        },
-                                        onClick = {
-                                            isHeaderMoreMenuExpanded = false
-                                            headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            coordinator.toggleConversationPinned(activeCascadeId)
-                                        },
-                                        modifier = Modifier.testTag("chat-menu-pin"),
-                                    )
-
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = if (isArchived) tr("Unarchive", "取消归档") else tr("Archive", "归档"),
-                                                style = style.typography.rowTitle,
-                                                color = colors.inkReading,
-                                                maxLines = 1,
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = if (isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
-                                                contentDescription = null,
-                                                tint = colors.inkSecondary,
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                        },
-                                        onClick = {
-                                            isHeaderMoreMenuExpanded = false
-                                            headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            coordinator.setConversationArchived(activeCascadeId, isArchived = !isArchived)
-                                        },
-                                        modifier = Modifier.testTag("chat-menu-archive"),
-                                    )
-
-                                    HorizontalDivider(
-                                        color = colors.subtleDivider,
-                                        modifier = Modifier.padding(vertical = 4.dp),
-                                    )
-
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = tr("Sync latest messages", "同步最新消息"),
-                                                style = style.typography.rowTitle,
-                                                color = colors.inkReading,
-                                                maxLines = 1,
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Refresh,
-                                                contentDescription = null,
-                                                tint = colors.inkSecondary,
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                        },
-                                        onClick = {
-                                            isHeaderMoreMenuExpanded = false
-                                            headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onRetryLoadSteps()
-                                        },
-                                        modifier = Modifier.testTag("chat-menu-sync-latest"),
-                                    )
-
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = tr("Copy ID", "复制 ID"),
-                                                style = style.typography.rowTitle,
-                                                color = colors.inkReading,
-                                                maxLines = 1,
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.ContentCopy,
-                                                contentDescription = null,
-                                                tint = colors.inkSecondary,
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                        },
-                                        onClick = {
-                                            isHeaderMoreMenuExpanded = false
-                                            clipboardManager.setText(AnnotatedString(activeCascadeId))
-                                            headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        },
-                                        modifier = Modifier.testTag("chat-menu-copy-id"),
-                                    )
-                                }
-                            }
+                                },
+                                onExportSummary = {
+                                    val summaryTitle = rawTitle.ifBlank { activeCascadeId }
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, summaryTitle)
+                                        putExtra(Intent.EXTRA_TEXT, "# $summaryTitle\n\nID: $activeCascadeId")
+                                    }
+                                    runCatching {
+                                        shareContext.startActivity(Intent.createChooser(shareIntent, null))
+                                    }
+                                },
+                                onSyncLatest = {
+                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    coordinator.syncLatestMessagesWithFeedback(activeCascadeId)
+                                },
+                                onBackgroundTasks = {
+                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenActivityCenter()
+                                },
+                                onCopyId = {
+                                    clipboardManager.setText(AnnotatedString(activeCascadeId))
+                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    coordinator.notifyConversationIdCopied(activeCascadeId)
+                                },
+                                onArchiveToggle = {
+                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    coordinator.setConversationArchived(activeCascadeId, isArchived = !isArchived)
+                                },
+                                onDelete = {
+                                    isDeleteDialogVisible = true
+                                },
+                            )
                         }
                     }
                 }
@@ -6502,6 +6280,26 @@ fun CascadeChatScreen(
                 }
             }
         }
+    }
+
+    if (isDeleteDialogVisible && activeCascadeId.isNotBlank()) {
+        PocketIonConfirmDialog(
+            title = tr("Delete conversation?", "删除此会话？"),
+            message = tr(
+                "This conversation will be permanently deleted.",
+                "此会话将被永久删除，无法恢复。",
+            ),
+            confirmText = tr("Delete", "删除"),
+            cancelText = tr("Cancel", "取消"),
+            isDestructive = true,
+            onDismiss = { isDeleteDialogVisible = false },
+            onConfirm = {
+                isDeleteDialogVisible = false
+                coordinator.deleteConversation(activeCascadeId)
+                onBack()
+            },
+            dialogTestTag = "dialog-delete-conversation",
+        )
     }
 
     if (isRenameDialogVisible && activeCascadeId.isNotBlank()) {

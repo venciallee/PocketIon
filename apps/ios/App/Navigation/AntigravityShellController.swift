@@ -535,6 +535,13 @@ public struct AntigravityRootContainerView: View {
                 reduceMotion: reduceMotion
             )
         }
+        .overlay(alignment: .bottom) {
+            ShellActionFeedbackOverlay(
+                store: store,
+                lang: lang,
+                reduceMotion: reduceMotion
+            )
+        }
         .onAppear {
             var transaction = Transaction()
             transaction.disablesAnimations = true
@@ -2169,6 +2176,65 @@ private struct ShellCompatibilityNoticeOverlay: View {
             AntigravityMotion.disclosure(reduceMotion: reduceMotion),
             value: visibleNotice != nil
         )
+    }
+}
+
+/// Isolated app-level result toast overlay rendered in Liquid Glass.
+/// Positioned centered 10pt above the composer in chat, and above the bottom safe area elsewhere.
+private struct ShellActionFeedbackOverlay: View {
+    let store: AntigravitySessionStore
+    let lang: AppLanguage
+    let reduceMotion: Bool
+
+    private var isInChat: Bool {
+        if case .cascadeChat = store.activeRoute {
+            return true
+        }
+        return false
+    }
+
+    private var bottomPadding: CGFloat {
+        // 10pt above the floating composer in chat; clean clearance above bottom safe area elsewhere.
+        isInChat ? 84 : 18
+    }
+
+    var body: some View {
+        let feedback = store.currentActionFeedback
+        ZStack(alignment: .bottom) {
+            if let feedback {
+                PocketIonToast(
+                    feedback: feedback,
+                    isChinese: lang == .zhHans,
+                    onAction: {
+                        store.invokeCurrentActionFeedbackAction()
+                    },
+                    onDismiss: {
+                        withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
+                            store.dismissActionFeedback(id: feedback.id)
+                        }
+                    }
+                )
+                .padding(.horizontal, 16)
+                .padding(.bottom, bottomPadding)
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .move(edge: .bottom).combined(with: .opacity)
+                )
+            }
+        }
+        .animation(
+            AntigravityMotion.disclosure(reduceMotion: reduceMotion),
+            value: feedback?.id
+        )
+        .onChange(of: feedback?.id) { _, _ in
+            #if canImport(UIKit)
+            if let current = store.currentActionFeedback {
+                let announcement = current.localizedText(isChinese: lang == .zhHans)
+                UIAccessibility.post(notification: .announcement, argument: announcement)
+            }
+            #endif
+        }
     }
 }
 

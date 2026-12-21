@@ -148,9 +148,9 @@ public struct CascadeChatViewController: View {
     @State private var imagePreviewPresentation: ImagePreviewPresentation? = nil
     @State private var desktopOnlyLinkNotice: MarkdownDesktopOnlyLinkKind? = nil
     @State private var isRenameAlertPresented: Bool = false
+    @State private var isDeleteAlertPresented: Bool = false
     @State private var renameDraftTitle: String = ""
     @State private var isHostInfoPopoverPresented: Bool = false
-    @State private var isChatMenuPopoverPresented: Bool = false
     @State private var didCopyHostPathInPopover: Bool = false
     @State private var topFloatingChromeHeight: CGFloat = 56
     @State private var draftState: ChatDraftUIState
@@ -3226,7 +3226,6 @@ public struct CascadeChatViewController: View {
             }
             .onChange(of: store.activeCascadeId) { _, newCid in
                 isHostInfoPopoverPresented = false
-                isChatMenuPopoverPresented = false
                 didCopyHostPathInPopover = false
                 if (store.hasPairedBackend || store.isLiveBackendConnected)
                     && !newCid.isEmpty
@@ -3252,7 +3251,6 @@ public struct CascadeChatViewController: View {
         }
         isTurnStopped = false
         isHostInfoPopoverPresented = false
-        isChatMenuPopoverPresented = false
         didCopyHostPathInPopover = false
         draftState.isMentionPopupDismissed = false
         pendingRevertStep = nil
@@ -3408,8 +3406,8 @@ public struct CascadeChatViewController: View {
                             store.presentedSheet = .conversationOverview
                         } label: {
                             Label(
-                                lang.t("Artifacts", "产物"),
-                                systemImage: "square.stack.3d.up"
+                                lang.t("Overview", "概览"),
+                                systemImage: "plus.forwardslash.minus"
                             )
                         }
                         .accessibilityIdentifier("toolbar-chat-overview")
@@ -3482,6 +3480,17 @@ public struct CascadeChatViewController: View {
                     }
                 }
                 .disabled(renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .alert(lang.t("Delete Conversation", "删除会话"), isPresented: $isDeleteAlertPresented) {
+                Button(lang.t("Cancel", "取消"), role: .cancel) {}
+                Button(lang.t("Delete", "删除"), role: .destructive) {
+                    if !store.activeCascadeId.isEmpty {
+                        store.deleteCascade(store.activeCascadeId)
+                        store.activeRoute = .tabRoot
+                    }
+                }
+            } message: {
+                Text(lang.t("This conversation will be permanently deleted.", "此会话将被永久删除。"))
             }
     }
 
@@ -4176,6 +4185,14 @@ public struct CascadeChatViewController: View {
                     #endif
                     AntigravityHaptics.selection()
                     didCopyHostPathInPopover = true
+                    store.postActionFeedback(
+                        ActionFeedback(
+                            kind: .general,
+                            textEn: "Path copied",
+                            textZh: "已复制路径",
+                            tone: .success
+                        )
+                    )
                 } label: {
                     HStack(spacing: PocketIonSpacing.s12) {
                         Image(systemName: didCopyHostPathInPopover ? "checkmark" : "doc.on.doc")
@@ -4294,7 +4311,6 @@ public struct CascadeChatViewController: View {
                 // Clean tappable subtitle (`[dot if offline] repo · ⎇ branch ⌄`) anchoring Board 037 popover
                 Button {
                     AntigravityHaptics.selection()
-                    isChatMenuPopoverPresented = false
                     didCopyHostPathInPopover = false
                     isHostInfoPopoverPresented.toggle()
                 } label: {
@@ -4360,41 +4376,22 @@ public struct CascadeChatViewController: View {
 
             if !duoLayout.usesVerticalSystemBar {
                 if activePendingDraft == nil || hasPersistedConversation {
-                    Button {
-                        AntigravityHaptics.selection()
-                        isHostInfoPopoverPresented = false
-                        isChatMenuPopoverPresented.toggle()
+                    Menu {
+                        chatOverflowMenuActions
                     } label: {
                         Image(systemName: "ellipsis")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.system(size: 17, weight: .medium))
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .frame(
                                 width: PocketIonMetrics.GlassControl.iconButtonSize,
                                 height: PocketIonMetrics.GlassControl.iconButtonSize
                             )
                             .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                            .overlay(
-                                Circle()
-                                    .fill(isChatMenuPopoverPresented ? AntigravityTheme.attachmentChipFill : Color.clear)
-                            )
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(lang.t("Session menu", "会话菜单"))
                     .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.moreButton)
-                    .popover(
-                        isPresented: $isChatMenuPopoverPresented,
-                        attachmentAnchor: .rect(.bounds),
-                        arrowEdge: .top
-                    ) {
-                        chatOverflowMenuPopoverContent(
-                            navTitle: navTitle,
-                            targetCascadeId: targetCascadeId,
-                            hasPersistedConversation: hasPersistedConversation,
-                            isLiveOrPaired: isLiveOrPaired
-                        )
-                        .presentationCompactAdaptation(.popover)
-                    }
                 }
             }
         }
@@ -4428,271 +4425,14 @@ public struct CascadeChatViewController: View {
     }
 
     @ViewBuilder
-    private func chatOverflowMenuPopoverContent(
-        navTitle: String,
-        targetCascadeId: String,
-        hasPersistedConversation: Bool,
-        isLiveOrPaired: Bool
-    ) -> some View {
-        let diffCounts = resolvedMenuDiffCounts(isLiveOrPaired: isLiveOrPaired)
-        let hasDiffCounts = diffCounts.additions > 0 || diffCounts.deletions > 0
-        let isPinned = store.activeSummary?.isPinned ?? false
-        let isArchived = store.activeSummary?.isArchived ?? false
-        let hasWorkspace: Bool = {
-            if let ws = activeProjectWorkspace?.workspaceUri, !ws.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return true
-            }
-            if let ws = store.activeSummary?.workspaceUri, !ws.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return true
-            }
-            return false
-        }()
-
-        VStack(alignment: .leading, spacing: 0) {
-            // v3 Simple Group 1: Artifacts +N −M › (first row of ••• menu; moved from top nav)
-            Button {
-                AntigravityHaptics.selection()
-                isChatMenuPopoverPresented = false
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(140))
-                    store.presentedSheet = .conversationOverview
-                }
-            } label: {
-                HStack(spacing: PocketIonSpacing.s12) {
-                    Image(systemName: "plus.forwardslash.minus")
-                        .font(.system(size: PocketIonMetrics.IconSize.row, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .frame(width: 22, height: 22)
-
-                    Text(lang.t("Artifacts", "产物"))
-                        .pocketIonFont(.subhead, maxPointSize: 17)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-
-                    Spacer(minLength: PocketIonSpacing.s8)
-
-                    if hasDiffCounts {
-                        HStack(spacing: PocketIonSpacing.s4) {
-                            Text("+\(diffCounts.additions)")
-                                .pocketIonFont(.monoSmall, maxPointSize: 14)
-                                .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
-                                .monospacedDigit()
-                            Text("−\(diffCounts.deletions)")
-                                .pocketIonFont(.monoSmall, maxPointSize: 14)
-                                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-                                .monospacedDigit()
-                        }
-                        .fixedSize()
-                    }
-
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .accessibilityHidden(true)
-                }
-                .padding(.horizontal, PocketIonSpacing.s14)
-                .frame(maxWidth: .infinity, minHeight: PocketIonMetrics.minTouchTargetPt)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(
-                hasDiffCounts
-                    ? lang.t("Artifacts, +\(diffCounts.additions) -\(diffCounts.deletions)", "产物，+\(diffCounts.additions) -\(diffCounts.deletions)")
-                    : lang.t("Artifacts", "产物")
-            )
-            .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.artifacts)
-
-            PocketIonInsetDivider(leadingInset: 0)
-
-            if hasPersistedConversation {
-                // v3 Simple Group 2: Rename · Fork · Pin · Archive
-                chatMenuPopoverRow(
-                    title: lang.t("Rename", "重命名"),
-                    systemImage: "pencil",
-                    accessibilityIdentifier: PocketIonAccessibilityID.ChatMenu.rename
-                ) {
-                    isChatMenuPopoverPresented = false
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(140))
-                        renameDraftTitle = navTitle
-                        isRenameAlertPresented = true
-                    }
-                }
-
-                if let forkStep = latestForkableStepForMenu {
-                    Menu {
-                        ForEach(ForkConversationResult.availableTargets(hasWorkspace: hasWorkspace), id: \.self) { target in
-                            Button {
-                                isChatMenuPopoverPresented = false
-                                Task { @MainActor in
-                                    try? await Task.sleep(for: .milliseconds(140))
-                                    store.forkConversation(fromStep: forkStep, target: target)
-                                }
-                            } label: {
-                                Label(
-                                    target == .newWorktree
-                                        ? lang.t("Fork in New Git Worktree", "在新的 Git Worktree 中分叉")
-                                        : lang.t("Fork in Current Folder", "在当前文件夹中分叉"),
-                                    systemImage: target == .newWorktree ? "arrow.triangle.branch" : "folder"
-                                )
-                            }
-                            .disabled(store.isForkingConversation)
-                        }
-                    } label: {
-                        HStack(spacing: PocketIonSpacing.s12) {
-                            Image(systemName: "arrow.triangle.branch")
-                                .font(.system(size: PocketIonMetrics.IconSize.row, weight: .medium))
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                                .frame(width: 22, height: 22)
-
-                            Text(lang.t("Fork", "分叉对话"))
-                                .pocketIonFont(.subhead, maxPointSize: 17)
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                                .lineLimit(1)
-
-                            Spacer(minLength: PocketIonSpacing.s8)
-
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .accessibilityHidden(true)
-                        }
-                        .padding(.horizontal, PocketIonSpacing.s14)
-                        .frame(maxWidth: .infinity, minHeight: PocketIonMetrics.minTouchTargetPt)
-                        .contentShape(Rectangle())
-                    }
-                    .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.fork)
-                }
-
-                chatMenuPopoverRow(
-                    title: isPinned ? lang.t("Unpin", "取消置顶") : lang.t("Pin", "置顶"),
-                    systemImage: isPinned ? "pin.slash" : "pin",
-                    accessibilityIdentifier: PocketIonAccessibilityID.ChatMenu.pin
-                ) {
-                    AntigravityHaptics.selection()
-                    isChatMenuPopoverPresented = false
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(140))
-                        store.togglePinCascade(targetCascadeId)
-                    }
-                }
-
-                chatMenuPopoverRow(
-                    title: isArchived ? lang.t("Unarchive", "取消归档") : lang.t("Archive", "归档"),
-                    systemImage: isArchived ? "tray.and.arrow.up" : "archivebox",
-                    accessibilityIdentifier: PocketIonAccessibilityID.ChatMenu.archive
-                ) {
-                    AntigravityHaptics.selection()
-                    isChatMenuPopoverPresented = false
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(140))
-                        store.setCascadeArchived(targetCascadeId, isArchived: !isArchived)
-                    }
-                }
-
-                PocketIonInsetDivider(leadingInset: 0)
-
-                // v3 Simple Group 3: Sync latest messages · Background Tasks & Swarm · Copy ID
-                chatMenuPopoverRow(
-                    title: lang.t("Sync latest messages", "同步最新消息"),
-                    systemImage: "arrow.clockwise",
-                    accessibilityIdentifier: PocketIonAccessibilityID.ChatMenu.syncLatest
-                ) {
-                    AntigravityHaptics.selection()
-                    isChatMenuPopoverPresented = false
-                    guard !targetCascadeId.isEmpty else { return }
-                    Task {
-                        await store.refreshStepsForCascade(targetCascadeId)
-                    }
-                }
-
-                chatMenuPopoverRow(
-                    title: lang.t("Background Tasks & Swarm", "后台任务与协作"),
-                    systemImage: "terminal",
-                    accessibilityIdentifier: PocketIonAccessibilityID.ChatMenu.activity
-                ) {
-                    isChatMenuPopoverPresented = false
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(140))
-                        store.presentedSheet = .activityCenter(initialTab: nil, initialTaskId: nil)
-                    }
-                }
-
-                chatMenuPopoverRow(
-                    title: lang.t("Copy ID", "复制 ID"),
-                    systemImage: "doc.on.doc",
-                    accessibilityIdentifier: PocketIonAccessibilityID.ChatMenu.copyId
-                ) {
-                    #if canImport(UIKit)
-                    UIPasteboard.general.string = targetCascadeId
-                    #endif
-                    AntigravityHaptics.selection()
-                    isChatMenuPopoverPresented = false
-                }
-            } else {
-                chatMenuPopoverRow(
-                    title: lang.t("Background Tasks & Swarm", "后台任务与协作"),
-                    systemImage: "terminal",
-                    accessibilityIdentifier: PocketIonAccessibilityID.ChatMenu.activity
-                ) {
-                    isChatMenuPopoverPresented = false
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(140))
-                        store.presentedSheet = .activityCenter(initialTab: nil, initialTaskId: nil)
-                    }
-                }
-            }
-        }
-        .padding(.vertical, PocketIonSpacing.s4)
-        .frame(minWidth: 248, idealWidth: 264, maxWidth: 288, alignment: .leading)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.popover)
-    }
-
-    private func chatMenuPopoverRow(
-        title: String,
-        systemImage: String,
-        accessibilityIdentifier: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: PocketIonSpacing.s12) {
-                Image(systemName: systemImage)
-                    .font(.system(size: PocketIonMetrics.IconSize.row, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .frame(width: 22, height: 22)
-
-                Text(title)
-                    .pocketIonFont(.subhead, maxPointSize: 17)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, PocketIonSpacing.s14)
-            .frame(maxWidth: .infinity, minHeight: PocketIonMetrics.minTouchTargetPt)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(accessibilityIdentifier)
-    }
-
-    @ViewBuilder
     private var chatOverflowMenuActions: some View {
         let isLiveOrPaired = store.hasPairedBackend || store.isLiveBackendConnected
         let diffCounts = resolvedMenuDiffCounts(isLiveOrPaired: isLiveOrPaired)
-        let hasDiffCounts = diffCounts.additions > 0 || diffCounts.deletions > 0
-        let artifactsTitle: String = {
-            let base = lang.t("Artifacts", "产物")
-            guard hasDiffCounts else { return base }
-            return "\(base) +\(diffCounts.additions) −\(diffCounts.deletions)"
-        }()
         let navTitle = activePendingDraft?.title
             ?? store.activeSummary.map { store.displayTitle(for: $0) }
             ?? (isLiveOrPaired ? lang.t("Conversation", "对话") : "Add rate limiter to /transfers")
         let targetCascadeId = activePendingDraft == nil ? store.activeCascadeId : ""
-        let isPinned = store.activeSummary?.isPinned ?? false
-        let isArchived = store.activeSummary?.isArchived ?? false
+        let hasPersistedConversation = !targetCascadeId.isEmpty
         let hasWorkspace: Bool = {
             if let ws = activeProjectWorkspace?.workspaceUri, !ws.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return true
@@ -4702,114 +4442,84 @@ public struct CascadeChatViewController: View {
             }
             return false
         }()
+        let forkStep = latestForkableStepForMenu
+        let forkTargets = ForkConversationResult.availableTargets(hasWorkspace: hasWorkspace)
+        let menuGroups = ConversationMenuModel.build(
+            surface: .chat,
+            conversation: store.activeSummary,
+            host: store.activeHost,
+            isRunningOverride: store.isCascadeStreaming,
+            additionsOverride: diffCounts.additions,
+            deletionsOverride: diffCounts.deletions,
+            hasForkableStep: forkStep != nil,
+            forkTargets: forkTargets,
+            isPersistedOverride: hasPersistedConversation,
+            showOverview: activePendingDraft == nil
+        )
 
-        // v3 Simple Group 1: Artifacts +N −M (first row)
-        Button {
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(140))
+        ConversationMenuView(
+            groups: menuGroups,
+            isChinese: lang == .zhHans,
+            onOverview: {
+                AntigravityHaptics.selection()
                 store.presentedSheet = .conversationOverview
-            }
-        } label: {
-            Label(artifactsTitle, systemImage: "plus.forwardslash.minus")
-        }
-        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.artifacts)
-
-        Divider()
-
-        // v3 Simple Group 2: Rename · Fork · Pin · Archive
-        Button {
-            renameDraftTitle = navTitle
-            isRenameAlertPresented = true
-        } label: {
-            Label(lang.t("Rename", "重命名"), systemImage: "pencil")
-        }
-        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.rename)
-
-        if let forkStep = latestForkableStepForMenu {
-            Menu {
-                ForEach(ForkConversationResult.availableTargets(hasWorkspace: hasWorkspace), id: \.self) { target in
-                    Button {
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(140))
-                            store.forkConversation(fromStep: forkStep, target: target)
-                        }
-                    } label: {
-                        Label(
-                            target == .newWorktree
-                                ? lang.t("Fork in New Git Worktree", "在新的 Git Worktree 中分叉")
-                                : lang.t("Fork in Current Folder", "在当前文件夹中分叉"),
-                            systemImage: target == .newWorktree ? "arrow.triangle.branch" : "folder"
-                        )
-                    }
-                    .disabled(store.isForkingConversation)
-                }
-            } label: {
-                Label(lang.t("Fork", "分叉对话"), systemImage: "arrow.triangle.branch")
-            }
-            .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.fork)
-        }
-
-        Button {
-            AntigravityHaptics.selection()
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(140))
+            },
+            onPinToggle: {
+                AntigravityHaptics.selection()
+                guard !targetCascadeId.isEmpty else { return }
                 store.togglePinCascade(targetCascadeId)
-            }
-        } label: {
-            Label(
-                isPinned ? lang.t("Unpin", "取消置顶") : lang.t("Pin", "置顶"),
-                systemImage: isPinned ? "pin.slash" : "pin"
-            )
-        }
-        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.pin)
-
-        Button {
-            AntigravityHaptics.selection()
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(140))
-                store.setCascadeArchived(targetCascadeId, isArchived: !isArchived)
-            }
-        } label: {
-            Label(
-                isArchived ? lang.t("Unarchive", "取消归档") : lang.t("Archive", "归档"),
-                systemImage: isArchived ? "tray.and.arrow.up" : "archivebox"
-            )
-        }
-        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.archive)
-
-        Divider()
-
-        // v3 Simple Group 3: Sync latest messages · Activity · Copy ID
-        Button {
-            AntigravityHaptics.selection()
-            guard !targetCascadeId.isEmpty else { return }
-            Task {
-                await store.refreshStepsForCascade(targetCascadeId)
-            }
-        } label: {
-            Label(lang.t("Sync latest messages", "同步最新消息"), systemImage: "arrow.clockwise")
-        }
-        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.syncLatest)
-
-        Button {
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(140))
+            },
+            onRename: {
+                renameDraftTitle = navTitle
+                isRenameAlertPresented = true
+            },
+            onFork: { target in
+                guard let forkStep, !store.isForkingConversation else { return }
+                store.forkConversation(fromStep: forkStep, target: target)
+            },
+            onExportSummary: {
+                guard !targetCascadeId.isEmpty else { return }
+                let summary = store.summaries.first(where: { $0.cascadeId == targetCascadeId })
+                let markdown = ConversationSummaryExportBuilder.markdown(
+                    for: summary,
+                    fallbackTitle: navTitle,
+                    projectName: activeProjectWorkspace?.name,
+                    language: lang,
+                    store: store
+                )
+                #if canImport(UIKit)
+                ConversationSummaryExportBuilder.presentShareSheet(markdown: markdown)
+                #endif
+            },
+            onSyncLatest: {
+                AntigravityHaptics.selection()
+                guard !targetCascadeId.isEmpty else { return }
+                Task { @MainActor in
+                    await store.syncLatestMessagesWithFeedback(targetCascadeId)
+                }
+            },
+            onBackgroundTasks: {
+                AntigravityHaptics.selection()
                 store.presentedSheet = .activityCenter(initialTab: nil, initialTaskId: nil)
+            },
+            onCopyID: {
+                guard !targetCascadeId.isEmpty else { return }
+                #if canImport(UIKit)
+                UIPasteboard.general.string = targetCascadeId
+                #endif
+                AntigravityHaptics.selection()
+                store.notifyConversationIdCopied(targetCascadeId)
+            },
+            onArchiveToggle: {
+                AntigravityHaptics.selection()
+                guard !targetCascadeId.isEmpty else { return }
+                let isArchived = store.activeSummary?.isArchived ?? false
+                store.setCascadeArchived(targetCascadeId, isArchived: !isArchived)
+            },
+            onDelete: {
+                isDeleteAlertPresented = true
             }
-        } label: {
-            Label(lang.t("Background Tasks & Swarm", "后台任务与协作"), systemImage: "terminal")
-        }
-        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.activity)
-
-        Button {
-            #if canImport(UIKit)
-            UIPasteboard.general.string = targetCascadeId
-            #endif
-            AntigravityHaptics.selection()
-        } label: {
-            Label(lang.t("Copy ID", "复制 ID"), systemImage: "doc.on.doc")
-        }
-        .accessibilityIdentifier(PocketIonAccessibilityID.ChatMenu.copyId)
+        )
     }
 
     // MARK: - Above-Composer Status Strip

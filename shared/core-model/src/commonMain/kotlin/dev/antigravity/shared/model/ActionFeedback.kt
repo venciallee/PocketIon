@@ -1,0 +1,198 @@
+package dev.antigravity.shared.model
+
+public enum class ActionFeedbackKind {
+    PIN,
+    UNPIN,
+    ARCHIVE,
+    UNARCHIVE,
+    SYNC,
+    COPY_ID,
+    GENERAL,
+}
+
+public enum class ActionFeedbackTone {
+    NEUTRAL,
+    PROGRESS,
+    SUCCESS,
+    ERROR,
+}
+
+public data class ActionFeedbackAction(
+    public val id: String,
+    public val labelEn: String,
+    public val labelZh: String,
+) {
+    public fun localizedLabel(isChinese: Boolean): String = if (isChinese) labelZh else labelEn
+}
+
+/**
+ * App-level transient result toast payload.
+ * One toast is displayed at a time; auto-dismiss is 2000ms without an action or 4000ms with an action.
+ * Progress toasts (`tone == ActionFeedbackTone.PROGRESS`) remain until replaced or dismissed.
+ */
+public data class ActionFeedback(
+    public val id: String,
+    public val kind: ActionFeedbackKind,
+    public val textEn: String,
+    public val textZh: String,
+    public val action: ActionFeedbackAction? = null,
+    public val tone: ActionFeedbackTone = ActionFeedbackTone.NEUTRAL,
+    public val autoDismissMs: Long? = defaultAutoDismissMs(tone = tone, hasAction = action != null),
+) {
+    public fun localizedText(isChinese: Boolean): String = if (isChinese) textZh else textEn
+
+    public companion object {
+        public const val PENDING_SPINNER_DELAY_MS: Long = 600L
+        public const val AUTO_DISMISS_NO_ACTION_MS: Long = 2000L
+        public const val AUTO_DISMISS_WITH_ACTION_MS: Long = 4000L
+
+        public fun defaultAutoDismissMs(tone: ActionFeedbackTone, hasAction: Boolean): Long? {
+            if (tone == ActionFeedbackTone.PROGRESS) return null
+            return if (hasAction) AUTO_DISMISS_WITH_ACTION_MS else AUTO_DISMISS_NO_ACTION_MS
+        }
+
+        public fun resolveFailureReason(
+            hostName: String?,
+            isHostOffline: Boolean,
+            isMethodUnimplemented: Boolean,
+        ): Pair<String, String> {
+            if (isHostOffline) {
+                val trimmed = hostName?.trim().orEmpty()
+                return if (trimmed.isNotEmpty()) {
+                    "$trimmed is offline" to "$trimmed 已离线"
+                } else {
+                    "Host is offline" to "主机已离线"
+                }
+            }
+            if (isMethodUnimplemented) {
+                return "Needs a newer Antigravity" to "需要更新版 Antigravity"
+            }
+            return "Try again" to "请重试"
+        }
+
+        public fun pendingPin(id: String, isPinning: Boolean): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = if (isPinning) ActionFeedbackKind.PIN else ActionFeedbackKind.UNPIN,
+            textEn = if (isPinning) "Pinning\u2026" else "Unpinning\u2026",
+            textZh = if (isPinning) "正在置顶\u2026" else "正在取消置顶\u2026",
+            tone = ActionFeedbackTone.PROGRESS,
+        )
+
+        public fun confirmedPin(id: String, isPinned: Boolean): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = if (isPinned) ActionFeedbackKind.PIN else ActionFeedbackKind.UNPIN,
+            textEn = if (isPinned) "Pinned to the top" else "Unpinned",
+            textZh = if (isPinned) "已置顶" else "已取消置顶",
+            tone = ActionFeedbackTone.SUCCESS,
+        )
+
+        public fun failedPin(
+            id: String,
+            isPinning: Boolean,
+            reasonEn: String,
+            reasonZh: String,
+            retryActionId: String = "retry_pin",
+        ): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = if (isPinning) ActionFeedbackKind.PIN else ActionFeedbackKind.UNPIN,
+            textEn = if (isPinning) "Couldn't pin \u00B7 $reasonEn" else "Couldn't unpin \u00B7 $reasonEn",
+            textZh = if (isPinning) "置顶失败 \u00B7 $reasonZh" else "取消置顶失败 \u00B7 $reasonZh",
+            action = ActionFeedbackAction(
+                id = retryActionId,
+                labelEn = "Try again",
+                labelZh = "重试",
+            ),
+            tone = ActionFeedbackTone.ERROR,
+        )
+
+        public fun pendingArchive(id: String, isArchiving: Boolean): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = if (isArchiving) ActionFeedbackKind.ARCHIVE else ActionFeedbackKind.UNARCHIVE,
+            textEn = if (isArchiving) "Archiving\u2026" else "Unarchiving\u2026",
+            textZh = if (isArchiving) "正在归档\u2026" else "正在取消归档\u2026",
+            tone = ActionFeedbackTone.PROGRESS,
+        )
+
+        public fun confirmedArchive(
+            id: String,
+            isArchived: Boolean,
+            undoActionId: String = "undo_archive",
+        ): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = if (isArchived) ActionFeedbackKind.ARCHIVE else ActionFeedbackKind.UNARCHIVE,
+            textEn = if (isArchived) "Archived" else "Moved back to the list",
+            textZh = if (isArchived) "已归档" else "已移回列表",
+            action = if (isArchived) {
+                ActionFeedbackAction(
+                    id = undoActionId,
+                    labelEn = "Undo",
+                    labelZh = "撤销",
+                )
+            } else {
+                null
+            },
+            tone = ActionFeedbackTone.SUCCESS,
+        )
+
+        public fun failedArchive(
+            id: String,
+            isArchiving: Boolean,
+            reasonEn: String,
+            reasonZh: String,
+            retryActionId: String = "retry_archive",
+        ): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = if (isArchiving) ActionFeedbackKind.ARCHIVE else ActionFeedbackKind.UNARCHIVE,
+            textEn = if (isArchiving) "Couldn't archive \u00B7 $reasonEn" else "Couldn't unarchive \u00B7 $reasonEn",
+            textZh = if (isArchiving) "归档失败 \u00B7 $reasonZh" else "取消归档失败 \u00B7 $reasonZh",
+            action = ActionFeedbackAction(
+                id = retryActionId,
+                labelEn = "Try again",
+                labelZh = "重试",
+            ),
+            tone = ActionFeedbackTone.ERROR,
+        )
+
+        public fun syncing(id: String): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = ActionFeedbackKind.SYNC,
+            textEn = "Syncing\u2026",
+            textZh = "正在同步\u2026",
+            tone = ActionFeedbackTone.PROGRESS,
+        )
+
+        public fun upToDate(id: String): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = ActionFeedbackKind.SYNC,
+            textEn = "Up to date",
+            textZh = "已是最新",
+            tone = ActionFeedbackTone.SUCCESS,
+        )
+
+        public fun failedSync(
+            id: String,
+            reasonEn: String,
+            reasonZh: String,
+            retryActionId: String = "retry_sync",
+        ): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = ActionFeedbackKind.SYNC,
+            textEn = "Couldn't sync \u00B7 $reasonEn",
+            textZh = "同步失败 \u00B7 $reasonZh",
+            action = ActionFeedbackAction(
+                id = retryActionId,
+                labelEn = "Try again",
+                labelZh = "重试",
+            ),
+            tone = ActionFeedbackTone.ERROR,
+        )
+
+        public fun idCopied(id: String): ActionFeedback = ActionFeedback(
+            id = id,
+            kind = ActionFeedbackKind.COPY_ID,
+            textEn = "ID copied",
+            textZh = "已复制 ID",
+            tone = ActionFeedbackTone.SUCCESS,
+        )
+    }
+}

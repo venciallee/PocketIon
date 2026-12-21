@@ -268,36 +268,38 @@ public struct AutomationDetailView: View {
     @ViewBuilder
     private func automationOverflowMenuActions(for item: AutomationItem) -> some View {
         let paused = isPaused(item)
-        Button {
-            if paused {
-                store.resumeAutomation(item.id)
-            } else {
-                store.pauseAutomation(item.id)
-            }
-        } label: {
-            Label(
-                paused ? lang.t("Resume", "恢复") : lang.t("Pause", "暂停"),
-                systemImage: paused ? "play.circle" : "pause.circle"
-            )
-        }
-        .accessibilityIdentifier("toolbar-pause-automation")
-
-        if item.section == .alwaysOn {
+        Section {
             Button {
-                store.restartAutomation(item.id)
+                if paused {
+                    store.resumeAutomation(item.id)
+                } else {
+                    store.pauseAutomation(item.id)
+                }
             } label: {
-                Label(lang.t("Restart", "重启"), systemImage: "arrow.clockwise")
+                Label(
+                    paused ? lang.t("Resume", "恢复") : lang.t("Pause", "暂停"),
+                    systemImage: paused ? "play.circle" : "pause.circle"
+                )
+            }
+            .accessibilityIdentifier("toolbar-pause-automation")
+
+            if item.section == .alwaysOn {
+                Button {
+                    store.restartAutomation(item.id)
+                } label: {
+                    Label(lang.t("Restart", "重启"), systemImage: "arrow.clockwise")
+                }
             }
         }
 
-        Divider()
-
-        Button(role: .destructive) {
-            isShowingDeleteConfirm = true
-        } label: {
-            Label(lang.t("Delete", "删除"), systemImage: "trash")
+        Section {
+            Button(role: .destructive) {
+                isShowingDeleteConfirm = true
+            } label: {
+                Label(lang.t("Delete", "删除"), systemImage: "trash")
+            }
+            .accessibilityIdentifier("toolbar-delete-automation")
         }
-        .accessibilityIdentifier("toolbar-delete-automation")
     }
 
     private func topNavBar(for item: AutomationItem) -> some View {

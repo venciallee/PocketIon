@@ -343,104 +343,121 @@ public struct ConversationContextPreviewMenu: View {
         )
     }
 
-    // MARK: - Board 023 Floating Glass Context Menu (250pt, r=22pt, 46pt rows, trailing icons)
+    // MARK: - Floating Glass Context Menu (250pt, r=22pt, leading icons, hairline group dividers)
 
     private var contextActionMenuCard: some View {
-        VStack(spacing: 0) {
-            menuRowButton(
-                title: isPinned ? lang.t("Unpin", "取消置顶") : lang.t("Pin", "置顶"),
-                symbol: isPinned ? "pin.slash" : "pin",
-                isDestructive: false,
-                accessibilityId: "menu-action-pin"
-            ) {
-                store.togglePinCascade(targetCascadeId)
-                onDismiss?()
-            }
-
-            hairline
-
-            menuRowButton(
-                title: lang.t("Rename", "重命名"),
-                symbol: "pencil",
-                isDestructive: false,
-                accessibilityId: "menu-action-rename"
-            ) {
-                renameDraftTitle = targetTitle
-                isRenameAlertPresented = true
-            }
-
-            hairline
-
-            menuRowButton(
-                title: isUnread ? lang.t("Mark as read", "标为已读") : lang.t("Mark as unread", "标为未读"),
-                symbol: "circle.inset.filled",
-                isDestructive: false,
-                accessibilityId: "menu-action-unread"
-            ) {
-                store.toggleUnreadCascade(targetCascadeId)
-                onDismiss?()
-            }
-
-            hairline
-
-            ShareLink(item: exportMarkdown) {
-                HStack(spacing: PocketIonSpacing.s12) {
-                    Text(lang.t("Export summary", "导出摘要"))
-                        .pocketIonFont(.callout, maxPointSize: 19)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-                    Spacer()
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: PocketIonMetrics.IconSize.row - 2, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .accessibilityHidden(true)
+        let menuGroups = ConversationMenuModel.build(
+            surface: .list,
+            conversation: targetSummary,
+            host: store.activeHost,
+            isRunningOverride: isActive,
+            isPersistedOverride: !targetCascadeId.isEmpty
+        )
+        return VStack(spacing: 0) {
+            ForEach(Array(menuGroups.enumerated()), id: \.element.id) { groupIdx, group in
+                if groupIdx > 0 {
+                    hairline
                 }
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .frame(minHeight: 46)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.78))
-            .accessibilityIdentifier("menu-action-export")
-
-            if isActive {
-                hairline
-
-                menuRowButton(
-                    title: lang.t("Stop", "停止"),
-                    symbol: "stop.circle",
-                    isDestructive: false,
-                    accessibilityId: "menu-action-stop"
-                ) {
-                    store.stopCascadeStreaming(targetCascadeId)
-                    onDismiss?()
+                ForEach(group.items) { item in
+                    if item.id == .exportSummary {
+                        ShareLink(item: exportMarkdown) {
+                            HStack(spacing: PocketIonSpacing.s12) {
+                                Image(systemName: item.iconKey.sfSymbolName)
+                                    .font(.system(size: PocketIonMetrics.IconSize.row - 2, weight: .medium))
+                                    .foregroundStyle(AntigravityTheme.inkReading)
+                                    .frame(width: 20, alignment: .center)
+                                    .accessibilityHidden(true)
+                                Text(item.localizedLabel(isChinese: lang == .zhHans))
+                                    .pocketIonFont(.callout, maxPointSize: 19)
+                                    .foregroundStyle(AntigravityTheme.inkReading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .multilineTextAlignment(.leading)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, PocketIonSpacing.s16)
+                            .padding(.vertical, PocketIonSpacing.s10)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.78))
+                        .accessibilityIdentifier("menu-action-export")
+                    } else {
+                        menuRowButton(
+                            title: item.localizedLabel(isChinese: lang == .zhHans),
+                            symbol: item.iconKey.sfSymbolName,
+                            isDestructive: item.isDestructive,
+                            accessibilityId: contextMenuAccessibilityId(for: item.id)
+                        ) {
+                            handleContextMenuAction(item.id)
+                        }
+                    }
                 }
-            }
-
-            hairline
-
-            menuRowButton(
-                title: isArchived ? lang.t("Unarchive", "取消归档") : lang.t("Archive", "归档"),
-                symbol: isArchived ? "tray.and.arrow.up" : "archivebox",
-                isDestructive: false,
-                accessibilityId: "menu-action-archive"
-            ) {
-                store.setCascadeArchived(targetCascadeId, isArchived: !isArchived)
-                onDismiss?()
-            }
-
-            hairline
-
-            menuRowButton(
-                title: lang.t("Delete", "删除"),
-                symbol: "trash",
-                isDestructive: true,
-                accessibilityId: "menu-action-delete"
-            ) {
-                isDeleteConfirmPresented = true
             }
         }
         .frame(width: 250)
         .antigravityLiquidGlassPopover(cornerRadius: PocketIonRadii.popover)
+        .contextMenu {
+            ConversationMenuView(
+                groups: menuGroups,
+                isChinese: lang == .zhHans,
+                onStop: { handleContextMenuAction(.stop) },
+                onPinToggle: { handleContextMenuAction(.pinToggle) },
+                onUnreadToggle: { handleContextMenuAction(.unreadToggle) },
+                onRename: { handleContextMenuAction(.rename) },
+                onExportSummary: { handleContextMenuAction(.exportSummary) },
+                onCopyID: { handleContextMenuAction(.copyID) },
+                onArchiveToggle: { handleContextMenuAction(.archiveToggle) },
+                onDelete: { handleContextMenuAction(.delete) }
+            )
+        }
+    }
+
+    private func contextMenuAccessibilityId(for id: ConversationMenuItemID) -> String {
+        switch id {
+        case .stop: return "menu-action-stop"
+        case .pinToggle: return "menu-action-pin"
+        case .unreadToggle: return "menu-action-unread"
+        case .rename: return "menu-action-rename"
+        case .exportSummary: return "menu-action-export"
+        case .copyID: return "menu-action-copy-id"
+        case .archiveToggle: return "menu-action-archive"
+        case .delete: return "menu-action-delete"
+        default: return "menu-action-\(id.rawValue)"
+        }
+    }
+
+    private func handleContextMenuAction(_ id: ConversationMenuItemID) {
+        switch id {
+        case .stop:
+            store.stopCascadeStreaming(targetCascadeId)
+            onDismiss?()
+        case .pinToggle:
+            store.togglePinCascade(targetCascadeId)
+            onDismiss?()
+        case .unreadToggle:
+            store.toggleUnreadCascade(targetCascadeId)
+            onDismiss?()
+        case .rename:
+            renameDraftTitle = targetTitle
+            isRenameAlertPresented = true
+        case .exportSummary:
+            #if canImport(UIKit)
+            ConversationSummaryExportBuilder.presentShareSheet(markdown: exportMarkdown)
+            #endif
+        case .copyID:
+            #if canImport(UIKit)
+            UIPasteboard.general.string = targetCascadeId
+            #endif
+            store.notifyConversationIdCopied(targetCascadeId)
+            onDismiss?()
+        case .archiveToggle:
+            store.setCascadeArchived(targetCascadeId, isArchived: !isArchived)
+            onDismiss?()
+        case .delete:
+            isDeleteConfirmPresented = true
+        default:
+            break
+        }
     }
 
     private var hairline: some View {
@@ -467,18 +484,21 @@ public struct ConversationContextPreviewMenu: View {
             action()
         } label: {
             HStack(spacing: PocketIonSpacing.s12) {
-                Text(title)
-                    .pocketIonFont(.callout, maxPointSize: 19)
-                    .foregroundStyle(fg)
-                    .lineLimit(1)
-                Spacer()
                 Image(systemName: symbol)
                     .font(.system(size: PocketIonMetrics.IconSize.row - 2, weight: .medium))
                     .foregroundStyle(fg)
+                    .frame(width: 20, alignment: .center)
                     .accessibilityHidden(true)
+                Text(title)
+                    .pocketIonFont(.callout, maxPointSize: 19)
+                    .foregroundStyle(fg)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, PocketIonSpacing.s16)
-            .frame(minHeight: 46)
+            .padding(.vertical, PocketIonSpacing.s10)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.78))
