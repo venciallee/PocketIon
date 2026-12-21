@@ -1012,7 +1012,7 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
         )
         defer { store.suspendNetworkingForBackground() }
 
-        var now = Date(timeIntervalSince1970: 1_700_000_000)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
         store.acknowledgedApprovalClock = { now }
 
         let cid = "cas-home-summary-hold"
@@ -1119,5 +1119,109 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
         XCTAssertFalse(store.isRunningConversationStale(runningSummary))
         store.kmpDisplayStatusByHost = [hostId: .stale]
         XCTAssertTrue(store.isRunningConversationStale(runningSummary))
+    }
+
+    func testAuthoritativeKmpClearedApprovalUpdatesHomeImmediatelyAndBatchApproveReconcilesAlreadyResolvedStep() async throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let engine = ApprovalRetryTestKmpEngineDouble()
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: dir),
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        defer { store.suspendNetworkingForBackground() }
+
+        let hostId = "host-kmp-pc-clear"
+        let cid = "cas-kmp-pc-clear-1"
+        let waitingStep = makeWaitingCommandStep(cascadeId: cid, stepIndex: 10)
+        let existingWaiting = CascadeSummary(
+            cascadeId: cid,
+            title: "PC Approved Task",
+            projectSlug: "sample-repo",
+            workspaceUri: "file:///Users/dev/sample-repo",
+            branchName: "main",
+            status: .waiting,
+            stepCount: 11,
+            updatedAt: Date(),
+            relativeTimeLabel: "now",
+            statusSubtitle: "Waiting for approval",
+            pendingInteractionTitle: "make build",
+            originInstanceUuid: hostId,
+            originHostName: "Demo-Mac",
+            pendingWaitingSteps: [waitingStep]
+        )
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.summaries = [existingWaiting]
+        store.stepConfirmedWaitingCascadeIds.insert(cid)
+        store.approvalSyncCoordinator.onSummaryBatchReceived(hostId: hostId, summaries: [existingWaiting])
+
+        // KMP authoritatively verified Desktop resolved step 10 and emitted IN_PROGRESS with empty waiting steps.
+        let kmpCleared = CascadeSummary(
+            cascadeId: cid,
+            title: "PC Approved Task",
+            projectSlug: "sample-repo",
+            workspaceUri: "file:///Users/dev/sample-repo",
+            branchName: "main",
+            status: .inProgress,
+            stepCount: 12,
+            updatedAt: Date().addingTimeInterval(2),
+            relativeTimeLabel: "now",
+            statusSubtitle: "Working…",
+            pendingInteractionTitle: nil,
+            originInstanceUuid: hostId,
+            originHostName: "Demo-Mac",
+            pendingWaitingSteps: []
+        )
+        var merged = kmpCleared
+        store.applyApprovalPreservingSummaryMerge(
+            existing: existingWaiting,
+            merged: &merged,
+            incoming: kmpCleared,
+            stepCountAdvanced: true,
+            timestampAdvanced: true,
+            fromAuthoritativeKmp: true
+        )
+        store.summaries = [merged]
+        XCTAssertEqual(merged.status, .inProgress, "Authoritative KMP non-waiting summary must immediately clear Home Needs you")
+        XCTAssertTrue(merged.pendingWaitingSteps.isEmpty)
+        XCTAssertTrue(
+            store.waitingApprovalSummaries(for: .localHost(id: hostId, name: "Demo-Mac")).isEmpty,
+            "Cleared KMP approval must also reconcile Swift local ApprovalSyncCoordinator mirror"
+        )
+
+        // Part 2: Batch approval on a stale card already resolved on Desktop reconciles cleanly as .approved (0 writes).
+        let cid2 = "cas-kmp-batch-stale-2"
+        let staleStep = makeWaitingCommandStep(cascadeId: cid2, stepIndex: 5)
+        let staleSummary = CascadeSummary(
+            cascadeId: cid2,
+            title: "Stale Command Approval",
+            projectSlug: "sample-repo",
+            workspaceUri: "file:///Users/dev/sample-repo",
+            branchName: "main",
+            status: .waiting,
+            stepCount: 6,
+            updatedAt: Date(),
+            relativeTimeLabel: "now",
+            statusSubtitle: "Waiting",
+            pendingInteractionTitle: "make build",
+            originInstanceUuid: hostId,
+            originHostName: "Demo-Mac",
+            pendingWaitingSteps: [staleStep]
+        )
+        store.summaries = [staleSummary]
+        store.stepsByCascadeId[cid2] = [staleStep]
+        var doneStep = staleStep
+        doneStep.status = .done
+        await engine.setNextResult(steps: [doneStep])
+        let target = BatchApprovalTarget(cascadeId: cid2, expectedStepIndex: 5, expectedCommandPreview: "")
+        let outcome = await store.resolveBatchApprovalItem(target)
+        XCTAssertEqual(outcome, .approved, "Already-resolved Desktop step should reconcile cleanly instead of failing with .changed")
+        let writes = await engine.writeCount
+        XCTAssertEqual(writes, 0, "Must not dispatch write RPC when live step is already resolved")
+        XCTAssertEqual(store.summaries.first(where: { $0.cascadeId == cid2 })?.status, .inProgress)
     }
 }

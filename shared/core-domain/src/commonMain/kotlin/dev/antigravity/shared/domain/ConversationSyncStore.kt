@@ -1951,6 +1951,7 @@ public class ConversationSyncStore(
         val effectiveHostId = worker?.originInstanceUuid ?: existingSummaryBefore?.originInstanceUuid?.takeIf { it.isNotBlank() }
             ?: if (isCloudHint || existingSummaryBefore?.isCloud == true) "cloud" else host?.instanceId?.takeIf { it.isNotBlank() } ?: "default-host"
         val totalStepHint = maxOf(existingSummaryBefore?.stepCount ?: 0, effectiveEnd)
+        val wasTrackedWaitingBefore = approvalSyncCoordinator?.hasPendingApproval(cascadeId = cascadeId, hostId = effectiveHostId) == true
         if (steps.isNotEmpty()) {
             approvalSyncCoordinator?.onStepPageReceived(
                 hostId = effectiveHostId,
@@ -1988,9 +1989,10 @@ public class ConversationSyncStore(
         }
         val coversKnownTail = isSnapshotComplete || (totalStepHint > 0 && effectiveEnd >= totalStepHint)
         val stillTrackedWaiting = approvalSyncCoordinator?.hasPendingApproval(cascadeId = cascadeId, hostId = effectiveHostId) == true
+        val verifiedResolvedBySlice = coversKnownTail || (wasTrackedWaitingBefore && !stillTrackedWaiting)
         if (waitingStep != null) {
             stepConfirmedWaitingCascadeIds.update { it + cascadeId }
-        } else if (steps.isNotEmpty() && coversKnownTail && !stillTrackedWaiting) {
+        } else if (steps.isNotEmpty() && verifiedResolvedBySlice && !stillTrackedWaiting) {
             clearStepConfirmedWaiting(cascadeId)
         }
         var changed = false
@@ -2053,17 +2055,27 @@ public class ConversationSyncStore(
                 waitingStep != null || stillTrackedWaiting -> CortexStepStatus.WAITING
                 (current.status == CortexStepStatus.WAITING || current.status == CortexStepStatus.BLOCKED) &&
                     steps.isNotEmpty() &&
-                    coversKnownTail &&
-                    !stillTrackedWaiting &&
-                    (terminalTurnStatus == CortexStepStatus.DONE ||
-                        terminalTurnStatus == CortexStepStatus.ERROR ||
-                        terminalTurnStatus == CortexStepStatus.CANCELLED) -> terminalTurnStatus
+                    verifiedResolvedBySlice &&
+                    !stillTrackedWaiting -> when (terminalTurnStatus) {
+                    CortexStepStatus.DONE,
+                    CortexStepStatus.ERROR,
+                    CortexStepStatus.CANCELLED -> terminalTurnStatus
+                    else -> CortexStepStatus.IN_PROGRESS
+                }
                 else -> current.status
             }
             val nextPendingTitle = when {
                 nextStatus == CortexStepStatus.WAITING || nextStatus == CortexStepStatus.BLOCKED ->
                     hydratedWaitingTitle ?: current.pendingInteractionTitle
                 else -> null
+            }
+            val nextPendingWaitingSteps = when {
+                nextStatus != CortexStepStatus.WAITING && nextStatus != CortexStepStatus.BLOCKED -> emptyList()
+                else -> current.pendingWaitingSteps
+            }
+            val nextBlockedSubagentCount = when {
+                nextStatus != CortexStepStatus.WAITING && nextStatus != CortexStepStatus.BLOCKED -> 0
+                else -> current.blockedSubagentCount
             }
             val nextUnread = if (nextStatus == CortexStepStatus.WAITING && activeViewedCascadeId.value != canonicalId) {
                 true
@@ -2075,6 +2087,8 @@ public class ConversationSyncStore(
                 canonicalId != current.cascadeId ||
                 nextStatus != current.status ||
                 nextPendingTitle != current.pendingInteractionTitle ||
+                nextPendingWaitingSteps != current.pendingWaitingSteps ||
+                nextBlockedSubagentCount != current.blockedSubagentCount ||
                 nextUnread != current.isUnread
             ) {
                 changed = true
@@ -2091,6 +2105,8 @@ public class ConversationSyncStore(
                     totalSteps = maxOf(current.totalSteps, nextStepCount),
                     isUnread = nextUnread,
                     pendingInteractionTitle = nextPendingTitle,
+                    pendingWaitingSteps = nextPendingWaitingSteps,
+                    blockedSubagentCount = nextBlockedSubagentCount,
                     statusSubtitle = JsonStepAndSummaryDecoder.buildLiveStatusSubtitle(
                         status = nextStatus,
                         stepCount = nextStepCount,

@@ -882,6 +882,7 @@ public struct AgentsHomeViewController: View {
                         .accessibilityIdentifier("btn-see-all-approvals")
                 }
             }
+            .clipped()
             .animation(
                 reduceMotion ? nil : .easeInOut(duration: 0.25),
                 value: visibleItems.map(\.cascadeId)

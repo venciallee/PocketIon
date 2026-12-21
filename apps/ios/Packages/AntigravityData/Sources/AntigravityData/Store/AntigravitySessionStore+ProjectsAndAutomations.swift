@@ -1340,7 +1340,8 @@ extension AntigravitySessionStore {
                         merged: &copy,
                         incoming: remote,
                         stepCountAdvanced: stepCountAdvanced,
-                        timestampAdvanced: timestampAdvanced
+                        timestampAdvanced: timestampAdvanced,
+                        fromAuthoritativeKmp: kmpEngine != nil
                     )
                     if let optimisticExpiry = optimisticActiveUntilByCascadeId[copy.cascadeId],
                        optimisticExpiry > now,
