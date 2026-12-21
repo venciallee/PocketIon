@@ -537,20 +537,22 @@ extension AntigravitySessionStore {
         activeCascadeId = optimisticId
         let resolvedProjectSlug = summaries.first(where: { $0.cascadeId == optimisticId })?.projectSlug ?? effectiveSlug
         selectHomeProject(resolvedProjectSlug, workspaceUri: workspaceUri)
-        activeRoute = .cascadeChat(optimisticId)
 
         // When launched with an initial prompt or attachment (e.g. Home composer send), dispatch
-        // synchronously through a single `sendCurrentDraft` transaction so the user message bubble
-        // appears immediately (never flashing an empty `Ready for Prompt` / `Host Offline` card with
-        // a Stop button) and `StartCascade` + `SendUserCascadeMessage` execute exactly once.
+        // synchronously through a single `sendCurrentDraft` transaction BEFORE switching `activeRoute`
+        // so the user message bubble is already populated on Frame 0 (never flashing an empty/loading
+        // card before the sent message appears) and `StartCascade` + `SendUserCascadeMessage` execute once.
         if hasInitialPayload {
             withSuppressedDraftPersistence {
                 composerDraftText = initialPrompt ?? ""
             }
             composerAttachments = initialAttachments
             sendCurrentDraft(bypassStreamingQueue: true, skipUpgradeWait: true)
+            activeRoute = .cascadeChat(activeCascadeId)
             return optimisticId
         }
+
+        activeRoute = .cascadeChat(optimisticId)
 
         // Keep empty drafts lazy (`cas-*`) for both Local and Cloud projects until the user submits
         // their first prompt/attachment, matching Android `createLocalDraftConversation` so opening

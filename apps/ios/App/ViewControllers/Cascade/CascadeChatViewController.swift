@@ -371,8 +371,12 @@ public struct CascadeChatViewController: View {
                 && steps.contains(where: \.hasRenderableChatContent)) {
             return false
         }
-        return (steps.first?.stepIndex ?? 0) > 0
-            || steps.allSatisfy { $0.type == .userInput }
+        if (steps.first?.stepIndex ?? 0) > 0 {
+            return true
+        }
+        return steps.allSatisfy { $0.type == .userInput }
+            && !store.isCascadeStreaming
+            && !store.isSendingActiveMessage
     }
 
     private var hasUnloadedServerHistoryPrefix: Bool {

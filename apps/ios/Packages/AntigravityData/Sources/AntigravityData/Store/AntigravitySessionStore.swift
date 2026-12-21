@@ -3537,11 +3537,14 @@ public final class AntigravitySessionStore {
                 let hasRenderable = normalizedMergedSteps.contains(where: \.hasRenderableChatContent)
                 let isSparseUserOnlyTail = (normalizedMergedSteps.first?.stepIndex ?? 0) > 0
                     && normalizedMergedSteps.allSatisfy { $0.type == .userInput }
+                let hasActiveOptimisticSend = (self.optimisticActiveUntilByCascadeId[cid].map { $0 > Date() } ?? false)
+                    || self.hasPendingOptimisticUserTurn(for: cid)
+                    || self.hasInFlightSend(for: cid)
                 let isIncompletePartialSlice = !update.isSnapshotComplete
                     && (!hasReadable
                         && !hasRenderable
                         || isSparseUserOnlyTail
-                        || CascadeStep.hasUnansweredLatestUserTurn(in: normalizedMergedSteps))
+                        || (CascadeStep.hasUnansweredLatestUserTurn(in: normalizedMergedSteps) && !hasActiveOptimisticSend))
                 if !isIncompletePartialSlice {
                     if self.isLoadingSteps {
                         self.isLoadingSteps = false

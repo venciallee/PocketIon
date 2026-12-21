@@ -5734,6 +5734,7 @@ public class AntigravityCoreCoordinator(
             var lastEmittedPartialSteps: List<CascadeStep>? = null
             var didEmitPartial = false
             recordChatOpenStage(cascadeId, "sync")
+            val isWithinOptimisticSendWindow = (optimisticSendActiveUntilMsByCascadeId.value[cascadeId] ?: 0L) > currentTimeMillis()
             val steps = chatStore.syncSteps(
                 client = client,
                 cascadeId = cascadeId,
@@ -5748,6 +5749,7 @@ public class AntigravityCoreCoordinator(
                 preferTailOnly = preferTailOnly,
                 allowFullHistory = allowFullHistory,
                 showLatestSyncIndicator = showLatestSyncIndicator,
+                isWithinOptimisticSendWindow = isWithinOptimisticSendWindow,
                 suppressTransientTimeoutBanner = conversationSyncStore.state.value.isStreamHealthy,
                 deadlineBudget = firstOpenBudget,
                 stepCountKnowledge = stepCountKnowledge,
@@ -7159,8 +7161,9 @@ public class AntigravityCoreCoordinator(
         } else {
             workspaceUri
         }
+        val interactiveCascadeId = cascadeId.takeIf { it.isNotBlank() }
+        activeInteractiveRequestCount.update { it + 1 }
         val outcome = try {
-            withInteractivePriority(cascadeId.takeIf { it.isNotBlank() }) {
             chatStore.sendMessageWithDeferredClient(
             client = immediateClient,
             cascadeId = cascadeId,
@@ -7252,9 +7255,15 @@ public class AntigravityCoreCoordinator(
             draftPermissionOverrideToSync = pendingDraftPermissionOverride,
             resolveClient = if (shouldAwaitClient) ({ awaitActiveClientIfConnecting() }) else null,
             isDeviceNetworkReachableProvider = { connectionStore.state.value.isDeviceNetworkReachable },
+            onBeforeNetworkDispatch = {
+                preemptNonTargetPreloads(
+                    keepCascadeId = interactiveCascadeId,
+                    targetCascadeId = interactiveCascadeId,
+                )
+            },
         )
-            }
         } finally {
+            activeInteractiveRequestCount.update { (it - 1).coerceAtLeast(0) }
             if (!effectiveIsCloud) {
                 activeLocalSendCount.update { (it - 1).coerceAtLeast(0) }
             }

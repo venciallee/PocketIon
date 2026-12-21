@@ -12391,6 +12391,147 @@ class CoreDomainStoreTest {
             "Synced main step and summary waiting step must deduplicate to a single approval",
         )
     }
+
+    @Test
+    fun sendingMessageNeverFlashesLoadingStateAcrossHomeDraftAndPostSendSync() = runTest {
+        withContext(Dispatchers.Default) {
+            val sendGate = CompletableDeferred<Unit>()
+            val syncStarted = CompletableDeferred<Unit>()
+            val syncGate = CompletableDeferred<Unit>()
+            val serverCascadeId = "77777777-8888-9999-aaaa-bbbbbbbbbbbb"
+            val engine = MockEngine { request ->
+                when {
+                    request.url.encodedPath.endsWith("StartCascade") -> {
+                        sendGate.await()
+                        respond(
+                            content = """{"cascadeId":"$serverCascadeId"}""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    request.url.encodedPath.endsWith("SendUserCascadeMessage") -> {
+                        respond(
+                            content = """{}""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    request.url.encodedPath.endsWith("GetCascadeTrajectorySteps") -> {
+                        syncStarted.complete(Unit)
+                        syncGate.await()
+                        val body = """{"steps":[
+                            {"type":"CORTEX_STEP_TYPE_USER_INPUT","status":"CORTEX_STEP_STATUS_DONE","userInput":{"items":[{"text":"Hello from home"}]}},
+                            {"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"Hi there!"}}
+                        ]}"""
+                        respond(
+                            content = body,
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    else -> respond(
+                        content = """{}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            }
+            val host = RemoteHostInstance(
+                instanceId = "host-send-no-flash",
+                hostname = "Demo Mac",
+                channel = RemoteConnectionChannel.DIRECT_HOST,
+                endpointUrl = "http://127.0.0.1:42199",
+                isOnline = true,
+            )
+            val rpcClient = AntigravityKmpRpcClient(
+                host = host,
+                csrfToken = "csrf-no-flash",
+                httpClientOverride = HttpClient(engine),
+            )
+            val chatStore = CascadeChatDomainStore(
+                projectionStorage = InMemoryProjectionStorage(),
+                preferencesStore = InMemoryPreferencesStore(),
+            )
+            val cid = "cascade-new-no-flash"
+            chatStore.setActiveCascade(cid)
+
+            // 1. Sending must insert the user's optimistic step synchronously BEFORE any suspension point
+            //    and never flash isLoadingSteps / isSyncingLatestSteps.
+            val sendJob = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                chatStore.sendMessage(
+                    client = rpcClient,
+                    cascadeId = cid,
+                    message = "Hello from home",
+                    isOptimisticDraft = true,
+                )
+            }
+            val immediateSteps = chatStore.state.value.stepsByCascadeId[cid].orEmpty()
+            assertEquals(1, immediateSteps.size, "Optimistic user step must be visible immediately on send without suspending")
+            assertEquals("Hello from home", immediateSteps.first().userInput)
+            assertFalse(chatStore.state.value.isLoadingSteps, "Sending a new message must not flash isLoadingSteps")
+            assertFalse(chatStore.state.value.isSyncingLatestSteps, "Sending a new message must not flash isSyncingLatestSteps")
+
+            sendGate.complete(Unit)
+            sendJob.join()
+
+            // 2. Post-send syncSteps while summary already bumped stepCount=2 (or after echo before reply)
+            //    must NOT flash isLoadingSteps or isSyncingLatestSteps during the active optimistic send window.
+            chatStore.applyLiveSteps(
+                cascadeId = serverCascadeId,
+                steps = listOf(
+                    CascadeStep(
+                        cascadeId = serverCascadeId,
+                        stepIndex = 0,
+                        type = CortexStepType.USER_INPUT,
+                        status = CortexStepStatus.DONE,
+                        userInput = "Hello from home",
+                    ),
+                ),
+                source = dev.antigravity.shared.model.StepMergeSource.STREAM_DELTA,
+            )
+            val syncJob = launch {
+                chatStore.syncSteps(
+                    client = rpcClient,
+                    cascadeId = serverCascadeId,
+                    knownStepCount = 2,
+                    summaryStatus = CortexStepStatus.UNSPECIFIED,
+                    isWithinOptimisticSendWindow = true,
+                )
+            }
+            syncStarted.await()
+            assertFalse(
+                chatStore.state.value.isLoadingSteps,
+                "Post-send syncSteps with stepCount=2 and step 0 userInput must not flash isLoadingSteps",
+            )
+            assertFalse(
+                chatStore.state.value.isSyncingLatestSteps,
+                "Post-send syncSteps during optimistic send window must not flash isSyncingLatestSteps",
+            )
+            syncGate.complete(Unit)
+            syncJob.join()
+
+            // 3. Sending a follow-up in an existing chat clears stale isSyncingLatestSteps / isLoadingSteps immediately.
+            chatStore.setSyncingLatestSteps(serverCascadeId, true)
+            assertTrue(chatStore.state.value.isSyncingLatestSteps)
+            val followUpOutcome = chatStore.sendMessage(
+                client = rpcClient,
+                cascadeId = serverCascadeId,
+                message = "Second message",
+                knownStepCount = 2,
+                isOptimisticDraft = false,
+            )
+            assertTrue(followUpOutcome.dispatchedLive)
+            assertFalse(
+                chatStore.state.value.isSyncingLatestSteps,
+                "Sending a follow-up must immediately clear stale isSyncingLatestSteps",
+            )
+            assertFalse(
+                chatStore.state.value.isLoadingSteps,
+                "Sending a follow-up in a hydrated chat must keep isLoadingSteps=false",
+            )
+            rpcClient.close()
+        }
+    }
 }
 
 

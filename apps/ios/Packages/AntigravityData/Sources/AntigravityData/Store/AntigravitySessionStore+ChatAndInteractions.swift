@@ -283,7 +283,6 @@ extension AntigravitySessionStore {
             activeCascadeId = optimisticId
             selectedProjectId = summaries.first(where: { $0.cascadeId == optimisticId })?.projectSlug ?? effectiveSlug
             selectedWorkspaceUri = draftWorkspaceUri
-            activeRoute = .cascadeChat(optimisticId)
         }
         _ = skipUpgradeWait
         notifyUserTaskDispatched()
@@ -463,6 +462,16 @@ extension AntigravitySessionStore {
             displayItemsRevisionByCascadeId[activeCascadeId] = (displayItemsRevisionByCascadeId[activeCascadeId] ?? 0) &+ 1
         }
         locallyCreatedEmptyCascadeIds.remove(activeCascadeId)
+        let hasMissingHistoricalPrefix = !isBrandNewOptimisticSession
+            && knownStepCountBeforeSend > 0
+            && (currentSteps.first?.stepIndex ?? 0) > 0
+        isSyncingLatestSteps = false
+        if !hasMissingHistoricalPrefix {
+            isLoadingSteps = false
+        }
+        if materializedDirectly {
+            activeRoute = .cascadeChat(activeCascadeId)
+        }
 
         if materializedDirectly && displayOptions.autoPinOnMessage {
             recordPendingPinOverride(cascadeId: activeCascadeId, isPinned: true)
@@ -597,10 +606,6 @@ extension AntigravitySessionStore {
         if !hasExistingQueuedOutbox {
             retryingOutboxByCascadeId.removeValue(forKey: cid)
         }
-
-        let hasMissingHistoricalPrefix = !isBrandNewOptimisticSession
-            && knownStepCountBeforeSend > 0
-            && (currentSteps.first?.stepIndex ?? 0) > 0
 
         // Synchronously enqueue onto this conversation's per-cascade FIFO send chain on @MainActor
         // so a fast text-only follow-up can never overtake an earlier multi-image upload.

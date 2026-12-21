@@ -453,13 +453,33 @@ public class CascadeChatDomainStore(
     private val markdownCache = linkedMapOf<String, List<MarkdownBlock>>()
     private val outboxMutex = Mutex()
     private val inFlightOutboxIds = mutableSetOf<String>()
-    private val inFlightClientMessageIds = mutableSetOf<String>()
+    private val inFlightClientMessageIds = MutableStateFlow<Set<String>>(emptySet())
     private val migratedDraftCascadeIds = mutableMapOf<String, String>()
     private val inFlightDraftStartDeferreds = mutableMapOf<String, CompletableDeferred<String?>>()
     private val sendChainState = MutableStateFlow(SendChainState())
     private val fetchMutex = Mutex()
     private val sendSequenceCounter = MutableStateFlow(0L)
     public val messageDeliveryDiagnostics: MessageDeliveryDiagnostics = MessageDeliveryDiagnostics.shared
+
+    private fun tryClaimInFlightClientMessageId(clientMessageId: String): Boolean {
+        var claimed = false
+        inFlightClientMessageIds.update { prev ->
+            if (clientMessageId in prev) {
+                claimed = false
+                prev
+            } else {
+                claimed = true
+                prev + clientMessageId
+            }
+        }
+        return claimed
+    }
+
+    private fun releaseInFlightClientMessageId(clientMessageId: String) {
+        inFlightClientMessageIds.update { prev ->
+            if (clientMessageId in prev) prev - clientMessageId else prev
+        }
+    }
 
     private fun allocateSendSequence(): Long =
         sendSequenceCounter.updateAndGet { it + 1L }
@@ -2998,8 +3018,9 @@ public class CascadeChatDomainStore(
                 prev
             } else {
                 val existingSteps = prev.stepsByCascadeId[cascadeId].orEmpty()
+                val hasActiveSend = hasPendingOptimisticUserTurn(cascadeId) || hasInFlightSend(cascadeId)
                 val needsVisibleLoading = existingSteps.isEmpty() ||
-                    CascadeStep.hasUnansweredLatestUserTurn(existingSteps)
+                    (CascadeStep.hasUnansweredLatestUserTurn(existingSteps) && !hasActiveSend)
                 val isDraft = isOptimisticLocalDraftId(cascadeId)
                 prev.copy(
                     isLoadingSteps = if (isLoading && !isDraft) needsVisibleLoading else false,
@@ -3882,6 +3903,7 @@ public class CascadeChatDomainStore(
         preferTailOnly: Boolean = true,
         allowFullHistory: Boolean = false,
         showLatestSyncIndicator: Boolean = false,
+        isWithinOptimisticSendWindow: Boolean = false,
         hasIncompleteSummarySync: Boolean = false,
         suppressTransientTimeoutBanner: Boolean = false,
         deadlineBudget: OperationDeadlineBudget? = null,
@@ -3962,8 +3984,11 @@ public class CascadeChatDomainStore(
             summaryStatus == CortexStepStatus.WAITING ||
             summaryStatus == CortexStepStatus.BLOCKED
         val hasPendingOptimistic = hasPendingOptimisticUserTurn(cascadeId)
+        val hasActiveOptimisticSend = hasPendingOptimistic ||
+            hasInFlightSend(cascadeId) ||
+            isWithinOptimisticSendWindow
         val marker = syncedMarkersByCascadeId.value[cascadeId]
-        val canSkipIdleRefresh = summaryStatus != null && !isActiveSummary && !hasPendingOptimistic
+        val canSkipIdleRefresh = summaryStatus != null && !isActiveSummary && !hasActiveOptimisticSend
         val existingExtent = CascadeStep.coveredStepExtent(existingSteps)
         val hasOriginOrHydratedTail = (existingSteps.firstOrNull()?.stepIndex ?: 0) == 0 ||
             CascadeStep.isHydratedTailSlice(existingSteps)
@@ -4024,18 +4049,21 @@ public class CascadeChatDomainStore(
 
         val hasMissingHistoryPrefix = existingSteps.isNotEmpty() && !CascadeStep.isHydratedTailSlice(existingSteps) && (
             (existingSteps.firstOrNull()?.stepIndex ?: 0) > 0 ||
-                (knownStepCount > existingExtent && existingSteps.all { it.type == CortexStepType.USER_INPUT })
+                (knownStepCount > existingExtent &&
+                    existingSteps.all { it.type == CortexStepType.USER_INPUT } &&
+                    !isActiveSummary &&
+                    !hasActiveOptimisticSend)
             )
         val needsHistoryBackfillIndicator = existingSteps.isEmpty() ||
             hasMissingHistoryPrefix ||
             ((forceRefresh || knownStepCount > existingExtent || hasUnansweredUserTurn) &&
                 !isActiveSummary &&
                 !hasActiveOrPendingSteps(existingSteps) &&
-                !hasPendingOptimistic)
+                !hasActiveOptimisticSend)
         val shouldShowStaleRevalidationPill = showLatestSyncIndicator || (
             existingSteps.isNotEmpty() &&
                 !needsHistoryBackfillIndicator &&
-                !hasPendingOptimistic &&
+                !hasActiveOptimisticSend &&
                 !isActiveSummary &&
                 !hasActiveOrPendingSteps(existingSteps)
             )
@@ -4081,7 +4109,7 @@ public class CascadeChatDomainStore(
                                 partial.all { it.type == CortexStepType.USER_INPUT }
                             val stillLoadingOlderPrefix = (!hasReadable && !hasRenderable) ||
                                 isSparseUserOnlyTail ||
-                                CascadeStep.hasUnansweredLatestUserTurn(partial)
+                                (CascadeStep.hasUnansweredLatestUserTurn(partial) && !hasActiveOptimisticSend)
                             applyLiveSteps(
                                 cascadeId = cascadeId,
                                 steps = partial,
@@ -4480,6 +4508,7 @@ public class CascadeChatDomainStore(
         draftPermissionOverrideToSync: AgentPermissionPreset? = null,
         resolveClient: (suspend () -> AntigravityKmpRpcClient?)? = null,
         isDeviceNetworkReachableProvider: (() -> Boolean)? = null,
+        onBeforeNetworkDispatch: (suspend () -> Unit)? = null,
     ): SendMessageOutcome {
         val trimmed = message.trim()
         if (trimmed.isEmpty() && attachments.isEmpty()) {
@@ -4538,14 +4567,7 @@ public class CascadeChatDomainStore(
                     queuedInOutbox = false,
                 )
             }
-            val alreadyInFlight = outboxMutex.withLock {
-                if (resolvedClientMessageId in inFlightClientMessageIds) {
-                    true
-                } else {
-                    inFlightClientMessageIds.add(resolvedClientMessageId)
-                    false
-                }
-            }
+            val alreadyInFlight = !tryClaimInFlightClientMessageId(resolvedClientMessageId)
             if (alreadyInFlight) {
                 messageDeliveryDiagnostics.recordRetrySuppressed(
                     clientMessageId = resolvedClientMessageId,
@@ -4647,6 +4669,10 @@ public class CascadeChatDomainStore(
         }
         val initialCascadeId = targetCascadeId
         val hasExistingQueuedOutbox = existingSteps.any { it.isQueuedInOutbox }
+        val hasMissingHistoricalPrefix = existingSteps.isEmpty() &&
+            knownStepCount > 0 &&
+            !isOptimisticDraft &&
+            !isOptimisticLocalDraftId(targetCascadeId)
         val updatedSteps = existingSteps + optimisticStep
         putSteps(targetCascadeId, updatedSteps)
         val sentDraftKey = canonicalDraftKey(targetCascadeId)
@@ -4664,10 +4690,13 @@ public class CascadeChatDomainStore(
             postSendDrafts = updatedDrafts
             val clearActiveDraft = !preserveDraftInput &&
                 (prev.activeCascadeId.isEmpty() || canonicalDraftKey(prev.activeCascadeId) == sentDraftKey)
+            val isTargetActive = prev.activeCascadeId == targetCascadeId
             prev.copy(
                 draftInputText = if (clearActiveDraft) "" else prev.draftInputText,
                 draftsByCascadeId = updatedDrafts,
-                stepLoadErrorText = if (prev.activeCascadeId == targetCascadeId) null else prev.stepLoadErrorText,
+                isLoadingSteps = if (isTargetActive && !hasMissingHistoricalPrefix) false else prev.isLoadingSteps,
+                isSyncingLatestSteps = if (isTargetActive) false else prev.isSyncingLatestSteps,
+                stepLoadErrorText = if (isTargetActive) null else prev.stepLoadErrorText,
                 lastFailedSendByCascadeId = prev.lastFailedSendByCascadeId - targetCascadeId,
                 retryingOutboxByCascadeId = if (hasExistingQueuedOutbox) {
                     prev.retryingOutboxByCascadeId
@@ -4695,6 +4724,7 @@ public class CascadeChatDomainStore(
         }
         return try {
         withContext(workDispatcher) {
+            onBeforeNetworkDispatch?.invoke()
             projectionStorage.removeFailedSend(targetCascadeId)
             if (shouldPersistClearedDraft && !isVerificationMode) {
                 persistDraftsImmediately(homeDraft = postSendHome, conversationDrafts = postSendDrafts)
@@ -4707,10 +4737,6 @@ public class CascadeChatDomainStore(
             // When sending while history is still loading (no steps in memory yet but the server
             // reports earlier steps), none of those paths may persist the optimistic-only list:
             // it would later hydrate as the whole conversation and hide the historical prefix.
-            val hasMissingHistoricalPrefix = existingSteps.isEmpty() &&
-                knownStepCount > 0 &&
-                !isOptimisticDraft &&
-                !isOptimisticLocalDraftId(targetCascadeId)
             if (isOfflineVerification) {
                 if (!hasMissingHistoricalPrefix) {
                     projectionStorage.saveSteps(targetCascadeId, updatedSteps)
@@ -5302,7 +5328,7 @@ public class CascadeChatDomainStore(
                 )
                 projectionStorage.saveFailedSend(failedRequest)
                 if (isLiveOptimistic) {
-                    outboxMutex.withLock { inFlightClientMessageIds.remove(resolvedClientMessageId) }
+                    releaseInFlightClientMessageId(resolvedClientMessageId)
                 }
                 _state.update { prev ->
                     prev.copy(
@@ -5330,9 +5356,7 @@ public class CascadeChatDomainStore(
         }
         } finally {
             if (isLiveOptimistic) {
-                withContext(NonCancellable) {
-                    outboxMutex.withLock { inFlightClientMessageIds.remove(resolvedClientMessageId) }
-                }
+                releaseInFlightClientMessageId(resolvedClientMessageId)
             }
             releaseSendChainTurn(sendChainKey, mySendTurn)
         }
@@ -6054,12 +6078,12 @@ public class CascadeChatDomainStore(
             val claimed = outboxMutex.withLock {
                 if (entry.id in inFlightOutboxIds) {
                     false
-                } else if (stableReplayClientMessageId in inFlightClientMessageIds) {
-                    suppressedConcurrentClientId = true
-                    false
                 } else if (replayDraftKey != null && replayDraftKey in inFlightDraftStartDeferreds) {
                     // Another coroutine is already allocating a server cascade for this optimistic draft;
                     // skip this pass instead of launching a competing StartCascade.
+                    false
+                } else if (!tryClaimInFlightClientMessageId(stableReplayClientMessageId)) {
+                    suppressedConcurrentClientId = true
                     false
                 } else {
                     if (replayDraftKey != null) {
@@ -6074,7 +6098,6 @@ public class CascadeChatDomainStore(
                         }
                     }
                     inFlightOutboxIds.add(entry.id)
-                    inFlightClientMessageIds.add(stableReplayClientMessageId)
                     true
                 }
             }
@@ -6390,7 +6413,7 @@ public class CascadeChatDomainStore(
                             inFlightDraftStartDeferreds.remove(replayDraftKey)
                         }
                         inFlightOutboxIds.remove(entry.id)
-                        inFlightClientMessageIds.remove(stableReplayClientMessageId)
+                        releaseInFlightClientMessageId(stableReplayClientMessageId)
                     }
                     ownedReplayStartDeferred?.complete(allocatedForReplayDeferred)
                 }

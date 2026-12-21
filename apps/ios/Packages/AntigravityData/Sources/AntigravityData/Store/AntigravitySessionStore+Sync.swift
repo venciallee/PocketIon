@@ -3449,18 +3449,28 @@ extension AntigravitySessionStore {
         let forceRefresh = forceRefresh || hasPendingPrioritizedRefresh
         let showLatestSyncIndicator = showLatestSyncIndicator || hasPendingPrioritizedRefresh
         let existingStepsAtEntry = stepsByCascadeId[cascadeId] ?? []
+        let entrySummary = routingSummary(for: cascadeId)
+        let isActiveRunAtEntry = entrySummary?.status == .inProgress
+            || entrySummary?.status == .pending
+            || entrySummary?.status == .waiting
+            || entrySummary?.status == .blocked
+        let hasOptimisticSendAtEntry = (optimisticActiveUntilByCascadeId[cascadeId].map { $0 > Date() } ?? false)
+            || hasPendingOptimisticUserTurn(for: cascadeId)
+            || hasInFlightSend(for: cascadeId)
         let isLocallyEmptyOrUnanswered = existingStepsAtEntry.isEmpty
-            || CascadeStep.hasUnansweredLatestUserTurn(in: existingStepsAtEntry)
-        let knownCountForSync = summaries.first(where: {
-            $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
-        })?.stepCount ?? 0
+            || (CascadeStep.hasUnansweredLatestUserTurn(in: existingStepsAtEntry)
+                && !isActiveRunAtEntry
+                && !hasOptimisticSendAtEntry)
+        let knownCountForSync = entrySummary?.stepCount ?? 0
         let existingExtentAtEntry = CascadeStep.coveredStepExtent(in: existingStepsAtEntry)
         let hasMissingPrefixInMemory = !existingStepsAtEntry.isEmpty
             && !CascadeStep.isHydratedTailSlice(in: existingStepsAtEntry)
             && (
                 (existingStepsAtEntry.first?.stepIndex ?? 0) > 0
                     || (knownCountForSync > existingExtentAtEntry
-                        && existingStepsAtEntry.allSatisfy { $0.type == .userInput })
+                        && existingStepsAtEntry.allSatisfy { $0.type == .userInput }
+                        && !isActiveRunAtEntry
+                        && !hasOptimisticSendAtEntry)
             )
         if !cascadeId.isEmpty,
            stepPollingTask != nil,
@@ -3725,14 +3735,18 @@ extension AntigravitySessionStore {
             || initialSummary?.status == .pending
             || initialSummary?.status == .waiting
             || initialSummary?.status == .blocked
-        let hasInitialOptimisticTurn = withinInitialOptimisticSend || hasPendingOptimisticUserTurn(for: cascadeId)
+        let hasInitialOptimisticTurn = withinInitialOptimisticSend
+            || hasPendingOptimisticUserTurn(for: cascadeId)
+            || hasInFlightSend(for: cascadeId)
         let hasMissingHistoryPrefix = !initialInMemorySteps.isEmpty
             && !isBrandNewEmptySession
             && !CascadeStep.isHydratedTailSlice(in: initialInMemorySteps)
             && (
                 (initialInMemorySteps.first?.stepIndex ?? 0) > 0
                     || (initialKnownCount > initialInMemoryExtent
-                        && initialInMemorySteps.allSatisfy { $0.type == .userInput })
+                        && initialInMemorySteps.allSatisfy { $0.type == .userInput }
+                        && !isActiveRunSummary
+                        && !hasInitialOptimisticTurn)
             )
         let hasInitialUnansweredUserTurn = CascadeStep.hasUnansweredLatestUserTurn(in: initialInMemorySteps)
         let needsHistoryBackfill = !isBrandNewEmptySession && (
@@ -4027,6 +4041,7 @@ extension AntigravitySessionStore {
                             && CascadeStep.hasUnansweredLatestUserTurn(in: preloadedSteps)
                             && !withinOptimistic
                             && !self.hasPendingOptimisticUserTurn(for: cascadeId)
+                            && !self.hasInFlightSend(for: cascadeId)
                         if !preloadStillNeedsReply {
                             self.isLoadingSteps = false
                         }

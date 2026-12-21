@@ -3574,6 +3574,82 @@ final class KmpEnginePortTests: XCTestCase {
     }
 
     @MainActor
+    func testSendingMessageNeverFlashesLoadingIndicatorBeforeOrAfterMigration() async throws {
+        let engine = SlowStepKmpEngineDouble()
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ag-send-no-flash-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let projection = LocalProjectionStore(storageDirectory: tempDir)
+
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: projection,
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        defer { store.suspendNetworkingForBackground() }
+        let connected = await store.connectDirectLAN(
+            endpointURLString: "http://127.0.0.1:18795",
+            csrfToken: "csrf-send-no-flash",
+            hostName: "demo-mac"
+        )
+        XCTAssertTrue(connected)
+
+        // 1. Sending from Home populates the user bubble synchronously before chat route settles and never flashes loading.
+        let draftCid = store.createConversationInProject(
+            "demo-svc",
+            title: "Check build",
+            initialPrompt: "Check build"
+        )
+        XCTAssertEqual(store.activeCascadeId, draftCid)
+        XCTAssertEqual(store.activeRoute, .cascadeChat(draftCid))
+        XCTAssertEqual(store.stepsByCascadeId[draftCid]?.count, 1)
+        XCTAssertEqual(store.stepsByCascadeId[draftCid]?.first?.userInput, "Check build")
+        XCTAssertFalse(store.isLoadingSteps, "Home send must not flash isLoadingSteps")
+        XCTAssertFalse(store.isSyncingLatestSteps, "Home send must not flash isSyncingLatestSteps")
+
+        // 2. After migrating draft -> real UUID and summary stepCount bumping to 2 before step 1 arrives,
+        //    both initial and re-entrant `syncStepsForCascade` calls must NOT flash `isLoadingSteps`.
+        let serverCid = "88888888-9999-aaaa-bbbb-cccccccccccc"
+        store.migrateCascadeSession(from: draftCid, to: serverCid)
+        if let idx = store.summaries.firstIndex(where: { $0.cascadeId == serverCid }) {
+            store.summaries[idx].stepCount = 2
+            store.summaries[idx].status = .inProgress
+        }
+        await engine.holdSyncSteps()
+        store.syncStepsForCascade(serverCid, pollUntilIdle: true, forceRefresh: false)
+        XCTAssertFalse(
+            store.isLoadingSteps,
+            "Post-send syncStepsForCascade with step 0 userInput and stepCount=2 must not flash isLoadingSteps"
+        )
+        // Simulate re-entrant sync while `stepPollingTask != nil` (e.g. `.task(id: activeCascadeId)` or summary push).
+        store.syncStepsForCascade(serverCid, pollUntilIdle: true, forceRefresh: false)
+        XCTAssertFalse(
+            store.isLoadingSteps,
+            "Re-entrant syncStepsForCascade during active optimistic send must not flash isLoadingSteps"
+        )
+        store.syncStepsForCascade(serverCid, pollUntilIdle: true, forceRefresh: true, cancelInFlight: false)
+        XCTAssertFalse(
+            store.isLoadingSteps,
+            "Deferred stream resync during active optimistic send must not flash isLoadingSteps"
+        )
+        await engine.releaseSyncSteps()
+
+        // 3. Sending a message while stale revalidation (`isSyncingLatestSteps`) is active clears it immediately.
+        store.isSyncingLatestSteps = true
+        store.composerDraftText = "Follow-up prompt"
+        let sent = store.sendCurrentDraft(bypassStreamingQueue: true)
+        XCTAssertTrue(sent)
+        XCTAssertFalse(store.isSyncingLatestSteps, "sendCurrentDraft must immediately clear stale isSyncingLatestSteps")
+        XCTAssertFalse(store.isLoadingSteps, "sendCurrentDraft in hydrated chat must keep isLoadingSteps=false")
+        if case .single(let lastStep) = store.displayItems.last {
+            XCTAssertEqual(lastStep.userInput, "Follow-up prompt")
+        } else {
+            XCTFail("Expected trailing single user step for follow-up prompt")
+        }
+    }
+
+    @MainActor
     func testSendUsesSingleIncrementalSyncPersistsMigratedUuidAndDebouncesStreamingDiskSaves() async throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ag-send-perf-test-\(UUID().uuidString)", isDirectory: true)

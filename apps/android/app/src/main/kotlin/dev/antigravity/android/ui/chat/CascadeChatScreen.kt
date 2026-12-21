@@ -2839,7 +2839,9 @@ fun CascadeChatScreen(
                 (activeStepsSnapshot.firstOrNull()?.stepIndex ?: 0) > 0) &&
             (activeStepsSnapshot.isEmpty() ||
                 (activeStepsSnapshot.firstOrNull()?.stepIndex ?: 0) > 0 ||
-                activeStepsSnapshot.all { it.type == CortexStepType.USER_INPUT })
+                (activeStepsSnapshot.all { it.type == CortexStepType.USER_INPUT } &&
+                    !isCascadeStreaming &&
+                    activeCascadeId !in chatState.inFlightSendCascadeIds))
         val contiguousLocalPrefixStructure = remember(
             projectionVersionKey,
             hiddenPrefixCount,
