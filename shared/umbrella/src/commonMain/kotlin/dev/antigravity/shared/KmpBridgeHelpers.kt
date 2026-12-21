@@ -466,6 +466,7 @@ public object KmpBridgeHelpers {
     public fun attachmentKindName(kind: ComposerAttachmentChip.Kind): String = kind.name
 
     public fun errorKindTag(throwable: Throwable): String = when (throwable) {
+        is CancellationException -> "cancelled"
         is AntigravityRpcError.Unauthorized -> "unauthorized"
         is AntigravityRpcError.InvalidEndpoint -> "invalidEndpoint"
         is AntigravityRpcError.HttpError -> "http:${throwable.statusCode}"

@@ -1874,6 +1874,7 @@ extension AntigravitySessionStore {
         pendingOutboxCount = 0
         connectionLifecyclePhase = .disconnected
         lastAutomationsSyncAt = nil
+        activeAutomationsLoadCount = 0
         isLoadingAutomations = false
         isMutatingAutomation = false
         automationsErrorText = nil
@@ -2514,7 +2515,7 @@ extension AntigravitySessionStore {
 
     /// Immediately resets exponential backoff and attempts a fresh connection + sync.
     /// Used by `Reconnect Now`, pull-to-refresh, `NWPathMonitor` recovery, and chat retry buttons.
-    public func reconnectNow(userInitiated: Bool = true, includeAutomations: Bool = false) async {
+    public func reconnectNow(userInitiated: Bool = true, includeAutomations: Bool? = nil) async {
         guard !isVerificationMode else { return }
         if isNetworkingSuspended {
             isNetworkingSuspended = false
@@ -2568,7 +2569,7 @@ extension AntigravitySessionStore {
 
         await refreshWorkspacesAndSummaries(
             forceFullSync: true,
-            includeAutomations: includeAutomations || selectedTab == .automations,
+            includeAutomations: includeAutomations ?? (selectedTab == .automations),
             verifyRelayEndToEnd: !isOnlineRelayHandoff
         )
         startSummarySubscriptionStream()

@@ -280,6 +280,7 @@ public final class AntigravitySessionStore {
     public var selectedAutomationId: String = "auto-nightly-audit"
     public var automationPromptDraft: String = ""
     public var isLoadingAutomations: Bool = false
+    @ObservationIgnored internal var activeAutomationsLoadCount: Int = 0
     public var isMutatingAutomation: Bool = false
     public var automationsErrorText: String? = nil
     public var isAutomationsAuthExpired: Bool = false

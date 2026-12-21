@@ -1685,7 +1685,24 @@ extension AntigravitySessionStore {
         return error.localizedDescription
     }
 
+    internal static func isAutomationCancellationError(_ error: Error) -> Bool {
+        if error is CancellationError {
+            return true
+        }
+        if let urlErr = error as? URLError, urlErr.code == .cancelled {
+            return true
+        }
+        let nsErr = error as NSError
+        if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
+            return true
+        }
+        return false
+    }
+
     internal func recordAutomationError(_ error: Error, silent: Bool = false) {
+        if Self.isAutomationCancellationError(error) {
+            return
+        }
         let isRelay = (activeHost.channel == .cloudRelay)
         if case AntigravityRPCError.unauthorized = error {
             isAutomationsAuthExpired = true
@@ -1809,11 +1826,16 @@ extension AntigravitySessionStore {
             return
         }
         if !silent {
+            if !isAutomationsAuthExpired {
+                automationsErrorText = nil
+            }
+            activeAutomationsLoadCount += 1
             isLoadingAutomations = true
         }
         defer {
             if !silent {
-                isLoadingAutomations = false
+                activeAutomationsLoadCount = max(0, activeAutomationsLoadCount - 1)
+                isLoadingAutomations = (activeAutomationsLoadCount > 0)
             }
         }
         let engineRef = kmpEngine
@@ -1889,9 +1911,34 @@ extension AntigravitySessionStore {
             isAutomationsAuthExpired = false
             lastAutomationsSyncAt = Date()
             await projectionStore.saveAutomations(reconciled)
+        } catch where Self.isAutomationCancellationError(error) {
+            return
         } catch {
+            if Task.isCancelled {
+                return
+            }
             recordAutomationError(error, silent: silent)
         }
+    }
+
+    /// Handles pull-to-refresh on the Automations tab inside an unstructured `Task` so SwiftUI
+    /// `.refreshable` gesture cancellation never aborts an in-flight fetch or surfaces `CancellationError`.
+    /// Only triggers `reconnectNow` when disconnected or the active host is offline (matching Android).
+    public func refreshAutomationsFromPull() async {
+        if isVerificationMode && !isLiveBackendConnected {
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let needsReconnect = self.hasPairedBackend
+                && self.isDeviceNetworkReachable
+                && (!self.isLiveBackendConnected || !self.activeHost.isOnline)
+            if needsReconnect {
+                await self.reconnectNow(userInitiated: true, includeAutomations: false)
+            }
+            await self.refreshAutomations(silent: false, isScreenVisible: true)
+        }
+        await task.value
     }
 
     private static func fetchKmpCloudTriggerAuthStateBestEffort(

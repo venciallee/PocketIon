@@ -35,9 +35,15 @@ enum KmpModelConverters {
     // MARK: - Error Mapping (KMP -> Swift)
 
     static func mapKmpError(_ error: Error) -> Error {
+        if error is CancellationError {
+            return CancellationError()
+        }
         let nsErr = error as NSError
         if let kotlinThrowable = nsErr.userInfo["KotlinException"] as? KotlinThrowable {
             let tag = KmpBridgeHelpers.shared.errorKindTag(throwable: kotlinThrowable)
+            if tag == "cancelled" {
+                return CancellationError()
+            }
             let detail = KmpBridgeHelpers.shared.errorDetailMessage(throwable: kotlinThrowable)
             let msg = detail.isEmpty ? (kotlinThrowable.message ?? nsErr.localizedDescription) : detail
             if tag == "unauthorized" {

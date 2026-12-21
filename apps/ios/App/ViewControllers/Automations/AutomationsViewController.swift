@@ -52,6 +52,7 @@ public struct AutomationsViewController: View {
     @State private var editingAutomation: AutomationItem? = nil
     @State private var sectionFilter: AutomationSectionFilter = .all
     @State private var deletingAutomation: AutomationItem? = nil
+    @State private var isPullRefreshing: Bool = false
 
     @State private var scheduledAutomations: [ScheduledAutomationCardModel] = [
         ScheduledAutomationCardModel(
@@ -258,14 +259,15 @@ public struct AutomationsViewController: View {
             topFloatingToolbar
         }
         .antigravityRefreshable {
-            await store.reconnectNow(userInitiated: true, includeAutomations: false)
-            await store.refreshAutomations(silent: false)
+            isPullRefreshing = true
+            defer { isPullRefreshing = false }
+            await store.refreshAutomationsFromPull()
         }
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
         .task {
             guard isLiveMode else { return }
             store.selectedTab = .automations
-            await store.refreshAutomations()
+            await store.refreshAutomations(silent: !store.automations.isEmpty)
         }
         .onChange(of: store.selectedHostScope) { _, _ in
             guard isLiveMode, store.selectedTab == .automations else { return }
@@ -719,7 +721,7 @@ public struct AutomationsViewController: View {
                 }
                 .accessibilityIdentifier("btn-empty-new-automation")
 
-                if store.isLoadingAutomations {
+                if store.isLoadingAutomations && !isPullRefreshing {
                     syncingIndicatorRow
                 }
             }
@@ -727,7 +729,7 @@ public struct AutomationsViewController: View {
             filterPillsStrip
             createWithPromptCard
 
-            if store.isLoadingAutomations {
+            if store.isLoadingAutomations && !isPullRefreshing {
                 syncingIndicatorRow
             }
 

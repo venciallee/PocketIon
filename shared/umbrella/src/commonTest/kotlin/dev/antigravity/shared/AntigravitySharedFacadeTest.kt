@@ -2,6 +2,7 @@ package dev.antigravity.shared
 
 import dev.antigravity.shared.platform.SavedBackendCredentials
 import dev.antigravity.shared.protocol.AntigravityRpcError
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Runnable
@@ -40,6 +41,7 @@ class AntigravitySharedFacadeTest {
         assertEquals("http:404", KmpBridgeHelpers.errorKindTag(err))
         assertEquals(rawBody, KmpBridgeHelpers.errorDetailMessage(err))
         assertFalse(KmpBridgeHelpers.errorDetailMessage(err).startsWith("HTTP 404:"))
+        assertEquals("cancelled", KmpBridgeHelpers.errorKindTag(CancellationException("task cancelled")))
     }
 
     @Test

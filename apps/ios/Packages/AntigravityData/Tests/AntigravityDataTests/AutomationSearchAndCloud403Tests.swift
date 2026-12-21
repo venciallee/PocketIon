@@ -1087,6 +1087,208 @@ final class AutomationSearchAndCloud403Tests: XCTestCase {
         XCTAssertTrue(mutatedMethods.contains("DeleteTrigger"))
         XCTAssertFalse(mutatedMethods.contains("ManageSidecar"))
     }
+
+    @MainActor
+    func testRefreshAutomationsIgnoresCancellationAndPullRefreshSurvivesGestureCancellation() async throws {
+        final class MockCancelAutomationsEngine: AntigravityKmpEnginePort, @unchecked Sendable {
+            private let lock = NSLock()
+            let engineName: String = "MockCancelAutomationsEngine"
+            var supportsNativeAutomations: Bool { true }
+            var hasActiveBackendClient: Bool { true }
+            var errorToThrow: Error?
+            var itemsToReturn: [AutomationItem] = []
+            var listCalls: Int = 0
+            var poolResetCalls: Int = 0
+            var explicitReconnectCalls: Int = 0
+            var startedContinuation: CheckedContinuation<Void, Never>?
+            var releaseContinuation: CheckedContinuation<Void, Never>?
+            var shouldSuspendBeforeReturning: Bool = false
+
+            func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult {
+                throw AntigravityRPCError.invalidEndpoint
+            }
+            func connectCloudRelay(relayURLString: String, sessionCookie: String, authUser: String?, resolvedInstanceUuid: String?, relayApiKey: String?, hostName: String, isRestoringSavedSession: Bool, strictTargetMatch: Bool) async throws -> BackendHandshakeResult {
+                throw AntigravityRPCError.invalidEndpoint
+            }
+            func probeHostReachability(allowCrossHostFallback: Bool) async throws -> HostReachabilityProbeResult {
+                throw AntigravityRPCError.invalidEndpoint
+            }
+            func refreshWorkspacesAndSummaries(hostScope: AgentsHostFilterScope, skipRelayListRefresh: Bool) async throws -> KmpFederatedSyncResult {
+                KmpFederatedSyncResult(workspaces: [], summaries: [])
+            }
+            func syncSteps(cascadeId: String, knownStepCount: Int, isCloud: Bool, instanceUuidOverride: String?) async throws -> [CascadeStep] { [] }
+            func startConversation(workspaceUri: String, initialPrompt: String, modelId: String, cloudProjectId: String?, isCloud: Bool, instanceUuidOverride: String?) async throws -> String { "" }
+            func sendMessage(cascadeId: String, message: String, workspaceUri: String, attachments: [ComposerAttachmentChip], modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode, agentPersona: String, isCloud: Bool, cloudProjectId: String?, permissionPreset: AgentPermissionPreset?, instanceUuidOverride: String?, isOptimisticDraft: Bool) async throws -> KmpSendMessageResult {
+                KmpSendMessageResult(resolvedCascadeId: cascadeId, dispatchedLive: true, queuedInOutbox: false)
+            }
+            func resolveWaitingInteraction(step: CascadeStep, decision: InteractionDecision, workspaceUri: String?, instanceUuidOverride: String?) async throws -> CascadeUserInteractionPayload {
+                throw AntigravityRPCError.interactionRejected
+            }
+            func cancelActiveTurn(cascadeId: String, instanceUuidOverride: String?) async throws {}
+            func replayPendingOutbox(modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode) async -> Int { 0 }
+            func switchToRelayInstance(_ instance: RelayInstanceInfo) async {}
+            func summaryUpdatesStream() -> AsyncStream<[CascadeSummary]> { AsyncStream { $0.finish() } }
+            func onBackground() {}
+            func onForeground() async {}
+            func disconnectAndClearCredentials() async {}
+
+            func setState(error: Error? = nil, items: [AutomationItem] = [], suspendBeforeReturn: Bool = false) {
+                lock.withLock {
+                    errorToThrow = error
+                    itemsToReturn = items
+                    shouldSuspendBeforeReturning = suspendBeforeReturn
+                }
+            }
+
+            func waitUntilListStarted() async {
+                let alreadyStarted = lock.withLock { listCalls > 0 }
+                if alreadyStarted { return }
+                await withCheckedContinuation { cont in
+                    lock.withLock {
+                        if listCalls > 0 {
+                            cont.resume()
+                        } else {
+                            startedContinuation = cont
+                        }
+                    }
+                }
+            }
+
+            func releaseSuspendedList() {
+                let cont: CheckedContinuation<Void, Never>? = lock.withLock {
+                    shouldSuspendBeforeReturning = false
+                    let c = releaseContinuation
+                    releaseContinuation = nil
+                    return c
+                }
+                cont?.resume()
+            }
+
+            func snapshotCounts() -> (listCalls: Int, poolResetCalls: Int, explicitReconnectCalls: Int) {
+                lock.withLock { (listCalls, poolResetCalls, explicitReconnectCalls) }
+            }
+
+            func notifyExplicitUserReconnect(hostId: String?) {
+                lock.withLock { explicitReconnectCalls += 1 }
+            }
+
+            func resetTransportConnectionPool(reason: String, force: Bool) async {
+                lock.withLock { poolResetCalls += 1 }
+            }
+
+            func listAutomations(
+                includeAllOnlineLocalHosts: Bool,
+                targetInstanceUuid: String?
+            ) async throws -> [AutomationItem]? {
+                let (err, items, shouldSuspend, startedCont): (Error?, [AutomationItem], Bool, CheckedContinuation<Void, Never>?) = lock.withLock {
+                    listCalls += 1
+                    let c = startedContinuation
+                    startedContinuation = nil
+                    return (errorToThrow, itemsToReturn, shouldSuspendBeforeReturning, c)
+                }
+                startedCont?.resume()
+                if shouldSuspend {
+                    await withCheckedContinuation { cont in
+                        lock.withLock {
+                            if shouldSuspendBeforeReturning {
+                                releaseContinuation = cont
+                            } else {
+                                cont.resume()
+                            }
+                        }
+                    }
+                }
+                if let err {
+                    throw err
+                }
+                return items
+            }
+        }
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let host = RemoteHostInstance(
+            instanceId: "demo-host-1",
+            hostname: "Demo Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/demo-host-1")!,
+            isOnline: true
+        )
+        let cached = AutomationItem(
+            id: "auto-hi",
+            title: "Hi",
+            projectSlug: "This Computer",
+            scheduleSummary: "This Computer · Daily 19:00 · Flash",
+            section: .scheduled,
+            nextRunText: "Today, 19:00",
+            lastRunText: "Succeeded · 1h ago"
+        )
+        let store = AntigravitySessionStore(
+            hosts: [host],
+            activeHost: host,
+            automations: [cached],
+            projectionStore: LocalProjectionStore(storageDirectory: directory)
+        )
+        let mockEngine = MockCancelAutomationsEngine()
+        store.kmpEngine = mockEngine
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.selectedTab = .automations
+
+        // 1. Swift.CancellationError must NEVER be surfaced as automationsErrorText or wipe cached items.
+        mockEngine.setState(error: CancellationError())
+        await store.refreshAutomations(silent: false)
+        XCTAssertNil(store.automationsErrorText)
+        XCTAssertFalse(store.isLoadingAutomations)
+        XCTAssertEqual(store.automations.map(\.id), ["auto-hi"])
+
+        // 2. URLError(.cancelled) must also be silently ignored.
+        mockEngine.setState(error: URLError(.cancelled))
+        await store.refreshAutomations(silent: false)
+        XCTAssertNil(store.automationsErrorText)
+        XCTAssertFalse(store.isLoadingAutomations)
+        XCTAssertEqual(store.automations.map(\.id), ["auto-hi"])
+
+        // 3. Real HTTP errors still populate automationsErrorText, and a subsequent explicit refresh clears it on start/success.
+        mockEngine.setState(error: AntigravityRPCError.httpError(statusCode: 500, body: "Backend error"))
+        await store.refreshAutomations(silent: false)
+        XCTAssertNotNil(store.automationsErrorText)
+        XCTAssertTrue(store.automationsErrorText?.contains("500") == true)
+
+        // 4. Pull-to-refresh while already connected & online must NOT trigger reconnectNow/pool reset,
+        //    and cancelling the outer SwiftUI `.refreshable` task must let the fetch complete cleanly.
+        let refreshedItem = AutomationItem(
+            id: "auto-hi-refreshed",
+            title: "Hi Refreshed",
+            projectSlug: "This Computer",
+            scheduleSummary: "This Computer · Daily 19:00 · Flash",
+            section: .scheduled,
+            nextRunText: "Today, 19:00",
+            lastRunText: "Succeeded · just now"
+        )
+        mockEngine.listCalls = 0
+        mockEngine.setState(error: nil, items: [refreshedItem], suspendBeforeReturn: true)
+
+        let outerRefreshableTask = Task { @MainActor in
+            await store.refreshAutomationsFromPull()
+        }
+        await mockEngine.waitUntilListStarted()
+        // Stale non-auth error banner is cleared as soon as explicit pull-to-refresh starts.
+        XCTAssertNil(store.automationsErrorText)
+        // Simulate SwiftUI cancelling the `.refreshable` gesture task mid-flight.
+        outerRefreshableTask.cancel()
+        mockEngine.releaseSuspendedList()
+        await outerRefreshableTask.value
+
+        let counts = mockEngine.snapshotCounts()
+        XCTAssertEqual(counts.listCalls, 1, "Online pull-to-refresh must fetch automations exactly once")
+        XCTAssertEqual(counts.poolResetCalls, 0, "Online pull-to-refresh must not reset transport connection pool")
+        XCTAssertEqual(counts.explicitReconnectCalls, 0, "Online pull-to-refresh must not trigger reconnectNow")
+        XCTAssertNil(store.automationsErrorText)
+        XCTAssertFalse(store.isLoadingAutomations)
+        XCTAssertEqual(store.automations.map(\.id), ["auto-hi-refreshed"])
+    }
 }
 
 private final class Auto403MockURLProtocol: URLProtocol {
