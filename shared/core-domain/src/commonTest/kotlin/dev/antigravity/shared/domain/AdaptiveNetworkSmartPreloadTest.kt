@@ -438,9 +438,81 @@ class AdaptiveNetworkSmartPreloadTest {
                     widened > 120,
                     "Process-only leading edge must widen beyond 120-step EXCELLENT_WIFI baseline, got $widened",
                 )
+
+                // WEAK tier (1400ms on Direct LAN): explicit sparse-band load still widens past 10 up to <= 30.
+                repeat(20) { client.recordTestEwmaSampleMs(1_400L) }
+                val weakWidened = coordinator.viewportHistoryPageSize(cidSparse, before = 500, speculative = false)
+                assertTrue(
+                    weakWidened in 11..30,
+                    "Explicit WEAK load across sparse process-only band should widen into 11..30, got $weakWidened",
+                )
+
+                // History browsing pauses background drawer preloads.
+                repeat(20) { client.recordTestEwmaSampleMs(40L) }
+                coordinator.coldStartSettlingUntilMs = 0L
+                coordinator.setHistoryBrowsingActiveForPreload(true)
+                assertEquals(false, coordinator.isDeviceResourceIdleForPreload())
+                coordinator.setHistoryBrowsingActiveForPreload(false)
+                assertEquals(true, coordinator.isDeviceResourceIdleForPreload())
             } finally {
                 coordinator.close()
             }
         }
+    }
+
+    @Test
+    fun cloudRelayClassificationUsesRelayCalibratedThresholdsWhileLanRemainsStrict() {
+        val tracker = AdaptiveNetworkQualityTracker()
+        repeat(8) { tracker.recordControlRttSample(rttMs = 650L, targetId = "relay-host") }
+        val relayExcellent = tracker.classifyForTarget(
+            targetId = "relay-host",
+            isReachable = true,
+            isExpensiveOrCellular = false,
+            isConstrainedLowData = false,
+            isCloudRelay = true,
+        )
+        assertEquals(NetworkQualityTier.EXCELLENT_WIFI, relayExcellent.tier)
+        assertEquals(2, relayExcellent.adjacentPagePrefetchDepth)
+
+        val lanAt650 = tracker.classifyForTarget(
+            targetId = "relay-host",
+            isReachable = true,
+            isExpensiveOrCellular = false,
+            isConstrainedLowData = false,
+            isCloudRelay = false,
+        )
+        assertEquals(NetworkQualityTier.NORMAL_WIFI, lanAt650.tier)
+
+        repeat(16) { tracker.recordControlRttSample(rttMs = 1_500L, targetId = "relay-host") }
+        val relayNormal = tracker.classifyForTarget(
+            targetId = "relay-host",
+            isReachable = true,
+            isExpensiveOrCellular = false,
+            isConstrainedLowData = false,
+            isCloudRelay = true,
+        )
+        assertEquals(NetworkQualityTier.NORMAL_WIFI, relayNormal.tier)
+        assertEquals(1, relayNormal.adjacentPagePrefetchDepth)
+
+        val lanAt1500 = tracker.classifyForTarget(
+            targetId = "relay-host",
+            isReachable = true,
+            isExpensiveOrCellular = false,
+            isConstrainedLowData = false,
+            isCloudRelay = false,
+        )
+        assertEquals(NetworkQualityTier.WEAK, lanAt1500.tier)
+        assertEquals(0, lanAt1500.adjacentPagePrefetchDepth)
+
+        repeat(20) { tracker.recordControlRttSample(rttMs = 2_700L, targetId = "relay-host") }
+        val relayWeak = tracker.classifyForTarget(
+            targetId = "relay-host",
+            isReachable = true,
+            isExpensiveOrCellular = false,
+            isConstrainedLowData = false,
+            isCloudRelay = true,
+        )
+        assertEquals(NetworkQualityTier.WEAK, relayWeak.tier)
+        assertEquals(0, relayWeak.adjacentPagePrefetchDepth)
     }
 }

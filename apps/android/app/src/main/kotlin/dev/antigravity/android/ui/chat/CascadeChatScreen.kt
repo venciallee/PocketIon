@@ -3097,12 +3097,26 @@ fun CascadeChatScreen(
             )
             val summaryNow = latestActiveSummary
             val isCloudNow = coordinator.isSummaryCloudRuntime(targetCid, summaryNow)
+            val effectiveContiguousPrefix = if (triggerSource != ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY) {
+                val baseGap = latestContiguousLocalPrefix.nextRemoteGapEndExclusive
+                val cachedFloor = if (baseGap > 0) coordinator.cachedContiguousFloorBefore(targetCid, baseGap) else baseGap
+                if (cachedFloor < baseGap) {
+                    latestContiguousLocalPrefix.copy(
+                        oldestContiguousCachedStepIndex = cachedFloor,
+                        hasRemoteGapBeforeContiguousLocal = cachedFloor > 0,
+                    )
+                } else {
+                    latestContiguousLocalPrefix
+                }
+            } else {
+                latestContiguousLocalPrefix
+            }
             val decision = evaluateUnifiedRemoteHistoryPaging(
                 ChatRemotePagingInput(
                     scopeKey = scopeKey,
                     triggerSource = triggerSource,
                     signal = signal,
-                    contiguousLocalPrefix = latestContiguousLocalPrefix,
+                    contiguousLocalPrefix = effectiveContiguousPrefix,
                     hasSettledInitialScroll = hasSettledInitialScroll,
                     hasUnloadedServerHistoryPrefix = latestHasUnloadedServerPrefix,
                     isAutoScrollPinnedToBottom = isAutoScrollPinnedToBottom,
@@ -3124,6 +3138,7 @@ fun CascadeChatScreen(
                     isCircuitBreakerOpen = latestCircuitBreakerOpen,
                     failedBoundaryStepIndex = remoteRelayTracker.failedBoundaryStepIndex,
                     hasAlreadyIdlePreloaded = remoteRelayTracker.hasAlreadyIdlePreloaded,
+                    idlePrefetchedPagesCount = remoteRelayTracker.idlePrefetchedPagesCount,
                     inFlightBeforeStepIndex = remoteRelayTracker.inFlightBeforeStepIndex,
                     inFlightIsSpeculative = remoteRelayTracker.inFlightIsSpeculative,
                     inFlightScopeKey = remoteRelayTracker.inFlightScopeKey,
@@ -3237,8 +3252,8 @@ fun CascadeChatScreen(
                             val liveBudget = runCatching { coordinator.currentNetworkBudget() }
                                 .getOrElse { budgetNow }
                             cachedNetworkBudget = liveBudget
-                            val effectivePageSize = if (triggerSource == ChatHistoryPagingTriggerSource.POST_ENTRY_IDLE ||
-                                powerStateProvider.isLowPowerModeEnabled || powerStateProvider.isThermalThrottled ||
+                            val effectivePageSize = if (powerStateProvider.isLowPowerModeEnabled ||
+                                powerStateProvider.isThermalThrottled ||
                                 powerStateProvider.isMemoryUnderPressure
                             ) coordinator.recommendedHistoryPageSize().coerceAtLeast(5)
                             else coordinator.viewportHistoryPageSize(targetCid, beforeIdx, isSpeculative).coerceAtLeast(5)
@@ -3319,6 +3334,8 @@ fun CascadeChatScreen(
                                 beforeStepIndex = beforeIdx,
                                 newOldestContiguousStepIndex = contiguousAfter,
                             )
+                            var chainNextIdleLead = false
+                            var chainPostExplicitLead = false
                             if (accepted) {
                                 if (contiguousAfter < beforeIdx) {
                                     remoteLatencyTracker.recordSuccess(
@@ -3332,6 +3349,25 @@ fun CascadeChatScreen(
                                     }
                                     if (isActiveToken()) {
                                         isExplicitRemoteRevealPending = remoteRelayTracker.pendingRevealOnExplicitCompletion
+                                        if (triggerSource == ChatHistoryPagingTriggerSource.POST_ENTRY_IDLE &&
+                                            contiguousAfter > 0 &&
+                                            liveBudget.adjacentPagePrefetchDepth >= 2 &&
+                                            remoteRelayTracker.idlePrefetchedPagesCount < 2 &&
+                                            remoteRelayTracker.prefetchedAheadPagesCount < 2 &&
+                                            !latestIsCascadeStreaming &&
+                                            coordinator.chatState.value.activeCascadeId == targetCid
+                                        ) {
+                                            chainNextIdleLead = true
+                                        } else if (!isSpeculative &&
+                                            contiguousAfter > 0 &&
+                                            !isAutoScrollPinnedToBottom &&
+                                            !latestIsCascadeStreaming &&
+                                            liveBudget.adjacentPagePrefetchDepth > 0 &&
+                                            remoteRelayTracker.prefetchedAheadPagesCount == 0 &&
+                                            coordinator.chatState.value.activeCascadeId == targetCid
+                                        ) {
+                                            chainPostExplicitLead = true
+                                        }
                                     }
                                 } else {
                                     remoteLatencyTracker.recordFailure(
@@ -3351,6 +3387,23 @@ fun CascadeChatScreen(
                             } else if (isActiveToken()) {
                                 isExplicitRemoteRevealPending = false
                                 remoteRelayTracker.clearExplicitRevealLatch()
+                            }
+                            if (chainNextIdleLead || chainPostExplicitLead) {
+                                val nextTrigger = if (chainNextIdleLead) {
+                                    ChatHistoryPagingTriggerSource.POST_ENTRY_IDLE
+                                } else {
+                                    ChatHistoryPagingTriggerSource.SCROLL_PROGRESS
+                                }
+                                scope.launch {
+                                    kotlinx.coroutines.yield()
+                                    if (latestPagingScopeKey == scopeKey &&
+                                        isAppInForeground &&
+                                        !latestIsCascadeStreaming &&
+                                        coordinator.chatState.value.activeCascadeId == targetCid
+                                    ) {
+                                        requestRemoteHistoryPaging(triggerSource = nextTrigger)
+                                    }
+                                }
                             }
                         } catch (e: CancellationException) {
                             remoteRelayTracker.completeCancelled(scopeKey, beforeIdx)
@@ -5033,7 +5086,48 @@ fun CascadeChatScreen(
                     }
                 }
 
-                // Unified post-entry ~1.2s one-shot idle prefetch routed through requestRemoteHistoryPaging.
+                // Pause background drawer preloads while the user is scrolled up browsing history.
+                DisposableEffect(coordinator, activeCascadeId, isAutoScrollPinnedToBottom) {
+                    coordinator.setHistoryBrowsingActiveForPreload(
+                        activeCascadeId.isNotEmpty() && !isAutoScrollPinnedToBottom,
+                    )
+                    onDispose {
+                        coordinator.setHistoryBrowsingActiveForPreload(false)
+                    }
+                }
+
+                // Auto-retry once on network/link recovery when paused at a failed or offline top boundary.
+                var previousReachableForHistoryRetry by remember(activeCascadeId) {
+                    mutableStateOf(connectionState.isDeviceNetworkReachable && connectionState.isConnected)
+                }
+                LaunchedEffect(
+                    activeCascadeId,
+                    connectionState.isDeviceNetworkReachable,
+                    connectionState.isConnected,
+                ) {
+                    val nowOnline = connectionState.isDeviceNetworkReachable && connectionState.isConnected
+                    val recovered = !previousReachableForHistoryRetry && nowOnline
+                    previousReachableForHistoryRetry = nowOnline
+                    if (recovered &&
+                        !coordinator.isVerificationMode &&
+                        !isAutoScrollPinnedToBottom &&
+                        hasUnloadedServerHistoryPrefix &&
+                        hiddenPrefixCount == 0 &&
+                        !isLoadingEarlierServerHistory &&
+                        (failedEarlierServerHistoryBeforeStepIndex != null ||
+                            remoteRelayTracker.failedBoundaryStepIndex != null)
+                    ) {
+                        remoteRelayTracker.clearFailureBoundary()
+                        coordinator.clearHistoryPagingFailureBoundary(activeCascadeId)
+                        failedEarlierServerHistoryBeforeStepIndex = null
+                        earlierServerHistoryErrorMessage = null
+                        requestRemoteHistoryPaging(
+                            triggerSource = ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY,
+                        )
+                    }
+                }
+
+                // Unified post-entry idle prefetch routed through requestRemoteHistoryPaging.
                 LaunchedEffect(
                     activeCascadeId,
                     hasSettledInitialScroll,
@@ -7233,6 +7327,13 @@ private fun ChatHistoryTopStatusSlot(
             HistoryPaginationPhase.RETRYABLE_ERROR,
             HistoryPaginationPhase.OFFLINE_CACHED_ONLY -> {
                 val isFetchingEarlier = topState.phase == HistoryPaginationPhase.LOADING_REMOTE
+                var isRemoteLoadSlow by remember(topState.phase) { mutableStateOf(false) }
+                LaunchedEffect(topState.phase) {
+                    if (topState.phase == HistoryPaginationPhase.LOADING_REMOTE) {
+                        delay(2_500L)
+                        isRemoteLoadSlow = true
+                    }
+                }
                 val hasError = topState.phase == HistoryPaginationPhase.RETRYABLE_ERROR
                 val isOfflineOnly = topState.phase == HistoryPaginationPhase.OFFLINE_CACHED_ONLY
                 val pillContentColor = when {
@@ -7247,7 +7348,11 @@ private fun ChatHistoryTopStatusSlot(
                 }
                 val feedbackLabel = when (topState.phase) {
                     HistoryPaginationPhase.LOADING_REMOTE ->
-                        tr("Loading earlier messages...", "正在加载更早消息...")
+                        if (isRemoteLoadSlow) {
+                            tr("Slow network · Loading earlier messages...", "网络较慢，正在加载更早消息...")
+                        } else {
+                            tr("Loading earlier messages...", "正在加载更早消息...")
+                        }
                     HistoryPaginationPhase.RETRYABLE_ERROR ->
                         tr("Retry loading earlier messages", "加载失败，点击重试")
                     HistoryPaginationPhase.OFFLINE_CACHED_ONLY ->

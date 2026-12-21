@@ -74,9 +74,13 @@ public object StepDisplayPathFormatter {
         if (components.size < 5) return null
 
         val brainIdx = components.indexOfFirst { it.equals("brain", ignoreCase = true) }
-        if (brainIdx < 0 || brainIdx + 1 >= components.size) return null
+        if (brainIdx < 0) return null
 
-        for (idx in (brainIdx + 2) until (components.size - 2)) {
+        val searchStart = brainIdx + 2
+        val searchEnd = components.size - 2
+        if (searchStart >= searchEnd) return null
+
+        for (idx in searchStart until searchEnd) {
             if (components[idx].equals("steps", ignoreCase = true)) {
                 val stepNum = components[idx + 1].toIntOrNull()
                 if (stepNum != null && stepNum >= 0) {

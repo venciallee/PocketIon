@@ -498,6 +498,7 @@ public class AdaptiveNetworkQualityTracker(
         nowMs: Long = clockMs(),
         isLowPowerMode: Boolean = false,
         enableSpeculativePreload: Boolean = ConnectionPowerPolicy.enableSpeculativePreload,
+        isCloudRelay: Boolean = false,
     ): NetworkQualityBudget = classifyForTarget(
         targetId = null,
         isReachable = isReachable,
@@ -508,6 +509,7 @@ public class AdaptiveNetworkQualityTracker(
         nowMs = nowMs,
         isLowPowerMode = isLowPowerMode,
         enableSpeculativePreload = enableSpeculativePreload,
+        isCloudRelay = isCloudRelay,
     )
 
     /**
@@ -517,6 +519,8 @@ public class AdaptiveNetworkQualityTracker(
      *   half-open probe succeeds.
      * - With 0 RTT samples (`rttMs == 0L`), NEVER treats `0ms` as `EXCELLENT_WIFI`; starts
      *   conservatively at [NetworkQualityTier.NORMAL_WIFI] (or `CELLULAR_5G` / `WEAK` if metered/constrained).
+     * - When [isCloudRelay] is `true`, uses relay-calibrated RTT/timeout thresholds so healthy
+     *   multi-hop Cloud Relay links (typical p50 450–850ms) are not misclassified as `WEAK`.
      */
     public fun classifyForTarget(
         targetId: String?,
@@ -528,6 +532,7 @@ public class AdaptiveNetworkQualityTracker(
         nowMs: Long = clockMs(),
         isLowPowerMode: Boolean = false,
         enableSpeculativePreload: Boolean = ConnectionPowerPolicy.enableSpeculativePreload,
+        isCloudRelay: Boolean = false,
     ): NetworkQualityBudget = lock.withLock {
         val cleanTarget = normalizeTargetId(targetId)
         val targetState = cleanTarget?.let { targetStates[it] }
@@ -543,11 +548,18 @@ public class AdaptiveNetworkQualityTracker(
         val rttMs = currentControlEwmaRttMs(cleanTarget)
         val tunnelBad = isTunnelDegraded || isTunnelRecentlyDegraded(nowMs, cleanTarget)
 
+        val veryWeakTimeoutRate = if (isCloudRelay) 0.45 else 0.40
+        val veryWeakRttMs = if (isCloudRelay) 4_500L else 2_500L
+        val weakTimeoutRate = if (isCloudRelay) 0.25 else 0.20
+        val weakRttMs = if (isCloudRelay) 2_500L else 1_200L
+        val excellentRttMaxMs = if (isCloudRelay) 900L else 350L
+        val excellentTimeoutRateMax = if (isCloudRelay) 0.08 else 0.05
+
         val tier = when {
-            (timeoutRate >= 0.40 && timeoutCount >= 2) || rttMs >= 2_500L || tunnelBad -> NetworkQualityTier.VERY_WEAK
-            isConstrainedLowData || timeoutRate >= 0.20 || rttMs >= 1_200L -> NetworkQualityTier.WEAK
+            (timeoutRate >= veryWeakTimeoutRate && timeoutCount >= 2) || rttMs >= veryWeakRttMs || tunnelBad -> NetworkQualityTier.VERY_WEAK
+            isConstrainedLowData || timeoutRate >= weakTimeoutRate || rttMs >= weakRttMs -> NetworkQualityTier.WEAK
             isExpensiveOrCellular -> NetworkQualityTier.CELLULAR_5G
-            sampleCount > 0 && rttMs in 1L..350L && timeoutRate < 0.05 -> NetworkQualityTier.EXCELLENT_WIFI
+            sampleCount > 0 && rttMs in 1L..excellentRttMaxMs && timeoutRate < excellentTimeoutRateMax -> NetworkQualityTier.EXCELLENT_WIFI
             else -> NetworkQualityTier.NORMAL_WIFI
         }
         val base = NetworkQualityBudget.forTier(tier)

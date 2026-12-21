@@ -80,8 +80,8 @@ internal object DomainMonotonicClock {
  * Mirrored identically by iOS and Android native scroll controllers.
  */
 public object ChatHistoryPagingConstants {
-    /** One-shot post-entry idle settle delay before buffering one earlier page into cache. */
-    public const val IDLE_PREFETCH_DELAY_MS: Long = 1_200L
+    /** Post-entry idle settle delay before buffering earlier history into cache. */
+    public const val IDLE_PREFETCH_DELAY_MS: Long = 300L
 
     /** Delay threshold before showing delayed top loading for a pending local history expand. */
     public const val LOCAL_EXPAND_LOADING_DELAY_MS: Long = 150L
@@ -132,18 +132,18 @@ public object ChatHistoryPagingConstants {
         return when (tier) {
             NetworkQualityTier.EXCELLENT_WIFI -> when {
                 isDirectLan -> 220L
-                isDirectCloud -> 700L
-                else -> 550L
+                isDirectCloud -> 1_200L
+                else -> 1_200L
             }
             NetworkQualityTier.NORMAL_WIFI -> when {
                 isDirectLan -> 450L
-                isDirectCloud -> 1_150L
-                else -> 950L
+                isDirectCloud -> 1_800L
+                else -> 1_800L
             }
             NetworkQualityTier.CELLULAR_5G -> when {
                 isDirectLan -> 700L
-                isDirectCloud -> 1_600L
-                else -> 1_400L
+                isDirectCloud -> 2_200L
+                else -> 2_200L
             }
             NetworkQualityTier.WEAK -> 2_200L
             NetworkQualityTier.VERY_WEAK,
@@ -647,6 +647,7 @@ public data class ChatPagingFailureBoundary(
 public data class ChatPagingSessionSnapshot(
     public val scope: ChatPagingScopeKey,
     public val hasConsumedIdlePrefetch: Boolean = false,
+    public val idlePrefetchCount: Int = 0,
     public val remoteHysteresisEngaged: Boolean = false,
     public val localHysteresisEngaged: Boolean = false,
     public val awaitUserProgressBeforeNextPrefetch: Boolean = false,
@@ -679,6 +680,7 @@ public class ChatHistoryPagingPolicy(
     private data class SessionState(
         val scope: ChatPagingScopeKey,
         val hasConsumedIdlePrefetch: Boolean = false,
+        val idlePrefetchCount: Int = 0,
         val remoteHysteresisEngaged: Boolean = false,
         val localHysteresisEngaged: Boolean = false,
         val awaitUserProgressBeforeNextPrefetch: Boolean = false,
@@ -729,6 +731,7 @@ public class ChatHistoryPagingPolicy(
                 localExpandAtTopBoundary = false,
                 lastTopState = HistoryPaginationTopState.IDLE,
                 hasConsumedIdlePrefetch = if (versionChanged) false else existing.hasConsumedIdlePrefetch,
+                idlePrefetchCount = if (versionChanged) 0 else existing.idlePrefetchCount,
             )
         } else {
             existing.copy(scope = scope)
@@ -770,6 +773,7 @@ public class ChatHistoryPagingPolicy(
         return ChatPagingSessionSnapshot(
             scope = state.scope,
             hasConsumedIdlePrefetch = state.hasConsumedIdlePrefetch,
+            idlePrefetchCount = state.idlePrefetchCount,
             remoteHysteresisEngaged = state.remoteHysteresisEngaged,
             localHysteresisEngaged = state.localHysteresisEngaged,
             awaitUserProgressBeforeNextPrefetch = state.awaitUserProgressBeforeNextPrefetch,
@@ -940,6 +944,11 @@ public class ChatHistoryPagingPolicy(
                 },
                 hasConsumedIdlePrefetch = session.hasConsumedIdlePrefetch ||
                     triggerSource == ChatHistoryTriggerSource.POST_ENTRY_IDLE,
+                idlePrefetchCount = if (triggerSource == ChatHistoryTriggerSource.POST_ENTRY_IDLE) {
+                    session.idlePrefetchCount + 1
+                } else {
+                    session.idlePrefetchCount
+                },
             )
             val adjusted = if (!isExplicit) {
                 base.copy(
@@ -1497,11 +1506,11 @@ public class ChatHistoryPagingPolicy(
         }
 
         if (triggerSource == ChatHistoryTriggerSource.POST_ENTRY_IDLE) {
-            if (session.hasConsumedIdlePrefetch) return none("idle_prefetch_already_consumed")
+            if (session.idlePrefetchCount >= maxLeadPages) return none("idle_prefetch_already_consumed")
             if (localWindow.hiddenLocalPrefixItemCount > 0) return none("idle_prefetch_skipped_local_hidden_prefix")
             if (env.isCascadeStreaming) return none("idle_prefetch_skipped_streaming")
             if (env.isCloudSession) return none("idle_prefetch_skipped_cloud")
-            if (steps.bufferedAheadSteps > 0) return none("idle_prefetch_already_buffered")
+            if (steps.bufferedAheadSteps >= maxBufferedSteps) return none("idle_prefetch_already_buffered")
             return RemotePrefetchPlan(
                 action = RemotePagingAction.PREFETCH_TO_CACHE,
                 targetRange = targetRange,
@@ -1521,8 +1530,11 @@ public class ChatHistoryPagingPolicy(
         if (viewport.isPinnedToBottom) return none("pinned_to_bottom")
         // Zero-velocity safety & stop-no-sweep: stationary viewport NEVER triggers scroll prefetch.
         if (effectivePositiveVelocity <= 0.0) return none("zero_or_downward_velocity")
-        // No auto-replenish after page arrival without user forward progress.
-        if (session.awaitUserProgressBeforeNextPrefetch) return none("awaiting_user_forward_progress")
+        // No auto-replenish after page arrival without user forward progress once lead budget is saturated
+        // or when single-page lead (`maxLeadPages <= 1`) is active.
+        if (session.awaitUserProgressBeforeNextPrefetch && (maxLeadPages <= 1 || steps.bufferedAheadSteps >= maxBufferedSteps)) {
+            return none("awaiting_user_forward_progress")
+        }
         if (session.lastArmedGapEndExclusive == gapEnd && session.remoteHysteresisEngaged) {
             return none("hysteresis_already_armed_for_gap")
         }
@@ -1924,6 +1936,9 @@ public class ChatHistoryScrollPagingEngine(
         }
     }
 
+    public fun hasAnyInFlightHistoryOperations(): Boolean =
+        inFlightOperationsByCascadeId.value.values.any { it.isNotEmpty() }
+
     private fun findInFlightOperation(cascadeId: String, operationId: Long): InFlightHistoryOperation? =
         inFlightOperationsByCascadeId.value[cascadeId]?.firstOrNull { it.operationId == operationId }
 
@@ -2276,7 +2291,7 @@ public class ChatHistoryScrollPagingEngine(
             }
             val snapshot = policy.sessionSnapshot(initialScope)
             if (request.triggerSource == ChatHistoryTriggerSource.POST_ENTRY_IDLE &&
-                snapshot?.hasConsumedIdlePrefetch == true
+                (snapshot?.idlePrefetchCount ?: 0) >= env.effectiveAdjacentPagePrefetchDepth
             ) {
                 return ChatHistoryPageOutcome(
                     cascadeId = cascadeId,

@@ -389,8 +389,152 @@ struct ChatHistoryPagingPolicyTests {
         #expect(stats.cancelCount == 1)
         // 90th percentile of 10 samples (1-based rank ceil(9)=9 -> index 8 = 300ms) + 50 + 30 + 180 = 560ms
         #expect(tracker.estimatedPrepTimeMs(channel: "direct_lan", hostId: "lan-1", networkTier: .excellentWiFi) == 560)
-        // Separate relay bucket uses conservative cold default (650 + 60 + 40 + 180 = 930ms)
-        #expect(tracker.estimatedPrepTimeMs(channel: "cloud_relay", hostId: "relay-1", networkTier: .excellentWiFi) == 930)
+        // Separate relay bucket uses relay-calibrated cold default (1200 + 60 + 40 + 180 = 1480ms)
+        #expect(tracker.estimatedPrepTimeMs(channel: "cloud_relay", hostId: "relay-1", networkTier: .excellentWiFi) == 1_480)
+    }
+
+    @Test("Cloud Relay RTT thresholds avoid misclassifying healthy 650-1500ms relay links as WEAK")
+    func cloudRelayRttClassificationParity() {
+        let tracker = AdaptiveNetworkQualityTracker()
+        for _ in 0..<8 {
+            tracker.recordControlRttSample(rttMs: 650, targetId: "relay-1")
+        }
+        let relayExcellent = tracker.classifyForTarget(
+            targetId: "relay-1",
+            isReachable: true,
+            isExpensiveOrCellular: false,
+            isConstrainedLowData: false,
+            isCloudRelay: true
+        )
+        #expect(relayExcellent.tier == .excellentWiFi)
+        #expect(relayExcellent.adjacentPagePrefetchDepth == 2)
+
+        let lanAt650 = tracker.classifyForTarget(
+            targetId: "relay-1",
+            isReachable: true,
+            isExpensiveOrCellular: false,
+            isConstrainedLowData: false,
+            isCloudRelay: false
+        )
+        #expect(lanAt650.tier == .normalWiFi)
+
+        for _ in 0..<16 {
+            tracker.recordControlRttSample(rttMs: 1_500, targetId: "relay-1")
+        }
+        let relayNormal = tracker.classifyForTarget(
+            targetId: "relay-1",
+            isReachable: true,
+            isExpensiveOrCellular: false,
+            isConstrainedLowData: false,
+            isCloudRelay: true
+        )
+        #expect(relayNormal.tier == .normalWiFi)
+        #expect(relayNormal.adjacentPagePrefetchDepth == 1)
+
+        let lanAt1500 = tracker.classifyForTarget(
+            targetId: "relay-1",
+            isReachable: true,
+            isExpensiveOrCellular: false,
+            isConstrainedLowData: false,
+            isCloudRelay: false
+        )
+        #expect(lanAt1500.tier == .weak)
+        #expect(lanAt1500.adjacentPagePrefetchDepth == 0)
+
+        for _ in 0..<20 {
+            tracker.recordControlRttSample(rttMs: 2_700, targetId: "relay-1")
+        }
+        let relayWeak = tracker.classifyForTarget(
+            targetId: "relay-1",
+            isReachable: true,
+            isExpensiveOrCellular: false,
+            isConstrainedLowData: false,
+            isCloudRelay: true
+        )
+        #expect(relayWeak.tier == .weak)
+        #expect(relayWeak.adjacentPagePrefetchDepth == 0)
+    }
+
+    @Test("Depth 2 allows 2 lead pages on idle and upward scroll and caps at 2 pages")
+    func depthTwoMultiPageLeadConveyorBelt() {
+        let engine = ChatHistoryScrollPagingEngine()
+        let scope = ChatPagingScopeKey(channel: "cloud_relay", hostId: "h-d2", cascadeId: "cas-d2")
+        let env = ChatPagingEnvironmentState(
+            networkTier: .excellentWiFi,
+            adjacentPagePrefetchDepth: 2,
+            recommendedRemotePageSteps: 50,
+            isNetworkReachable: true
+        )
+        let localEmpty = LocalDisplayWindowMetrics(
+            totalLocalDisplayItemCount: 30,
+            hiddenLocalPrefixItemCount: 0,
+            estimatedHiddenPrefixHeightPts: 0
+        )
+        let idleViewport = ViewportScrollSignals(
+            viewportHeightPts: 800,
+            distanceToLocalTopPts: 1_600,
+            upwardVelocityPtsPerSec: 0,
+            isPinnedToBottom: true,
+            hasSettledInitialScroll: true
+        )
+
+        // Idle page 1: [3601, 3651)
+        let p1 = engine.evaluate(
+            scope: scope,
+            viewport: idleViewport,
+            steps: StepWindowMetrics(oldestLoadedStepIndex: 3651, oldestContiguousCachedStepIndex: 3651, hasUnloadedServerHistoryPrefix: true),
+            localWindow: localEmpty,
+            env: env,
+            triggerSource: .postEntryIdle
+        )
+        #expect(p1.remotePrefetchPlan.action == .prefetchToCache)
+        #expect(p1.remotePrefetchPlan.targetRange == StepInterval(startInclusive: 3601, endExclusive: 3651))
+        engine.markRemoteRequestStarted(scope: scope, range: StepInterval(startInclusive: 3601, endExclusive: 3651), triggerSource: .postEntryIdle, oldestLoadedStepIndex: 3651)
+        engine.markRemoteRequestSucceeded(scope: scope, range: StepInterval(startInclusive: 3601, endExclusive: 3651), triggerSource: .postEntryIdle, networkTier: .excellentWiFi, networkMs: 600, revealedImmediately: false)
+
+        // Idle page 2: [3551, 3601)
+        let p2 = engine.evaluate(
+            scope: scope,
+            viewport: idleViewport,
+            steps: StepWindowMetrics(oldestLoadedStepIndex: 3651, oldestContiguousCachedStepIndex: 3601, hasUnloadedServerHistoryPrefix: true),
+            localWindow: localEmpty,
+            env: env,
+            triggerSource: .postEntryIdle
+        )
+        #expect(p2.remotePrefetchPlan.action == .prefetchToCache)
+        #expect(p2.remotePrefetchPlan.targetRange == StepInterval(startInclusive: 3551, endExclusive: 3601))
+        engine.markRemoteRequestStarted(scope: scope, range: StepInterval(startInclusive: 3551, endExclusive: 3601), triggerSource: .postEntryIdle, oldestLoadedStepIndex: 3651)
+        engine.markRemoteRequestSucceeded(scope: scope, range: StepInterval(startInclusive: 3551, endExclusive: 3601), triggerSource: .postEntryIdle, networkTier: .excellentWiFi, networkMs: 620, revealedImmediately: false)
+
+        // Page 3 blocked because 100 steps == 2 * 50 lead budget
+        let p3 = engine.evaluate(
+            scope: scope,
+            viewport: idleViewport,
+            steps: StepWindowMetrics(oldestLoadedStepIndex: 3651, oldestContiguousCachedStepIndex: 3551, hasUnloadedServerHistoryPrefix: true),
+            localWindow: localEmpty,
+            env: env,
+            triggerSource: .postEntryIdle
+        )
+        #expect(p3.remotePrefetchPlan.action == .none)
+    }
+
+    @Test("Summary short-polling fallback does not falsely trip history prefetch circuit breaker")
+    @MainActor
+    func summaryShortPollingDoesNotTripHistoryPrefetchCircuit() {
+        let host = RemoteHostInstance(
+            instanceId: "relay-host",
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://relay.example.com")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(activeHost: host)
+        store.isDeviceNetworkReachable = true
+        store.isNetworkingSuspended = false
+        store.isSwiftSummaryStreamInShortPollingFallback = true
+        let env = store.currentPagingEnvironmentState(for: "cas-short-poll")
+        #expect(env.isCircuitBreakerOpen == false)
+        #expect(env.effectiveAdjacentPagePrefetchDepth >= 1)
     }
 
     @Test("Instrumentation counters record first-trigger distance, prep latency, anchor drift, stalls, and wasted bytes")

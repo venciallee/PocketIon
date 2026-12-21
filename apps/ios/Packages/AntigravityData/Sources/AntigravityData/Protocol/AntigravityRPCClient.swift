@@ -901,7 +901,6 @@ public actor AntigravityRPCClient {
     }
 
     internal func isTargetDegradedForShrinkRetry(targetUuid: String?) -> Bool {
-        if isMetadataSheddingActive() { return true }
         let effectiveUuid = (targetUuid?.isEmpty == false ? targetUuid : nil) ?? resolvedInstanceUuid
         if let uuid = effectiveUuid, !uuid.isEmpty {
             if isRelayInstanceInDeadCooldown(uuid) { return true }

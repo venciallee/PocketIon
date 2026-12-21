@@ -4885,8 +4885,11 @@ extension AntigravitySessionStore {
         let isCloud = resolveEffectiveCloudRuntime(for: cascadeId, summary: summary)
         let budget = currentNetworkBudget(targetId: summary?.originInstanceUuid)
         let recommendedSteps = recommendedHistoryPageSize(targetId: summary?.originInstanceUuid, cascadeId: cascadeId)
+        let cleanSummaryTarget = summary?.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTarget = (cleanSummaryTarget?.isEmpty == false) ? cleanSummaryTarget : activeLocalOriginInstanceUuid
         let circuitOpen = isHistoryCircuitBreakerOpenForTesting
-            ?? (activeHost.channel == .cloudRelay && isSwiftSummaryStreamInShortPollingFallback)
+            ?? (kmpEngine?.hostCircuitStateLabel(hostId: resolvedTarget) == "circuit-open"
+                || adaptiveNetworkTracker.isTargetTemporarilyUnreachable(targetId: resolvedTarget))
         return ChatPagingEnvironmentState(
             networkTier: budget.tier,
             adjacentPagePrefetchDepth: budget.adjacentPagePrefetchDepth,
@@ -5469,7 +5472,7 @@ extension AntigravitySessionStore {
         let runtime = DeadlineSyncRuntimeRegistry.state(for: self)
         var adaptivePageSize = max(1, explicitPageSize ?? recommendedHistoryPageSize(targetId: summary?.originInstanceUuid, cascadeId: cascadeId))
         let pageBudget = currentNetworkBudget(targetId: summary?.originInstanceUuid)
-        if triggerSource != .postEntryIdle, oldestLoadedIndex == targetBeforeIndex,
+        if oldestLoadedIndex == targetBeforeIndex,
            pageBudget.tier == .excellentWiFi || pageBudget.tier == .normalWiFi,
            pageBudget.allowBackgroundPreload, !isLowPowerModeEnabled, !isThermalThrottled, !isMemoryUnderPressure {
             let hidden = StepWindowMetrics.hiddenOlderEdge(existingSteps, before: targetBeforeIndex)
@@ -5478,6 +5481,19 @@ extension AntigravitySessionStore {
                     requestedSteps: count, budget: pageBudget, isPreload: !isExplicit, cascadeId: cascadeId
                 ))
                 adaptivePageSize = max(adaptivePageSize, expandedPageSize)
+            }
+        } else if isExplicit, oldestLoadedIndex == targetBeforeIndex,
+                  (pageBudget.tier == .weak || pageBudget.tier == .veryWeak) {
+            let weakCap = (pageBudget.tier == .weak) ? 30 : 20
+            let hidden = StepWindowMetrics.hiddenOlderEdge(existingSteps, before: targetBeforeIndex)
+            if let rawCount = kmpEngine?.historyExpansion(windowSize: existingSteps.count, hiddenAtEdge: hidden) {
+                let capped = min(rawCount, weakCap)
+                if capped > adaptivePageSize {
+                    let expandedPageSize = max(1, adaptiveNetworkTracker.effectiveStepWindow(
+                        requestedSteps: capped, budget: pageBudget, isPreload: false, cascadeId: cascadeId
+                    ))
+                    adaptivePageSize = max(adaptivePageSize, expandedPageSize)
+                }
             }
         }
         adaptivePageSize = min(adaptivePageSize, remainingSearchSteps)
@@ -5797,8 +5813,9 @@ extension AntigravitySessionStore {
 
                 if !shouldRevealNow {
                     // Write speculative remote page strictly to range cache — NEVER dump into visible scrolling list.
+                    let confirmedSpecSteps = MessageEchoReconciler.extractConfirmedServerSteps(clippedPage)
                     var bucket = self.prefetchedHistoryStepsByCascadeId[cascadeId] ?? [:]
-                    for step in MessageEchoReconciler.extractConfirmedServerSteps(clippedPage) {
+                    for step in confirmedSpecSteps {
                         if let prev = bucket[step.stepIndex] {
                             bucket[step.stepIndex] = StepHistoryMergePolicy.selectRicherStep(
                                 existing: prev,
@@ -5810,6 +5827,19 @@ extension AntigravitySessionStore {
                         }
                     }
                     self.prefetchedHistoryStepsByCascadeId[cascadeId] = bucket
+                    if !confirmedSpecSteps.isEmpty {
+                        let storeRef = self.projectionStore
+                        let knownTotalHint = knownCount > 0 ? knownCount : nil
+                        let stepsForDisk = confirmedSpecSteps
+                        Task.detached(priority: .utility) {
+                            await storeRef.saveProjectedSteps(
+                                stepsForDisk,
+                                for: cascadeId,
+                                isPreload: true,
+                                totalLengthHint: knownTotalHint
+                            )
+                        }
+                    }
                     pagingEngine.markRemoteRequestSucceeded(
                         scope: scope,
                         range: requestedInterval,
@@ -5820,6 +5850,40 @@ extension AntigravitySessionStore {
                         revealedImmediately: false
                     )
                     self.setHistoryPaginationTopState(pagingEngine.topStateFor(cascadeId: cascadeId), for: cascadeId)
+                    // When multi-page lead (`depth >= 2`) is active on idle entry, silently chain page 2
+                    // into the range cache once this task's defer clears `speculativeHistoryPrefetchTask`.
+                    if triggerSource == .postEntryIdle,
+                       self.activeCascadeId == cascadeId,
+                       !self.isCascadeStreaming {
+                        let followEnv = self.currentPagingEnvironmentState(for: cascadeId)
+                        let maxLead = followEnv.effectiveAdjacentPagePrefetchDepth
+                        if maxLead >= 2 {
+                            let followMetrics = self.evaluateStepWindowMetrics(
+                                for: cascadeId,
+                                hasUnloadedServerHistoryPrefix: true
+                            )
+                            let targetLeadSteps = followEnv.recommendedRemotePageSteps * maxLead
+                            if followMetrics.hasRemoteGapBeforeContiguousCache,
+                               followMetrics.bufferedCachedStepsAboveLoaded < targetLeadSteps {
+                                let nextBefore = followMetrics.nextRemoteGapEndExclusive
+                                let nextSize = followEnv.recommendedRemotePageSteps
+                                Task { @MainActor [weak self] in
+                                    await Task.yield()
+                                    guard let self,
+                                          self.activeCascadeId == cascadeId,
+                                          !self.isCascadeStreaming,
+                                          self.hostSwitchGeneration == capturedHostGen else { return }
+                                    self.requestEarlierHistoryPage(
+                                        cascadeId: cascadeId,
+                                        triggerSource: .postEntryIdle,
+                                        beforeStepIndex: nextBefore,
+                                        pageSize: nextSize,
+                                        applyToVisibleTimeline: false
+                                    )
+                                }
+                            }
+                        }
+                    }
                     return
                 }
 
@@ -5954,6 +6018,36 @@ extension AntigravitySessionStore {
                     ? HistoryPaginationTopState(phase: .exhaustedEarliest, isAtTopBoundary: true)
                     : pagingEngine.topStateFor(cascadeId: cascadeId)
                 self.setHistoryPaginationTopState(postTopState, for: cascadeId)
+                // Conveyor-belt replenish: after an explicit page lands while the user is scrolled up
+                // browsing history, silently buffer the next lead page ahead so further upward scroll hits 0ms cache.
+                if extendedVisibleFloor,
+                   postHasUnloaded,
+                   !self.isAutoScrollPinnedToBottom,
+                   self.activeCascadeId == cascadeId,
+                   !self.isCascadeStreaming,
+                   postMetrics.hasRemoteGapBeforeContiguousCache,
+                   postMetrics.bufferedCachedStepsAboveLoaded == 0 {
+                    let followEnv = self.currentPagingEnvironmentState(for: cascadeId)
+                    if followEnv.effectiveAdjacentPagePrefetchDepth > 0 {
+                        let nextBefore = postMetrics.nextRemoteGapEndExclusive
+                        let nextSize = followEnv.recommendedRemotePageSteps
+                        Task { @MainActor [weak self] in
+                            await Task.yield()
+                            guard let self,
+                                  self.activeCascadeId == cascadeId,
+                                  !self.isAutoScrollPinnedToBottom,
+                                  !self.isCascadeStreaming,
+                                  self.hostSwitchGeneration == capturedHostGen else { return }
+                            self.requestEarlierHistoryPage(
+                                cascadeId: cascadeId,
+                                triggerSource: .scrollProgress,
+                                beforeStepIndex: nextBefore,
+                                pageSize: nextSize,
+                                applyToVisibleTimeline: false
+                            )
+                        }
+                    }
+                }
             } catch is CancellationError {
                 historyEvent("cancelled")
                 if !isExplicit {
