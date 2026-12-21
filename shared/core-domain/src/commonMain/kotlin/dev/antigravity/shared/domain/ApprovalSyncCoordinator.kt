@@ -835,16 +835,55 @@ public class ApprovalSyncCoordinator(
         identity: ApprovalIdentity,
         nowMs: Long = clockMs(),
     ) {
+        val cleanHost = normalizeHost(identity.hostId)
+        val cleanCid = identity.cascadeId.trim()
         _state.update { prev ->
-            val current = prev.recordsByKey[identity.storageKey] ?: return@update prev
+            val matchedKey = when {
+                identity.storageKey in prev.recordsByKey -> identity.storageKey
+                else -> prev.recordsByKey.entries.firstOrNull { (_, rec) ->
+                    rec.state.isActiveOnUi &&
+                        rec.identity.hostId == cleanHost &&
+                        matchesCascade(rec.identity.cascadeId, cleanCid) &&
+                        (rec.identity.interactionKey == identity.interactionKey ||
+                            rec.identity.stepIndex == identity.stepIndex)
+                }?.key
+            } ?: return@update prev
+            val current = prev.recordsByKey[matchedKey] ?: return@update prev
             val updated = current.copy(
                 state = ApprovalLifecycleState.RESOLVED,
                 lastVerifiedAtMs = nowMs,
                 isStaleUnverified = false,
                 lastFailureReason = null,
             )
+            val nextRecords = prev.recordsByKey + (matchedKey to updated)
+            val convKey = conversationKey(cleanHost, cleanCid)
+            val existingConv = prev.conversationsByKey[convKey]
+            val nextConvs = if (existingConv != null) {
+                val remainingActive = nextRecords.values.count {
+                    it.identity.hostId == cleanHost &&
+                        matchesCascade(it.identity.cascadeId, cleanCid) &&
+                        it.state.isActiveOnUi
+                }
+                val nextPresentation = when {
+                    remainingActive > 0 -> "waiting"
+                    existingConv.summaryStatus == CortexStepStatus.CANCELLED ||
+                        existingConv.summaryStatus == CortexStepStatus.DONE ||
+                        existingConv.summaryStatus == CortexStepStatus.ERROR -> "idle"
+                    else -> "running"
+                }
+                prev.conversationsByKey + (
+                    convKey to existingConv.copy(
+                        pendingWaitingCount = remainingActive,
+                        lastApprovalVerifiedAtMs = nowMs,
+                        homePresentation = nextPresentation,
+                    )
+                )
+            } else {
+                prev.conversationsByKey
+            }
             prev.copy(
-                recordsByKey = prev.recordsByKey + (identity.storageKey to updated),
+                recordsByKey = nextRecords,
+                conversationsByKey = nextConvs,
                 resolvedTotal = prev.resolvedTotal + if (!current.state.isTerminal) 1L else 0L,
             )
         }

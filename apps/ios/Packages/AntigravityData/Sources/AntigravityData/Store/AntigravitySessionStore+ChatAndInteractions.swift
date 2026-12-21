@@ -3480,6 +3480,16 @@ extension AntigravitySessionStore {
             approvalFailureByKey.removeValue(forKey: approvalKey)
             stepConfirmedWaitingCascadeIds.remove(resolvedCid)
             approvalSyncCoordinator.markSubmissionConfirmed(identity: approvalIdentity)
+            hostSyncHealthTracker.recordApprovalVerified(hostId: approvalHostId, fromCache: false)
+            syncHealthRevision &+= 1
+            if !isSubagentTarget {
+                rememberAcknowledgedApproval(
+                    cascadeId: resolvedCid,
+                    gate: step,
+                    resolvedStatus: allow ? .done : .cancelled,
+                    stepCountBaseline: summary?.stepCount
+                )
+            }
             applyResolvedWaitingStepLocally(
                 cascadeId: resolvedCid,
                 targetStep: step,
@@ -3498,6 +3508,16 @@ extension AntigravitySessionStore {
                 approvalFailureByKey.removeValue(forKey: approvalKey)
                 stepConfirmedWaitingCascadeIds.remove(resolvedCid)
                 approvalSyncCoordinator.markSubmissionConfirmed(identity: approvalIdentity)
+                hostSyncHealthTracker.recordApprovalVerified(hostId: approvalHostId, fromCache: false)
+                syncHealthRevision &+= 1
+                if !isSubagentTarget {
+                    rememberAcknowledgedApproval(
+                        cascadeId: resolvedCid,
+                        gate: step,
+                        resolvedStatus: .done,
+                        stepCountBaseline: summary?.stepCount
+                    )
+                }
                 applyResolvedWaitingStepLocally(
                     cascadeId: resolvedCid,
                     targetStep: step,
@@ -3949,12 +3969,15 @@ extension AntigravitySessionStore {
                 } else {
                     self.stepConfirmedWaitingCascadeIds.remove(cid)
                     self.approvalSyncCoordinator.markSubmissionConfirmed(identity: approvalIdentity)
+                    self.hostSyncHealthTracker.recordApprovalVerified(hostId: approvalHostId, fromCache: false)
+                    self.syncHealthRevision &+= 1
                     self.approvalFailureByKey.removeValue(forKey: approvalKey)
                     if !isSubagentTarget {
                         self.rememberAcknowledgedApproval(
                             cascadeId: cid,
                             gate: targetStep,
-                            resolvedStatus: isRejection ? .cancelled : .done
+                            resolvedStatus: isRejection ? .cancelled : .done,
+                            stepCountBaseline: previousSummary?.stepCount
                         )
                     }
                     self.applyResolvedWaitingStepLocally(

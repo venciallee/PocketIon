@@ -12,6 +12,8 @@ import dev.antigravity.shared.model.RunCommandPayload
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.ConnectEnvelope
+import dev.antigravity.shared.protocol.HostBusinessSyncState
+import dev.antigravity.shared.protocol.JsonStepAndSummaryDecoder
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -444,6 +446,202 @@ class ApprovalLatencyAndSubmissionLockTest {
                     "isSubmittingApproval must clear after completion",
                 )
                 assertEquals(1, interactionCalls)
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
+
+    @Test
+    fun clearResolvedWaitingStepTransitionsHomeToInProgressAndHoldsAgainstStaleWaitingSummaries() = runTest {
+        val syncStore = ConversationSyncStore(
+            projectionStorage = InMemoryProjectionStorage(),
+            scope = this,
+        )
+        val cid = "cas-home-hold-1"
+        val waitingStep = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 110,
+            type = CortexStepType.MCP_TOOL_CALL,
+            status = CortexStepStatus.WAITING,
+            mcpToolCall = McpToolCallPayload(serverName = "mobile-use", toolName = "mobile_doctor"),
+            requestedInteraction = RequestedInteraction(
+                kind = RequestedInteraction.MemberKind.MCP,
+                mcpServerName = "mobile-use",
+                mcpToolName = "mobile_doctor",
+                rawMemberKey = "mcp",
+            ),
+        )
+        val initialSummary = CascadeSummary(
+            cascadeId = cid,
+            title = "Home Hold Test",
+            workspaceUri = "file:///Users/dev/demo-repo",
+            status = CortexStepStatus.WAITING,
+            stepCount = 111,
+            pendingInteractionTitle = "mobile_doctor",
+            pendingWaitingSteps = listOf(waitingStep),
+            originInstanceUuid = "host-home-1",
+            originHostName = "Demo-Mac",
+        )
+        syncStore.upsertSummary(initialSummary)
+
+        // Approving immediately transitions Home summary to IN_PROGRESS (never DONE or lingering WAITING).
+        syncStore.clearResolvedWaitingStep(
+            cascadeId = cid,
+            waitingInteractionKey = waitingStep.waitingInteractionKey,
+            approved = true,
+        )
+        assertEquals(CortexStepStatus.IN_PROGRESS, syncStore.state.value.summaries.first().status)
+        assertTrue(syncStore.state.value.summaries.first().pendingWaitingSteps.isEmpty())
+
+        // Stale summary stream event still carrying pre-approval WAITING at the same stepCount must NOT flip Home back.
+        syncStore.applyStreamEvent(
+            JsonStepAndSummaryDecoder.JetboxDecodedEvent(
+                summaries = listOf(initialSummary),
+            ),
+        )
+        assertEquals(
+            CortexStepStatus.IN_PROGRESS,
+            syncStore.state.value.summaries.first().status,
+            "Stale WAITING summary stream frame must not resurrect Needs you on Home after Allow",
+        )
+
+        // A newer waiting step (stepCount advanced) immediately retires the hold and surfaces on Home.
+        val newerStep = waitingStep.copy(
+            stepIndex = 112,
+            mcpToolCall = McpToolCallPayload(serverName = "mobile-use", toolName = "mobile_tap"),
+            requestedInteraction = waitingStep.requestedInteraction?.copy(mcpToolName = "mobile_tap"),
+        )
+        syncStore.applyStreamEvent(
+            JsonStepAndSummaryDecoder.JetboxDecodedEvent(
+                summaries = listOf(
+                    initialSummary.copy(
+                        stepCount = 113,
+                        pendingInteractionTitle = "mobile_tap",
+                        pendingWaitingSteps = listOf(newerStep),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(CortexStepStatus.WAITING, syncStore.state.value.summaries.first().status)
+    }
+
+    @Test
+    fun markSubmissionConfirmedFallbackMatchesAccountMismatchAndClearsHomeWaiting() {
+        val coordinator = ApprovalSyncCoordinator()
+        val hostId = "host-acc-mismatch"
+        val cid = "cas-acc-mismatch"
+        val step = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 42,
+            type = CortexStepType.MCP_TOOL_CALL,
+            status = CortexStepStatus.WAITING,
+            mcpToolCall = McpToolCallPayload(serverName = "mobile-use", toolName = "mobile_doctor"),
+            requestedInteraction = RequestedInteraction(
+                kind = RequestedInteraction.MemberKind.MCP,
+                mcpServerName = "mobile-use",
+                mcpToolName = "mobile_doctor",
+                rawMemberKey = "mcp",
+            ),
+        )
+        coordinator.onStepPageReceived(
+            hostId = hostId,
+            cascadeId = cid,
+            steps = listOf(step),
+            coveredStartIndex = 42,
+            coveredEndExclusive = 43,
+            totalStepCount = 43,
+            accountId = "default",
+        )
+        assertTrue(coordinator.hasPendingApproval(cid, hostId))
+
+        // Submission confirms with resolved auth email rather than "default" -> fallback match still clears it!
+        coordinator.markSubmissionConfirmed(
+            ApprovalIdentity(
+                accountId = "dev@example.com",
+                hostId = hostId,
+                cascadeId = cid,
+                stepIndex = 42,
+                interactionKey = step.waitingInteractionKey,
+            ),
+        )
+        assertFalse(
+            coordinator.hasPendingApproval(cid, hostId),
+            "markSubmissionConfirmed must clear matching pending approval even if accountId differs",
+        )
+        val convRecord = coordinator.state.value.conversationsByKey.values.firstOrNull {
+            it.hostId == hostId && it.cascadeId == cid
+        }
+        assertEquals("running", convRecord?.homePresentation)
+    }
+
+    @Test
+    fun boundedRunningApprovalCatchUpDrainsFiveRunningSessionsAndClearsSyncingState() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "host-five-running"
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bytes = (request.body as? ByteArrayContent)?.bytes() ?: ByteArray(0)
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$hostUuid",["Demo-Mac","2.35.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") -> {
+                        val arr = json.parseToJsonElement(bytes.decodeToString()) as JsonArray
+                        val method = (arr[1] as JsonPrimitive).content.substringAfterLast('/')
+                        when (method) {
+                            "GetCascadeTrajectorySteps" -> respond(
+                                content = """["",[["content-type","application/proto"]]]""",
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                            else -> respond(
+                                content = proxyOk("""{"workspaceInfos":[],"trajectorySummaries":{}}"""),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+
+            val coordinator = buildCoordinatorWithEngine(engine)
+            try {
+                coordinator.connectCloudRelay(
+                    relayUrlString = "https://antigravity.google.com/r/$hostUuid",
+                    sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                    relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
+                    strictTargetMatch = false,
+                )
+                coordinator.hostSyncHealthTracker.recordStreamFrame(hostId = hostUuid, hasBusinessPayload = true)
+                val runningSummaries = (1..5).map { idx ->
+                    CascadeSummary(
+                        cascadeId = "cas-run-$idx",
+                        title = "Running #$idx",
+                        workspaceUri = "file:///Users/dev/demo-repo",
+                        status = CortexStepStatus.IN_PROGRESS,
+                        stepCount = 20 + idx,
+                        originInstanceUuid = hostUuid,
+                        originHostName = "Demo-Mac",
+                    )
+                }
+                runningSummaries.forEach { coordinator.conversationSyncStore.upsertSummary(it) }
+                coordinator.approvalSyncCoordinator.onSummaryBatchReceived(
+                    hostId = hostUuid,
+                    summaries = runningSummaries,
+                )
+
+                val verified = coordinator.runBoundedRunningApprovalCatchUp(
+                    reason = CatchUpReason.FOREGROUND_RECOVERY,
+                    targetHostId = hostUuid,
+                )
+                assertEquals(5, verified, "Default bounded catch-up must drain all 5 running sessions in one pass")
+                val health = coordinator.hostSyncHealthTracker.snapshot(hostUuid)
+                assertEquals(0, health.pendingCatchUpCount)
+                assertEquals(HostBusinessSyncState.FRESH, health.syncState)
             } finally {
                 coordinator.close()
             }

@@ -1269,9 +1269,23 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
 
     public func markSubmissionConfirmed(identity: ApprovalIdentity, now: Date? = nil) {
         let ts = now ?? clock()
+        let cleanHost = normalizeHost(identity.hostId)
+        let cleanCid = identity.cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
         lock.lock()
         defer { lock.unlock() }
-        guard var current = recordsByKey[identity.storageKey] else { return }
+        let matchedKey: String? = {
+            if recordsByKey[identity.storageKey] != nil {
+                return identity.storageKey
+            }
+            return recordsByKey.first(where: { _, rec in
+                rec.state.isActiveOnUi
+                    && rec.identity.hostId == cleanHost
+                    && matchesCascade(rec.identity.cascadeId, cleanCid)
+                    && (rec.identity.interactionKey == identity.interactionKey
+                        || rec.identity.stepIndex == identity.stepIndex)
+            })?.key
+        }()
+        guard let matchedKey, var current = recordsByKey[matchedKey] else { return }
         if !current.state.isTerminal {
             resolvedTotal += 1
         }
@@ -1279,7 +1293,25 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
         current.lastVerifiedAt = ts
         current.isStaleUnverified = false
         current.lastFailureReason = nil
-        recordsByKey[identity.storageKey] = current
+        recordsByKey[matchedKey] = current
+        let convKey = conversationKey(cleanHost, cleanCid)
+        if var conv = conversationsByKey[convKey] {
+            let remainingActive = recordsByKey.values.filter {
+                $0.identity.hostId == cleanHost
+                    && matchesCascade($0.identity.cascadeId, cleanCid)
+                    && $0.state.isActiveOnUi
+            }.count
+            conv.pendingWaitingCount = remainingActive
+            conv.lastApprovalVerifiedAt = ts
+            if remainingActive > 0 {
+                conv.homePresentation = "waiting"
+            } else if conv.summaryStatus == .cancelled || conv.summaryStatus == .done || conv.summaryStatus == .error {
+                conv.homePresentation = "idle"
+            } else {
+                conv.homePresentation = "running"
+            }
+            conversationsByKey[convKey] = conv
+        }
         recordLifecycleEventLocked(
             stage: "server-confirmed",
             hostId: identity.hostId,

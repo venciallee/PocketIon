@@ -670,6 +670,20 @@ extension AntigravitySessionStore {
         guard summary.status == .inProgress || summary.status == .pending else { return false }
         let hostId = summary.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveHost = (hostId?.isEmpty == false) ? hostId! : (summary.isCloud ? "cloud" : activeHost.instanceId)
+        // When KMP engine owns sync health, mirror Android's host-level stale/degraded check
+        // so Swift's inactive local ApprovalSyncCoordinator never strands Home rows on "Updated now · Syncing".
+        if kmpEngine != nil {
+            let resolvedKey = resolveReachableRelayInstance(
+                instanceId: effectiveHost,
+                hostname: summary.originHostName ?? ""
+            )?.uuid ?? effectiveHost
+            if let kmpState = kmpDisplayStatusByHost[resolvedKey] ?? kmpDisplayStatusByHost[effectiveHost] {
+                return kmpState == .stale || kmpState == .degraded
+            }
+            if isSummaryStreamHealthy && now.timeIntervalSince(lastBackendActivityAt) <= 30.0 {
+                return false
+            }
+        }
         let health = hostSyncHealthTracker.snapshot(hostId: effectiveHost)
         if health.syncState == .stale || health.syncState == .degraded {
             return true
@@ -710,6 +724,11 @@ extension AntigravitySessionStore {
         timestampAdvanced: Bool
     ) {
         let cid = merged.cascadeId
+        let heldOutcome = holdAcknowledgedSummaryApproval(cascadeId: cid, summary: merged)
+        if heldOutcome.held {
+            merged = heldOutcome.summary
+            return
+        }
         let effectiveHost = merged.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines)
             ?? existing.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines)
             ?? (merged.isCloud || existing.isCloud ? "cloud" : activeHost.instanceId)
