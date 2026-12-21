@@ -2282,18 +2282,17 @@ fun CascadeChatScreen(
                 val compatAssessment = remember(
                     connectionState.activeHost?.version,
                     connectionState.activeHost?.isOnline,
-                    connectionState.isLiveBackendConnected,
+                    connectionState.isConnected,
                     chatState.stepLoadErrorText,
                 ) {
                     DesktopVersionCompatibilityEvaluator.evaluate(
                         serverVersion = connectionState.activeHost?.version,
-                        isHostOffline = !(connectionState.activeHost?.isOnline ?: false) && !connectionState.isLiveBackendConnected,
-                        triggerError = chatState.stepLoadErrorText,
+                        isHostOffline = !(connectionState.activeHost?.isOnline ?: false) && !connectionState.isConnected,
+                        recentProtocolError = chatState.stepLoadErrorText,
                     )
                 }
                 if (!coordinator.isVerificationMode &&
-                    compatAssessment.shouldPresent &&
-                    compatAssessment.dismissKey !in dismissedCompatKeys
+                    DesktopVersionCompatibilityEvaluator.shouldPresent(compatAssessment, dismissedCompatKeys)
                 ) {
                     val clipboardManager = LocalClipboardManager.current
                     DesktopCompatBanner(
@@ -2309,7 +2308,9 @@ fun CascadeChatScreen(
                             clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(diag))
                         },
                         onDismiss = {
-                            dismissedCompatKeys = dismissedCompatKeys + compatAssessment.dismissKey
+                            compatAssessment.dismissKey?.let { key ->
+                                dismissedCompatKeys = dismissedCompatKeys + key
+                            }
                         },
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
                     )
@@ -2321,7 +2322,7 @@ fun CascadeChatScreen(
                         appVersion = BuildConfig.VERSION_NAME,
                         lang = LocalAppLanguage.current,
                         onDismiss = { showCompatGuideSheet = false },
-                        onRetry = {
+                        onRetryCheck = {
                             scope.launch { coordinator.reconnectNow() }
                         },
                     )

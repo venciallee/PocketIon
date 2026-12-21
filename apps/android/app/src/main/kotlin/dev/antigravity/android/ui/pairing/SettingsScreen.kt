@@ -622,7 +622,7 @@ fun SettingsAndCustomizationsScreen(
                         // 3. System (Hosts & Connection, Versions, Help & about — UE v2-ds-settings-3)
                         val versionAssessment = DesktopVersionCompatibilityEvaluator.evaluate(
                             serverVersion = activeHost?.version,
-                            isHostOffline = !(activeHost?.isOnline ?: false) && !connectionState.isLiveBackendConnected,
+                            isHostOffline = !(activeHost?.isOnline ?: false) && !connectionState.isConnected,
                         )
                         val versionStatusText = when (versionAssessment.settingsStatus) {
                             DesktopVersionSettingsStatus.COMPATIBLE -> tr("Compatible", "兼容")
@@ -1276,7 +1276,7 @@ fun SettingsAndCustomizationsScreen(
         if (showVersionsGuideSheet && activeSubpage == AndroidSettingsSubpage.NONE) {
             val modalAssessment = DesktopVersionCompatibilityEvaluator.evaluate(
                 serverVersion = activeHost?.version,
-                isHostOffline = !(activeHost?.isOnline ?: false) && !connectionState.isLiveBackendConnected,
+                isHostOffline = !(activeHost?.isOnline ?: false) && !connectionState.isConnected,
             )
             DesktopCompatUpdateGuideSheet(
                 assessment = modalAssessment,
@@ -1285,7 +1285,7 @@ fun SettingsAndCustomizationsScreen(
                 lang = lang,
                 onRetryCheck = {
                     scope.launch {
-                        runCatching { coordinator.refreshWorkspaceData() }
+                        runCatching { coordinator.refreshWorkspacesAndSummaries() }
                     }
                 },
                 onDismiss = { showVersionsGuideSheet = false },

@@ -73,7 +73,7 @@ struct InChatAutomationCardView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title)
                         .font(.system(size: 15.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkPrimary)
+                        .foregroundStyle(AntigravityTheme.inkReading)
                         .lineLimit(1)
 
                     Text(scheduleLine)
@@ -90,7 +90,7 @@ struct InChatAutomationCardView: View {
             if !promptPreview.isEmpty {
                 Text(promptPreview)
                     .font(.system(size: 13.5))
-                    .foregroundStyle(AntigravityTheme.inkPrimary.opacity(0.88))
+                    .foregroundStyle(AntigravityTheme.inkReading.opacity(0.88))
                     .lineLimit(2)
             }
 
@@ -105,7 +105,7 @@ struct InChatAutomationCardView: View {
         .background(AntigravityTheme.surfaceCard)
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(AntigravityTheme.borderSubtle, lineWidth: 1)
+                .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .onChange(of: item.isRunningNow) { _, running in
@@ -162,7 +162,7 @@ struct InChatAutomationCardView: View {
                 Text(visualState == .starting ? lang.t("Starting", "启动中") : lang.t("Running", "运行中"))
             }
             .font(.system(size: 12.5, weight: .semibold))
-            .foregroundStyle(AntigravityTheme.inkPrimary)
+            .foregroundStyle(AntigravityTheme.inkReading)
             .padding(.horizontal, 9)
             .frame(height: 24)
             .background(AntigravityTheme.surfaceElevated)
@@ -220,7 +220,7 @@ struct InChatAutomationCardView: View {
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, 14)
                         .frame(height: 36)
-                        .background(AntigravityTheme.accent)
+                        .background(AntigravityTheme.accentPrimary)
                         .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -231,7 +231,7 @@ struct InChatAutomationCardView: View {
                 } label: {
                     Text(lang.t("Edit", "编辑"))
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkPrimary)
+                        .foregroundStyle(AntigravityTheme.inkReading)
                         .padding(.horizontal, 14)
                         .frame(height: 36)
                         .background(AntigravityTheme.surfaceElevated)
@@ -253,7 +253,7 @@ struct InChatAutomationCardView: View {
                         Text(lang.t("Run now", "立即运行"))
                     }
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkPrimary)
+                    .foregroundStyle(AntigravityTheme.inkReading)
                     .padding(.horizontal, 14)
                     .frame(height: 36)
                     .background(AntigravityTheme.surfaceElevated)
@@ -284,14 +284,14 @@ struct InChatAutomationCardView: View {
                 Button {
                     AntigravityHaptics.selection()
                     if let cid = item.lastRunCascadeId, !cid.isEmpty {
-                        store.selectConversation(cid)
+                        store.selectCascade(cid)
                     } else {
                         store.openAutomationDetail(item.id)
                     }
                 } label: {
                     Text(lang.t("Open run", "查看运行"))
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkPrimary)
+                        .foregroundStyle(AntigravityTheme.inkReading)
                         .padding(.horizontal, 10)
                         .frame(height: 36)
                 }
@@ -303,7 +303,7 @@ struct InChatAutomationCardView: View {
                     AntigravityHaptics.selection()
                     isStartingLocally = false
                     if let cid = item.lastRunCascadeId, !cid.isEmpty {
-                        store.stopGeneration(cascadeId: cid)
+                        store.stopCascadeStreaming(cid)
                     } else {
                         store.pauseAutomation(item.id)
                     }
@@ -328,7 +328,7 @@ struct InChatAutomationCardView: View {
                         Text(lang.t("Retry", "重试"))
                     }
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkPrimary)
+                    .foregroundStyle(AntigravityTheme.inkReading)
                     .padding(.horizontal, 14)
                     .frame(height: 36)
                     .background(AntigravityTheme.surfaceElevated)
@@ -342,7 +342,7 @@ struct InChatAutomationCardView: View {
                 } label: {
                     Text(lang.t("Edit", "编辑"))
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkPrimary)
+                        .foregroundStyle(AntigravityTheme.inkReading)
                         .padding(.horizontal, 10)
                         .frame(height: 36)
                 }

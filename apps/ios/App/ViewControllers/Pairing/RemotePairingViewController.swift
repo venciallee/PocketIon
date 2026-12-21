@@ -1769,7 +1769,7 @@ public struct RemotePairingViewController: View {
             switch assessment.settingsStatus {
             case .compatible: return Color(red: 0.06, green: 0.73, blue: 0.51)
             case .updatePC: return Color(red: 0.96, green: 0.62, blue: 0.04)
-            case .updateApp: return AntigravityTheme.inkPrimary
+            case .updateApp: return AntigravityTheme.inkReading
             case .checkVersions: return AntigravityTheme.inkSecondary
             }
         }()

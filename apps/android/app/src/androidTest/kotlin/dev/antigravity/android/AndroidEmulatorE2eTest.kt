@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -182,12 +183,13 @@ class AndroidEmulatorE2eTest {
         }
         launchVerifyScene("UE15_SETTINGS").use {
             composeRule.onNodeWithTag("btn-scan-new-qr").assertIsDisplayed()
-            composeRule.onNodeWithTag("row-settings-hosts").assertIsDisplayed()
             composeRule.onNodeWithTag("row-settings-language").assertIsDisplayed()
-            composeRule.onNodeWithTag("row-settings-permissions").performClick()
+            composeRule.onNodeWithTag("row-settings-hosts").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("row-settings-versions").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("row-settings-permissions").performScrollTo().performClick()
             composeRule.onNodeWithTag("settings-subpage-permissions").assertIsDisplayed()
             composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
-            composeRule.onNodeWithTag("row-settings-about").performClick()
+            composeRule.onNodeWithTag("row-settings-about").performScrollTo().performClick()
             composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
         }
     }

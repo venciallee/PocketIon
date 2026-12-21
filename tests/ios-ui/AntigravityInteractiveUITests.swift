@@ -1992,6 +1992,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let aboutEntry = app.buttons["row-settings-about"].firstMatch
         scrollUntilHittable(aboutEntry, in: app, maxSwipes: 8)
         XCTAssertTrue(
+            app.buttons["row-settings-versions"].waitForExistence(timeout: 3),
+            "Settings System section must render row-settings-versions entry"
+        )
+        XCTAssertTrue(
             app.buttons["row-settings-feedback"].waitForExistence(timeout: 3),
             "Settings screen must render Feedback entry"
         )
@@ -3443,6 +3447,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         settingsNav.tap()
 
         let hostsRow = app.buttons["row-settings-hosts"].firstMatch
+        scrollUntilHittable(hostsRow, in: app, maxSwipes: 6)
         XCTAssertTrue(hostsRow.waitForExistence(timeout: 6), "Settings must expose Hosts & Connection entry (row-settings-hosts)")
         hostsRow.tap()
 

@@ -25,7 +25,7 @@ struct DesktopCompatBannerView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(headlineText)
                         .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkPrimary)
+                        .foregroundStyle(AntigravityTheme.inkReading)
                         .monospacedDigit()
 
                     if let subtitle = subtitleText, !subtitle.isEmpty {
@@ -46,21 +46,21 @@ struct DesktopCompatBannerView: View {
                                         .font(.system(size: 10, weight: .semibold))
                                 }
                                 .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.inkPrimary)
+                                .foregroundStyle(AntigravityTheme.inkReading)
                             }
                             .buttonStyle(.plain)
                         case .recommendMobileUpgrade:
                             Button(action: onOpenGuide) {
                                 Text(lang.t("Update PocketIon ›", "更新 PocketIon ›"))
                                     .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.accent)
+                                    .foregroundStyle(AntigravityTheme.accentPrimary)
                             }
                             .buttonStyle(.plain)
                         case .verifyBothSides:
                             Button(action: onRetry) {
                                 Text(lang.t("Retry", "重试"))
                                     .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.inkPrimary)
+                                    .foregroundStyle(AntigravityTheme.inkReading)
                             }
                             .buttonStyle(.plain)
                             Button(action: onCopyDiagnostics) {
@@ -94,7 +94,7 @@ struct DesktopCompatBannerView: View {
         .background(AntigravityTheme.surfaceCard)
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(AntigravityTheme.borderSubtle, lineWidth: 1)
+                .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
@@ -111,7 +111,7 @@ struct DesktopCompatBannerView: View {
                 ? Color(red: 0.94, green: 0.34, blue: 0.34) // Coral when send failed
                 : Color(red: 0.96, green: 0.62, blue: 0.04) // Amber advisory
         case .recommendMobileUpgrade:
-            return AntigravityTheme.accent
+            return AntigravityTheme.accentPrimary
         case .verifyBothSides, .compatible:
             return AntigravityTheme.inkSecondary
         }
@@ -189,7 +189,7 @@ struct DesktopCompatUpdateGuideSheet: View {
             HStack(alignment: .top, spacing: 12) {
                 Text(sheetTitle)
                     .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(AntigravityTheme.inkPrimary)
+                    .foregroundStyle(AntigravityTheme.inkReading)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Button {
@@ -213,13 +213,13 @@ struct DesktopCompatUpdateGuideSheet: View {
                     value: assessment.serverVersion ?? lang.t("Unknown", "未知"),
                     highlightAmber: assessment.settingsStatus == .updatePC
                 )
-                Divider().background(AntigravityTheme.borderSubtle)
+                Divider().background(AntigravityTheme.glassHairline)
                 versionRow(
                     label: lang.t("PocketIon app", "PocketIon 手机端"),
                     value: appVersion,
                     highlightAmber: false
                 )
-                Divider().background(AntigravityTheme.borderSubtle)
+                Divider().background(AntigravityTheme.glassHairline)
                 versionRow(
                     label: lang.t("Verified desktop window", "已验证桌面端范围"),
                     value: "\(assessment.range.minSupportedDesktopVersion) – \(assessment.range.maxVerifiedDesktopVersion)",
@@ -229,7 +229,7 @@ struct DesktopCompatUpdateGuideSheet: View {
             .background(AntigravityTheme.surfaceCard)
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(AntigravityTheme.borderSubtle, lineWidth: 1)
+                    .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
             )
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
@@ -255,7 +255,7 @@ struct DesktopCompatUpdateGuideSheet: View {
                             .clipShape(Circle())
                         Text(step)
                             .font(.system(size: 14))
-                            .foregroundStyle(AntigravityTheme.inkPrimary)
+                            .foregroundStyle(AntigravityTheme.inkReading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -271,7 +271,7 @@ struct DesktopCompatUpdateGuideSheet: View {
                             ForEach(missing, id: \.self) { cap in
                                 Text(cap.rawValue)
                                     .font(.system(size: 12.5, weight: .medium))
-                                    .foregroundStyle(AntigravityTheme.inkPrimary)
+                                    .foregroundStyle(AntigravityTheme.inkReading)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
                                     .background(AntigravityTheme.surfaceElevated)
@@ -294,7 +294,7 @@ struct DesktopCompatUpdateGuideSheet: View {
                         Text(copiedSteps ? lang.t("Copied", "已复制") : lang.t("Copy steps", "复制步骤"))
                             .font(.system(size: 14, weight: .semibold))
                     }
-                    .foregroundStyle(AntigravityTheme.inkPrimary)
+                    .foregroundStyle(AntigravityTheme.inkReading)
                     .frame(maxWidth: .infinity)
                     .frame(height: 44)
                     .background(AntigravityTheme.surfaceElevated)
@@ -311,7 +311,7 @@ struct DesktopCompatUpdateGuideSheet: View {
                         .foregroundStyle(Color.white)
                         .frame(maxWidth: .infinity)
                         .frame(height: 44)
-                        .background(AntigravityTheme.accent)
+                        .background(AntigravityTheme.accentPrimary)
                         .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -319,7 +319,7 @@ struct DesktopCompatUpdateGuideSheet: View {
             .padding(.top, 4)
         }
         .padding(20)
-        .background(AntigravityTheme.canvasBackground)
+        .background(AntigravityTheme.canvasObsidian)
     }
 
     private var sheetTitle: String {
@@ -343,7 +343,7 @@ struct DesktopCompatUpdateGuideSheet: View {
             Spacer()
             Text(value)
                 .font(.system(size: 13.5, weight: .semibold).monospacedDigit())
-                .foregroundStyle(highlightAmber ? Color(red: 0.96, green: 0.62, blue: 0.04) : AntigravityTheme.inkPrimary)
+                .foregroundStyle(highlightAmber ? Color(red: 0.96, green: 0.62, blue: 0.04) : AntigravityTheme.inkReading)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
