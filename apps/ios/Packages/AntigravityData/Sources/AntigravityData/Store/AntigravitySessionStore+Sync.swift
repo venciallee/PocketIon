@@ -5380,7 +5380,7 @@ extension AntigravitySessionStore {
         beforeStepIndex explicitBeforeStepIndex: Int? = nil,
         pageSize explicitPageSize: Int? = nil,
         applyToVisibleTimeline explicitApplyToTimeline: Bool? = nil,
-        remainingSearchSteps: Int = 400
+        remainingSearchSteps: Int = ChatHistoryPagingConstants.processSpanSearchBudgetSteps
     ) -> Task<Void, Never>? {
         guard !cascadeId.isEmpty else { return nil }
         let isExplicit = (triggerSource == .explicitTopOrRetry)
@@ -5487,21 +5487,43 @@ extension AntigravitySessionStore {
         let runtime = DeadlineSyncRuntimeRegistry.state(for: self)
         var adaptivePageSize = max(1, explicitPageSize ?? recommendedHistoryPageSize(targetId: summary?.originInstanceUuid, cascadeId: cascadeId))
         let pageBudget = currentNetworkBudget(targetId: summary?.originInstanceUuid)
-        if oldestLoadedIndex == targetBeforeIndex,
+        let cachedBucket = prefetchedHistoryStepsByCascadeId[cascadeId] ?? [:]
+        let contiguousCachedBridge = StepWindowMetrics.contiguousCachedBridgeCount(
+            existingSteps,
+            cachedByIndex: cachedBucket,
+            before: targetBeforeIndex
+        )
+        let hasContiguousEdgeAnchor = (oldestLoadedIndex == targetBeforeIndex) || contiguousCachedBridge > 0
+        let effectiveWindowSize = existingSteps.count + contiguousCachedBridge
+        if hasContiguousEdgeAnchor,
            pageBudget.tier == .excellentWiFi || pageBudget.tier == .normalWiFi,
            pageBudget.allowBackgroundPreload, !isLowPowerModeEnabled, !isThermalThrottled, !isMemoryUnderPressure {
-            let hidden = StepWindowMetrics.hiddenOlderEdge(existingSteps, before: targetBeforeIndex)
-            if let count = kmpEngine?.historyExpansion(windowSize: existingSteps.count, hiddenAtEdge: hidden) {
-                let expandedPageSize = max(1, adaptiveNetworkTracker.effectiveStepWindow(
-                    requestedSteps: count, budget: pageBudget, isPreload: !isExplicit, cascadeId: cascadeId
-                ))
-                adaptivePageSize = max(adaptivePageSize, expandedPageSize)
+            let hidden = StepWindowMetrics.hiddenOlderEdge(
+                existingSteps,
+                cachedByIndex: cachedBucket,
+                before: targetBeforeIndex
+            )
+            if hidden >= 15 {
+                let count = kmpEngine?.historyExpansion(windowSize: effectiveWindowSize, hiddenAtEdge: hidden)
+                    ?? StepWindowMetrics.historyExpansion(windowSize: effectiveWindowSize, hiddenAtEdge: hidden)
+                if count > adaptivePageSize {
+                    let expandedPageSize = max(1, adaptiveNetworkTracker.effectiveStepWindow(
+                        requestedSteps: count, budget: pageBudget, isPreload: !isExplicit, cascadeId: cascadeId
+                    ))
+                    adaptivePageSize = max(adaptivePageSize, expandedPageSize)
+                }
             }
-        } else if isExplicit, oldestLoadedIndex == targetBeforeIndex,
+        } else if isExplicit, hasContiguousEdgeAnchor,
                   (pageBudget.tier == .weak || pageBudget.tier == .veryWeak) {
             let weakCap = (pageBudget.tier == .weak) ? 30 : 20
-            let hidden = StepWindowMetrics.hiddenOlderEdge(existingSteps, before: targetBeforeIndex)
-            if let rawCount = kmpEngine?.historyExpansion(windowSize: existingSteps.count, hiddenAtEdge: hidden) {
+            let hidden = StepWindowMetrics.hiddenOlderEdge(
+                existingSteps,
+                cachedByIndex: cachedBucket,
+                before: targetBeforeIndex
+            )
+            if hidden >= 15 {
+                let rawCount = kmpEngine?.historyExpansion(windowSize: effectiveWindowSize, hiddenAtEdge: hidden)
+                    ?? StepWindowMetrics.historyExpansion(windowSize: effectiveWindowSize, hiddenAtEdge: hidden)
                 let capped = min(rawCount, weakCap)
                 if capped > adaptivePageSize {
                     let expandedPageSize = max(1, adaptiveNetworkTracker.effectiveStepWindow(

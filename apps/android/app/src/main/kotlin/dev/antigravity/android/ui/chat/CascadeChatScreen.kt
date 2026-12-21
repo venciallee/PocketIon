@@ -196,6 +196,7 @@ import dev.antigravity.shared.model.CascadeTimelineRow
 import dev.antigravity.shared.model.localizedTitle
 import dev.antigravity.shared.model.CascadeDisplayItem
 import dev.antigravity.android.core.ui.motion.antigravityInteractiveScrollDismissIme
+import dev.antigravity.shared.domain.ChatHistoryPagingConstants
 import dev.antigravity.shared.domain.ChatViewportHistory
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.ComposerAttachmentChip
@@ -3017,6 +3018,8 @@ fun CascadeChatScreen(
             triggerSource: ChatHistoryPagingTriggerSource,
             signalOverride: ChatQuantizedViewportSignal? = null,
             isProgrammaticScroll: Boolean = false,
+            beforeStepIndexOverride: Int? = null,
+            initialRemainingSearchSteps: Int = ChatHistoryPagingConstants.PROCESS_SPAN_SEARCH_BUDGET_STEPS,
         ) {
             val scopeKey = latestPagingScopeKey
             val targetCid = scopeKey.cascadeId
@@ -3048,7 +3051,13 @@ fun CascadeChatScreen(
             )
             val summaryNow = latestActiveSummary
             val isCloudNow = coordinator.isSummaryCloudRuntime(targetCid, summaryNow)
-            val effectiveContiguousPrefix = if (triggerSource != ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY) {
+            val effectiveContiguousPrefix = if (beforeStepIndexOverride != null) {
+                latestContiguousLocalPrefix.copy(
+                    oldestLoadedStepIndex = beforeStepIndexOverride,
+                    oldestContiguousCachedStepIndex = beforeStepIndexOverride,
+                    hasRemoteGapBeforeContiguousLocal = beforeStepIndexOverride > 0,
+                )
+            } else if (triggerSource != ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY) {
                 val baseGap = latestContiguousLocalPrefix.nextRemoteGapEndExclusive
                 val cachedFloor = if (baseGap > 0) coordinator.cachedContiguousFloorBefore(targetCid, baseGap) else baseGap
                 if (cachedFloor < baseGap) {
@@ -3258,8 +3267,8 @@ fun CascadeChatScreen(
                                     beforeStepIndex = beforeIdx,
                                 )
                             }
-                            var remaining = 400
-                            for (followUp in 1..2) {
+                            var remaining = initialRemainingSearchSteps.coerceAtLeast(1)
+                            for (followUp in 1..ChatHistoryPagingConstants.MAX_PROCESS_SPAN_FOLLOW_UP_PAGES) {
                                 if (activeExplicitEarlierPageToken != requestToken || latestPagingScopeKey != scopeKey ||
                                     !isAppInForeground || isAutoScrollPinnedToBottom || contiguousAfter >= beforeIdx ||
                                     coordinator.chatState.value.activeCascadeId != targetCid ||
@@ -4903,6 +4912,7 @@ fun CascadeChatScreen(
                             wasInTriggerZone = wasInLocalTriggerZone,
                         )
                         wasInLocalTriggerZone = localDecision.nextInTriggerZone
+                        var cacheRevealTriggeredExplicitFollowUp = false
                         if (localDecision.shouldExpand) {
                             triggerLocalHistoryExpansion(
                                 triggerTopDistanceDp = signal.distanceToLocalTopDp,
@@ -4924,11 +4934,35 @@ fun CascadeChatScreen(
                                 coordinator.revealCachedEarlierHistoryPage(
                                     cascadeId = activeCascadeId,
                                     beforeStepIndex = gapStep,
-                                    pageSize = (gapStep - coordinator.cachedContiguousFloorBefore(activeCascadeId, gapStep)).coerceIn(1, 400),
+                                    pageSize = (gapStep - coordinator.cachedContiguousFloorBefore(activeCascadeId, gapStep))
+                                        .coerceIn(1, ChatHistoryPagingConstants.PROCESS_SPAN_SEARCH_BUDGET_STEPS),
                                     knownStepCount = latestActiveSummary?.stepCount ?: 0,
                                 )
                                 remoteRelayTracker.onUserConsumedCachedPrefix()
                                 pagingInstrumentation.recordRemotePrefetchHit()
+                                // If the revealed cached slice contained ONLY collapsed process/tool steps,
+                                // immediately bridge into explicit bounded follow-up paging instead of
+                                // stopping with zero readable messages until a second user pull.
+                                val revealedSteps = coordinator.chatState.value.stepsByCascadeId[activeCascadeId].orEmpty()
+                                val nextProcessStart = ChatViewportHistory.processOnlyPrefix(
+                                    steps = revealedSteps,
+                                    before = gapStep,
+                                    remaining = ChatHistoryPagingConstants.PROCESS_SPAN_SEARCH_BUDGET_STEPS,
+                                )
+                                if (nextProcessStart != null && nextProcessStart > 0) {
+                                    val remainingAfterCache = (
+                                        ChatHistoryPagingConstants.PROCESS_SPAN_SEARCH_BUDGET_STEPS -
+                                            (gapStep - nextProcessStart)
+                                        ).coerceAtLeast(1)
+                                    cacheRevealTriggeredExplicitFollowUp = true
+                                    requestRemoteHistoryPaging(
+                                        triggerSource = ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY,
+                                        signalOverride = signal,
+                                        isProgrammaticScroll = false,
+                                        beforeStepIndexOverride = nextProcessStart,
+                                        initialRemainingSearchSteps = remainingAfterCache,
+                                    )
+                                }
                             }
                         }
 
@@ -4945,11 +4979,13 @@ fun CascadeChatScreen(
 
                         // Phase 3: Unified remote relay prefetch & fast reversal cancellation.
                         // Allowed even while hiddenPrefixCount > 0 when approaching the actual remote gap.
-                        requestRemoteHistoryPaging(
-                            triggerSource = ChatHistoryPagingTriggerSource.SCROLL_PROGRESS,
-                            signalOverride = signal,
-                            isProgrammaticScroll = programmaticScrollDepth > 0,
-                        )
+                        if (!cacheRevealTriggeredExplicitFollowUp) {
+                            requestRemoteHistoryPaging(
+                                triggerSource = ChatHistoryPagingTriggerSource.SCROLL_PROGRESS,
+                                signalOverride = signal,
+                                isProgrammaticScroll = programmaticScrollDepth > 0,
+                            )
+                        }
 
                         // Explicit top-edge catch-up when local items are exhausted and user reaches top
                         // without a failed boundary pause (e.g., cellular where speculative prefetch is off,
@@ -4957,7 +4993,8 @@ fun CascadeChatScreen(
                         val gapStep = latestContiguousLocalPrefix.nextRemoteGapEndExclusive
                         val pausedAtFailedBoundary = remoteRelayTracker.failedBoundaryStepIndex != null &&
                             remoteRelayTracker.failedBoundaryStepIndex == gapStep
-                        if (latestHiddenPrefixCount == 0 &&
+                        if (!cacheRevealTriggeredExplicitFollowUp &&
+                            latestHiddenPrefixCount == 0 &&
                             latestHasUnloadedServerPrefix &&
                             hasSettledInitialScroll &&
                             !isAutoScrollPinnedToBottom &&

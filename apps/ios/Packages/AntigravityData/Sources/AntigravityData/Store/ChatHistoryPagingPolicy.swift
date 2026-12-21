@@ -37,6 +37,13 @@ public enum ChatHistoryPagingConstants {
     public static let localExpandLoadingDelayNanoseconds: UInt64 = 150_000_000
     /// Distance-from-top epsilon (pt) defining arrival at the top boundary (`TOP_BOUNDARY_EPSILON_PTS`).
     public static let topBoundaryEpsilonPts: Double = 4.0
+
+    /// Bounded step budget for bridging a collapsed process-only prefix in a single user pull.
+    /// Keeps long tool-call bursts (e.g. 20+ minute runs) from requiring multiple pulls while
+    /// strictly preventing unbounded `0..N` sweeps.
+    public static let processSpanSearchBudgetSteps: Int = 600
+    /// Maximum bounded follow-up pages per explicit user demand when bridging process-only steps.
+    public static let maxProcessSpanFollowUpPages: Int = 3
 }
 
 /// Unified trigger source across all 3 history paging paths (post-entry idle, scroll progress,
@@ -61,6 +68,18 @@ public struct StepWindowMetrics: Sendable, Equatable {
         return start
     }
 
+    /// Mirrors KMP `ChatViewportHistory.expansion(windowSize, hiddenAtEdge)` so Swift-only
+    /// paths and tests apply the exact same bounded doubling curve.
+    public static func historyExpansion(windowSize: Int, hiddenAtEdge: Int) -> Int {
+        let batch = min(50, max(15, windowSize / 2))
+        var count = batch
+        let ceiling = min(windowSize, hiddenAtEdge)
+        while count < batch * 8 && count <= ceiling {
+            count *= 2
+        }
+        return count
+    }
+
     /// Only a known, continuous band of process steps can justify a larger request.
     public static func hiddenOlderEdge(_ steps: [CascadeStep], before: Int) -> Int {
         var hidden = 0
@@ -70,6 +89,56 @@ public struct StepWindowMetrics: Sendable, Equatable {
             hidden += 1
         }
         return hidden
+    }
+
+    /// Counts contiguous process-only steps starting at `before`, walking through any contiguous
+    /// prefetched range-cache prefix before continuing into loaded `steps`. Stops strictly at
+    /// the first gap, waiting interaction, readable body step, or 200-step scan cap.
+    public static func hiddenOlderEdge(
+        _ steps: [CascadeStep],
+        cachedByIndex: [Int: CascadeStep],
+        before: Int
+    ) -> Int {
+        guard before >= 0 else { return 0 }
+        let oldestLoaded = steps.first?.stepIndex
+        if cachedByIndex.isEmpty || oldestLoaded == before {
+            return hiddenOlderEdge(steps, before: before)
+        }
+        var hidden = 0
+        while hidden < 200 {
+            let expectedIndex = before + hidden
+            if let oldest = oldestLoaded, expectedIndex >= oldest {
+                let loadedOffset = expectedIndex - oldest
+                guard loadedOffset < steps.count else { break }
+                let step = steps[loadedOffset]
+                if step.stepIndex != expectedIndex || step.isWaitingForUser
+                    || CascadeTimelineCompleteness.hasReadableBodyStep(step) { break }
+                hidden += 1
+            } else {
+                guard let cachedStep = cachedByIndex[expectedIndex] else { break }
+                if cachedStep.stepIndex != expectedIndex || cachedStep.isWaitingForUser
+                    || CascadeTimelineCompleteness.hasReadableBodyStep(cachedStep) { break }
+                hidden += 1
+            }
+        }
+        return hidden
+    }
+
+    /// Counts contiguous prefetched steps in `cachedByIndex` immediately bridging `[before, oldestLoaded)`.
+    public static func contiguousCachedBridgeCount(
+        _ steps: [CascadeStep],
+        cachedByIndex: [Int: CascadeStep],
+        before: Int
+    ) -> Int {
+        guard let oldestLoaded = steps.first?.stepIndex,
+              before >= 0,
+              before < oldestLoaded,
+              !cachedByIndex.isEmpty else { return 0 }
+        var idx = before
+        while idx < oldestLoaded, let step = cachedByIndex[idx], step.stepIndex == idx {
+            idx += 1
+        }
+        return idx == oldestLoaded ? (oldestLoaded - before) : 0
     }
 
 

@@ -82,6 +82,43 @@ class ChatHistoryPagingPolicyAndEngineTest {
         assertEquals(30, ChatViewportHistory.olderPageSize(process, 499, 30))
     }
 
+    @Test
+    fun olderPageSizeBridgesContiguousCachedProcessPrefixAndStopsAtMessagesOrHoles() {
+        assertEquals(600, ChatHistoryPagingConstants.PROCESS_SPAN_SEARCH_BUDGET_STEPS)
+        assertEquals(3, ChatHistoryPagingConstants.MAX_PROCESS_SPAN_FOLLOW_UP_PAGES)
+
+        val loaded = (406 until 486).map { idx ->
+            CascadeStep(
+                cascadeId = "demo-22m",
+                stepIndex = idx,
+                type = if (idx == 482) CortexStepType.PLANNER_RESPONSE else CortexStepType.RUN_COMMAND,
+                status = CortexStepStatus.DONE,
+                plannerResponse = if (idx == 482) PlannerResponsePayload(response = "Latest reply") else null,
+            )
+        }
+        val cached = (316 until 406).map { idx ->
+            CascadeStep(
+                cascadeId = "demo-22m",
+                stepIndex = idx,
+                type = CortexStepType.RUN_COMMAND,
+                status = CortexStepStatus.DONE,
+            )
+        }
+        // 90 contiguous cached process steps + 76 loaded process steps = 166 hidden -> expands to 200.
+        assertEquals(200, ChatViewportHistory.olderPageSize(loaded, cached, before = 316, fallback = 90))
+
+        // Readable body inside cached range stops hidden scan at 24 steps -> expansion stays at 50 (< 90 base).
+        val cachedWithMessage = cached.map { step ->
+            if (step.stepIndex == 340) step.copy(type = CortexStepType.USER_INPUT, userInput = "Earlier prompt")
+            else step
+        }
+        assertEquals(50, ChatViewportHistory.olderPageSize(loaded, cachedWithMessage, before = 316, fallback = 90))
+
+        // Hole inside cached bridge refuses to widen and returns fallback.
+        val cachedWithHole = cached.filterNot { it.stepIndex == 360 }
+        assertEquals(90, ChatViewportHistory.olderPageSize(loaded, cachedWithHole, before = 316, fallback = 90))
+    }
+
 
     private class FakeMonotonicClock(var nowMs: Long = 10_000L) {
         fun advanceBy(deltaMs: Long) {

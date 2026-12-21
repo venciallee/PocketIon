@@ -208,6 +208,185 @@ struct ChatScrollAndPagedHistoryTests {
         #expect(StepWindowMetrics.hiddenOlderEdge(steps, before: 100) == 10)
     }
 
+    @Test("Contiguous cached process prefix widens older-edge scan and stops at gaps or readable text")
+    func sparseOlderEdgeAcrossContiguousCachedPrefix() {
+        let loaded = (406..<486).map { idx -> CascadeStep in
+            var step = CascadeStep(
+                cascadeId: "demo-22m",
+                stepIndex: idx,
+                type: idx == 482 ? .plannerResponse : .runCommand,
+                status: .done
+            )
+            if idx == 482 {
+                step.plannerResponse = PlannerResponsePayload(response: "Latest reply after 22m")
+            }
+            return step
+        }
+        var cachedByIndex: [Int: CascadeStep] = [:]
+        for idx in 316..<406 {
+            cachedByIndex[idx] = CascadeStep(
+                cascadeId: "demo-22m",
+                stepIndex: idx,
+                type: .runCommand,
+                status: .done
+            )
+        }
+        #expect(StepWindowMetrics.contiguousCachedBridgeCount(loaded, cachedByIndex: cachedByIndex, before: 316) == 90)
+        #expect(StepWindowMetrics.hiddenOlderEdge(loaded, cachedByIndex: cachedByIndex, before: 316) == 166)
+        #expect(StepWindowMetrics.historyExpansion(windowSize: loaded.count + 90, hiddenAtEdge: 166) == 200)
+
+        // A readable message inside the cached prefix stops the scan immediately.
+        var cachedWithMessage = cachedByIndex
+        let readable = CascadeStep(cascadeId: "demo-22m", stepIndex: 340, type: .userInput, status: .done, userInput: "Earlier prompt")
+        cachedWithMessage[340] = readable
+        #expect(StepWindowMetrics.hiddenOlderEdge(loaded, cachedByIndex: cachedWithMessage, before: 316) == 24)
+
+        // A missing hole in the cached bridge prevents falsely treating it as contiguous.
+        var cachedWithHole = cachedByIndex
+        cachedWithHole.removeValue(forKey: 360)
+        #expect(StepWindowMetrics.contiguousCachedBridgeCount(loaded, cachedByIndex: cachedWithHole, before: 316) == 0)
+        #expect(StepWindowMetrics.hiddenOlderEdge(loaded, cachedByIndex: cachedWithHole, before: 316) == 44)
+    }
+
+    @Test("Revealing a process-only cached page widens follow-up reads across a 460-step burst in one demand")
+    @MainActor
+    func cachedProcessOnlyRevealBridgesLongProcessBurst() async {
+        let host = RemoteHostInstance(
+            instanceId: "host-22m-burst",
+            hostname: "Demo Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/host-22m-burst")!,
+            isOnline: true
+        )
+        let cid = "11111111-1111-4111-8111-000000000486"
+        let allSteps: [CascadeStep] = (0..<486).map { idx in
+            if idx == 21 {
+                return CascadeStep(
+                    cascadeId: cid,
+                    stepIndex: idx,
+                    type: .userInput,
+                    status: .done,
+                    userInput: "Prompt before 22m process group"
+                )
+            }
+            if idx == 482 {
+                var s = CascadeStep(cascadeId: cid, stepIndex: idx, type: .plannerResponse, status: .done)
+                s.plannerResponse = PlannerResponsePayload(response: "Latest reply after 22m")
+                return s
+            }
+            return CascadeStep(cascadeId: cid, stepIndex: idx, type: .runCommand, status: .done)
+        }
+
+        let engine = PagedHistoryMockKmpEngine()
+        final class RecordedRangesBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var items: [(before: Int, pageSize: Int)] = []
+            func append(_ item: (before: Int, pageSize: Int)) {
+                lock.lock(); defer { lock.unlock() }; items.append(item)
+            }
+            func clear() {
+                lock.lock(); defer { lock.unlock() }; items.removeAll()
+            }
+            func snapshot() -> [(before: Int, pageSize: Int)] {
+                lock.lock(); defer { lock.unlock() }; return items
+            }
+        }
+        let recordedRanges = RecordedRangesBox()
+        engine.earlierPageHandler = { _, beforeIdx, pageSize in
+            recordedRanges.append((beforeIdx, pageSize))
+            let start = max(0, beforeIdx - pageSize)
+            return Array(allSteps[start..<beforeIdx])
+        }
+
+        let store = AntigravitySessionStore(
+            activeHost: host,
+            kmpEngine: engine,
+            createInitialRPCClient: false
+        )
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.isVerificationMode = false
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "22m burst",
+                projectSlug: "demo",
+                workspaceUri: "file:///Users/dev/demo",
+                status: .done,
+                stepCount: 486,
+                updatedAt: Date(timeIntervalSince1970: 1_750_000_500),
+                originInstanceUuid: host.instanceId,
+                originHostName: host.hostname
+            )
+        ]
+        store.activeCascadeId = cid
+        let initialTail = Array(allSteps[406..<486])
+        store.stepsByCascadeId[cid] = initialTail
+        store.confirmedServerStepsByCascadeId[cid] = initialTail
+        store.prefetchedHistoryStepsByCascadeId[cid] = Dictionary(
+            uniqueKeysWithValues: allSteps[316..<406].map { ($0.stepIndex, $0) }
+        )
+
+        // 1. Speculative prefetch ahead of contiguous process-only cache widens past default 90 steps.
+        let specTask = store.requestEarlierHistoryPage(
+            cascadeId: cid,
+            triggerSource: .scrollProgress,
+            beforeStepIndex: 316,
+            pageSize: 90,
+            applyToVisibleTimeline: false
+        )
+        await specTask?.value
+        #expect((recordedRanges.snapshot().first?.pageSize ?? 0) > 90)
+        // Reset cached bucket to simulate single-page idle prefetch before user pull #1.
+        recordedRanges.clear()
+        store.prefetchedHistoryStepsByCascadeId[cid] = Dictionary(
+            uniqueKeysWithValues: allSteps[316..<406].map { ($0.stepIndex, $0) }
+        )
+
+        // 2. Pull #1 reveals cached [316, 406) -> all process steps -> bridges through to readable step 21.
+        let beforeReveal = store.activeSteps.first?.stepIndex ?? 0
+        let revealed = await store.revealCachedEarlierHistoryPage(
+            cascadeId: cid,
+            maxSteps: ChatHistoryPagingConstants.processSpanSearchBudgetSteps
+        )
+        #expect(revealed == true)
+        var boundary = beforeReveal
+        var remaining = ChatHistoryPagingConstants.processSpanSearchBudgetSteps
+        let firstProcessStart = StepWindowMetrics.processOnlyPrefix(
+            store.activeSteps,
+            before: boundary,
+            remaining: remaining
+        )
+        #expect(firstProcessStart == 316)
+
+        if let nextStart = firstProcessStart {
+            remaining -= (boundary - nextStart)
+            boundary = nextStart
+            for _ in 0..<ChatHistoryPagingConstants.maxProcessSpanFollowUpPages {
+                guard let task = store.requestEarlierHistoryPage(
+                    cascadeId: cid,
+                    triggerSource: .explicitTopOrRetry,
+                    beforeStepIndex: boundary,
+                    applyToVisibleTimeline: true,
+                    remainingSearchSteps: remaining
+                ) else { break }
+                await task.value
+                guard let nextBoundary = StepWindowMetrics.processOnlyPrefix(
+                    store.activeSteps,
+                    before: boundary,
+                    remaining: remaining
+                ) else { break }
+                remaining -= (boundary - nextBoundary)
+                boundary = nextBoundary
+            }
+        }
+
+        // Reached readable user prompt at step 21 in <= 2 bounded follow-up RPCs, preserving latest reply 482.
+        #expect(recordedRanges.snapshot().count <= 2)
+        #expect(store.activeSteps.contains(where: { $0.stepIndex == 21 && $0.userInput == "Prompt before 22m process group" }))
+        #expect(store.activeSteps.contains(where: { $0.stepIndex == 482 && $0.plannerResponse?.response == "Latest reply after 22m" }))
+    }
+
 
     @Test
     @MainActor

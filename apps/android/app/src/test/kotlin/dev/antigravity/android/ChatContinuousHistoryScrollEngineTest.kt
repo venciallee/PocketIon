@@ -2056,4 +2056,77 @@ class ChatContinuousHistoryScrollEngineTest {
         assertEquals(ChatRemotePagingActionKind.NONE, d3.action)
         assertEquals("lead_cap_reached", d3.reason)
     }
+
+    @Test
+    fun cachedProcessOnlyRevealTriggersExplicitFollowUpAtPostRevealBoundary() {
+        val scope = defaultScope()
+        val tracker = ChatRemoteRelaySessionTracker()
+        tracker.syncScope(scope)
+        val wifiBudget = NetworkQualityBudget.forTier(NetworkQualityTier.NORMAL_WIFI)
+
+        // Simulate idle prefetch caching [316, 406) of process-only steps, followed by 0-RTT cache reveal.
+        tracker.beginRequest(scope, beforeStepIndex = 406, isSpeculative = true, fromIdlePreload = true)
+        tracker.completeSuccess(scope, beforeStepIndex = 406, newOldestContiguousStepIndex = 316)
+        tracker.onUserConsumedCachedPrefix()
+
+        val revealedSteps = (316 until 486).map { idx ->
+            CascadeStep(
+                cascadeId = scope.cascadeId,
+                stepIndex = idx,
+                type = if (idx == 482) CortexStepType.PLANNER_RESPONSE else CortexStepType.RUN_COMMAND,
+                status = CortexStepStatus.DONE,
+                plannerResponse = if (idx == 482) dev.antigravity.shared.model.PlannerResponsePayload(response = "Latest reply") else null,
+            )
+        }
+        val nextProcessStart = dev.antigravity.shared.domain.ChatViewportHistory.processOnlyPrefix(
+            steps = revealedSteps,
+            before = 406,
+            remaining = dev.antigravity.shared.domain.ChatHistoryPagingConstants.PROCESS_SPAN_SEARCH_BUDGET_STEPS,
+        )
+        assertEquals(316, nextProcessStart)
+
+        // Explicit continuation at post-reveal boundary [before=316] dispatches EXPLICIT_LOAD immediately.
+        val postRevealPrefix = ContiguousLocalPrefixMetrics(
+            oldestLoadedStepIndex = nextProcessStart!!,
+            oldestContiguousCachedStepIndex = nextProcessStart,
+            contiguousHiddenDisplayItemCount = 0,
+            contiguousHiddenRowEstimate = 0,
+            estimatedHiddenPrefixHeightDp = 0f,
+            hasRemoteGapBeforeContiguousLocal = true,
+        )
+        val decision = evaluateUnifiedRemoteHistoryPaging(
+            ChatRemotePagingInput(
+                scopeKey = scope,
+                triggerSource = ChatHistoryPagingTriggerSource.EXPLICIT_TOP_OR_RETRY,
+                signal = makeSignal(distanceToLocalTopDp = 120f, signedUpwardVelocityDpPerSec = 600f),
+                contiguousLocalPrefix = postRevealPrefix,
+                hasSettledInitialScroll = true,
+                hasUnloadedServerHistoryPrefix = true,
+                isAutoScrollPinnedToBottom = false,
+                isProgrammaticScroll = false,
+                isPullRefreshing = false,
+                isAwaitingHistoricalPrefix = false,
+                isCascadeStreaming = false,
+                isCloudSession = false,
+                isVerificationMode = false,
+                isNetworkReachable = true,
+                isNetworkingSuspended = false,
+                isHostOnline = true,
+                networkBudget = wifiBudget,
+                isLowPowerMode = false,
+                isThermalThrottled = false,
+                isCircuitBreakerOpen = false,
+                failedBoundaryStepIndex = null,
+                hasAlreadyIdlePreloaded = tracker.hasAlreadyIdlePreloaded,
+                idlePrefetchedPagesCount = tracker.idlePrefetchedPagesCount,
+                inFlightBeforeStepIndex = tracker.inFlightBeforeStepIndex,
+                inFlightIsSpeculative = tracker.inFlightIsSpeculative,
+                inFlightScopeKey = tracker.inFlightScopeKey,
+                prefetchedAheadPagesCount = tracker.prefetchedAheadPagesCount,
+                estimatedPrepTimeMs = 900L,
+            ),
+        )
+        assertEquals(ChatRemotePagingActionKind.EXPLICIT_LOAD, decision.action)
+        assertEquals(316, decision.beforeStepIndex)
+    }
 }

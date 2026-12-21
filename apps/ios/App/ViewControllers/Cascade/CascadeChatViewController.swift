@@ -871,7 +871,8 @@ public struct CascadeChatViewController: View {
     private func dispatchExplicitEarlierHistoryReveal(
         cascadeId: String,
         beforeStepIndex: Int? = nil,
-        pageSize: Int? = nil
+        pageSize: Int? = nil,
+        remainingSearchSteps: Int = ChatHistoryPagingConstants.processSpanSearchBudgetSteps
     ) {
         let revealToken = scrollBookkeeping.beginTopRevealWindow()
         let initialBoundary = store.activeSteps.first?.stepIndex ?? 0
@@ -881,7 +882,8 @@ public struct CascadeChatViewController: View {
             triggerSource: .explicitTopOrRetry,
             beforeStepIndex: beforeStepIndex,
             pageSize: pageSize,
-            applyToVisibleTimeline: true
+            applyToVisibleTimeline: true,
+            remainingSearchSteps: remainingSearchSteps
         )
         guard let loadTask else {
             scrollBookkeeping.endTopRevealWindow(token: revealToken)
@@ -890,9 +892,10 @@ public struct CascadeChatViewController: View {
         scrollBookkeeping.topRevealWatcherTask = Task { @MainActor in
             await loadTask.value
             var boundary = initialBoundary
-            var remaining = 400
-            // One user demand may span at most three bounded pages. Silent prefetch never loops.
-            for _ in 0..<2 {
+            var remaining = remainingSearchSteps
+            // One user demand may span at most a bounded number of pages across a process-only
+            // prefix so long tool-call bursts do not require repeated pulls. Silent prefetch never loops.
+            for _ in 0..<ChatHistoryPagingConstants.maxProcessSpanFollowUpPages {
                 guard !Task.isCancelled, scrollBookkeeping.topRevealToken == revealToken,
                       store.activeCascadeId == cascadeId, store.isAppInForegroundForPaging,
                       !store.isNetworkingSuspended, !scrollBookkeeping.isAutoScrollPinnedSnapshot,
@@ -1021,6 +1024,8 @@ public struct CascadeChatViewController: View {
                 scheduleDelayTimer: true
             )
             scrollBookkeeping.localPagePrepTask?.cancel()
+            let boundaryBeforeCacheReveal = store.activeSteps.first?.stepIndex ?? 0
+            let cacheRevealScope = scope
             scrollBookkeeping.localPagePrepTask = Task { @MainActor in
                 defer {
                     if scrollBookkeeping.localPagePrepToken == prepToken {
@@ -1031,9 +1036,40 @@ public struct CascadeChatViewController: View {
                 }
                 let revealed = await store.revealCachedEarlierHistoryPage(
                     cascadeId: targetCid,
-                    maxSteps: min(400, bufferedSteps)
+                    maxSteps: min(ChatHistoryPagingConstants.processSpanSearchBudgetSteps, bufferedSteps)
                 )
                 await Task.yield()
+                // If the revealed cached slice contained ONLY collapsed process/tool steps
+                // (zero readable body messages, zero waiting interactions, zero gaps),
+                // bridge directly into the bounded explicit reveal loop instead of stopping
+                // with a silent background replenish that traps the user in repeated pulls.
+                if revealed,
+                   !Task.isCancelled,
+                   store.activeCascadeId == targetCid,
+                   store.isAppInForegroundForPaging,
+                   !store.isNetworkingSuspended,
+                   !store.isAutoScrollPinnedToBottom,
+                   store.currentPagingScopeKey(for: targetCid) == cacheRevealScope,
+                   store.earlierHistoryLoadFailureByCascadeId[targetCid] == nil,
+                   let nextStart = StepWindowMetrics.processOnlyPrefix(
+                       store.activeSteps,
+                       before: boundaryBeforeCacheReveal,
+                       remaining: ChatHistoryPagingConstants.processSpanSearchBudgetSteps
+                   ) {
+                    let consumed = max(0, boundaryBeforeCacheReveal - nextStart)
+                    let remainingAfterCache = max(
+                        1,
+                        ChatHistoryPagingConstants.processSpanSearchBudgetSteps - consumed
+                    )
+                    scrollBookkeeping.isAutoScrollPinnedSnapshot = false
+                    store.isAutoScrollPinnedToBottom = false
+                    dispatchExplicitEarlierHistoryReveal(
+                        cascadeId: targetCid,
+                        beforeStepIndex: nextStart,
+                        remainingSearchSteps: remainingAfterCache
+                    )
+                    return
+                }
                 // Conveyor-belt replenish: consuming a cached page immediately refills the next lead page in the background.
                 if revealed,
                    !Task.isCancelled,

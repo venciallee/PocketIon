@@ -56,16 +56,59 @@ public object ChatViewportHistory {
         return start
     }
 
-    public fun olderPageSize(steps: List<CascadeStep>, before: Int, fallback: Int): Int {
-        if (steps.firstOrNull()?.stepIndex != before) return fallback
+    public fun olderPageSize(steps: List<CascadeStep>, before: Int, fallback: Int): Int =
+        olderPageSize(steps = steps, cachedRangeSteps = emptyList(), before = before, fallback = fallback)
+
+    /**
+     * Widens bounded page requests across a contiguous process-only leading edge, walking through
+     * any contiguous prefetched range-cache prefix `[before, oldestLoaded)` before continuing into
+     * loaded [steps]. Stops strictly at the first gap, waiting step, readable body step, or 200 cap.
+     */
+    public fun olderPageSize(
+        steps: List<CascadeStep>,
+        cachedRangeSteps: List<CascadeStep>,
+        before: Int,
+        fallback: Int,
+    ): Int {
+        if (before < 0) return fallback
+        val oldestLoaded = steps.firstOrNull()?.stepIndex
+        if (oldestLoaded == before) {
+            var hidden = 0
+            for (step in steps) {
+                if (hidden == 200 || step.stepIndex != before + hidden ||
+                    step.isWaitingForUser || CascadeStep.hasReadableBodyStep(step)
+                ) break
+                hidden++
+            }
+            return expansion(steps.size, hidden)
+        }
+        if (oldestLoaded == null || before >= oldestLoaded || cachedRangeSteps.isEmpty()) return fallback
+        val cachedByIndex = HashMap<Int, CascadeStep>(cachedRangeSteps.size)
+        for (step in cachedRangeSteps) {
+            if (step.stepIndex in before until oldestLoaded) {
+                cachedByIndex[step.stepIndex] = step
+            }
+        }
+        var bridgeIdx = before
+        while (bridgeIdx < oldestLoaded && cachedByIndex[bridgeIdx]?.stepIndex == bridgeIdx) {
+            bridgeIdx++
+        }
+        if (bridgeIdx != oldestLoaded) return fallback
+        val contiguousCachedCount = oldestLoaded - before
         var hidden = 0
-        for (step in steps) {
-            if (hidden == 200 || step.stepIndex != before + hidden ||
-                step.isWaitingForUser || CascadeStep.hasReadableBodyStep(step)
-            ) break
+        while (hidden < 200) {
+            val expectedIndex = before + hidden
+            val step = if (expectedIndex < oldestLoaded) {
+                cachedByIndex[expectedIndex]
+            } else {
+                steps.getOrNull(expectedIndex - oldestLoaded)
+            } ?: break
+            if (step.stepIndex != expectedIndex || step.isWaitingForUser || CascadeStep.hasReadableBodyStep(step)) {
+                break
+            }
             hidden++
         }
-        return expansion(steps.size, hidden)
+        return expansion(steps.size + contiguousCachedCount, hidden)
     }
 }
 
@@ -88,6 +131,12 @@ public object ChatHistoryPagingConstants {
 
     /** Layout distance epsilon (pt/dp) treating the user as resting at the top history boundary. */
     public const val TOP_BOUNDARY_EPSILON_PTS: Double = 4.0
+
+    /** Bounded step budget for bridging a collapsed process-only prefix in a single user pull. */
+    public const val PROCESS_SPAN_SEARCH_BUDGET_STEPS: Int = 600
+
+    /** Maximum bounded follow-up pages per explicit user demand when bridging process-only steps. */
+    public const val MAX_PROCESS_SPAN_FOLLOW_UP_PAGES: Int = 3
 
     /** Local display-item reveal chunk (strictly display items, NEVER server step count). */
     public const val DEFAULT_LOCAL_PAGE_ITEMS: Int = 60

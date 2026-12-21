@@ -533,9 +533,10 @@ public class AntigravityCoreCoordinator(
         ) ?: budget.historyPageSteps
         if (budget.tier.rank <= NetworkQualityTier.NORMAL_WIFI.rank && budget.allowBackgroundPreload) {
             val expandedRequested = ChatViewportHistory.olderPageSize(
-                chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty(),
-                before,
-                budget.historyPageSteps,
+                steps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty(),
+                cachedRangeSteps = chatStore.cachedRangeSteps(cascadeId),
+                before = before,
+                fallback = budget.historyPageSteps,
             )
             if (expandedRequested > budget.historyPageSteps) {
                 val expandedSteps = tracker?.effectiveStepWindow(
@@ -554,9 +555,10 @@ public class AntigravityCoreCoordinator(
             // so users never hit 0-bubble empty spins when scrolling past tool-call bursts.
             val weakCap = if (budget.tier == NetworkQualityTier.WEAK) 30 else 20
             val expandedRequested = ChatViewportHistory.olderPageSize(
-                chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty(),
-                before,
-                budget.historyPageSteps,
+                steps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty(),
+                cachedRangeSteps = chatStore.cachedRangeSteps(cascadeId),
+                before = before,
+                fallback = budget.historyPageSteps,
             ).coerceAtMost(weakCap)
             if (expandedRequested > budget.historyPageSteps) {
                 val expandedSteps = tracker?.effectiveStepWindow(
