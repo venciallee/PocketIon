@@ -1014,6 +1014,7 @@ extension AntigravitySessionStore {
             )
             Task { [weak self] in
                 await self?.refreshCustomizations()
+                await self?.refreshSlashCommands(force: true)
             }
             startKmpSummarySubscriptionIfNeeded()
             let savedCredentials = SavedBackendCredentials(
@@ -4913,6 +4914,9 @@ extension AntigravitySessionStore {
                     }
                     group.addTask { [weak self] in
                         await self?.refreshModelCatalog()
+                    }
+                    group.addTask { [weak self] in
+                        await self?.refreshSlashCommands(force: true)
                     }
                     if shouldLaunchDeferredAutomations {
                         group.addTask { [weak self] in

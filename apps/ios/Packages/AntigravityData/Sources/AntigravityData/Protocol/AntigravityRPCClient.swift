@@ -1416,6 +1416,7 @@ public actor AntigravityRPCClient {
         "ReadProject",
         "GetRepoInfos",
         "GetSlashCommands",
+        "GetAllSkills",
         "GetAllWorkflows",
         "ListMcpPrompts",
         "GetSidecars",

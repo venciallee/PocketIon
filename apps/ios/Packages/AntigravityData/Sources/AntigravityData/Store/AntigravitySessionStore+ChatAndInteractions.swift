@@ -959,6 +959,7 @@ extension AntigravitySessionStore {
                         }
                     }
                 } else if let clientRef {
+                    let knownSlashCommandsSnapshot = self?.activeSlashCommandsForEncoding ?? SlashCommandItem.allCommands
                     var directCloudAtomicSent = false
                     if targetCascadeId.isEmpty || targetCascadeId.hasPrefix("cas-") {
                         didCallStartCascade = true
@@ -1101,7 +1102,8 @@ extension AntigravitySessionStore {
                                 permissionPreset: effectivePreset,
                                 instanceUuidOverride: summaryOriginUuid,
                                 deliveryStrategy: resolvedDeliveryStrategy,
-                                clientMessageId: outboxEntry.clientMessageId
+                                clientMessageId: outboxEntry.clientMessageId,
+                                knownSlashCommands: knownSlashCommandsSnapshot
                             )
                         } catch {
                             guard ProtocolCompatibilityEngine.isTrajectoryNotFoundError(error) else {
@@ -1123,7 +1125,8 @@ extension AntigravitySessionStore {
                                     permissionPreset: effectivePreset,
                                     instanceUuidOverride: summaryOriginUuid,
                                     deliveryStrategy: resolvedDeliveryStrategy,
-                                    clientMessageId: outboxEntry.clientMessageId
+                                    clientMessageId: outboxEntry.clientMessageId,
+                                    knownSlashCommands: knownSlashCommandsSnapshot
                                 )
                             } else if hasNoPriorServerTurns {
                                 // Conversation had 0 prior server-persisted assistant/tool turns (evicted empty draft or prior
@@ -1183,7 +1186,8 @@ extension AntigravitySessionStore {
                                         permissionPreset: effectivePreset,
                                         instanceUuidOverride: summaryOriginUuid,
                                         deliveryStrategy: resolvedDeliveryStrategy,
-                                        clientMessageId: outboxEntry.clientMessageId
+                                        clientMessageId: outboxEntry.clientMessageId,
+                                        knownSlashCommands: knownSlashCommandsSnapshot
                                     )
                                 }
                             } else {
@@ -2503,6 +2507,7 @@ extension AntigravitySessionStore {
                         continue
                     }
                 } else if let clientRef = rpcClient {
+                    let knownSlashCommandsSnapshot = activeSlashCommandsForEncoding
                     var directCloudAtomicSent = false
                     if persistedEntry.isOptimisticDraft || targetCascadeId.isEmpty || targetCascadeId.hasPrefix("cas-") {
                         didCallStartCascade = true
@@ -2587,7 +2592,8 @@ extension AntigravitySessionStore {
                             permissionPreset: replayPreset,
                             instanceUuidOverride: summaryOriginUuid,
                             deliveryStrategy: entry.deliveryStrategy,
-                            clientMessageId: stableReplayClientMessageId
+                            clientMessageId: stableReplayClientMessageId,
+                            knownSlashCommands: knownSlashCommandsSnapshot
                         )
                     }
                 }

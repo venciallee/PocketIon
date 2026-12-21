@@ -164,6 +164,7 @@ public enum ReadRequestPolicy: Sendable {
         "GetUnleashData",
         "GetAllCustomAgentConfigs",
         "GetSlashCommands",
+        "GetAllSkills",
         "GetAllWorkflows",
         "ListMcpPrompts",
         "GetSidecars",

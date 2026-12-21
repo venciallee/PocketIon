@@ -1552,6 +1552,36 @@ extension AntigravitySessionStore {
         return customizations.skills
     }
 
+    /// Combined active slash command catalog (`liveSlashCommands` -> `effectiveCustomSkillsForSlashMenu` -> `allCommands`)
+    /// used to encode inline `/command` and `/skill` tokens into structured `SlashCommandScopeItem`s.
+    public var activeSlashCommandsForEncoding: [SlashCommandItem] {
+        let customSkillItems: [SlashCommandItem] = effectiveCustomSkillsForSlashMenu.compactMap { skill in
+            guard skill.isEnabled, !skill.disableSlashCommand else { return nil }
+            let trimmed = skill.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanName = trimmed.hasPrefix("/") ? String(trimmed.dropFirst()) : trimmed
+            guard !cleanName.isEmpty else { return nil }
+            let scope = skill.scope.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanPath = skill.path?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return SlashCommandItem(
+                command: "/\(cleanName)",
+                title: cleanName,
+                summary: skill.description.isEmpty ? "\(scope.isEmpty ? "Workspace" : scope) skill" : skill.description,
+                icon: .commandCustomSkill,
+                category: .customSkill,
+                scopeLabel: scope.isEmpty ? "Workspace" : scope,
+                slashCommandType: "SLASH_COMMAND_TYPE_SKILL",
+                definitionPath: (cleanPath?.isEmpty == false) ? cleanPath : nil,
+                wireName: cleanName
+            )
+        }
+        return AntigravityRPCClient.mergeLiveSlashCommands(
+            slashCommands: liveSlashCommands ?? [],
+            skills: customSkillItems,
+            workflows: [],
+            mcpPrompts: SlashCommandItem.allCommands
+        )
+    }
+
     public var activeSlashCommandSuggestions: [SlashCommandItem] {
         guard !isSlashPopupDismissedManually else { return [] }
         return filteredSlashCommands(for: composerDraftText)
@@ -3008,6 +3038,11 @@ extension AntigravitySessionStore {
                     activeSwitchId: switchId,
                     selectionGenerationSnapshot: currentSelectionGen
                 )
+            }
+            if cachedSlashCommandsByHostId[id] == nil {
+                Task { [weak self] in
+                    await self?.refreshSlashCommands(instanceUuidOverride: id, force: false)
+                }
             }
 
         case .antigravityCloud, .allHosts:

@@ -738,6 +738,32 @@ public struct AddContextSheetView: View {
                         PocketIonInsetDivider()
 
                         liveMenuActionRow(
+                            icon: "slash.circle.fill",
+                            slot: .cyan,
+                            title: lang.t("Actions", "快捷指令"),
+                            subtitle: isCloudSession
+                                ? lang.t("Commands & built-in skills", "指令与内置技能")
+                                : lang.t("Commands, skills & workflows", "指令、技能与工作流"),
+                            trailingPill: nil,
+                            trailingPillIsAttached: false,
+                            showsChevron: true,
+                            testId: PocketIonAccessibilityID.AddContext.actions
+                        ) {
+                            AntigravityHaptics.selection()
+                            if let onTriggerActions {
+                                onTriggerActions()
+                            } else {
+                                store.isSlashPopupDismissedManually = false
+                                if let prepared = MentionAutocompleteEngine.prepareSlashTriggerDraft(forDraft: store.composerDraftText) {
+                                    store.composerDraftText = prepared
+                                }
+                                dismissSheet()
+                            }
+                        }
+
+                        PocketIonInsetDivider()
+
+                        liveMenuActionRow(
                             icon: "globe",
                             slot: .emerald,
                             title: lang.t("Browser", "浏览器"),

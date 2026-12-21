@@ -3382,6 +3382,10 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
     public var availableInNewConversation: Bool
     public var scopeLabel: String?
     public var isBuiltInSkill: Bool
+    public var slashCommandType: String?
+    public var definitionPath: String?
+    public var modelFacingText: String?
+    public var wireName: String?
 
     /// True when this command belongs under the `Skills` section in the `/` picker.
     public var isSkillSection: Bool {
@@ -3391,6 +3395,32 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
     /// True when this command belongs under the dedicated `PocketIon` section (never sent to the agent).
     public var isPocketIonSection: Bool {
         category == .pocketIon
+    }
+
+    /// Canonical wire command name (without leading `/`) used in `SlashCommandInfo.name`.
+    public var resolvedWireName: String {
+        if let explicit = wireName?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+            return explicit.hasPrefix("/") ? String(explicit.dropFirst()) : explicit
+        }
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasPrefix("/") ? String(trimmed.dropFirst()) : trimmed
+    }
+
+    /// Server-supplied `modelFacingText`, or the upstream `<SKILL>` fallback instruction
+    /// when this command is a skill with a known `definitionPath`.
+    public var resolvedModelFacingText: String? {
+        if let explicit = modelFacingText?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+            return explicit
+        }
+        let isSkill = isSkillSection || (slashCommandType?.uppercased().contains("SKILL") == true)
+        guard isSkill,
+              let path = definitionPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !path.isEmpty else {
+            return nil
+        }
+        let name = resolvedWireName
+        guard !name.isEmpty else { return nil }
+        return "<SKILL>The user requested you read and use the \"\(name)\" skill. The path to the skill file is:\n\(path)</SKILL>"
     }
 
     public init(
@@ -3405,7 +3435,11 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
         executionKind: SlashCommandExecutionKind = .promptPrefix,
         availableInNewConversation: Bool = true,
         scopeLabel: String? = nil,
-        isBuiltInSkill: Bool = false
+        isBuiltInSkill: Bool = false,
+        slashCommandType: String? = nil,
+        definitionPath: String? = nil,
+        modelFacingText: String? = nil,
+        wireName: String? = nil
     ) {
         self.command = command
         self.title = title
@@ -3419,11 +3453,16 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
         self.availableInNewConversation = availableInNewConversation
         self.scopeLabel = scopeLabel
         self.isBuiltInSkill = isBuiltInSkill
+        self.slashCommandType = slashCommandType
+        self.definitionPath = definitionPath
+        self.modelFacingText = modelFacingText
+        self.wireName = wireName
     }
 
     private enum CodingKeys: String, CodingKey {
         case command, title, summary, icon, category, availableInRemoteAgent, requiresPaidPlan
         case aliases, executionKind, availableInNewConversation, scopeLabel, isBuiltInSkill
+        case slashCommandType, definitionPath, modelFacingText, wireName
     }
 
     public init(from decoder: Decoder) throws {
@@ -3440,6 +3479,10 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
         self.availableInNewConversation = try c.decodeIfPresent(Bool.self, forKey: .availableInNewConversation) ?? true
         self.scopeLabel = try c.decodeIfPresent(String.self, forKey: .scopeLabel)
         self.isBuiltInSkill = try c.decodeIfPresent(Bool.self, forKey: .isBuiltInSkill) ?? false
+        self.slashCommandType = try c.decodeIfPresent(String.self, forKey: .slashCommandType)
+        self.definitionPath = try c.decodeIfPresent(String.self, forKey: .definitionPath)
+        self.modelFacingText = try c.decodeIfPresent(String.self, forKey: .modelFacingText)
+        self.wireName = try c.decodeIfPresent(String.self, forKey: .wireName)
     }
 
     /// Complete catalog of official Antigravity 2.0 Web / App slash commands & built-in skills (v2.37 aligned).
@@ -3684,13 +3727,14 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
         }
         var seen = Set(baseCommands.map { $0.command.lowercased() })
         var dynamicSkills: [SlashCommandItem] = []
-        for skill in customSkills where skill.isEnabled {
+        for skill in customSkills where skill.isEnabled && !skill.disableSlashCommand {
             let trimmed = skill.name.trimmingCharacters(in: .whitespacesAndNewlines)
             let cleanName = trimmed.hasPrefix("/") ? String(trimmed.dropFirst()) : trimmed
             guard !cleanName.isEmpty else { continue }
             let cmd = "/\(cleanName)"
             if seen.insert(cmd.lowercased()).inserted {
                 let scope = skill.scope.trimmingCharacters(in: .whitespacesAndNewlines)
+                let cleanPath = skill.path?.trimmingCharacters(in: .whitespacesAndNewlines)
                 dynamicSkills.append(
                     SlashCommandItem(
                         command: cmd,
@@ -3698,7 +3742,10 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
                         summary: skill.description.isEmpty ? "\(scope.isEmpty ? "Workspace" : scope) skill" : skill.description,
                         icon: .commandCustomSkill,
                         category: .customSkill,
-                        scopeLabel: scope.isEmpty ? "Workspace" : scope
+                        scopeLabel: scope.isEmpty ? "Workspace" : scope,
+                        slashCommandType: "SLASH_COMMAND_TYPE_SKILL",
+                        definitionPath: (cleanPath?.isEmpty == false) ? cleanPath : nil,
+                        wireName: cleanName
                     )
                 )
             }
@@ -3709,36 +3756,36 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
         return actions + dynamicSkills + builtInSkills + pocketIonCommands
     }
 
-    /// Detects an active trailing `/command` token in `draft` (including composable chains
-    /// such as `/plan /gr`), returning `nil` once trailing whitespace or normal prose begins.
+    /// Detects an active trailing `/command` token at the start of `draft` or after whitespace
+    /// (including composable chains like `/plan /gr` and mid-message triggers like `check /gem`),
+    /// while rejecting multi-segment paths (`/Users/dev/foo`, `apps/ios/App`) and URLs.
     public static func activeSlashContext(in draft: String) -> SlashCommandMatchContext? {
         guard let lastChar = draft.last, !lastChar.isWhitespace else { return nil }
-        guard let leadingStart = draft.firstIndex(where: { !$0.isWhitespace }),
-              draft[leadingStart] == "/" else {
-            return nil
-        }
 
         var tokenStart = draft.endIndex
-        while tokenStart > leadingStart {
+        while tokenStart > draft.startIndex {
             let prev = draft.index(before: tokenStart)
             if draft[prev].isWhitespace { break }
             tokenStart = prev
         }
         let activeToken = draft[tokenStart...]
         guard activeToken.hasPrefix("/") else { return nil }
+        let querySlice = activeToken.dropFirst()
+        guard !querySlice.contains("/") else { return nil }
 
-        let prefixSegment = draft[leadingStart..<tokenStart].trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefixSegment = draft[draft.startIndex..<tokenStart].trimmingCharacters(in: .whitespacesAndNewlines)
         var preceding: Set<String> = []
         if !prefixSegment.isEmpty {
             let tokens = prefixSegment.split(whereSeparator: \.isWhitespace)
             for token in tokens {
-                guard token.hasPrefix("/"), token.count >= 2 else { return nil }
-                preceding.insert(String(token).lowercased())
+                if token.hasPrefix("/"), token.count >= 2, !token.dropFirst().contains("/") {
+                    preceding.insert(String(token).lowercased())
+                }
             }
         }
 
         return SlashCommandMatchContext(
-            query: String(activeToken.dropFirst()).lowercased(),
+            query: String(querySlice).lowercased(),
             tokenStartIndex: tokenStart,
             precedingCommands: preceding
         )
@@ -3752,6 +3799,9 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
         liveCommands: [SlashCommandItem]? = nil
     ) -> [SlashCommandItem] {
         guard let ctx = activeSlashContext(in: draft) else { return [] }
+        let hasPrecedingContent = !draft[draft.startIndex..<ctx.tokenStartIndex]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .isEmpty
         let eligible = commands(
             isRemoteAgent: isRemoteAgent,
             customSkills: customSkills,
@@ -3761,7 +3811,7 @@ public struct SlashCommandItem: Codable, Sendable, Equatable, Identifiable {
             let lowerCmd = item.command.lowercased()
             if ctx.precedingCommands.contains(lowerCmd) { return false }
             if item.aliases.contains(where: { ctx.precedingCommands.contains($0.lowercased()) }) { return false }
-            if ctx.isChainedCommand && item.executionKind == .clientAction { return false }
+            if (ctx.isChainedCommand || hasPrecedingContent) && item.executionKind == .clientAction { return false }
             return true
         }
         let q = ctx.query

@@ -1854,6 +1854,26 @@ extension AntigravityRPCClient {
             }
         }
 
+        async let standaloneSkillsResult: [SkillSummary] = {
+            do {
+                let resp = try await callUnaryJSON(
+                    method: "GetAllSkills",
+                    body: pluginsBody,
+                    instanceUuidOverride: instanceUuidOverride,
+                    allowCrossHostFailover: false,
+                    timeoutInterval: 8.0
+                )
+                return Self.parseGetAllSkillsResponse(resp).skills
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let auth as AntigravityRPCError {
+                if case .unauthorized = auth { throw auth }
+                return []
+            } catch {
+                return []
+            }
+        }()
+
         var getAllPluginsError: Error?
         do {
             let pluginsResp = try await callUnaryJSON(
@@ -1863,7 +1883,15 @@ extension AntigravityRPCClient {
                 allowCrossHostFailover: false,
                 timeoutInterval: 12.0
             )
-            return Self.parseGetAllPluginsResponse(pluginsResp, extraCustomAgents: customAgents)
+            var catalog = Self.parseGetAllPluginsResponse(pluginsResp, extraCustomAgents: customAgents)
+            let standaloneSkills = try await standaloneSkillsResult
+            if !standaloneSkills.isEmpty {
+                catalog.skills = Self.mergeCatalogSkills(
+                    standalone: standaloneSkills,
+                    pluginSkills: catalog.skills
+                )
+            }
+            return catalog
         } catch {
             if !ProtocolCompatibilityEngine.isMethodUnimplementedError(error) {
                 throw error
@@ -1885,10 +1913,180 @@ extension AntigravityRPCClient {
                 allowCrossHostFailover: false,
                 timeoutInterval: 10.0
             )
-            return Self.parseCustomizationsCatalogResponse(res, extraCustomAgents: customAgents)
+            var catalog = Self.parseCustomizationsCatalogResponse(res, extraCustomAgents: customAgents)
+            let standaloneSkills = try await standaloneSkillsResult
+            if !standaloneSkills.isEmpty {
+                catalog.skills = Self.mergeCatalogSkills(
+                    standalone: standaloneSkills,
+                    pluginSkills: catalog.skills
+                )
+            }
+            return catalog
         } catch {
             throw getAllPluginsError ?? error
         }
+    }
+
+    public static func mergeCatalogSkills(
+        standalone: [SkillSummary],
+        pluginSkills: [SkillSummary]
+    ) -> [SkillSummary] {
+        var merged: [SkillSummary] = []
+        var indexByLowerName: [String: Int] = [:]
+        for skill in standalone + pluginSkills {
+            let cleanName = skill.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanName.isEmpty else { continue }
+            let key = cleanName.lowercased()
+            if let existingIdx = indexByLowerName[key] {
+                let existing = merged[existingIdx]
+                let existingHasPath = !(existing.path?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                let incomingHasPath = !(skill.path?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                if !existingHasPath && incomingHasPath {
+                    var upgraded = existing
+                    upgraded.path = skill.path
+                    if existing.description.isEmpty && !skill.description.isEmpty {
+                        upgraded.description = skill.description
+                    }
+                    upgraded.disableSlashCommand = existing.disableSlashCommand || skill.disableSlashCommand
+                    merged[existingIdx] = upgraded
+                } else if !existing.disableSlashCommand && skill.disableSlashCommand {
+                    var upgraded = existing
+                    upgraded.disableSlashCommand = true
+                    merged[existingIdx] = upgraded
+                }
+            } else {
+                indexByLowerName[key] = merged.count
+                merged.append(skill)
+            }
+        }
+        return merged
+    }
+
+    private static func normalizedSkillScope(
+        rawScope: String?,
+        isBuiltin: Bool,
+        pluginName: String?
+    ) -> String {
+        if pluginName != nil { return "Plugin" }
+        if isBuiltin { return "Built-in" }
+        if let raw = rawScope?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let upper = raw.uppercased()
+            if upper.contains("GLOBAL") || upper.contains("USER") { return "Global" }
+            if upper.contains("WORKSPACE") || upper.contains("PROJECT") { return "Workspace" }
+            if upper.contains("BUILTIN") || upper.contains("BUILT_IN") { return "Built-in" }
+            if upper.contains("PLUGIN") { return "Plugin" }
+            if !upper.contains("UNSPECIFIED") { return raw }
+        }
+        return "Workspace"
+    }
+
+    /// Parses upstream `GetAllSkillsResponse { repeated WorkflowSpec skills }` into both
+    /// `CustomizationsCatalog.skills` (`[SkillSummary]`) and `/` menu entries (`[SlashCommandItem]`,
+    /// omitting entries with `disableSlashCommand == true`).
+    public static func parseGetAllSkillsResponse(
+        _ res: [String: JSONValue]
+    ) -> (skills: [SkillSummary], slashCommands: [SlashCommandItem]) {
+        guard let rawSkills = res["skills"]?.arrayValue else { return ([], []) }
+        var skills: [SkillSummary] = []
+        var skillIndexByLowerName: [String: Int] = [:]
+        var slashCommands: [SlashCommandItem] = []
+        var slashIndexByLowerCmd: [String: Int] = [:]
+
+        for entry in rawSkills {
+            guard let obj = entry.objectValue,
+                  let rawName = nonEmptyString(obj["name"]?.stringValue) else { continue }
+            let cleanName = rawName.hasPrefix("/")
+                ? String(rawName.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+                : rawName
+            guard !cleanName.isEmpty else { continue }
+
+            let path = nonEmptyString(obj["path"]?.stringValue)
+                ?? nonEmptyString(obj["definitionPath"]?.stringValue)
+                ?? nonEmptyString(obj["definition_path"]?.stringValue)
+            let isBuiltin = (obj["isBuiltin"]?.boolValue
+                ?? obj["is_builtin"]?.boolValue
+                ?? obj["isBuiltIn"]?.boolValue
+                ?? false)
+                || (path?.localizedCaseInsensitiveContains("/builtin/") == true)
+            let pluginName = nonEmptyString(obj["pluginName"]?.stringValue)
+                ?? nonEmptyString(obj["plugin_name"]?.stringValue)
+            let disableSlashCommand = obj["disableSlashCommand"]?.boolValue
+                ?? obj["disable_slash_command"]?.boolValue
+                ?? false
+            let rawScope = nonEmptyString(obj["scope"]?.stringValue)
+                ?? nonEmptyString(obj["customizationScope"]?.stringValue)
+                ?? nonEmptyString(obj["customization_scope"]?.stringValue)
+                ?? nonEmptyString(obj["discoveryCategory"]?.stringValue)
+                ?? nonEmptyString(obj["discovery_category"]?.stringValue)
+            let resolvedScope = normalizedSkillScope(
+                rawScope: rawScope,
+                isBuiltin: isBuiltin,
+                pluginName: pluginName
+            )
+            let rawDesc = nonEmptyString(obj["description"]?.stringValue)
+            let summaryObj = SkillSummary(
+                name: cleanName,
+                description: rawDesc ?? "",
+                scope: resolvedScope,
+                isEnabled: true,
+                path: path,
+                disableSlashCommand: disableSlashCommand
+            )
+
+            let lowerName = cleanName.lowercased()
+            if let existingIdx = skillIndexByLowerName[lowerName] {
+                let existingHasPath = !(skills[existingIdx].path?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                let incomingHasPath = !(path?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                if !existingHasPath && incomingHasPath {
+                    skills[existingIdx] = summaryObj
+                }
+            } else {
+                skillIndexByLowerName[lowerName] = skills.count
+                skills.append(summaryObj)
+            }
+
+            guard !disableSlashCommand else { continue }
+
+            let cmd = "/\(cleanName)"
+            let lowerCmd = cmd.lowercased()
+            let known = knownSlashCommandsByLowercase[lowerCmd]
+            let displayTitle = nonEmptyString(obj["displayName"]?.stringValue)
+                ?? nonEmptyString(obj["display_name"]?.stringValue)
+                ?? known?.title
+                ?? cleanName
+            let slashSummary = rawDesc ?? known?.summary ?? "Skill"
+            let slashItem = SlashCommandItem(
+                command: cmd,
+                title: displayTitle,
+                summary: slashSummary,
+                icon: known?.icon ?? .commandCustomSkill,
+                category: .customSkill,
+                availableInRemoteAgent: known?.availableInRemoteAgent ?? true,
+                requiresPaidPlan: known?.requiresPaidPlan ?? false,
+                aliases: known?.aliases ?? [],
+                executionKind: .promptPrefix,
+                availableInNewConversation: known?.availableInNewConversation ?? true,
+                scopeLabel: pluginName ?? resolvedScope,
+                isBuiltInSkill: isBuiltin || (known?.isBuiltInSkill == true),
+                slashCommandType: "SLASH_COMMAND_TYPE_SKILL",
+                definitionPath: path,
+                modelFacingText: nil,
+                wireName: cleanName
+            )
+
+            if let existingSlashIdx = slashIndexByLowerCmd[lowerCmd] {
+                let existingHasPath = !(slashCommands[existingSlashIdx].definitionPath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                let incomingHasPath = !(path?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                if !existingHasPath && incomingHasPath {
+                    slashCommands[existingSlashIdx] = slashItem
+                }
+            } else {
+                slashIndexByLowerCmd[lowerCmd] = slashCommands.count
+                slashCommands.append(slashItem)
+            }
+        }
+
+        return (skills: skills, slashCommands: slashCommands)
     }
 
     public static func parseGetAllPluginsResponse(
@@ -1975,12 +2173,20 @@ extension AntigravityRPCClient {
                         .first?
                         .trimmingCharacters(in: .whitespacesAndNewlines)
                     let desc = firstLineDesc.map { String($0.prefix(140)) } ?? "From plugin \(displayName)"
+                    let skillPath = nonEmptyString(skillObj["path"]?.stringValue)
+                        ?? nonEmptyString(skillObj["definitionPath"]?.stringValue)
+                        ?? nonEmptyString(skillObj["definition_path"]?.stringValue)
+                    let disableSlash = skillObj["disableSlashCommand"]?.boolValue
+                        ?? skillObj["disable_slash_command"]?.boolValue
+                        ?? false
                     skills.append(
                         SkillSummary(
                             name: skillName,
                             description: desc,
                             scope: "Plugin",
-                            isEnabled: true
+                            isEnabled: true,
+                            path: skillPath,
+                            disableSlashCommand: disableSlash
                         )
                     )
                 }
@@ -2101,11 +2307,19 @@ extension AntigravityRPCClient {
     ) -> CustomizationsCatalog {
         let skills: [SkillSummary] = (res["skills"]?.arrayValue ?? []).compactMap { val in
             guard let obj = val.objectValue, let name = nonEmptyString(obj["name"]?.stringValue) else { return nil }
+            let path = nonEmptyString(obj["path"]?.stringValue)
+                ?? nonEmptyString(obj["definitionPath"]?.stringValue)
+                ?? nonEmptyString(obj["definition_path"]?.stringValue)
+            let disableSlash = obj["disableSlashCommand"]?.boolValue
+                ?? obj["disable_slash_command"]?.boolValue
+                ?? false
             return SkillSummary(
                 name: name,
                 description: obj["description"]?.stringValue ?? "",
                 scope: nonEmptyString(obj["scope"]?.stringValue) ?? "Workspace",
-                isEnabled: obj["isEnabled"]?.boolValue ?? true
+                isEnabled: obj["isEnabled"]?.boolValue ?? true,
+                path: path,
+                disableSlashCommand: disableSlash
             )
         }
         let rules: [RuleSummary] = (res["rules"]?.arrayValue ?? []).compactMap { val in
@@ -2931,15 +3145,15 @@ extension AntigravityRPCClient {
         return out
     }
 
-    // MARK: - Live Slash Commands (`GetSlashCommands`, `GetAllWorkflows`, `ListMcpPrompts`)
+    // MARK: - Live Slash Commands (`GetSlashCommands`, `GetAllSkills`, `GetAllWorkflows`, `ListMcpPrompts`)
 
     private static let knownSlashCommandsByLowercase: [String: SlashCommandItem] = {
         Dictionary(uniqueKeysWithValues: SlashCommandItem.allCommands.map { ($0.command.lowercased(), $0) })
     }()
 
     /// Fetches live Desktop slash commands by merging upstream `GetSlashCommands`,
-    /// `GetAllWorkflows`, and `ListMcpPrompts` (matching Antigravity Browser 2.38.0).
-    /// Returns `nil` when all three RPCs fail or are unsupported on an older host.
+    /// `GetAllSkills`, `GetAllWorkflows`, and `ListMcpPrompts` (matching Antigravity Desktop).
+    /// Returns `nil` when all four RPCs fail or are unsupported on an older host.
     public func fetchSlashCommands(
         workspaceUris: [String] = [],
         cascadeId: String? = nil,
@@ -2961,7 +3175,7 @@ extension AntigravityRPCClient {
         if !cleanedWorkspaceUris.isEmpty {
             slashReqBody["workspaceUris"] = .array(cleanedWorkspaceUris.map { .string($0) })
         }
-        let workflowsReqBody: [String: JSONValue] = cleanedWorkspaceUris.isEmpty
+        let workspaceOnlyReqBody: [String: JSONValue] = cleanedWorkspaceUris.isEmpty
             ? [:]
             : ["workspaceUris": .array(cleanedWorkspaceUris.map { .string($0) })]
 
@@ -2985,11 +3199,31 @@ extension AntigravityRPCClient {
             }
         }()
 
+        async let skillsResult: [SlashCommandItem]? = {
+            do {
+                let resp = try await callUnaryJSON(
+                    method: "GetAllSkills",
+                    body: workspaceOnlyReqBody,
+                    instanceUuidOverride: instanceUuidOverride,
+                    allowCrossHostFailover: false,
+                    timeoutInterval: 6.0
+                )
+                return Self.parseGetAllSkillsResponse(resp).slashCommands
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let auth as AntigravityRPCError {
+                if case .unauthorized = auth { throw auth }
+                return nil
+            } catch {
+                return nil
+            }
+        }()
+
         async let workflowsResult: [SlashCommandItem]? = {
             do {
                 let resp = try await callUnaryJSON(
                     method: "GetAllWorkflows",
-                    body: workflowsReqBody,
+                    body: workspaceOnlyReqBody,
                     instanceUuidOverride: instanceUuidOverride,
                     allowCrossHostFailover: false,
                     timeoutInterval: 6.0
@@ -3025,12 +3259,13 @@ extension AntigravityRPCClient {
             }
         }()
 
-        let (slash, workflows, mcp) = try await (slashResult, workflowsResult, mcpResult)
-        if slash == nil && workflows == nil && mcp == nil {
+        let (slash, skills, workflows, mcp) = try await (slashResult, skillsResult, workflowsResult, mcpResult)
+        if slash == nil && skills == nil && workflows == nil && mcp == nil {
             return nil
         }
         return Self.mergeLiveSlashCommands(
             slashCommands: slash ?? [],
+            skills: skills ?? [],
             workflows: workflows ?? [],
             mcpPrompts: mcp ?? []
         )
@@ -3052,13 +3287,21 @@ extension AntigravityRPCClient {
             guard seen.insert(cmd.lowercased()).inserted else { continue }
 
             let known = knownSlashCommandsByLowercase[cmd.lowercased()]
-            let typeStr = (info["type"]?.stringValue ?? "").uppercased()
+            let rawTypeStr = nonEmptyString(info["type"]?.stringValue)
+            let typeUpper = (rawTypeStr ?? "").uppercased()
             let typeInt = info["type"]?.intValue
-            let isSkill = typeStr.contains("SKILL") || typeInt == 2
+            let isSkill = typeUpper.contains("SKILL") || typeInt == 2
+            let resolvedSlashCommandType: String? = {
+                if let rawTypeStr { return rawTypeStr }
+                if typeInt == 2 { return "SLASH_COMMAND_TYPE_SKILL" }
+                if typeInt == 1 { return "SLASH_COMMAND_TYPE_SYSTEM" }
+                return isSkill ? "SLASH_COMMAND_TYPE_SKILL" : "SLASH_COMMAND_TYPE_SYSTEM"
+            }()
             let defPath = nonEmptyString(info["definitionPath"]?.stringValue)
                 ?? nonEmptyString(info["definition_path"]?.stringValue)
-                ?? ""
-            let isBuiltInPath = defPath.localizedCaseInsensitiveContains("/builtin/")
+            let modelFacingText = nonEmptyString(info["modelFacingText"]?.stringValue)
+                ?? nonEmptyString(info["model_facing_text"]?.stringValue)
+            let isBuiltInPath = defPath?.localizedCaseInsensitiveContains("/builtin/") == true
             let pluginObj = info["plugin"]?.objectValue
             let pluginName = nonEmptyString(pluginObj?["name"]?.stringValue)
                 ?? nonEmptyString(pluginObj?["displayName"]?.stringValue)
@@ -3096,7 +3339,11 @@ extension AntigravityRPCClient {
                     executionKind: known?.executionKind ?? .promptPrefix,
                     availableInNewConversation: known?.availableInNewConversation ?? true,
                     scopeLabel: scopeLabel,
-                    isBuiltInSkill: isSkill && (isBuiltInPath || known?.isBuiltInSkill == true)
+                    isBuiltInSkill: isSkill && (isBuiltInPath || known?.isBuiltInSkill == true),
+                    slashCommandType: resolvedSlashCommandType,
+                    definitionPath: defPath,
+                    modelFacingText: modelFacingText,
+                    wireName: cleanName
                 )
             )
         }
@@ -3120,6 +3367,9 @@ extension AntigravityRPCClient {
             let known = knownSlashCommandsByLowercase[cmd.lowercased()]
             let isBuiltin = obj["isBuiltin"]?.boolValue ?? obj["is_builtin"]?.boolValue ?? false
             let pluginName = nonEmptyString(obj["pluginName"]?.stringValue) ?? nonEmptyString(obj["plugin_name"]?.stringValue)
+            let defPath = nonEmptyString(obj["path"]?.stringValue)
+                ?? nonEmptyString(obj["definitionPath"]?.stringValue)
+                ?? nonEmptyString(obj["definition_path"]?.stringValue)
             let displayTitle = nonEmptyString(obj["displayName"]?.stringValue)
                 ?? nonEmptyString(obj["display_name"]?.stringValue)
                 ?? known?.title
@@ -3141,7 +3391,11 @@ extension AntigravityRPCClient {
                     executionKind: .promptPrefix,
                     availableInNewConversation: known?.availableInNewConversation ?? true,
                     scopeLabel: scopeLabel,
-                    isBuiltInSkill: false
+                    isBuiltInSkill: false,
+                    slashCommandType: nil,
+                    definitionPath: defPath,
+                    modelFacingText: nil,
+                    wireName: cleanName
                 )
             )
         }
@@ -3162,10 +3416,13 @@ extension AntigravityRPCClient {
                 ?? ""
             let primaryCmd = "/\(cleanName)"
             let cmd: String
+            let wireName: String
             if seen.insert(primaryCmd.lowercased()).inserted {
                 cmd = primaryCmd
+                wireName = cleanName
             } else if !serverName.isEmpty && seen.insert("/\(serverName):\(cleanName)".lowercased()).inserted {
                 cmd = "/\(serverName):\(cleanName)"
+                wireName = "\(serverName):\(cleanName)"
             } else {
                 continue
             }
@@ -3183,7 +3440,11 @@ extension AntigravityRPCClient {
                     executionKind: .promptPrefix,
                     availableInNewConversation: true,
                     scopeLabel: serverName.isEmpty ? "MCP" : serverName,
-                    isBuiltInSkill: false
+                    isBuiltInSkill: false,
+                    slashCommandType: nil,
+                    definitionPath: nil,
+                    modelFacingText: nil,
+                    wireName: wireName
                 )
             )
         }
@@ -3192,13 +3453,46 @@ extension AntigravityRPCClient {
 
     public static func mergeLiveSlashCommands(
         slashCommands: [SlashCommandItem],
+        skills: [SlashCommandItem] = [],
         workflows: [SlashCommandItem],
         mcpPrompts: [SlashCommandItem]
     ) -> [SlashCommandItem] {
         var merged: [SlashCommandItem] = []
-        var seen = Set<String>()
-        for item in slashCommands + workflows + mcpPrompts {
-            if seen.insert(item.command.lowercased()).inserted {
+        var indexByLowerCmd: [String: Int] = [:]
+        for item in slashCommands + skills + workflows + mcpPrompts {
+            let key = item.command.lowercased()
+            if let existingIdx = indexByLowerCmd[key] {
+                var existing = merged[existingIdx]
+                var didUpdate = false
+                if (existing.definitionPath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+                   let incomingPath = item.definitionPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !incomingPath.isEmpty {
+                    existing.definitionPath = incomingPath
+                    didUpdate = true
+                }
+                if (existing.modelFacingText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+                   let incomingMft = item.modelFacingText?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !incomingMft.isEmpty {
+                    existing.modelFacingText = incomingMft
+                    didUpdate = true
+                }
+                if (existing.slashCommandType?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+                   let incomingType = item.slashCommandType?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !incomingType.isEmpty {
+                    existing.slashCommandType = incomingType
+                    didUpdate = true
+                }
+                if (existing.wireName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+                   let incomingWire = item.wireName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !incomingWire.isEmpty {
+                    existing.wireName = incomingWire
+                    didUpdate = true
+                }
+                if didUpdate {
+                    merged[existingIdx] = existing
+                }
+            } else {
+                indexByLowerCmd[key] = merged.count
                 merged.append(item)
             }
         }

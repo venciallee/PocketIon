@@ -6882,7 +6882,8 @@ extension AntigravityRPCClient {
         permissionPreset: AgentPermissionPreset? = nil,
         instanceUuidOverride: String? = nil,
         deliveryStrategy: MessageDeliveryStrategy = .unspecified,
-        clientMessageId: String? = nil
+        clientMessageId: String? = nil,
+        knownSlashCommands: [SlashCommandItem] = []
     ) async throws {
         let resolvedClientMessageId: String? = {
             if let explicit = clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
@@ -6890,7 +6891,12 @@ extension AntigravityRPCClient {
             }
             return "msg-\(UUID().uuidString.lowercased())"
         }()
-        var items: [JSONValue] = [.object(["text": .string(message)])]
+        let encodedPrompt = SlashCommandPromptEncoder.encodeMessageItems(
+            message: message,
+            knownSlashCommands: knownSlashCommands
+        )
+        var items: [JSONValue] = encodedPrompt.items
+        var emittedSlashCommandNamesLower = encodedPrompt.matchedCommandNamesLowercased
         var mediaItems: [JSONValue] = []
         for chip in attachments {
             if let b64 = chip.inlineBase64Data, !b64.isEmpty {
@@ -6966,23 +6972,13 @@ extension AntigravityRPCClient {
                 if !displayName.isEmpty { pluginObj["displayName"] = .string(displayName) }
                 items.append(.object(["item": .object(["plugin": .object(pluginObj)])]))
             case .skill, .action:
-                var cmdName = chip.label.trimmingCharacters(in: .whitespacesAndNewlines)
-                if cmdName.hasPrefix("/") || cmdName.hasPrefix("@") {
-                    cmdName = String(cmdName.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+                if let scopeItem = SlashCommandPromptEncoder.makeAttachmentSlashCommandScopeItem(
+                    chip: chip,
+                    knownSlashCommands: knownSlashCommands,
+                    alreadyEmittedLowercased: &emittedSlashCommandNamesLower
+                ) {
+                    items.append(scopeItem)
                 }
-                let cmdType = chip.kind == .skill ? "SLASH_COMMAND_TYPE_SKILL" : "SLASH_COMMAND_TYPE_SYSTEM"
-                items.append(
-                    .object([
-                        "item": .object([
-                            "slashCommand": .object([
-                                "info": .object([
-                                    "name": .string(cmdName.isEmpty ? chip.targetUri : cmdName),
-                                    "type": .string(cmdType)
-                                ])
-                            ])
-                        ])
-                    ])
-                )
             case .terminalLog:
                 let procId = chip.targetUri.hasPrefix("terminal://")
                     ? String(chip.targetUri.dropFirst("terminal://".count)).trimmingCharacters(in: .whitespacesAndNewlines)

@@ -1910,8 +1910,8 @@ extension AntigravitySessionStore {
         }
     }
 
-    /// Refreshes live Desktop slash commands from upstream `GetSlashCommands`, `GetAllWorkflows`,
-    /// and `ListMcpPrompts` (throttled per host/workspace unless `force == true`).
+    /// Refreshes live Desktop slash commands from upstream `GetSlashCommands`, `GetAllSkills`,
+    /// `GetAllWorkflows`, and `ListMcpPrompts` (throttled per host/workspace unless `force == true`).
     public func refreshSlashCommands(
         workspaceUris: [String] = [],
         cascadeId: String? = nil,
@@ -1930,12 +1930,15 @@ extension AntigravitySessionStore {
                 .prefix(4)
                 .map { $0 }
         }()
-        let hostKey = instanceUuidOverride ?? activeHost.instanceId
+        let hostKey = (instanceUuidOverride?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? instanceUuidOverride!.trimmingCharacters(in: .whitespacesAndNewlines)
+            : activeHost.instanceId
         let scopeKey = "\(hostKey)|\(cleanedUris.joined(separator: ","))"
+        let throttleWindowSeconds: TimeInterval = (cachedSlashCommandsByHostId[hostKey] != nil) ? 60.0 : 15.0
         if !force,
            lastSlashCommandsScopeKey == scopeKey,
            let lastDate = lastSlashCommandsFetchDate,
-           Date().timeIntervalSince(lastDate) < 60.0 {
+           Date().timeIntervalSince(lastDate) < throttleWindowSeconds {
             return
         }
         do {
@@ -1958,7 +1961,19 @@ extension AntigravitySessionStore {
             lastSlashCommandsScopeKey = scopeKey
             lastSlashCommandsFetchDate = Date()
             if let fetched {
-                liveSlashCommands = fetched
+                if !hostKey.isEmpty {
+                    cachedSlashCommandsByHostId[hostKey] = fetched
+                }
+                let matchesActiveHost: Bool = {
+                    if let override = instanceUuidOverride?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !override.isEmpty {
+                        return activeHost.instanceId == override
+                    }
+                    return true
+                }()
+                if matchesActiveHost {
+                    liveSlashCommands = fetched
+                }
             }
         } catch is CancellationError {
             return

@@ -5766,6 +5766,25 @@ private struct HomeAutocompleteOverlay: View {
                 draftState.isAutocompletePopupVisible = visible
             }
         }
+        .onChange(of: !slashMatches.isEmpty, initial: true) { _, slashVisible in
+            guard slashVisible,
+                  !isSelectedProjectCloud,
+                  !store.isVerificationMode,
+                  store.hasPairedBackend || store.isLiveBackendConnected,
+                  store.liveSlashCommands == nil else {
+                return
+            }
+            let wsUris = mentionWorkspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [mentionWorkspaceUri]
+            let hostOverride = instanceUuidOverride
+            Task { @MainActor in
+                await store.refreshSlashCommands(
+                    workspaceUris: wsUris,
+                    cascadeId: nil,
+                    instanceUuidOverride: hostOverride,
+                    force: false
+                )
+            }
+        }
     }
 }
 
@@ -5809,6 +5828,27 @@ private struct HomeComposerDockSection: View {
                     draftState.isSlashPopupForced = false
                 } else {
                     draftState.isSlashPopupForced = true
+                }
+                if !isSelectedProjectCloud,
+                   !store.isVerificationMode,
+                   store.hasPairedBackend || store.isLiveBackendConnected,
+                   store.liveSlashCommands == nil {
+                    let wsUri = store.selectedWorkspaceUri
+                    let wsUris = wsUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [wsUri]
+                    let hostOverride: String? = {
+                        if case .localHost(let id, _) = store.selectedHostScope {
+                            return id
+                        }
+                        return store.activeHost.instanceId.isEmpty ? nil : store.activeHost.instanceId
+                    }()
+                    Task { @MainActor in
+                        await store.refreshSlashCommands(
+                            workspaceUris: wsUris,
+                            cascadeId: nil,
+                            instanceUuidOverride: hostOverride,
+                            force: false
+                        )
+                    }
                 }
             },
             onSubmitDraft: { promptText in

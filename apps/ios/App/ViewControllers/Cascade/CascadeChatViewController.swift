@@ -5342,6 +5342,23 @@ private struct CascadeComposerDockSection<Header: View>: View {
                     } else {
                         draftState.isSlashPopupForced = true
                     }
+                    if !isActiveSessionCloud,
+                       !store.isVerificationMode,
+                       store.hasPairedBackend || store.isLiveBackendConnected,
+                       store.liveSlashCommands == nil {
+                        let wsUri = store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri
+                        let wsUris = wsUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [wsUri]
+                        let cid = store.activeCascadeId.isEmpty ? nil : store.activeCascadeId
+                        let hostOverride = store.activeSummary?.originInstanceUuid
+                        Task { @MainActor in
+                            await store.refreshSlashCommands(
+                                workspaceUris: wsUris,
+                                cascadeId: cid,
+                                instanceUuidOverride: hostOverride,
+                                force: false
+                            )
+                        }
+                    }
                 },
                 isWaitingForApproval: isWaitingForApproval,
                 isWaitingForQuestion: isWaitingForQuestion,
@@ -5569,6 +5586,26 @@ private struct CascadeAutocompleteOverlay: View {
         .onChange(of: isPopupVisible, initial: true) { _, visible in
             if draftState.isAutocompletePopupVisible != visible {
                 draftState.isAutocompletePopupVisible = visible
+            }
+        }
+        .onChange(of: !chatSlashMatches.isEmpty, initial: true) { _, slashVisible in
+            guard slashVisible,
+                  !isActiveSessionCloud,
+                  !store.isVerificationMode,
+                  store.hasPairedBackend || store.isLiveBackendConnected,
+                  store.liveSlashCommands == nil else {
+                return
+            }
+            let wsUris = workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [workspaceUri]
+            let cid = store.activeCascadeId.isEmpty ? nil : store.activeCascadeId
+            let hostOverride = instanceUuidOverride
+            Task { @MainActor in
+                await store.refreshSlashCommands(
+                    workspaceUris: wsUris,
+                    cascadeId: cid,
+                    instanceUuidOverride: hostOverride,
+                    force: false
+                )
             }
         }
     }

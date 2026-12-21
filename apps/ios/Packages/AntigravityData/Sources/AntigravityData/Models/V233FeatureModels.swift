@@ -917,12 +917,37 @@ public struct SkillSummary: Codable, Sendable, Equatable, Identifiable {
     public var description: String
     public var scope: String
     public var isEnabled: Bool
+    public var path: String?
+    public var disableSlashCommand: Bool
 
-    public init(name: String, description: String, scope: String = "Workspace", isEnabled: Bool = true) {
+    public init(
+        name: String,
+        description: String,
+        scope: String = "Workspace",
+        isEnabled: Bool = true,
+        path: String? = nil,
+        disableSlashCommand: Bool = false
+    ) {
         self.name = name
         self.description = description
         self.scope = scope
         self.isEnabled = isEnabled
+        self.path = path
+        self.disableSlashCommand = disableSlashCommand
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, description, scope, isEnabled, path, disableSlashCommand
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.name = try c.decode(String.self, forKey: .name)
+        self.description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        self.scope = try c.decodeIfPresent(String.self, forKey: .scope) ?? "Workspace"
+        self.isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        self.path = try c.decodeIfPresent(String.self, forKey: .path)
+        self.disableSlashCommand = try c.decodeIfPresent(Bool.self, forKey: .disableSlashCommand) ?? false
     }
 }
 
