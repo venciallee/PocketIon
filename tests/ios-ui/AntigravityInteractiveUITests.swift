@@ -4137,4 +4137,81 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Go to file sheet must still open from the top-bar pill"
         )
     }
+
+    /// Domain: Steps v4 Rail (`UE07E`..`UE07H`) — Verifies the hairline rail across running, folded done,
+    /// expanded inline command detail, and waiting (skipped + amber ask + single docked approval) states.
+    func testStepsV4RailRunningDoneOpenAndWaiting() throws {
+        // 1. Running rail: earlier steps fold, coral failed command, short file names, live tail row
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-showcase", "steps-rail-running", "--ui-appearance", "dark"]
+        app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
+        app.launch()
+
+        XCTAssertTrue(
+            waitForTextContaining("75 earlier steps", in: app, timeout: 10),
+            "Running rail must show earlier steps as the first rail item"
+        )
+        XCTAssertTrue(
+            waitForTextContaining("failed", in: app, timeout: 5),
+            "Failed command on rail must display coral failed suffix"
+        )
+        XCTAssertTrue(
+            waitForTextContaining("bucket.go", in: app, timeout: 5),
+            "Edited file row must display short file name instead of raw workspace path"
+        )
+        XCTAssertTrue(
+            waitForTextContaining("Reading", in: app, timeout: 5),
+            "Live tail row must use progressive -ing tense"
+        )
+        XCTAssertFalse(
+            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", "/Users/dev/")).firstMatch.exists,
+            "Steps v4 rail rows must never expose raw filesystem paths"
+        )
+
+        // 2. Done folded -> tap Worked for -> opens rail with top-2 counts & inline command detail
+        app.terminate()
+        app.launchArguments = ["--ui-showcase", "steps-rail-done", "--ui-appearance", "light"]
+        app.launch()
+
+        let workedForRow = app.descendants(matching: .any)["row-worked-for-steps-rail-done-group-1"].firstMatch
+        XCTAssertTrue(
+            workedForRow.waitForExistence(timeout: 10),
+            "Finished turn must fold into a single Worked for summary row"
+        )
+        XCTAssertTrue(
+            waitForTextContaining("6 edits, 12 commands", in: app, timeout: 5),
+            "Folded summary must surface top-2 work counts"
+        )
+        XCTAssertTrue(
+            waitForTextContaining("All checks on PR #42 passed", in: app, timeout: 5),
+            "Final assistant reply must sit outside the fold"
+        )
+        workedForRow.tap()
+        XCTAssertTrue(
+            waitForTextContaining("74 earlier steps", in: app, timeout: 6),
+            "Tapping Worked for must open the rail and show earlier steps"
+        )
+        XCTAssertTrue(
+            waitForTextContaining("Opened PR #42 on GitHub", in: app, timeout: 5),
+            "Complete plain-language command summaries must render without double-prefixing Ran"
+        )
+
+        // 3. Waiting rail: skipped row + amber Waiting for you row + single approval card
+        app.terminate()
+        app.launchArguments = ["--ui-showcase", "steps-rail-waiting", "--ui-appearance", "light"]
+        app.launch()
+
+        XCTAssertTrue(
+            waitForTextContaining("Waiting for you", in: app, timeout: 10),
+            "Waiting turn must end the rail with the amber Waiting for you row"
+        )
+        XCTAssertTrue(
+            waitForTextContaining("Benchmark the old limiter", in: app, timeout: 5),
+            "Skipped row must render on the waiting rail"
+        )
+        XCTAssertTrue(
+            waitForTextContaining("Run this command?", in: app, timeout: 5),
+            "Waiting rail must surface the approval panel"
+        )
+    }
 }
