@@ -1240,4 +1240,72 @@ class ChatHistoryPagingPolicyAndEngineTest {
             assertNotNull(policy.sessionSnapshot(defaultScope(cascadeId = "cas-thread-0")))
         }
     }
+
+    @Test
+    fun testDepthTwoAllowsTwoLeadPagesOnIdleAndScrollAndCapsAtTwoPages() {
+        val clock = FakeMonotonicClock()
+        val policy = ChatHistoryPagingPolicy(monotonicClockMs = { clock.nowMs })
+        val scope = defaultScope(cascadeId = "cas-depth2")
+        val env = healthyWifiEnv(tier = NetworkQualityTier.EXCELLENT_WIFI, pageSteps = 50).copy(
+            adjacentPagePrefetchDepth = 2,
+        )
+        val localEmpty = LocalDisplayWindowMetrics(40, 0, 0.0)
+        val idleViewport = ViewportScrollSignals(800.0, 900.0, 0.0, isPinnedToBottom = true)
+
+        // 1. Idle prefetch page 1: [3601, 3651)
+        val idle1 = policy.evaluate(
+            scope = scope,
+            viewport = idleViewport,
+            steps = StepWindowMetrics(3651, 3651, 3701, true),
+            localWindow = localEmpty,
+            env = env,
+            triggerSource = ChatHistoryTriggerSource.POST_ENTRY_IDLE,
+        )
+        assertEquals(RemotePagingAction.PREFETCH_TO_CACHE, idle1.remotePlan.action)
+        assertEquals(StepInterval(3601, 3651), idle1.remotePlan.targetRange)
+        policy.onRemoteRequestStarted(scope, StepInterval(3601, 3651), ChatHistoryTriggerSource.POST_ENTRY_IDLE)
+        policy.onRemotePageArrived(scope, StepInterval(3601, 3651), networkMs = 600L, tier = env.networkTier)
+
+        // 2. Idle prefetch page 2: [3551, 3601) allowed because depth == 2 and buffered == 50 < 100
+        val idle2 = policy.evaluate(
+            scope = scope,
+            viewport = idleViewport,
+            steps = StepWindowMetrics(3651, 3601, 3701, true),
+            localWindow = localEmpty,
+            env = env,
+            triggerSource = ChatHistoryTriggerSource.POST_ENTRY_IDLE,
+        )
+        assertEquals(RemotePagingAction.PREFETCH_TO_CACHE, idle2.remotePlan.action)
+        assertEquals(StepInterval(3551, 3601), idle2.remotePlan.targetRange)
+        policy.onRemoteRequestStarted(scope, StepInterval(3551, 3601), ChatHistoryTriggerSource.POST_ENTRY_IDLE)
+        policy.onRemotePageArrived(scope, StepInterval(3551, 3601), networkMs = 620L, tier = env.networkTier)
+
+        // 3. Page 3 is blocked by max_lead_buffered_in_cache (buffered == 100 == 2 * 50)
+        val idle3 = policy.evaluate(
+            scope = scope,
+            viewport = idleViewport,
+            steps = StepWindowMetrics(3651, 3551, 3701, true),
+            localWindow = localEmpty,
+            env = env,
+            triggerSource = ChatHistoryTriggerSource.POST_ENTRY_IDLE,
+        )
+        assertEquals(RemotePagingAction.NONE, idle3.remotePlan.action)
+        assertEquals("max_lead_buffered_in_cache", idle3.remotePlan.reason)
+
+        // 4. Scroll progress with only 1 page buffered ahead triggers page 2 immediately without waiting for second gesture.
+        val scrollPolicy = ChatHistoryPagingPolicy(monotonicClockMs = { clock.nowMs })
+        val scrollScope = defaultScope(cascadeId = "cas-depth2-scroll")
+        scrollPolicy.onRemoteRequestStarted(scrollScope, StepInterval(3601, 3651), ChatHistoryTriggerSource.SCROLL_PROGRESS)
+        scrollPolicy.onRemotePageArrived(scrollScope, StepInterval(3601, 3651), networkMs = 600L, tier = env.networkTier)
+        val scroll2 = scrollPolicy.evaluate(
+            scope = scrollScope,
+            viewport = ViewportScrollSignals(800.0, 350.0, 900.0, isDragging = true),
+            steps = StepWindowMetrics(3651, 3601, 3701, true),
+            localWindow = localEmpty,
+            env = env,
+            triggerSource = ChatHistoryTriggerSource.SCROLL_PROGRESS,
+        )
+        assertEquals(RemotePagingAction.PREFETCH_TO_CACHE, scroll2.remotePlan.action)
+        assertEquals(StepInterval(3551, 3601), scroll2.remotePlan.targetRange)
+    }
 }

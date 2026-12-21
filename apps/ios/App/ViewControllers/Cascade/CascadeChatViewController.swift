@@ -113,6 +113,7 @@ public struct CascadeChatViewController: View {
 
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @State private var isTurnStopped: Bool = false
+    @State private var isHistoryPageLoadSlow: Bool = false
     @State private var reconnectingReadSince: Date?
 
     private var activeReadTimeout: Date? {
@@ -1024,11 +1025,40 @@ public struct CascadeChatViewController: View {
                     _ = store.completeLocalHistoryExpand(cascadeId: targetCid)
                     scrollBookkeeping.endTopRevealWindow(token: revealToken)
                 }
-                _ = await store.revealCachedEarlierHistoryPage(
+                let revealed = await store.revealCachedEarlierHistoryPage(
                     cascadeId: targetCid,
                     maxSteps: min(400, bufferedSteps)
                 )
                 await Task.yield()
+                // Conveyor-belt replenish: consuming a cached page immediately refills the next lead page in the background.
+                if revealed,
+                   !Task.isCancelled,
+                   store.activeCascadeId == targetCid,
+                   !store.isAutoScrollPinnedToBottom,
+                   !store.isCascadeStreaming {
+                    let followEnv = store.currentPagingEnvironmentState(
+                        for: targetCid,
+                        isPullRefreshing: isPullRefreshing,
+                        isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix
+                    )
+                    let maxLead = followEnv.effectiveAdjacentPagePrefetchDepth
+                    if maxLead > 0 {
+                        let postSteps = store.evaluateStepWindowMetrics(
+                            for: targetCid,
+                            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
+                        )
+                        if postSteps.hasRemoteGapBeforeContiguousCache,
+                           postSteps.bufferedCachedStepsAboveLoaded < (followEnv.recommendedRemotePageSteps * maxLead) {
+                            store.requestEarlierHistoryPage(
+                                cascadeId: targetCid,
+                                triggerSource: .scrollProgress,
+                                beforeStepIndex: postSteps.nextRemoteGapEndExclusive,
+                                pageSize: followEnv.recommendedRemotePageSteps,
+                                applyToVisibleTimeline: false
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -1276,7 +1306,9 @@ public struct CascadeChatViewController: View {
                 .accessibilityIdentifier("chat-beginning-of-conversation")
 
             case .loadingLocalDelayed, .loadingRemote:
-                let loadingLabel = lang.t("Loading earlier messages...", "正在加载更早消息...")
+                let loadingLabel: String = (topState.phase == .loadingRemote && isHistoryPageLoadSlow)
+                    ? lang.t("Slow network · Loading earlier messages...", "网络较慢，正在加载更早消息...")
+                    : lang.t("Loading earlier messages...", "正在加载更早消息...")
                 let accessibilityId = (topState.phase == .loadingLocalDelayed)
                     ? "btn-load-earlier-messages"
                     : "btn-load-earlier-server-history"
@@ -2967,7 +2999,7 @@ public struct CascadeChatViewController: View {
                     isTurnStopped = false
                 }
             }
-            .onChange(of: store.isLiveBackendConnected) { _, nowConnected in
+            .onChange(of: store.isLiveBackendConnected) { wasConnected, nowConnected in
                 if nowConnected && !store.activeCascadeId.isEmpty
                     && !store.isUnsentLocalNewConversation(store.activeCascadeId)
                     && !store.isBrandNewEmptyCascade(store.activeCascadeId) {
@@ -2979,7 +3011,36 @@ public struct CascadeChatViewController: View {
                         showLatestSyncIndicator: store.isSyncingLatestSteps
                     )
                     store.flushNextQueuedMessageIfIdle()
+                    if !wasConnected,
+                       !store.isAutoScrollPinnedToBottom,
+                       hasUnloadedServerHistoryPrefix {
+                        let phase = store.activeHistoryPaginationTopState.phase
+                        if phase == .retryableError || phase == .offlineCachedOnly {
+                            store.clearHistoryPagingFailureBoundary(for: store.activeCascadeId)
+                            dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
+                        }
+                    }
                 }
+            }
+            .onChange(of: store.isDeviceNetworkReachable) { wasReachable, nowReachable in
+                if !wasReachable && nowReachable,
+                   !store.activeCascadeId.isEmpty,
+                   !store.isAutoScrollPinnedToBottom,
+                   hasUnloadedServerHistoryPrefix {
+                    let phase = store.activeHistoryPaginationTopState.phase
+                    if phase == .retryableError || phase == .offlineCachedOnly {
+                        store.clearHistoryPagingFailureBoundary(for: store.activeCascadeId)
+                        dispatchExplicitEarlierHistoryReveal(cascadeId: store.activeCascadeId)
+                    }
+                }
+            }
+            .task(id: store.activeHistoryPaginationTopState.phase == .loadingRemote) {
+                isHistoryPageLoadSlow = false
+                guard store.activeHistoryPaginationTopState.phase == .loadingRemote else { return }
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                guard !Task.isCancelled,
+                      store.activeHistoryPaginationTopState.phase == .loadingRemote else { return }
+                isHistoryPageLoadSlow = true
             }
             .onChange(of: isActiveSessionHostOnline) { wasOnline, nowOnline in
                 if !wasOnline && nowOnline && !store.activeCascadeId.isEmpty {

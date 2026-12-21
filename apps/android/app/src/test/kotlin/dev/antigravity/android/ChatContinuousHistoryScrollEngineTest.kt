@@ -1996,4 +1996,64 @@ class ChatContinuousHistoryScrollEngineTest {
         assertTrue(c1 === c2)
         AndroidHighlightedCodeCache.clearAll()
     }
+
+    @Test
+    fun excellentWifiDepthTwoAllowsTwoIdleLeadPagesAndCapsAtTwo() {
+        val scope = defaultScope(cascadeId = "cas-android-depth2")
+        val tracker = ChatRemoteRelaySessionTracker()
+        tracker.syncScope(scope)
+        val excellentBudget = NetworkQualityBudget.forTier(NetworkQualityTier.EXCELLENT_WIFI)
+        assertEquals(2, excellentBudget.adjacentPagePrefetchDepth)
+
+        fun evalIdle(gapStep: Int) = evaluateUnifiedRemoteHistoryPaging(
+            ChatRemotePagingInput(
+                scopeKey = scope,
+                triggerSource = ChatHistoryPagingTriggerSource.POST_ENTRY_IDLE,
+                signal = makeSignal(distanceToLocalTopDp = 1_200f, signedUpwardVelocityDpPerSec = 0f, isScrollInProgress = false),
+                contiguousLocalPrefix = ContiguousLocalPrefixMetrics(gapStep, gapStep, 0, 0, 0f, true),
+                hasSettledInitialScroll = true,
+                hasUnloadedServerHistoryPrefix = true,
+                isAutoScrollPinnedToBottom = true,
+                isProgrammaticScroll = false,
+                isPullRefreshing = false,
+                isAwaitingHistoricalPrefix = false,
+                isCascadeStreaming = false,
+                isCloudSession = false,
+                isVerificationMode = false,
+                isNetworkReachable = true,
+                isNetworkingSuspended = false,
+                isHostOnline = true,
+                networkBudget = excellentBudget,
+                isLowPowerMode = false,
+                isThermalThrottled = false,
+                isCircuitBreakerOpen = false,
+                failedBoundaryStepIndex = null,
+                hasAlreadyIdlePreloaded = tracker.hasAlreadyIdlePreloaded,
+                idlePrefetchedPagesCount = tracker.idlePrefetchedPagesCount,
+                inFlightBeforeStepIndex = tracker.inFlightBeforeStepIndex,
+                inFlightIsSpeculative = tracker.inFlightIsSpeculative,
+                inFlightScopeKey = tracker.inFlightScopeKey,
+                prefetchedAheadPagesCount = tracker.prefetchedAheadPagesCount,
+                estimatedPrepTimeMs = 1_480L,
+            ),
+        )
+
+        val d1 = evalIdle(3651)
+        assertEquals(ChatRemotePagingActionKind.PREFETCH_TO_CACHE, d1.action)
+        tracker.beginRequest(scope, beforeStepIndex = 3651, isSpeculative = true, fromIdlePreload = true)
+        tracker.completeSuccess(scope, beforeStepIndex = 3651, newOldestContiguousStepIndex = 3531)
+        assertEquals(1, tracker.idlePrefetchedPagesCount)
+        assertEquals(1, tracker.prefetchedAheadPagesCount)
+
+        val d2 = evalIdle(3531)
+        assertEquals(ChatRemotePagingActionKind.PREFETCH_TO_CACHE, d2.action)
+        tracker.beginRequest(scope, beforeStepIndex = 3531, isSpeculative = true, fromIdlePreload = true)
+        tracker.completeSuccess(scope, beforeStepIndex = 3531, newOldestContiguousStepIndex = 3411)
+        assertEquals(2, tracker.idlePrefetchedPagesCount)
+        assertEquals(2, tracker.prefetchedAheadPagesCount)
+
+        val d3 = evalIdle(3411)
+        assertEquals(ChatRemotePagingActionKind.NONE, d3.action)
+        assertEquals("lead_cap_reached", d3.reason)
+    }
 }

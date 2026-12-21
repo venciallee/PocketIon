@@ -2,8 +2,8 @@ import Foundation
 
 /// Constants mirrored 1:1 with KMP `ChatHistoryPagingConstants` (`shared/core-domain`).
 public enum ChatHistoryPagingConstants {
-    public static let idlePrefetchDelayMs: Int64 = 1_200
-    public static let idlePrefetchDelayNanoseconds: UInt64 = 1_200_000_000
+    public static let idlePrefetchDelayMs: Int64 = 300
+    public static let idlePrefetchDelayNanoseconds: UInt64 = 300_000_000
     public static let defaultLocalPageItems: Int = 60
 
     public static let slowVelocityThresholdPtsPerSec: Double = 350.0
@@ -827,11 +827,11 @@ public final class ChatHistoryLatencyTracker: @unchecked Sendable {
         let isRelay = channel.lowercased().contains("relay") || channel.lowercased().contains("cloud")
         switch networkTier {
         case .excellentWiFi:
-            return isRelay ? 650 : 280
+            return isRelay ? 1_200 : 280
         case .normalWiFi:
-            return isRelay ? 1_100 : 520
+            return isRelay ? 1_800 : 520
         case .cellular5G:
-            return isRelay ? 1_500 : 850
+            return isRelay ? 2_200 : 850
         case .weak:
             return isRelay ? 2_400 : 1_600
         case .veryWeak, .temporarilyUnreachable:
@@ -1046,6 +1046,7 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
     private struct ConversationPagingState {
         var lastScopeKey: ChatPagingScopeKey
         var idlePrefetchConsumed: Bool = false
+        var idlePrefetchCount: Int = 0
         var remotePrefetchHysteresisArmed: Bool = true
         /// Tracks the `oldestLoadedStepIndex` at which the last speculative prefetch was issued
         /// so arriving pages or list growth NEVER auto-trigger a sweep without forward user progress.
@@ -1499,7 +1500,7 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
 
             if triggerSource == .postEntryIdle {
                 guard viewport.hasSettledInitialScroll,
-                      !state.idlePrefetchConsumed,
+                      state.idlePrefetchCount < maxLeadPages,
                       !env.isCascadeStreaming else {
                     return Self.noRemotePlan(
                         triggerSource: triggerSource,
@@ -1508,7 +1509,7 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
                         etaToLocalMs: etaToLocalMs,
                         etaToRemoteGapMs: etaToRemoteGapMs,
                         prepTimeMs: prepTimeMs,
-                        reason: state.idlePrefetchConsumed ? "idle-already-consumed" : "idle-guard-blocked"
+                        reason: state.idlePrefetchCount >= maxLeadPages ? "idle-already-consumed" : "idle-guard-blocked"
                     )
                 }
                 return RemotePrefetchPlan(
@@ -1555,8 +1556,10 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
                 )
             }
 
-            // No auto-replenish without forward user progress from the last speculative anchor.
-            if let lastAnchor = state.lastSpeculativeAnchorLoadedStepIndex,
+            // No auto-replenish without forward user progress once lead budget is saturated or single-page lead is active.
+            let canFillMultiPageLead = maxLeadPages >= 2 && steps.bufferedCachedStepsAboveLoaded < (remotePageSteps * maxLeadPages)
+            if !canFillMultiPageLead,
+               let lastAnchor = state.lastSpeculativeAnchorLoadedStepIndex,
                steps.oldestLoadedStepIndex >= lastAnchor {
                 return Self.noRemotePlan(
                     triggerSource: triggerSource,
@@ -1569,7 +1572,7 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
                 )
             }
 
-            guard state.remotePrefetchHysteresisArmed else {
+            guard state.remotePrefetchHysteresisArmed || canFillMultiPageLead else {
                 return Self.noRemotePlan(
                     triggerSource: triggerSource,
                     remoteThreshold: remoteThreshold,
@@ -1977,6 +1980,7 @@ public final class ChatHistoryScrollPagingEngine: @unchecked Sendable {
         switch triggerSource {
         case .postEntryIdle:
             state.idlePrefetchConsumed = true
+            state.idlePrefetchCount += 1
             state.inFlightSpeculativeRange = range
             state.inFlightSpeculativePromotedToUserWaiting = false
             state.lastSpeculativeAnchorLoadedStepIndex = oldestLoadedStepIndex

@@ -546,8 +546,35 @@ public class AntigravityCoreCoordinator(
                 ) ?: expandedRequested
                 return maxOf(baseSteps, expandedSteps)
             }
+        } else if (!speculative &&
+            (budget.tier == NetworkQualityTier.WEAK || budget.tier == NetworkQualityTier.VERY_WEAK)
+        ) {
+            // Explicit user-driven loads on WEAK/VERY_WEAK still widen across sparse process-only
+            // bands (capped at 30 / 20 steps and strictly bounded by 256 KiB / 128 KiB byte budgets)
+            // so users never hit 0-bubble empty spins when scrolling past tool-call bursts.
+            val weakCap = if (budget.tier == NetworkQualityTier.WEAK) 30 else 20
+            val expandedRequested = ChatViewportHistory.olderPageSize(
+                chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty(),
+                before,
+                budget.historyPageSteps,
+            ).coerceAtMost(weakCap)
+            if (expandedRequested > budget.historyPageSteps) {
+                val expandedSteps = tracker?.effectiveStepWindow(
+                    requestedSteps = expandedRequested,
+                    budget = budget,
+                    isPreload = false,
+                    cascadeId = cascadeId,
+                ) ?: expandedRequested
+                return maxOf(baseSteps, expandedSteps)
+            }
         }
         return baseSteps
+    }
+
+    private val historyBrowsingActiveForPreload = MutableStateFlow(false)
+
+    public fun setHistoryBrowsingActiveForPreload(active: Boolean) {
+        historyBrowsingActiveForPreload.value = active
     }
 
     /**
@@ -562,6 +589,8 @@ public class AntigravityCoreCoordinator(
         if (powerStateProvider.isMemoryUnderPressure) return false
         if (streamBackpressureController.diagnosticsSnapshotUnsafe().isBackpressureActive) return false
         if (uiBusyForPreload.value) return false
+        if (historyBrowsingActiveForPreload.value) return false
+        if (historyPagingEngine.hasAnyInFlightHistoryOperations()) return false
         if (activeInteractiveRequestCount.value > 0) return false
         if (activeForegroundSyncCount.value > 0) return false
         if (nowMs < coldStartSettlingUntilMs) return false
@@ -4064,6 +4093,32 @@ public class AntigravityCoreCoordinator(
                 writeSemantics = StepWriteSemantics.EARLIER_PAGE,
                 expectedHistoryGeneration = outcome.historyGeneration,
             )
+        } else if (!outcome.appliedToVisibleTimeline && outcome.pageSteps.isNotEmpty()) {
+            // Persist speculative prefetched ranges asynchronously with coalescing so pages survive
+            // app kill/backgrounding and become 0-RTT disk hits on re-entry without touching visible UI.
+            val summary = conversationSyncStore.state.value.summaries.firstOrNull {
+                it.cascadeId == request.cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, request.cascadeId)
+            }
+            val stepsToPersist = outcome.pageSteps
+            val rev = outcome.contentRevision
+            val gen = outcome.historyGeneration
+            scope.launch {
+                try {
+                    chatStore.persistLiveStepsSnapshot(
+                        cascadeId = request.cascadeId,
+                        steps = stepsToPersist,
+                        summaryUpdatedAtEpochMs = summary?.updatedAtEpochMs ?: 0L,
+                        coalesceWindowMs = 250L,
+                        contentRevision = rev,
+                        writeSemantics = StepWriteSemantics.EARLIER_PAGE,
+                        expectedHistoryGeneration = gen,
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    // Best-effort speculative disk persistence; RAM range cache stays intact.
+                }
+            }
         }
         return outcome
     }

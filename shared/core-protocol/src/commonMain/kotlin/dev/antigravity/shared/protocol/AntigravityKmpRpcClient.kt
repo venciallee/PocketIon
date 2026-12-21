@@ -874,7 +874,6 @@ public class AntigravityKmpRpcClient(
 
     private suspend fun isTargetDegradedForShrinkRetry(targetUuid: String?): Boolean = stateMutex.withLock {
         val nowMs = currentTimeMillis()
-        if (isMetadataSheddingActiveLocked(nowMs, targetUuid)) return@withLock true
         val effectiveUuid = targetUuid?.takeIf { it.isNotBlank() } ?: resolvedInstanceUuidState
         if (!effectiveUuid.isNullOrBlank()) {
             if (isRelayInstanceInDeadCooldownLocked(effectiveUuid, nowMs)) return@withLock true
@@ -883,7 +882,7 @@ public class AntigravityKmpRpcClient(
                 return@withLock true
             }
             val health = desktopHealthByUuid[desktopHealthKey(effectiveUuid)]
-            if (health != null && health.consecutiveFailures >= 2) return@withLock true
+            if (health != null && health.consecutiveFailures >= 3) return@withLock true
         }
         false
     }
@@ -2094,6 +2093,7 @@ public class AntigravityKmpRpcClient(
             isConstrainedLowData = isConstrainedLowData,
             isTunnelDegraded = tunnelDegraded,
             nowMs = nowMs,
+            isCloudRelay = channel == RemoteConnectionChannel.CLOUD_RELAY,
         )
     }
 

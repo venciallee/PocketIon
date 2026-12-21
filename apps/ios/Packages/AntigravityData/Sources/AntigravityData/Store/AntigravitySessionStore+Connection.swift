@@ -3070,7 +3070,8 @@ extension AntigravitySessionStore {
             isConstrainedLowData: isNetworkConstrained,
             isCircuitOpen: isCircuitOpen,
             now: now,
-            isLowPowerMode: isLowPowerModeEnabled
+            isLowPowerMode: isLowPowerModeEnabled,
+            isCloudRelay: activeHost.channel == .cloudRelay
         )
     }
 

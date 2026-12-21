@@ -2405,20 +2405,23 @@ public final class AntigravitySessionStore {
         let expensive = isNetworkExpensive || (isNetworkExpensiveOrConstrained && !isNetworkConstrained)
         let cleanExplicitTarget = targetId?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedTarget = (cleanExplicitTarget?.isEmpty == false) ? cleanExplicitTarget : activeLocalOriginInstanceUuid
+        let isCloudRelay = activeHost.channel == .cloudRelay
         if let resolvedTarget, !resolvedTarget.isEmpty {
             return adaptiveNetworkTracker.classifyForTarget(
                 targetId: resolvedTarget,
                 isReachable: isDeviceNetworkReachable && !isNetworkingSuspended,
                 isExpensiveOrCellular: expensive,
                 isConstrainedLowData: isNetworkConstrained,
-                now: now
+                now: now,
+                isCloudRelay: isCloudRelay
             )
         }
         return adaptiveNetworkTracker.classify(
             isReachable: isDeviceNetworkReachable && !isNetworkingSuspended,
             isExpensiveOrCellular: expensive,
             isConstrainedLowData: isNetworkConstrained,
-            now: now
+            now: now,
+            isCloudRelay: isCloudRelay
         )
     }
 
@@ -2472,6 +2475,7 @@ public final class AntigravitySessionStore {
         if isThermalThrottled { return false }
         if isMemoryUnderPressure { return false }
         if isUiBusyForPreload { return false }
+        if !activeCascadeId.isEmpty && !isAutoScrollPinnedToBottom { return false }
         if loadingEarlierHistoryCascadeId != nil { return false }
         if earlierHistoryPageTask != nil || speculativeHistoryPrefetchTask != nil { return false }
         if activeInteractiveRequestCount > 0 { return false }

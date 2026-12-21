@@ -38,7 +38,7 @@ import kotlin.math.roundToInt
  */
 
 internal object AndroidChatHistoryPagingConstants {
-    const val IDLE_PREFETCH_DELAY_MS: Long = 1_200L
+    const val IDLE_PREFETCH_DELAY_MS: Long = 300L
     const val LOCAL_EXPAND_LOADING_DELAY_MS: Long = ChatHistoryPagingConstants.LOCAL_EXPAND_LOADING_DELAY_MS
     val TOP_BOUNDARY_EPSILON_DP: Float = ChatHistoryPagingConstants.TOP_BOUNDARY_EPSILON_PTS.toFloat()
     const val TOP_STATUS_SLOT_HEIGHT_DP: Int = 44
@@ -1176,12 +1176,12 @@ internal class ChatRemotePrepLatencyTracker(
     private fun conservativeDefaultLatencyMs(channel: String, tier: NetworkQualityTier): Long {
         val isCloudRelay = channel.equals("CLOUD_RELAY", ignoreCase = true)
         return when (tier) {
-            NetworkQualityTier.EXCELLENT_WIFI -> if (isCloudRelay) 420L else 180L
-            NetworkQualityTier.NORMAL_WIFI -> if (isCloudRelay) 700L else 320L
-            NetworkQualityTier.CELLULAR_5G -> if (isCloudRelay) 1_100L else 600L
-            NetworkQualityTier.WEAK -> 1_800L
+            NetworkQualityTier.EXCELLENT_WIFI -> if (isCloudRelay) 1_200L else 180L
+            NetworkQualityTier.NORMAL_WIFI -> if (isCloudRelay) 1_800L else 320L
+            NetworkQualityTier.CELLULAR_5G -> if (isCloudRelay) 2_200L else 600L
+            NetworkQualityTier.WEAK -> if (isCloudRelay) 2_400L else 1_800L
             NetworkQualityTier.VERY_WEAK,
-            NetworkQualityTier.TEMPORARILY_UNREACHABLE -> 2_600L
+            NetworkQualityTier.TEMPORARILY_UNREACHABLE -> 3_500L
         }
     }
 }
@@ -1247,6 +1247,7 @@ internal data class ChatRemotePagingInput(
     val isCircuitBreakerOpen: Boolean,
     val failedBoundaryStepIndex: Int?,
     val hasAlreadyIdlePreloaded: Boolean,
+    val idlePrefetchedPagesCount: Int = if (hasAlreadyIdlePreloaded) 1 else 0,
     val inFlightBeforeStepIndex: Int?,
     val inFlightIsSpeculative: Boolean,
     val inFlightScopeKey: ChatRemotePagingScopeKey?,
@@ -1512,16 +1513,16 @@ internal fun evaluateUnifiedRemoteHistoryPaging(
         )
     }
 
-    // 1. Post-entry ~1.2s one-shot idle prefetch.
+    // 1. Post-entry idle prefetch (up to `effectiveMaxLeadPages` pages on healthy Wi-Fi).
     if (input.triggerSource == ChatHistoryPagingTriggerSource.POST_ENTRY_IDLE) {
-        if (input.hasAlreadyIdlePreloaded || input.isCloudSession) {
+        if (input.idlePrefetchedPagesCount >= effectiveMaxLeadPages || input.isCloudSession) {
             return ChatRemotePagingDecision(
                 action = ChatRemotePagingActionKind.NONE,
                 remotePrefetchThresholdDp = remotePrefetchThresholdDp,
                 distanceToRemoteGapDp = distanceToRemoteGapDp,
                 etaToRemoteGapMs = etaToRemoteGapMs,
                 prepTimeEstimateMs = input.estimatedPrepTimeMs,
-                reason = if (input.hasAlreadyIdlePreloaded) "already_idle_preloaded" else "cloud_idle_skip",
+                reason = if (input.idlePrefetchedPagesCount >= effectiveMaxLeadPages) "already_idle_preloaded" else "cloud_idle_skip",
             )
         }
         if (input.contiguousLocalPrefix.contiguousHiddenDisplayItemCount >
@@ -1647,6 +1648,8 @@ internal class ChatRemoteRelaySessionTracker {
         private set
     var hasAlreadyIdlePreloaded: Boolean = false
         private set
+    var idlePrefetchedPagesCount: Int = 0
+        private set
     var pendingRevealOnExplicitCompletion: Boolean = false
         private set
 
@@ -1688,6 +1691,7 @@ internal class ChatRemoteRelaySessionTracker {
         failedBoundaryStepIndex = null
         errorMessage = null
         hasAlreadyIdlePreloaded = false
+        idlePrefetchedPagesCount = 0
         pendingRevealOnExplicitCompletion = false
     }
 
@@ -1706,6 +1710,7 @@ internal class ChatRemoteRelaySessionTracker {
         wasPromotedFromSilentPrefetch = false
         if (fromIdlePreload) {
             hasAlreadyIdlePreloaded = true
+            idlePrefetchedPagesCount += 1
         }
         if (!isSpeculative) {
             failedBoundaryStepIndex = null

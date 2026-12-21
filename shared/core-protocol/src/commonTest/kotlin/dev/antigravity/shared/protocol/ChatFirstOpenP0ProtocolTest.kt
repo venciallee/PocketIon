@@ -348,9 +348,9 @@ class ChatFirstOpenP0ProtocolTest {
                     HttpStatusCode.OK to """["$b64",[["content-type","application/proto"]]]"""
                 }
                 veryWeakClient.resolveCloudRelayInstance()
-                // Drive tracker into VERY_WEAK (timeoutRate >= 0.45 / severe RTT).
-                repeat(4) { veryWeakClient.networkQualityTracker.recordControlRttSample(2_800L) }
-                repeat(4) { veryWeakClient.networkQualityTracker.recordRequestOutcome(timedOut = true) }
+                // Drive Cloud Relay tracker into VERY_WEAK (relay-calibrated timeoutRate >= 0.45 / RTT >= 4500ms).
+                repeat(4) { veryWeakClient.networkQualityTracker.recordControlRttSample(4_800L) }
+                repeat(5) { veryWeakClient.networkQualityTracker.recordRequestOutcome(timedOut = true) }
                 assertEquals(NetworkQualityTier.VERY_WEAK, veryWeakClient.currentNetworkBudget().tier)
                 assertEquals(8, veryWeakClient.currentNetworkBudget().initialWindowSteps)
 
@@ -371,7 +371,8 @@ class ChatFirstOpenP0ProtocolTest {
                     HttpStatusCode.OK to """["$b64",[["content-type","application/proto"]]]"""
                 }
                 weakClient.resolveCloudRelayInstance()
-                repeat(8) { weakClient.networkQualityTracker.recordControlRttSample(1_800L) }
+                // Drive Cloud Relay tracker into WEAK (relay-calibrated WEAK RTT >= 2500ms, < 4500ms).
+                repeat(8) { weakClient.networkQualityTracker.recordControlRttSample(2_800L) }
                 assertEquals(NetworkQualityTier.WEAK, weakClient.currentNetworkBudget().tier)
                 assertEquals(15, weakClient.currentNetworkBudget().initialWindowSteps)
 

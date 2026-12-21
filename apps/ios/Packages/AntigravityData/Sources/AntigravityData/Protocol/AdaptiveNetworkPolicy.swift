@@ -647,7 +647,8 @@ public final class AdaptiveNetworkQualityTracker: @unchecked Sendable {
         isTunnelDegraded: Bool = false,
         now: TimeInterval? = nil,
         isLowPowerMode: Bool = false,
-        enableSpeculativePreload: Bool = ConnectionPowerPolicy.enableSpeculativePreload
+        enableSpeculativePreload: Bool = ConnectionPowerPolicy.enableSpeculativePreload,
+        isCloudRelay: Bool = false
     ) -> NetworkQualityBudget {
         classifyForTarget(
             targetId: nil,
@@ -658,13 +659,16 @@ public final class AdaptiveNetworkQualityTracker: @unchecked Sendable {
             isCircuitOpen: false,
             now: now,
             isLowPowerMode: isLowPowerMode,
-            enableSpeculativePreload: enableSpeculativePreload
+            enableSpeculativePreload: enableSpeculativePreload,
+            isCloudRelay: isCloudRelay
         )
     }
 
     /// Per-target network quality classification mirrored 1:1 from KMP `AdaptiveNetworkPolicy.kt`.
     /// - 0 RTT samples (`rttMs == 0`) starts conservatively at `.normalWiFi` (NEVER `.excellentWiFi`).
     /// - `isCircuitOpen` or per-target `TEMPORARILY_UNREACHABLE` returns cache-only `.temporarilyUnreachable`.
+    /// - When `isCloudRelay` is `true`, uses relay-calibrated RTT/timeout thresholds so healthy
+    ///   multi-hop Cloud Relay links (typical p50 450–850ms) are not misclassified as `.weak`.
     public func classifyForTarget(
         targetId: String?,
         isReachable: Bool,
@@ -674,7 +678,8 @@ public final class AdaptiveNetworkQualityTracker: @unchecked Sendable {
         isCircuitOpen: Bool = false,
         now: TimeInterval? = nil,
         isLowPowerMode: Bool = false,
-        enableSpeculativePreload: Bool = ConnectionPowerPolicy.enableSpeculativePreload
+        enableSpeculativePreload: Bool = ConnectionPowerPolicy.enableSpeculativePreload,
+        isCloudRelay: Bool = false
     ) -> NetworkQualityBudget {
         let ts = now ?? clock()
         let cleanTarget = normalizeTargetId(targetId)
@@ -692,9 +697,10 @@ public final class AdaptiveNetworkQualityTracker: @unchecked Sendable {
         let outcomeQueue = (targetState?.recentOutcomeTimedOut.isEmpty == false)
             ? targetState!.recentOutcomeTimedOut
             : recentOutcomeTimedOut
+        let timeoutCount = outcomeQueue.filter { $0 }.count
         let timeoutRate: Double = outcomeQueue.isEmpty
             ? 0.0
-            : Double(outcomeQueue.filter { $0 }.count) / Double(outcomeQueue.count)
+            : Double(timeoutCount) / Double(outcomeQueue.count)
         let sampleCount = (targetState?.controlRttSampleCount ?? 0) > 0
             ? targetState!.controlRttSampleCount
             : controlRttSampleCount
@@ -710,14 +716,23 @@ public final class AdaptiveNetworkQualityTracker: @unchecked Sendable {
             && (ts - lastTunnelDegradedAt) <= Self.tunnelDegradedWindowSeconds
         lock.unlock()
 
+        let veryWeakTimeoutRate = isCloudRelay ? 0.45 : 0.40
+        let veryWeakRttMs: Int64 = isCloudRelay ? 4_500 : 2_500
+        let weakTimeoutRate = isCloudRelay ? 0.25 : 0.20
+        let weakRttMs: Int64 = isCloudRelay ? 2_500 : 1_200
+        let excellentRttMaxMs: Int64 = isCloudRelay ? 900 : 350
+        let excellentTimeoutRateMax = isCloudRelay ? 0.08 : 0.05
+
         let tier: NetworkQualityTier
-        if timeoutRate >= 0.40 || rttMs >= 2_500 || isTunnelDegraded || targetTunnelBad || globalTunnelBad {
+        if (timeoutRate >= veryWeakTimeoutRate && (!isCloudRelay || timeoutCount >= 2))
+            || rttMs >= veryWeakRttMs
+            || isTunnelDegraded || targetTunnelBad || globalTunnelBad {
             tier = .veryWeak
-        } else if isConstrainedLowData || timeoutRate >= 0.20 || rttMs >= 1_200 {
+        } else if isConstrainedLowData || timeoutRate >= weakTimeoutRate || rttMs >= weakRttMs {
             tier = .weak
         } else if isExpensiveOrCellular {
             tier = .cellular5G
-        } else if sampleCount > 0 && rttMs >= 1 && rttMs <= 350 && timeoutRate < 0.05 {
+        } else if sampleCount > 0 && rttMs >= 1 && rttMs <= excellentRttMaxMs && timeoutRate < excellentTimeoutRateMax {
             tier = .excellentWiFi
         } else {
             tier = .normalWiFi
