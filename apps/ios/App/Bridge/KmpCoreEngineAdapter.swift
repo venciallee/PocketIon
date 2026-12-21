@@ -781,6 +781,16 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    public func deleteRelayInstance(instanceUuid: String) async throws {
+        do {
+            try await coordinator.deleteRelayInstance(instanceUuid: instanceUuid)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
     public func syncSelectedHostScope(_ scope: AntigravityData.AgentsHostFilterScope) {
         let kmpScope = KmpModelConverters.toKmpHostScope(scope)
         coordinator.syncSelectedHostScope(targetScope: kmpScope)
@@ -1703,6 +1713,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public func listCloudTriggerOptions() async throws -> AntigravityData.CloudTriggerAuthState? { nil }
     public func renewCloudTriggerCredentials(triggerIds: [String]) async throws -> AntigravityData.CloudTriggerRenewCredentialsResult? { nil }
     public func switchToRelayInstance(_ instance: AntigravityData.RelayInstanceInfo) async throws {}
+    public func deleteRelayInstance(instanceUuid: String) async throws {}
     public func syncSelectedHostScope(_ scope: AntigravityData.AgentsHostFilterScope) {}
     public func summaryUpdatesStream() -> AsyncStream<[AntigravityData.CascadeSummary]> { AsyncStream { $0.finish() } }
     public func onBackground() {}

@@ -192,6 +192,7 @@ import dev.antigravity.android.ui.chat.ComposerAttachmentsStrip
 import dev.antigravity.android.ui.chat.SlashCommandHighlightVisualTransformation
 import dev.antigravity.android.ui.chat.resolvePromptCapsuleColors
 import dev.antigravity.shared.model.PromptCapsuleKind
+import dev.antigravity.shared.model.RemoteConnectionChannel
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Public
 import dev.antigravity.android.ui.chat.AddContextSheetScreen
@@ -351,12 +352,30 @@ fun AgentsHomeScreen(
         }
     }
 
-    val pairedLocalHosts = remember(connectionState.knownHosts) {
+    val pairedLocalHosts = remember(
+        connectionState.knownHosts,
+        connectionState.availableRelayInstances,
+        connectionState.activeHost,
+        connectionState.selectedHostScope,
+    ) {
+        val authoritativeRelayIds = if (connectionState.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+            connectionState.availableRelayInstances.isNotEmpty()
+        ) {
+            connectionState.availableRelayInstances.map { it.uuid }.toSet()
+        } else {
+            null
+        }
+        val selectedLocalId = (connectionState.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id
         connectionState.knownHosts
             .filter {
                 it.instanceId != "unpaired" &&
                     it.instanceId != "antigravity-cloud" &&
-                    !it.hostname.equals("cloud", ignoreCase = true)
+                    !it.hostname.equals("cloud", ignoreCase = true) &&
+                    (authoritativeRelayIds == null ||
+                        it.channel != RemoteConnectionChannel.CLOUD_RELAY ||
+                        it.instanceId in authoritativeRelayIds ||
+                        it.instanceId == connectionState.activeHost?.instanceId ||
+                        it.instanceId == selectedLocalId)
             }
             .distinctBy { it.instanceId }
     }

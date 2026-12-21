@@ -20,6 +20,16 @@ public enum RelayInstanceStatus: Int, Codable, Sendable, Equatable {
         self == .connected || self == .idle
     }
 
+    /// Display priority matching Antigravity Browser (`RUNNING(0) -> IDLE(1) -> DISCONNECTED(2) -> UNKNOWN(3)`).
+    public var displayRank: Int {
+        switch self {
+        case .connected: return 0
+        case .idle: return 1
+        case .disconnected: return 2
+        case .unknown: return 3
+        }
+    }
+
     public var badgeText: String {
         switch self {
         case .connected: return "Online"
@@ -151,6 +161,77 @@ public struct RelayInstanceInfo: Codable, Sendable, Equatable, Identifiable {
             return false
         }
         return sameHostFamily(as: ref)
+    }
+}
+
+public struct CollapsedRelayHostSlice: Sendable, Equatable {
+    public let visible: [RelayInstanceInfo]
+    public let canCollapse: Bool
+    public let totalCount: Int
+
+    public var hiddenCount: Int {
+        max(0, totalCount - visible.count)
+    }
+
+    public init(visible: [RelayInstanceInfo], canCollapse: Bool, totalCount: Int) {
+        self.visible = visible
+        self.canCollapse = canCollapse
+        self.totalCount = totalCount
+    }
+}
+
+public extension RelayInstanceInfo {
+    static let defaultCollapsedDisplayLimit: Int = 3
+
+    /// Sorts Cloud Relay hosts matching Antigravity Browser (`P6e`): reachable hosts first
+    /// (`connected -> idle -> disconnected -> unknown`), then most recently active (`updatedAt` descending),
+    /// preserving original relative order on ties.
+    static func sortForDisplay(_ instances: [RelayInstanceInfo]) -> [RelayInstanceInfo] {
+        guard instances.count > 1 else { return instances }
+        return instances.enumerated().sorted { lhs, rhs in
+            if lhs.element.status.displayRank != rhs.element.status.displayRank {
+                return lhs.element.status.displayRank < rhs.element.status.displayRank
+            }
+            let lhsTime = lhs.element.updatedAt?.timeIntervalSince1970 ?? -.greatestFiniteMagnitude
+            let rhsTime = rhs.element.updatedAt?.timeIntervalSince1970 ?? -.greatestFiniteMagnitude
+            if lhsTime != rhsTime {
+                return lhsTime > rhsTime
+            }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
+    }
+
+    /// Collapses sorted hosts beyond `maxCollapsedCount` (default 3, matching Antigravity Browser `Q6e`)
+    /// while always keeping `mustIncludeUuid` (the active/selected host) visible.
+    static func partitionCollapsed(
+        _ sortedInstances: [RelayInstanceInfo],
+        showAll: Bool,
+        mustIncludeUuid: String? = nil,
+        maxCollapsedCount: Int = defaultCollapsedDisplayLimit
+    ) -> CollapsedRelayHostSlice {
+        let limit = max(1, maxCollapsedCount)
+        guard sortedInstances.count > limit else {
+            return CollapsedRelayHostSlice(
+                visible: sortedInstances,
+                canCollapse: false,
+                totalCount: sortedInstances.count
+            )
+        }
+        let head = Array(sortedInstances.prefix(limit))
+        let tail = sortedInstances.dropFirst(limit)
+        let mustInclude: [RelayInstanceInfo]
+        if let target = mustIncludeUuid?.trimmingCharacters(in: .whitespacesAndNewlines), !target.isEmpty {
+            mustInclude = tail.filter { $0.uuid == target }
+        } else {
+            mustInclude = []
+        }
+        let collapsed = head + mustInclude
+        let canCollapse = collapsed.count < sortedInstances.count
+        return CollapsedRelayHostSlice(
+            visible: (showAll || !canCollapse) ? sortedInstances : collapsed,
+            canCollapse: canCollapse,
+            totalCount: sortedInstances.count
+        )
     }
 }
 
@@ -1693,6 +1774,22 @@ public enum CloudRelayJSPBCodec: Sendable {
     /// Encodes `ListInstancesRequest` (`[]`).
     public static func encodeListInstancesRequest() -> Data {
         Data("[]".utf8)
+    }
+
+    /// Encodes `devtools_jetski_boq_api_proto.DeleteInstanceRequest` (field 1: `string instance_id`)
+    /// as JSPB JSON array `["<instanceUuid>"]`.
+    public static func encodeDeleteInstanceRequest(instanceUuid: String) throws -> Data {
+        try JSONEncoder().encode([instanceUuid.trimmingCharacters(in: .whitespacesAndNewlines)])
+    }
+
+    /// Returns `true` when `ApiService/DeleteInstance` reports the instance was already removed
+    /// on Google Cloud Relay (HTTP 404 or gRPC status code 5 / `NOT_FOUND`).
+    public static func isInstanceAlreadyDeletedError(statusCode: Int, bodyText: String) -> Bool {
+        if statusCode == 404 { return true }
+        let trimmed = bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("[5,") || trimmed.hasPrefix("[5]") { return true }
+        let lower = trimmed.lowercased()
+        return lower.contains("not_found") || lower.contains("not found")
     }
 
     /// Decodes `ListInstancesResponse` JSPB array (or protojson object fallback):

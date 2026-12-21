@@ -3476,6 +3476,153 @@ public class AntigravityKmpRpcClient(
         return decodedInstances
     }
 
+    /**
+     * Permanently deletes a registered desktop instance from Google Cloud Relay via
+     * `POST /$rpc/devtools_jetski_boq_api_proto.ApiService/DeleteInstance` (`["<instanceUuid>"]`).
+     *
+     * Treats HTTP 404 / gRPC `NOT_FOUND` (code 5) as an idempotent success so already-pruned
+     * instances can still be removed locally; propagates auth, permission, and transport errors.
+     */
+    @Throws(Throwable::class)
+    public suspend fun deleteRelayInstance(
+        instanceUuid: String,
+        timeoutMs: Long = 10_000L,
+    ) {
+        val cleanUuid = instanceUuid.trim()
+        if (cleanUuid.isEmpty()) {
+            throw AntigravityRpcError.InvalidEndpoint("Instance UUID cannot be empty")
+        }
+        val activeAuthUser = stateMutex.withLock { currentAuthUser }
+        val url = "$relayOrigin${SapisidHashGenerator.API_SERVICE_PREFIX}/DeleteInstance"
+        val requestBytes = CloudRelayJspbCodec.encodeDeleteInstanceRequest(cleanUuid)
+        val effectiveTimeoutMs = timeoutMs.coerceAtLeast(1_500L)
+
+        suspend fun perform(apiKey: String?): Pair<HttpResponse, ByteArray> {
+            val headers = SapisidHashGenerator.buildApiServiceHeaders(
+                cookieHeader = currentSessionCookieHeader().orEmpty(),
+                origin = relayOrigin,
+                authUser = activeAuthUser,
+                apiKey = apiKey,
+                timestampSeconds = currentTimeMillis() / 1000L,
+            )
+            val pair = withSafeTimeoutOrNull(effectiveTimeoutMs) {
+                val response = httpClient.post(url) {
+                    for ((k, v) in headers) {
+                        if (!k.equals("Content-Type", ignoreCase = true)) {
+                            header(k, v)
+                        }
+                    }
+                    setBody(
+                        ByteArrayContent(
+                            requestBytes,
+                            ContentType.parse("application/json+protobuf"),
+                        ),
+                    )
+                }
+                val bytes = response.bodyAsBytes()
+                recordPhoneToGoogleHttpResponse()
+                recordResponseSetCookies(relayOrigin, response)
+                response to bytes
+            }
+            return pair ?: throw AntigravityRpcError.HttpError(
+                504,
+                "DeleteInstance client timeout after ${effectiveTimeoutMs}ms",
+            )
+        }
+
+        var activeApiKey = ensureRelayWebApiKey()
+        val triedKeys = mutableSetOf(activeApiKey.orEmpty())
+        var (response, rawBytes) = perform(activeApiKey)
+        var statusCode = response.status.value
+        var respHeaders = response.flattenHeaders()
+
+        if (statusCode == 400 || statusCode == 403) {
+            val unwrappedText = unwrapErrorBodyText(rawBytes, respHeaders)
+            val isExplicitKeyError = SapisidHashGenerator.isInvalidApiKeyError(statusCode, unwrappedText)
+            if (isExplicitKeyError && !activeApiKey.isNullOrEmpty()) {
+                if (enableSharedOriginApiKeyCache && !isLoopbackRelayOrigin) {
+                    clearCachedOriginRelayApiKey(relayOrigin, matchingKey = activeApiKey)
+                }
+                stateMutex.withLock {
+                    rejectedRelayApiKeys.add(activeApiKey!!)
+                    if (currentRelayApiKey == activeApiKey) {
+                        currentRelayApiKey = null
+                    }
+                }
+            }
+            if (activeApiKey.isNullOrEmpty() || isExplicitKeyError) {
+                val candidates = discoverCandidateRelayApiKeys(forceRefresh = isExplicitKeyError)
+                val knownRejected = stateMutex.withLock { rejectedRelayApiKeys.toSet() }
+                var attempts = 0
+                for (candidateKey in candidates) {
+                    if (attempts >= 2) break
+                    if (!isUsableRelayApiKey(candidateKey) || candidateKey in knownRejected || !triedKeys.add(candidateKey)) {
+                        continue
+                    }
+                    attempts += 1
+                    val retry = perform(candidateKey)
+                    response = retry.first
+                    rawBytes = retry.second
+                    statusCode = response.status.value
+                    respHeaders = response.flattenHeaders()
+                    activeApiKey = candidateKey
+                    if (statusCode in 200..299) {
+                        stateMutex.withLock { currentRelayApiKey = candidateKey }
+                        break
+                    }
+                }
+            }
+        }
+
+        if (statusCode == 401 || statusCode == 403) {
+            if (attemptSilentSessionRenewal(reason = "http-$statusCode-DeleteInstance")) {
+                val renewedKey = stateMutex.withLock { currentRelayApiKey } ?: activeApiKey
+                val retry = perform(renewedKey)
+                response = retry.first
+                rawBytes = retry.second
+                statusCode = response.status.value
+                respHeaders = response.flattenHeaders()
+                activeApiKey = renewedKey
+            }
+        }
+
+        if (statusCode == 401 || statusCode == 403) {
+            throw AntigravityRpcError.Unauthorized(
+                buildUnauthorizedDiagnostic(
+                    operation = "DeleteInstance",
+                    statusCode = statusCode,
+                    responseHeaders = respHeaders,
+                    rawBytes = rawBytes,
+                    apiKey = activeApiKey,
+                    authUser = activeAuthUser,
+                ),
+            )
+        }
+
+        val unwrappedText = unwrapErrorBodyText(rawBytes, respHeaders)
+        if (statusCode !in 200..299 && !CloudRelayJspbCodec.isInstanceAlreadyDeletedError(statusCode, unwrappedText)) {
+            if (statusCode == 408 || statusCode in 500..599) {
+                throw AntigravityRpcError.HttpError(statusCode, "DeleteInstance server HTTP $statusCode")
+            }
+            throw AntigravityRpcError.HttpError(statusCode, unwrappedText)
+        }
+
+        if (!activeApiKey.isNullOrEmpty()) {
+            stateMutex.withLock { currentRelayApiKey = activeApiKey }
+            if (enableSharedOriginApiKeyCache && !isLoopbackRelayOrigin) {
+                cacheOriginRelayApiKey(relayOrigin, activeApiKey!!)
+            }
+        }
+        stateMutex.withLock {
+            cachedRelayInstances = cachedRelayInstances.filterNot { it.uuid == cleanUuid }
+            lastEndToEndVerifiedAtMsByUuid.remove(cleanUuid)
+            deadInstanceUntilMsByUuid.remove(cleanUuid)
+            timedOutInstanceUntilMsByUuid.remove(cleanUuid)
+            locallyDowngradedRelayUuids.remove(cleanUuid)
+            consecutiveTransientProbeFailuresByUuid.remove(cleanUuid)
+        }
+    }
+
     @Throws(Throwable::class)
     public suspend fun resolveCloudRelayInstance(
         preferredIdentifier: String? = null,

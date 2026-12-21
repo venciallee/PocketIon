@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
@@ -55,15 +56,18 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
@@ -145,6 +149,7 @@ import dev.antigravity.shared.model.localizedSummaryDescription
 import dev.antigravity.shared.model.localizedTitle
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
+import dev.antigravity.shared.protocol.RelayInstanceInfo
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlin.math.ceil
 import kotlinx.coroutines.CancellationException
@@ -231,8 +236,14 @@ fun SettingsAndCustomizationsScreen(
         connectionState.selectedHostScope == AgentsHostFilterScope.AllHosts && connectionState.isCloudOnlyOnline
     val isOnlineConnected = !isDemoMode && !isCloudOnlyOnline &&
         (coordinator.isVerificationMode || (connectionState.hasPairedBackend && selectedStatus != HostBusinessSyncState.UNAVAILABLE))
+    var showAllHosts by rememberSaveable { mutableStateOf(false) }
+    var pendingDeleteHost by remember { mutableStateOf<RemoteHostInstance?>(null) }
+
     DisposableEffect(activeSubpage) {
         val isHostsOpen = activeSubpage == AndroidSettingsSubpage.HOSTS
+        if (!isHostsOpen) {
+            showAllHosts = false
+        }
         coordinator.setHostPickerVisible(isHostsOpen)
         onDispose {
             if (isHostsOpen) {
@@ -266,6 +277,8 @@ fun SettingsAndCustomizationsScreen(
     val displayHosts = remember(
         connectionState.knownHosts,
         connectionState.availableRelayInstances,
+        connectionState.selectedHostScope,
+        connectionState.activeHost,
         connectionState.isDeviceNetworkReachable,
         coordinator.isVerificationMode,
     ) {
@@ -274,7 +287,8 @@ fun SettingsAndCustomizationsScreen(
                 host.instanceId == "cloud-vm-us-central1"
             }
         } else if (connectionState.availableRelayInstances.isNotEmpty()) {
-            val fromRelay = connectionState.availableRelayInstances.map { inst ->
+            val sortedRelay = RelayInstanceInfo.sortForDisplay(connectionState.availableRelayInstances)
+            val fromRelay = sortedRelay.map { inst ->
                 val existing = connectionState.knownHosts.firstOrNull { it.instanceId == inst.uuid }
                 RemoteHostInstance(
                     instanceId = inst.uuid,
@@ -287,12 +301,16 @@ fun SettingsAndCustomizationsScreen(
                 )
             }
             val relayIds = fromRelay.map { it.instanceId }.toSet()
+            val selectedLocalId = (connectionState.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id
             val remainingKnown = connectionState.knownHosts
                 .filterNot {
                     it.instanceId == "unpaired" ||
                         it.instanceId == ANTIGRAVITY_CLOUD_HOST_ID ||
                         it.hostname.equals("cloud", ignoreCase = true) ||
-                        it.instanceId in relayIds
+                        it.instanceId in relayIds ||
+                        (it.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                            it.instanceId != selectedLocalId &&
+                            it.instanceId != connectionState.activeHost?.instanceId)
                 }
                 .map { host ->
                     host.copy(isOnline = connectionState.isLocalHostOnline(host.instanceId, host.hostname))
@@ -981,25 +999,52 @@ fun SettingsAndCustomizationsScreen(
                             // 2. Hosts Segmented Card Stack (Board 135: local online -> Antigravity Cloud -> offline)
                             val totalHostRows = displayHosts.size + if (showCloudRow) 1 else 0
                             if (totalHostRows > 0) {
+                                fun localHostSyncState(host: RemoteHostInstance): HostBusinessSyncState =
+                                    if (coordinator.isVerificationMode) {
+                                        if (host.isOnline) HostBusinessSyncState.FRESH else HostBusinessSyncState.UNAVAILABLE
+                                    } else {
+                                        connectionState.displaySyncState(
+                                            AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname),
+                                            health,
+                                            false,
+                                        )
+                                    }
+
                                 val (onlineLocalHosts, offlineLocalHosts) = displayHosts.partition { host ->
-                                    connectionState.displaySyncState(
-                                        AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname), health, coordinator.isVerificationMode,
-                                    ) != HostBusinessSyncState.UNAVAILABLE
+                                    localHostSyncState(host) != HostBusinessSyncState.UNAVAILABLE
+                                }
+                                val sortedLocalHosts = onlineLocalHosts + offlineLocalHosts
+                                val maxCollapsed = RelayInstanceInfo.DEFAULT_COLLAPSED_DISPLAY_LIMIT
+                                val collapsedLocalHosts = if (sortedLocalHosts.size <= maxCollapsed) {
+                                    sortedLocalHosts
+                                } else {
+                                    val head = sortedLocalHosts.take(maxCollapsed)
+                                    val tailSelected = sortedLocalHosts.drop(maxCollapsed).filter { it.instanceId == selectedHostId }
+                                    head + tailSelected
+                                }
+                                val canCollapseHosts = collapsedLocalHosts.size < sortedLocalHosts.size
+                                val visibleLocalHosts = if (showAllHosts || !canCollapseHosts) sortedLocalHosts else collapsedLocalHosts
+                                val visibleOnlineLocal = visibleLocalHosts.filter { host ->
+                                    localHostSyncState(host) != HostBusinessSyncState.UNAVAILABLE
+                                }
+                                val visibleOfflineLocal = visibleLocalHosts.filter { host ->
+                                    localHostSyncState(host) == HostBusinessSyncState.UNAVAILABLE
                                 }
                                 // Preserve exact Board 135 order: online local hosts -> Antigravity Cloud -> offline hosts
                                 val orderedEntries = buildList<HostListEntry> {
-                                    onlineLocalHosts.forEach { add(HostListEntry.Local(it, isOnline = true)) }
+                                    visibleOnlineLocal.forEach { add(HostListEntry.Local(it, isOnline = true)) }
                                     if (showCloudRow) {
                                         add(HostListEntry.Cloud)
                                     }
-                                    offlineLocalHosts.forEach { add(HostListEntry.Local(it, isOnline = false)) }
+                                    visibleOfflineLocal.forEach { add(HostListEntry.Local(it, isOnline = false)) }
                                 }
+                                val totalCardRows = orderedEntries.size + if (canCollapseHosts) 1 else 0
 
                                 PocketIonSegmentedGroup(
                                     modifier = Modifier.testTag("card-host-capability-profile"),
                                 ) {
                                     orderedEntries.forEachIndexed { idx, entry ->
-                                        val pos = PocketIonSegmentedPosition.forIndex(idx, orderedEntries.size)
+                                        val pos = PocketIonSegmentedPosition.forIndex(idx, totalCardRows)
                                         when (entry) {
                                             is HostListEntry.Cloud -> {
                                                 val isCloudSelected = selectedHostId == ANTIGRAVITY_CLOUD_HOST_ID
@@ -1043,14 +1088,15 @@ fun SettingsAndCustomizationsScreen(
 
                                             is HostListEntry.Local -> {
                                                 val host = entry.host
-                                                val status = connectionState.displaySyncState(
-                                                    AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname), health, coordinator.isVerificationMode,
-                                                )
+                                                val status = localHostSyncState(host)
                                                 val hostOnline = entry.isOnline
+                                                val isDeleting = host.instanceId in connectionState.deletingHostIds
                                                 val isSelected = selectedHostId == host.instanceId
                                                 val versionBadge = RemoteHostInstance.formatHostVersionBadge(host.version, lang)
                                                 val versionA11y = RemoteHostInstance.formatHostVersionAccessibilityLabel(host.version, lang)
-                                                val subtitle = if (hostOnline && status != HostBusinessSyncState.FRESH) {
+                                                val subtitle = if (isDeleting) {
+                                                    tr("Removing…", "正在移除…")
+                                                } else if (hostOnline && status != HostBusinessSyncState.FRESH) {
                                                     status.hostStatusText(lang)
                                                 } else if (hostOnline) {
                                                     val base = if (isSelected) {
@@ -1071,21 +1117,40 @@ fun SettingsAndCustomizationsScreen(
                                                     subtitle = subtitle,
                                                     segmentPosition = pos,
                                                     selected = isSelected,
-                                                    showCheckmark = isSelected && versionBadge == null && hostOnline,
+                                                    showCheckmark = isSelected && versionBadge == null && hostOnline && !isDeleting,
                                                     leadingContent = {
                                                         PocketIonLeadingIconBox(
                                                             icon = Icons.Rounded.LaptopMac,
                                                             slot = status.hostStatusSlot(),
                                                         )
                                                     },
-                                                    trailingContent = if (!hostOnline || versionBadge != null) {
+                                                    trailingContent = if (isDeleting || !hostOnline || versionBadge != null) {
                                                         {
                                                             Row(
                                                                 verticalAlignment = Alignment.CenterVertically,
-                                                                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+                                                                horizontalArrangement = Arrangement.spacedBy(spacing.s4),
                                                             ) {
-                                                                if (!hostOnline) {
+                                                                if (isDeleting) {
+                                                                    AntigravityThinSpinner(
+                                                                        size = style.metrics.progressRingInlineSize,
+                                                                        strokeWidth = style.metrics.progressRingStrokeWidth,
+                                                                        tint = colors.slotIonBlue,
+                                                                    )
+                                                                } else if (!hostOnline) {
                                                                     HostOfflinePill(label = tr("Offline", "离线"))
+                                                                    IconButton(
+                                                                        onClick = { pendingDeleteHost = host },
+                                                                        modifier = Modifier
+                                                                            .size(40.dp)
+                                                                            .testTag("btn-delete-host-${host.instanceId}"),
+                                                                    ) {
+                                                                        Icon(
+                                                                            imageVector = Icons.Rounded.DeleteOutline,
+                                                                            contentDescription = tr("Remove ${host.hostname}", "移除 ${host.hostname}"),
+                                                                            tint = colors.inkSecondary,
+                                                                            modifier = Modifier.size(18.dp),
+                                                                        )
+                                                                    }
                                                                 }
                                                                 if (versionBadge != null && (hostOnline || isSelected)) {
                                                                     Surface(
@@ -1108,7 +1173,7 @@ fun SettingsAndCustomizationsScreen(
                                                                         )
                                                                     }
                                                                 }
-                                                                if (isSelected) {
+                                                                if (isSelected && !isDeleting) {
                                                                     Icon(
                                                                         imageVector = Icons.Rounded.Check,
                                                                         contentDescription = null,
@@ -1120,19 +1185,98 @@ fun SettingsAndCustomizationsScreen(
                                                         }
                                                     } else null,
                                                     onClick = {
-                                                        val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
-                                                        coordinator.selectHostScope(
-                                                            targetScope = AgentsHostFilterScope.LocalHost(id = host.instanceId, name = host.hostname),
-                                                            entryPoint = DeviceSwitchEntryPoint.SETTINGS_HOSTS,
-                                                            clickedAtMonotonicMs = clickedAt,
-                                                        )
+                                                        if (!isDeleting) {
+                                                            val clickedAt = coordinator.deviceSwitchTelemetry.nowMs()
+                                                            coordinator.selectHostScope(
+                                                                targetScope = AgentsHostFilterScope.LocalHost(id = host.instanceId, name = host.hostname),
+                                                                entryPoint = DeviceSwitchEntryPoint.SETTINGS_HOSTS,
+                                                                clickedAtMonotonicMs = clickedAt,
+                                                            )
+                                                        }
                                                     },
                                                     modifier = Modifier.testTag("settings-host-${host.instanceId}"),
                                                 )
                                             }
                                         }
                                     }
+                                    if (canCollapseHosts) {
+                                        val togglePos = PocketIonSegmentedPosition.forIndex(orderedEntries.size, totalCardRows)
+                                        PocketIonListRow(
+                                            title = if (showAllHosts) {
+                                                tr("Show less", "收起离线主机")
+                                            } else {
+                                                tr("Show all (${sortedLocalHosts.size})", "显示全部 (${sortedLocalHosts.size})")
+                                            },
+                                            segmentPosition = togglePos,
+                                            trailingContent = {
+                                                Icon(
+                                                    imageVector = if (showAllHosts) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                    contentDescription = null,
+                                                    tint = colors.inkSecondary,
+                                                    modifier = Modifier.size(style.iconSizes.toolbar),
+                                                )
+                                            },
+                                            onClick = { showAllHosts = !showAllHosts },
+                                            modifier = Modifier.testTag("btn-toggle-all-hosts"),
+                                        )
+                                    }
                                 }
+                            }
+
+                            pendingDeleteHost?.let { target ->
+                                AlertDialog(
+                                    onDismissRequest = { pendingDeleteHost = null },
+                                    title = {
+                                        Text(
+                                            text = tr("Remove \"${target.hostname}\"?", "移除「${target.hostname}」？"),
+                                            style = style.typography.titleMedium,
+                                            color = colors.inkReading,
+                                        )
+                                    },
+                                    text = {
+                                        Text(
+                                            text = tr(
+                                                "Removes this offline computer from your account's Remote Control list. It will reappear automatically if you turn Remote Control back on.",
+                                                "将从账号的远程控制列表中移除这台离线电脑。如果之后在该电脑重新开启远程控制，它会自动重新出现。",
+                                            ),
+                                            style = style.typography.bodyMedium,
+                                            color = colors.inkSecondary,
+                                        )
+                                    },
+                                    confirmButton = {
+                                        TextButton(
+                                            onClick = {
+                                                val uuidToDelete = target.instanceId
+                                                pendingDeleteHost = null
+                                                scope.launch {
+                                                    try {
+                                                        coordinator.deleteOfflineHost(uuidToDelete)
+                                                    } catch (e: CancellationException) {
+                                                        throw e
+                                                    } catch (_: Throwable) {
+                                                        // Error banner surfaced via connectionState.errorText
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("btn-confirm-delete-host"),
+                                        ) {
+                                            Text(
+                                                text = tr("Remove", "移除"),
+                                                color = colors.slotCoral,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = { pendingDeleteHost = null }) {
+                                            Text(
+                                                text = tr("Cancel", "取消"),
+                                                color = colors.inkSecondary,
+                                            )
+                                        }
+                                    },
+                                    containerColor = colors.surfaceSheet,
+                                )
                             }
 
                             // 3. Actions Segmented Card (Board 135: Scan New QR + Connection Diagnostics)

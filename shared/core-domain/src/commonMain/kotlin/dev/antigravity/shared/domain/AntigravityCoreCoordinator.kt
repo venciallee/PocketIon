@@ -2936,6 +2936,28 @@ public class AntigravityCoreCoordinator(
     }
 
     /**
+     * Permanently deletes an offline host from Google Cloud Relay (`ApiService/DeleteInstance`)
+     * and prunes it from persisted local caches.
+     */
+    @Throws(Throwable::class)
+    public suspend fun deleteOfflineHost(instanceUuid: String): Boolean = withContext(workDispatcher) {
+        connectionStore.deleteOfflineHost(
+            instanceUuid = instanceUuid,
+            isVerificationMode = isVerificationMode,
+        )
+    }
+
+    /**
+     * Calls `ApiService/DeleteInstance` on Cloud Relay and prunes KMP's local host cache
+     * (used by iOS `KmpCoreEngineAdapter`).
+     */
+    @Throws(Throwable::class)
+    public suspend fun deleteRelayInstance(instanceUuid: String): Unit = withContext(workDispatcher) {
+        if (isVerificationMode) return@withContext
+        connectionStore.deleteRelayInstance(instanceUuid)
+    }
+
+    /**
      * Immediately resets exponential backoff, probes end-to-end reachability, refreshes workspaces &
      * summaries, and restarts push streams (Android/KMP parity with iOS `reconnectNow`).
      */

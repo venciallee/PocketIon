@@ -1242,6 +1242,75 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun atc22c_offlineHostSortingCollapseAndManualDelete() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        val onlineHost = RemoteHostInstance(
+            instanceId = "demo-online-mac",
+            hostname = "Demo MacBook",
+            version = "2.42.0",
+            channel = RemoteConnectionChannel.CLOUD_RELAY,
+            endpointUrl = "https://antigravity.google.com/r/demo-online-mac",
+            isOnline = true,
+        )
+        val offline1 = RemoteHostInstance(
+            instanceId = "demo-offline-1",
+            hostname = "Demo PC 1",
+            version = "2.41.0",
+            channel = RemoteConnectionChannel.CLOUD_RELAY,
+            endpointUrl = "https://antigravity.google.com/r/demo-offline-1",
+            isOnline = false,
+        )
+        val offline2 = RemoteHostInstance(
+            instanceId = "demo-offline-2",
+            hostname = "Demo PC 2",
+            version = "2.40.0",
+            channel = RemoteConnectionChannel.CLOUD_RELAY,
+            endpointUrl = "https://antigravity.google.com/r/demo-offline-2",
+            isOnline = false,
+        )
+        val offline3 = RemoteHostInstance(
+            instanceId = "demo-offline-3",
+            hostname = "Demo PC 3",
+            version = "2.39.0",
+            channel = RemoteConnectionChannel.CLOUD_RELAY,
+            endpointUrl = "https://antigravity.google.com/r/demo-offline-3",
+            isOnline = false,
+        )
+        coordinator.connectionStore.seedVerificationConnection(
+            activeHost = onlineHost,
+            knownHosts = listOf(offline1, onlineHost, offline2, offline3),
+            isCloudOnline = true,
+        )
+        composeRule.setContent {
+            AntigravityAppRoot(
+                coordinator = coordinator,
+                initialVerifyScene = EsddVerifySceneCase.SETTINGS,
+            )
+        }
+
+        composeRule.onNodeWithTag("row-settings-hosts").performClick()
+        composeRule.onNodeWithTag("settings-subpage-hosts").assertIsDisplayed()
+
+        // Top 3 visible initially (online first + 2 offline), 4th collapsed behind Show all (4)
+        composeRule.onNodeWithTag("settings-host-demo-online-mac").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-delete-host-demo-online-mac").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings-host-demo-offline-3").assertDoesNotExist()
+        composeRule.onNodeWithTag("btn-toggle-all-hosts").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings-host-demo-offline-3").performScrollTo().assertIsDisplayed()
+
+        // Manual delete of offline host requires confirmation and removes it cleanly
+        composeRule.onNodeWithTag("btn-delete-host-demo-offline-3").performScrollTo().performClick()
+        composeRule.onNodeWithTag("btn-confirm-delete-host").assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            coordinator.connectionState.value.knownHosts.none { it.instanceId == "demo-offline-3" }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings-host-demo-offline-3").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings-host-demo-online-mac").assertIsDisplayed()
+    }
+
+    @Test
     fun atc23_pairingScreenOpensRemoteLinkDialog() {
         val coordinator = AntigravityCoreCoordinator()
         composeRule.setContent {

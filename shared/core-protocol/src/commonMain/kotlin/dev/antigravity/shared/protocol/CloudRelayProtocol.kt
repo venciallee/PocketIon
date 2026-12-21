@@ -26,6 +26,15 @@ public enum class RelayInstanceStatus(public val rawCode: Int) {
     public val isReachable: Boolean
         get() = this == CONNECTED || this == IDLE
 
+    /** Display priority matching Antigravity Browser (`RUNNING(0) -> IDLE(1) -> DISCONNECTED(2) -> UNKNOWN(3)`). */
+    public val displayRank: Int
+        get() = when (this) {
+            CONNECTED -> 0
+            IDLE -> 1
+            DISCONNECTED -> 2
+            UNKNOWN -> 3
+        }
+
     public val badgeText: String
         get() = when (this) {
             CONNECTED -> "Online"
@@ -118,7 +127,68 @@ public data class RelayInstanceInfo(
             val leading = parts.dropLast(2).joinToString("-")
             return leading.length >= 6 && leading !in GENERIC_MACHINE_PREFIXES
         }
+
+        public const val DEFAULT_COLLAPSED_DISPLAY_LIMIT: Int = 3
+
+        /**
+         * Sorts Cloud Relay hosts matching Antigravity Browser (`P6e`): reachable hosts first
+         * (`CONNECTED -> IDLE -> DISCONNECTED -> UNKNOWN`), then most recently active
+         * (`updatedAtEpochMs` descending), preserving original relative order on ties.
+         */
+        public fun sortForDisplay(instances: List<RelayInstanceInfo>): List<RelayInstanceInfo> {
+            if (instances.size <= 1) return instances
+            return instances
+                .withIndex()
+                .sortedWith(
+                    compareBy<IndexedValue<RelayInstanceInfo>> { it.value.status.displayRank }
+                        .thenByDescending { it.value.updatedAtEpochMs ?: Long.MIN_VALUE }
+                        .thenBy { it.index },
+                )
+                .map { it.value }
+        }
+
+        /**
+         * Collapses sorted hosts beyond [maxCollapsedCount] (default 3, matching Antigravity Browser
+         * `Q6e`) while always keeping [mustIncludeUuid] (the active/selected host) visible.
+         */
+        public fun partitionCollapsed(
+            sortedInstances: List<RelayInstanceInfo>,
+            showAll: Boolean,
+            mustIncludeUuid: String? = null,
+            maxCollapsedCount: Int = DEFAULT_COLLAPSED_DISPLAY_LIMIT,
+        ): CollapsedRelayHostSlice {
+            val limit = maxCollapsedCount.coerceAtLeast(1)
+            if (sortedInstances.size <= limit) {
+                return CollapsedRelayHostSlice(
+                    visible = sortedInstances,
+                    canCollapse = false,
+                    totalCount = sortedInstances.size,
+                )
+            }
+            val head = sortedInstances.take(limit)
+            val tailMustInclude = if (!mustIncludeUuid.isNullOrBlank()) {
+                sortedInstances.drop(limit).filter { it.uuid == mustIncludeUuid }
+            } else {
+                emptyList()
+            }
+            val collapsed = head + tailMustInclude
+            val canCollapse = collapsed.size < sortedInstances.size
+            return CollapsedRelayHostSlice(
+                visible = if (showAll || !canCollapse) sortedInstances else collapsed,
+                canCollapse = canCollapse,
+                totalCount = sortedInstances.size,
+            )
+        }
     }
+}
+
+public data class CollapsedRelayHostSlice(
+    public val visible: List<RelayInstanceInfo>,
+    public val canCollapse: Boolean,
+    public val totalCount: Int,
+) {
+    public val hiddenCount: Int
+        get() = (totalCount - visible.size).coerceAtLeast(0)
 }
 
 /**
@@ -1148,6 +1218,27 @@ public object CloudRelayJspbCodec {
     }
 
     public fun encodeListInstancesRequest(): ByteArray = "[]".encodeToByteArray()
+
+    /**
+     * Encodes `devtools_jetski_boq_api_proto.DeleteInstanceRequest` (field 1: `string instance_id`)
+     * as JSPB JSON array `["<instanceUuid>"]`.
+     */
+    public fun encodeDeleteInstanceRequest(instanceUuid: String): ByteArray {
+        val payload = JsonArray(listOf(JsonPrimitive(instanceUuid.trim())))
+        return json.encodeToString(JsonArray.serializer(), payload).encodeToByteArray()
+    }
+
+    /**
+     * Returns true when `ApiService/DeleteInstance` reports that the instance was already removed
+     * on the Cloud Relay backend (HTTP 404 or gRPC status code 5 / `NOT_FOUND`).
+     */
+    public fun isInstanceAlreadyDeletedError(statusCode: Int, bodyText: String): Boolean {
+        if (statusCode == 404) return true
+        val trimmed = bodyText.trim()
+        if (trimmed.startsWith("[5,") || trimmed.startsWith("[5]")) return true
+        val lower = trimmed.lowercase()
+        return lower.contains("not_found") || lower.contains("not found")
+    }
 
     public fun decodeListInstancesResponse(
         rawData: ByteArray,

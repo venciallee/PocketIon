@@ -90,6 +90,9 @@ public struct RemotePairingViewController: View {
     @State private var activeModalSheet: PairingModalSheet? = nil
     @State private var selectedPermissionsScopeRemote: Bool = false
     @State private var isDiagnosticsExpanded: Bool = false
+    @State private var showAllHosts: Bool = false
+    @State private var pendingDeleteHost: RelayInstanceInfo? = nil
+    @State private var deletedVerificationHostIds: Set<String> = []
     @State private var didCopyDiagnostics: Bool = false
     @State private var isShowingAboutLocal: Bool = false
     @State private var activeSubpage: SettingsSubpage? = nil
@@ -118,10 +121,10 @@ public struct RemotePairingViewController: View {
 
     private var displayedHosts: [RelayInstanceInfo] {
         if !store.availableRelayInstances.isEmpty {
-            return store.availableRelayInstances
+            return RelayInstanceInfo.sortForDisplay(store.availableRelayInstances)
         }
         if store.isVerificationMode {
-            return [
+            let defaults = [
                 RelayInstanceInfo(
                     uuid: "macbook-pro-local",
                     name: "MacBook Pro",
@@ -136,7 +139,8 @@ public struct RemotePairingViewController: View {
                     supportsChunking: true,
                     status: .disconnected
                 )
-            ]
+            ].filter { !deletedVerificationHostIds.contains($0.uuid) }
+            return RelayInstanceInfo.sortForDisplay(defaults)
         }
         return []
     }
@@ -455,6 +459,9 @@ public struct RemotePairingViewController: View {
             }
         }
         .onChange(of: activeSubpage) { _, newValue in
+            if newValue != .hosts {
+                showAllHosts = false
+            }
             onModalPresentationChanged?(newValue != nil || activeModalSheet != nil)
         }
         .onDisappear {
@@ -926,14 +933,56 @@ public struct RemotePairingViewController: View {
                     subtitle: lang.t("Open Antigravity → Remote Control to pair", "打开电脑端 Antigravity → 远程控制扫码配对")
                 )
             } else {
-                let hosts = displayedHosts
+                let allSortedHosts = displayedHosts
+                let selectedLocalId: String? = {
+                    guard !isCloudSelected else { return nil }
+                    if case let .localHost(filterId, _) = store.selectedHostScope {
+                        return filterId
+                    }
+                    return store.activeHost.instanceId
+                }()
+                let hostSlice = RelayInstanceInfo.partitionCollapsed(
+                    allSortedHosts,
+                    showAll: showAllHosts,
+                    mustIncludeUuid: selectedLocalId
+                )
+                let hosts = hostSlice.visible
                 ForEach(Array(hosts.enumerated()), id: \.element.id) { idx, inst in
                     let isSelected = isLocalHostSelected(inst, isCloudSelected: isCloudSelected)
                     let nextIsSelected: Bool = (idx + 1 < hosts.count)
                         ? isLocalHostSelected(hosts[idx + 1], isCloudSelected: isCloudSelected)
-                        : isCloudSelected
+                        : (hostSlice.canCollapse ? false : isCloudSelected)
                     hostGroupedRow(inst: inst, isSelected: isSelected)
                     PocketIonInsetDivider(isHidden: isSelected || nextIsSelected)
+                }
+
+                if hostSlice.canCollapse {
+                    Button {
+                        AntigravityHaptics.selection()
+                        withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
+                            showAllHosts.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: PocketIonSpacing.s6) {
+                            Text(
+                                showAllHosts
+                                    ? lang.t("Show less", "收起离线主机")
+                                    : lang.t("Show all (\(hostSlice.totalCount))", "显示全部 (\(hostSlice.totalCount))")
+                            )
+                            .pocketIonFont(.footnote, maxPointSize: 15)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            Image(systemName: showAllHosts ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(AntigravityTheme.inkMuted)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, PocketIonSpacing.s16)
+                        .padding(.vertical, PocketIonSpacing.s12)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("btn-toggle-all-hosts")
+                    PocketIonInsetDivider(isHidden: isCloudSelected)
                 }
 
                 // Antigravity Cloud Row (Board 124)
@@ -977,6 +1026,34 @@ public struct RemotePairingViewController: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("qr-viewfinder")
+        .alert(
+            pendingDeleteHost.map { lang.t("Remove \"\($0.name)\"?", "移除「\($0.name)」？") } ?? "",
+            isPresented: Binding(
+                get: { pendingDeleteHost != nil },
+                set: { if !$0 { pendingDeleteHost = nil } }
+            ),
+            presenting: pendingDeleteHost
+        ) { target in
+            Button(lang.t("Remove", "移除"), role: .destructive) {
+                pendingDeleteHost = nil
+                if store.isVerificationMode {
+                    deletedVerificationHostIds.insert(target.uuid)
+                }
+                Task {
+                    await store.deleteOfflineHost(instanceUuid: target.uuid)
+                }
+            }
+            Button(lang.t("Cancel", "取消"), role: .cancel) {
+                pendingDeleteHost = nil
+            }
+        } message: { _ in
+            Text(
+                lang.t(
+                    "Removes this offline computer from your account's Remote Control list. It will reappear automatically if you turn Remote Control back on.",
+                    "将从账号的远程控制列表中移除这台离线电脑。如果之后在该电脑重新开启远程控制，它会自动重新出现。"
+                )
+            )
+        }
 
         // 3. Actions Grouped Card: Scan New QR + Connection Diagnostics
         PocketIonGroupedCard {
@@ -1118,52 +1195,84 @@ public struct RemotePairingViewController: View {
             : store.displaySyncState(for: .localHost(id: inst.uuid, name: inst.name))
         let isInstOnline = state != .unavailable
         let isRefreshingThisHost = store.isRefreshingHost(instanceId: inst.uuid, hostname: inst.name)
+        let isDeletingThisHost = store.deletingHostIds.contains(inst.uuid)
         let hostSymbol = inst.name.lowercased().contains("imac") ? "desktopcomputer" : "laptopcomputer"
-        let subtitle: String = isInstOnline && state != .fresh ? state.hostStatusText(lang) : isInstOnline
-            ? (isSelected
-                ? lang.t("This Computer · Connected", "本机电脑 · 已连接")
-                : lang.t("This Computer · Online", "本机电脑 · 在线"))
-            : lang.t("Paired Mac/PC offline · Connect to sync", "配对电脑离线 · 连接后可同步")
+        let subtitle: String = isDeletingThisHost
+            ? lang.t("Removing…", "正在移除…")
+            : (isInstOnline && state != .fresh ? state.hostStatusText(lang) : isInstOnline
+                ? (isSelected
+                    ? lang.t("This Computer · Connected", "本机电脑 · 已连接")
+                    : lang.t("This Computer · Online", "本机电脑 · 在线"))
+                : lang.t("Paired Mac/PC offline · Connect to sync", "配对电脑离线 · 连接后可同步"))
 
-        Button {
-            AntigravityHaptics.selection()
-            if store.isVerificationMode {
-                withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
-                    store.selectHostScope(.localHost(id: inst.uuid, name: inst.name))
+        HStack(spacing: 0) {
+            Button {
+                AntigravityHaptics.selection()
+                if store.isVerificationMode {
+                    withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
+                        store.selectHostScope(.localHost(id: inst.uuid, name: inst.name))
+                    }
+                } else {
+                    Task {
+                        let connected = await store.switchToRelayInstance(inst)
+                        if connected || (store.hasPairedBackend && store.activeHost.instanceId == inst.uuid) {
+                            onConnected?()
+                        }
+                    }
                 }
-            } else {
-                Task {
-                    let connected = await store.switchToRelayInstance(inst)
-                    if connected || (store.hasPairedBackend && store.activeHost.instanceId == inst.uuid) {
-                        onConnected?()
+            } label: {
+                PocketIonListRow(
+                    leading: .badge(systemName: hostSymbol, slot: state.hostStatusSlot()),
+                    title: inst.name,
+                    subtitle: subtitle
+                ) {
+                    if isDeletingThisHost || isRefreshingThisHost {
+                        PocketIonRingSpinner(
+                            isLoading: true,
+                            size: PocketIonMetrics.Progress.inlineRingSize,
+                            tint: AntigravityTheme.brandRingStroke
+                        )
+                    } else if isSelected {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                    } else if !isInstOnline {
+                        PocketIonStatusChip(lang.t("Offline", "离线"), slot: .coral)
                     }
                 }
             }
-        } label: {
-            PocketIonListRow(
-                leading: .badge(systemName: hostSymbol, slot: state.hostStatusSlot()),
-                title: inst.name,
-                subtitle: subtitle
-            ) {
-                if isRefreshingThisHost {
-                    PocketIonRingSpinner(
-                        isLoading: true,
-                        size: PocketIonMetrics.Progress.inlineRingSize,
-                        tint: AntigravityTheme.brandRingStroke
-                    )
-                } else if isSelected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                } else if !isInstOnline {
-                    PocketIonStatusChip(lang.t("Offline", "离线"), slot: .coral)
+            .buttonStyle(.plain)
+            .disabled(isDeletingThisHost)
+            .accessibilityIdentifier("settings-host-\(inst.uuid)")
+            .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+
+            if !isInstOnline && !isDeletingThisHost {
+                Button {
+                    AntigravityHaptics.selection()
+                    pendingDeleteHost = inst
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, PocketIonSpacing.s6)
+                .accessibilityLabel(lang.t("Remove \(inst.name)", "移除 \(inst.name)"))
+                .accessibilityIdentifier("btn-delete-host-\(inst.uuid)")
+            }
+        }
+        .pocketIonSelectableRowBackground(isSelected: isSelected)
+        .contextMenu {
+            if !isInstOnline && !isDeletingThisHost {
+                Button(role: .destructive) {
+                    pendingDeleteHost = inst
+                } label: {
+                    Label(lang.t("Remove Offline Host", "移除离线主机"), systemImage: "trash")
                 }
             }
-            .pocketIonSelectableRowBackground(isSelected: isSelected)
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("settings-host-\(inst.uuid)")
-        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
     @ViewBuilder

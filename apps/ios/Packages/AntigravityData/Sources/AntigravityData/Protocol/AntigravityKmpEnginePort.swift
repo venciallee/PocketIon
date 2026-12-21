@@ -359,6 +359,7 @@ public protocol AntigravityKmpEnginePort: Sendable {
     ) async throws -> HostReachabilityProbeResult
 
     func isRelayInstanceKnownLive(_ instanceUuid: String) async -> Bool
+    func deleteRelayInstance(instanceUuid: String) async throws
 
     func refreshWorkspacesAndSummaries(
         hostScope: AgentsHostFilterScope,
@@ -1191,6 +1192,8 @@ public extension AntigravityKmpEnginePort {
     func isRelayInstanceKnownLive(_ instanceUuid: String) async -> Bool {
         false
     }
+
+    func deleteRelayInstance(instanceUuid: String) async throws {}
 
     func forceSyncSteps(
         cascadeId: String,

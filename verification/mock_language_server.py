@@ -351,6 +351,16 @@ class LiveMockServer:
                         self._send_jspb(200, instances_jspb)
                         return
 
+                    if relay_method == "DeleteInstance":
+                        arr = json.loads(body.decode("utf-8")) if body else []
+                        target_uuid = arr[0] if isinstance(arr, list) and arr else ""
+                        outer_state.record("ApiService/DeleteInstance", {"instanceId": target_uuid, "authUser": auth_user})
+                        if not target_uuid:
+                            self._send_json(400, {"error": "Missing instance_id"})
+                            return
+                        self._send_jspb(200, [])
+                        return
+
                     if relay_method == "ProxyCommand":
                         arr = json.loads(body.decode("utf-8"))
                         target_uuid = arr[0]

@@ -1014,6 +1014,19 @@ public final class AntigravitySessionStore {
             }
         }
     }
+    @ObservationIgnored private var _deletingHostIds: Set<String> = []
+    public var deletingHostIds: Set<String> {
+        get {
+            access(keyPath: \.deletingHostIds)
+            return _deletingHostIds
+        }
+        set {
+            guard _deletingHostIds != newValue else { return }
+            withMutation(keyPath: \.deletingHostIds) {
+                _deletingHostIds = newValue
+            }
+        }
+    }
     public var activeAuthUser: String = "0"
     public var userDisplayName: String? = nil
     public var lastScannedRelayURL: String = ""

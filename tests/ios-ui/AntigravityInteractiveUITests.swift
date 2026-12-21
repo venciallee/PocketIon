@@ -3451,6 +3451,32 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(hostsRow.waitForExistence(timeout: 6), "Settings must expose Hosts & Connection entry (row-settings-hosts)")
         hostsRow.tap()
 
+        // Verify offline host removal flow on studio-pc-local (online macbook-pro-local must stay non-deletable)
+        XCTAssertTrue(
+            app.buttons["settings-host-macbook-pro-local"].waitForExistence(timeout: 5),
+            "Online host macbook-pro-local must be displayed in Hosts & Connection"
+        )
+        XCTAssertFalse(
+            app.buttons["btn-delete-host-macbook-pro-local"].exists,
+            "Online host must not expose a delete button"
+        )
+        let deleteOfflineHostButton = app.buttons["btn-delete-host-studio-pc-local"].firstMatch
+        XCTAssertTrue(
+            deleteOfflineHostButton.waitForExistence(timeout: 5),
+            "Offline host studio-pc-local must expose a Remove button"
+        )
+        deleteOfflineHostButton.tap()
+        let confirmRemoveButton = app.alerts.buttons["Remove"].firstMatch
+        XCTAssertTrue(
+            confirmRemoveButton.waitForExistence(timeout: 5),
+            "Tapping remove on offline host must show confirmation alert"
+        )
+        confirmRemoveButton.tap()
+        XCTAssertTrue(
+            waitForNonExistence(app.buttons["settings-host-studio-pc-local"].firstMatch, timeout: 5),
+            "Confirmed removal must remove offline host studio-pc-local from Hosts & Connection"
+        )
+
         let disconnectButton = app.buttons["btn-disconnect-host"]
         scrollUntilHittable(disconnectButton, in: app, maxSwipes: 8)
         XCTAssertTrue(disconnectButton.waitForExistence(timeout: 6), "Hosts & Connection subpage must expose Sign Out & Disconnect")

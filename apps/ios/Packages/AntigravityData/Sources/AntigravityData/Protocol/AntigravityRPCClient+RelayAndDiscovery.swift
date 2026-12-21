@@ -294,6 +294,122 @@ extension AntigravityRPCClient {
         return decodedInstances
     }
 
+    /// Permanently deletes a registered desktop instance from Google Cloud Relay via
+    /// `POST /$rpc/devtools_jetski_boq_api_proto.ApiService/DeleteInstance` (`["<instanceUuid>"]`).
+    ///
+    /// Treats HTTP 404 / gRPC `NOT_FOUND` (code 5) as idempotent success; propagates auth and server errors.
+    public func deleteRelayInstance(
+        instanceUuid: String,
+        timeoutInterval: TimeInterval = 10.0
+    ) async throws {
+        let cleanUuid = instanceUuid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanUuid.isEmpty else {
+            throw AntigravityRPCError.invalidEndpoint
+        }
+        let activeAuthUser = authUser
+        let urlString = "\(SAPISIDHashGenerator.normalizeOrigin(relayOriginURL.absoluteString))\(SAPISIDHashGenerator.apiServicePrefix)/DeleteInstance"
+        guard let url = URL(string: urlString) else {
+            throw AntigravityRPCError.invalidEndpoint
+        }
+        let bodyData = try CloudRelayJSPBCodec.encodeDeleteInstanceRequest(instanceUuid: cleanUuid)
+        let effectiveTimeout = max(1.5, timeoutInterval)
+
+        func performRequest(apiKey: String?) async throws -> (Data, HTTPURLResponse) {
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.timeoutInterval = effectiveTimeout
+            #if os(iOS) || os(macOS)
+            request.assumesHTTP3Capable = false
+            #endif
+            SAPISIDHashGenerator.applyApiServiceHeaders(
+                to: &request,
+                cookieHeader: sessionCookie ?? "",
+                origin: relayOriginURL.absoluteString,
+                authUser: activeAuthUser,
+                apiKey: apiKey
+            )
+            request.httpBody = bodyData
+            let (data, response) = try await Self.fetchDataWithWallClockTimeout(
+                session: urlSession,
+                request: request,
+                timeoutSeconds: effectiveTimeout + 0.5
+            )
+            guard let http = response as? HTTPURLResponse else {
+                throw AntigravityRPCError.invalidEndpoint
+            }
+            self.recordPhoneToGoogleHttpResponse()
+            await self.recordResponseSetCookies(from: http, originURL: self.relayOriginURL)
+            return (data, http)
+        }
+
+        var activeApiKey = await resolveRelayApiKey()
+        var triedKeys = Set<String>([activeApiKey ?? ""])
+        var (data, http) = try await performRequest(apiKey: activeApiKey)
+
+        if http.statusCode == 400 || http.statusCode == 403 {
+            let unwrapped = CloudRelayJSPBCodec.unwrapGoogleRPCBody(data, responseHeaders: http.allHeaderFields)
+            let errText = String(data: unwrapped, encoding: .utf8) ?? String(data: data, encoding: .utf8) ?? ""
+            let isExplicitKeyError = SAPISIDHashGenerator.isInvalidApiKeyError(statusCode: http.statusCode, responseBody: errText)
+            let originStr = SAPISIDHashGenerator.normalizeOrigin(relayOriginURL.absoluteString)
+            if isExplicitKeyError, let key = activeApiKey, !key.isEmpty {
+                rejectedRelayApiKeys.insert(key)
+                if relayApiKey == key { relayApiKey = nil }
+            }
+            if activeApiKey == nil || activeApiKey?.isEmpty == true || isExplicitKeyError {
+                let candidates = await discoverRelayWebApiKeysFromOrigin(originStr: originStr, forceRefresh: isExplicitKeyError)
+                var attempts = 0
+                for candidate in candidates where attempts < 2 {
+                    guard !candidate.isEmpty,
+                          !rejectedRelayApiKeys.contains(candidate),
+                          triedKeys.insert(candidate).inserted else {
+                        continue
+                    }
+                    attempts += 1
+                    let retry = try await performRequest(apiKey: candidate)
+                    data = retry.0
+                    http = retry.1
+                    activeApiKey = candidate
+                    if (200..<300).contains(http.statusCode) {
+                        relayApiKey = candidate
+                        break
+                    }
+                }
+            }
+        }
+
+        if http.statusCode == 401 || http.statusCode == 403 {
+            if await attemptSilentSessionRenewal(reason: "http-\(http.statusCode)-DeleteInstance") {
+                let renewedKey = relayApiKey ?? activeApiKey
+                let retry = try await performRequest(apiKey: renewedKey)
+                data = retry.0
+                http = retry.1
+                activeApiKey = renewedKey
+            }
+        }
+
+        let unwrapped = CloudRelayJSPBCodec.unwrapGoogleRPCBody(data, responseHeaders: http.allHeaderFields)
+        let responseText = String(data: unwrapped, encoding: .utf8) ?? String(data: data, encoding: .utf8) ?? ""
+        if http.statusCode == 401 || http.statusCode == 403 {
+            let keyLen = activeApiKey?.isEmpty == false ? "len:\(activeApiKey!.count)" : "none"
+            let ck = SAPISIDHashGenerator.summarizeCookieNames(sessionCookie ?? "")
+            throw AntigravityRPCError.unauthorized("HTTP \(http.statusCode) [DeleteInstance u=\(activeAuthUser) key=\(keyLen) ck=\(ck)]: \(responseText)")
+        }
+        if !(200..<300).contains(http.statusCode)
+            && !CloudRelayJSPBCodec.isInstanceAlreadyDeletedError(statusCode: http.statusCode, bodyText: responseText) {
+            if http.statusCode == 408 || (500...599).contains(http.statusCode) {
+                throw AntigravityRPCError.httpError(statusCode: http.statusCode, body: "DeleteInstance server HTTP \(http.statusCode)")
+            }
+            throw AntigravityRPCError.httpError(statusCode: http.statusCode, body: responseText)
+        }
+
+        cachedRelayInstances.removeAll { $0.uuid == cleanUuid }
+        lastEndToEndVerifiedAtByUuid.removeValue(forKey: cleanUuid)
+        deadInstanceUntilByUuid.removeValue(forKey: cleanUuid)
+        timedOutInstanceUntilByUuid.removeValue(forKey: cleanUuid)
+        consecutiveTransientProbeFailuresByUuid.removeValue(forKey: cleanUuid)
+    }
+
     /// Returns the currently active reachable Cloud Relay instance, if resolved.
     public func currentActiveRelayInstance() -> RelayInstanceInfo? {
         if let resUuid = resolvedInstanceUuid,

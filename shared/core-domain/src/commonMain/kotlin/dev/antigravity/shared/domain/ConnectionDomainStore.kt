@@ -125,6 +125,7 @@ public data class ConnectionState(
     public val connectGeneration: Long = 0L,
     public val selectionGeneration: Long = 0L,
     public val isSwitchingHost: Boolean = false,
+    public val deletingHostIds: Set<String> = emptySet(),
     public val verifyingTargetHostId: String? = null,
     public val targetVerificationState: HostTargetVerificationState? = null,
 ) {
@@ -3071,6 +3072,217 @@ public class ConnectionDomainStore(
                 selectedHostScope = targetScope,
                 selectionGeneration = nextSelectionGen,
             )
+        }
+    }
+
+    /**
+     * Permanently removes an offline local host from Google Cloud Relay (`ApiService/DeleteInstance`)
+     * when applicable, and prunes it from in-memory + persisted host caches.
+     *
+     * Never deletes an actively reachable host or silently swallows live write RPC errors.
+     */
+    @Throws(Throwable::class)
+    public suspend fun deleteOfflineHost(
+        instanceUuid: String,
+        isVerificationMode: Boolean = false,
+    ): Boolean {
+        val cleanId = instanceUuid.trim()
+        if (cleanId.isEmpty() || cleanId == "unpaired" || cleanId == "antigravity-cloud") {
+            return false
+        }
+        val snapshot = _state.value
+        if (cleanId in snapshot.deletingHostIds) {
+            return false
+        }
+        val matchedRelay = snapshot.availableRelayInstances.firstOrNull { it.uuid == cleanId }
+        val matchedKnown = snapshot.knownHosts.firstOrNull { it.instanceId == cleanId }
+        val isOnline = (matchedRelay?.status?.isReachable == true) ||
+            (matchedRelay == null && matchedKnown?.isOnline == true && snapshot.isDeviceNetworkReachable)
+        if (isOnline) {
+            throw IllegalStateException("Cannot remove an online host. Turn off Remote Control on that computer first.")
+        }
+
+        _state.update { it.copy(deletingHostIds = it.deletingHostIds + cleanId, errorText = null) }
+        return try {
+            val isRelayHost = matchedRelay != null ||
+                matchedKnown?.channel == RemoteConnectionChannel.CLOUD_RELAY ||
+                snapshot.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
+            val client = activeClient()
+            if (!isVerificationMode && isRelayHost && client != null) {
+                client.deleteRelayInstance(cleanId)
+            }
+            pruneDeletedHostLocally(cleanId)
+            recordDiagnosticEvent(
+                code = "host-deleted",
+                detail = "Removed offline host ${cleanId.take(8)}",
+            )
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            val msg = when (e) {
+                is AntigravityRpcError.Unauthorized -> "Google sign-in expired. Please sign in again to remove this host."
+                else -> e.message?.takeIf { it.isNotBlank() } ?: "Failed to remove offline host."
+            }
+            _state.update { prev ->
+                prev.copy(
+                    requiresCloudSignIn = prev.requiresCloudSignIn || e is AntigravityRpcError.Unauthorized,
+                    errorText = msg,
+                )
+            }
+            recordDiagnosticEvent(
+                code = "host-delete-failed",
+                detail = "Failed removing host ${cleanId.take(8)}: ${e::class.simpleName}",
+            )
+            throw e
+        } finally {
+            _state.update { it.copy(deletingHostIds = it.deletingHostIds - cleanId) }
+        }
+    }
+
+    /**
+     * Direct Cloud Relay `ApiService/DeleteInstance` + local KMP cache pruning (used by iOS KMP bridge).
+     */
+    @Throws(Throwable::class)
+    public suspend fun deleteRelayInstance(instanceUuid: String) {
+        val cleanId = instanceUuid.trim()
+        if (cleanId.isEmpty() || cleanId == "unpaired" || cleanId == "antigravity-cloud") {
+            return
+        }
+        val client = activeClient()
+        if (client != null) {
+            client.deleteRelayInstance(cleanId)
+        }
+        pruneDeletedHostLocally(cleanId)
+    }
+
+    private suspend fun pruneDeletedHostLocally(cleanId: String) {
+        var hostsToPersist: List<RemoteHostInstance>? = null
+        var nextScopeToPersist: AgentsHostFilterScope? = null
+        var replacementActiveHost: RemoteHostInstance? = null
+
+        _state.update { prev ->
+            val nextRelayInstances = prev.availableRelayInstances.filterNot { it.uuid == cleanId }
+            val nextKnownHosts = prev.knownHosts.filterNot { it.instanceId == cleanId }
+            if (nextKnownHosts != prev.knownHosts) {
+                hostsToPersist = nextKnownHosts
+            }
+
+            val deletedWasActive = prev.activeHost?.instanceId == cleanId
+            val originPrefix = RemoteHostInstance.parseRemoteControlTarget(
+                prev.activeHost?.endpointUrl.orEmpty(),
+            )?.relayOrigin ?: SapisidHashGenerator.DEFAULT_ORIGIN
+
+            val nextActiveHost: RemoteHostInstance? = if (!deletedWasActive) {
+                prev.activeHost
+            } else {
+                val promotedRelay = nextRelayInstances.firstOrNull { it.status.isReachable }
+                    ?: nextRelayInstances.firstOrNull()
+                when {
+                    promotedRelay != null -> {
+                        val existingKnown = nextKnownHosts.firstOrNull { it.instanceId == promotedRelay.uuid }
+                        RemoteHostInstance(
+                            instanceId = promotedRelay.uuid,
+                            hostname = promotedRelay.name,
+                            version = promotedRelay.version.ifBlank { existingKnown?.version.orEmpty() },
+                            channel = RemoteConnectionChannel.CLOUD_RELAY,
+                            endpointUrl = existingKnown?.endpointUrl ?: "${originPrefix.trimEnd('/')}/r/${promotedRelay.uuid}",
+                            isOnline = prev.isDeviceNetworkReachable && promotedRelay.status.isReachable,
+                            latencyMs = existingKnown?.latencyMs ?: 0,
+                        ).also { replacementActiveHost = it }
+                    }
+                    nextKnownHosts.isNotEmpty() -> {
+                        nextKnownHosts.firstOrNull { it.isOnline } ?: nextKnownHosts.first()
+                    }
+                    prev.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY -> {
+                        // Preserve Cloud Relay channel metadata so Antigravity Cloud stays usable
+                        // without wiping Google Relay cookies/credentials.
+                        prev.activeHost.copy(
+                            instanceId = "unpaired",
+                            hostname = "Antigravity Cloud",
+                            isOnline = false,
+                        )
+                    }
+                    else -> null
+                }
+            }
+
+            val deletedWasSelectedScope = (prev.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id == cleanId
+            val nextScope: AgentsHostFilterScope = if (!deletedWasSelectedScope) {
+                prev.selectedHostScope
+            } else {
+                val fallback = when {
+                    nextActiveHost != null && nextActiveHost.instanceId != "unpaired" && nextActiveHost.isOnline ->
+                        AgentsHostFilterScope.LocalHost(nextActiveHost.instanceId, nextActiveHost.hostname)
+                    prev.isCloudOnline && !prev.requiresCloudSignIn ->
+                        AgentsHostFilterScope.AntigravityCloud
+                    else ->
+                        AgentsHostFilterScope.AllHosts
+                }
+                nextScopeToPersist = fallback
+                fallback
+            }
+
+            val isOnlineNow = nextActiveHost?.isOnline == true && nextActiveHost.instanceId != "unpaired"
+            val nextSelectionGen = if (nextScope != prev.selectedHostScope) {
+                prev.selectionGeneration + 1L
+            } else {
+                prev.selectionGeneration
+            }
+            prev.copy(
+                activeHost = nextActiveHost,
+                knownHosts = nextKnownHosts,
+                availableRelayInstances = nextRelayInstances,
+                selectedHostScope = nextScope,
+                selectionGeneration = nextSelectionGen,
+                isConnected = isOnlineNow,
+                errorText = null,
+                statusText = when {
+                    isOnlineNow -> "Connected · ${nextActiveHost?.hostname ?: "Desktop"}"
+                    prev.isCloudOnline && !prev.requiresCloudSignIn -> "Cloud Online · Local hosts offline"
+                    nextActiveHost != null && nextActiveHost.instanceId != "unpaired" -> "Offline · ${nextActiveHost.hostname}"
+                    else -> prev.statusText
+                },
+            )
+        }
+
+        hostsToPersist?.let { updated ->
+            try {
+                projectionStorage?.saveKnownHosts(updated)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort knownHosts cache persistence.
+            }
+        }
+        nextScopeToPersist?.let { scope ->
+            val serialized = when (scope) {
+                AgentsHostFilterScope.AllHosts -> "all"
+                AgentsHostFilterScope.AntigravityCloud -> "cloud"
+                is AgentsHostFilterScope.LocalHost -> "local:${scope.id}|${scope.name}"
+            }
+            preferencesStore.putString(KEY_SELECTED_HOST_SCOPE, serialized)
+        }
+        replacementActiveHost?.let { nextHost ->
+            if (nextHost.channel == RemoteConnectionChannel.CLOUD_RELAY && nextHost.instanceId != "unpaired") {
+                try {
+                    activeClient()?.setTargetRelayInstance(nextHost.instanceId, nextHost.hostname)
+                    val saved = secretStore.loadCredentials()
+                    if (saved != null && saved.channel == RemoteConnectionChannel.CLOUD_RELAY) {
+                        secretStore.saveCredentials(
+                            saved.copy(
+                                endpointUrlString = nextHost.endpointUrl,
+                                hostname = nextHost.hostname.ifBlank { saved.hostname },
+                                resolvedInstanceUuid = nextHost.instanceId,
+                            ).sanitizedForCloudRelayStorage(stripSessionCookie = true),
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Best-effort target sync.
+                }
+            }
         }
     }
 
