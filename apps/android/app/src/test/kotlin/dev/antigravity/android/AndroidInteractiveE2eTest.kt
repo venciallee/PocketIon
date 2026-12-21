@@ -11404,25 +11404,47 @@ class AndroidInteractiveE2eTest {
             ),
         )
 
+        val storage = dev.antigravity.shared.domain.InMemoryProjectionStorage()
         val coordinator = AntigravityCoreCoordinator(
+            projectionStorage = storage,
             autoPreloadConversations = false,
             enableForegroundHeartbeatLoop = false,
         )
+        val localHost = dev.antigravity.shared.model.RemoteHostInstance(
+            instanceId = "uuid-dev-mac",
+            hostname = "MacBook-Dev",
+            endpointUrl = "https://antigravity.google.com/r/uuid-dev-mac",
+            channel = dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY,
+            isOnline = true,
+        )
         val longBranchName = "perf/automations-create-and-run-latency-verification-benchmark"
+        val demoProject = dev.antigravity.shared.model.ProjectWorkspace(
+            id = "demo-workspace",
+            name = "demo-workspace",
+            pathDisplay = "~/code/demo-workspace",
+            workspaceUri = "file:///Users/dev/code/demo-workspace",
+            runtime = dev.antigravity.shared.model.ProjectRuntimeTarget.MAC_BOOK_PRO,
+            hostName = "MacBook-Dev",
+            originInstanceUuid = "uuid-dev-mac",
+            activeBranch = longBranchName,
+            worktrees = listOf(longBranchName),
+        )
+        val seededProjects = listOf(demoProject)
+        coordinator.connectionStore.seedVerificationConnection(
+            activeHost = localHost,
+            knownHosts = listOf(localHost),
+            userDisplayName = "Dev",
+        )
+        coordinator.workspaceStore.seedFixture(
+            projects = seededProjects,
+            automations = emptyList(),
+            availableRepos = emptyList(),
+            contextCandidates = emptyList(),
+            selectedProjectId = demoProject.id,
+        )
         coordinator.conversationSyncStore.seedFixtureData(
             workspaces = emptyList(),
-            projects = listOf(
-                ProjectWorkspace(
-                    id = "demo-workspace",
-                    name = "demo-workspace",
-                    pathDisplay = "~/code/demo-workspace",
-                    workspaceUri = "file:///Users/dev/code/demo-workspace",
-                    runtime = ProjectRuntimeTarget.MAC_BOOK_PRO,
-                    hostName = "Dev-Mac",
-                    activeBranch = longBranchName,
-                    worktrees = listOf(longBranchName),
-                ),
-            ),
+            projects = seededProjects,
             summaries = emptyList(),
         )
         coordinator.isVerificationMode = false
