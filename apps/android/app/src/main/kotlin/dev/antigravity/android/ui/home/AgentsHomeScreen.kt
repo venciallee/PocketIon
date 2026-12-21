@@ -134,6 +134,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -154,6 +155,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -1935,7 +1937,7 @@ fun AgentsHomeScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                         // Top project + branch lightweight capsules (no outer box-in-box wrapper)
-                        Row(
+                        HomeSelectorPillRow(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .animateContentSize(
@@ -1944,10 +1946,9 @@ fun AgentsHomeScreen(
                                     ),
                                 )
                                 .padding(horizontal = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            spacing = 8.dp,
                         ) {
-                            Box(modifier = Modifier.weight(1f, fill = false)) {
+                            Box {
                                 val isNoProjectActive = isExplicitNoProjectSelected ||
                                     (selectedProject == null && !coordinator.isVerificationMode && !isShowingProjectLoadingPlaceholder)
                                 Surface(
@@ -2273,6 +2274,7 @@ fun AgentsHomeScreen(
                                             color = colors.inkReading,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
                                         )
                                         Icon(
                                             imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -6230,3 +6232,128 @@ internal fun shouldShowHomeCloudReauthBanner(
     !isConnectingToHost &&
     !connectionState.isConnecting &&
     connectionState.lifecyclePhase !is dev.antigravity.shared.protocol.ConnectionLifecyclePhase.Connecting
+
+internal data class BalancedPillWidthAllocation(
+    val primaryWidthPx: Int,
+    val secondaryWidthPx: Int,
+)
+
+/**
+ * Pure width-allocation math for a 2-pill horizontal selector row (Home workspace + branch pills)
+ * so a long branch name never starves or collapses the workspace pill.
+ */
+internal fun allocateBalancedPillWidths(
+    availableWidthPx: Int,
+    spacingPx: Int,
+    primaryIdealPx: Int,
+    secondaryIdealPx: Int,
+): BalancedPillWidthAllocation {
+    val safePrimary = primaryIdealPx.coerceAtLeast(0)
+    val safeSecondary = secondaryIdealPx.coerceAtLeast(0)
+    val effectiveSpacing = if (safeSecondary > 0) spacingPx.coerceAtLeast(0) else 0
+    val budget = (availableWidthPx - effectiveSpacing).coerceAtLeast(0)
+    if (budget <= 0) return BalancedPillWidthAllocation(0, 0)
+    if (safeSecondary == 0) {
+        return BalancedPillWidthAllocation(safePrimary.coerceAtMost(budget), 0)
+    }
+    if (safePrimary + safeSecondary <= budget) {
+        return BalancedPillWidthAllocation(safePrimary, safeSecondary)
+    }
+    val primaryShare = budget / 2
+    val secondaryShare = budget - primaryShare
+    return when {
+        safePrimary <= primaryShare -> BalancedPillWidthAllocation(
+            primaryWidthPx = safePrimary,
+            secondaryWidthPx = (budget - safePrimary).coerceAtLeast(0),
+        )
+        safeSecondary <= secondaryShare -> BalancedPillWidthAllocation(
+            primaryWidthPx = (budget - safeSecondary).coerceAtLeast(0),
+            secondaryWidthPx = safeSecondary,
+        )
+        else -> BalancedPillWidthAllocation(
+            primaryWidthPx = primaryShare,
+            secondaryWidthPx = secondaryShare,
+        )
+    }
+}
+
+@Composable
+private fun HomeSelectorPillRow(
+    modifier: Modifier = Modifier,
+    spacing: Dp = 8.dp,
+    content: @Composable () -> Unit,
+) {
+    Layout(
+        content = content,
+        modifier = modifier,
+    ) { measurables, constraints ->
+        if (measurables.isEmpty()) {
+            return@Layout layout(constraints.minWidth, constraints.minHeight) {}
+        }
+        val spacingPx = spacing.roundToPx()
+        val childBaseConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+
+        if (measurables.size == 1) {
+            val placeable = measurables[0].measure(childBaseConstraints)
+            val totalWidth = if (constraints.hasBoundedWidth) {
+                constraints.maxWidth.coerceAtLeast(constraints.minWidth)
+            } else {
+                placeable.width.coerceAtLeast(constraints.minWidth)
+            }
+            val totalHeight = placeable.height.coerceAtLeast(constraints.minHeight)
+            return@Layout layout(totalWidth, totalHeight) {
+                placeable.placeRelative(0, (totalHeight - placeable.height) / 2)
+            }
+        }
+
+        val primaryMeasurable = measurables[0]
+        val secondaryMeasurable = measurables[1]
+        val intrinsicHeightHint = if (constraints.hasBoundedHeight) constraints.maxHeight else Constraints.Infinity
+        val primaryIdeal = primaryMeasurable.maxIntrinsicWidth(intrinsicHeightHint).coerceAtLeast(0)
+        val secondaryIdeal = secondaryMeasurable.maxIntrinsicWidth(intrinsicHeightHint).coerceAtLeast(0)
+
+        val allocation = if (constraints.hasBoundedWidth) {
+            allocateBalancedPillWidths(
+                availableWidthPx = constraints.maxWidth,
+                spacingPx = spacingPx,
+                primaryIdealPx = primaryIdeal,
+                secondaryIdealPx = secondaryIdeal,
+            )
+        } else {
+            BalancedPillWidthAllocation(primaryIdeal, secondaryIdeal)
+        }
+
+        val primaryPlaceable = primaryMeasurable.measure(
+            childBaseConstraints.copy(maxWidth = allocation.primaryWidthPx.coerceAtLeast(0)),
+        )
+        val hasSecondary = secondaryIdeal > 0
+        val effectiveSpacing = if (hasSecondary) spacingPx else 0
+        val remainingForSecondary = if (constraints.hasBoundedWidth) {
+            (constraints.maxWidth - effectiveSpacing - primaryPlaceable.width).coerceAtLeast(0)
+        } else {
+            allocation.secondaryWidthPx
+        }
+        val secondaryPlaceable = secondaryMeasurable.measure(
+            childBaseConstraints.copy(maxWidth = remainingForSecondary.coerceAtLeast(0)),
+        )
+
+        val totalWidth = if (constraints.hasBoundedWidth) {
+            constraints.maxWidth.coerceAtLeast(constraints.minWidth)
+        } else {
+            val secondSpan = if (secondaryPlaceable.width > 0) effectiveSpacing + secondaryPlaceable.width else 0
+            (primaryPlaceable.width + secondSpan).coerceAtLeast(constraints.minWidth)
+        }
+        val totalHeight = maxOf(primaryPlaceable.height, secondaryPlaceable.height, constraints.minHeight)
+
+        layout(totalWidth, totalHeight) {
+            primaryPlaceable.placeRelative(0, (totalHeight - primaryPlaceable.height) / 2)
+            if (secondaryPlaceable.width > 0) {
+                secondaryPlaceable.placeRelative(
+                    x = primaryPlaceable.width + effectiveSpacing,
+                    y = (totalHeight - secondaryPlaceable.height) / 2,
+                )
+            }
+        }
+    }
+}
+

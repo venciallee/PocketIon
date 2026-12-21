@@ -2464,7 +2464,14 @@ extension AntigravitySessionStore {
             return
         }
 
-        if wasSuspended && !isBriefOnlineResume {
+        let canUseFastStreamResume = kmpEngine != nil
+            && !requireStrongVerify
+            && !summaries.isEmpty
+            && isLiveBackendConnected
+            && activeHost.isOnline
+            && selectedTab != .automations
+
+        if wasSuspended && !isBriefOnlineResume && !canUseFastStreamResume {
             connectionLifecyclePhase = .connecting
         }
         if activeHost.channel == .cloudRelay && !isCloudReauthRequired {
@@ -2472,6 +2479,12 @@ extension AntigravitySessionStore {
                 await self?.triggerProactiveCloudSessionRenewalIfStale()
             }
         }
+
+        // Start/preserve the live summary push stream BEFORE any heavy full-catalog sync so Home
+        // receives incremental status/approval deltas in ~500ms instead of waiting ~5s behind
+        // `GetAllCascadeTrajectories`.
+        startSummarySubscriptionStream(preserveKmpStream: true)
+        scheduleBoundedRunningApprovalCatchUp(reason: .foregroundRecovery)
 
         let admitAuxMetadata = !shouldShedAuxiliaryMetadata(
             forTarget: activeHost.instanceId,
@@ -2488,11 +2501,26 @@ extension AntigravitySessionStore {
             && selectedTab != .automations
             && Date().timeIntervalSince(lastFullSyncAt) < briefResumeSkipFullSyncSeconds
         if !shouldSkipBriefFullSync {
-            await refreshWorkspacesAndSummaries(
-                forceFullSync: !isBriefOnlineResume,
-                includeAutomations: shouldBackgroundSyncAutomations,
-                verifyRelayEndToEnd: requireStrongVerify || wasSuspended || !isBriefOnlineResume
-            )
+            if canUseFastStreamResume {
+                // Live summary stream + KMP `onForeground()` are already active; reconcile the
+                // full workspace/summary catalog off the blocking foreground path without stalling
+                // Home or flashing "Syncing" for 5s.
+                let capturedGen = hostSwitchGeneration
+                Task { [weak self] in
+                    guard let self, !self.isNetworkingSuspended, self.hostSwitchGeneration == capturedGen else { return }
+                    await self.refreshWorkspacesAndSummaries(
+                        forceFullSync: !isBriefOnlineResume,
+                        includeAutomations: shouldBackgroundSyncAutomations,
+                        verifyRelayEndToEnd: false
+                    )
+                }
+            } else {
+                await refreshWorkspacesAndSummaries(
+                    forceFullSync: !isBriefOnlineResume,
+                    includeAutomations: shouldBackgroundSyncAutomations,
+                    verifyRelayEndToEnd: requireStrongVerify || wasSuspended || !isBriefOnlineResume
+                )
+            }
         }
         if admitAuxMetadata && userDisplayName == nil &&
             (activeHost.channel != .cloudRelay || isLiveBackendConnected || hasAnyOnlineLocalHost) {
@@ -2506,8 +2534,6 @@ extension AntigravitySessionStore {
                 await self?.refreshPermissionSettings()
             }
         }
-        startSummarySubscriptionStream(preserveKmpStream: true)
-        scheduleBoundedRunningApprovalCatchUp(reason: .foregroundRecovery)
 
         if case .cascadeChat(let cid) = activeRoute,
            !cid.isEmpty,

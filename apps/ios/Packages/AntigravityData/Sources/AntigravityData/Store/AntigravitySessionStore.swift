@@ -419,6 +419,7 @@ public final class AntigravitySessionStore {
     public var approvalFailureByKey: [String: String] = [:]
     public var expandedThinkingStepIds: Set<String> = []
     public var expandedEvidenceGroupIds: Set<String> = []
+    public var collapsedLiveEvidenceGroupIds: Set<String> = []
     public var additionalEvidenceStepsByGroup: [String: Int] = [:]
     public var expandedStepPlanGroupIds: Set<String> = []
     public var expandedTerminalStepIds: Set<String> = []
@@ -1262,6 +1263,7 @@ public final class AntigravitySessionStore {
     @ObservationIgnored public let launchResumeTimeline: LaunchResumeTimeline = LaunchResumeTimeline()
     internal var shortBackgroundGraceSeconds: TimeInterval = ConnectionPowerPolicy.shortBackgroundGraceSeconds
     internal var softOfflineConfirmDelaySeconds: TimeInterval = ConnectionPowerPolicy.softOfflineRecheckDelaySeconds
+    internal var automationRunNowPollDelaysSeconds: [TimeInterval] = [0.35, 0.65, 1.2, 2.0]
     internal var networkHandoffSettleSeconds: TimeInterval = ConnectionPowerPolicy.networkHandoffSettleSeconds
     @ObservationIgnored internal var lastPassiveOfflineRecoveryAttemptAt: Date = .distantPast
     /// Cascade IDs whose fetched/preloaded steps confirmed an unresolved `.waiting`/`.blocked` step
@@ -4183,7 +4185,8 @@ public final class AntigravitySessionStore {
                             merged: &merged,
                             incoming: incoming,
                             stepCountAdvanced: stepCountAdvanced,
-                            timestampAdvanced: timestampAdvanced
+                            timestampAdvanced: timestampAdvanced,
+                            fromAuthoritativeKmp: true
                         )
 
                         if let optimisticExpiry = self.optimisticActiveUntilByCascadeId[preferredCid]

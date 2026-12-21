@@ -279,4 +279,51 @@ final class ProjectBranchOptionsTests: XCTestCase {
         XCTAssertEqual(firstWtJson["baseBranchName"] as? String, "feat/tenant-quota-limits")
         XCTAssertEqual(firstWtJson["repoUri"] as? String, "file:///Users/dev/code/demo-svc")
     }
+
+    func testBalancedPillWidthAllocationProtectsWorkspaceFromLongBranch() {
+        // Case 1: Both pills fit -> each keeps its full intrinsic width
+        let bothFit = BalancedPillWidthAllocation.allocate(
+            availableWidth: 358,
+            spacing: 8,
+            primaryIdeal: 120,
+            secondaryIdeal: 92
+        )
+        XCTAssertEqual(bothFit, BalancedPillWidthAllocation(primary: 120, secondary: 92))
+
+        // Case 2: Normal workspace + very long branch -> workspace keeps 100%, branch gets remainder
+        let longBranch = BalancedPillWidthAllocation.allocate(
+            availableWidth: 358,
+            spacing: 8,
+            primaryIdeal: 125,
+            secondaryIdeal: 340
+        )
+        XCTAssertEqual(longBranch, BalancedPillWidthAllocation(primary: 125, secondary: 225))
+
+        // Case 3: Very long workspace + short branch -> branch keeps 100%, workspace gets remainder
+        let longWorkspace = BalancedPillWidthAllocation.allocate(
+            availableWidth: 358,
+            spacing: 8,
+            primaryIdeal: 290,
+            secondaryIdeal: 92
+        )
+        XCTAssertEqual(longWorkspace, BalancedPillWidthAllocation(primary: 258, secondary: 92))
+
+        // Case 4: Both workspace and branch overflow -> balanced 50/50 split, neither collapses
+        let bothLong = BalancedPillWidthAllocation.allocate(
+            availableWidth: 358,
+            spacing: 8,
+            primaryIdeal: 280,
+            secondaryIdeal: 340
+        )
+        XCTAssertEqual(bothLong, BalancedPillWidthAllocation(primary: 175, secondary: 175))
+
+        // Case 5: Single pill (No Project selected -> secondaryIdeal == 0) gets full available width
+        let singlePill = BalancedPillWidthAllocation.allocate(
+            availableWidth: 358,
+            spacing: 8,
+            primaryIdeal: 400,
+            secondaryIdeal: 0
+        )
+        XCTAssertEqual(singlePill, BalancedPillWidthAllocation(primary: 358, secondary: 0))
+    }
 }

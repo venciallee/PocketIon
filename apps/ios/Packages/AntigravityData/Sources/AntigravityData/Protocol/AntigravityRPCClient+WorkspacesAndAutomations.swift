@@ -1702,13 +1702,6 @@ extension AntigravityRPCClient {
         let snapshotProjectNames = initialProjectNames
         let effectiveTimeout = timeoutInterval ?? 10.0
 
-        // Kick off 1-hop Direct OnePlatform `ListTriggers` immediately in parallel so Cloud Automations
-        // never wait on Desktop `GetSidecars` (and still load when local hosts are offline).
-        async let cloudTriggersTask: (items: [AutomationItem], succeeded: Bool) = fetchDirectCloudTriggers(
-            projectNameById: snapshotProjectNames,
-            timeoutInterval: effectiveTimeout
-        )
-
         if channel == .cloudRelay && includeAllOnlineLocalHosts && cachedRelayInstances.isEmpty {
             do {
                 let discovered = try await listRelayInstances(timeoutInterval: min(effectiveTimeout, 5.0))
@@ -1767,6 +1760,16 @@ extension AntigravityRPCClient {
             }
             return []
         }()
+
+        // Kick off Cloud Automations (1-hop Direct OnePlatform `ListTriggers`, immediately chaining
+        // Desktop `LanguageServerService/ListTriggers` fallback when empty) IN PARALLEL with local
+        // `GetSidecars` + `GetSidecarEvents` so fallback never adds a serial RTT after local queries.
+        let canQueryDesktopRemote = !localTargetUuids.isEmpty || canQueryDesktopForRemoteTriggers()
+        async let cloudTriggersTask: [AutomationItem] = fetchCloudTriggersWithDesktopFallback(
+            initialProjectNames: snapshotProjectNames,
+            canQueryDesktopRemote: canQueryDesktopRemote,
+            timeoutInterval: effectiveTimeout
+        )
 
         func fetchLocalSidecars(for targetUuid: String?) async throws -> [AutomationItem] {
             let res = try await callUnaryJSON(
@@ -1928,22 +1931,7 @@ extension AntigravityRPCClient {
             }
         }
 
-        let directCloudTriggers = await cloudTriggersTask
-        let cloudTriggerItems: [AutomationItem]
-        if !directCloudTriggers.items.isEmpty {
-            cloudTriggerItems = directCloudTriggers.items
-        } else if !localTargetUuids.isEmpty || canQueryDesktopForRemoteTriggers() {
-            var latestProjectNames = cachedLocalProjectNameById
-            for (pid, proj) in cachedCloudProjectsById where latestProjectNames[pid] == nil {
-                latestProjectNames[pid] = proj.name
-            }
-            cloudTriggerItems = try await fetchDesktopRemoteTriggers(
-                projectNameById: latestProjectNames,
-                timeoutInterval: effectiveTimeout
-            ).items
-        } else {
-            cloudTriggerItems = []
-        }
+        let cloudTriggerItems = try await cloudTriggersTask
         // Never swallow a real local Desktop `GetSidecars` failure into an empty `[]` list just because
         // Direct Cloud `ListTriggers` returned 0 cloud triggers (`succeeded == true`) or a peer host
         // returned 0 sidecars — doing so silently wipes cached local automations to empty state.
@@ -1982,6 +1970,29 @@ extension AntigravityRPCClient {
             return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
         }
         return merged
+    }
+
+    private func fetchCloudTriggersWithDesktopFallback(
+        initialProjectNames: [String: String],
+        canQueryDesktopRemote: Bool,
+        timeoutInterval: TimeInterval
+    ) async throws -> [AutomationItem] {
+        let direct = await fetchDirectCloudTriggers(
+            projectNameById: initialProjectNames,
+            timeoutInterval: timeoutInterval
+        )
+        if !direct.items.isEmpty {
+            return direct.items
+        }
+        guard canQueryDesktopRemote else { return [] }
+        var latestProjectNames = cachedLocalProjectNameById
+        for (pid, proj) in cachedCloudProjectsById where latestProjectNames[pid] == nil {
+            latestProjectNames[pid] = proj.name
+        }
+        return try await fetchDesktopRemoteTriggers(
+            projectNameById: latestProjectNames,
+            timeoutInterval: timeoutInterval
+        ).items
     }
 
     internal func listLegacyCompanionAutomations() async throws -> [AutomationItem] {
@@ -2024,6 +2035,54 @@ extension AntigravityRPCClient {
         )
     }
 
+    internal static func isCreateSidecarResponseAlreadyEnabled(_ createResp: [String: JSONValue]) -> Bool {
+        let sidecarObj = createResp["sidecar"]?.objectValue ?? createResp
+        let userCfg = (sidecarObj["userConfig"] ?? sidecarObj["user_config"])?.objectValue
+        if let enabled = userCfg?["enabled"]?.boolValue {
+            return enabled
+        }
+        let statusNorm = normalizeSidecarStatus(sidecarObj["status"])
+        return statusNorm == "RUNNING" || statusNorm == "STARTING"
+    }
+
+    internal func resolveLocalProjectIdIfNeeded(
+        projectSlug: String,
+        explicitProjectId: String? = nil,
+        allProjects: Bool = false,
+        instanceUuidOverride: String? = nil
+    ) async -> String? {
+        if let explicit = Self.nonEmptyString(explicitProjectId),
+           cachedLocalProjectNameById[explicit] != nil || !explicit.hasPrefix("projects/") {
+            return explicit
+        }
+        if allProjects {
+            return nil
+        }
+        let normalizedSlug = AntigravityCloudDetector.stripProjectScopePrefix(projectSlug)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        if normalizedSlug.isEmpty
+            || normalizedSlug == "this computer"
+            || normalizedSlug == "all projects"
+            || AntigravityCloudDetector.isNoProjectSlug(projectSlug) {
+            return nil
+        }
+        let hostKey = capabilityHostKey(for: instanceUuidOverride)
+        if let hostMatch = cachedLocalProjectIdByHostAndName["\(hostKey)|\(normalizedSlug)"]
+            ?? cachedLocalProjectIdByName[normalizedSlug],
+           !hostMatch.isEmpty {
+            return hostMatch
+        }
+        await ensureLocalProjectIndex(
+            instanceUuidOverride: instanceUuidOverride,
+            forceRefresh: false,
+            timeoutInterval: 4.0,
+            applyBudgetCooldown: true
+        )
+        return cachedLocalProjectIdByHostAndName["\(hostKey)|\(normalizedSlug)"]
+            ?? cachedLocalProjectIdByName[normalizedSlug]
+    }
+
     public func createAutomation(
         displayName: String,
         prompt: String,
@@ -2033,14 +2092,16 @@ extension AntigravityRPCClient {
         allProjects: Bool = false,
         modelArg: String? = nil,
         description: String = "",
-        enableImmediately: Bool = true
+        enableImmediately: Bool = true,
+        instanceUuidOverride: String? = nil
     ) async throws -> AutomationItem {
         let matchedCloudProjId = resolveCloudProjectIdForAutomation(projectSlug: projectSlug, explicitProjectId: projectId)
         let hasReachableLocal = channel != .cloudRelay || selectReachableRelayUuid(
-            preferred: resolvedInstanceUuid,
+            preferred: instanceUuidOverride ?? resolvedInstanceUuid,
             allowCrossHostFailover: true
         ) != nil
-        let targetsCloud = projectSlug.lowercased().hasPrefix("cloud:")
+        let targetsCloud = instanceUuidOverride == DirectOnePlatformCodec.cloudTriggerOriginUuid
+            || projectSlug.lowercased().hasPrefix("cloud:")
             || projectSlug.caseInsensitiveCompare("Antigravity Cloud") == .orderedSame
             || matchedCloudProjId != nil
             || !hasReachableLocal
@@ -2148,21 +2209,13 @@ extension AntigravityRPCClient {
             }
         }
 
-        await ensureLocalProjectIndex()
-        let resolvedLocalProjectId: String? = {
-            if let explicit = Self.nonEmptyString(projectId),
-               cachedLocalProjectNameById[explicit] != nil || !explicit.hasPrefix("projects/") {
-                return explicit
-            }
-            let normalizedSlug = projectSlug
-                .replacingOccurrences(of: "cloud:", with: "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .lowercased()
-            if !normalizedSlug.isEmpty, let match = cachedLocalProjectIdByName[normalizedSlug] {
-                return match
-            }
-            return nil
-        }()
+        let relayUuid = instanceUuidOverride == DirectOnePlatformCodec.cloudTriggerOriginUuid ? nil : instanceUuidOverride
+        let resolvedLocalProjectId = await resolveLocalProjectIdIfNeeded(
+            projectSlug: projectSlug,
+            explicitProjectId: projectId,
+            allProjects: allProjects,
+            instanceUuidOverride: relayUuid
+        )
 
         let sidecarId = AutomationScheduleCodec.makeSidecarId(from: displayName)
         let createBody = Self.buildManageSidecarConfigBody(
@@ -2181,46 +2234,54 @@ extension AntigravityRPCClient {
             let createResp = try await callUnaryJSON(
                 method: "ManageSidecar",
                 body: createBody,
+                instanceUuidOverride: relayUuid,
                 timeoutInterval: 15.0
             )
             let createdId = Self.nonEmptyString(createResp["sidecarId"]?.stringValue)
                 ?? Self.nonEmptyString(createResp["sidecar_id"]?.stringValue)
                 ?? sidecarId
 
-            // Bind target project explicitly via `SIDECAR_ACTION_SET_PROJECT` so Desktop honors it even when
-            // `jetski-sidecar-declared-permissions` omits project binding on initial CREATE.
-            if let pid = resolvedLocalProjectId, !pid.isEmpty {
-                _ = try? await callUnaryJSON(
-                    method: "ManageSidecar",
-                    body: [
-                        "sidecarId": .string(createdId),
-                        "action": .string(SidecarManageAction.setProject.rawValue),
-                        "projectId": .string(pid)
-                    ],
-                    timeoutInterval: 10.0
-                )
-            } else if allProjects {
-                _ = try? await callUnaryJSON(
-                    method: "ManageSidecar",
-                    body: [
-                        "sidecarId": .string(createdId),
-                        "action": .string(SidecarManageAction.setAllProjects.rawValue),
-                        "allProjects": .bool(true)
-                    ],
-                    timeoutInterval: 10.0
-                )
-            }
-
-            if enableImmediately {
+            // Overlap optional project binding (`SET_PROJECT` / `SET_ALL_PROJECTS`) and `ENABLE` in
+            // parallel (and skip `ENABLE` altogether when `CREATE` response already confirms enabled).
+            let needsEnable = enableImmediately && !Self.isCreateSidecarResponseAlreadyEnabled(createResp)
+            async let projectBindTask: Void = {
+                if let pid = resolvedLocalProjectId, !pid.isEmpty {
+                    _ = try? await callUnaryJSON(
+                        method: "ManageSidecar",
+                        body: [
+                            "sidecarId": .string(createdId),
+                            "action": .string(SidecarManageAction.setProject.rawValue),
+                            "projectId": .string(pid)
+                        ],
+                        instanceUuidOverride: relayUuid,
+                        timeoutInterval: 10.0
+                    )
+                } else if allProjects {
+                    _ = try? await callUnaryJSON(
+                        method: "ManageSidecar",
+                        body: [
+                            "sidecarId": .string(createdId),
+                            "action": .string(SidecarManageAction.setAllProjects.rawValue),
+                            "allProjects": .bool(true)
+                        ],
+                        instanceUuidOverride: relayUuid,
+                        timeoutInterval: 10.0
+                    )
+                }
+            }()
+            async let enableTask: Void = {
+                guard needsEnable else { return }
                 _ = try? await callUnaryJSON(
                     method: "ManageSidecar",
                     body: [
                         "sidecarId": .string(createdId),
                         "action": .string(SidecarManageAction.enable.rawValue)
                     ],
+                    instanceUuidOverride: relayUuid,
                     timeoutInterval: 10.0
                 )
-            }
+            }()
+            _ = await (projectBindTask, enableTask)
 
             let humanSched = AutomationScheduleCodec.humanReadableSchedule(from: cronExpression)
             let modelBadge = AutomationScheduleCodec.formatModelBadge(modelArg ?? "Flash")
@@ -2243,7 +2304,7 @@ extension AntigravityRPCClient {
                 modelLabel: modelBadge,
                 isEnabled: enableImmediately,
                 isScheduleBuiltin: true,
-                originInstanceUuid: resolvedInstanceUuid
+                originInstanceUuid: relayUuid ?? resolvedInstanceUuid
             )
         } catch {
             if channel == .directHost && Self.isMethodUnimplementedError(error) {
@@ -2354,12 +2415,12 @@ extension AntigravityRPCClient {
         }
 
         let relayUuid = instanceUuidOverride == DirectOnePlatformCodec.cloudTriggerOriginUuid ? nil : instanceUuidOverride
-        await ensureLocalProjectIndex()
-        let resolvedLocalProjectId: String? = {
-            if let explicit = Self.nonEmptyString(projectId) { return explicit }
-            let key = projectSlug.replacingOccurrences(of: "cloud:", with: "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return cachedLocalProjectIdByName[key]
-        }()
+        let resolvedLocalProjectId = await resolveLocalProjectIdIfNeeded(
+            projectSlug: projectSlug,
+            explicitProjectId: projectId,
+            allProjects: allProjects,
+            instanceUuidOverride: relayUuid
+        )
 
         let body = Self.buildManageSidecarConfigBody(
             sidecarId: automationId,

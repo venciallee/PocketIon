@@ -757,7 +757,7 @@ final class AutomationSearchAndCloud403Tests: XCTestCase {
         store.resumeAutomation("auto-hydration-3")
         for _ in 0..<80 {
             let snap = tracker.snapshot()
-            if snap.manage >= 1 && snap.getSidecars >= 2 {
+            if snap.manage >= 1 && snap.getSidecars >= 2 && snap.listTriggers >= 2 {
                 break
             }
             try await Task.sleep(nanoseconds: 25_000_000)
@@ -1288,6 +1288,219 @@ final class AutomationSearchAndCloud403Tests: XCTestCase {
         XCTAssertNil(store.automationsErrorText)
         XCTAssertFalse(store.isLoadingAutomations)
         XCTAssertEqual(store.automations.map(\.id), ["auto-hi-refreshed"])
+    }
+
+    // MARK: - 9. Automation Create & Run Now Latency Regression (Zero ListProjects Scan, P0 Priority, Targeted Single-Sidecar Poll)
+
+    @MainActor
+    func testCreateAndRunAutomationFastPathSkipsProjectScanAndUsesTargetedSidecarPoll() async throws {
+        // 1. Automation mutations must be P0 priority + explicit writes so they never queue behind read permits.
+        for method in ["ManageSidecar", "CreateTrigger", "UpdateTrigger", "RunTrigger", "DeleteTrigger"] {
+            XCTAssertTrue(
+                AntigravityRPCClient.isP0PriorityRelayMethod(method),
+                "\(method) must bypass Cloud Relay read-permit queueing as P0"
+            )
+            XCTAssertTrue(
+                ReadRequestPolicy.isMutatingWriteMethod(method),
+                "\(method) must be classified as mutating write"
+            )
+        }
+
+        final class CallCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            var listProjectsCalls = 0
+            var readProjectCalls = 0
+            var createCalls = 0
+            var enableCalls = 0
+            var runNowCalls = 0
+            var getSidecarsCalls = 0
+            var getSidecarEventsCalls = 0
+            var listTriggersCalls = 0
+            var blockGetSidecars = false
+            var sidecarEventsReturnRun = false
+            private var getSidecarsGate: CheckedContinuation<Void, Never>?
+
+            func inc(_ keyPath: ReferenceWritableKeyPath<CallCounter, Int>) -> Int {
+                lock.lock()
+                self[keyPath: keyPath] += 1
+                let v = self[keyPath: keyPath]
+                lock.unlock()
+                return v
+            }
+
+            func setSidecarEventsReturnRun(_ value: Bool) {
+                lock.lock(); sidecarEventsReturnRun = value; lock.unlock()
+            }
+
+            func shouldReturnRun() -> Bool {
+                lock.lock(); defer { lock.unlock() }; return sidecarEventsReturnRun
+            }
+
+            func snapshot() -> (listProjects: Int, readProject: Int, create: Int, enable: Int, runNow: Int, getSidecars: Int, getSidecarEvents: Int, listTriggers: Int) {
+                lock.lock()
+                defer { lock.unlock() }
+                return (listProjectsCalls, readProjectCalls, createCalls, enableCalls, runNowCalls, getSidecarsCalls, getSidecarEventsCalls, listTriggersCalls)
+            }
+        }
+
+        let counter = CallCounter()
+        let hostId = "11111111-2222-3333-4444-555555555555"
+
+        let jspbResp: @Sendable (URL, String) -> (HTTPURLResponse, Data) = { url, jsonStr in
+            let b64 = Data(jsonStr.utf8).base64EncodedString()
+            let jspb = "[\"\(b64)\",[[\"content-type\",\"application/json\"]]]"
+            let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json+protobuf"])!
+            return (resp, Data(jspb.utf8))
+        }
+
+        Auto403MockURLProtocol.storage.setHandler { req in
+            let url = req.url!
+            let path = url.path
+            let bodyData: Data = {
+                if let b = req.httpBody { return b }
+                guard let stream = req.httpBodyStream else { return Data() }
+                stream.open()
+                defer { stream.close() }
+                var out = Data()
+                var buf = [UInt8](repeating: 0, count: 4096)
+                while stream.hasBytesAvailable {
+                    let n = stream.read(&buf, maxLength: buf.count)
+                    if n <= 0 { break }
+                    out.append(buf, count: n)
+                }
+                return out
+            }()
+            let bodyText = String(decoding: bodyData, as: UTF8.self)
+            if url.host == "aicode.clients6.google.com" {
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/x-protobuf"])!, Data())
+            }
+            if path.hasSuffix("/ForwardProxyCommand") || path.hasSuffix("/ProxyCommand") {
+                if bodyText.contains("/ListProjects") {
+                    _ = counter.inc(\.listProjectsCalls)
+                    return jspbResp(url, #"{"projectIds":["p1","p2","p3"]}"#)
+                }
+                if bodyText.contains("/ReadProject") {
+                    _ = counter.inc(\.readProjectCalls)
+                    return jspbResp(url, #"{"project":{"id":"p1","name":"demo"}}"#)
+                }
+                if bodyText.contains("/ManageSidecar") {
+                    let innerJson: String = {
+                        guard let arr = (try? JSONSerialization.jsonObject(with: bodyData)) as? [Any],
+                              arr.count >= 3,
+                              let b64 = arr[2] as? String,
+                              let decoded = Data(base64Encoded: b64) else {
+                            return bodyText
+                        }
+                        return String(decoding: decoded, as: UTF8.self)
+                    }()
+                    if innerJson.contains("SIDECAR_ACTION_CREATE") {
+                        _ = counter.inc(\.createCalls)
+                        return jspbResp(url, #"{"sidecarId":"water-reminder-1","status":"SIDECAR_STATUS_RUNNING","userConfig":{"enabled":true}}"#)
+                    }
+                    if innerJson.contains("SIDECAR_ACTION_ENABLE") {
+                        _ = counter.inc(\.enableCalls)
+                        return jspbResp(url, "{}")
+                    }
+                    if innerJson.contains("SIDECAR_ACTION_RUN_NOW") {
+                        _ = counter.inc(\.runNowCalls)
+                        counter.setSidecarEventsReturnRun(true)
+                        return jspbResp(url, "{}")
+                    }
+                    return jspbResp(url, "{}")
+                }
+                if bodyText.contains("/GetSidecarEvents") {
+                    _ = counter.inc(\.getSidecarEventsCalls)
+                    if counter.shouldReturnRun() {
+                        return jspbResp(url, #"{"events":[{"timestampMs":"1797838226000","payload":{"newConversation":{"conversationId":"cas-water-run-1","prompt":"Drink water"}}}]}"#)
+                    }
+                    return jspbResp(url, #"{"events":[]}"#)
+                }
+                if bodyText.contains("/GetSidecars") {
+                    _ = counter.inc(\.getSidecarsCalls)
+                    return jspbResp(url, #"{"sidecars":[{"sidecarId":"water-reminder-1","status":"SIDECAR_STATUS_RUNNING","config":{"builtin":"schedule","displayName":"Drink Water","args":["CRON_TZ=UTC 0 9 * * *","agentapi","new-conversation","--","Drink water"]},"userConfig":{"enabled":true}}]}"#)
+                }
+                if bodyText.contains("/ListTriggers") {
+                    _ = counter.inc(\.listTriggersCalls)
+                    return jspbResp(url, #"{"triggers":[]}"#)
+                }
+            }
+            return jspbResp(url, "{}")
+        }
+        defer { Auto403MockURLProtocol.storage.setHandler(nil) }
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [Auto403MockURLProtocol.self]
+        let session = URLSession(configuration: cfg)
+        let host = RemoteHostInstance(
+            instanceId: hostId,
+            hostname: "dev-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(hostId)")!,
+            isOnline: true
+        )
+        let client = AntigravityRPCClient(
+            host: host,
+            sessionCookie: "SAPISID=test_sapisid; SID=test_sid",
+            resolvedInstanceUuid: hostId,
+            relayApiKey: "AI" + "zaSyVALIDKEY0000000000000000000000000",
+            urlSession: session
+        )
+        await client.seedRelayState(
+            resolvedInstanceUuid: hostId,
+            authUser: "0",
+            relayApiKey: "AI" + "zaSyVALIDKEY0000000000000000000000000",
+            relayInstances: [RelayInstanceInfo(uuid: hostId, name: "dev-mac", status: .connected)]
+        )
+
+        let store = AntigravitySessionStore(activeHost: host, createInitialRPCClient: false)
+        store.isVerificationMode = false
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.rpcClient = client
+        store.automationRunNowPollDelaysSeconds = [0.01, 0.01]
+
+        // 2. Creating a "This Computer" automation must NOT call ListProjects/ReadProject,
+        //    must skip redundant ENABLE when CREATE returns RUNNING/enabled, and must return immediately.
+        let ok = await store.createAutomation(
+            displayName: "Drink Water",
+            prompt: "Drink water",
+            cronExpression: "CRON_TZ=UTC 0 9 * * *",
+            projectSlug: "This Computer",
+            enableImmediately: true
+        )
+        XCTAssertTrue(ok)
+        XCTAssertEqual(store.automations.first?.id, "water-reminder-1")
+
+        let afterCreate = counter.snapshot()
+        XCTAssertEqual(afterCreate.listProjects, 0, "This Computer automation create must never scan ListProjects")
+        XCTAssertEqual(afterCreate.readProject, 0, "This Computer automation create must never scan ReadProject")
+        XCTAssertEqual(afterCreate.create, 1, "ManageSidecar CREATE must execute once")
+        XCTAssertEqual(afterCreate.enable, 0, "Must skip redundant ManageSidecar ENABLE when CREATE confirms enabled")
+
+        // Let background post-create silent refresh settle before measuring Run Now RPC counts.
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        let beforeRun = counter.snapshot()
+
+        // 3. Run Now must fire ManageSidecar(RUN_NOW) and detect the new run via single-sidecar GetSidecarEvents
+        //    without running a full GetSidecars or ListTriggers sweep.
+        store.triggerAutomationNow("water-reminder-1")
+        for _ in 0..<40 {
+            if store.automations.first(where: { $0.id == "water-reminder-1" })?.lastRunCascadeId == "cas-water-run-1" {
+                break
+            }
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+
+        let updated = try XCTUnwrap(store.automations.first(where: { $0.id == "water-reminder-1" }))
+        XCTAssertEqual(updated.lastRunCascadeId, "cas-water-run-1")
+        XCTAssertFalse(updated.isRunningNow, "Completed run event must clear Starting spinner immediately")
+        XCTAssertEqual(updated.recentRuns.first?.status, .succeeded)
+
+        let afterRun = counter.snapshot()
+        XCTAssertEqual(afterRun.runNow - beforeRun.runNow, 1)
+        XCTAssertEqual(afterRun.getSidecarEvents - beforeRun.getSidecarEvents, 1, "Must detect new run on first targeted GetSidecarEvents poll")
+        XCTAssertEqual(afterRun.getSidecars - beforeRun.getSidecars, 0, "Targeted Run Now poll must not trigger full GetSidecars refresh")
+        XCTAssertEqual(afterRun.listTriggers - beforeRun.listTriggers, 0, "Targeted Run Now poll must not trigger full ListTriggers refresh")
     }
 }
 

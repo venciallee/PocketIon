@@ -1667,7 +1667,8 @@ public struct CascadeChatViewController: View {
                 turnStartedAt: isTrailingItem ? store.activeTurnStartedAt : nil,
                 lang: lang,
                 onToggleExpanded: {
-                    store.toggleEvidenceGroupExpanded(groupId: groupId)
+                    let isAutoLive = isActivelyStreamingTrailing && store.pendingWaitingStep == nil
+                    store.toggleEvidenceGroupExpanded(groupId: groupId, isAutoExpanded: isAutoLive)
                 },
                 onTogglePlanExpanded: {
                     store.toggleStepPlanExpanded(groupId: groupId)
@@ -1706,7 +1707,7 @@ public struct CascadeChatViewController: View {
                 position: position,
                 isLiveTail: isLiveTail,
                 isTerminalExpanded: isTerminalExpanded,
-                turnStartedAt: isLiveTail ? store.activeTurnStartedAt : nil,
+                turnStartedAt: nil,
                 shouldAnimateLive: shouldAnimateLive,
                 workspacePath: workspacePath,
                 lang: lang,
@@ -2233,7 +2234,8 @@ public struct CascadeChatViewController: View {
             additionalEvidenceStepsByGroup: store.additionalEvidenceStepsByGroup,
             initialExpandedStepLimit: CascadeTimelineRow.defaultInitialExpandedStepLimit,
             autoExpandTrailingRunning: store.isCascadeStreaming && !isTurnStopped,
-            trailingWaitingStep: bottomDockedApproval?.step
+            trailingWaitingStep: bottomDockedApproval?.step,
+            collapsedLiveEvidenceGroupIds: store.collapsedLiveEvidenceGroupIds
         )
         let firstRenderedRowId = renderedRows.first?.id
         let stepIndices = resolveLatestStepIndices(in: store.activeSteps)
@@ -2366,27 +2368,24 @@ public struct CascadeChatViewController: View {
                                             let isTrailingItem
                                         ):
                                             let isActivelyStreamingTrailing = isTrailingItem && (store.isCascadeStreaming || isTurnWaitingForApproval)
-                                            let hasStepPlan = !(metadata.stepPlan?.steps.isEmpty ?? true)
-                                            if !(isActivelyStreamingTrailing && isExpanded && stepCount > 0 && !hasStepPlan) {
-                                                entries.append(
-                                                    .evidenceGroupHeader(
-                                                        groupId: groupId,
-                                                        stepCount: stepCount,
-                                                        hasActiveStep: hasActiveStep,
+                                            entries.append(
+                                                .evidenceGroupHeader(
+                                                    groupId: groupId,
+                                                    stepCount: stepCount,
+                                                    hasActiveStep: hasActiveStep,
+                                                    metadata: metadata,
+                                                    currentStep: currentStep,
+                                                    resolvedOutcome: resolvedEvidenceOutcome(
                                                         metadata: metadata,
-                                                        currentStep: currentStep,
-                                                        resolvedOutcome: resolvedEvidenceOutcome(
-                                                            metadata: metadata,
-                                                            isTrailingItem: isTrailingItem
-                                                        ),
-                                                        isExpanded: isExpanded,
-                                                        isTrailingItem: isTrailingItem,
-                                                        isFirstRow: isFirstRow,
-                                                        isPlanExpanded: store.expandedStepPlanGroupIds.contains(groupId),
-                                                        isActivelyStreamingTrailing: isActivelyStreamingTrailing
-                                                    )
+                                                        isTrailingItem: isTrailingItem
+                                                    ),
+                                                    isExpanded: isExpanded,
+                                                    isTrailingItem: isTrailingItem,
+                                                    isFirstRow: isFirstRow,
+                                                    isPlanExpanded: store.expandedStepPlanGroupIds.contains(groupId),
+                                                    isActivelyStreamingTrailing: isActivelyStreamingTrailing
                                                 )
-                                            }
+                                            )
                                         case .toolGroup(let key, let summary, let expanded, let position):
                                             entries.append(.toolGroup(key, summary, expanded, position))
                                         case .evidenceStepRow(let groupId, let step, let position, let isLiveTail):
@@ -2508,6 +2507,7 @@ public struct CascadeChatViewController: View {
                                     hasher.combine(store.isForkingConversation)
                                     hasher.combine(assistantFooterEligibleStepIds.count)
                                     hasher.combine(store.expandedEvidenceGroupIds.count)
+                                    hasher.combine(store.collapsedLiveEvidenceGroupIds.count)
                                     hasher.combine(store.additionalEvidenceStepsByGroup)
                                     hasher.combine(store.expandedStepPlanGroupIds.count)
                                     hasher.combine(backgroundCount)
@@ -5947,6 +5947,8 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         case assistantRichEmbed
         case evidenceGroupHeader
         case evidenceStepRow
+        case evidenceShowMoreRow
+        case evidenceRailChrome
         case interactiveOrSpecial
         case chrome
     }
@@ -5957,8 +5959,12 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return .chrome
         case .evidenceGroupHeader:
             return .evidenceGroupHeader
-        case .toolGroup, .evidenceStepRow, .evidenceShowMoreRow, .evidenceLiveStatusRow, .evidenceWaitingRow:
+        case .evidenceStepRow:
             return .evidenceStepRow
+        case .evidenceShowMoreRow:
+            return .evidenceShowMoreRow
+        case .toolGroup, .evidenceLiveStatusRow, .evidenceWaitingRow:
+            return .evidenceRailChrome
         case .subagentWaiting, .queuedInlineSection:
             return .interactiveOrSpecial
         case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _):
@@ -6128,6 +6134,8 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         let assistantRichEmbedRegistration = makeRegistration()
         let evidenceHeaderRegistration = makeRegistration()
         let evidenceStepRegistration = makeRegistration()
+        let evidenceShowMoreRegistration = makeRegistration()
+        let evidenceRailChromeRegistration = makeRegistration()
         let interactiveSpecialRegistration = makeRegistration()
         let chromeRegistration = makeRegistration()
 
@@ -6145,6 +6153,10 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 registration = evidenceHeaderRegistration
             case .evidenceStepRow:
                 registration = evidenceStepRegistration
+            case .evidenceShowMoreRow:
+                registration = evidenceShowMoreRegistration
+            case .evidenceRailChrome:
+                registration = evidenceRailChromeRegistration
             case .interactiveOrSpecial:
                 registration = interactiveSpecialRegistration
             case .chrome:
@@ -6166,12 +6178,12 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         UICollectionViewCompositionalLayout { _, _ in
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0),
-                heightDimension: .estimated(120)
+                heightDimension: .estimated(44)
             )
             let item = NSCollectionLayoutItem(layoutSize: itemSize)
             let groupSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0),
-                heightDimension: .estimated(120)
+                heightDimension: .estimated(44)
             )
             let group = NSCollectionLayoutGroup.vertical(layoutSize: groupSize, subitems: [item])
             let section = NSCollectionLayoutSection(group: group)
@@ -6542,6 +6554,9 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         activeApplyConfiguredIds = { id in configuredIdsInApply.insert(id) }
         defer { activeApplyConfiguredIds = nil }
 
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         UIView.performWithoutAnimation {
             dataSource.apply(snapshot, animatingDifferences: false)
             // Guard against UIKit coalescing `reconfigureItems` on visible cells during a

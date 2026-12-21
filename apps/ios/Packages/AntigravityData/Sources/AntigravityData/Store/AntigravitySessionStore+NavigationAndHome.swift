@@ -670,6 +670,20 @@ extension AntigravitySessionStore {
         guard summary.status == .inProgress || summary.status == .pending else { return false }
         let hostId = summary.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveHost = (hostId?.isEmpty == false) ? hostId! : (summary.isCloud ? "cloud" : activeHost.instanceId)
+        // When KMP engine owns sync health, mirror Android's host-level stale/degraded check
+        // so Swift's inactive local ApprovalSyncCoordinator never strands Home rows on "Updated now · Syncing".
+        if kmpEngine != nil {
+            let resolvedKey = resolveReachableRelayInstance(
+                instanceId: effectiveHost,
+                hostname: summary.originHostName ?? ""
+            )?.uuid ?? effectiveHost
+            if let kmpState = kmpDisplayStatusByHost[resolvedKey] ?? kmpDisplayStatusByHost[effectiveHost] {
+                return kmpState == .stale || kmpState == .degraded
+            }
+            if isSummaryStreamHealthy && now.timeIntervalSince(lastBackendActivityAt) <= 30.0 {
+                return false
+            }
+        }
         let health = hostSyncHealthTracker.snapshot(hostId: effectiveHost)
         if health.syncState == .stale || health.syncState == .degraded {
             return true
@@ -707,12 +721,39 @@ extension AntigravitySessionStore {
         merged: inout CascadeSummary,
         incoming: CascadeSummary,
         stepCountAdvanced: Bool,
-        timestampAdvanced: Bool
+        timestampAdvanced: Bool,
+        fromAuthoritativeKmp: Bool = false
     ) {
         let cid = merged.cascadeId
+        let heldOutcome = holdAcknowledgedSummaryApproval(cascadeId: cid, summary: merged)
+        if heldOutcome.held {
+            merged = heldOutcome.summary
+            return
+        }
         let effectiveHost = merged.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines)
             ?? existing.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines)
             ?? (merged.isCloud || existing.isCloud ? "cloud" : activeHost.instanceId)
+        if fromAuthoritativeKmp {
+            let kmpClearedWaiting = incoming.status != .waiting
+                && incoming.status != .blocked
+                && incoming.pendingWaitingSteps.isEmpty
+                && (incoming.pendingInteractionTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            if kmpClearedWaiting {
+                stepConfirmedWaitingCascadeIds.remove(cid)
+                stepConfirmedWaitingCascadeIds.remove(existing.cascadeId)
+                approvalSyncCoordinator.reconcileAuthoritativeClearedSummary(
+                    hostId: effectiveHost,
+                    cascadeId: cid
+                )
+                if existing.cascadeId != cid {
+                    approvalSyncCoordinator.reconcileAuthoritativeClearedSummary(
+                        hostId: effectiveHost,
+                        cascadeId: existing.cascadeId
+                    )
+                }
+            }
+            return
+        }
         let isTrackedByCoordinator = approvalSyncCoordinator.hasPendingApproval(cascadeId: cid, hostId: effectiveHost)
             || approvalSyncCoordinator.hasPendingApproval(cascadeId: existing.cascadeId, hostId: effectiveHost)
         let isStepConfirmedWaiting = stepConfirmedWaitingCascadeIds.contains(cid)
@@ -2484,17 +2525,20 @@ extension AntigravitySessionStore {
                     merged: &copy,
                     incoming: remote,
                     stepCountAdvanced: remote.stepCount > existing.stepCount,
-                    timestampAdvanced: remote.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5
+                    timestampAdvanced: remote.updatedAt.timeIntervalSince(existing.updatedAt) > 0.5,
+                    fromAuthoritativeKmp: kmpEngine != nil
                 )
                 if let optimisticExpiry = optimisticActiveUntilByCascadeId[copy.cascadeId],
                    optimisticExpiry > now,
                    copy.status != .waiting && copy.status != .blocked && copy.status != .error {
                     copy.status = .inProgress
                 }
-                copy = approvalSyncCoordinator.projectSummaryWithTrackedApprovals(
-                    copy,
-                    hostId: copy.originInstanceUuid ?? (copy.isCloud ? "cloud" : activeHost.instanceId)
-                )
+                if kmpEngine == nil {
+                    copy = approvalSyncCoordinator.projectSummaryWithTrackedApprovals(
+                        copy,
+                        hostId: copy.originInstanceUuid ?? (copy.isCloud ? "cloud" : activeHost.instanceId)
+                    )
+                }
                 if hasNewActivity {
                     if activeRoute != .cascadeChat(copy.cascadeId) {
                         copy.isUnread = (copy.status != .inProgress && copy.status != .pending)

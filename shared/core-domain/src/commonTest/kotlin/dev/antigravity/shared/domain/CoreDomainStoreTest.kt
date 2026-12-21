@@ -10599,7 +10599,7 @@ class CoreDomainStoreTest {
                     "Resolved subagent waiting step must be cleared from chatStore",
                 )
                 assertEquals(
-                    CortexStepStatus.DONE,
+                    CortexStepStatus.IN_PROGRESS,
                     coordinator.syncState.value.summaries.first { it.cascadeId == "cas-parent-notif" }.status,
                 )
 

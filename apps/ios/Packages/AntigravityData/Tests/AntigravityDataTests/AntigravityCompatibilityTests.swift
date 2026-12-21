@@ -4509,6 +4509,132 @@ final class AntigravityCompatibilityTests: XCTestCase {
     }
 
     @MainActor
+    func testProdUiStrippedUpdateStepsAndHiddenStepRenderInfoRecoverChecklistAndNeverLeakEmptyRow() throws {
+        let cid = "cas-prod-ui-steps-ios"
+        let checklistMarkdown = """
+        - [x] Inspect build scripts
+        - [x] Update helper logic
+        - [>] Run unit tests
+        - [ ] Sync local artifacts
+        """
+
+        // 1. JSON PROD_UI update_steps (args stripped; only metadata.toolCall.name + stepRenderInfo)
+        let jsonProdUiSteps: JSONValue = .object([
+            "type": .string("CORTEX_STEP_TYPE_GENERIC"),
+            "status": .string("CORTEX_STEP_STATUS_DONE"),
+            "metadata": .object([
+                "toolCall": .object([
+                    "id": .string("call_1"),
+                    "name": .string("update_steps")
+                ])
+            ]),
+            "generic": .object([
+                "result": .object([
+                    "stepRenderInfo": .object([
+                        "title": .string("4 steps"),
+                        "markdown": .string(checklistMarkdown),
+                        "hidden": .bool(true)
+                    ])
+                ])
+            ])
+        ])
+        let decodedJsonSteps = try XCTUnwrap(AntigravityRPCClient.decodeJSONStep(jsonProdUiSteps, cascadeId: cid, fallbackIndex: 1))
+        XCTAssertEqual(decodedJsonSteps.type, .ephemeralMessage)
+        XCTAssertTrue(decodedJsonSteps.isInternalHousekeepingStep)
+        XCTAssertFalse(decodedJsonSteps.hasRenderableChatContent)
+        XCTAssertFalse(decodedJsonSteps.hasVisibleEvidenceRowContent)
+        XCTAssertNil(decodedJsonSteps.toolSummary)
+        XCTAssertEqual(decodedJsonSteps.stepPlan?.totalCount, 4)
+        XCTAssertEqual(decodedJsonSteps.stepPlan?.completedCount, 2)
+        XCTAssertEqual(decodedJsonSteps.stepPlan?.steps[2].status, .inProgress)
+        XCTAssertEqual(decodedJsonSteps.stepPlan?.steps[3].status, .pending)
+
+        // 2. JSON PROD_UI update_focus (args stripped; title carries focus text, hidden = true)
+        let jsonProdUiFocus: JSONValue = .object([
+            "type": .string("CORTEX_STEP_TYPE_GENERIC"),
+            "status": .string("CORTEX_STEP_STATUS_DONE"),
+            "metadata": .object([
+                "toolCall": .object(["name": .string("update_focus")])
+            ]),
+            "generic": .object([
+                "result": .object([
+                    "stepRenderInfo": .object([
+                        "title": .string("Inspecting build scripts"),
+                        "hidden": .bool(true)
+                    ])
+                ])
+            ])
+        ])
+        let decodedJsonFocus = try XCTUnwrap(AntigravityRPCClient.decodeJSONStep(jsonProdUiFocus, cascadeId: cid, fallbackIndex: 2))
+        XCTAssertEqual(decodedJsonFocus.type, .ephemeralMessage)
+        XCTAssertNil(decodedJsonFocus.toolSummary)
+        XCTAssertEqual(decodedJsonFocus.focusUpdate, "Inspecting build scripts")
+        XCTAssertFalse(decodedJsonFocus.hasVisibleEvidenceRowContent)
+
+        // 3. Control group: non-hidden generic step retains stepRenderInfo.title
+        let jsonVisibleGeneric: JSONValue = .object([
+            "type": .string("CORTEX_STEP_TYPE_GENERIC"),
+            "status": .string("CORTEX_STEP_STATUS_DONE"),
+            "generic": .object([
+                "result": .object([
+                    "stepRenderInfo": .object(["title": .string("Search workspace")])
+                ])
+            ])
+        ])
+        let decodedVisible = try XCTUnwrap(AntigravityRPCClient.decodeJSONStep(jsonVisibleGeneric, cascadeId: cid, fallbackIndex: 3))
+        XCTAssertEqual(decodedVisible.type, .generic)
+        XCTAssertEqual(decodedVisible.toolSummary, "Search workspace")
+
+        // 4. Binary Protobuf PROD_UI update_steps (f140 BEFORE f5 metadata to verify order independence)
+        var sriSteps = Data()
+        sriSteps.append(encodeStringField(1, string: "4 steps"))
+        sriSteps.append(encodeStringField(2, string: checklistMarkdown))
+        sriSteps.append(encodeVarintField(4, value: 1))
+        let genericSteps = encodeLengthField(2, payload: encodeLengthField(3, payload: sriSteps))
+        let metaSteps = encodeLengthField(4, payload: encodeStringField(2, string: "update_steps"))
+        var protoSteps = Data()
+        protoSteps.append(encodeVarintField(1, value: 132))
+        protoSteps.append(encodeVarintField(4, value: 3))
+        protoSteps.append(encodeLengthField(140, payload: genericSteps))
+        protoSteps.append(encodeLengthField(5, payload: metaSteps))
+
+        // 5. Binary Protobuf PROD_UI update_focus
+        var sriFocus = Data()
+        sriFocus.append(encodeStringField(1, string: "Running unit tests"))
+        sriFocus.append(encodeVarintField(4, value: 1))
+        let genericFocus = encodeLengthField(2, payload: encodeLengthField(3, payload: sriFocus))
+        let metaFocus = encodeLengthField(4, payload: encodeStringField(2, string: "update_focus"))
+        var protoFocus = Data()
+        protoFocus.append(encodeVarintField(1, value: 132))
+        protoFocus.append(encodeVarintField(4, value: 3))
+        protoFocus.append(encodeLengthField(5, payload: metaFocus))
+        protoFocus.append(encodeLengthField(140, payload: genericFocus))
+
+        var resp = Data()
+        resp.append(encodeLengthField(1, payload: protoSteps))
+        resp.append(encodeLengthField(1, payload: protoFocus))
+        let protoDecoded = ProtobufStepCodec.decodeStepsResponse(resp, cascadeId: cid)
+        XCTAssertEqual(protoDecoded.count, 2)
+        XCTAssertEqual(protoDecoded[0].type, .ephemeralMessage)
+        XCTAssertNil(protoDecoded[0].toolSummary)
+        XCTAssertEqual(protoDecoded[0].stepPlan?.totalCount, 4)
+        XCTAssertEqual(protoDecoded[0].stepPlan?.completedCount, 2)
+        XCTAssertEqual(protoDecoded[1].type, .ephemeralMessage)
+        XCTAssertNil(protoDecoded[1].toolSummary)
+        XCTAssertEqual(protoDecoded[1].focusUpdate, "Running unit tests")
+
+        // 6. Display projection: plan attaches to evidenceGroup metadata and leaks ZERO empty rail rows
+        let items = CascadeDisplayItem.buildDisplayItems(from: [decodedJsonSteps])
+        XCTAssertEqual(items.count, 1)
+        if case .evidenceGroup(_, let grouped, let meta) = items[0] {
+            XCTAssertTrue(grouped.isEmpty, "update_steps must not render as an empty '• 4 steps' row on the rail")
+            XCTAssertEqual(meta.stepPlan?.totalCount, 4)
+        } else {
+            XCTFail("Expected evidenceGroup with stepPlan metadata")
+        }
+    }
+
+    @MainActor
     func testDirectOnePlatformExtendedCloudOpsAndReconnectRaceGuard() async throws {
         func pbLen(_ field: Int, _ payload: Data) -> Data {
             var out = Data()

@@ -746,6 +746,71 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    public func createAutomation(
+        displayName: String,
+        prompt: String,
+        cronExpression: String,
+        projectSlug: String,
+        projectId: String?,
+        allProjects: Bool,
+        modelArg: String?,
+        description: String,
+        enableImmediately: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> AntigravityData.AutomationItem? {
+        do {
+            guard let kmpCreated = try await coordinator.createAutomationRemote(
+                displayName: displayName,
+                prompt: prompt,
+                cronExpression: cronExpression,
+                projectSlug: projectSlug,
+                projectId: projectId,
+                allProjects: allProjects,
+                modelArg: modelArg,
+                description: description,
+                enableImmediately: enableImmediately,
+                instanceUuidOverride: instanceUuidOverride
+            ) else {
+                return nil
+            }
+            return KmpModelConverters.toSwiftAutomation(kmpCreated)
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
+    public func triggerAutomationNow(
+        automationId: String,
+        instanceUuidOverride: String?
+    ) async throws -> Bool {
+        do {
+            let triggered = try await coordinator.triggerAutomationNowRemote(
+                automationId: automationId,
+                instanceUuidOverride: instanceUuidOverride
+            )
+            return triggered.boolValue
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
+    public func fetchSidecarRunRecords(
+        sidecarId: String,
+        instanceUuidOverride: String?
+    ) async throws -> [AntigravityData.AutomationRunRecord]? {
+        do {
+            guard let kmpRuns = try await coordinator.fetchSidecarRunRecords(
+                sidecarId: sidecarId,
+                instanceUuidOverride: instanceUuidOverride
+            ) else {
+                return nil
+            }
+            return kmpRuns.map(KmpModelConverters.toSwiftAutomationRunRecord)
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
     public func listCloudTriggerOptions() async throws -> AntigravityData.CloudTriggerAuthState? {
         do {
             guard let kmpState = try await coordinator.listCloudTriggerOptions() else {
@@ -1710,6 +1775,9 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public func chatDeliveryStateUpdatesStream() -> AsyncStream<AntigravityData.KmpChatDeliveryStateSnapshot> { AsyncStream { $0.finish() } }
     public func listAutomations(includeAllOnlineLocalHosts: Bool) async throws -> [AntigravityData.AutomationItem]? { nil }
     public func listAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> [AntigravityData.AutomationItem]? { nil }
+    public func createAutomation(displayName: String, prompt: String, cronExpression: String, projectSlug: String, projectId: String?, allProjects: Bool, modelArg: String?, description: String, enableImmediately: Bool, instanceUuidOverride: String?) async throws -> AntigravityData.AutomationItem? { nil }
+    public func triggerAutomationNow(automationId: String, instanceUuidOverride: String?) async throws -> Bool { false }
+    public func fetchSidecarRunRecords(sidecarId: String, instanceUuidOverride: String?) async throws -> [AntigravityData.AutomationRunRecord]? { nil }
     public func listCloudTriggerOptions() async throws -> AntigravityData.CloudTriggerAuthState? { nil }
     public func renewCloudTriggerCredentials(triggerIds: [String]) async throws -> AntigravityData.CloudTriggerRenewCredentialsResult? { nil }
     public func switchToRelayInstance(_ instance: AntigravityData.RelayInstanceInfo) async throws {}

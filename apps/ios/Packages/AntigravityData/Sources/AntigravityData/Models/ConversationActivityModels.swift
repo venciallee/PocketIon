@@ -10,13 +10,46 @@ public enum ConversationActivityTab: String, ResilientStringEnum, CaseIterable {
     public static var unknownFallback: ConversationActivityTab { .tasks }
 }
 
-public enum ActivityTaskKind: String, ResilientStringEnum {
+public enum ActivityTaskKind: String, ResilientStringEnum, CaseIterable {
     case shell
     case subagent
     case workflow
     case background
 
     public static var unknownFallback: ActivityTaskKind { .background }
+
+    /// Canonical SF Symbol representing this background task category.
+    public var symbolName: String {
+        switch self {
+        case .shell:
+            return "terminal.fill"
+        case .subagent:
+            return "sparkles"
+        case .workflow:
+            return "arrow.triangle.branch"
+        case .background:
+            return "bolt.fill"
+        }
+    }
+}
+
+/// Pure-Swift semantic accent slot for background task lead badges (maps 1:1 to `PocketIonAccentSlot` in UI).
+public enum ActivityTaskBadgeSlot: String, Sendable, Equatable, Hashable, CaseIterable {
+    case amber
+    case ionBlue
+    case coral
+    case emerald
+}
+
+/// Resolved SF Symbol and semantic accent slot for a Background Tasks list row's leading capsule badge.
+public struct ActivityTaskLeadBadge: Sendable, Equatable, Hashable {
+    public let systemName: String
+    public let slot: ActivityTaskBadgeSlot
+
+    public init(systemName: String, slot: ActivityTaskBadgeSlot) {
+        self.systemName = systemName
+        self.slot = slot
+    }
 }
 
 /// Unified, human-readable item rendered in the Background Tasks list and
@@ -82,6 +115,20 @@ public struct ConversationActivityTask: Codable, Sendable, Equatable, Hashable, 
 
     public var isFinished: Bool {
         !isWaiting && !isRunning
+    }
+
+    /// Semantic capsule icon badge for this task row across waiting, running, error, and completed states.
+    public var leadBadge: ActivityTaskLeadBadge {
+        if isWaiting {
+            return ActivityTaskLeadBadge(systemName: kind.symbolName, slot: .amber)
+        }
+        if isRunning {
+            return ActivityTaskLeadBadge(systemName: kind.symbolName, slot: .ionBlue)
+        }
+        if status == .error {
+            return ActivityTaskLeadBadge(systemName: "xmark", slot: .coral)
+        }
+        return ActivityTaskLeadBadge(systemName: "checkmark", slot: .emerald)
     }
 
     public func kindDisplayTitle(for language: AppLanguage) -> String {

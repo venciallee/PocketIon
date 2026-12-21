@@ -873,9 +873,7 @@ fun AutomationsScreen(
                                         onOpenDetail = { onOpenAutomationDetail(item.id) },
                                         onRunNow = {
                                             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                coordinator.notifyUserTaskDispatched()
-                                                val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-                                                coordinator.workspaceStore.runAutomationNow(client = rpc, automationId = item.id)
+                                                coordinator.runAutomationNow(automationId = item.id)
                                             }
                                         },
                                         onOpenOverflow = { expandedMenuAutomationId = item.id },
@@ -1793,9 +1791,7 @@ fun AutomationDetailScreen(
                         size = PocketIonButtonSize.SMALL_40,
                         onClick = {
                             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                coordinator.notifyUserTaskDispatched()
-                                val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-                                coordinator.workspaceStore.runAutomationNow(client = rpc, automationId = automation.id)
+                                coordinator.runAutomationNow(automationId = automation.id)
                             }
                         },
                         modifier = Modifier.testTag("btn-automation-run-now"),
@@ -2019,9 +2015,7 @@ fun AutomationDetailScreen(
                                             size = PocketIonButtonSize.SMALL_40,
                                             onClick = {
                                                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                    val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-                                                    coordinator.workspaceStore.retryAutomationRun(
-                                                        client = rpc,
+                                                    coordinator.retryAutomationRun(
                                                         automationId = automation.id,
                                                         runId = run.id,
                                                     )

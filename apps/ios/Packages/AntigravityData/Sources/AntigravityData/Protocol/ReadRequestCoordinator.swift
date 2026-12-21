@@ -195,6 +195,8 @@ public enum ReadRequestPolicy: Sendable {
         "CreateTrigger",
         "DeleteTrigger",
         "UpdateTrigger",
+        "RunTrigger",
+        "ManageSidecar",
         "DeleteWorkflow",
         "JetboxWriteState",
         "UpdatePermissionSettings",

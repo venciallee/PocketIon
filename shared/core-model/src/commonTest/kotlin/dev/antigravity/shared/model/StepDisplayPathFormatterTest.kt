@@ -347,12 +347,22 @@ class StepDisplayPathFormatterTest {
             autoExpandTrailingRunning = true,
         )
         val showMore = rows[1] as CascadeTimelineRow.EvidenceShowMoreRow
-        assertEquals(4, showMore.remainingCount)
+        assertEquals(9, showMore.remainingCount)
         assertEquals(EvidenceRowPosition.FIRST, showMore.position)
         val tail = rows.last() as CascadeTimelineRow.EvidenceStepRow
         assertEquals(12, tail.step.stepIndex)
         assertEquals(EvidenceRowPosition.LAST, tail.position)
         assertTrue(tail.isLiveTail)
+        // Collapsing a running rail keeps ONLY the header (so users can collapse/re-expand live runs)
+        val collapsedRunning = CascadeTimelineRow.flatten(
+            items = items,
+            expandedEvidenceGroupIds = emptySet(),
+            initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
+            autoExpandTrailingRunning = true,
+            collapsedLiveEvidenceGroupIds = setOf(items[0].id),
+        )
+        assertEquals(1, collapsedRunning.size)
+        assertFalse((collapsedRunning[0] as CascadeTimelineRow.EvidenceGroupHeader).isExpanded)
 
         val waitingStep = CascadeStep(
             cascadeId = "cas-rail",
