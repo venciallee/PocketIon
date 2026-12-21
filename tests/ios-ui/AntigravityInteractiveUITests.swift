@@ -3908,8 +3908,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.pickPhotos].exists)
         XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.attachDeviceFile].exists)
         XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.mentions].exists)
-        // v2 UE board `v2-ios-sheet-context` (#482) dropped the Actions row from the iOS `+` menu; `/` is typed in the composer.
-        XCTAssertFalse(app.buttons[PocketIonAccessibilityID.AddContext.actions].exists, "iOS Add Context menu no longer has an Actions row")
+        // #685 restored the Actions row in the iOS `+` menu (Android parity); it seeds `/` in the composer.
+        XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.actions].exists, "iOS Add Context menu must show the Actions row")
         XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.browser].exists)
         XCTAssertFalse(app.buttons[PocketIonAccessibilityID.AddContext.files].exists, "Cloud Add Context must hide Desktop Files")
         XCTAssertFalse(app.buttons[PocketIonAccessibilityID.AddContext.folder].exists, "Cloud Add Context must hide Desktop Folder")
@@ -3933,8 +3933,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.files].exists)
         XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.folder].exists)
         XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.mentions].exists)
-        // v2 UE board `v2-ios-sheet-context` (#482) dropped the Actions row from the iOS `+` menu; `/` is typed in the composer.
-        XCTAssertFalse(app.buttons[PocketIonAccessibilityID.AddContext.actions].exists, "iOS Add Context menu no longer has an Actions row")
+        // #685 restored the Actions row in the iOS `+` menu (Android parity); it seeds `/` in the composer.
+        XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.actions].exists, "iOS Add Context menu must show the Actions row")
         XCTAssertTrue(app.buttons[PocketIonAccessibilityID.AddContext.browser].exists)
         XCTAssertFalse(
             app.buttons[PocketIonAccessibilityID.AddContext.drive].exists,
@@ -4361,7 +4361,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
         // 2. Transition Offline -> Online while the menu remains open ("Mac · Offline" -> "Mac").
         server.setSimulatedOffline(false)
         XCTAssertTrue(
-            waitUntilCondition(timeout: 15) { (hostPill.value as? String) == "Online" },
+            // Reconnect waits on the offline probe backoff; this test asserts menu anchoring, not recovery latency.
+            waitUntilCondition(timeout: 30) { (hostPill.value as? String) == "Online" },
             "Host switcher pill must recover to Online while menu is open"
         )
         let recoveredFrame = allHostsOption.frame
