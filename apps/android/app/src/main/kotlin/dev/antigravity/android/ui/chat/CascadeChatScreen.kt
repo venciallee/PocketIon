@@ -4033,8 +4033,7 @@ fun CascadeChatScreen(
                         last.id
                     }
                 }
-                val isTrailingAutoRailActive = isCascadeStreaming ||
-                    (coordinator.isVerificationMode && (displayItems.lastOrNull() as? CascadeDisplayItem.EvidenceGroup)?.isRunningWork == true)
+                val isTrailingAutoRailActive = false
                 val trailingDockedWaitingForRail = pendingWaitingStep?.takeIf { waiting ->
                     val req = waiting.effectiveRequestedInteraction
                     req != null &&
@@ -5288,7 +5287,6 @@ fun CascadeChatScreen(
                                         }
                                         coordinator.chatStore.toggleEvidenceGroupExpanded(
                                             group.id,
-                                            isAutoExpanded = row.isTrailingItem && isGroupStreaming && trailingDockedWaitingForRail == null,
                                         )
                                     },
                                     onTogglePlan = { coordinator.chatStore.toggleStepPlanExpanded(group.id) },

@@ -3662,8 +3662,8 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
 
             case .evidenceGroup(let groupId, let steps, let metadata):
                 let isAutoRail = isTrailing
-                    && ((autoExpandTrailingRunning && !collapsedLiveEvidenceGroupIds.contains(groupId))
-                        || trailingWaitingStep != nil)
+                    && autoExpandTrailingRunning
+                    && !collapsedLiveEvidenceGroupIds.contains(groupId)
                 let wantsRows = isAutoRail || expandedEvidenceGroupIds.contains(groupId)
                 let active = steps.last { ($0.status == .inProgress || $0.status == .pending) && $0.hasVisibleEvidenceRowContent }
                 let currentStep = active ?? steps.last(where: \.hasVisibleEvidenceRowContent)
@@ -3724,7 +3724,6 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                             let isSubagentRun = step.type == .subagentInvocation || step.subagent != nil
                             let webGroup = step.executionId != nil
                             let isCurrentLiveTail = isTrailing
-                                && autoExpandTrailingRunning
                                 && trailingWaitingStep == nil
                                 && idx == total - 1
                                 && (step.status == .inProgress || step.status == .pending)
@@ -3749,7 +3748,6 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                                         (webGroup || visibleSteps[end].isExploration) {
                                     let nextStep = visibleSteps[end]
                                     let isNextLiveTail = isTrailing
-                                        && autoExpandTrailingRunning
                                         && trailingWaitingStep == nil
                                         && end == total - 1
                                         && (nextStep.status == .inProgress || nextStep.status == .pending)
@@ -3774,7 +3772,6 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                         }
                         guard open else { continue }
                         let isLiveStep = isTrailing
-                            && autoExpandTrailingRunning
                             && trailingWaitingStep == nil
                             && idx == total - 1
                             && (step.status == .inProgress || step.status == .pending)

@@ -3889,8 +3889,8 @@ public sealed interface CascadeTimelineRow {
 
                     is CascadeDisplayItem.EvidenceGroup -> {
                         val isAutoRail = isTrailing &&
-                            ((autoExpandTrailingRunning && item.id !in collapsedLiveEvidenceGroupIds) ||
-                                trailingWaitingStep != null)
+                            autoExpandTrailingRunning &&
+                            item.id !in collapsedLiveEvidenceGroupIds
                         val isExpanded = (isAutoRail || item.id in expandedEvidenceGroupIds) &&
                             (item.steps.isNotEmpty() || (isTrailing && trailingWaitingStep != null))
                         out.add(
@@ -3916,7 +3916,6 @@ public sealed interface CascadeTimelineRow {
                                     val isSubagentRun = first.type == CortexStepType.SUBAGENT_INVOCATION || first.subagent != null
                                     val webGroup = first.executionId != null
                                     val isCurrentLiveTail = isTrailing &&
-                                        autoExpandTrailingRunning &&
                                         trailingWaitingStep == null &&
                                         idx == total - 1 &&
                                         (first.status == CortexStepStatus.IN_PROGRESS || first.status == CortexStepStatus.PENDING)
@@ -3948,7 +3947,6 @@ public sealed interface CascadeTimelineRow {
                                         while (end < total) {
                                             val next = item.steps[end]
                                             val isNextLiveTail = isTrailing &&
-                                                autoExpandTrailingRunning &&
                                                 trailingWaitingStep == null &&
                                                 end == total - 1 &&
                                                 (next.status == CortexStepStatus.IN_PROGRESS || next.status == CortexStepStatus.PENDING)
@@ -3983,7 +3981,6 @@ public sealed interface CascadeTimelineRow {
                                 if (!open) continue
                                 val step = item.steps[idx]
                                 val isLiveStep = isTrailing &&
-                                    autoExpandTrailingRunning &&
                                     trailingWaitingStep == null &&
                                     idx == total - 1 &&
                                     (step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING)

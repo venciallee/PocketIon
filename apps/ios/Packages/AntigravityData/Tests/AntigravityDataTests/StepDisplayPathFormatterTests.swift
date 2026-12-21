@@ -367,9 +367,24 @@ final class StepDisplayPathFormatterTests: XCTestCase {
             runCommand: RunCommandPayload(commandId: "c-13", commandLine: "vegeta attack -rate=2000/s", cwd: "/tmp/wt"),
             requestedInteraction: RequestedInteraction(kind: .runCommand)
         )
-        let waitingRows = CascadeTimelineRow.flatten(
+        // Default collapsed waiting turn keeps rail collapsed and shows standalone waiting row
+        let collapsedWaitingRows = CascadeTimelineRow.flatten(
             items: items,
             expandedEvidenceGroupIds: [],
+            initialExpandedStepLimit: CascadeTimelineRow.defaultInitialExpandedStepLimit,
+            autoExpandTrailingRunning: false,
+            trailingWaitingStep: waitingStep
+        )
+        guard case .evidenceWaitingRow(_, let standaloneWait, let standaloneWaitPos) = collapsedWaitingRows.last else {
+            return XCTFail("Expected standalone waiting row when group is collapsed")
+        }
+        XCTAssertEqual(standaloneWait.stepIndex, 13)
+        XCTAssertEqual(standaloneWaitPos, .only)
+
+        // Expanded waiting turn attaches waiting row at end of rail
+        let waitingRows = CascadeTimelineRow.flatten(
+            items: items,
+            expandedEvidenceGroupIds: [items[0].id],
             initialExpandedStepLimit: CascadeTimelineRow.defaultInitialExpandedStepLimit,
             autoExpandTrailingRunning: false,
             trailingWaitingStep: waitingStep

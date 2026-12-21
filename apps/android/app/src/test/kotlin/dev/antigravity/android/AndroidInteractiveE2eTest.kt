@@ -3219,7 +3219,11 @@ class AndroidInteractiveE2eTest {
 
         val header = "row-running-step-$cid-group-1"
         val earlier = "row-worked-for-show-more-$cid-group-1"
-        // Steps v4: running turns show the newest 3 steps open on the rail with "97 earlier steps ›" at top.
+        // Running turns start collapsed by default; tapping the live header reveals the newest 3 steps + "97 earlier steps ›".
+        composeRule.onNodeWithTag(earlier, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(header))
+        composeRule.onNodeWithTag(header, useUnmergedTree = true).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(earlier))
         composeRule.onNodeWithText("97 earlier steps", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag(earlier, useUnmergedTree = true).performClick()
@@ -7253,9 +7257,12 @@ class AndroidInteractiveE2eTest {
         // Historical 94m-old zombie IN_PROGRESS thought step before trailing evidence must NEVER render stuck Thinking timer
         composeRule.onNodeWithText("Thinking ·", substring = true, useUnmergedTree = true).assertDoesNotExist()
         val header = "row-running-step-cas-rate-limiter-group-199"
-        // Steps v4: running turns show the newest 8 steps open on the rail with zero standalone cards.
+        // Running turns start collapsed into a single live header row; tapping expands the newest 3 steps cleanly.
         composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(header))
         composeRule.onNodeWithTag(header, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Cached generic tool query", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag(header, useUnmergedTree = true).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasText("Cached generic tool query", substring = true))
 
         composeRule.onNodeWithText("Kotlin multiplatform coroutine cancellation guide", useUnmergedTree = true).assertIsDisplayed()
@@ -11994,13 +12001,17 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithText("0:01", useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("0:00", useUnmergedTree = true).assertDoesNotExist()
 
-            // Steps v4: running rail shows newest 8 steps + earlier-steps fold row + tabular clock (MM:SS) on live tail.
-            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("row-worked-for-show-more-$cid-group-1"))
-            composeRule.onNodeWithText("earlier steps", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            // Running turns stay collapsed by default with single live header + tabular clock (MM:SS);
+            // tapping expands the newest 3 steps + earlier-steps fold row on demand.
+            composeRule.onNodeWithTag("row-worked-for-show-more-$cid-group-1", useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("row-running-step-$cid-group-1"))
             composeRule.onNodeWithTag("row-running-step-$cid-group-1", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithTag("chat-live-turn-clock", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("11:", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("row-running-step-$cid-group-1", useUnmergedTree = true).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("row-worked-for-show-more-$cid-group-1"))
+            composeRule.onNodeWithText("earlier steps", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
             // 3. Settling into DONE folds into "Worked for 11m 29s · <top 2 counts>" without legacy "19 steps · 3 files"
             val doneSteps = runningSteps.map { it.copy(status = CortexStepStatus.DONE) }
