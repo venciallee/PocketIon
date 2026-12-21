@@ -148,17 +148,26 @@ public struct WatchArtifactSummaryView: View {
     }
 
     private var bottomActionDock: some View {
-        WatchBottomActionDock {
+        let link = store.linkState(for: session)
+        return WatchBottomActionDock {
             if artifact.primaryAction == .proceed {
-                WatchPrimaryCTAButton(
-                    isProceeded ? "Proceeding" : "Proceed",
-                    isConfirmed: isProceeded,
-                    enableDoubleTap: false,
-                    accessibilityId: "watch.artifact.proceed"
-                ) {
-                    store.proceedPlan(cascadeId: cascadeId, artifact: artifact)
+                if link.isBlockedForApproval {
+                    WatchLockedApprovalDock(
+                        linkState: link,
+                        buttonTitle: "Proceed",
+                        accessibilityId: "watch.artifact.proceed"
+                    )
+                } else {
+                    WatchPrimaryCTAButton(
+                        isProceeded ? "Proceeding" : "Proceed",
+                        isConfirmed: isProceeded,
+                        enableDoubleTap: false,
+                        accessibilityId: "watch.artifact.proceed"
+                    ) {
+                        store.proceedPlan(cascadeId: cascadeId, artifact: artifact)
+                    }
+                    .watchPrimaryDoubleTap(enabled: !isProceeded)
                 }
-                .watchPrimaryDoubleTap(enabled: !isProceeded)
             } else {
                 WatchPrimaryCTAButton(
                     "See changes",

@@ -88,6 +88,12 @@ public struct WatchComplicationEntry: TimelineEntry {
         max(1, waitingCount + runningSessions.count)
     }
 
+    /// True when the paired iPhone explicitly reported no internet connectivity.
+    public var isPhoneNoNetwork: Bool {
+        guard !isPreview, let snapshot else { return false }
+        return !snapshot.phoneOnline && !snapshot.devices.isEmpty
+    }
+
     /// True when the paired host is explicitly reported offline (`143`: grey ring + "<host> offline · 4m").
     public var isHostOffline: Bool {
         guard !isPreview, let snapshot else { return false }
@@ -351,6 +357,9 @@ private struct StatusComplicationView: View {
         switch visualState {
         case .offline:
             let age = entry.relativeAgeLabel(isZh: isZh)
+            if entry.isPhoneNoNetwork {
+                return t("No network · \(age)", "无网络 · \(age)")
+            }
             return t("\(hostName) offline · \(age)", "\(hostName) 离线 · \(age)")
         case .stale:
             return t("Not live · Tap to check", "未实时同步 · 点击查看")
@@ -482,7 +491,7 @@ private struct StatusComplicationView: View {
     private var cornerLabelText: String {
         switch visualState {
         case .offline:
-            return t("Offline", "离线")
+            return entry.isPhoneNoNetwork ? t("No network", "无网络") : t("Offline", "离线")
         case .stale:
             return t("Tap to check", "点击查看")
         case .needsApproval:
@@ -509,7 +518,11 @@ private struct StatusComplicationView: View {
         switch visualState {
         case .offline:
             let age = entry.relativeAgeLabel(isZh: isZh)
-            Label(t("\(hostName) offline · \(age)", "\(hostName) 离线 · \(age)"), systemImage: "terminal")
+            if entry.isPhoneNoNetwork {
+                Label(t("No network · \(age)", "无网络 · \(age)"), systemImage: "wifi.slash")
+            } else {
+                Label(t("\(hostName) offline · \(age)", "\(hostName) 离线 · \(age)"), systemImage: "terminal")
+            }
         case .stale:
             let staleCount = entry.staleTaskCount
             let label = staleCount == 1

@@ -21,6 +21,8 @@ import WatchConnectivity
 /// `Always allow` / guarded spoken `Yes / No`).
 public struct WatchApprovalNotificationView: View {
     public let approval: WatchPendingApproval
+    public var linkState: WatchLinkState
+    public var snapshotGeneratedAt: Date?
     public var isVoiceConfirmListening: Bool
     public var voiceConfirmCountdownSeconds: Double
     public var allowsTapToApprove: Bool
@@ -38,6 +40,8 @@ public struct WatchApprovalNotificationView: View {
 
     public init(
         approval: WatchPendingApproval,
+        linkState: WatchLinkState = .ok,
+        snapshotGeneratedAt: Date? = nil,
         isVoiceConfirmListening: Bool = false,
         voiceConfirmCountdownSeconds: Double = 0,
         allowsTapToApprove: Bool? = nil,
@@ -51,6 +55,8 @@ public struct WatchApprovalNotificationView: View {
         onCancelVoiceCountdown: (@MainActor () -> Void)? = nil
     ) {
         self.approval = approval
+        self.linkState = linkState
+        self.snapshotGeneratedAt = snapshotGeneratedAt
         self.isVoiceConfirmListening = isVoiceConfirmListening
         self.voiceConfirmCountdownSeconds = voiceConfirmCountdownSeconds
         self.allowsTapToApprove = allowsTapToApprove ?? Self.detectVerificationTapFallback()
@@ -89,11 +95,25 @@ public struct WatchApprovalNotificationView: View {
     }
 
     private var showsAlwaysAllow: Bool {
-        approval.allowsAlwaysAllow && onAlwaysAllow != nil
+        !linkState.isBlockedForApproval && approval.allowsAlwaysAllow && onAlwaysAllow != nil
     }
 
     private var showsVoiceConfirm: Bool {
-        approval.allowsVoiceConfirmation && onStartVoiceConfirm != nil
+        !linkState.isBlockedForApproval && approval.allowsVoiceConfirmation && onStartVoiceConfirm != nil
+    }
+
+    private var displayedAgeLabel: String {
+        if !linkState.isOk, approval.relativeTimeLabel.lowercased() == "now", let generatedAt = snapshotGeneratedAt {
+            let synthetic = WatchCompanionSnapshot(
+                generatedAt: generatedAt,
+                activeDeviceId: "",
+                activeDeviceName: "",
+                devices: [],
+                sessions: []
+            )
+            return synthetic.cachedAgeLabel(fallbackMinutesForFixture: 12)
+        }
+        return approval.relativeTimeLabel
     }
 
     private var riskTone: WatchIconTone {
@@ -169,48 +189,58 @@ public struct WatchApprovalNotificationView: View {
                 .foregroundStyle(WatchTheme.v2InkSecondary)
                 .lineLimit(1)
             Spacer(minLength: WatchSpacing.xs)
-            Text(approval.relativeTimeLabel)
+            Text(displayedAgeLabel)
                 .font(WatchTypography.meta)
                 .foregroundStyle(WatchTheme.v2InkSecondary)
                 .lineLimit(1)
         }
     }
 
+    @ViewBuilder
     private var bottomHoldDock: some View {
-        VStack(spacing: WatchMetrics.bottomActionGap) {
-            HStack(spacing: WatchMetrics.secondaryActionGap) {
-                WatchSecondaryTextAction(
-                    "Deny",
-                    accessibilityId: "watch.approval.deny"
-                ) {
-                    onDeny()
-                }
-
-                WatchSecondaryTextAction(
-                    "On iPhone",
-                    systemName: "iphone",
-                    accessibilityId: "watch.approval.openOnPhone"
-                ) {
-                    if let onOpenOnPhone {
-                        onOpenOnPhone()
-                    } else {
-                        environmentOpenOnPhone?()
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity)
-
-            WatchHoldToConfirmButton(
-                "Hold to allow",
-                systemName: "checkmark",
-                holdDuration: WatchMetrics.holdConfirmDuration,
-                isEnabled: true,
-                allowsTapCompletion: allowsTapToApprove,
-                previewProgress: previewHoldProgress,
-                accessibilityId: "watch.approval.allow",
-                onConfirm: onAllow
+        if linkState.isBlockedForApproval {
+            WatchLockedApprovalDock(
+                linkState: linkState,
+                buttonTitle: "Hold to allow",
+                accessibilityId: "watch.approval.allow"
             )
             .padding(.horizontal, WatchSpacing.xxs)
+        } else {
+            VStack(spacing: WatchMetrics.bottomActionGap) {
+                HStack(spacing: WatchMetrics.secondaryActionGap) {
+                    WatchSecondaryTextAction(
+                        "Deny",
+                        accessibilityId: "watch.approval.deny"
+                    ) {
+                        onDeny()
+                    }
+
+                    WatchSecondaryTextAction(
+                        "On iPhone",
+                        systemName: "iphone",
+                        accessibilityId: "watch.approval.openOnPhone"
+                    ) {
+                        if let onOpenOnPhone {
+                            onOpenOnPhone()
+                        } else {
+                            environmentOpenOnPhone?()
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+
+                WatchHoldToConfirmButton(
+                    "Hold to allow",
+                    systemName: "checkmark",
+                    holdDuration: WatchMetrics.holdConfirmDuration,
+                    isEnabled: true,
+                    allowsTapCompletion: allowsTapToApprove,
+                    previewProgress: previewHoldProgress,
+                    accessibilityId: "watch.approval.allow",
+                    onConfirm: onAllow
+                )
+                .padding(.horizontal, WatchSpacing.xxs)
+            }
         }
     }
 
@@ -474,6 +504,7 @@ public enum WatchApprovalResolutionOutcome: String, Sendable, Equatable {
 @Observable
 public final class WatchApprovalNotificationState {
     public var approval: WatchPendingApproval
+    public var linkState: WatchLinkState = .ok
     public var isReplyingByVoice: Bool = false
     public var replyText: String = ""
     public var statusMessage: String? = nil
@@ -521,6 +552,7 @@ public struct WatchApprovalNotificationSceneView: View {
             } else {
                 WatchApprovalNotificationView(
                     approval: state.approval,
+                    linkState: state.linkState,
                     onAllow: onAllow,
                     onAlwaysAllow: state.approval.allowsAlwaysAllow ? onAlwaysAllow : nil,
                     onDeny: onDeny,
@@ -663,6 +695,10 @@ private final class WatchNotificationSessionFallbackDelegate: NSObject, WCSessio
     ) {
         guard activationState == .activated else { return }
         for data in drainPayloads() {
+            guard let command = WatchConnectivityCodec.decodeCommand(from: data),
+                  !command.kind.requiresLivePathOnly else {
+                continue
+            }
             let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
             if session.isReachable {
                 session.sendMessage(payload, replyHandler: nil) { _ in
@@ -693,18 +729,27 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
                 Self.performWristVerifiedApproval(state: state, scope: .always)
             },
             onDeny: { [state] in
-                guard state.resolvedOutcome == nil else { return }
+                guard !state.isAuthorizing, state.resolvedOutcome == nil else { return }
                 let approval = state.approval
-                WatchHaptics.click()
-                state.statusMessage = "Denied"
-                state.resolvedOutcome = .denied
-                Self.dispatchNotificationCommand(
-                    WatchRemoteCommand(
-                        kind: .denyCommand,
-                        cascadeId: approval.cascadeId,
-                        stepIndex: approval.stepIndex
+                state.isAuthorizing = true
+                Task { @MainActor in
+                    defer { state.isAuthorizing = false }
+                    let ack = await Self.dispatchLiveApprovalCommand(
+                        WatchRemoteCommand(
+                            kind: .denyCommand,
+                            cascadeId: approval.cascadeId,
+                            stepIndex: approval.stepIndex
+                        )
                     )
-                )
+                    guard ack.accepted else {
+                        WatchHaptics.failure()
+                        state.statusMessage = ack.reason ?? "Not sent · Try again"
+                        return
+                    }
+                    WatchHaptics.click()
+                    state.statusMessage = "Denied"
+                    state.resolvedOutcome = .denied
+                }
             },
             onOpenOnPhone: { [state] in
                 guard state.resolvedOutcome == nil else { return }
@@ -758,10 +803,7 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
                 state.statusMessage = "Unlock Watch on wrist to approve"
                 return
             }
-            WatchHaptics.success()
-            state.statusMessage = scope == .always ? "Always allowed" : "Allowed"
-            state.resolvedOutcome = scope == .always ? .alwaysAllowed : .allowed
-            Self.dispatchNotificationCommand(
+            let ack = await Self.dispatchLiveApprovalCommand(
                 WatchRemoteCommand(
                     kind: .approveCommand,
                     cascadeId: approval.cascadeId,
@@ -770,6 +812,14 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
                     wristVerified: true
                 )
             )
+            guard ack.accepted else {
+                WatchHaptics.failure()
+                state.statusMessage = ack.reason ?? "Not sent · Try again"
+                return
+            }
+            WatchHaptics.success()
+            state.statusMessage = scope == .always ? "Always allowed" : "Allowed"
+            state.resolvedOutcome = scope == .always ? .alwaysAllowed : .allowed
         }
     }
 
@@ -782,10 +832,61 @@ public final class WatchApprovalNotificationController: WKUserNotificationHostin
             state.statusMessage = nil
             state.resolvedOutcome = nil
         }
+        #if canImport(WatchConnectivity)
+        if WCSession.isSupported() {
+            let session = WCSession.default
+            if session.activationState != .activated {
+                session.activate()
+            }
+            let cachedSnap = WatchConnectivityCodec.decodeSnapshotPayload(session.receivedApplicationContext)
+            state.linkState = WatchLinkState.resolve(
+                isPhoneReachable: session.isReachable,
+                phoneOnline: cachedSnap?.phoneOnline ?? true,
+                hostOnline: cachedSnap?.activeDeviceOnline ?? true,
+                hostName: cachedSnap?.activeDeviceName ?? "Host"
+            )
+        }
+        #endif
+    }
+
+    /// Sends approval-class commands over live `sendMessage` with a reply handler ONLY. Never queues via `transferUserInfo`.
+    private static func dispatchLiveApprovalCommand(_ command: WatchRemoteCommand) async -> WatchCommandAck {
+        #if canImport(WatchConnectivity)
+        guard WCSession.isSupported(),
+              let data = WatchConnectivityCodec.encodeCommand(command) else {
+            return WatchCommandAck(accepted: false, reason: "Needs iPhone to approve")
+        }
+        let session = WCSession.default
+        if session.activationState != .activated {
+            session.activate()
+            for _ in 0..<10 {
+                if session.activationState == .activated { break }
+                try? await Task.sleep(for: .milliseconds(120))
+            }
+        }
+        guard session.activationState == .activated, session.isReachable else {
+            return WatchCommandAck(accepted: false, reason: "Needs iPhone to approve")
+        }
+        let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
+        return await withCheckedContinuation { continuation in
+            session.sendMessage(
+                payload,
+                replyHandler: { reply in
+                    continuation.resume(returning: WatchConnectivityCodec.decodeCommandAckPayload(reply))
+                },
+                errorHandler: { _ in
+                    continuation.resume(returning: WatchCommandAck(accepted: false, reason: "Not sent · Try again"))
+                }
+            )
+        }
+        #else
+        return WatchCommandAck(accepted: false, reason: "Needs iPhone to approve")
+        #endif
     }
 
     private static func dispatchNotificationCommand(_ command: WatchRemoteCommand) {
         #if canImport(WatchConnectivity)
+        guard !command.kind.requiresLivePathOnly else { return }
         guard WCSession.isSupported(),
               let data = WatchConnectivityCodec.encodeCommand(command) else { return }
         let session = WCSession.default

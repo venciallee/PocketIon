@@ -664,12 +664,24 @@ private struct WatchHostConnectivitySyncModifier: ViewModifier {
             .onChange(of: store.isDeviceNetworkReachable) { _, _ in
                 guard !isVerifyMode else { return }
                 LiveActivityCoordinator.shared.sync(with: store)
-                WatchConnectivityBridge.shared.sync(with: store)
+                WatchConnectivityBridge.shared.sync(with: store, immediate: true)
             }
             .onChange(of: store.hasPairedBackend) { _, _ in
                 guard !isVerifyMode else { return }
                 LiveActivityCoordinator.shared.sync(with: store)
                 WatchConnectivityBridge.shared.sync(with: store)
+            }
+            .onChange(of: store.retryingOutboxByCascadeId.count) { _, _ in
+                guard !isVerifyMode else { return }
+                WatchConnectivityBridge.shared.sync(with: store)
+            }
+            .onChange(of: store.lastFailedSendByCascadeId.count) { _, _ in
+                guard !isVerifyMode else { return }
+                WatchConnectivityBridge.shared.sync(with: store, immediate: true)
+            }
+            .onChange(of: store.approvalFailureByKey.count) { _, _ in
+                guard !isVerifyMode else { return }
+                WatchConnectivityBridge.shared.sync(with: store, immediate: true)
             }
     }
 }

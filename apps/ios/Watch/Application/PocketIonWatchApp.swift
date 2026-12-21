@@ -54,6 +54,8 @@ public struct WatchRootContainerView: View {
                     : nil
                 WatchApprovalNotificationView(
                     approval: approval,
+                    linkState: store.linkState(for: approval),
+                    snapshotGeneratedAt: store.snapshot.generatedAt,
                     isVoiceConfirmListening: store.isApprovalVoiceListening,
                     voiceConfirmCountdownSeconds: store.voiceApprovalCountdownSecondsRemaining,
                     onAllow: { store.approveCommand(approval, scope: .once) },
@@ -99,7 +101,7 @@ public struct WatchRootContainerView: View {
             }
 
             if let toast = store.statusToastMessage {
-                WatchToastBanner(toast)
+                WatchToastBanner(toast, showsClockIcon: store.statusToastShowsClock)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             }
         }
