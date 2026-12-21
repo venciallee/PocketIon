@@ -1566,7 +1566,7 @@ fun CascadeChatScreen(
                                         modifier = Modifier
                                             .size(7.dp)
                                             .clip(CircleShape)
-                                            .background(colors.slotAmber)
+                                            .background(colors.slotCoral)
                                             .testTag("chat-env-badge"),
                                     )
                                 } else if (resolvedIsCloud) {
@@ -1584,7 +1584,7 @@ fun CascadeChatScreen(
                                     Text(
                                         text = displayHeaderProject,
                                         style = style.typography.secondary.copy(fontSize = 13.sp),
-                                        color = if (isHeaderOfflineTappable) colors.slotAmberText else colors.inkSecondary,
+                                        color = if (isHeaderOfflineTappable) colors.slotCoralText else colors.inkSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -1614,7 +1614,7 @@ fun CascadeChatScreen(
                                     Text(
                                         text = headerSubtitle,
                                         style = style.typography.secondary.copy(fontSize = 13.sp),
-                                        color = if (isHeaderOfflineTappable) colors.slotAmberText else colors.inkSecondary,
+                                        color = if (isHeaderOfflineTappable) colors.slotCoralText else colors.inkSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false),
@@ -1644,7 +1644,7 @@ fun CascadeChatScreen(
                                     ),
                                 ) {
                                     val statusDotColor = when {
-                                        isHeaderOfflineTappable -> colors.slotAmber
+                                        isHeaderOfflineTappable -> colors.slotCoral
                                         resolvedIsCloud -> colors.slotIonBlue
                                         else -> colors.slotEmerald
                                     }
@@ -1711,7 +1711,7 @@ fun CascadeChatScreen(
                                                     Text(
                                                         text = statusSubtitle,
                                                         style = style.typography.secondary,
-                                                        color = if (isHeaderOfflineTappable) colors.slotAmberText else colors.inkSecondary,
+                                                        color = if (isHeaderOfflineTappable) colors.slotCoralText else colors.inkSecondary,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                     )
@@ -3476,7 +3476,7 @@ fun CascadeChatScreen(
                         color = colors.surfaceCard,
                         border = BorderStroke(
                             1.dp,
-                            if (isPendingDraftSendBlocked) colors.statusWaiting.copy(alpha = 0.35f) else colors.cardBorder,
+                            if (isPendingDraftSendBlocked) colors.statusError.copy(alpha = 0.35f) else colors.cardBorder,
                         ),
                     ) {
                         Column(
@@ -3497,7 +3497,7 @@ fun CascadeChatScreen(
                                         else -> Icons.Rounded.AutoAwesome
                                     },
                                     contentDescription = null,
-                                    tint = if (isPendingDraftSendBlocked) colors.statusWaiting else colors.accentPeriwinkle,
+                                    tint = if (isPendingDraftSendBlocked) colors.statusError else colors.accentPeriwinkle,
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
@@ -6526,7 +6526,7 @@ private fun DraftTargetSelectorBar(
                 color = colors.surfaceElevated,
                 border = BorderStroke(
                     1.dp,
-                    if (isTargetHostOnline) colors.cardBorder else colors.statusWaiting.copy(alpha = 0.36f),
+                    if (isTargetHostOnline) colors.cardBorder else colors.statusError.copy(alpha = 0.36f),
                 ),
                 modifier = Modifier.testTag("draft-host-selector"),
             ) {
@@ -6544,13 +6544,13 @@ private fun DraftTargetSelectorBar(
                     Icon(
                         imageVector = Icons.Rounded.Computer,
                         contentDescription = null,
-                        tint = if (isTargetHostOnline) colors.inkSecondary else colors.statusWaiting,
+                        tint = if (isTargetHostOnline) colors.inkSecondary else colors.statusError,
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
                         text = activeHostDisplayName,
                         style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-                        color = if (isTargetHostOnline) colors.inkReading else colors.statusWaiting,
+                        color = if (isTargetHostOnline) colors.inkReading else colors.statusError,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

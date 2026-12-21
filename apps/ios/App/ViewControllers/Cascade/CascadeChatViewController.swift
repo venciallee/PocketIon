@@ -3543,7 +3543,7 @@ public struct CascadeChatViewController: View {
                             : (isAutomationDraft ? "sparkles" : "bubble.left.and.bubble.right")
                     )
                         .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(isPendingDraftSendBlocked ? AntigravityTheme.statusWaiting : AntigravityTheme.accentPeriwinkle)
+                        .foregroundStyle(isPendingDraftSendBlocked ? AntigravityTheme.statusError : AntigravityTheme.accentPeriwinkle)
                     Text(
                         isPendingDraftSendBlocked
                             ? (isNoInternet
@@ -3616,7 +3616,7 @@ public struct CascadeChatViewController: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .stroke(
-                        isPendingDraftSendBlocked ? AntigravityTheme.statusWaiting.opacity(0.32) : AntigravityTheme.cardBorder,
+                        isPendingDraftSendBlocked ? AntigravityTheme.statusError.opacity(0.32) : AntigravityTheme.cardBorder,
                         lineWidth: 1
                     )
             )
@@ -4055,7 +4055,7 @@ public struct CascadeChatViewController: View {
             return lang.t("Desktop", "桌面设备")
         }()
         let statusSlot: PocketIonAccentSlot = {
-            if isHeaderOffline { return .amber }
+            if isHeaderOffline { return .coral }
             return isActiveSessionCloud ? .ionBlue : .emerald
         }()
         let statusSubtitle: String = {
@@ -4224,12 +4224,12 @@ public struct CascadeChatViewController: View {
                     HStack(spacing: PocketIonSpacing.s12) {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: PocketIonMetrics.IconSize.row, weight: .semibold))
-                            .foregroundStyle(PocketIonAccentSlot.amber.glyphColor)
+                            .foregroundStyle(PocketIonAccentSlot.coral.glyphColor)
                             .frame(width: 20, height: 20)
 
                         Text(lang.t("Reconnect", "重新连接"))
                             .pocketIonFont(.subheadSemibold, maxPointSize: 17)
-                            .foregroundStyle(PocketIonAccentSlot.amber.textColor)
+                            .foregroundStyle(PocketIonAccentSlot.coral.textColor)
 
                         Spacer(minLength: 0)
                     }
@@ -4316,11 +4316,11 @@ public struct CascadeChatViewController: View {
                 } label: {
                     HStack(spacing: PocketIonSpacing.s4) {
                         if isHeaderOffline {
-                            PocketIonStatusDot(slot: .amber, diameter: 7)
+                            PocketIonStatusDot(slot: .coral, diameter: 7)
                         }
                         Text(projectLabel)
                             .pocketIonFont(.caption1, maxPointSize: 14)
-                            .foregroundStyle(isHeaderOffline ? PocketIonAccentSlot.amber.textColor : AntigravityTheme.inkSecondary)
+                            .foregroundStyle(isHeaderOffline ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
 
@@ -5056,10 +5056,10 @@ private struct CascadeDraftTargetSelectorBarView: View {
                     .frame(width: 7, height: 7)
                 Image(systemName: "desktopcomputer")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(selectedHostOnline ? AntigravityTheme.inkSecondary : AntigravityTheme.statusWaiting)
+                    .foregroundStyle(selectedHostOnline ? AntigravityTheme.inkSecondary : AntigravityTheme.statusError)
                 Text(activeHostDisplayName)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(selectedHostOnline ? AntigravityTheme.inkReading : AntigravityTheme.statusWaiting)
+                    .foregroundStyle(selectedHostOnline ? AntigravityTheme.inkReading : AntigravityTheme.statusError)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if localHosts.count > 1 {
@@ -5074,7 +5074,7 @@ private struct CascadeDraftTargetSelectorBarView: View {
             .overlay(
                 Capsule()
                     .stroke(
-                        selectedHostOnline ? AntigravityTheme.cardBorder : AntigravityTheme.statusWaiting.opacity(0.36),
+                        selectedHostOnline ? AntigravityTheme.cardBorder : AntigravityTheme.statusError.opacity(0.36),
                         lineWidth: 1
                     )
             )
