@@ -1385,8 +1385,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
             }
         }
 
-        // 2e. Re-enter a long rich-Markdown historical conversation from Home -> MUST settle 100% flush at the bottom
-        // without leaving trailing messages occluded below the composer or showing btn-scroll-to-bottom.
+        // 2e. Inject a single waiting permission step, return to Home, and verify Approve all shows for 1 item and resolves it
+        // before re-entering a long rich-Markdown historical conversation from Home.
+        let homeWaitingStepIdx = server.injectWaitingPermissionStep(cascadeId: "cid-sample-review")
+        XCTAssertTrue(
+            app.buttons["btn-step-approve-\(homeWaitingStepIdx)"].waitForExistence(timeout: 12),
+            "Injected waiting permission step must sync before returning to Agents Home"
+        )
         let backToSessionsBtn = app.buttons["btn-back-sessions"]
         XCTAssertTrue(
             backToSessionsBtn.waitForExistence(timeout: 5),
@@ -1400,6 +1405,16 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(
             waitForNonExistence(app.keyboards.firstMatch, timeout: 4),
             "Exiting conversation back to Home must collapse the software keyboard"
+        )
+        let homeApproveAllButton = app.buttons["btn-approve-all-home"]
+        XCTAssertTrue(
+            homeApproveAllButton.waitForExistence(timeout: 10),
+            "Agents Home must display Approve all even when only 1 approvable item is waiting"
+        )
+        homeApproveAllButton.tap()
+        XCTAssertTrue(
+            waitForNonExistence(homeApproveAllButton, timeout: 10),
+            "Tapping Approve all on Home for a single waiting approval must resolve it and hide the button"
         )
 
         let markdownTableTurnReply = """
@@ -1763,7 +1778,9 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(backgroundTasksMenuItem.exists, "Chat overflow menu must include Background tasks")
         XCTAssertTrue(deleteMenuItem.exists, "Chat overflow menu must include Delete")
         for removedTitle in [
-            "Artifacts",
+            "Overview",
+            "Export summary",
+            "Sync latest messages",
             "Background Tasks & Swarm",
             "Conversation Overview",
             "Copy Conversation ID",
@@ -1779,7 +1796,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
                 "Unified chat overflow menu must not contain '\(removedTitle)'"
             )
         }
-        // Toggle Pin -> reopen menu and verify it flips to Unpin, then open Overview (first row of `•••`) and close cleanly
+        // Toggle Pin -> reopen menu and verify it flips to Unpin, then open Artifacts (first row of `•••`) and close cleanly
         if pinButton.exists {
             pinButton.tap()
             XCTAssertTrue(waitForNonExistence(renameMenuItem, timeout: 3))
@@ -1789,16 +1806,16 @@ final class AntigravityInteractiveUITests: XCTestCase {
                 "Tapping Pin in chat overflow menu must flip the action to Unpin"
             )
         }
-        let overviewMenuItem = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Overview")).firstMatch
+        let artifactsMenuItem = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Artifacts")).firstMatch
         XCTAssertTrue(
-            overviewMenuItem.waitForExistence(timeout: 4),
-            "Overview entry must be the first row of the chat overflow menu"
+            artifactsMenuItem.waitForExistence(timeout: 4),
+            "Artifacts entry must be the first row of the chat overflow menu"
         )
-        overviewMenuItem.tap()
+        artifactsMenuItem.tap()
         let overviewSheet = app.descendants(matching: .any)["sheet_conversation_overview"].firstMatch
         XCTAssertTrue(
             overviewSheet.waitForExistence(timeout: 5),
-            "Opening Overview must present sheet_conversation_overview"
+            "Opening Artifacts must present sheet_conversation_overview"
         )
         app.buttons["btn-close-overview"].firstMatch.tap()
         XCTAssertTrue(waitForNonExistence(overviewSheet, timeout: 4))
@@ -4172,19 +4189,35 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
     }
 
-    /// Domain: Steps v4 Rail (`UE07E`..`UE07H`) — Verifies the hairline rail across running, folded done,
-    /// expanded inline command detail, and waiting (skipped + amber ask + single docked approval) states.
+    /// Domain: Steps v4 Rail (`UE07E`..`UE07H`) — Verifies the hairline rail across running (collapsed by default),
+    /// folded done, expanded inline command detail, and waiting (standalone amber ask + expandable skipped row + single docked approval) states.
     func testStepsV4RailRunningDoneOpenAndWaiting() throws {
-        // 1. Running rail: earlier steps fold, coral failed command, short file names, live tail row
+        // 1. Running rail: starts collapsed with live single-line header; tapping expands newest 3 steps + earlier steps
         let app = XCUIApplication()
         app.launchArguments = ["--ui-showcase", "steps-rail-running", "--ui-appearance", "dark"]
         app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
         app.launch()
 
+        let runningHeader = app.descendants(matching: .any)["row-running-step-steps-rail-running-group-2"].firstMatch
         XCTAssertTrue(
-            waitForTextContaining("75 earlier steps", in: app, timeout: 10),
-            "Running rail must show earlier steps as the first rail item"
+            runningHeader.waitForExistence(timeout: 10),
+            "Running turn must start collapsed on a single live header row"
         )
+        XCTAssertTrue(
+            waitForTextContaining("Reading", in: app, timeout: 5),
+            "Collapsed running header must display the active progressive -ing step"
+        )
+        XCTAssertFalse(
+            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", "earlier steps")).firstMatch.exists,
+            "Running turn must stay collapsed by default until the user taps the live header"
+        )
+        runningHeader.tap()
+        let runningEarlierRow = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", "earlier steps")).firstMatch
+        XCTAssertTrue(
+            runningEarlierRow.waitForExistence(timeout: 6),
+            "Tapping the running header must open the rail and show earlier steps"
+        )
+        runningEarlierRow.tap()
         XCTAssertTrue(
             waitForTextContaining("failed", in: app, timeout: 5),
             "Failed command on rail must display coral failed suffix"
@@ -4222,7 +4255,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         workedForRow.tap()
         XCTAssertTrue(
-            waitForTextContaining("74 earlier steps", in: app, timeout: 6),
+            waitForTextContaining("79 earlier steps", in: app, timeout: 6),
             "Tapping Worked for must open the rail and show earlier steps"
         )
         XCTAssertTrue(
@@ -4230,22 +4263,28 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Complete plain-language command summaries must render without double-prefixing Ran"
         )
 
-        // 3. Waiting rail: skipped row + amber Waiting for you row + single approval card
+        // 3. Waiting turn: collapsed by default with standalone amber Waiting for you row + approval card; tap header to inspect skipped row
         app.terminate()
         app.launchArguments = ["--ui-showcase", "steps-rail-waiting", "--ui-appearance", "light"]
         app.launch()
 
         XCTAssertTrue(
             waitForTextContaining("Waiting for you", in: app, timeout: 10),
-            "Waiting turn must end the rail with the amber Waiting for you row"
-        )
-        XCTAssertTrue(
-            waitForTextContaining("Benchmark the old limiter", in: app, timeout: 5),
-            "Skipped row must render on the waiting rail"
+            "Waiting turn must show the amber Waiting for you row even while steps are collapsed"
         )
         XCTAssertTrue(
             waitForTextContaining("Run this command?", in: app, timeout: 5),
-            "Waiting rail must surface the approval panel"
+            "Waiting turn must surface the approval panel"
+        )
+        let waitingHeader = app.descendants(matching: .any)["row-worked-for-steps-rail-waiting-group-2"].firstMatch
+        XCTAssertTrue(
+            waitingHeader.waitForExistence(timeout: 6),
+            "Waiting turn prior steps must stay collapsed behind its Worked for header"
+        )
+        waitingHeader.tap()
+        XCTAssertTrue(
+            waitForTextContaining("Benchmark the old limiter", in: app, timeout: 5),
+            "Expanding the waiting rail must reveal the skipped row"
         )
     }
 

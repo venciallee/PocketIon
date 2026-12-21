@@ -3454,14 +3454,6 @@ extension AntigravitySessionStore {
         cancelInFlight: Bool = true,
         showLatestSyncIndicator: Bool = false
     ) {
-        let hasPendingPrioritizedRefresh: Bool = {
-            guard !cascadeId.isEmpty, let pendingCid = pendingPrioritizedRefreshCascadeId, !pendingCid.isEmpty else {
-                return false
-            }
-            return pendingCid == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(pendingCid, cascadeId)
-        }()
-        let forceRefresh = forceRefresh || hasPendingPrioritizedRefresh
-        let showLatestSyncIndicator = showLatestSyncIndicator || hasPendingPrioritizedRefresh
         let existingStepsAtEntry = stepsByCascadeId[cascadeId] ?? []
         let entrySummary = routingSummary(for: cascadeId)
         let isActiveRunAtEntry = entrySummary?.status == .inProgress
@@ -3471,14 +3463,30 @@ extension AntigravitySessionStore {
         let hasOptimisticSendAtEntry = (optimisticActiveUntilByCascadeId[cascadeId].map { $0 > Date() } ?? false)
             || hasPendingOptimisticUserTurn(for: cascadeId)
             || hasInFlightSend(for: cascadeId)
+        let hasPendingPrioritizedRefresh: Bool = {
+            guard !cascadeId.isEmpty, let pendingCid = pendingPrioritizedRefreshCascadeId, !pendingCid.isEmpty else {
+                return false
+            }
+            return pendingCid == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(pendingCid, cascadeId)
+        }()
+        if hasPendingPrioritizedRefresh && hasOptimisticSendAtEntry {
+            pendingPrioritizedRefreshCascadeId = nil
+        }
+        let effectivePendingPrioritizedRefresh = hasPendingPrioritizedRefresh && !hasOptimisticSendAtEntry
+        let forceRefresh = forceRefresh || effectivePendingPrioritizedRefresh
+        let showLatestSyncIndicator = (showLatestSyncIndicator || effectivePendingPrioritizedRefresh) && !hasOptimisticSendAtEntry
         let isLocallyEmptyOrUnanswered = existingStepsAtEntry.isEmpty
             || (CascadeStep.hasUnansweredLatestUserTurn(in: existingStepsAtEntry)
                 && !isActiveRunAtEntry
                 && !hasOptimisticSendAtEntry)
         let knownCountForSync = entrySummary?.stepCount ?? 0
         let existingExtentAtEntry = CascadeStep.coveredStepExtent(in: existingStepsAtEntry)
+        let hasHydratedTailAtEntry = CascadeStep.isHydratedTailSlice(in: existingStepsAtEntry)
+            || ((existingStepsAtEntry.first?.stepIndex ?? 0) > 0
+                && !existingStepsAtEntry.allSatisfy { $0.type == .userInput }
+                && existingStepsAtEntry.contains(where: \.hasRenderableChatContent))
         let hasMissingPrefixInMemory = !existingStepsAtEntry.isEmpty
-            && !CascadeStep.isHydratedTailSlice(in: existingStepsAtEntry)
+            && !hasHydratedTailAtEntry
             && (
                 (existingStepsAtEntry.first?.stepIndex ?? 0) > 0
                     || (knownCountForSync > existingExtentAtEntry
@@ -3752,9 +3760,13 @@ extension AntigravitySessionStore {
         let hasInitialOptimisticTurn = withinInitialOptimisticSend
             || hasPendingOptimisticUserTurn(for: cascadeId)
             || hasInFlightSend(for: cascadeId)
+        let hasInitialHydratedTail = CascadeStep.isHydratedTailSlice(in: initialInMemorySteps)
+            || ((initialInMemorySteps.first?.stepIndex ?? 0) > 0
+                && !initialInMemorySteps.allSatisfy { $0.type == .userInput }
+                && initialInMemorySteps.contains(where: \.hasRenderableChatContent))
         let hasMissingHistoryPrefix = !initialInMemorySteps.isEmpty
             && !isBrandNewEmptySession
-            && !CascadeStep.isHydratedTailSlice(in: initialInMemorySteps)
+            && !hasInitialHydratedTail
             && (
                 (initialInMemorySteps.first?.stepIndex ?? 0) > 0
                     || (initialKnownCount > initialInMemoryExtent
@@ -3776,7 +3788,7 @@ extension AntigravitySessionStore {
         } else {
             isLoadingSteps = false
         }
-        if showLatestSyncIndicator && !isBrandNewEmptySession {
+        if showLatestSyncIndicator && !isBrandNewEmptySession && !hasInitialOptimisticTurn {
             isSyncingLatestSteps = true
         }
 

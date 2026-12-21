@@ -4090,7 +4090,12 @@ public class CascadeChatDomainStore(
             }
         }
 
-        val hasMissingHistoryPrefix = existingSteps.isNotEmpty() && !CascadeStep.isHydratedTailSlice(existingSteps) && (
+        val hasHydratedTailContent = CascadeStep.isHydratedTailSlice(existingSteps) || (
+            (existingSteps.firstOrNull()?.stepIndex ?: 0) > 0 &&
+                !existingSteps.all { it.type == CortexStepType.USER_INPUT } &&
+                existingSteps.any { it.hasRenderableChatContent }
+            )
+        val hasMissingHistoryPrefix = existingSteps.isNotEmpty() && !hasHydratedTailContent && (
             (existingSteps.firstOrNull()?.stepIndex ?: 0) > 0 ||
                 (knownStepCount > existingExtent &&
                     existingSteps.all { it.type == CortexStepType.USER_INPUT } &&
@@ -4103,12 +4108,13 @@ public class CascadeChatDomainStore(
                 !isActiveSummary &&
                 !hasActiveOrPendingSteps(existingSteps) &&
                 !hasActiveOptimisticSend)
-        val shouldShowStaleRevalidationPill = showLatestSyncIndicator || (
-            existingSteps.isNotEmpty() &&
-                !needsHistoryBackfillIndicator &&
-                !hasActiveOptimisticSend &&
-                !isActiveSummary &&
-                !hasActiveOrPendingSteps(existingSteps)
+        val shouldShowStaleRevalidationPill = !hasActiveOptimisticSend && (
+            showLatestSyncIndicator || (
+                existingSteps.isNotEmpty() &&
+                    !needsHistoryBackfillIndicator &&
+                    !isActiveSummary &&
+                    !hasActiveOrPendingSteps(existingSteps)
+                )
             )
         if (needsHistoryBackfillIndicator || shouldShowStaleRevalidationPill) {
             _state.update {

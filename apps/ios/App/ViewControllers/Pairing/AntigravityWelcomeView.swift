@@ -408,7 +408,7 @@ public struct AntigravityWelcomeView: View {
         } else {
             VStack(spacing: PocketIonSpacing.s14) {
                 if isSessionExpired {
-                    // Board 008: Borderless Amber "Session expired" pill
+                    // Board 008: Borderless Coral "Session expired" pill (auth failure -> red)
                     Button {
                         presentConnectSheet()
                     } label: {
@@ -419,12 +419,12 @@ public struct AntigravityWelcomeView: View {
                                 .pocketIonFont(.chrome, maxPointSize: 16)
                                 .lineLimit(1)
                         }
-                        .foregroundStyle(PocketIonAccentSlot.amber.textColor)
+                        .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                         .padding(.horizontal, PocketIonSpacing.s14)
                         .frame(height: PocketIonMetrics.FilterPill.height)
                         .background(
                             Capsule()
-                                .fill(PocketIonAccentSlot.amber.softCarrierFill)
+                                .fill(PocketIonAccentSlot.coral.softCarrierFill)
                         )
                     }
                     .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.85))

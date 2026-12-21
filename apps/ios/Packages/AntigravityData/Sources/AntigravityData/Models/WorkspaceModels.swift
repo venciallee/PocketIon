@@ -3065,48 +3065,18 @@ public struct CascadeModelConfig: Codable, Sendable, Equatable, Identifiable {
         return result
     }
 
-    /// Partitions selectable (`!isDisabled`) non-orchestrator models into primary picker rows (up to 6, ordered by official
-    /// Antigravity flagship priority using ID OR clean name matching so live `MODEL_PLACEHOLDER_Mxx`
-    /// IDs never fall back to duplicate flat entries) and remaining `More models` rows.
+    /// Partitions selectable (`!isDisabled`) non-orchestrator models into primary picker rows (up to 6)
+    /// and remaining `More models` rows, deduplicating by `modelId` while strictly preserving the
+    /// upstream server-sorted (`clientModelSorts`) input order.
     /// Disabled / plan-locked models are returned separately by `disabledModels(_:)`.
     public static func partitionPrimaryAndExtraModels(
         _ catalog: [CascadeModelConfig]
     ) -> (primary: [CascadeModelConfig], extra: [CascadeModelConfig]) {
-        let nonOrch = catalog.filter { !$0.isOrchestrator && !$0.isDisabled }
-        guard !nonOrch.isEmpty else { return ([], []) }
-
-        let matchers: [(CascadeModelConfig) -> Bool] = [
-            { m in m.modelId == "MODEL_GOOGLE_GEMINI_4_NEON" || m.canonicalDisplayName.lowercased().contains("gemini 4 neon") },
-            { m in m.modelId == "MODEL_GOOGLE_GEMINI_HELIUM" || m.modelId == "MODEL_GOOGLE_GEMINI_4_HELIUM" || m.canonicalDisplayName.lowercased().contains("gemini helium") },
-            { m in m.modelId == "MODEL_GOOGLE_GEMINI_4_CARBON" || m.canonicalDisplayName.lowercased().contains("gemini 4 carbon") },
-            { m in m.modelId == "MODEL_GOOGLE_GEMINI_4_ARGON" || m.canonicalDisplayName.lowercased().contains("gemini 4 argon") },
-            { m in m.modelId == "MODEL_GOOGLE_GEMINI_4_HYDROGEN" || m.canonicalDisplayName.lowercased().contains("gemini 4 hydrogen") },
-            { m in
-                let lower = m.canonicalDisplayName.lowercased()
-                return m.modelId == "MODEL_CLAUDE_5_5_OPUS_THINKING"
-                    || lower.contains("claude opus 5.5")
-                    || lower.contains("claude 5.5 opus")
-            },
-            { m in m.modelId == "MODEL_GOOGLE_GEMINI_3_8_FLASH" || m.canonicalDisplayName.lowercased().contains("gemini 3.8 flash") }
-        ]
-
-        var primary: [CascadeModelConfig] = []
-        var usedIds = Set<String>()
-
-        for matcher in matchers {
-            if let found = nonOrch.first(where: { !usedIds.contains($0.modelId) && matcher($0) }) {
-                primary.append(found)
-                usedIds.insert(found.modelId)
-            }
-        }
-        if primary.count < 6 {
-            for model in nonOrch where !usedIds.contains(model.modelId) {
-                primary.append(model)
-                usedIds.insert(model.modelId)
-                if primary.count >= 6 { break }
-            }
-        }
-        let extra = nonOrch.filter { !usedIds.contains($0.modelId) }
+        var seenIds = Set<String>()
+        let ordered = catalog.filter { !$0.isOrchestrator && !$0.isDisabled && seenIds.insert($0.modelId).inserted }
+        guard !ordered.isEmpty else { return ([], []) }
+        let primary = Array(ordered.prefix(6))
+        let extra = Array(ordered.dropFirst(6))
         return (primary, extra)
     }
 
@@ -3256,15 +3226,6 @@ public struct CascadeModelConfig: Codable, Sendable, Equatable, Identifiable {
             isNewBadge: false
         ),
         CascadeModelConfig(
-            modelId: "MODEL_GOOGLE_GEMINI_3_8_FLASH",
-            displayName: "Gemini 3.8 Flash",
-            subtitle: "Fastest responses across all plans",
-            hasThinkingBadge: false,
-            mode: .fast,
-            effort: .medium,
-            supportedEfforts: [.low, .medium, .high]
-        ),
-        CascadeModelConfig(
             modelId: "MODEL_CLAUDE_5_5_OPUS_THINKING",
             displayName: "Claude Opus 5.5 (Thinking)",
             subtitle: "Frontier Anthropic reasoning for complex architecture",
@@ -3274,6 +3235,15 @@ public struct CascadeModelConfig: Codable, Sendable, Equatable, Identifiable {
             effort: .high,
             supportedEfforts: [.low, .medium, .high],
             isNewBadge: false
+        ),
+        CascadeModelConfig(
+            modelId: "MODEL_GOOGLE_GEMINI_3_8_FLASH",
+            displayName: "Gemini 3.8 Flash",
+            subtitle: "Fastest responses across all plans",
+            hasThinkingBadge: false,
+            mode: .fast,
+            effort: .medium,
+            supportedEfforts: [.low, .medium, .high]
         ),
         CascadeModelConfig(
             modelId: "MODEL_CLAUDE_5_5_SONNET_THINKING",

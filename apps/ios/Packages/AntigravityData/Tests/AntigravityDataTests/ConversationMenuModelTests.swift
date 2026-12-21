@@ -37,22 +37,22 @@ final class ConversationMenuModelTests: XCTestCase {
         XCTAssertEqual(groups.map(\.id), [.go, .keep, .edit, .tools, .leave])
 
         XCTAssertEqual(groups[0].items.map(\.id), [.overview])
-        XCTAssertEqual(groups[0].items[0].labelEn, "Overview")
-        XCTAssertEqual(groups[0].items[0].labelZh, "概览")
+        XCTAssertEqual(groups[0].items[0].labelEn, "Artifacts")
+        XCTAssertEqual(groups[0].items[0].labelZh, "产物")
         XCTAssertEqual(groups[0].items[0].subtitle, "+128 \u{2212}14")
 
         XCTAssertEqual(groups[1].items.map(\.id), [.pinToggle])
         XCTAssertEqual(groups[1].items[0].labelEn, "Pin")
         XCTAssertEqual(groups[1].items[0].labelZh, "置顶")
 
-        XCTAssertEqual(groups[2].items.map(\.id), [.rename, .fork, .exportSummary])
+        XCTAssertEqual(groups[2].items.map(\.id), [.rename, .fork])
         let fork = groups[2].items[1]
         XCTAssertEqual(fork.submenu.map(\.labelEn), ["Current folder", "New Git worktree"])
         XCTAssertEqual(fork.submenu.map(\.forkTarget), [.currentWorkspace, .newWorktree])
 
-        XCTAssertEqual(groups[3].items.map(\.id), [.syncLatest, .backgroundTasks, .copyID])
-        XCTAssertEqual(groups[3].items[1].labelEn, "Background tasks")
-        XCTAssertEqual(groups[3].items[1].labelZh, "后台任务")
+        XCTAssertEqual(groups[3].items.map(\.id), [.backgroundTasks, .copyID])
+        XCTAssertEqual(groups[3].items[0].labelEn, "Background tasks")
+        XCTAssertEqual(groups[3].items[0].labelZh, "后台任务")
 
         XCTAssertEqual(groups[4].items.map(\.id), [.archiveToggle, .delete])
         XCTAssertFalse(groups[4].items[0].isDestructive)
@@ -93,7 +93,7 @@ final class ConversationMenuModelTests: XCTestCase {
         XCTAssertEqual(runningGroups[1].items[0].labelZh, "取消置顶")
         XCTAssertEqual(runningGroups[1].items[1].labelEn, "Mark as read")
         XCTAssertEqual(runningGroups[1].items[1].labelZh, "标为已读")
-        XCTAssertEqual(runningGroups[2].items.map(\.id), [.rename, .exportSummary])
+        XCTAssertEqual(runningGroups[2].items.map(\.id), [.rename])
         XCTAssertEqual(runningGroups[3].items.map(\.id), [.copyID])
         XCTAssertEqual(runningGroups[4].items[0].labelEn, "Unarchive")
         XCTAssertEqual(runningGroups[4].items[0].labelZh, "取消归档")

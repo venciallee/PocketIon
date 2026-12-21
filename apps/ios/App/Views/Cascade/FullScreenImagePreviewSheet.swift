@@ -695,6 +695,7 @@ internal struct StepMediaThumbnailView: View {
     #if canImport(UIKit)
     @State private var decodedThumbnail: UIImage?
     @State private var decodedThumbnailKey: String?
+    @State private var decodedThumbnailMediaId: String?
     @State private var remoteImage: UIImage?
     @State private var remoteImageKey: String?
     #endif
@@ -855,6 +856,7 @@ internal struct StepMediaThumbnailView: View {
         }()
         self._decodedThumbnail = State(initialValue: initialDecodedThumbnail)
         self._decodedThumbnailKey = State(initialValue: initialDecodedThumbnail != nil ? initialTaskId : nil)
+        self._decodedThumbnailMediaId = State(initialValue: initialDecodedThumbnail != nil ? media.id : nil)
         self._remoteImage = State(initialValue: initialRemoteImage)
         self._remoteImageKey = State(initialValue: initialRemoteImage != nil ? initialTaskId : nil)
         let hasImmediateVisual = initialDecodedThumbnail != nil || initialRemoteImage != nil
@@ -927,7 +929,6 @@ internal struct StepMediaThumbnailView: View {
             let targetH = targetTileHeightPx
             #if canImport(UIKit)
             let currentDecoded: UIImage? = (decodedThumbnailKey == currentTaskId) ? decodedThumbnail : nil
-            let currentRemote: UIImage? = (remoteImageKey == currentTaskId) ? remoteImage : nil
             #endif
 
             // 1. Always prefer full inlineBase64Data over tiny server thumbnailBase64Data.
@@ -938,12 +939,13 @@ internal struct StepMediaThumbnailView: View {
                     if currentDecoded == nil || Self.hasStrictlyHigherResolution(cached, than: currentDecoded) {
                         decodedThumbnail = cached
                         decodedThumbnailKey = currentTaskId
+                        decodedThumbnailMediaId = media.id
                     }
                     AntigravityImageCache.cacheThumbnail(cached, itemId: media.id, uri: media.uri)
                     isLoading = false
                     return
                 }
-                if currentDecoded == nil {
+                if resolvedDisplayThumbnail == nil && resolvedDisplayRemoteImage == nil {
                     isLoading = true
                 }
                 let decoded = await Task.detached(priority: .userInitiated) {
@@ -959,6 +961,7 @@ internal struct StepMediaThumbnailView: View {
                     AntigravityImageCache.cacheThumbnail(decoded, itemId: media.id, uri: media.uri)
                     decodedThumbnail = decoded
                     decodedThumbnailKey = currentTaskId
+                    decodedThumbnailMediaId = media.id
                     isLoading = false
                     return
                 }
@@ -980,7 +983,7 @@ internal struct StepMediaThumbnailView: View {
                 if let cached = AntigravityImageCache.cachedFillThumbnail(cacheKey: thumbKey, targetWidthPx: targetW, targetHeightPx: targetH) {
                     decodedThumb = cached
                 } else {
-                    if currentDecoded == nil && currentRemote == nil {
+                    if resolvedDisplayThumbnail == nil && resolvedDisplayRemoteImage == nil {
                         isLoading = true
                     }
                     let freshlyDecoded = await Task.detached(priority: .userInitiated) {
@@ -1002,6 +1005,7 @@ internal struct StepMediaThumbnailView: View {
                     if activeDecoded == nil || Self.hasStrictlyHigherResolution(decodedThumb, than: activeDecoded) {
                         decodedThumbnail = decodedThumb
                         decodedThumbnailKey = currentTaskId
+                        decodedThumbnailMediaId = media.id
                     }
                     isLoading = false
                     let bestVisible = (decodedThumbnailKey == currentTaskId ? decodedThumbnail : nil) ?? decodedThumb
@@ -1074,13 +1078,13 @@ internal struct StepMediaThumbnailView: View {
                     if activeDecoded == nil || Self.hasStrictlyHigherResolution(cachedThumb, than: activeDecoded) {
                         decodedThumbnail = cachedThumb
                         decodedThumbnailKey = currentTaskId
+                        decodedThumbnailMediaId = media.id
                     }
                     AntigravityImageCache.cacheThumbnail(cachedThumb, itemId: media.id, uri: rawUri)
                     isLoading = false
                     return
                 }
-                if (decodedThumbnailKey != currentTaskId || decodedThumbnail == nil)
-                    && (remoteImageKey != currentTaskId || remoteImage == nil) {
+                if resolvedDisplayThumbnail == nil && resolvedDisplayRemoteImage == nil {
                     isLoading = true
                 }
                 let decodedPair: (ResolvedEmbedResource?, UIImage?) = await Task.detached(priority: .userInitiated) {
@@ -1104,6 +1108,7 @@ internal struct StepMediaThumbnailView: View {
                     if activeDecoded == nil || Self.hasStrictlyHigherResolution(thumb, than: activeDecoded) {
                         decodedThumbnail = thumb
                         decodedThumbnailKey = currentTaskId
+                        decodedThumbnailMediaId = media.id
                     }
                 }
                 isLoading = false
@@ -1138,6 +1143,7 @@ internal struct StepMediaThumbnailView: View {
                     AntigravityImageCache.cacheThumbnail(candidate, itemId: media.id, uri: rawUri)
                     decodedThumbnail = candidate
                     decodedThumbnailKey = currentTaskId
+                    decodedThumbnailMediaId = media.id
                 }
             }
             #endif
@@ -1160,8 +1166,7 @@ internal struct StepMediaThumbnailView: View {
                 isLoading = false
                 return
             }
-            if (decodedThumbnailKey != currentTaskId || decodedThumbnail == nil)
-                && (remoteImageKey != currentTaskId || remoteImage == nil) {
+            if resolvedDisplayThumbnail == nil && resolvedDisplayRemoteImage == nil {
                 isLoading = true
             }
             defer { isLoading = false }
@@ -1251,6 +1256,12 @@ internal struct StepMediaThumbnailView: View {
             if let cached = AntigravityImageCache.cachedFillThumbnail(cacheKey: key, targetWidthPx: targetW, targetHeightPx: targetH) {
                 return cached
             }
+        }
+        if let byId = AntigravityImageCache.cachedThumbnail(itemId: media.id, uri: media.uri) {
+            return byId
+        }
+        if decodedThumbnailMediaId == media.id, let decodedThumbnail {
+            return decodedThumbnail
         }
         return nil
     }

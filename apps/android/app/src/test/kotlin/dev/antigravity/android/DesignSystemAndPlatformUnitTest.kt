@@ -23,8 +23,11 @@ import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import kotlin.math.pow
 import dev.antigravity.android.ui.chat.formatPlanQuotaLabel
+import dev.antigravity.android.ui.hostStatusSlot
+import dev.antigravity.android.ui.hostStatusText
 import dev.antigravity.android.ui.home.hostDeviceMenuGlyphColor
 import dev.antigravity.android.ui.home.hostScopeMenuIconTint
+import dev.antigravity.shared.protocol.HostBusinessSyncState
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ConversationNotificationEvent
@@ -1225,5 +1228,28 @@ class DesignSystemAndPlatformUnitTest {
                 hostDeviceMenuGlyphColor(colors, isOnline = false, isSelected = false),
             )
         }
+    }
+
+    @Test
+    fun hostStatusSlotUsesOnlineGreenForFreshAndSyncingAmberForDelayedAndCoralForUnavailable() {
+        assertEquals(PocketIonAccentSlot.EMERALD, HostBusinessSyncState.FRESH.hostStatusSlot())
+        assertEquals(PocketIonAccentSlot.EMERALD, HostBusinessSyncState.SYNCING.hostStatusSlot())
+        assertEquals(PocketIonAccentSlot.EMERALD, HostBusinessSyncState.UNKNOWN.hostStatusSlot())
+
+        assertEquals(PocketIonAccentSlot.ION_BLUE, HostBusinessSyncState.FRESH.hostStatusSlot(cloud = true))
+        assertEquals(PocketIonAccentSlot.ION_BLUE, HostBusinessSyncState.SYNCING.hostStatusSlot(cloud = true))
+        assertEquals(PocketIonAccentSlot.ION_BLUE, HostBusinessSyncState.UNKNOWN.hostStatusSlot(cloud = true))
+
+        assertEquals(PocketIonAccentSlot.AMBER, HostBusinessSyncState.STALE.hostStatusSlot())
+        assertEquals(PocketIonAccentSlot.AMBER, HostBusinessSyncState.DEGRADED.hostStatusSlot())
+        assertEquals(PocketIonAccentSlot.AMBER, HostBusinessSyncState.STALE.hostStatusSlot(cloud = true))
+        assertEquals(PocketIonAccentSlot.AMBER, HostBusinessSyncState.DEGRADED.hostStatusSlot(cloud = true))
+
+        assertEquals(PocketIonAccentSlot.CORAL, HostBusinessSyncState.UNAVAILABLE.hostStatusSlot())
+        assertEquals(PocketIonAccentSlot.CORAL, HostBusinessSyncState.UNAVAILABLE.hostStatusSlot(cloud = true))
+
+        assertEquals("Syncing", HostBusinessSyncState.SYNCING.hostStatusText(AppLanguage.ENGLISH))
+        assertEquals("Sync delayed", HostBusinessSyncState.DEGRADED.hostStatusText(AppLanguage.ENGLISH))
+        assertEquals("Offline", HostBusinessSyncState.UNAVAILABLE.hostStatusText(AppLanguage.ENGLISH))
     }
 }

@@ -462,9 +462,19 @@ extension AntigravitySessionStore {
             displayItemsRevisionByCascadeId[activeCascadeId] = (displayItemsRevisionByCascadeId[activeCascadeId] ?? 0) &+ 1
         }
         locallyCreatedEmptyCascadeIds.remove(activeCascadeId)
+        if let pendingCid = pendingPrioritizedRefreshCascadeId,
+           !pendingCid.isEmpty,
+           (pendingCid == activeCascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(pendingCid, activeCascadeId)) {
+            pendingPrioritizedRefreshCascadeId = nil
+        }
+        let hasHydratedTailContent = CascadeStep.isHydratedTailSlice(in: currentSteps)
+            || ((currentSteps.first?.stepIndex ?? 0) > 0
+                && !currentSteps.allSatisfy { $0.type == .userInput }
+                && currentSteps.contains(where: \.hasRenderableChatContent))
         let hasMissingHistoricalPrefix = !isBrandNewOptimisticSession
             && knownStepCountBeforeSend > 0
             && (currentSteps.first?.stepIndex ?? 0) > 0
+            && !hasHydratedTailContent
         isSyncingLatestSteps = false
         if !hasMissingHistoricalPrefix {
             isLoadingSteps = false
@@ -1683,6 +1693,7 @@ extension AntigravitySessionStore {
     internal func migrateCascadeSession(from oldId: String, to newId: String, fallbackSteps: [CascadeStep]? = nil) {
         guard !newId.isEmpty, oldId != newId else { return }
         aliasSendChain(from: oldId, to: newId)
+        migratedSourceCascadeIdByNewId[newId] = oldId
         if oldId.hasPrefix("cas-") && !newId.hasPrefix("cas-") {
             migratedCascadeIdByDraftId[oldId] = newId
         }

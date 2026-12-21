@@ -8,9 +8,13 @@ extension HostBusinessSyncState {
     func hostStatusSlot(cloud: Bool = false) -> PocketIonAccentSlot {
         switch self {
         case .unavailable: return .coral
-        case .stale, .degraded, .syncing, .unknown: return .amber
-        case .fresh: return cloud ? .ionBlue : .emerald
+        case .stale, .degraded: return .amber
+        case .fresh, .syncing, .unknown: return cloud ? .ionBlue : .emerald
         }
+    }
+
+    var isSyncDelayed: Bool {
+        self == .stale || self == .degraded
     }
 
     func hostStatusText(_ lang: AppLanguage) -> String {
@@ -831,7 +835,7 @@ public struct AgentsHomeViewController: View {
         let overflowItems = Array(summaries.dropFirst(visibleItems.count))
         let overflowCount = overflowItems.count
         let approvableCount = summaries.filter { !store.isWaitingConversationQuestionOnly($0) && !store.approvalNeedsCheck($0.cascadeId) }.count
-        let showApproveAll = (approvableCount >= 2 && isCurrentHostOnline) || isBatchApproving
+        let showApproveAll = (approvableCount >= 1 && isCurrentHostOnline) || isBatchApproving
         let isAnimated = !store.isVerificationMode || store.isLiveBackendConnected
 
 
@@ -1204,7 +1208,7 @@ public struct AgentsHomeViewController: View {
         let rows = source.sorted { (ranks[$0.cascadeId] ?? Int.max) < (ranks[$1.cascadeId] ?? Int.max) }
         let ids = rows.map(\.cascadeId)
         let title = waiting ? lang.t("Needs you", "待你处理") : lang.t("Running", "运行中")
-        let canApprove = waiting && isCurrentHostOnline && rows.filter { !store.isWaitingConversationQuestionOnly($0) && !store.approvalNeedsCheck($0.cascadeId) }.count >= 2
+        let canApprove = waiting && isCurrentHostOnline && rows.filter { !store.isWaitingConversationQuestionOnly($0) && !store.approvalNeedsCheck($0.cascadeId) }.count >= 1
         return VStack(spacing: 12) {
             HStack {
                 Text("\(title) · \(rows.count)").font(.headline).lineLimit(1).minimumScaleFactor(0.75)
@@ -2020,7 +2024,7 @@ private struct HomeHostSwitcherMenuView: View {
                                 Text(host.hostname)
                                 Text(subtitleText)
                             } icon: {
-                                deviceStatusMenuIcon(isOnline: online, isSelected: selected, delayed: state != .fresh)
+                                deviceStatusMenuIcon(isOnline: online, isSelected: selected, delayed: state.isSyncDelayed)
                             }
                         }
                         .accessibilityLabel(
@@ -4841,19 +4845,6 @@ public struct AgentsSidebarDrawerPanelView: View {
                 onRename: {
                     renameDraftTitle = row.title
                     renameTargetRow = row
-                },
-                onExportSummary: {
-                    let summary = store.summaries.first(where: { $0.cascadeId == row.id })
-                    let markdown = ConversationSummaryExportBuilder.markdown(
-                        for: summary,
-                        fallbackTitle: row.title,
-                        projectName: row.projectDisplayName,
-                        language: lang,
-                        store: store
-                    )
-                    #if canImport(UIKit)
-                    ConversationSummaryExportBuilder.presentShareSheet(markdown: markdown)
-                    #endif
                 },
                 onCopyID: {
                     #if canImport(UIKit)

@@ -8606,7 +8606,7 @@ final class AntigravityCompatibilityTests: XCTestCase {
         let formattedRpc = ProtocolCompatibilityEngine.formatUserFacingRpcError(rpc504)
         XCTAssertFalse(formattedRpc.contains("ProxyCommand/"))
         XCTAssertFalse(formattedRpc.contains("HTTP 504:"))
-        XCTAssertEqual(formattedRpc, "Request timed out over Cloud Relay (504). Tap Retry to try again.")
+        XCTAssertEqual(formattedRpc, "Request timed out (504). Tap Retry to try again.")
         XCTAssertEqual(
             ProtocolCompatibilityEngine.formatUserFacingRpcError(
                 AntigravityRPCError.httpError(statusCode: 500, body: formattedRpc)
@@ -8622,7 +8622,7 @@ final class AntigravityCompatibilityTests: XCTestCase {
         XCTAssertFalse(formattedSend.contains("ProxyCommand/"))
         XCTAssertEqual(
             formattedSend,
-            "Request timed out over Cloud Relay (504). Check whether it arrived before retrying."
+            "Request timed out (504). Check whether it arrived before retrying."
         )
     }
 }

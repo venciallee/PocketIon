@@ -12759,16 +12759,18 @@ public class AntigravityCoreCoordinator(
             return null
         }
         val capturedGen = hostSwitchGeneration
-        val snapshot = settingsStore.refreshPermissionSettingsFromHost(
+        val cacheHostId = target.first?.takeIf { it.isNotBlank() }
+            ?: connectionStore.state.value.activeHost?.instanceId?.takeIf { it.isNotBlank() }
+        val snapshot = settingsStore.refreshPermissionSettingsFromHostInternal(
             client = client,
             instanceUuidOverride = target.first,
             originHostName = target.second,
+            onAccepted = { acceptedSnapshot ->
+                if (cacheHostId != null) {
+                    cachedPermissionsByHostId.update { it + (cacheHostId to acceptedSnapshot) }
+                }
+            },
         )
-        val cacheHostId = target.first?.takeIf { it.isNotBlank() }
-            ?: connectionStore.state.value.activeHost?.instanceId?.takeIf { it.isNotBlank() }
-        if (snapshot != null && cacheHostId != null) {
-            cachedPermissionsByHostId.update { it + (cacheHostId to snapshot) }
-        }
         if (hostSwitchGeneration != capturedGen) {
             restoreOrIsolatePerHostMetadata(connectionStore.state.value.selectedHostScope)
         }
@@ -12789,49 +12791,47 @@ public class AntigravityCoreCoordinator(
         val isLiveMode = !isVerificationMode && (conn.hasPairedBackend || conn.isConnected)
         val target = if (isLiveMode) resolveTargetOnlineDesktopForPermissions(instanceUuidOverride) else null
         val client = if (isLiveMode) connectionStore.activeClient() else null
-        val result = settingsStore.updateGlobalPermissionPreset(
+        val cacheHostId = target?.first?.takeIf { it.isNotBlank() }
+            ?: instanceUuidOverride?.takeIf { it.isNotBlank() }
+            ?: conn.activeHost?.instanceId?.takeIf { it.isNotBlank() }
+        settingsStore.updateGlobalPermissionPresetInternal(
             client = client,
             preset = preset,
             isRemote = isRemote,
             instanceUuidOverride = target?.first ?: instanceUuidOverride,
             isHostOnline = target != null,
             isLiveMode = isLiveMode,
-        )
-        if (result.succeeded) {
-            val cacheHostId = target?.first?.takeIf { it.isNotBlank() }
-                ?: instanceUuidOverride?.takeIf { it.isNotBlank() }
-                ?: conn.activeHost?.instanceId?.takeIf { it.isNotBlank() }
-            if (cacheHostId != null) {
-                val current = settingsStore.state.value
-                cachedPermissionsByHostId.update { prev ->
-                    val existing = prev[cacheHostId]
-                    val updated = SyncedPermissionSettingsSnapshot(
-                        localPreset = if (!isRemote) {
-                            current.localPermissionPreset
-                        } else {
-                            existing?.localPreset ?: current.localPermissionPreset
-                        },
-                        remotePreset = if (isRemote) {
-                            current.remotePermissionPreset
-                        } else {
-                            existing?.remotePreset ?: current.remotePermissionPreset
-                        },
-                        localSyncedFromHost = (!isRemote && isLiveMode) ||
-                            (existing?.localSyncedFromHost == true) ||
-                            current.localPermissionSyncedFromHost,
-                        remoteSyncedFromHost = (isRemote && isLiveMode) ||
-                            (existing?.remoteSyncedFromHost == true) ||
-                            current.remotePermissionSyncedFromHost,
-                        hostInstanceId = cacheHostId,
-                        hostName = target?.second?.takeIf { it.isNotBlank() }
-                            ?: existing?.hostName
-                            ?: current.syncedPermissionHostName,
-                    )
-                    prev + (cacheHostId to updated)
+            onCommitted = { current ->
+                if (cacheHostId != null) {
+                    cachedPermissionsByHostId.update { prev ->
+                        val existing = prev[cacheHostId]
+                        val updated = SyncedPermissionSettingsSnapshot(
+                            localPreset = if (!isRemote) {
+                                current.localPermissionPreset
+                            } else {
+                                existing?.localPreset ?: current.localPermissionPreset
+                            },
+                            remotePreset = if (isRemote) {
+                                current.remotePermissionPreset
+                            } else {
+                                existing?.remotePreset ?: current.remotePermissionPreset
+                            },
+                            localSyncedFromHost = (!isRemote && isLiveMode) ||
+                                (existing?.localSyncedFromHost == true) ||
+                                current.localPermissionSyncedFromHost,
+                            remoteSyncedFromHost = (isRemote && isLiveMode) ||
+                                (existing?.remoteSyncedFromHost == true) ||
+                                current.remotePermissionSyncedFromHost,
+                            hostInstanceId = cacheHostId,
+                            hostName = target?.second?.takeIf { it.isNotBlank() }
+                                ?: existing?.hostName
+                                ?: current.syncedPermissionHostName,
+                        )
+                        prev + (cacheHostId to updated)
+                    }
                 }
-            }
-        }
-        result
+            },
+        )
     }
 
     /**

@@ -2223,50 +2223,17 @@ public data class CascadeModelConfig(
 
         /**
          * Partitions selectable (`!isDisabled`) non-orchestrator models into primary picker rows
-         * (up to 6, ordered by official Antigravity flagship priority using ID OR clean name matching
-         * so live `MODEL_PLACEHOLDER_Mxx` IDs never fall back to stale offline defaults) and remaining
-         * `More models` rows. Disabled/plan-locked models are returned separately by [disabledModels].
+         * (up to 6) and remaining `More models` rows, deduplicating by `modelId` while strictly
+         * preserving the upstream server-sorted (`clientModelSorts`) input order.
+         * Disabled/plan-locked models are returned separately by [disabledModels].
          */
         public fun partitionPrimaryAndExtraModels(
             catalog: List<CascadeModelConfig>,
         ): Pair<List<CascadeModelConfig>, List<CascadeModelConfig>> {
-            val nonOrch = catalog.filterNot { it.isOrchestrator || it.isDisabled }
-            if (nonOrch.isEmpty()) return emptyList<CascadeModelConfig>() to emptyList()
-
-            val matchers: List<(CascadeModelConfig) -> Boolean> = listOf(
-                { m -> m.modelId == "MODEL_GOOGLE_GEMINI_4_NEON" || m.canonicalDisplayName.contains("gemini 4 neon", ignoreCase = true) },
-                { m -> m.modelId == "MODEL_GOOGLE_GEMINI_4_CARBON" || m.canonicalDisplayName.contains("gemini 4 carbon", ignoreCase = true) },
-                { m -> m.modelId == "MODEL_GOOGLE_GEMINI_4_ARGON" || m.canonicalDisplayName.contains("gemini 4 argon", ignoreCase = true) },
-                { m -> m.modelId == "MODEL_GOOGLE_GEMINI_4_HYDROGEN" || m.canonicalDisplayName.contains("gemini 4 hydrogen", ignoreCase = true) },
-                { m ->
-                    m.modelId == "MODEL_CLAUDE_5_5_OPUS_THINKING" ||
-                        m.canonicalDisplayName.contains("claude opus 5.5", ignoreCase = true) ||
-                        m.canonicalDisplayName.contains("claude 5.5 opus", ignoreCase = true)
-                },
-                { m -> m.modelId == "MODEL_GOOGLE_GEMINI_3_8_FLASH" || m.canonicalDisplayName.contains("gemini 3.8 flash", ignoreCase = true) },
-            )
-
-            val primary = mutableListOf<CascadeModelConfig>()
-            val usedIds = mutableSetOf<String>()
-
-            for (matcher in matchers) {
-                val found = nonOrch.firstOrNull { it.modelId !in usedIds && matcher(it) }
-                if (found != null) {
-                    primary.add(found)
-                    usedIds.add(found.modelId)
-                }
-            }
-            if (primary.size < 6) {
-                for (model in nonOrch) {
-                    if (model.modelId !in usedIds) {
-                        primary.add(model)
-                        usedIds.add(model.modelId)
-                        if (primary.size >= 6) break
-                    }
-                }
-            }
-            val extra = nonOrch.filterNot { it.modelId in usedIds }
-            return primary to extra
+            val seenIds = mutableSetOf<String>()
+            val ordered = catalog.filter { !it.isOrchestrator && !it.isDisabled && seenIds.add(it.modelId) }
+            if (ordered.isEmpty()) return emptyList<CascadeModelConfig>() to emptyList()
+            return ordered.take(6) to ordered.drop(6)
         }
 
         /**

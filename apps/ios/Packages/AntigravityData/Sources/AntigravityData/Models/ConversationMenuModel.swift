@@ -21,8 +21,6 @@ public enum ConversationMenuItemID: String, Sendable, Equatable, Hashable {
     case unreadToggle
     case rename
     case fork
-    case exportSummary
-    case syncLatest
     case backgroundTasks
     case copyID
     case archiveToggle
@@ -38,8 +36,6 @@ public enum ConversationMenuIconKey: String, Sendable, Equatable, Hashable {
     case read
     case rename
     case fork
-    case exportSummary
-    case syncLatest
     case backgroundTasks
     case copyID
     case archive
@@ -58,8 +54,6 @@ public enum ConversationMenuIconKey: String, Sendable, Equatable, Hashable {
         case .read: return "circle"
         case .rename: return "pencil"
         case .fork: return "arrow.triangle.branch"
-        case .exportSummary: return "square.and.arrow.up"
-        case .syncLatest: return "arrow.clockwise"
         case .backgroundTasks: return "terminal"
         case .copyID: return "doc.on.doc"
         case .archive: return "archivebox"
@@ -301,8 +295,8 @@ public enum ConversationMenuModel {
             goItems.append(
                 ConversationMenuItem(
                     id: .overview,
-                    labelEn: "Overview",
-                    labelZh: "概览",
+                    labelEn: "Artifacts",
+                    labelZh: "产物",
                     iconKey: .overview,
                     subtitle: formatDiffSubtitle(
                         additions: conversation.additions,
@@ -366,14 +360,6 @@ public enum ConversationMenuModel {
                     )
                 }
             }
-            editItems.append(
-                ConversationMenuItem(
-                    id: .exportSummary,
-                    labelEn: "Export summary",
-                    labelZh: "导出摘要",
-                    iconKey: .exportSummary
-                )
-            )
         }
         if !editItems.isEmpty {
             groups.append(ConversationMenuGroup(id: .edit, items: editItems))
@@ -381,16 +367,6 @@ public enum ConversationMenuModel {
 
         // 5. Tools
         var toolsItems: [ConversationMenuItem] = []
-        if isChat && isPersisted {
-            toolsItems.append(
-                ConversationMenuItem(
-                    id: .syncLatest,
-                    labelEn: "Sync latest messages",
-                    labelZh: "同步最新消息",
-                    iconKey: .syncLatest
-                )
-            )
-        }
         if isChat {
             toolsItems.append(
                 ConversationMenuItem(

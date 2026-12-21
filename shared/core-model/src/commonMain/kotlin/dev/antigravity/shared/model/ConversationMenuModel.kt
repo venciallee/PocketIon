@@ -21,8 +21,6 @@ public enum class ConversationMenuItemId {
     UNREAD_TOGGLE,
     RENAME,
     FORK,
-    EXPORT_SUMMARY,
-    SYNC_LATEST,
     BACKGROUND_TASKS,
     COPY_ID,
     ARCHIVE_TOGGLE,
@@ -38,8 +36,6 @@ public enum class ConversationMenuIconKey {
     READ,
     RENAME,
     FORK,
-    EXPORT_SUMMARY,
-    SYNC_LATEST,
     BACKGROUND_TASKS,
     COPY_ID,
     ARCHIVE,
@@ -136,10 +132,10 @@ public data class ConversationMenuConversationState(
  *
  * Fixed group order (empty groups are always pruned):
  * 1. Now: Stop (LIST only, only while running)
- * 2. Go: Overview (CHAT only; subtitle "+A −D" when changes > 0)
+ * 2. Go: Artifacts (CHAT only; subtitle "+A −D" when changes > 0)
  * 3. Keep: Pin / Unpin (CHAT, LIST); Mark as unread / Mark as read (LIST only)
- * 4. Edit: Rename (CHAT, LIST); Fork › (CHAT only, only when forkable step exists); Export summary (CHAT, LIST)
- * 5. Tools: Sync latest messages (CHAT only); Background tasks (CHAT only); Copy ID (CHAT, LIST)
+ * 4. Edit: Rename (CHAT, LIST); Fork › (CHAT only, only when forkable step exists)
+ * 5. Tools: Background tasks (CHAT only); Copy ID (CHAT, LIST)
  * 6. Leave: Archive / Unarchive (CHAT, LIST); Delete (CHAT, LIST; destructive + confirm)
  */
 public object ConversationMenuModel {
@@ -220,8 +216,8 @@ public object ConversationMenuModel {
                 add(
                     ConversationMenuItem(
                         id = ConversationMenuItemId.OVERVIEW,
-                        labelEn = "Overview",
-                        labelZh = "概览",
+                        labelEn = "Artifacts",
+                        labelZh = "产物",
                         iconKey = ConversationMenuIconKey.OVERVIEW,
                         subtitle = formatDiffSubtitle(conversation.additions, conversation.deletions),
                     ),
@@ -284,14 +280,6 @@ public object ConversationMenuModel {
                         )
                     }
                 }
-                add(
-                    ConversationMenuItem(
-                        id = ConversationMenuItemId.EXPORT_SUMMARY,
-                        labelEn = "Export summary",
-                        labelZh = "导出摘要",
-                        iconKey = ConversationMenuIconKey.EXPORT_SUMMARY,
-                    ),
-                )
             }
         }
         if (editItems.isNotEmpty()) {
@@ -300,16 +288,6 @@ public object ConversationMenuModel {
 
         // 5. Tools
         val toolsItems = buildList {
-            if (isChat && isPersisted) {
-                add(
-                    ConversationMenuItem(
-                        id = ConversationMenuItemId.SYNC_LATEST,
-                        labelEn = "Sync latest messages",
-                        labelZh = "同步最新消息",
-                        iconKey = ConversationMenuIconKey.SYNC_LATEST,
-                    ),
-                )
-            }
             if (isChat) {
                 add(
                     ConversationMenuItem(

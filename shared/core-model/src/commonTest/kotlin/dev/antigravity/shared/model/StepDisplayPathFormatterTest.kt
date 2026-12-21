@@ -372,9 +372,22 @@ class StepDisplayPathFormatterTest {
             runCommand = RunCommandPayload(commandId = "c-13", commandLine = "vegeta attack -rate=2000/s", cwd = "/tmp/wt"),
             requestedInteraction = RequestedInteraction(kind = RequestedInteraction.MemberKind.RUN_COMMAND),
         )
-        val waitingRows = CascadeTimelineRow.flatten(
+        // Default collapsed waiting turn keeps rail collapsed and shows standalone waiting row
+        val collapsedWaitingRows = CascadeTimelineRow.flatten(
             items = items,
             expandedEvidenceGroupIds = emptySet(),
+            initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
+            autoExpandTrailingRunning = false,
+            trailingWaitingStep = waitingStep,
+        )
+        val standaloneWait = collapsedWaitingRows.last() as CascadeTimelineRow.EvidenceWaitingRow
+        assertEquals(13, standaloneWait.step.stepIndex)
+        assertEquals(EvidenceRowPosition.ONLY, standaloneWait.position)
+
+        // Expanded waiting turn attaches waiting row at bottom of rail
+        val waitingRows = CascadeTimelineRow.flatten(
+            items = items,
+            expandedEvidenceGroupIds = setOf(items[0].id),
             initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
             autoExpandTrailingRunning = false,
             trailingWaitingStep = waitingStep,

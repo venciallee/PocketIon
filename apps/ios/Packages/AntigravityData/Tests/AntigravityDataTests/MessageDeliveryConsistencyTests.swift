@@ -1108,6 +1108,164 @@ final class MessageDeliveryConsistencyTests: XCTestCase {
         XCTAssertEqual(fp1, fp2)
         XCTAssertFalse(fp1!.contains("hello"))
     }
+
+    // MARK: - Section 12: Send & Steer Timeline Identity and Media Stability
+
+    func testTimelineRowIdStaysStableAcrossSteerStepIndexShiftsAndDraftMigration() {
+        let draftCid = "cas-draft-steer"
+        let serverCid = "uuid-server-steer"
+        let optimisticSteer = CascadeStep(
+            cascadeId: draftCid,
+            stepIndex: 5,
+            type: .userInput,
+            status: .done,
+            userInput: "Also check the photos",
+            deliveryStrategy: .nextInvocation,
+            clientMessageId: "msg-steer-stable",
+            localDisplayId: "msg-steer-stable",
+            isOptimisticLocal: true
+        )
+        let rowBefore = CascadeTimelineRow.singleStep(optimisticSteer, isTrailingItem: true)
+        XCTAssertEqual(rowBefore.id, "msg-steer-stable-\(CortexStepType.userInput.rawValue)")
+
+        // Simulate agent emitting intermediate tool steps while Steer shifts stepIndex 5 -> 7
+        var shiftedPending = optimisticSteer
+        shiftedPending.stepIndex = 7
+        let rowShifted = CascadeTimelineRow.singleStep(shiftedPending, isTrailingItem: true)
+        XCTAssertEqual(rowShifted.id, rowBefore.id)
+
+        // Simulate draft cascadeId migration + server echo at stepIndex 8
+        let confirmedSteer = CascadeStep(
+            cascadeId: serverCid,
+            stepIndex: 8,
+            type: .userInput,
+            status: .done,
+            userInput: "Also check the photos",
+            deliveryStrategy: .nextInvocation,
+            clientMessageId: "msg-steer-stable",
+            localDisplayId: "msg-steer-stable",
+            isOptimisticLocal: false
+        )
+        let rowConfirmed = CascadeTimelineRow.singleStep(confirmedSteer, isTrailingItem: false)
+        XCTAssertEqual(rowConfirmed.id, rowBefore.id)
+    }
+
+    func testMediaAttachmentMergePreservesLocalIdEvenWhenRemoteEchoesInlineDataAndUri() {
+        let localPhoto = StepMediaAttachment(
+            id: "local-chip-uuid-1",
+            label: "photo-1.png",
+            mimeType: "image/png",
+            inlineBase64Data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            thumbnailBase64Data: nil,
+            uri: nil
+        )
+        let remoteEchoPhoto = StepMediaAttachment(
+            id: "server-media-0",
+            label: "photo-1.png",
+            mimeType: "image/png",
+            inlineBase64Data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==",
+            thumbnailBase64Data: "tiny-thumb",
+            uri: "file:///Users/dev/demo/photo-1.png"
+        )
+
+        let merged = StepMediaAttachment.mergeAttachmentLists(remote: [remoteEchoPhoto], local: [localPhoto])
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged[0].id, "local-chip-uuid-1", "Local media id must survive echo so thumbnail views never remount")
+        XCTAssertEqual(merged[0].uri, "file:///Users/dev/demo/photo-1.png")
+        XCTAssertEqual(merged[0].thumbnailBase64Data, "tiny-thumb")
+    }
+
+    @MainActor
+    func testMigrateCascadeSessionRecordsInPlaceMigrationSourceForZeroReloadTimeline() {
+        let store = makeTestStore()
+        let draftId = "cas-optimistic-1"
+        let serverId = "server-uuid-1"
+        store.stepsByCascadeId[draftId] = [
+            CascadeStep(
+                cascadeId: draftId,
+                stepIndex: 0,
+                type: .userInput,
+                status: .done,
+                userInput: "hello",
+                clientMessageId: "msg-draft-1",
+                localDisplayId: "msg-draft-1",
+                isOptimisticLocal: true
+            )
+        ]
+        store.activeCascadeId = draftId
+
+        XCTAssertFalse(store.isInPlaceCascadeMigration(from: draftId, to: serverId))
+        store.migrateCascadeSession(from: draftId, to: serverId)
+        XCTAssertEqual(store.migratedSourceCascadeId(for: serverId), draftId)
+        XCTAssertTrue(store.isInPlaceCascadeMigration(from: draftId, to: serverId))
+        XCTAssertFalse(store.isInPlaceCascadeMigration(from: "other-chat", to: serverId))
+    }
+
+    @MainActor
+    func testSendAndSteerOnTailHydratedSparseChatNeverFlashLoadingOrSyncingLatest() {
+        let store = makeTestStore()
+        let cid = "cas-sparse-tail-loading"
+        let tailSteps: [CascadeStep] = [
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 40,
+                type: .userInput,
+                status: .done,
+                userInput: "Earlier user message"
+            ),
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 41,
+                type: .plannerResponse,
+                status: .done,
+                plannerResponse: PlannerResponsePayload(response: "Earlier assistant reply")
+            ),
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 43, // Intentional sparse gap at 42
+                type: .plannerResponse,
+                status: .done,
+                plannerResponse: PlannerResponsePayload(response: "Follow-up reply after sparse step")
+            )
+        ]
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Tail Hydrated Chat",
+                projectSlug: "demo",
+                workspaceUri: "file:///Users/dev/demo",
+                branchName: "main",
+                status: .done,
+                stepCount: 44
+            )
+        ]
+        store.stepsByCascadeId[cid] = tailSteps
+        store.activeCascadeId = cid
+        store.pendingPrioritizedRefreshCascadeId = cid
+        store.isLoadingSteps = true
+        store.isSyncingLatestSteps = true
+
+        // 1. Send message clears stale loading/syncing & pendingPrioritizedRefreshCascadeId
+        store.composerDraftText = "Check this"
+        XCTAssertTrue(store.sendCurrentDraft(bypassStreamingQueue: true))
+        XCTAssertNil(store.pendingPrioritizedRefreshCascadeId)
+        XCTAssertFalse(store.isLoadingSteps, "Send on tail-hydrated sparse chat must clear isLoadingSteps")
+        XCTAssertFalse(store.isSyncingLatestSteps, "Send must clear isSyncingLatestSteps")
+
+        // 2. Post-send syncStepsForCascade must not re-flash loading or syncing latest
+        store.pendingPrioritizedRefreshCascadeId = cid
+        store.syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: false, showLatestSyncIndicator: true)
+        XCTAssertFalse(store.isLoadingSteps, "Post-send sync must not flash isLoadingSteps on sparse tail")
+        XCTAssertFalse(store.isSyncingLatestSteps, "Post-send sync must not flash isSyncingLatestSteps")
+        XCTAssertNil(store.pendingPrioritizedRefreshCascadeId)
+
+        // 3. Mid-turn Steer also keeps loading/syncing indicators suppressed
+        store.composerDraftText = "Steer note"
+        XCTAssertTrue(store.sendCurrentDraft(bypassStreamingQueue: true, deliveryStrategyOverride: .nextInvocation))
+        store.syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: false, showLatestSyncIndicator: true)
+        XCTAssertFalse(store.isLoadingSteps, "Post-steer sync must not flash isLoadingSteps")
+        XCTAssertFalse(store.isSyncingLatestSteps, "Post-steer sync must not flash isSyncingLatestSteps")
+    }
 }
 
 private struct SeededRandom {

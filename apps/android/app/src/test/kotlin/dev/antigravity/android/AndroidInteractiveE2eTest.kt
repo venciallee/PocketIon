@@ -710,10 +710,9 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("chat-more-menu").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("chat-menu-overview").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("btn-chat-overview").assertIsDisplayed()
+        composeRule.onNodeWithText("Artifacts").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-menu-pin").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-menu-rename").assertIsDisplayed()
-        composeRule.onNodeWithTag("chat-menu-export-summary").assertIsDisplayed()
-        composeRule.onNodeWithTag("chat-menu-sync-latest").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-menu-background-tasks").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-menu-copy-id").assertIsDisplayed()
         composeRule.onNodeWithText("Copy ID").assertIsDisplayed()
@@ -722,6 +721,9 @@ class AndroidInteractiveE2eTest {
 
         // Removed legacy / verbose items must never reappear in the simplified chat header menu
         listOf(
+            "Overview",
+            "Export summary",
+            "Sync latest messages",
             "Conversation Overview",
             "Copy Conversation ID",
             "Start Voice Mode",
@@ -3219,7 +3221,11 @@ class AndroidInteractiveE2eTest {
 
         val header = "row-running-step-$cid-group-1"
         val earlier = "row-worked-for-show-more-$cid-group-1"
-        // Steps v4: running turns show the newest 3 steps open on the rail with "97 earlier steps ›" at top.
+        // Running turns start collapsed by default; tapping the live header reveals the newest 3 steps + "97 earlier steps ›".
+        composeRule.onNodeWithTag(earlier, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(header))
+        composeRule.onNodeWithTag(header, useUnmergedTree = true).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(earlier))
         composeRule.onNodeWithText("97 earlier steps", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag(earlier, useUnmergedTree = true).performClick()
@@ -5715,6 +5721,8 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("chat-host-popover-hostname")
             .assertIsDisplayed()
             .assertTextEquals("devstation-mac-mini-long-relay-slug")
+        composeRule.onNodeWithText("Online · This computer").assertIsDisplayed()
+        composeRule.onNodeWithText("Cloud Relay", substring = true).assertDoesNotExist()
         composeRule.onNodeWithTag("btn-chat-header-host-info").performClick()
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("chat-host-info-popover").fetchSemanticsNodes().size)
@@ -6878,8 +6886,8 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("chat-menu-pin").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-menu-unread").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-menu-rename").assertIsDisplayed()
-        composeRule.onNodeWithTag("chat-menu-export-summary").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-menu-copy-id").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Export summary").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("chat-menu-archive").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-menu-delete").assertIsDisplayed()
 
@@ -7253,9 +7261,12 @@ class AndroidInteractiveE2eTest {
         // Historical 94m-old zombie IN_PROGRESS thought step before trailing evidence must NEVER render stuck Thinking timer
         composeRule.onNodeWithText("Thinking ·", substring = true, useUnmergedTree = true).assertDoesNotExist()
         val header = "row-running-step-cas-rate-limiter-group-199"
-        // Steps v4: running turns show the newest 8 steps open on the rail with zero standalone cards.
+        // Running turns start collapsed into a single live header row; tapping expands the newest 3 steps cleanly.
         composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag(header))
         composeRule.onNodeWithTag(header, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Cached generic tool query", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag(header, useUnmergedTree = true).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasText("Cached generic tool query", substring = true))
 
         composeRule.onNodeWithText("Kotlin multiplatform coroutine cancellation guide", useUnmergedTree = true).assertIsDisplayed()
@@ -10619,6 +10630,61 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun homeApproveAllShowsForSingleApprovableItemAndHidesForQuestionOnly() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        try {
+            composeRule.setContent {
+                AntigravityAppRoot(
+                    coordinator = coordinator,
+                    initialVerifyScene = EsddVerifySceneCase.AGENTS_HOME,
+                )
+            }
+            composeRule.waitForIdle()
+
+            // Keep 1 approvable waiting ask + 1 question-only waiting ask on Home
+            composeRule.runOnIdle {
+                coordinator.conversationSyncStore.updateSummaries { existing ->
+                    existing
+                        .filterNot { it.cascadeId == "cas-flaky-settlement" }
+                        .map { summary ->
+                            if (summary.cascadeId == "cas-audit-log-admin") {
+                                summary.copy(isArchived = false, status = CortexStepStatus.WAITING)
+                            } else {
+                                summary
+                            }
+                        }
+                }
+            }
+            composeRule.waitForIdle()
+
+            val waitingBefore = coordinator.waitingApprovalSummaries()
+            assertEquals(2, waitingBefore.size)
+            assertEquals(1, waitingBefore.count { !coordinator.isWaitingConversationQuestionOnly(it) })
+
+            // Even with a single approvable item alongside a question-only item, Approve all is shown
+            composeRule.onNodeWithTag("home-needs-approval-banner").assertIsDisplayed()
+            composeRule.onNodeWithText("Add rate limiter to /transfers").assertIsDisplayed()
+            composeRule.onNodeWithText("Audit log for admin actions").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed().performClick()
+
+            // Approving resolves only the approvable item; once only the question remains, Approve all hides
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                coordinator.syncState.value.summaries.first { it.cascadeId == "cas-rate-limiter" }.status ==
+                    CortexStepStatus.IN_PROGRESS &&
+                    composeRule.onAllNodesWithTag("btn-approve-all-home").fetchSemanticsNodes().isEmpty()
+            }
+            composeRule.onNodeWithTag("home-needs-approval-banner").assertIsDisplayed()
+            composeRule.onNodeWithText("Audit log for admin actions").assertIsDisplayed()
+            assertEquals(
+                CortexStepStatus.WAITING,
+                coordinator.syncState.value.summaries.first { it.cascadeId == "cas-audit-log-admin" }.status,
+            )
+        } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
     fun sendWhileScrolledUpInLongOffloadedChatLandsFlushAtBottom() {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
         try {
@@ -11994,13 +12060,17 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithText("0:01", useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("0:00", useUnmergedTree = true).assertDoesNotExist()
 
-            // Steps v4: running rail shows newest 8 steps + earlier-steps fold row + tabular clock (MM:SS) on live tail.
-            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("row-worked-for-show-more-$cid-group-1"))
-            composeRule.onNodeWithText("earlier steps", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            // Running turns stay collapsed by default with single live header + tabular clock (MM:SS);
+            // tapping expands the newest 3 steps + earlier-steps fold row on demand.
+            composeRule.onNodeWithTag("row-worked-for-show-more-$cid-group-1", useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("row-running-step-$cid-group-1"))
             composeRule.onNodeWithTag("row-running-step-$cid-group-1", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithTag("chat-live-turn-clock", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("11:", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("row-running-step-$cid-group-1", useUnmergedTree = true).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("row-worked-for-show-more-$cid-group-1"))
+            composeRule.onNodeWithText("earlier steps", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
             // 3. Settling into DONE folds into "Worked for 11m 29s · <top 2 counts>" without legacy "19 steps · 3 files"
             val doneSteps = runningSteps.map { it.copy(status = CortexStepStatus.DONE) }

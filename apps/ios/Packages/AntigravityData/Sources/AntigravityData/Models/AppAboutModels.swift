@@ -181,13 +181,13 @@ public enum PocketIonFeatureCatalog {
             titleEn: "What's New in PocketIon 0.0.1",
             titleZh: "PocketIon 0.0.1 主要更新",
             highlightsEn: [
-                "One-tap QR pairing for Antigravity Desktop & Cloud over Official Cloud Relay or Direct LAN.",
+                "One-tap QR pairing for Antigravity Desktop & Cloud via Remote Control.",
                 "Native iOS Liquid Glass & Android Material 3 experience with Obsidian Dark and Ion Porcelain Light themes.",
                 "Live Activities, Dynamic Island, Android Live Updates, and Apple Watch glanceable run tracking.",
                 "New About PocketIon screen with Rate PocketIon, Features & What's New, and channel-aware Update Check."
             ],
             highlightsZh: [
-                "支持扫码一键连接 Antigravity 桌面端与云端主机（官方云端中继 / 局域网直连）。",
+                "支持扫码一键连接 Antigravity 桌面端与云端主机。",
                 "原生 iOS Liquid Glass 与 Android Material 3 体验，支持黑曜石深色与青瓷浅色主题。",
                 "支持灵动岛、锁屏实时活动、Android 实时进度通知与 Apple Watch 腕上进度同步。",
                 "全新「关于 PocketIon」页面，支持去评分、功能介绍与分渠道版本更新检测。"

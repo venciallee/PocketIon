@@ -12,8 +12,6 @@ public struct ConversationMenuView: View {
     public let onUnreadToggle: () -> Void
     public let onRename: () -> Void
     public let onFork: (ForkConversationTarget) -> Void
-    public let onExportSummary: () -> Void
-    public let onSyncLatest: () -> Void
     public let onBackgroundTasks: () -> Void
     public let onCopyID: () -> Void
     public let onArchiveToggle: () -> Void
@@ -28,8 +26,6 @@ public struct ConversationMenuView: View {
         onUnreadToggle: @escaping () -> Void = {},
         onRename: @escaping () -> Void = {},
         onFork: @escaping (ForkConversationTarget) -> Void = { _ in },
-        onExportSummary: @escaping () -> Void = {},
-        onSyncLatest: @escaping () -> Void = {},
         onBackgroundTasks: @escaping () -> Void = {},
         onCopyID: @escaping () -> Void = {},
         onArchiveToggle: @escaping () -> Void = {},
@@ -43,8 +39,6 @@ public struct ConversationMenuView: View {
         self.onUnreadToggle = onUnreadToggle
         self.onRename = onRename
         self.onFork = onFork
-        self.onExportSummary = onExportSummary
-        self.onSyncLatest = onSyncLatest
         self.onBackgroundTasks = onBackgroundTasks
         self.onCopyID = onCopyID
         self.onArchiveToggle = onArchiveToggle
@@ -117,8 +111,6 @@ public struct ConversationMenuView: View {
         case .unreadToggle: onUnreadToggle()
         case .rename: onRename()
         case .fork: break
-        case .exportSummary: onExportSummary()
-        case .syncLatest: onSyncLatest()
         case .backgroundTasks: onBackgroundTasks()
         case .copyID: onCopyID()
         case .archiveToggle: onArchiveToggle()
@@ -134,8 +126,6 @@ public struct ConversationMenuView: View {
         case .unreadToggle: return PocketIonAccessibilityID.ChatMenu.unread
         case .rename: return PocketIonAccessibilityID.ChatMenu.rename
         case .fork: return PocketIonAccessibilityID.ChatMenu.fork
-        case .exportSummary: return PocketIonAccessibilityID.ChatMenu.exportSummary
-        case .syncLatest: return PocketIonAccessibilityID.ChatMenu.syncLatest
         case .backgroundTasks: return PocketIonAccessibilityID.ChatMenu.activity
         case .copyID: return PocketIonAccessibilityID.ChatMenu.copyId
         case .archiveToggle: return PocketIonAccessibilityID.ChatMenu.archive

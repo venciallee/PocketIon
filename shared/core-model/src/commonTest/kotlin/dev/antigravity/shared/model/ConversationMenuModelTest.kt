@@ -51,10 +51,10 @@ class ConversationMenuModelTest {
         )
 
         assertEquals(listOf(ConversationMenuItemId.OVERVIEW), groups[0].items.map { it.id })
-        val overview = groups[0].items.first()
-        assertEquals("Overview", overview.labelEn)
-        assertEquals("概览", overview.labelZh)
-        assertEquals("+128 \u221214", overview.subtitle)
+        val artifacts = groups[0].items.first()
+        assertEquals("Artifacts", artifacts.labelEn)
+        assertEquals("产物", artifacts.labelZh)
+        assertEquals("+128 \u221214", artifacts.subtitle)
 
         assertEquals(listOf(ConversationMenuItemId.PIN_TOGGLE), groups[1].items.map { it.id })
         assertEquals("Pin", groups[1].items.first().labelEn)
@@ -64,7 +64,6 @@ class ConversationMenuModelTest {
             listOf(
                 ConversationMenuItemId.RENAME,
                 ConversationMenuItemId.FORK,
-                ConversationMenuItemId.EXPORT_SUMMARY,
             ),
             groups[2].items.map { it.id },
         )
@@ -77,14 +76,13 @@ class ConversationMenuModelTest {
 
         assertEquals(
             listOf(
-                ConversationMenuItemId.SYNC_LATEST,
                 ConversationMenuItemId.BACKGROUND_TASKS,
                 ConversationMenuItemId.COPY_ID,
             ),
             groups[3].items.map { it.id },
         )
-        assertEquals("Background tasks", groups[3].items[1].labelEn)
-        assertEquals("后台任务", groups[3].items[1].labelZh)
+        assertEquals("Background tasks", groups[3].items[0].labelEn)
+        assertEquals("后台任务", groups[3].items[0].labelZh)
 
         assertEquals(
             listOf(ConversationMenuItemId.ARCHIVE_TOGGLE, ConversationMenuItemId.DELETE),
@@ -141,7 +139,7 @@ class ConversationMenuModelTest {
         assertEquals("Mark as read", runningGroups[1].items[1].labelEn)
         assertEquals("标为已读", runningGroups[1].items[1].labelZh)
         assertEquals(
-            listOf(ConversationMenuItemId.RENAME, ConversationMenuItemId.EXPORT_SUMMARY),
+            listOf(ConversationMenuItemId.RENAME),
             runningGroups[2].items.map { it.id },
         )
         assertEquals(listOf(ConversationMenuItemId.COPY_ID), runningGroups[3].items.map { it.id })

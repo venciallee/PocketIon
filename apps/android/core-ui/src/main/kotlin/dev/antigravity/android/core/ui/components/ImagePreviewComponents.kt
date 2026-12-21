@@ -742,14 +742,20 @@ fun StepMediaThumbnailTile(
                 }
         }
     }
-    var loadedBitmap by remember(media.id, media.uri, inlineB64, thumbB64, targetWidthPx, targetHeightPx) {
+    // Preserve the already-displayed bitmap for the same `media.id` across server-echo metadata
+    // upgrades (e.g., `uri` or `thumbnailBase64Data` arriving after an optimistic send/steer)
+    // so thumbnails never flash back to a spinner placeholder.
+    var loadedBitmap by remember(media.id) {
         mutableStateOf(syncBitmap)
     }
-    var isLoading by remember(media.id, media.uri, inlineB64, thumbB64) {
+    var isLoading by remember(media.id) {
         mutableStateOf(syncBitmap == null && (inlineB64 != null || thumbB64 != null || !media.uri.isNullOrBlank()))
     }
 
     LaunchedEffect(media.id, media.uri, inlineB64, thumbB64, targetWidthPx, targetHeightPx) {
+        if (loadedBitmap == null && syncBitmap != null) {
+            loadedBitmap = syncBitmap
+        }
         if (inlineB64 != null) {
             val cacheKey = "b64:inline:${media.id}:${inlineB64.length}"
             val cached = AntigravityAndroidImageCache.peekFillCachedKey(cacheKey, targetWidthPx, targetHeightPx)
@@ -852,7 +858,7 @@ fun StepMediaThumbnailTile(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center,
         ) {
-            val bmp = loadedBitmap
+            val bmp = loadedBitmap ?: syncBitmap
             if (bmp != null) {
                 Image(
                     bitmap = bmp,

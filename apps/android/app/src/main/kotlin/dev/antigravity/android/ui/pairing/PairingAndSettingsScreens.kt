@@ -75,7 +75,7 @@ import dev.antigravity.shared.model.AppLocalizationFormatter
  *   bottom-left `56dp r16` M3 Expressive Settings FAB.
  * - Board 013: Edge-to-edge M3 bottom sheet (`Connect to Remote Host`) with monochrome
  *   `Pair via QR Code` primary CTA and `Try Offline Demo` text action.
- * - Board 014: Dimmed hero with borderless amber `Session expired` pill + collapsible coral
+ * - Board 014: Dimmed hero with borderless coral `Session expired` pill + collapsible coral
  *   error card inside the connect sheet (`Retry Connection` + `Sign in with Google` + tonal
  *   `Pair via QR Code`), never fabricating unavailable token ages.
  * - Board 015: Unboxed connecting stack with `26dp` PocketIon breathing ring spinner,
@@ -285,7 +285,7 @@ fun WelcomeAndPairingScreen(
                     if (resolvedExpired) {
                         PocketIonStatusPill(
                             text = tr("Session expired", "登录已过期"),
-                            slot = PocketIonAccentSlot.AMBER,
+                            slot = PocketIonAccentSlot.CORAL,
                             leadingIcon = Icons.Rounded.Info,
                             onClick = { showConnectSheet = true },
                             modifier = Modifier

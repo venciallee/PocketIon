@@ -205,7 +205,6 @@ import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.ForkConversationTarget
-import android.content.Intent
 import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
 import dev.antigravity.shared.model.ConversationMenuModel
 import dev.antigravity.shared.model.ConversationMenuSurface
@@ -1566,7 +1565,7 @@ fun CascadeChatScreen(
                                         modifier = Modifier
                                             .size(7.dp)
                                             .clip(CircleShape)
-                                            .background(colors.slotAmber)
+                                            .background(colors.slotCoral)
                                             .testTag("chat-env-badge"),
                                     )
                                 } else if (resolvedIsCloud) {
@@ -1584,7 +1583,7 @@ fun CascadeChatScreen(
                                     Text(
                                         text = displayHeaderProject,
                                         style = style.typography.secondary.copy(fontSize = 13.sp),
-                                        color = if (isHeaderOfflineTappable) colors.slotAmberText else colors.inkSecondary,
+                                        color = if (isHeaderOfflineTappable) colors.slotCoralText else colors.inkSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -1614,7 +1613,7 @@ fun CascadeChatScreen(
                                     Text(
                                         text = headerSubtitle,
                                         style = style.typography.secondary.copy(fontSize = 13.sp),
-                                        color = if (isHeaderOfflineTappable) colors.slotAmberText else colors.inkSecondary,
+                                        color = if (isHeaderOfflineTappable) colors.slotCoralText else colors.inkSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false),
@@ -1644,7 +1643,7 @@ fun CascadeChatScreen(
                                     ),
                                 ) {
                                     val statusDotColor = when {
-                                        isHeaderOfflineTappable -> colors.slotAmber
+                                        isHeaderOfflineTappable -> colors.slotCoral
                                         resolvedIsCloud -> colors.slotIonBlue
                                         else -> colors.slotEmerald
                                     }
@@ -1655,11 +1654,7 @@ fun CascadeChatScreen(
                                             tr("Host offline", "主机已离线")
                                         }
                                         resolvedIsCloud -> tr("Online · Managed Cloud VM", "在线 · 云端托管环境")
-                                        matchedHostForPopover?.channel == RemoteConnectionChannel.DIRECT_HOST ->
-                                            tr("Online · Direct LAN / Tailscale", "在线 · 局域网 / 直连")
-                                        matchedHostForPopover?.channel == RemoteConnectionChannel.CLOUD_RELAY ->
-                                            tr("Online · Cloud Relay", "在线 · 云端中继")
-                                        else -> tr("Online · This computer", "在线 · 本地桌面")
+                                        else -> tr("Online · This computer", "在线 · 此电脑")
                                     }
 
                                     PocketIonFloatingMenu(
@@ -1711,7 +1706,7 @@ fun CascadeChatScreen(
                                                     Text(
                                                         text = statusSubtitle,
                                                         style = style.typography.secondary,
-                                                        color = if (isHeaderOfflineTappable) colors.slotAmberText else colors.inkSecondary,
+                                                        color = if (isHeaderOfflineTappable) colors.slotCoralText else colors.inkSecondary,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                     )
@@ -1922,7 +1917,6 @@ fun CascadeChatScreen(
                                     showOverview = activePendingDraft == null,
                                 )
                             }
-                            val shareContext = LocalContext.current
                             ConversationMenuDropdown(
                                 expanded = isHeaderMoreMenuExpanded,
                                 groups = chatMenuGroups,
@@ -1964,21 +1958,6 @@ fun CascadeChatScreen(
                                             // Surfaced via chatStore.stepLoadErrorText
                                         }
                                     }
-                                },
-                                onExportSummary = {
-                                    val summaryTitle = rawTitle.ifBlank { activeCascadeId }
-                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_SUBJECT, summaryTitle)
-                                        putExtra(Intent.EXTRA_TEXT, "# $summaryTitle\n\nID: $activeCascadeId")
-                                    }
-                                    runCatching {
-                                        shareContext.startActivity(Intent.createChooser(shareIntent, null))
-                                    }
-                                },
-                                onSyncLatest = {
-                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    coordinator.syncLatestMessagesWithFeedback(activeCascadeId)
                                 },
                                 onBackgroundTasks = {
                                     headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -2117,18 +2096,6 @@ fun CascadeChatScreen(
                             }
                         },
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
-                    )
-                }
-                if (showCompatGuideSheet) {
-                    DesktopCompatUpdateGuideSheet(
-                        assessment = compatAssessment,
-                        hostName = connectionState.activeHost?.hostname ?: "MacBook Pro",
-                        appVersion = BuildConfig.VERSION_NAME,
-                        lang = LocalAppLanguage.current,
-                        onDismiss = { showCompatGuideSheet = false },
-                        onRetryCheck = {
-                            scope.launch { coordinator.reconnectNow() }
-                        },
                     )
                 }
                 if (!chatState.forkWarningText.isNullOrBlank()) {
@@ -3358,6 +3325,7 @@ fun CascadeChatScreen(
             hasDisplayItems = displayItems.isNotEmpty(),
             hasUnansweredLatestUserTurn = CascadeStep.hasUnansweredLatestUserTurn(chatState.activeSteps),
             isAwaitingHistoricalPrefix = isAwaitingHistoricalPrefix,
+            isSendingActiveMessage = activeCascadeId in chatState.inFlightSendCascadeIds,
         )
         val isShowingHistoryLoadPill = floatingPillKind != AndroidChatFloatingPillKind.NONE
         val activeFloatingPillTitle: String? = when (floatingPillKind) {
@@ -3476,7 +3444,7 @@ fun CascadeChatScreen(
                         color = colors.surfaceCard,
                         border = BorderStroke(
                             1.dp,
-                            if (isPendingDraftSendBlocked) colors.statusWaiting.copy(alpha = 0.35f) else colors.cardBorder,
+                            if (isPendingDraftSendBlocked) colors.statusError.copy(alpha = 0.35f) else colors.cardBorder,
                         ),
                     ) {
                         Column(
@@ -3497,7 +3465,7 @@ fun CascadeChatScreen(
                                         else -> Icons.Rounded.AutoAwesome
                                     },
                                     contentDescription = null,
-                                    tint = if (isPendingDraftSendBlocked) colors.statusWaiting else colors.accentPeriwinkle,
+                                    tint = if (isPendingDraftSendBlocked) colors.statusError else colors.accentPeriwinkle,
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
@@ -4033,8 +4001,7 @@ fun CascadeChatScreen(
                         last.id
                     }
                 }
-                val isTrailingAutoRailActive = isCascadeStreaming ||
-                    (coordinator.isVerificationMode && (displayItems.lastOrNull() as? CascadeDisplayItem.EvidenceGroup)?.isRunningWork == true)
+                val isTrailingAutoRailActive = false
                 val trailingDockedWaitingForRail = pendingWaitingStep?.takeIf { waiting ->
                     val req = waiting.effectiveRequestedInteraction
                     req != null &&
@@ -5288,7 +5255,6 @@ fun CascadeChatScreen(
                                         }
                                         coordinator.chatStore.toggleEvidenceGroupExpanded(
                                             group.id,
-                                            isAutoExpanded = row.isTrailingItem && isGroupStreaming && trailingDockedWaitingForRail == null,
                                         )
                                     },
                                     onTogglePlan = { coordinator.chatStore.toggleStepPlanExpanded(group.id) },
@@ -6410,6 +6376,31 @@ fun CascadeChatScreen(
             },
         )
     }
+
+    if (showCompatGuideSheet) {
+        val compatSheetAssessment = remember(
+            connectionState.activeHost?.version,
+            connectionState.activeHost?.isOnline,
+            connectionState.isConnected,
+            chatState.stepLoadErrorText,
+        ) {
+            DesktopVersionCompatibilityEvaluator.evaluate(
+                serverVersion = connectionState.activeHost?.version,
+                isHostOffline = !(connectionState.activeHost?.isOnline ?: false) && !connectionState.isConnected,
+                recentProtocolError = chatState.stepLoadErrorText,
+            )
+        }
+        DesktopCompatUpdateGuideSheet(
+            assessment = compatSheetAssessment,
+            hostName = connectionState.activeHost?.hostname ?: "MacBook Pro",
+            appVersion = BuildConfig.VERSION_NAME,
+            lang = LocalAppLanguage.current,
+            onDismiss = { showCompatGuideSheet = false },
+            onRetryCheck = {
+                scope.launch { coordinator.reconnectNow() }
+            },
+        )
+    }
     }
 }
 
@@ -6526,7 +6517,7 @@ private fun DraftTargetSelectorBar(
                 color = colors.surfaceElevated,
                 border = BorderStroke(
                     1.dp,
-                    if (isTargetHostOnline) colors.cardBorder else colors.statusWaiting.copy(alpha = 0.36f),
+                    if (isTargetHostOnline) colors.cardBorder else colors.statusError.copy(alpha = 0.36f),
                 ),
                 modifier = Modifier.testTag("draft-host-selector"),
             ) {
@@ -6544,13 +6535,13 @@ private fun DraftTargetSelectorBar(
                     Icon(
                         imageVector = Icons.Rounded.Computer,
                         contentDescription = null,
-                        tint = if (isTargetHostOnline) colors.inkSecondary else colors.statusWaiting,
+                        tint = if (isTargetHostOnline) colors.inkSecondary else colors.statusError,
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
                         text = activeHostDisplayName,
                         style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-                        color = if (isTargetHostOnline) colors.inkReading else colors.statusWaiting,
+                        color = if (isTargetHostOnline) colors.inkReading else colors.statusError,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

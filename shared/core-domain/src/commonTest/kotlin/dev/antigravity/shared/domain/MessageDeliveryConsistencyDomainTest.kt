@@ -745,4 +745,34 @@ class MessageDeliveryConsistencyDomainTest {
         assertNotNull(fp)
         assertFalse(fp.contains("sensitive"))
     }
+
+    // Section 12: Media attachment identity stability across send/steer server echoes
+    @Test
+    fun mergeAttachmentListsPreservesLocalIdEvenWhenRemoteEchoesInlineDataAndUri() {
+        val localPhoto = StepMediaAttachment(
+            id = "local-chip-uuid-1",
+            label = "photo-1.png",
+            mimeType = "image/png",
+            inlineBase64Data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            thumbnailBase64Data = null,
+            uri = null,
+        )
+        val remoteEchoPhoto = StepMediaAttachment(
+            id = "server-media-0",
+            label = "photo-1.png",
+            mimeType = "image/png",
+            inlineBase64Data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==",
+            thumbnailBase64Data = "tiny-thumb",
+            uri = "file:///Users/dev/demo/photo-1.png",
+        )
+
+        val merged = StepMediaAttachment.mergeAttachmentLists(
+            remote = listOf(remoteEchoPhoto),
+            local = listOf(localPhoto),
+        )
+        assertEquals(1, merged.size)
+        assertEquals("local-chip-uuid-1", merged.first().id)
+        assertEquals("file:///Users/dev/demo/photo-1.png", merged.first().uri)
+        assertEquals("tiny-thumb", merged.first().thumbnailBase64Data)
+    }
 }

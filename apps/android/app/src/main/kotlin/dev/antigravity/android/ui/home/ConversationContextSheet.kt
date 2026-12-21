@@ -1,7 +1,5 @@
 package dev.antigravity.android.ui.home
 
-import android.content.Context
-import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +13,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Archive
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
@@ -38,7 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -59,8 +55,6 @@ import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AntigravityCloudDetector
-import dev.antigravity.shared.model.CascadeStep
-import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.DisplayGroupBy
 import dev.antigravity.shared.model.ProjectRuntimeTarget
@@ -81,7 +75,6 @@ fun ConversationContextSheetScreen(
     val colors = style.colors
     val spacing = style.spacing
     val clipboardManager = LocalClipboardManager.current
-    val context = LocalContext.current
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
 
@@ -140,7 +133,6 @@ fun ConversationContextSheetScreen(
     }
     val renameLabel = tr("Rename", "重命名")
     val unreadLabel = if (isUnread) tr("Mark as read", "标为已读") else tr("Mark as unread", "标为未读")
-    val exportLabel = tr("Export summary", "导出摘要")
     val copyLabel = tr("Copy", "复制")
     val copyNameLabel = tr("Conversation Name", "会话名称")
     val copyIdLabel = tr("Conversation ID", "会话 ID")
@@ -148,7 +140,6 @@ fun ConversationContextSheetScreen(
     val stopLabel = tr("Stop", "停止")
     val archiveLabel = if (isArchived) tr("Unarchive", "取消归档") else tr("Archive", "归档")
     val deleteLabel = tr("Delete", "删除")
-    val shareChooserTitle = tr("Export conversation summary", "导出会话摘要")
 
     val rows = buildList {
         add(
@@ -197,30 +188,6 @@ fun ConversationContextSheetScreen(
                 usesUnreadDot = true,
                 onClick = {
                     coordinator.toggleConversationUnread(targetCascadeId)
-                    onDismiss()
-                },
-            ),
-        )
-        add(
-            ContextMenuActionItem(
-                key = "export-summary",
-                label = exportLabel,
-                testTag = "action-export-summary",
-                icon = Icons.Rounded.ArrowUpward,
-                onClick = {
-                    val loadedSteps = coordinator.chatState.value.stepsByCascadeId[targetCascadeId].orEmpty()
-                    val markdown = buildConversationSummaryMarkdown(
-                        title = title,
-                        cascadeId = targetCascadeId,
-                        summary = targetSummary,
-                        steps = loadedSteps,
-                    )
-                    shareConversationSummary(
-                        context = context,
-                        title = title,
-                        chooserTitle = shareChooserTitle,
-                        markdown = markdown,
-                    )
                     onDismiss()
                 },
             ),
@@ -491,70 +458,3 @@ private data class ContextMenuActionItem(
     val trailingIcon: ImageVector? = null,
     val onClick: () -> Unit,
 )
-
-private fun buildConversationSummaryMarkdown(
-    title: String,
-    cascadeId: String,
-    summary: CascadeSummary?,
-    steps: List<CascadeStep>,
-): String = buildString {
-    appendLine("# $title")
-    appendLine()
-    if (summary != null) {
-        val projectLabel = AntigravityCloudDetector.displayProjectLabel(
-            rawSlug = summary.projectSlug,
-            fallback = AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME,
-        )
-        appendLine("- Project: $projectLabel")
-        if (summary.modelLabel.isNotBlank()) {
-            appendLine("- Model: ${summary.modelLabel}")
-        }
-        appendLine("- Status: ${summary.status.name}")
-    }
-    appendLine("- Conversation ID: `$cascadeId`")
-    if (steps.isNotEmpty()) {
-        appendLine()
-        appendLine("## Transcript")
-        steps.takeLast(24).forEach { step ->
-            val userText = step.userInput?.trim().orEmpty()
-            val plannerText = step.plannerResponse?.response?.trim().orEmpty()
-            val commandText = step.runCommand?.commandLine?.trim().orEmpty()
-            when {
-                userText.isNotEmpty() -> {
-                    appendLine()
-                    appendLine("**User:** $userText")
-                }
-                plannerText.isNotEmpty() -> {
-                    appendLine()
-                    appendLine("**Agent:** $plannerText")
-                }
-                commandText.isNotEmpty() -> {
-                    appendLine()
-                    appendLine("- Command: `$commandText`")
-                }
-            }
-        }
-    } else if (!summary?.lastMessagePreview.isNullOrBlank()) {
-        appendLine()
-        appendLine(summary?.lastMessagePreview.orEmpty())
-    }
-}.trim()
-
-private fun shareConversationSummary(
-    context: Context,
-    title: String,
-    chooserTitle: String,
-    markdown: String,
-) {
-    runCatching {
-        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, title)
-            putExtra(Intent.EXTRA_TEXT, markdown)
-        }
-        val chooser = Intent.createChooser(sendIntent, chooserTitle).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(chooser)
-    }
-}

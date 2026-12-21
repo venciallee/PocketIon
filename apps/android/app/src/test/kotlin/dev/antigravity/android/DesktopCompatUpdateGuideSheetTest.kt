@@ -1,0 +1,142 @@
+package dev.antigravity.android
+
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import dev.antigravity.android.core.ui.theme.AntigravityTheme
+import dev.antigravity.android.ui.chat.DesktopCompatUpdateGuideSheet
+import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.protocol.DesktopCompatibilityAction
+import dev.antigravity.shared.protocol.DesktopCompatibilityAssessment
+import dev.antigravity.shared.protocol.DesktopCompatibilityRange
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+class DesktopCompatUpdateGuideSheetTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val range = DesktopCompatibilityRange(
+        minSupportedDesktopVersion = "2.34.0",
+        maxVerifiedDesktopVersion = "2.42.0",
+    )
+
+    @Test
+    fun compatibleStateOmitsCopyStepsAndDesktopUpgradeSteps() {
+        var dismissCount = 0
+        var retryCount = 0
+        val assessment = DesktopCompatibilityAssessment(
+            action = DesktopCompatibilityAction.Compatible,
+            serverVersion = "2.41.3",
+            range = range,
+            dismissKey = null,
+        )
+
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = false) {
+                DesktopCompatUpdateGuideSheet(
+                    assessment = assessment,
+                    hostName = "demo-mac",
+                    appVersion = "0.1.0",
+                    lang = AppLanguage.ZH_HANS,
+                    onRetryCheck = { retryCount += 1 },
+                    onDismiss = { dismissCount += 1 },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sheet-desktop-version-compat").assertIsDisplayed()
+        composeRule.onNodeWithText("版本兼容正常").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-compat-sheet-close").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-compat-sheet-done").assertIsDisplayed()
+
+        // No redundant "Copy steps" action and no irrelevant desktop update steps when compatible.
+        composeRule.onAllNodesWithText("复制步骤", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("Copy steps", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("检查更新", substring = true).assertCountEquals(0)
+
+        composeRule.onNodeWithTag("btn-compat-sheet-close").performClick()
+        assertEquals(1, dismissCount)
+        assertEquals(0, retryCount)
+    }
+
+    @Test
+    fun updatePcStateShowsStepsAndCapabilitiesWithoutCopyButton() {
+        var dismissCount = 0
+        var retryCount = 0
+        val assessment = DesktopCompatibilityAssessment(
+            action = DesktopCompatibilityAction.RecommendDesktopUpgrade(
+                serverVersion = "2.35.0",
+                missingCapabilities = listOf("Steer"),
+            ),
+            serverVersion = "2.35.0",
+            range = range,
+            dismissKey = "pc-2.35.0",
+        )
+
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = true) {
+                DesktopCompatUpdateGuideSheet(
+                    assessment = assessment,
+                    hostName = "demo-mac",
+                    appVersion = "0.1.0",
+                    lang = AppLanguage.ENGLISH,
+                    onRetryCheck = { retryCount += 1 },
+                    onDismiss = { dismissCount += 1 },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Update Antigravity").assertIsDisplayed()
+        composeRule.onNodeWithText("Check for Updates", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Steer").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Copy steps", substring = true).assertCountEquals(0)
+
+        composeRule.onNodeWithTag("btn-compat-sheet-done").performClick()
+        assertEquals(1, retryCount)
+        assertEquals(1, dismissCount)
+    }
+
+    @Test
+    fun updateAppStateShowsMobileUpdateGuidanceWithoutDesktopSteps() {
+        val assessment = DesktopCompatibilityAssessment(
+            action = DesktopCompatibilityAction.RecommendMobileUpgrade(
+                serverVersion = "2.45.0",
+                maxVerifiedVersion = "2.42.0",
+                triggerError = null,
+            ),
+            serverVersion = "2.45.0",
+            range = range,
+            dismissKey = "app-2.45.0",
+        )
+
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = false) {
+                DesktopCompatUpdateGuideSheet(
+                    assessment = assessment,
+                    hostName = "demo-mac",
+                    appVersion = "0.1.0",
+                    lang = AppLanguage.ENGLISH,
+                    onRetryCheck = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Update PocketIon").assertIsDisplayed()
+        composeRule.onNodeWithText("Google Play", substring = true).assertIsDisplayed()
+        composeRule.onAllNodesWithText("Check for Updates", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("Copy steps", substring = true).assertCountEquals(0)
+    }
+}

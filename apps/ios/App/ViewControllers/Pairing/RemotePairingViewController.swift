@@ -44,6 +44,7 @@ public struct RemotePairingViewController: View {
         case googleSignIn
         case rateFallback
         case feedbackIssue
+        case versionsGuide
 
         var id: String { rawValue }
     }
@@ -96,7 +97,6 @@ public struct RemotePairingViewController: View {
     @State private var didCopyDiagnostics: Bool = false
     @State private var isShowingAboutLocal: Bool = false
     @State private var activeSubpage: SettingsSubpage? = nil
-    @State private var showVersionsGuideSheet: Bool = false
     @State private var liveActivitiesEnabled: Bool = true
     @State private var showCommandInDynamicIsland: Bool = false
     @State private var didLoadLiveActivityDefaults: Bool = false
@@ -193,9 +193,6 @@ public struct RemotePairingViewController: View {
             }
             if isOnlineConnected || isCloudOnlyOnline {
                 return store.selectedDeviceStatusSlot
-            }
-            if isGoogleAuthExpired {
-                return .amber
             }
             return .coral
         }()
@@ -533,6 +530,17 @@ public struct RemotePairingViewController: View {
                     onClose: { activeModalSheet = nil }
                 )
                 .pocketIonModalSheetPresentation(preset: .largeOnly)
+            case .versionsGuide:
+                DesktopCompatUpdateGuideSheet(
+                    assessment: store.desktopVersionCompatibility,
+                    hostName: store.activeHost.hostname,
+                    appVersion: appShortVersion,
+                    lang: lang,
+                    onRetryCheck: {
+                        Task { await store.refreshHostCapabilitiesFromClient() }
+                    }
+                )
+                .pocketIonModalSheetPresentation(preset: .compactLarge)
             }
         }
     }
@@ -669,9 +677,7 @@ public struct RemotePairingViewController: View {
             heroSlot: PocketIonAccentSlot
         )
     ) -> some View {
-        let slot: PocketIonAccentSlot = conn.isGoogleAuthExpired
-            ? .amber
-            : (conn.isUnpaired ? .ionBlue : .coral)
+        let slot: PocketIonAccentSlot = conn.isUnpaired ? .ionBlue : .coral
         return Button {
             AntigravityHaptics.selection()
             if conn.isGoogleAuthExpired {
@@ -1288,7 +1294,7 @@ public struct RemotePairingViewController: View {
             heroSlot: PocketIonAccentSlot
         )
     ) -> some View {
-        let slot: PocketIonAccentSlot = conn.isGoogleAuthExpired ? .amber : (store.connectionErrorText != nil ? .coral : .ionBlue)
+        let slot: PocketIonAccentSlot = (conn.isGoogleAuthExpired || store.connectionErrorText != nil) ? .coral : .ionBlue
         VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
             HStack(spacing: PocketIonSpacing.s10) {
                 if store.isConnectingToBackend || store.isSwitchingHost {
@@ -1894,7 +1900,7 @@ public struct RemotePairingViewController: View {
         }()
         return Button {
             AntigravityHaptics.selection()
-            showVersionsGuideSheet = true
+            presentModalSheet(.versionsGuide)
         } label: {
             PocketIonListRow(
                 leading: .badge(systemName: "info.circle.fill", slot: .neutral),
@@ -1914,19 +1920,6 @@ public struct RemotePairingViewController: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("row-settings-versions")
-        .sheet(isPresented: $showVersionsGuideSheet) {
-            DesktopCompatUpdateGuideSheet(
-                assessment: store.desktopVersionCompatibility,
-                hostName: store.activeHost.hostname,
-                appVersion: appVer,
-                lang: lang,
-                onRetryCheck: {
-                    Task { await store.refreshHostCapabilitiesFromClient() }
-                }
-            )
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-        }
     }
 
     private var settingsFeedbackEnvironment: FeedbackEnvironmentSnapshot {

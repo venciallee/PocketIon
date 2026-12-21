@@ -228,7 +228,7 @@ public object ConnectionPowerPolicy {
         return when {
             lower.contains("401") || lower.contains("403") || lower.contains("unauthorized") || lower.contains("sign in") || lower.contains("sign-in") ->
                 if (isChinese) "登录态已失效，请重新登录" else "Session expired · Sign in again"
-            lower.contains("not registered") || lower.contains("tunnel") || lower.contains("unregistered") || lower.contains("no online antigravity desktop") || lower.contains("no reachable") ->
+            lower.contains("not registered") || lower.contains("tunnel") || lower.contains("unregistered") || lower.contains("offline or disconnected") || lower.contains("no online antigravity desktop") || lower.contains("no reachable") ->
                 if (isChinese) "桌面端未在线或远程隧道已断开" else "Desktop offline or tunnel disconnected"
             lower.contains("timed out") || lower.contains("timeout") || lower.contains("504") ->
                 if (isChinese) "连接超时，正在等待网络恢复" else "Connection timed out"

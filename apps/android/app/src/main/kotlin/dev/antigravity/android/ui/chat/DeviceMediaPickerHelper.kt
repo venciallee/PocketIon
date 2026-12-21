@@ -599,7 +599,13 @@ fun ComposerAttachmentsStrip(
                         }
                         val thumbOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
                         (BitmapFactory.decodeByteArray(bytes, 0, bytes.size, thumbOpts)
-                            ?: BitmapFactory.decodeByteArray(bytes, 0, bytes.size))?.asImageBitmap()
+                            ?: BitmapFactory.decodeByteArray(bytes, 0, bytes.size))?.asImageBitmap()?.also { bmp ->
+                            dev.antigravity.android.core.ui.components.AntigravityAndroidImageCache.cacheThumbnailIdentity(
+                                bitmap = bmp,
+                                itemId = chip.id,
+                                rawUri = null,
+                            )
+                        }
                     }.getOrNull()
                 }
                 val imageIdx = imageChips.indexOfFirst { it.id == chip.id }.coerceAtLeast(0)
