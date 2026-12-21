@@ -735,6 +735,35 @@ public class ApprovalSyncCoordinator(
     }
 
     /**
+     * Returns `true` when [stepIndex] in [cascadeId] on [hostId] was confirmed by a live RPC or
+     * stream frame within [maxAgeMs] (never true for unverified disk/cache state).
+     */
+    public fun isStepFreshlyVerified(
+        hostId: String,
+        cascadeId: String,
+        stepIndex: Int,
+        maxAgeMs: Long = 10_000L,
+        nowMs: Long = clockMs(),
+    ): Boolean {
+        val cid = cascadeId.trim()
+        if (cid.isEmpty() || stepIndex < 0 || maxAgeMs <= 0L) return false
+        val cleanHost = normalizeHost(hostId)
+        val snap = _state.value
+        val freshRecord = snap.recordsByKey.values.any { rec ->
+            rec.identity.hostId == cleanHost &&
+                matchesCascade(rec.identity.cascadeId, cid) &&
+                rec.identity.stepIndex == stepIndex &&
+                rec.state.isActiveOnUi &&
+                !rec.isStaleUnverified &&
+                (nowMs - rec.lastVerifiedAtMs) in 0L..maxAgeMs
+        }
+        if (freshRecord) return true
+        val conv = snap.conversationsByKey[conversationKey(cleanHost, cid)] ?: return false
+        val verifiedAt = conv.lastStepVerifiedAtMs ?: return false
+        return conv.coversStepIndex(stepIndex) && (nowMs - verifiedAt) in 0L..maxAgeMs
+    }
+
+    /**
      * Pre-submission safety gate enforcing Section 9 invariants:
      * - Verifies account, host, generation, cascade, step, interactionKey, and pending state.
      * - Deduplicates rapid taps (`AlreadySubmitting`).

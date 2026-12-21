@@ -879,9 +879,23 @@ public class UnifiedTaskNetworkScheduler(
         if (!bytesOk) return false
 
         return when (desc.resourceClass) {
-            SchedulerResourceClass.INTERACTIVE_WRITE ->
-                host.activeInteractive < config.maxPerHostInteractive &&
-                    globalActiveInteractive < config.globalInteractiveCap
+            SchedulerResourceClass.INTERACTIVE_WRITE -> {
+                // Keep at least 1 interactive write slot reserved for explicit user actions
+                // (APPROVAL / SEND_MESSAGE / CANCEL_OPERATION) so background approval discovery
+                // catch-ups cannot saturate the interactive lane and stall Allow taps.
+                val perHostCap = if (desc.intent == SchedulerTaskIntent.APPROVAL_DISCOVERY_SYNC) {
+                    (config.maxPerHostInteractive - 1).coerceAtLeast(1)
+                } else {
+                    config.maxPerHostInteractive
+                }
+                val globalCap = if (desc.intent == SchedulerTaskIntent.APPROVAL_DISCOVERY_SYNC) {
+                    (config.globalInteractiveCap - 1).coerceAtLeast(1)
+                } else {
+                    config.globalInteractiveCap
+                }
+                host.activeInteractive < perHostCap &&
+                    globalActiveInteractive < globalCap
+            }
             SchedulerResourceClass.BULK_RESPONSE -> {
                 val hostBackpressured = decodeBackpressureActive || host.decodeBacklog >= config.decodePauseWatermark
                 if (hostBackpressured) {

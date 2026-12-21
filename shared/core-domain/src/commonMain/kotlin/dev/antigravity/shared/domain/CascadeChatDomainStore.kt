@@ -5551,6 +5551,48 @@ public class CascadeChatDomainStore(
         return shouldRemoveDraft
     }
 
+    /**
+     * Immediately claims the in-flight submission lock for [step] before any pre-flight
+     * network verification begins so UI controls reflect submitting state on Frame 0 and
+     * suppress duplicate taps. Returns the claimed key, or `null` if already submitting.
+     */
+    internal fun tryBeginApprovalSubmission(cascadeId: String, step: CascadeStep): String? {
+        val targetCascadeId = cascadeId.ifBlank { _state.value.activeCascadeId }
+        val approvalKey = CascadeChatState.approvalStateKey(targetCascadeId, step)
+        var claimed = false
+        _state.update { prev ->
+            if (approvalKey in prev.submittingApprovalKeys) {
+                claimed = false
+                prev
+            } else {
+                claimed = true
+                prev.copy(
+                    submittingApprovalKeys = prev.submittingApprovalKeys + approvalKey,
+                    approvalFailureByKey = prev.approvalFailureByKey - approvalKey,
+                    stepLoadErrorText = if (prev.activeCascadeId == targetCascadeId &&
+                        prev.stepLoadErrorText?.startsWith("Approval failed:") == true
+                    ) {
+                        null
+                    } else {
+                        prev.stepLoadErrorText
+                    },
+                )
+            }
+        }
+        return if (claimed) approvalKey else null
+    }
+
+    internal fun endApprovalSubmission(approvalKey: String) {
+        if (approvalKey.isEmpty()) return
+        _state.update { prev ->
+            if (approvalKey !in prev.submittingApprovalKeys) {
+                prev
+            } else {
+                prev.copy(submittingApprovalKeys = prev.submittingApprovalKeys - approvalKey)
+            }
+        }
+    }
+
     @Throws(Throwable::class)
     public suspend fun resolveWaitingInteraction(
         client: AntigravityKmpRpcClient?,
@@ -5562,6 +5604,7 @@ public class CascadeChatDomainStore(
         stepOverride: CascadeStep? = null,
         summaryTrajectoryId: String? = null,
         isCloud: Boolean = false,
+        submissionAlreadyClaimed: Boolean = false,
     ): CascadeUserInteractionPayload {
         val targetCascadeId = cascadeId.ifBlank { _state.value.activeCascadeId }
         invalidateFreshness(targetCascadeId)
@@ -5590,7 +5633,7 @@ public class CascadeChatDomainStore(
 
         val approvalKey = CascadeChatState.approvalStateKey(targetCascadeId, targetStep)
         _state.update {
-            if (approvalKey in it.submittingApprovalKeys) {
+            if (!submissionAlreadyClaimed && approvalKey in it.submittingApprovalKeys) {
                 throw AntigravityRpcError.InteractionRejected("Approval already in progress")
             }
             it.copy(

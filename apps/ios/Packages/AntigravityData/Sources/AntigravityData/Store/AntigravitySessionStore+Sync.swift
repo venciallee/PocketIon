@@ -4240,7 +4240,8 @@ extension AntigravitySessionStore {
                     } else {
                         let preMergeRev = self.stepContentRevisionByCascadeId[cascadeId] ?? 0
                         let confirmedBase = self.confirmedServerSteps(for: cascadeId)
-                        let serverOnlyRemote = MessageEchoReconciler.extractConfirmedServerSteps(remoteSteps)
+                        let rawServerOnlyRemote = MessageEchoReconciler.extractConfirmedServerSteps(remoteSteps)
+                        let serverOnlyRemote = self.holdAcknowledgedApprovals(cascadeId: cascadeId, steps: rawServerOnlyRemote)
                         let syncSource: StepMergeSource = (serverOnlyRemote.first?.stepIndex ?? 0) == 0 ? .fullSnapshot : .tailPage
                         let shouldOffloadMerge = !self.isVerificationMode && (serverOnlyRemote.count > 40 || confirmedBase.count > 40 || currentCached.count > 40)
                         let confirmedMerged: [CascadeStep]
@@ -6228,6 +6229,17 @@ extension AntigravitySessionStore {
             return !(cached.codeAction?.targetFileUri.isEmpty ?? true) && cached.codeAction?.targetFileUri == remote.codeAction?.targetFileUri
         case .runCommand:
             return !(cached.runCommand?.commandLine.isEmpty ?? true) && cached.runCommand?.commandLine == remote.runCommand?.commandLine
+        case .mcpToolCall:
+            let cachedTool = (cached.mcpToolCall?.toolName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let remoteTool = (remote.mcpToolCall?.toolName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let cachedServer = (cached.mcpToolCall?.serverName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let remoteServer = (remote.mcpToolCall?.serverName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cachedTool.isEmpty || !remoteTool.isEmpty {
+                return cachedTool == remoteTool && (cachedServer.isEmpty || remoteServer.isEmpty || cachedServer == remoteServer)
+            }
+            let cachedSummary = (cached.fallbackSummary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let remoteSummary = (remote.fallbackSummary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return !cachedSummary.isEmpty && cachedSummary == remoteSummary
         case .search:
             return !(cached.search?.query.isEmpty ?? true) && cached.search?.query == remote.search?.query
         case .taskBoundary:

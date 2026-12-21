@@ -1373,7 +1373,7 @@ public struct StepInlineApprovalCardView: View {
             } else {
                 PocketIonApprovalActionPair(
                     denyTitle: lang.t("Deny", "拒绝"),
-                    allowTitle: lang.t("Allow", "允许"),
+                    allowTitle: isSubmitting ? lang.t("Allowing…", "允许中…") : lang.t("Allow", "允许"),
                     allowSystemImage: nil,
                     isSubmitting: isSubmitting,
                     denyWidth: 104,

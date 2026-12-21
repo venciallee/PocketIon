@@ -9,7 +9,93 @@ struct PendingApprovalCheck {
     let trajectory: String?
 }
 
+/// Short hold after a 200 approval acknowledgement so in-flight stream frames or step pages
+/// serialized on Desktop *before* the approval landed cannot resurrect the same WAITING card.
+struct AcknowledgedApprovalHold {
+    let gate: CascadeStep
+    let resolvedStatus: CortexStepStatus
+    let acknowledgedAt: Date
+}
+
+extension CascadeStep {
+    func samePendingApprovalAction(as other: CascadeStep) -> Bool {
+        guard effectiveApprovalTargetCascadeId == other.effectiveApprovalTargetCascadeId,
+              (sourceStepIndex ?? stepIndex) == (other.sourceStepIndex ?? other.stepIndex),
+              other.isWaitingForUser else {
+            return false
+        }
+        if let lhsTid = sourceTrajectoryId, !lhsTid.isEmpty,
+           let rhsTid = other.sourceTrajectoryId, !rhsTid.isEmpty,
+           lhsTid != rhsTid {
+            return false
+        }
+        guard let expected = effectiveRequestedInteraction,
+              let actual = other.effectiveRequestedInteraction,
+              expected.kind == actual.kind else {
+            return false
+        }
+        let expectedCmd = expected.runCommand?.proposedCommandLine ?? runCommand?.commandLine
+        let actualCmd = actual.runCommand?.proposedCommandLine ?? other.runCommand?.commandLine
+        if expectedCmd != nil || actualCmd != nil {
+            let trimmedExpected = expectedCmd?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let trimmedActual = actualCmd?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return !trimmedExpected.isEmpty
+                && trimmedExpected == trimmedActual
+                && (expected.runCommand?.cwd ?? runCommand?.cwd) == (actual.runCommand?.cwd ?? other.runCommand?.cwd)
+        }
+        return expected == actual
+    }
+}
+
 extension AntigravitySessionStore {
+    func rememberAcknowledgedApproval(cascadeId: String, gate: CascadeStep, resolvedStatus: CortexStepStatus) {
+        guard !cascadeId.isEmpty else { return }
+        let entry = AcknowledgedApprovalHold(
+            gate: gate,
+            resolvedStatus: resolvedStatus,
+            acknowledgedAt: acknowledgedApprovalClock()
+        )
+        var kept = (acknowledgedApprovalsByCascadeId[cascadeId] ?? []).filter {
+            !($0.gate.stepIndex == gate.stepIndex
+                && $0.gate.effectiveApprovalTargetCascadeId == gate.effectiveApprovalTargetCascadeId)
+        }
+        kept.append(entry)
+        if kept.count > 16 {
+            kept = Array(kept.suffix(16))
+        }
+        acknowledgedApprovalsByCascadeId[cascadeId] = kept
+    }
+
+    func holdAcknowledgedApprovals(cascadeId: String, steps: [CascadeStep]) -> [CascadeStep] {
+        guard !cascadeId.isEmpty,
+              let entries = acknowledgedApprovalsByCascadeId[cascadeId],
+              !entries.isEmpty else {
+            return steps
+        }
+        let now = acknowledgedApprovalClock()
+        let active = entries.filter {
+            let age = now.timeIntervalSince($0.acknowledgedAt)
+            return age >= 0 && age <= acknowledgedApprovalHoldSeconds
+        }
+        if active.count != entries.count {
+            if active.isEmpty {
+                acknowledgedApprovalsByCascadeId.removeValue(forKey: cascadeId)
+            } else {
+                acknowledgedApprovalsByCascadeId[cascadeId] = active
+            }
+        }
+        guard !active.isEmpty else { return steps }
+        return steps.map { step in
+            guard let held = active.first(where: {
+                $0.gate.stepIndex == step.stepIndex && $0.gate.samePendingApprovalAction(as: step)
+            }) else {
+                return step
+            }
+            var copy = step
+            copy.status = held.resolvedStatus
+            return copy
+        }
+    }
     static func isUncertainApproval(_ error: Error) -> Bool {
         if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) { return true }
         switch error {

@@ -410,6 +410,9 @@ public final class AntigravitySessionStore {
     /// Approval interaction keys currently submitting (`"\(cascadeId)|\(step.waitingInteractionKey)"`).
     internal var pendingApprovalChecks: [String: PendingApprovalCheck] = [:]
     @ObservationIgnored internal var checkingApprovalIDs = Set<UUID>()
+    @ObservationIgnored internal var acknowledgedApprovalsByCascadeId: [String: [AcknowledgedApprovalHold]] = [:]
+    @ObservationIgnored internal var acknowledgedApprovalHoldSeconds: TimeInterval = 8.0
+    @ObservationIgnored internal var acknowledgedApprovalClock: () -> Date = Date.init
     public var submittingApprovalKeys: Set<String> = []
     /// Most recent approval submission error per interaction key (`"\(cascadeId)|\(step.waitingInteractionKey)"`),
     /// rendered inline beneath the approval card title so users can retry even after leaving and re-entering the chat.
@@ -3433,7 +3436,8 @@ public final class AntigravitySessionStore {
             let existing = self.stepsByCascadeId[cid] ?? []
             let confirmedBase = self.confirmedServerSteps(for: cid)
             let rangeCacheBase = self.prefetchedHistoryStepsByCascadeId[cid] ?? [:]
-            let serverOnlyIncoming = MessageEchoReconciler.extractConfirmedServerSteps(incomingSteps)
+            let rawServerOnlyIncoming = MessageEchoReconciler.extractConfirmedServerSteps(incomingSteps)
+            let serverOnlyIncoming = self.holdAcknowledgedApprovals(cascadeId: cid, steps: rawServerOnlyIncoming)
             let mergeOutcome = StepHistoryMergePolicy.merge(
                 existing: confirmedBase,
                 existingRangeCache: rangeCacheBase,

@@ -151,4 +151,64 @@ class HostSyncHealthAndSchedulerPriorityTest {
         assertEquals(0.0, quality.currentTimeoutRate(targetId = "host-b"))
         assertTrue(quality.currentTimeoutRate(targetId = "host-a") > 0.5)
     }
+
+    @Test
+    fun backgroundApprovalDiscoveryNeverStarvesExplicitUserApprovalWrite() = runTest {
+        val scheduler = UnifiedTaskNetworkScheduler(
+            clockMs = { 20_000L },
+            config = SchedulerBudgetConfig(
+                maxPerHostInteractive = 2,
+                globalInteractiveCap = 4,
+            ),
+        )
+        val firstDiscoveryEntered = CompletableDeferred<Unit>()
+        val releaseDiscovery = CompletableDeferred<Unit>()
+
+        // Launch two concurrent background APPROVAL_DISCOVERY_SYNC catch-ups on host-a.
+        val discovery1 = async {
+            scheduler.execute(
+                ScheduledTaskDescriptor(
+                    intent = SchedulerTaskIntent.APPROVAL_DISCOVERY_SYNC,
+                    rpcMethod = "GetCascadeTrajectorySteps",
+                    hostKey = "host-a",
+                ),
+            ) {
+                firstDiscoveryEntered.complete(Unit)
+                releaseDiscovery.await()
+            }
+        }
+        firstDiscoveryEntered.await()
+        val discovery2 = async {
+            scheduler.execute(
+                ScheduledTaskDescriptor(
+                    intent = SchedulerTaskIntent.APPROVAL_DISCOVERY_SYNC,
+                    rpcMethod = "GetCascadeTrajectorySteps",
+                    hostKey = "host-a",
+                ),
+            ) {
+                Unit
+            }
+        }
+        yield()
+
+        // Explicit user APPROVAL write must immediately acquire the reserved interactive slot (0ms wait).
+        var approvalExecuted = false
+        var approvalWaitMs = -1L
+        scheduler.execute(
+            ScheduledTaskDescriptor(
+                intent = SchedulerTaskIntent.APPROVAL,
+                rpcMethod = "HandleCascadeUserInteraction",
+                hostKey = "host-a",
+            ),
+        ) { permit ->
+            approvalExecuted = true
+            approvalWaitMs = permit.queueWaitMs
+        }
+        assertTrue(approvalExecuted, "Explicit user Allow write must never block behind background discovery")
+        assertEquals(0L, approvalWaitMs)
+
+        releaseDiscovery.complete(Unit)
+        discovery1.await()
+        discovery2.await()
+    }
 }

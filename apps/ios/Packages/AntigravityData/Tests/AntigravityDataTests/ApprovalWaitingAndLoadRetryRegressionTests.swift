@@ -676,4 +676,132 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
         let reasonsWhileSuspended = await engine.resetPoolReasons
         XCTAssertEqual(reasonsWhileSuspended, ["live-activity-action"])
     }
+
+    func testAcknowledgedApprovalHoldPreventsStaleLiveStreamFrameFromResurrectingCard() async throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let engine = ApprovalRetryTestKmpEngineDouble()
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: dir),
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        defer { store.suspendNetworkingForBackground() }
+
+        var now = Date(timeIntervalSince1970: 1_700_000_000)
+        store.acknowledgedApprovalClock = { now }
+
+        let cid = "cas-mcp-hold"
+        let mcpGate = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 110,
+            type: .mcpToolCall,
+            status: .waiting,
+            requestedInteraction: RequestedInteraction(
+                kind: .mcp,
+                mcpServerName: "mobile-use",
+                mcpToolName: "mobile_doctor",
+                rawMemberKey: "mcp"
+            ),
+            mcpToolCall: McpToolCallPayload(serverName: "mobile-use", toolName: "mobile_doctor")
+        )
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.activeCascadeId = cid
+        store.stepsByCascadeId[cid] = [mcpGate]
+        store.confirmedServerStepsByCascadeId[cid] = [mcpGate]
+
+        // Simulate acknowledged Allow on step 110.
+        store.rememberAcknowledgedApproval(cascadeId: cid, gate: mcpGate, resolvedStatus: .done)
+        var resolvedLocal = mcpGate
+        resolvedLocal.status = .done
+        store.stepsByCascadeId[cid] = [resolvedLocal]
+        store.confirmedServerStepsByCascadeId[cid] = [resolvedLocal]
+
+        // Stale live stream frame serialized before approval landed arrives with step 110 still WAITING.
+        store.applyKmpLiveChatUpdate(
+            KmpLiveChatUpdate(
+                cascadeId: cid,
+                steps: [mcpGate],
+                totalLength: 111,
+                runStatus: "CASCADE_RUN_STATUS_WAITING_FOR_USER",
+                isSnapshotComplete: false
+            )
+        )
+        XCTAssertEqual(
+            store.stepsByCascadeId[cid]?.first(where: { $0.stepIndex == 110 })?.status,
+            CortexStepStatus.done,
+            "Stale live stream frame must NOT resurrect an acknowledged approval card"
+        )
+        XCTAssertNil(store.pendingWaitingStep)
+
+        // A distinct newer waiting step at step 111 must still surface immediately.
+        let newerGate = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 111,
+            type: .mcpToolCall,
+            status: .waiting,
+            requestedInteraction: RequestedInteraction(
+                kind: .mcp,
+                mcpServerName: "mobile-use",
+                mcpToolName: "mobile_tap",
+                rawMemberKey: "mcp"
+            ),
+            mcpToolCall: McpToolCallPayload(serverName: "mobile-use", toolName: "mobile_tap")
+        )
+        store.applyKmpLiveChatUpdate(
+            KmpLiveChatUpdate(
+                cascadeId: cid,
+                steps: [mcpGate, newerGate],
+                totalLength: 112,
+                runStatus: "CASCADE_RUN_STATUS_WAITING_FOR_USER",
+                isSnapshotComplete: false
+            )
+        )
+        XCTAssertEqual(store.pendingWaitingStep?.stepIndex, 111)
+
+        // After the hold window expires, a genuine WAITING step 110 can surface again.
+        now = now.addingTimeInterval(store.acknowledgedApprovalHoldSeconds + 1.0)
+        store.applyKmpLiveChatUpdate(
+            KmpLiveChatUpdate(
+                cascadeId: cid,
+                steps: [mcpGate],
+                totalLength: 111,
+                runStatus: "CASCADE_RUN_STATUS_WAITING_FOR_USER",
+                isSnapshotComplete: false
+            )
+        )
+        XCTAssertEqual(store.stepsByCascadeId[cid]?.first(where: { $0.stepIndex == 110 })?.status, .waiting)
+    }
+
+    func testStepAnchorMatchRecognizesMcpToolCallsWithoutTimestamps() {
+        let cached = CascadeStep(
+            cascadeId: "cas-anchor",
+            stepIndex: 110,
+            type: .mcpToolCall,
+            status: .done,
+            createdAt: Date(timeIntervalSince1970: 0),
+            mcpToolCall: McpToolCallPayload(serverName: "mobile-use", toolName: "mobile_doctor")
+        )
+        let matchingRemote = CascadeStep(
+            cascadeId: "cas-anchor",
+            stepIndex: 110,
+            type: .mcpToolCall,
+            status: .inProgress,
+            createdAt: Date(timeIntervalSince1970: 0),
+            mcpToolCall: McpToolCallPayload(serverName: "mobile-use", toolName: "mobile_doctor")
+        )
+        let differentRemote = CascadeStep(
+            cascadeId: "cas-anchor",
+            stepIndex: 110,
+            type: .mcpToolCall,
+            status: .done,
+            createdAt: Date(timeIntervalSince1970: 0),
+            mcpToolCall: McpToolCallPayload(serverName: "mobile-use", toolName: "mobile_tap")
+        )
+        XCTAssertTrue(AntigravitySessionStore.isStepAnchorMatch(cached: cached, remote: matchingRemote))
+        XCTAssertFalse(AntigravitySessionStore.isStepAnchorMatch(cached: cached, remote: differentRemote))
+    }
 }

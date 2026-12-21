@@ -430,6 +430,7 @@ public struct PocketIonCapsuleButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.86))
+        .allowsHitTesting(!isLoading)
         .opacity(isEnabled ? 1.0 : 0.45)
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: accessibilityIdentifier))
     }

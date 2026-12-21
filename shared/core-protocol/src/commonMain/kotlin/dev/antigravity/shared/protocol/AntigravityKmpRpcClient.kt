@@ -9324,6 +9324,19 @@ public class AntigravityKmpRpcClient(
                 !cached.codeAction?.targetFileUri.isNullOrBlank() && cached.codeAction?.targetFileUri == remote.codeAction?.targetFileUri
             CortexStepType.RUN_COMMAND ->
                 !cached.runCommand?.commandLine.isNullOrBlank() && cached.runCommand?.commandLine == remote.runCommand?.commandLine
+            CortexStepType.MCP_TOOL_CALL -> {
+                val cachedTool = cached.mcpToolCall?.toolName?.trim().orEmpty()
+                val remoteTool = remote.mcpToolCall?.toolName?.trim().orEmpty()
+                val cachedServer = cached.mcpToolCall?.serverName?.trim().orEmpty()
+                val remoteServer = remote.mcpToolCall?.serverName?.trim().orEmpty()
+                if (cachedTool.isNotEmpty() || remoteTool.isNotEmpty()) {
+                    cachedTool == remoteTool && (cachedServer.isEmpty() || remoteServer.isEmpty() || cachedServer == remoteServer)
+                } else {
+                    val cachedSummary = cached.fallbackSummary?.trim().orEmpty()
+                    val remoteSummary = remote.fallbackSummary?.trim().orEmpty()
+                    cachedSummary.isNotEmpty() && cachedSummary == remoteSummary
+                }
+            }
             CortexStepType.SEARCH ->
                 !cached.search?.query.isNullOrBlank() && cached.search?.query == remote.search?.query
             CortexStepType.TASK_BOUNDARY ->

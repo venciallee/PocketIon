@@ -3921,6 +3921,13 @@ extension AntigravitySessionStore {
                     self.stepConfirmedWaitingCascadeIds.remove(cid)
                     self.approvalSyncCoordinator.markSubmissionConfirmed(identity: approvalIdentity)
                     self.approvalFailureByKey.removeValue(forKey: approvalKey)
+                    if !isSubagentTarget {
+                        self.rememberAcknowledgedApproval(
+                            cascadeId: cid,
+                            gate: targetStep,
+                            resolvedStatus: isRejection ? .cancelled : .done
+                        )
+                    }
                     self.applyResolvedWaitingStepLocally(
                         cascadeId: cid,
                         targetStep: targetStep,
