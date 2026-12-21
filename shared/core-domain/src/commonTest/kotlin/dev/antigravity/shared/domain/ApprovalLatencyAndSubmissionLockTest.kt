@@ -699,12 +699,21 @@ class ApprovalLatencyAndSubmissionLockTest {
                     originInstanceUuid = hostUuid,
                     originHostName = "Demo-Mac",
                 )
+                coordinator.isCircuitOpenOverrideForTesting = { it == hostUuid }
                 coordinator.conversationSyncStore.upsertSummary(runningSummary)
                 coordinator.approvalSyncCoordinator.onSummaryBatchReceived(
                     hostId = hostUuid,
                     summaries = listOf(runningSummary),
                 )
-                coordinator.isCircuitOpenOverrideForTesting = { it == hostUuid }
+                coordinator.hostSyncHealthTracker.recordSyncFailure(
+                    hostId = hostUuid,
+                    reason = "tunnel-unavailable",
+                    isTunnelUnavailable = true,
+                )
+                assertEquals(
+                    HostBusinessSyncState.UNAVAILABLE,
+                    coordinator.hostSyncHealthTracker.snapshot(hostUuid).syncState,
+                )
 
                 val verified = coordinator.runBoundedRunningApprovalCatchUp(
                     reason = CatchUpReason.FOREGROUND_RECOVERY,
@@ -716,9 +725,10 @@ class ApprovalLatencyAndSubmissionLockTest {
                     counterMutex.withLock { stepRpcCount },
                     "Background approval catch-up must not dispatch GetCascadeTrajectorySteps while host circuit is open",
                 )
-                assertTrue(
-                    coordinator.hostSyncHealthTracker.snapshot(hostUuid).syncState != HostBusinessSyncState.SYNCING,
-                    "Skipping catch-up on circuit-open host must not leave hostSyncHealthTracker in SYNCING",
+                assertEquals(
+                    HostBusinessSyncState.UNAVAILABLE,
+                    coordinator.hostSyncHealthTracker.snapshot(hostUuid).syncState,
+                    "Skipping catch-up on circuit-open host must not transition hostSyncHealthTracker to SYNCING",
                 )
             } finally {
                 coordinator.isCircuitOpenOverrideForTesting = null
