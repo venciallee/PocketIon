@@ -1800,7 +1800,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
         if pinButton.exists {
             pinButton.tap()
             XCTAssertTrue(waitForNonExistence(renameMenuItem, timeout: 3))
-            chatMoreButton.tap()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+            for _ in 0..<2 {
+                chatMoreButton.tap()
+                if unpinButton.waitForExistence(timeout: 4) { break }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+            }
             XCTAssertTrue(
                 unpinButton.waitForExistence(timeout: 4),
                 "Tapping Pin in chat overflow menu must flip the action to Unpin"
@@ -1811,10 +1816,36 @@ final class AntigravityInteractiveUITests: XCTestCase {
             artifactsMenuItem.waitForExistence(timeout: 4),
             "Artifacts entry must be the first row of the chat overflow menu"
         )
-        artifactsMenuItem.tap()
         let overviewSheet = app.descendants(matching: .any)["sheet_conversation_overview"].firstMatch
+        // On loaded iOS 27 simulators, tapping the top row of a freshly opened Liquid Glass `UIMenu`
+        // can be dropped while the menu settles or reports a `{-1, -1}` hit point. Retry with a
+        // coordinate fallback until `sheet_conversation_overview` presents.
+        for attempt in 0..<3 {
+            if !artifactsMenuItem.exists {
+                chatMoreButton.tap()
+                guard artifactsMenuItem.waitForExistence(timeout: 4) else { continue }
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+            let hitDeadline = Date().addingTimeInterval(2.0)
+            while Date() < hitDeadline && !artifactsMenuItem.isHittable {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            }
+            let rowFrame = artifactsMenuItem.frame
+            if attempt == 0 && artifactsMenuItem.isHittable {
+                artifactsMenuItem.tap()
+            } else if rowFrame.width > 0, rowFrame.height > 0, rowFrame.midX.isFinite, rowFrame.midY.isFinite {
+                app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: rowFrame.midX, dy: rowFrame.midY))
+                    .tap()
+            } else if artifactsMenuItem.exists {
+                artifactsMenuItem.tap()
+            }
+            if overviewSheet.waitForExistence(timeout: 4) {
+                break
+            }
+        }
         XCTAssertTrue(
-            overviewSheet.waitForExistence(timeout: 5),
+            overviewSheet.exists || overviewSheet.waitForExistence(timeout: 2),
             "Opening Artifacts must present sheet_conversation_overview"
         )
         app.buttons["btn-close-overview"].firstMatch.tap()
