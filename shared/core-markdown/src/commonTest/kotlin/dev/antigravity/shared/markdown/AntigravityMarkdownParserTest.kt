@@ -340,4 +340,29 @@ class AntigravityMarkdownParserTest {
         assertTrue(MarkdownDesktopOnlyLinkKind.SWARM_UI.alertTitle(dev.antigravity.shared.model.AppLanguage.ZH_HANS).contains("电脑端"))
         assertTrue(MarkdownDesktopOnlyLinkKind.SWARM_UI.alertMessage(dev.antigravity.shared.model.AppLanguage.ZH_HANS).contains("电脑端"))
     }
+
+    @Test
+    fun testHtmlBlockFastPathPreservesCaseInsensitiveTags() {
+        val md = """
+        Plain paragraph with `inlineCode` and no leading angle bracket.
+
+        <DETAILS open>
+        <SUMMARY>Build Output</SUMMARY>
+        Inside details
+        </DETAILS>
+
+        <PLUGIN-CARD catalog-id="demo/card" title="Demo Card"></PLUGIN-CARD>
+
+        <AGENT-EMBED src="file:///Users/dev/demo.html"></AGENT-EMBED>
+
+        <IMG src="https://example.com/demo.png" alt="Demo" />
+        """.trimIndent()
+
+        val blocks = AntigravityMarkdownParser.parse(md)
+        assertTrue(blocks.any { it is MarkdownBlock.Paragraph })
+        assertTrue(blocks.any { it is MarkdownBlock.Details && it.isOpenByDefault })
+        assertTrue(blocks.any { it is MarkdownBlock.PluginCard && it.catalogId == "demo/card" })
+        assertTrue(blocks.any { it is MarkdownBlock.AgentEmbed && it.src == "file:///Users/dev/demo.html" })
+        assertTrue(blocks.any { it is MarkdownBlock.Image && it.src == "https://example.com/demo.png" })
+    }
 }
