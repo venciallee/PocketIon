@@ -1850,4 +1850,34 @@ class CoreModelParityTest {
             StepDisplayPathFormatter.outputSource(viewOutputStep, stepsByIndex),
         )
     }
+
+    @Test
+    fun testCustomizationsLoadPhaseSingleSpinnerPolicy() {
+        // Initial empty load shows only the centered loading card, hiding the top-right refresh button
+        assertTrue(CustomizationsLoadPhase.IDLE.showsCenteredLoadingCard(isCatalogEmpty = true))
+        assertFalse(CustomizationsLoadPhase.IDLE.showsTopRefreshButton(isCatalogEmpty = true))
+        assertTrue(CustomizationsLoadPhase.LOADING.showsCenteredLoadingCard(isCatalogEmpty = true))
+        assertFalse(CustomizationsLoadPhase.LOADING.showsTopRefreshButton(isCatalogEmpty = true))
+
+        // In-place refresh with existing catalog keeps the top-right refresh button (and hides centered card)
+        assertFalse(CustomizationsLoadPhase.LOADING.showsCenteredLoadingCard(isCatalogEmpty = false))
+        assertTrue(CustomizationsLoadPhase.LOADING.showsTopRefreshButton(isCatalogEmpty = false))
+
+        // Settled phases (loaded / empty / offline / unsupported / error) show the top-right refresh button
+        for (phase in listOf(
+            CustomizationsLoadPhase.LOADED,
+            CustomizationsLoadPhase.DISCONNECTED,
+            CustomizationsLoadPhase.UNSUPPORTED,
+            CustomizationsLoadPhase.ERROR,
+        )) {
+            assertFalse(phase.showsCenteredLoadingCard(isCatalogEmpty = true))
+            assertTrue(phase.showsTopRefreshButton(isCatalogEmpty = true))
+            assertFalse(phase.showsCenteredLoadingCard(isCatalogEmpty = false))
+            assertTrue(phase.showsTopRefreshButton(isCatalogEmpty = false))
+        }
+
+        // Verification mode hides both centered live loading card and top-right refresh button
+        assertFalse(CustomizationsLoadPhase.LOADING.showsCenteredLoadingCard(isCatalogEmpty = true, isVerificationMode = true))
+        assertFalse(CustomizationsLoadPhase.LOADED.showsTopRefreshButton(isCatalogEmpty = false, isVerificationMode = true))
+    }
 }

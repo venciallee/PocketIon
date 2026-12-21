@@ -515,6 +515,20 @@ public enum class CustomizationsLoadPhase {
     DISCONNECTED,
     UNSUPPORTED,
     ERROR,
+    ;
+
+    public fun showsCenteredLoadingCard(
+        isCatalogEmpty: Boolean,
+        isVerificationMode: Boolean = false,
+    ): Boolean = !isVerificationMode && isCatalogEmpty && (this == IDLE || this == LOADING)
+
+    public fun showsTopRefreshButton(
+        isCatalogEmpty: Boolean,
+        isVerificationMode: Boolean = false,
+    ): Boolean = !isVerificationMode && !showsCenteredLoadingCard(
+        isCatalogEmpty = isCatalogEmpty,
+        isVerificationMode = isVerificationMode,
+    )
 }
 
 @Serializable

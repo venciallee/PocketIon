@@ -1100,6 +1100,29 @@ public enum CustomizationsLoadPhase: String, Sendable, Equatable {
     case disconnected
     case unsupported
     case error
+
+    public func showsCenteredLoadingCard(
+        isCatalogEmpty: Bool,
+        isVerificationMode: Bool = false
+    ) -> Bool {
+        guard !isVerificationMode else { return false }
+        switch self {
+        case .idle, .loading:
+            return isCatalogEmpty
+        case .loaded, .disconnected, .unsupported, .error:
+            return false
+        }
+    }
+
+    public func showsTopRefreshButton(
+        isCatalogEmpty: Bool,
+        isVerificationMode: Bool = false
+    ) -> Bool {
+        !isVerificationMode && !showsCenteredLoadingCard(
+            isCatalogEmpty: isCatalogEmpty,
+            isVerificationMode: isVerificationMode
+        )
+    }
 }
 
 public enum CustomizationsPresentationScope: Sendable, Equatable, Hashable {

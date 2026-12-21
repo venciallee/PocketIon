@@ -4002,6 +4002,35 @@ final class AntigravityV233Tests: XCTestCase {
             "云端"
         )
     }
+
+    func testCustomizationsLoadPhaseSingleSpinnerPolicy() {
+        // Initial empty load shows only the centered loading card and hides the top-right refresh button
+        XCTAssertTrue(CustomizationsLoadPhase.idle.showsCenteredLoadingCard(isCatalogEmpty: true))
+        XCTAssertFalse(CustomizationsLoadPhase.idle.showsTopRefreshButton(isCatalogEmpty: true))
+        XCTAssertTrue(CustomizationsLoadPhase.loading.showsCenteredLoadingCard(isCatalogEmpty: true))
+        XCTAssertFalse(CustomizationsLoadPhase.loading.showsTopRefreshButton(isCatalogEmpty: true))
+
+        // In-place refresh while catalog is already populated keeps the top-right refresh button
+        XCTAssertFalse(CustomizationsLoadPhase.loading.showsCenteredLoadingCard(isCatalogEmpty: false))
+        XCTAssertTrue(CustomizationsLoadPhase.loading.showsTopRefreshButton(isCatalogEmpty: false))
+
+        // Settled phases show the top-right refresh button (and never the centered loading card)
+        for phase in [
+            CustomizationsLoadPhase.loaded,
+            .disconnected,
+            .unsupported,
+            .error
+        ] {
+            XCTAssertFalse(phase.showsCenteredLoadingCard(isCatalogEmpty: true))
+            XCTAssertTrue(phase.showsTopRefreshButton(isCatalogEmpty: true))
+            XCTAssertFalse(phase.showsCenteredLoadingCard(isCatalogEmpty: false))
+            XCTAssertTrue(phase.showsTopRefreshButton(isCatalogEmpty: false))
+        }
+
+        // Verification mode hides both
+        XCTAssertFalse(CustomizationsLoadPhase.loading.showsCenteredLoadingCard(isCatalogEmpty: true, isVerificationMode: true))
+        XCTAssertFalse(CustomizationsLoadPhase.loaded.showsTopRefreshButton(isCatalogEmpty: false, isVerificationMode: true))
+    }
 }
 
 private final class PluginSyncMockURLProtocol: URLProtocol {

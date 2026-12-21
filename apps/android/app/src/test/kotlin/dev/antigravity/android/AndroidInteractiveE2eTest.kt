@@ -9278,6 +9278,7 @@ class AndroidInteractiveE2eTest {
                 preserveCloudOnline = false,
             )
             coordinator.settingsStore.resetCustomizations()
+            gateEnabled.set(true)
 
             composeRule.setContent {
                 dev.antigravity.android.core.ui.theme.AntigravityTheme {
@@ -12444,6 +12445,169 @@ class AndroidInteractiveE2eTest {
             }
             assertEquals(false, coordinator.chatState.value.lastDispatchedInteraction?.permission?.allow)
         } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
+    fun testPluginsScreenHidesTopRefreshButtonDuringInitialCenteredLoading() {
+        val gateEnabled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val initialFetchStarted = java.util.concurrent.CountDownLatch(1)
+        val initialFetchGate = java.util.concurrent.CountDownLatch(1)
+        val manualRefreshStarted = java.util.concurrent.CountDownLatch(1)
+        val manualRefreshGate = java.util.concurrent.CountDownLatch(1)
+        val pluginFetchCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val serverRunning = java.util.concurrent.atomic.AtomicBoolean(true)
+        val server = java.net.ServerSocket(0, 32, java.net.InetAddress.getByName("127.0.0.1"))
+        val serverThread = Thread {
+            while (serverRunning.get()) {
+                val socket = try {
+                    server.accept()
+                } catch (_: Throwable) {
+                    break
+                }
+                Thread {
+                    socket.use { conn ->
+                        try {
+                            conn.soTimeout = 5_000
+                            val input = java.io.BufferedInputStream(conn.getInputStream())
+                            val headerBytes = java.io.ByteArrayOutputStream()
+                            var p3 = 0
+                            var p2 = 0
+                            var p1 = 0
+                            while (true) {
+                                val b = input.read()
+                                if (b == -1) return@use
+                                headerBytes.write(b)
+                                if (p3 == '\r'.code && p2 == '\n'.code && p1 == '\r'.code && b == '\n'.code) break
+                                p3 = p2
+                                p2 = p1
+                                p1 = b
+                            }
+                            val headerText = headerBytes.toString("UTF-8")
+                            val path = headerText.lineSequence().firstOrNull().orEmpty()
+                                .split(" ").getOrNull(1).orEmpty().substringBefore('?')
+                            var contentLength = 0
+                            for (line in headerText.lineSequence().drop(1)) {
+                                if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                                    contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                                }
+                            }
+                            if (contentLength > 0) {
+                                var rem = contentLength
+                                val buf = ByteArray(minOf(rem, 4096))
+                                while (rem > 0) {
+                                    val r = input.read(buf, 0, minOf(rem, buf.size))
+                                    if (r <= 0) break
+                                    rem -= r
+                                }
+                            }
+                            val bodyText = when {
+                                path.endsWith("/GetWorkspaceInfos") -> """{"workspaceInfos":[]}"""
+                                path.endsWith("/GetAllCascadeTrajectories") -> """{"trajectorySummaries":{}}"""
+                                path.endsWith("/GetAllPlugins") -> {
+                                    if (gateEnabled.get()) {
+                                        val attempt = pluginFetchCount.incrementAndGet()
+                                        if (attempt == 1) {
+                                            initialFetchStarted.countDown()
+                                            initialFetchGate.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                                        } else {
+                                            manualRefreshStarted.countDown()
+                                            manualRefreshGate.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                                        }
+                                    }
+                                    """{"plugins":[{"name":"github-sync","displayName":"GitHub","description":"Repo tools","path":"/Users/dev/.antigravity/plugins/github-sync","isGlobal":true,"disabled":false}]}"""
+                                }
+                                path.endsWith("/GetAllCustomAgentConfigs") -> """{"configs":[]}"""
+                                else -> "{}"
+                            }
+                            val bodyBytes = bodyText.toByteArray(Charsets.UTF_8)
+                            val responseHeaders = (
+                                "HTTP/1.1 200 OK\r\n" +
+                                    "Content-Type: application/json\r\n" +
+                                    "Content-Length: ${bodyBytes.size}\r\n" +
+                                    "Connection: close\r\n\r\n"
+                                ).toByteArray(Charsets.UTF_8)
+                            val out = conn.getOutputStream()
+                            out.write(responseHeaders)
+                            out.write(bodyBytes)
+                            out.flush()
+                        } catch (_: Throwable) {
+                            // Ignore teardown socket errors
+                        }
+                    }
+                }.apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        val coordinator = AntigravityCoreCoordinator(
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+        try {
+            coordinator.isVerificationMode = false
+            kotlinx.coroutines.runBlocking {
+                val handshake = coordinator.connectDirectLan(
+                    endpointUrlString = "http://127.0.0.1:${server.localPort}",
+                    csrfToken = "test-csrf",
+                    hostName = "Mac Studio",
+                    startSummaryStream = false,
+                )
+                assertTrue("Direct LAN handshake must succeed", handshake.isSelectedHostOnline)
+            }
+            coordinator.settingsStore.resetCustomizations()
+            gateEnabled.set(true)
+
+            composeRule.setContent {
+                dev.antigravity.android.core.ui.theme.AntigravityTheme {
+                    dev.antigravity.android.ui.projects.ProjectRulesAndSkillsScreen(
+                        coordinator = coordinator,
+                        isGlobalCustomizations = true,
+                        onBack = {},
+                    )
+                }
+            }
+
+            // 1. Initial load: centered loading card is shown, top-right refresh button is hidden
+            assertTrue("Initial GetAllPlugins request should start", initialFetchStarted.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithTag("customizations-loading-card").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("customizations-loading-card").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-refresh-customizations").assertDoesNotExist()
+
+            // 2. Loaded state: centered loading card disappears and top-right refresh button appears
+            initialFetchGate.countDown()
+            composeRule.waitUntil(timeoutMillis = 8_000L) {
+                composeRule.onAllNodesWithText("GitHub", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("customizations-loading-card").assertDoesNotExist()
+            composeRule.onNodeWithTag("btn-refresh-customizations").assertIsDisplayed()
+
+            // 3. Manual refresh while list is populated: list stays visible, only top-right refresh indicator is shown
+            composeRule.onNodeWithTag("btn-refresh-customizations").performClick()
+            assertTrue("Manual GetAllPlugins refresh should start", manualRefreshStarted.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("GitHub", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("customizations-loading-card").assertDoesNotExist()
+            composeRule.onNodeWithTag("btn-refresh-customizations").assertIsDisplayed()
+
+            manualRefreshGate.countDown()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                !coordinator.settingsStore.state.value.isRefreshingCustomizations
+            }
+        } finally {
+            initialFetchGate.countDown()
+            manualRefreshGate.countDown()
+            serverRunning.set(false)
+            runCatching { server.close() }
+            serverThread.interrupt()
             kotlinx.coroutines.runBlocking { coordinator.close() }
         }
     }

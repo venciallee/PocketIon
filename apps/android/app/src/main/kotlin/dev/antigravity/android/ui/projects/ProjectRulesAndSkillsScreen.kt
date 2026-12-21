@@ -146,6 +146,11 @@ fun ProjectRulesAndSkillsScreen(
             }
         }
 
+    val showTopRefreshAction = loadPhase.showsTopRefreshButton(
+        isCatalogEmpty = catalog.isEmpty,
+        isVerificationMode = coordinator.isVerificationMode,
+    )
+
     val showLiveStateCard = !coordinator.isVerificationMode && when (loadPhase) {
         CustomizationsLoadPhase.IDLE,
         CustomizationsLoadPhase.LOADING,
@@ -218,7 +223,7 @@ fun ProjectRulesAndSkillsScreen(
                 )
             },
             actions = {
-                if (!coordinator.isVerificationMode) {
+                if (showTopRefreshAction) {
                     if (settingsState.isRefreshingCustomizations) {
                         Box(
                             modifier = Modifier

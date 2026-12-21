@@ -142,6 +142,13 @@ public struct CustomizationsSettingsView: View {
         return catalog.customAgents.filter { $0.lowercased().contains(normalizedQuery) }
     }
 
+    private var shouldShowTopRefreshButton: Bool {
+        store.customizationsLoadPhase.showsTopRefreshButton(
+            isCatalogEmpty: catalog.isEmpty,
+            isVerificationMode: store.isVerificationMode
+        )
+    }
+
     private var isShowingLiveStateCard: Bool {
         guard !store.isVerificationMode else { return false }
         switch store.customizationsLoadPhase {
@@ -176,7 +183,7 @@ public struct CustomizationsSettingsView: View {
             topBackBar
         }
         .toolbar {
-            if duoLayout.usesVerticalSystemBar && !store.isVerificationMode {
+            if duoLayout.usesVerticalSystemBar && shouldShowTopRefreshButton {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         Task {
@@ -269,7 +276,7 @@ public struct CustomizationsSettingsView: View {
                 }
             }
         ) {
-            if !store.isVerificationMode {
+            if shouldShowTopRefreshButton {
                 AntigravityGlassIconButton(
                     systemImage: "arrow.clockwise",
                     diameter: PocketIonMetrics.GlassControl.iconButtonSize,
