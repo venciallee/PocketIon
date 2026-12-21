@@ -929,7 +929,6 @@ internal struct StepMediaThumbnailView: View {
             let targetH = targetTileHeightPx
             #if canImport(UIKit)
             let currentDecoded: UIImage? = (decodedThumbnailKey == currentTaskId) ? decodedThumbnail : nil
-            let currentRemote: UIImage? = (remoteImageKey == currentTaskId) ? remoteImage : nil
             #endif
 
             // 1. Always prefer full inlineBase64Data over tiny server thumbnailBase64Data.
