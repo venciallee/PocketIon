@@ -195,6 +195,7 @@ public object ReadRequestPolicy {
         "GetUnleashData",
         "GetAllCustomAgentConfigs",
         "GetSlashCommands",
+        "GetAllSkills",
         "GetAllWorkflows",
         "ListMcpPrompts",
         "GetSidecars",

@@ -651,6 +651,7 @@ fun AgentsHomeScreen(
         isSelectedProjectCloud,
         settingsState.customizations,
         settingsState.hasLiveCustomizationsCatalog,
+        settingsState.liveSlashCommands,
         connectionState.hasPairedBackend,
         connectionState.isConnected,
     ) {
@@ -668,6 +669,33 @@ fun AgentsHomeScreen(
                 isRemoteAgent = isSelectedProjectCloud,
                 isNewConversation = true,
             )
+        }
+    }
+
+    val isHomeSlashPopupOpen = homeSlashMatches.isNotEmpty()
+    LaunchedEffect(
+        isHomeSlashPopupOpen,
+        isSelectedProjectCloud,
+        connectionState.isConnected,
+        selectedProject?.workspaceUri,
+        selectedProject?.originInstanceUuid,
+    ) {
+        if (isHomeSlashPopupOpen &&
+            !coordinator.isVerificationMode &&
+            !isSelectedProjectCloud &&
+            connectionState.isConnected &&
+            coordinator.settingsStore.state.value.liveSlashCommands == null
+        ) {
+            try {
+                coordinator.refreshSlashCommands(
+                    workspaceUris = selectedProject?.workspaceUri?.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty(),
+                    instanceUuidOverride = selectedProject?.originInstanceUuid,
+                    force = false,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+            }
         }
     }
 

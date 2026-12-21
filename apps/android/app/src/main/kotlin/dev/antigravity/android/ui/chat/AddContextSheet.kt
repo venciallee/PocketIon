@@ -201,6 +201,32 @@ fun AddContextSheetScreen(
     var drilldownCategory by remember { mutableStateOf<ContextCandidateCategory?>(null) }
     var searchQuery by remember { mutableStateOf("") }
 
+    LaunchedEffect(
+        isCloudSession,
+        connectionState.isConnected,
+        activeWorkspaceUri,
+        activeCascadeId,
+        resolvedInstanceUuid,
+    ) {
+        if (!coordinator.isVerificationMode &&
+            !isCloudSession &&
+            connectionState.isConnected &&
+            coordinator.settingsStore.state.value.liveSlashCommands == null
+        ) {
+            try {
+                coordinator.refreshSlashCommands(
+                    workspaceUris = activeWorkspaceUri.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty(),
+                    cascadeId = activeCascadeId.takeIf { it.isNotBlank() },
+                    instanceUuidOverride = resolvedInstanceUuid,
+                    force = false,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5),
     ) { uris ->

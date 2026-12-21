@@ -23,6 +23,7 @@ import dev.antigravity.shared.model.MessageFeedbackKind
 import dev.antigravity.shared.model.MessageIdentity
 import dev.antigravity.shared.model.PendingDraftConversation
 import dev.antigravity.shared.model.RevertPreviewResult
+import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.StepInterval
 import dev.antigravity.shared.model.StepMediaAttachment
 import dev.antigravity.shared.model.StepMergeSource
@@ -4514,6 +4515,7 @@ public class CascadeChatDomainStore(
         createWorktreeBaseBranch: String? = null,
         onWorktreeCreated: ((CreateWorktreeResult) -> Unit)? = null,
         draftPermissionOverrideToSync: AgentPermissionPreset? = null,
+        knownSlashCommands: List<SlashCommandItem> = emptyList(),
     ): SendMessageOutcome = sendMessageWithDeferredClient(
         client = client,
         cascadeId = cascadeId,
@@ -4542,6 +4544,7 @@ public class CascadeChatDomainStore(
         createWorktreeBaseBranch = createWorktreeBaseBranch,
         onWorktreeCreated = onWorktreeCreated,
         draftPermissionOverrideToSync = draftPermissionOverrideToSync,
+        knownSlashCommands = knownSlashCommands,
     )
 
     @Throws(Throwable::class)
@@ -4573,6 +4576,7 @@ public class CascadeChatDomainStore(
         createWorktreeBaseBranch: String? = null,
         onWorktreeCreated: ((CreateWorktreeResult) -> Unit)? = null,
         draftPermissionOverrideToSync: AgentPermissionPreset? = null,
+        knownSlashCommands: List<SlashCommandItem> = emptyList(),
         resolveClient: (suspend () -> AntigravityKmpRpcClient?)? = null,
         isDeviceNetworkReachableProvider: (() -> Boolean)? = null,
         onBeforeNetworkDispatch: (suspend () -> Unit)? = null,
@@ -5148,6 +5152,7 @@ public class CascadeChatDomainStore(
                         isModelAlias = isModelAlias,
                         deliveryStrategy = deliveryStrategy,
                         clientMessageId = currentOutboxEntry.clientMessageId,
+                        knownSlashCommands = knownSlashCommands,
                     )
                 } finally {
                     delayedStreamJob?.cancel()
@@ -5976,6 +5981,7 @@ public class CascadeChatDomainStore(
         onCascadeMigrated: ((oldId: String, newId: String, isCloud: Boolean) -> Unit)? = null,
         onEntryReplayed: ((cascadeId: String, isCloud: Boolean) -> Unit)? = null,
         onEntryFailedPermanently: (suspend (FailedSendRequest) -> Unit)? = null,
+        knownSlashCommands: List<SlashCommandItem> = emptyList(),
     ): Int {
         val pending = projectionStorage.loadPendingOutbox()
         if (pending.isEmpty()) {
@@ -6439,6 +6445,7 @@ public class CascadeChatDomainStore(
                             isModelAlias = effectiveIsAlias,
                             deliveryStrategy = entry.deliveryStrategy,
                             clientMessageId = stableReplayClientMessageId,
+                            knownSlashCommands = knownSlashCommands,
                         )
                     }
                 }

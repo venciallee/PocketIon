@@ -118,6 +118,7 @@ import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import dev.antigravity.shared.protocol.ReadInvalidationReason
 import dev.antigravity.shared.protocol.ReadRequestPriority
 import dev.antigravity.shared.protocol.RelayInstanceInfo
+import dev.antigravity.shared.protocol.SlashCommandPromptEncoder
 import dev.antigravity.shared.protocol.RelayInstanceStatus
 import dev.antigravity.shared.protocol.RelayNetworkTrace
 import dev.antigravity.shared.protocol.RequestPurpose
@@ -618,6 +619,8 @@ public class AntigravityCoreCoordinator(
     private val backgroundAutomationsSyncIntervalMs: Long = 120_000L
     private var lastSlashCommandsSyncMs: Long = 0L
     private var lastSlashCommandsScopeKey: String? = null
+    private var lastSlashCommandsFailedSyncMs: Long = 0L
+    private var lastSlashCommandsFailedScopeKey: String? = null
 
     private fun scheduleQuietBackgroundAutomationsRefresh(force: Boolean = false) {
         if (!enablePostConnectHydration || isVerificationMode) return
@@ -1603,8 +1606,8 @@ public class AntigravityCoreCoordinator(
     )
 
     /**
-     * Refreshes live Desktop slash commands from upstream `GetSlashCommands`, `GetAllWorkflows`,
-     * and `ListMcpPrompts` (throttled per host/workspace unless [force] is `true`).
+     * Refreshes live Desktop slash commands from upstream `GetSlashCommands`, `GetAllSkills`,
+     * `GetAllWorkflows`, and `ListMcpPrompts` (throttled per host/workspace unless [force] is `true`).
      */
     @Throws(Throwable::class)
     public suspend fun refreshSlashCommands(
@@ -1636,6 +1639,13 @@ public class AntigravityCoreCoordinator(
         ) {
             return settingsStore.state.value.liveSlashCommands
         }
+        if (!force &&
+            lastSlashCommandsFailedScopeKey == scopeKey &&
+            lastSlashCommandsFailedSyncMs > 0L &&
+            (nowMs - lastSlashCommandsFailedSyncMs) < 5_000L
+        ) {
+            return settingsStore.state.value.liveSlashCommands
+        }
         return withContext(workDispatcher) {
             val fetched = client.fetchSlashCommands(
                 workspaceUris = cleanedUris,
@@ -1646,14 +1656,78 @@ public class AntigravityCoreCoordinator(
                 cachedSlashCommandsByHostId.update { it + (targetHostKey to fetched) }
             }
             if (hostSwitchGeneration == capturedGen) {
-                lastSlashCommandsScopeKey = scopeKey
-                lastSlashCommandsSyncMs = currentTimeMillis()
+                val completedAt = currentTimeMillis()
                 if (fetched != null) {
+                    lastSlashCommandsScopeKey = scopeKey
+                    lastSlashCommandsSyncMs = completedAt
+                    lastSlashCommandsFailedScopeKey = null
+                    lastSlashCommandsFailedSyncMs = 0L
                     settingsStore.setLiveSlashCommands(fetched)
+                } else {
+                    lastSlashCommandsFailedScopeKey = scopeKey
+                    lastSlashCommandsFailedSyncMs = completedAt
                 }
             }
             fetched
         }
+    }
+
+    private suspend fun resolveKnownSlashCommandsForSend(
+        message: String,
+        attachments: List<ComposerAttachmentChip>,
+        isCloud: Boolean,
+        workspaceUri: String,
+        cascadeId: String?,
+        instanceUuidOverride: String?,
+        allowHydration: Boolean,
+    ): List<SlashCommandItem> {
+        val hasSkillOrWorkflowChip = attachments.any {
+            it.kind == ComposerAttachmentChip.Kind.SKILL || it.kind == ComposerAttachmentChip.Kind.WORKFLOW
+        }
+        if (!hasSkillOrWorkflowChip && !SlashCommandPromptEncoder.containsPotentialSlashCommand(message)) {
+            return emptyList()
+        }
+
+        val targetHostKey = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
+            ?: connectionStore.state.value.activeHost?.instanceId?.trim().orEmpty()
+        var liveCommands: List<SlashCommandItem>? = if (isCloud || isVerificationMode) {
+            null
+        } else {
+            settingsStore.state.value.liveSlashCommands
+                ?: targetHostKey.takeIf { it.isNotEmpty() }?.let { cachedSlashCommandsByHostId.value[it] }
+        }
+
+        if (allowHydration &&
+            liveCommands == null &&
+            !isCloud &&
+            !isVerificationMode &&
+            connectionStore.activeClient() != null
+        ) {
+            liveCommands = withTimeoutOrNull(2_000L) {
+                try {
+                    refreshSlashCommands(
+                        workspaceUris = workspaceUri.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty(),
+                        cascadeId = cascadeId?.takeIf {
+                            it.isNotBlank() && !it.startsWith("cas-") && !it.startsWith("cascade-new-")
+                        },
+                        instanceUuidOverride = instanceUuidOverride,
+                        force = false,
+                    )
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+        }
+
+        val combined = SlashCommandItem.commands(
+            isRemoteAgent = isCloud,
+            customSkills = effectiveCustomSkillsForSlashMenu(),
+            isNewConversation = false,
+            liveCommands = liveCommands,
+        )
+        return combined + SlashCommandItem.allCommands
     }
 
     public fun filteredMentionCandidates(
@@ -7521,6 +7595,15 @@ public class AntigravityCoreCoordinator(
             workspaceUri
         }
         var allocatedWorktreeDirUri: String? = null
+        val knownSlashCommandsForSend = resolveKnownSlashCommandsForSend(
+            message = message,
+            attachments = attachments,
+            isCloud = effectiveIsCloud,
+            workspaceUri = effectiveWorkspaceUriForSend,
+            cascadeId = cascadeId,
+            instanceUuidOverride = pinnedLocalInstanceUuid,
+            allowHydration = true,
+        )
         val interactiveCascadeId = cascadeId.takeIf { it.isNotBlank() }
         activeInteractiveRequestCount.update { it + 1 }
         val outcome = try {
@@ -7546,6 +7629,7 @@ public class AntigravityCoreCoordinator(
             knownStepCount = existingSummary?.stepCount ?: 0,
             deliveryStrategy = deliveryStrategy,
             preserveDraftInput = preserveDraftInput,
+            knownSlashCommands = knownSlashCommandsForSend,
             onCascadeIdAllocated = { oldId, newId ->
                 if (newId.isNotBlank() && newId != oldId) {
                     conversationSyncStore.replaceCascadeId(oldId, newId)
@@ -9539,6 +9623,12 @@ public class AntigravityCoreCoordinator(
         val maxRetries = effectiveDelays.size.coerceAtLeast(1)
         var migratedWasOfflineDraft = false
         val migratedCascadeIds = LinkedHashMap<String, String>()
+        val knownSlashCommandsForReplay = SlashCommandItem.commands(
+            isRemoteAgent = false,
+            customSkills = effectiveCustomSkillsForSlashMenu(),
+            isNewConversation = false,
+            liveCommands = if (isVerificationMode) null else settingsStore.state.value.liveSlashCommands,
+        ) + SlashCommandItem.allCommands
         val replayed = chatStore.replayPendingOutbox(
             client = client,
             modelId = resolvedModelId,
@@ -9550,6 +9640,7 @@ public class AntigravityCoreCoordinator(
             respectRetrySchedule = respectRetrySchedule,
             maxAutoRetries = maxRetries,
             backoffDelaysMs = effectiveDelays,
+            knownSlashCommands = knownSlashCommandsForReplay,
             shouldReplayEntry = { entry ->
                 val liveConn = connectionStore.state.value
                 if (!liveConn.isDeviceNetworkReachable) {
@@ -10400,6 +10491,8 @@ public class AntigravityCoreCoordinator(
         settingsStore.setLiveSlashCommands(cachedSlashes)
         if (cachedSlashes == null) {
             lastSlashCommandsScopeKey = null
+            lastSlashCommandsFailedScopeKey = null
+            lastSlashCommandsFailedSyncMs = 0L
         }
         if (targetScope is AgentsHostFilterScope.LocalHost) {
             val cachedPerms = cachedPermissionsByHostId.value[targetHostId]
@@ -12602,6 +12695,10 @@ public class AntigravityCoreCoordinator(
         auxiliaryMetadataJobByHostKey.value.values.forEach { it.cancel() }
         auxiliaryMetadataJobByHostKey.value = emptyMap()
         cachedSlashCommandsByHostId.value = emptyMap()
+        lastSlashCommandsScopeKey = null
+        lastSlashCommandsSyncMs = 0L
+        lastSlashCommandsFailedScopeKey = null
+        lastSlashCommandsFailedSyncMs = 0L
         cachedPermissionsByHostId.value = emptyMap()
         deviceSwitchTelemetry.clear()
         stopForegroundConnectivityLoop()

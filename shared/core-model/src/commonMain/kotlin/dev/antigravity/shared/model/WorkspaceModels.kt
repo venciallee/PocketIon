@@ -2540,6 +2540,10 @@ public data class SlashCommandItem(
     public val availableInNewConversation: Boolean = true,
     public val scopeLabel: String? = null,
     public val isBuiltInSkill: Boolean = false,
+    public val slashCommandType: String? = null,
+    public val definitionPath: String? = null,
+    public val modelFacingText: String? = null,
+    public val wireName: String? = null,
 ) {
     public val id: String get() = command
 
@@ -2549,6 +2553,24 @@ public data class SlashCommandItem(
 
     public val isPocketIonSection: Boolean
         get() = category == SlashCommandCategory.POCKET_ION
+
+    /**
+     * Resolves the model-facing instruction text for `SlashCommandInfo.modelFacingText`,
+     * falling back to Antigravity Desktop `language_server`'s canonical `<SKILL>...</SKILL>`
+     * template whenever a skill carries a `definitionPath` without explicit `modelFacingText`.
+     */
+    public fun resolvedModelFacingText(): String? {
+        val explicit = modelFacingText?.trim()?.takeIf { it.isNotEmpty() }
+        if (explicit != null) return explicit
+        val path = definitionPath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val isSkill = slashCommandType?.equals("SLASH_COMMAND_TYPE_SKILL", ignoreCase = true) == true ||
+            isSkillSection
+        if (!isSkill) return null
+        val resolvedName = wireName?.trim()?.removePrefix("/")?.takeIf { it.isNotEmpty() }
+            ?: command.trim().removePrefix("/")
+        if (resolvedName.isEmpty()) return null
+        return "<SKILL>The user requested you read and use the \"$resolvedName\" skill. The path to the skill file is:\n$path</SKILL>"
+    }
 
     public companion object {
         /**
@@ -2774,7 +2796,7 @@ public data class SlashCommandItem(
             isNewConversation: Boolean = false,
             liveCommands: List<SlashCommandItem>? = null,
         ): List<SlashCommandItem> {
-            val baseCommands = if (!liveCommands.isNullOrEmpty()) {
+            val baseCommands = (if (!liveCommands.isNullOrEmpty()) {
                 val filteredLive = liveCommands.filter { item ->
                     (!isRemoteAgent || item.availableInRemoteAgent) &&
                         (!isNewConversation || item.availableInNewConversation)
@@ -2792,15 +2814,25 @@ public data class SlashCommandItem(
                     (!isRemoteAgent || item.availableInRemoteAgent) &&
                         (!isNewConversation || item.availableInNewConversation)
                 }
+            }).toMutableList()
+            val indexByCmd = mutableMapOf<String, Int>()
+            baseCommands.forEachIndexed { idx, item ->
+                val key = item.command.lowercase()
+                if (key !in indexByCmd) {
+                    indexByCmd[key] = idx
+                }
             }
-            val seen = baseCommands.map { it.command.lowercase() }.toMutableSet()
             val dynamicSkills = mutableListOf<SlashCommandItem>()
             for (skill in customSkills) {
-                if (!skill.isEnabled) continue
+                if (!skill.isEnabled || skill.disableSlashCommand) continue
                 val cleanName = skill.name.trim().removePrefix("/")
                 if (cleanName.isEmpty()) continue
                 val cmd = "/$cleanName"
-                if (seen.add(cmd.lowercase())) {
+                val key = cmd.lowercase()
+                val cleanPath = skill.path?.trim()?.takeIf { it.isNotEmpty() }
+                val existingIdx = indexByCmd[key]
+                if (existingIdx == null) {
+                    indexByCmd[key] = -1
                     dynamicSkills.add(
                         SlashCommandItem(
                             command = cmd,
@@ -2809,8 +2841,21 @@ public data class SlashCommandItem(
                             icon = SemanticIcon.COMMAND_CUSTOM_SKILL,
                             category = SlashCommandCategory.CUSTOM_SKILL,
                             scopeLabel = skill.scope.ifBlank { "Workspace" },
+                            slashCommandType = "SLASH_COMMAND_TYPE_SKILL",
+                            definitionPath = cleanPath,
+                            wireName = cleanName,
                         ),
                     )
+                } else if (existingIdx >= 0 && cleanPath != null) {
+                    val existing = baseCommands[existingIdx]
+                    if (existing.definitionPath.isNullOrBlank()) {
+                        baseCommands[existingIdx] = existing.copy(
+                            slashCommandType = existing.slashCommandType?.takeIf { it.isNotBlank() }
+                                ?: "SLASH_COMMAND_TYPE_SKILL",
+                            definitionPath = cleanPath,
+                            wireName = existing.wireName?.takeIf { it.isNotBlank() } ?: cleanName,
+                        )
+                    }
                 }
             }
             // Place workspace/global/plugin skills right ahead of built-in skills, and PocketIon app commands last (nearest thumb).
@@ -2821,28 +2866,32 @@ public data class SlashCommandItem(
         }
 
         /**
-         * Detects an active trailing `/command` token in [draft] (including composable chains
-         * like `/plan /gr`), returning `null` once a trailing space or non-command prose starts.
+         * Detects an active trailing `/command` token at the start of [draft] or after whitespace
+         * (including composable chains like `/plan /gr` and mid-message invocations like `check /gem`),
+         * rejecting tokens with a second `/` so file paths (`/Users/dev/foo`, `apps/ios/App`) and URLs
+         * never trigger autocomplete.
          */
         public fun activeSlashContext(draft: String): SlashCommandMatchContext? {
             if (draft.isEmpty() || draft.last().isWhitespace()) return null
-            val leadingTrimmedStart = draft.indexOfFirst { !it.isWhitespace() }
-            if (leadingTrimmedStart < 0 || draft[leadingTrimmedStart] != '/') return null
 
             var tokenStart = draft.length
-            while (tokenStart > leadingTrimmedStart && !draft[tokenStart - 1].isWhitespace()) {
+            while (tokenStart > 0 && !draft[tokenStart - 1].isWhitespace()) {
                 tokenStart -= 1
             }
             val activeToken = draft.substring(tokenStart)
             if (!activeToken.startsWith("/")) return null
+            if (activeToken.indexOf('/', startIndex = 1) >= 0) return null
 
-            val prefixSegment = draft.substring(leadingTrimmedStart, tokenStart).trim()
+            val prefixSegment = draft.substring(0, tokenStart).trim()
             val preceding = if (prefixSegment.isEmpty()) {
                 emptySet()
             } else {
-                val tokens = prefixSegment.split(Regex("\\s+")).filter { it.isNotEmpty() }
-                if (tokens.any { !it.startsWith("/") || it.length < 2 }) return null
-                tokens.map { it.lowercase() }.toSet()
+                prefixSegment
+                    .split(Regex("\\s+"))
+                    .asSequence()
+                    .filter { it.startsWith("/") && it.length >= 2 && it.indexOf('/', startIndex = 1) < 0 }
+                    .map { it.lowercase() }
+                    .toSet()
             }
 
             return SlashCommandMatchContext(
@@ -2860,6 +2909,7 @@ public data class SlashCommandItem(
             liveCommands: List<SlashCommandItem>? = null,
         ): List<SlashCommandItem> {
             val ctx = activeSlashContext(draft) ?: return emptyList()
+            val hasPrecedingText = draft.substring(0, ctx.tokenStartIndex).isNotBlank()
             val eligible = commands(
                 isRemoteAgent = isRemoteAgent,
                 customSkills = customSkills,
@@ -2869,7 +2919,7 @@ public data class SlashCommandItem(
                 val lowerCmd = item.command.lowercase()
                 if (lowerCmd in ctx.precedingCommands) return@filter false
                 if (item.aliases.any { it.lowercase() in ctx.precedingCommands }) return@filter false
-                if (ctx.isChainedCommand && item.executionKind == SlashCommandExecutionKind.CLIENT_ACTION) {
+                if ((ctx.isChainedCommand || hasPrecedingText) && item.executionKind == SlashCommandExecutionKind.CLIENT_ACTION) {
                     return@filter false
                 }
                 true

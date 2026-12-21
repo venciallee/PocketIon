@@ -3397,6 +3397,7 @@ fun CascadeChatScreen(
                 isBrandNewEmpty,
                 settingsState.customizations,
                 settingsState.hasLiveCustomizationsCatalog,
+                settingsState.liveSlashCommands,
                 connectionState.hasPairedBackend,
                 connectionState.isConnected,
             ) {
@@ -5885,6 +5886,35 @@ fun CascadeChatScreen(
             val effectiveMentionOriginUuid = activeSummary?.originInstanceUuid?.takeIf { it.isNotBlank() }
                 ?: activePendingDraft?.originInstanceUuid?.takeIf { it.isNotBlank() }
                 ?: (connectionState.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
+
+            val isChatSlashPopupOpen = chatSlashMatches.isNotEmpty()
+            LaunchedEffect(
+                isChatSlashPopupOpen,
+                resolvedIsCloud,
+                connectionState.isConnected,
+                activeCascadeId,
+                effectiveMentionWorkspaceUri,
+                effectiveMentionOriginUuid,
+            ) {
+                if (isChatSlashPopupOpen &&
+                    !coordinator.isVerificationMode &&
+                    !resolvedIsCloud &&
+                    connectionState.isConnected &&
+                    coordinator.settingsStore.state.value.liveSlashCommands == null
+                ) {
+                    try {
+                        coordinator.refreshSlashCommands(
+                            workspaceUris = effectiveMentionWorkspaceUri.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty(),
+                            cascadeId = activeCascadeId.takeIf { it.isNotBlank() },
+                            instanceUuidOverride = effectiveMentionOriginUuid,
+                            force = false,
+                        )
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
 
             LaunchedEffect(
                 chatMentionContext?.query,

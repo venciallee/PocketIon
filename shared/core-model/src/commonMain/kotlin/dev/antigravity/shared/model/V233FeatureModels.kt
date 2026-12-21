@@ -449,6 +449,8 @@ public data class SkillSummary(
     public val description: String,
     public val scope: String = "Workspace",
     public val isEnabled: Boolean = true,
+    public val path: String? = null,
+    public val disableSlashCommand: Boolean = false,
 ) {
     public val id: String get() = name
 }

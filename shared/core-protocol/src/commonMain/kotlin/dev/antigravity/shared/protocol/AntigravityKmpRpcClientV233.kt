@@ -1747,12 +1747,20 @@ internal object V233RpcPayloadCodec {
                     val skillDesc = nonEmpty(skillObj.str("description"))
                         ?.lineSequence()?.firstOrNull()?.trim()?.take(140)
                         ?: "From plugin $displayName"
+                    val skillPath = nonEmpty(skillObj.str("path"))
+                        ?: nonEmpty(skillObj.str("absolutePath"))
+                        ?: nonEmpty(skillObj.str("absolute_path"))
+                    val disableSlash = skillObj.bool("disableSlashCommand")
+                        ?: skillObj.bool("disable_slash_command")
+                        ?: false
                     skills.add(
                         SkillSummary(
                             name = skillName,
                             description = skillDesc,
                             scope = "Plugin",
                             isEnabled = true,
+                            path = skillPath,
+                            disableSlashCommand = disableSlash,
                         ),
                     )
                 }
@@ -1879,6 +1887,10 @@ internal object V233RpcPayloadCodec {
                 description = obj.str("description") ?: "",
                 scope = nonEmpty(obj.str("scope")) ?: "Workspace",
                 isEnabled = obj.bool("isEnabled") ?: true,
+                path = nonEmpty(obj.str("path")) ?: nonEmpty(obj.str("definitionPath")),
+                disableSlashCommand = obj.bool("disableSlashCommand")
+                    ?: obj.bool("disable_slash_command")
+                    ?: false,
             )
         }
         val rules = (res.arr("rules") ?: JsonArray(emptyList())).mapNotNull { el ->
@@ -2310,7 +2322,12 @@ internal object V233RpcPayloadCodec {
         return out
     }
 
-    // MARK: - Live Slash Commands (`GetSlashCommands`, `GetAllWorkflows`, `ListMcpPrompts`)
+    // MARK: - Live Slash Commands & Skills (`GetSlashCommands`, `GetAllSkills`, `GetAllWorkflows`, `ListMcpPrompts`)
+
+    internal data class DecodedSkillsResult(
+        val skills: List<SkillSummary>,
+        val slashCommands: List<SlashCommandItem>,
+    )
 
     private val knownCommandsByLowercase: Map<String, SlashCommandItem> by lazy {
         SlashCommandItem.allCommands.associateBy { it.command.lowercase() }
@@ -2330,11 +2347,19 @@ internal object V233RpcPayloadCodec {
             if (!seen.add(cmd.lowercase())) continue
 
             val known = knownCommandsByLowercase[cmd.lowercase()]
-            val typeStr = info.str("type")?.uppercase().orEmpty()
+            val rawTypeStr = nonEmpty(info.str("type"))
+            val typeUpper = rawTypeStr?.uppercase().orEmpty()
             val typeInt = info.int("type")
-            val isSkill = typeStr.contains("SKILL") || typeInt == 2
-            val defPath = nonEmpty(info.str("definitionPath")) ?: nonEmpty(info.str("definition_path")).orEmpty()
-            val isBuiltInPath = defPath.contains("/builtin/", ignoreCase = true)
+            val isSkill = typeUpper.contains("SKILL") || typeInt == 2
+            val resolvedSlashType = when {
+                isSkill -> "SLASH_COMMAND_TYPE_SKILL"
+                typeUpper.contains("SYSTEM") || typeInt == 1 -> "SLASH_COMMAND_TYPE_SYSTEM"
+                rawTypeStr != null && typeInt == null -> rawTypeStr
+                else -> "SLASH_COMMAND_TYPE_SYSTEM"
+            }
+            val defPath = nonEmpty(info.str("definitionPath")) ?: nonEmpty(info.str("definition_path"))
+            val modelFacingText = nonEmpty(info.str("modelFacingText")) ?: nonEmpty(info.str("model_facing_text"))
+            val isBuiltInPath = defPath?.contains("/builtin/", ignoreCase = true) == true
             val pluginName = nonEmpty(info.obj("plugin")?.str("name"))
                 ?: nonEmpty(info.obj("plugin")?.str("displayName"))
                 ?: nonEmpty(info.obj("plugin")?.str("display_name"))
@@ -2372,10 +2397,153 @@ internal object V233RpcPayloadCodec {
                     availableInNewConversation = known?.availableInNewConversation ?: true,
                     scopeLabel = scopeLabel,
                     isBuiltInSkill = isSkill && (isBuiltInPath || known?.isBuiltInSkill == true),
+                    slashCommandType = resolvedSlashType,
+                    definitionPath = defPath,
+                    modelFacingText = modelFacingText,
+                    wireName = cleanName,
                 ),
             )
         }
         return out
+    }
+
+    /**
+     * Parses upstream `exa.language_server_pb.LanguageServerService/GetAllSkills`
+     * (`GetAllSkillsResponse { repeated WorkflowSpec skills }`) into both [SkillSummary]
+     * entries for Rules & Skills and [SlashCommandItem] entries (skipping `disableSlashCommand == true`).
+     */
+    internal fun parseGetAllSkillsResponse(res: JsonObject): DecodedSkillsResult {
+        val rawSkills = res.arr("skills") ?: return DecodedSkillsResult(emptyList(), emptyList())
+        val skillsOut = mutableListOf<SkillSummary>()
+        val skillIndexByKey = mutableMapOf<String, Int>()
+        val slashOut = mutableListOf<SlashCommandItem>()
+        val slashIndexByKey = mutableMapOf<String, Int>()
+
+        for (entry in rawSkills) {
+            val obj = entry as? JsonObject ?: continue
+            val rawName = nonEmpty(obj.str("name")) ?: continue
+            val cleanName = rawName.removePrefix("/").trim()
+            if (cleanName.isEmpty()) continue
+            val key = cleanName.lowercase()
+
+            val path = nonEmpty(obj.str("path"))
+            val baseDir = nonEmpty(obj.str("baseDir")) ?: nonEmpty(obj.str("base_dir"))
+            val disableSlash = obj.bool("disableSlashCommand") ?: obj.bool("disable_slash_command") ?: false
+            val isBuiltin = (obj.bool("isBuiltin") == true) ||
+                (obj.bool("is_builtin") == true) ||
+                (path?.contains("/builtin/", ignoreCase = true) == true) ||
+                (baseDir?.contains("/builtin/", ignoreCase = true) == true)
+            val pluginName = nonEmpty(obj.str("pluginName"))
+                ?: nonEmpty(obj.str("plugin_name"))
+                ?: nonEmpty(obj.obj("plugin")?.str("name"))
+                ?: nonEmpty(obj.obj("plugin")?.str("displayName"))
+                ?: nonEmpty(obj.obj("plugin")?.str("display_name"))
+
+            val rawScope = (
+                nonEmpty(obj.str("customizationScope"))
+                    ?: nonEmpty(obj.str("customization_scope"))
+                    ?: nonEmpty(obj.str("scope"))
+                    ?: nonEmpty(obj.str("discoveryCategory"))
+                    ?: nonEmpty(obj.str("discovery_category"))
+                )?.lowercase().orEmpty()
+            val resolvedScope = when {
+                pluginName != null || rawScope.contains("plugin") -> "Plugin"
+                isBuiltin || rawScope.contains("builtin") || rawScope.contains("built_in") || rawScope.contains("built-in") -> "Built-in"
+                rawScope.contains("global") || rawScope.contains("user") -> "Global"
+                rawScope.contains("workspace") || rawScope.contains("project") || rawScope.contains("repo") -> "Workspace"
+                path?.contains("/.gemini/", ignoreCase = true) == true ||
+                    baseDir?.contains("/.gemini/", ignoreCase = true) == true -> "Global"
+                else -> "Workspace"
+            }
+
+            val rawDesc = nonEmpty(obj.str("description"))?.lineSequence()?.firstOrNull()?.trim()?.take(180)
+            val summaryText = rawDesc ?: if (pluginName != null) "From plugin $pluginName" else "$resolvedScope skill"
+
+            val summary = SkillSummary(
+                name = cleanName,
+                description = summaryText,
+                scope = resolvedScope,
+                isEnabled = true,
+                path = path,
+                disableSlashCommand = disableSlash,
+            )
+            val existingSkillIdx = skillIndexByKey[key]
+            if (existingSkillIdx == null) {
+                skillIndexByKey[key] = skillsOut.size
+                skillsOut.add(summary)
+            } else if (skillsOut[existingSkillIdx].path.isNullOrBlank() && !path.isNullOrBlank()) {
+                skillsOut[existingSkillIdx] = summary
+            }
+
+            if (disableSlash) continue
+
+            val cmd = "/$cleanName"
+            val known = knownCommandsByLowercase[cmd.lowercase()]
+            val displayTitle = nonEmpty(obj.str("displayName"))
+                ?: nonEmpty(obj.str("display_name"))
+                ?: known?.title
+                ?: cleanName
+            val slashItem = SlashCommandItem(
+                command = cmd,
+                title = displayTitle,
+                summary = rawDesc ?: known?.summary ?: summaryText,
+                icon = known?.icon ?: SemanticIcon.COMMAND_CUSTOM_SKILL,
+                category = SlashCommandCategory.CUSTOM_SKILL,
+                availableInRemoteAgent = known?.availableInRemoteAgent ?: true,
+                requiresPaidPlan = known?.requiresPaidPlan ?: false,
+                aliases = known?.aliases ?: emptyList(),
+                executionKind = SlashCommandExecutionKind.PROMPT_PREFIX,
+                availableInNewConversation = known?.availableInNewConversation ?: true,
+                scopeLabel = pluginName ?: resolvedScope,
+                isBuiltInSkill = isBuiltin || known?.isBuiltInSkill == true,
+                slashCommandType = "SLASH_COMMAND_TYPE_SKILL",
+                definitionPath = path,
+                modelFacingText = null,
+                wireName = cleanName,
+            )
+            val existingSlashIdx = slashIndexByKey[key]
+            if (existingSlashIdx == null) {
+                slashIndexByKey[key] = slashOut.size
+                slashOut.add(slashItem)
+            } else if (slashOut[existingSlashIdx].definitionPath.isNullOrBlank() && !path.isNullOrBlank()) {
+                slashOut[existingSlashIdx] = slashItem
+            }
+        }
+
+        return DecodedSkillsResult(skills = skillsOut, slashCommands = slashOut)
+    }
+
+    /**
+     * Merges standalone skills (from `GetAllSkills`) with plugin skills (from `GetAllPlugins`),
+     * deduplicating by lowercase name and preferring entries carrying a non-empty `path`.
+     */
+    public fun mergeSkillSummaries(
+        primarySkills: List<SkillSummary>,
+        secondarySkills: List<SkillSummary>,
+    ): List<SkillSummary> {
+        val merged = mutableListOf<SkillSummary>()
+        val indexByKey = mutableMapOf<String, Int>()
+        for (skill in primarySkills + secondarySkills) {
+            val key = skill.name.trim().removePrefix("/").lowercase()
+            if (key.isEmpty()) continue
+            val existingIdx = indexByKey[key]
+            if (existingIdx == null) {
+                indexByKey[key] = merged.size
+                merged.add(skill)
+            } else {
+                val existing = merged[existingIdx]
+                val existingPath = existing.path?.trim().orEmpty()
+                val incomingPath = skill.path?.trim().orEmpty()
+                if (existingPath.isEmpty() && incomingPath.isNotEmpty()) {
+                    merged[existingIdx] = existing.copy(
+                        path = incomingPath,
+                        description = existing.description.ifBlank { skill.description },
+                        disableSlashCommand = existing.disableSlashCommand || skill.disableSlashCommand,
+                    )
+                }
+            }
+        }
+        return merged
     }
 
     public fun parseGetAllWorkflowsResponse(res: JsonObject): List<SlashCommandItem> {
@@ -2395,6 +2563,7 @@ internal object V233RpcPayloadCodec {
             val known = knownCommandsByLowercase[cmd.lowercase()]
             val isBuiltin = obj.bool("isBuiltin") ?: obj.bool("is_builtin") ?: false
             val pluginName = nonEmpty(obj.str("pluginName")) ?: nonEmpty(obj.str("plugin_name"))
+            val defPath = nonEmpty(obj.str("path"))
             val displayTitle = nonEmpty(obj.str("displayName"))
                 ?: nonEmpty(obj.str("display_name"))
                 ?: known?.title
@@ -2417,6 +2586,9 @@ internal object V233RpcPayloadCodec {
                     availableInNewConversation = known?.availableInNewConversation ?: true,
                     scopeLabel = scopeLabel,
                     isBuiltInSkill = false,
+                    slashCommandType = "SLASH_COMMAND_TYPE_SYSTEM",
+                    definitionPath = defPath,
+                    wireName = cleanName,
                 ),
             )
         }
@@ -2456,6 +2628,7 @@ internal object V233RpcPayloadCodec {
                     availableInNewConversation = true,
                     scopeLabel = serverName.ifEmpty { "MCP" },
                     isBuiltInSkill = false,
+                    wireName = cmd.removePrefix("/"),
                 ),
             )
         }
@@ -2464,14 +2637,32 @@ internal object V233RpcPayloadCodec {
 
     public fun mergeLiveSlashCommands(
         slashCommands: List<SlashCommandItem>,
-        workflows: List<SlashCommandItem>,
-        mcpPrompts: List<SlashCommandItem>,
+        skills: List<SlashCommandItem> = emptyList(),
+        workflows: List<SlashCommandItem> = emptyList(),
+        mcpPrompts: List<SlashCommandItem> = emptyList(),
     ): List<SlashCommandItem> {
         val merged = mutableListOf<SlashCommandItem>()
-        val seen = mutableSetOf<String>()
-        for (item in slashCommands + workflows + mcpPrompts) {
-            if (seen.add(item.command.lowercase())) {
+        val indexByCmd = mutableMapOf<String, Int>()
+        for (item in slashCommands + skills + workflows + mcpPrompts) {
+            val key = item.command.lowercase()
+            val existingIdx = indexByCmd[key]
+            if (existingIdx == null) {
+                indexByCmd[key] = merged.size
                 merged.add(item)
+            } else {
+                val existing = merged[existingIdx]
+                val needsPath = existing.definitionPath.isNullOrBlank() && !item.definitionPath.isNullOrBlank()
+                val needsText = existing.modelFacingText.isNullOrBlank() && !item.modelFacingText.isNullOrBlank()
+                val needsType = existing.slashCommandType.isNullOrBlank() && !item.slashCommandType.isNullOrBlank()
+                val needsWire = existing.wireName.isNullOrBlank() && !item.wireName.isNullOrBlank()
+                if (needsPath || needsText || needsType || needsWire) {
+                    merged[existingIdx] = existing.copy(
+                        definitionPath = existing.definitionPath?.takeIf { it.isNotBlank() } ?: item.definitionPath,
+                        modelFacingText = existing.modelFacingText?.takeIf { it.isNotBlank() } ?: item.modelFacingText,
+                        slashCommandType = existing.slashCommandType?.takeIf { it.isNotBlank() } ?: item.slashCommandType,
+                        wireName = existing.wireName?.takeIf { it.isNotBlank() } ?: item.wireName,
+                    )
+                }
             }
         }
         return merged

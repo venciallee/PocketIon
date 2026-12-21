@@ -309,6 +309,7 @@ public class AntigravityKmpRpcClient(
             "ReadProject",
             "GetRepoInfos",
             "GetSlashCommands",
+            "GetAllSkills",
             "GetAllWorkflows",
             "ListMcpPrompts",
             "GetSidecars",
@@ -16303,6 +16304,7 @@ public class AntigravityKmpRpcClient(
         return clientCid
     }
 
+    @Throws(Throwable::class)
     public suspend fun sendUserCascadeMessage(
         cascadeId: String,
         message: String,
@@ -16317,6 +16319,7 @@ public class AntigravityKmpRpcClient(
         isModelAlias: Boolean = false,
         deliveryStrategy: MessageDeliveryStrategy = MessageDeliveryStrategy.UNSPECIFIED,
         clientMessageId: String? = null,
+        knownSlashCommands: List<SlashCommandItem> = emptyList(),
     ) {
         val isRemoteCloud = isKnownCloudCascade(cascadeId, isCloud = isCloud)
         val protoModel = JsonStepAndSummaryDecoder.normalizeProtoModelEnum(modelId)
@@ -16499,9 +16502,16 @@ public class AntigravityKmpRpcClient(
             }
         }
 
+        val encodedPrompt = SlashCommandPromptEncoder.encode(
+            message = message,
+            knownSlashCommands = knownSlashCommands,
+        )
+        val seenSlashCommandNames = encodedPrompt.matchedCommandNamesLowercase.toMutableSet()
         val mediaEntries = mutableListOf<JsonObject>()
         val items = buildJsonArray {
-            add(buildJsonObject { put("text", message) })
+            for (promptItem in encodedPrompt.items) {
+                add(promptItem)
+            }
             for (chip in attachments) {
                 val uri = chip.targetUri ?: chip.label
                 if (!chip.inlinePayload.isNullOrEmpty()) {
@@ -16580,22 +16590,17 @@ public class AntigravityKmpRpcClient(
                     }
                     ComposerAttachmentChip.Kind.SKILL,
                     ComposerAttachmentChip.Kind.WORKFLOW -> {
-                        val cmdName = chip.label.trim().removePrefix("/").removePrefix("@").trim()
-                        val cmdType = if (chip.kind == ComposerAttachmentChip.Kind.SKILL) {
-                            "SLASH_COMMAND_TYPE_SKILL"
-                        } else {
-                            "SLASH_COMMAND_TYPE_SYSTEM"
+                        val scopeItem = SlashCommandPromptEncoder.buildAttachmentSlashCommandScopeItem(
+                            chip = chip,
+                            knownSlashCommands = knownSlashCommands,
+                            alreadyIncludedCommandNamesLowercase = seenSlashCommandNames,
+                        )
+                        if (scopeItem != null) {
+                            add(scopeItem)
+                            SlashCommandPromptEncoder.extractWireNameLowercase(scopeItem)?.let {
+                                seenSlashCommandNames.add(it)
+                            }
                         }
-                        add(buildJsonObject {
-                            put("item", buildJsonObject {
-                                put("slashCommand", buildJsonObject {
-                                    put("info", buildJsonObject {
-                                        put("name", cmdName.ifEmpty { uri })
-                                        put("type", cmdType)
-                                    })
-                                })
-                            })
-                        })
                     }
                     ComposerAttachmentChip.Kind.TERMINAL_LOG -> {
                         val procId = uri.removePrefix("terminal://").trim()
@@ -19799,42 +19804,78 @@ public class AntigravityKmpRpcClient(
             }
         }
 
-        // Best-effort custom agents via real Antigravity `GetAllCustomAgentConfigs`
-        val customAgents = try {
-            val agentResp = callUnaryJson(
-                method = "GetAllCustomAgentConfigs",
-                body = JsonObject(emptyMap()),
-                instanceUuidOverride = instanceUuidOverride,
-                allowCrossHostFailover = false,
-                perCallTimeoutMs = 6_000L,
-            )
-            V233RpcPayloadCodec.parseCustomAgentNames(agentResp)
-        } catch (c: CancellationException) {
-            throw c
-        } catch (_: Throwable) {
-            emptyList()
+        // Parallel primary path: real Antigravity `GetAllPlugins` + `GetAllSkills` + `GetAllCustomAgentConfigs`
+        val (customAgents, standaloneSkills, pluginsResult) = coroutineScope {
+            val agentsDeferred = async {
+                try {
+                    val agentResp = callUnaryJson(
+                        method = "GetAllCustomAgentConfigs",
+                        body = JsonObject(emptyMap()),
+                        instanceUuidOverride = instanceUuidOverride,
+                        allowCrossHostFailover = false,
+                        perCallTimeoutMs = 6_000L,
+                    )
+                    V233RpcPayloadCodec.parseCustomAgentNames(agentResp)
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
+            val skillsDeferred = async {
+                try {
+                    val skillsResp = callUnaryJson(
+                        method = "GetAllSkills",
+                        body = pluginsBody,
+                        instanceUuidOverride = instanceUuidOverride,
+                        allowCrossHostFailover = false,
+                        perCallTimeoutMs = 8_000L,
+                    )
+                    V233RpcPayloadCodec.parseGetAllSkillsResponse(skillsResp).skills
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (u: AntigravityRpcError.Unauthorized) {
+                    throw u
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
+            val pluginsDeferred = async {
+                try {
+                    val pluginsResp = callUnaryJson(
+                        method = "GetAllPlugins",
+                        body = pluginsBody,
+                        instanceUuidOverride = instanceUuidOverride,
+                        allowCrossHostFailover = false,
+                        perCallTimeoutMs = 12_000L,
+                    )
+                    Result.success(pluginsResp)
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (e: Throwable) {
+                    Result.failure<JsonObject>(e)
+                }
+            }
+            Triple(agentsDeferred.await(), skillsDeferred.await(), pluginsDeferred.await())
         }
 
-        // Primary path: real Antigravity Language Server `GetAllPlugins` RPC
-        val getAllPluginsError: Throwable? = try {
-            val pluginsResp = callUnaryJson(
-                method = "GetAllPlugins",
-                body = pluginsBody,
-                instanceUuidOverride = instanceUuidOverride,
-                allowCrossHostFailover = false,
-                perCallTimeoutMs = 12_000L,
-            )
-            return V233RpcPayloadCodec.parseGetAllPluginsResponse(
-                res = pluginsResp,
+        val getAllPluginsError: Throwable? = if (pluginsResult.isSuccess) {
+            val parsed = V233RpcPayloadCodec.parseGetAllPluginsResponse(
+                res = pluginsResult.getOrThrow(),
                 extraCustomAgents = customAgents,
             )
-        } catch (c: CancellationException) {
-            throw c
-        } catch (e: Throwable) {
-            if (!ProtocolCompatibilityEngine.isMethodUnimplementedError(e)) {
-                throw e
+            return parsed.copy(
+                skills = V233RpcPayloadCodec.mergeSkillSummaries(
+                    primarySkills = standaloneSkills,
+                    secondarySkills = parsed.skills,
+                ),
+            )
+        } else {
+            val err = pluginsResult.exceptionOrNull()!!
+            if (!ProtocolCompatibilityEngine.isMethodUnimplementedError(err)) {
+                throw err
             }
-            e
+            err
         }
 
         // Fallback path: Companion Bridge / legacy host `GetCustomizationsCatalog` RPC
@@ -19859,21 +19900,34 @@ public class AntigravityKmpRpcClient(
                 allowCrossHostFailover = false,
                 perCallTimeoutMs = 10_000L,
             )
-            V233RpcPayloadCodec.parseCustomizationsCatalog(
+            val parsed = V233RpcPayloadCodec.parseCustomizationsCatalog(
                 res = res,
                 extraCustomAgents = customAgents,
+            )
+            parsed.copy(
+                skills = V233RpcPayloadCodec.mergeSkillSummaries(
+                    primarySkills = standaloneSkills,
+                    secondarySkills = parsed.skills,
+                ),
             )
         } catch (c: CancellationException) {
             throw c
         } catch (fallbackErr: Throwable) {
-            throw (getAllPluginsError ?: fallbackErr)
+            if (standaloneSkills.isNotEmpty()) {
+                CustomizationsCatalog(
+                    skills = standaloneSkills,
+                    customAgents = customAgents,
+                )
+            } else {
+                throw (getAllPluginsError ?: fallbackErr)
+            }
         }
     }
 
     /**
      * Fetches live Desktop slash commands by merging upstream `GetSlashCommands`,
-     * `GetAllWorkflows`, and `ListMcpPrompts` (matching Antigravity Browser 2.38.0).
-     * Returns `null` if all three RPCs fail or are unsupported on an older host so callers
+     * `GetAllSkills`, `GetAllWorkflows`, and `ListMcpPrompts`.
+     * Returns `null` if all four RPCs fail or are unsupported on an older host so callers
      * can retain a clean fallback.
      */
     @Throws(Throwable::class)
@@ -19898,7 +19952,7 @@ public class AntigravityKmpRpcClient(
                 )
             }
         }
-        val workflowsReqBody = if (cleanedWorkspaceUris.isEmpty()) {
+        val workspaceReqBody = if (cleanedWorkspaceUris.isEmpty()) {
             JsonObject(emptyMap())
         } else {
             buildJsonObject {
@@ -19909,7 +19963,11 @@ public class AntigravityKmpRpcClient(
             }
         }
 
-        val (slashRes, workflowsRes, mcpRes) = coroutineScope {
+        var slashRes: List<SlashCommandItem>? = null
+        var skillsRes: List<SlashCommandItem>? = null
+        var workflowsRes: List<SlashCommandItem>? = null
+        var mcpRes: List<SlashCommandItem>? = null
+        coroutineScope {
             val slashDeferred = async {
                 try {
                     val resp = callUnaryJson(
@@ -19928,11 +19986,29 @@ public class AntigravityKmpRpcClient(
                     null
                 }
             }
+            val skillsDeferred = async {
+                try {
+                    val resp = callUnaryJson(
+                        method = "GetAllSkills",
+                        body = workspaceReqBody,
+                        instanceUuidOverride = instanceUuidOverride,
+                        allowCrossHostFailover = false,
+                        perCallTimeoutMs = 6_000L,
+                    )
+                    V233RpcPayloadCodec.parseGetAllSkillsResponse(resp).slashCommands
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (u: AntigravityRpcError.Unauthorized) {
+                    throw u
+                } catch (_: Throwable) {
+                    null
+                }
+            }
             val workflowsDeferred = async {
                 try {
                     val resp = callUnaryJson(
                         method = "GetAllWorkflows",
-                        body = workflowsReqBody,
+                        body = workspaceReqBody,
                         instanceUuidOverride = instanceUuidOverride,
                         allowCrossHostFailover = false,
                         perCallTimeoutMs = 6_000L,
@@ -19964,14 +20040,18 @@ public class AntigravityKmpRpcClient(
                     null
                 }
             }
-            Triple(slashDeferred.await(), workflowsDeferred.await(), mcpDeferred.await())
+            slashRes = slashDeferred.await()
+            skillsRes = skillsDeferred.await()
+            workflowsRes = workflowsDeferred.await()
+            mcpRes = mcpDeferred.await()
         }
 
-        if (slashRes == null && workflowsRes == null && mcpRes == null) {
+        if (slashRes == null && skillsRes == null && workflowsRes == null && mcpRes == null) {
             return null
         }
         return V233RpcPayloadCodec.mergeLiveSlashCommands(
             slashCommands = slashRes.orEmpty(),
+            skills = skillsRes.orEmpty(),
             workflows = workflowsRes.orEmpty(),
             mcpPrompts = mcpRes.orEmpty(),
         )
