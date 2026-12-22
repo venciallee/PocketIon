@@ -1948,8 +1948,6 @@ fun CascadeChatScreen(
                                     showOverview = activePendingDraft == null,
                                 )
                             }
-                            // The open menu keeps its rows, so Fork keeps the step it was offered for.
-                            val menuForkStep = remember(isHeaderMoreMenuExpanded) { latestForkableStep }
                             ConversationMenuDropdown(
                                 expanded = isHeaderMoreMenuExpanded,
                                 groups = chatMenuGroups,
@@ -1972,7 +1970,7 @@ fun CascadeChatScreen(
                                     isRenameDialogVisible = true
                                 },
                                 onFork = { target ->
-                                    val forkStep = menuForkStep ?: return@ConversationMenuDropdown
+                                    val forkStep = latestForkableStep ?: return@ConversationMenuDropdown
                                     scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                         try {
                                             val result = coordinator.forkConversation(
