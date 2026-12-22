@@ -1177,4 +1177,216 @@ final class WatchCompanionTests: XCTestCase {
         XCTAssertTrue(replyOk)
     }
     #endif
+
+    // MARK: - Watch v4 PR 2: Whole-Command Approval Visibility (`isWholeCommand` & `hostName`)
+
+    @MainActor
+    func testWatchPendingApprovalIsWholeCommandProjectionLegacyDecodeAndNotificationRoundTrip() throws {
+        func makeWaitingStore(step: CascadeStep?, pendingTitle: String? = nil) -> AntigravitySessionStore {
+            let store = AntigravitySessionStore.makeLiveStore()
+            let macHost = RemoteHostInstance(
+                instanceId: "mac-whole-1",
+                hostname: "MacBook Pro",
+                version: "2.42.0",
+                channel: .cloudRelay,
+                endpointURL: URL(fileURLWithPath: "/tmp/mac-whole-1"),
+                isOnline: true,
+                latencyMs: 18
+            )
+            store.hosts = [macHost]
+            store.activeHost = macHost
+            store.hasPairedBackend = true
+            store.isLiveBackendConnected = true
+            store.isDeviceNetworkReachable = true
+            store.availableRelayInstances = [
+                RelayInstanceInfo(uuid: "mac-whole-1", name: "MacBook Pro", status: .connected)
+            ]
+            let cid = "cas-whole-cmd-test"
+            store.activeCascadeId = cid
+            store.summaries = [
+                CascadeSummary(
+                    cascadeId: cid,
+                    title: "Rate limiter",
+                    projectSlug: "svc",
+                    workspaceUri: "/Users/dev/svc",
+                    branchName: "main",
+                    status: .waiting,
+                    stepCount: 5,
+                    currentStepIndex: 5,
+                    totalSteps: 7,
+                    pendingInteractionTitle: pendingTitle,
+                    isCloud: false,
+                    originInstanceUuid: "mac-whole-1",
+                    originHostName: "MacBook Pro"
+                )
+            ]
+            store.stepsByCascadeId[cid] = step.map { [$0] } ?? []
+            return store
+        }
+
+        // 1a. Full proposedCommandLine -> isWholeCommand == true, canAllowOnWatch == true, hostName populated
+        let proposedStep = CascadeStep(
+            cascadeId: "cas-whole-cmd-test",
+            stepIndex: 5,
+            type: .runCommand,
+            status: .waiting,
+            runCommand: RunCommandPayload(
+                commandId: "cmd-proposed",
+                commandLine: "echo fallback",
+                proposedCommandLine: "swift test --filter WatchCompanionTests",
+                cwd: "/Users/dev/svc"
+            )
+        )
+        let proposedApproval = try XCTUnwrap(WatchCompanionProjector.project(from: makeWaitingStore(step: proposedStep)).activeApproval)
+        XCTAssertEqual(proposedApproval.commandLine, "swift test --filter WatchCompanionTests")
+        XCTAssertEqual(proposedApproval.isWholeCommand, true)
+        XCTAssertTrue(proposedApproval.canAllowOnWatch)
+        XCTAssertEqual(proposedApproval.hostName, "MacBook Pro")
+
+        // 1b. Full commandLine (when proposedCommandLine is nil) -> isWholeCommand == true
+        let cmdLineStep = CascadeStep(
+            cascadeId: "cas-whole-cmd-test",
+            stepIndex: 5,
+            type: .runCommand,
+            status: .waiting,
+            runCommand: RunCommandPayload(
+                commandId: "cmd-line",
+                commandLine: "vegeta attack -rate=2000/s -duration=30s",
+                cwd: "/Users/dev/svc"
+            )
+        )
+        let cmdLineApproval = try XCTUnwrap(WatchCompanionProjector.project(from: makeWaitingStore(step: cmdLineStep)).activeApproval)
+        XCTAssertEqual(cmdLineApproval.commandLine, "vegeta attack -rate=2000/s -duration=30s")
+        XCTAssertEqual(cmdLineApproval.isWholeCommand, true)
+        XCTAssertTrue(cmdLineApproval.canAllowOnWatch)
+        XCTAssertEqual(cmdLineApproval.hostName, "MacBook Pro")
+
+        // 2. Question (askQuestion) -> isWholeCommand == false, canAllowOnWatch == false
+        let askStep = CascadeStep(
+            cascadeId: "cas-whole-cmd-test",
+            stepIndex: 5,
+            type: .generic,
+            status: .waiting,
+            requestedInteraction: RequestedInteraction(
+                kind: .askQuestion,
+                askQuestion: AskQuestionInteractionSpec(question: "Use Redis or in-memory cache?", options: ["Redis", "Memory"])
+            )
+        )
+        let askApproval = try XCTUnwrap(WatchCompanionProjector.project(from: makeWaitingStore(step: askStep)).activeApproval)
+        XCTAssertEqual(askApproval.commandLine, "Use Redis or in-memory cache?")
+        XCTAssertEqual(askApproval.isWholeCommand, false)
+        XCTAssertFalse(askApproval.canAllowOnWatch)
+
+        // 3a. Permission (permission) -> isWholeCommand == false
+        let permStep = CascadeStep(
+            cascadeId: "cas-whole-cmd-test",
+            stepIndex: 5,
+            type: .generic,
+            status: .waiting,
+            requestedInteraction: RequestedInteraction(
+                kind: .permission,
+                permission: PermissionInteractionSpec(action: "write_file", target: "/Users/dev/svc/config.yaml")
+            )
+        )
+        let permApproval = try XCTUnwrap(WatchCompanionProjector.project(from: makeWaitingStore(step: permStep)).activeApproval)
+        XCTAssertEqual(permApproval.isWholeCommand, false)
+        XCTAssertFalse(permApproval.canAllowOnWatch)
+
+        // 3b. File permission (filePermission) -> isWholeCommand == false
+        let filePermStep = CascadeStep(
+            cascadeId: "cas-whole-cmd-test",
+            stepIndex: 5,
+            type: .generic,
+            status: .waiting,
+            requestedInteraction: RequestedInteraction(
+                kind: .filePermission,
+                filePermission: FilePermissionInteractionSpec(absolutePathUri: "/Users/dev/svc/.env")
+            )
+        )
+        let filePermApproval = try XCTUnwrap(WatchCompanionProjector.project(from: makeWaitingStore(step: filePermStep)).activeApproval)
+        XCTAssertEqual(filePermApproval.isWholeCommand, false)
+        XCTAssertFalse(filePermApproval.canAllowOnWatch)
+
+        // 4. Tool name (mcpToolName) -> isWholeCommand == false
+        let mcpStep = CascadeStep(
+            cascadeId: "cas-whole-cmd-test",
+            stepIndex: 5,
+            type: .generic,
+            status: .waiting,
+            requestedInteraction: RequestedInteraction(
+                kind: .mcp,
+                mcpServerName: "github",
+                mcpToolName: "create_pull_request"
+            )
+        )
+        let mcpApproval = try XCTUnwrap(WatchCompanionProjector.project(from: makeWaitingStore(step: mcpStep)).activeApproval)
+        XCTAssertEqual(mcpApproval.commandLine, "create_pull_request")
+        XCTAssertEqual(mcpApproval.isWholeCommand, false)
+        XCTAssertFalse(mcpApproval.canAllowOnWatch)
+
+        // 5. No text fallback -> "Approve pending action", isWholeCommand == false
+        let fallbackApproval = try XCTUnwrap(WatchCompanionProjector.project(from: makeWaitingStore(step: nil)).activeApproval)
+        XCTAssertEqual(fallbackApproval.commandLine, "Approve pending action")
+        XCTAssertEqual(fallbackApproval.isWholeCommand, false)
+        XCTAssertFalse(fallbackApproval.canAllowOnWatch)
+
+        // 6. Old JSON payload without isWholeCommand / hostName decodes nil and canAllowOnWatch == false
+        let legacyJson = Data("""
+        {
+          "id": "legacy-approval",
+          "cascadeId": "cas-1",
+          "cascadeTitle": "Rate limiter",
+          "stepIndex": 5,
+          "totalSteps": 7,
+          "promptTitle": "Run this command?",
+          "commandLine": "swift test",
+          "relativeTimeLabel": "now"
+        }
+        """.utf8)
+        let decodedLegacy = try JSONDecoder().decode(WatchPendingApproval.self, from: legacyJson)
+        XCTAssertNil(decodedLegacy.isWholeCommand)
+        XCTAssertNil(decodedLegacy.hostName)
+        XCTAssertFalse(decodedLegacy.canAllowOnWatch)
+
+        // 7. Notification userInfo round-trip (whole command, non-command, and legacy missing flag)
+        let wholeInfo: [AnyHashable: Any] = [
+            "cascadeId": "cas-notif-1",
+            "cascadeTitle": "Rate limiter",
+            "stepIndex": 5,
+            "totalSteps": 7,
+            "promptTitle": "Run this command?",
+            "commandLine": "vegeta attack -rate=2000/s -duration=30s",
+            "isWholeCommand": true,
+            "hostName": "MacBook Pro"
+        ]
+        let parsedWhole = try XCTUnwrap(WatchConnectivityCodec.pendingApproval(fromNotificationUserInfo: wholeInfo))
+        XCTAssertEqual(parsedWhole.isWholeCommand, true)
+        XCTAssertTrue(parsedWhole.canAllowOnWatch)
+        XCTAssertEqual(parsedWhole.hostName, "MacBook Pro")
+
+        let nonCommandInfo: [AnyHashable: Any] = [
+            "cascadeId": "cas-notif-2",
+            "cascadeTitle": "Rate limiter",
+            "stepIndex": 5,
+            "totalSteps": 7,
+            "promptTitle": "Allow file access?",
+            "commandLine": "/Users/dev/svc/.env",
+            "isWholeCommand": false,
+            "hostName": "MacBook Pro"
+        ]
+        let parsedNonCmd = try XCTUnwrap(WatchConnectivityCodec.pendingApproval(fromNotificationUserInfo: nonCommandInfo))
+        XCTAssertEqual(parsedNonCmd.isWholeCommand, false)
+        XCTAssertFalse(parsedNonCmd.canAllowOnWatch)
+        XCTAssertEqual(parsedNonCmd.hostName, "MacBook Pro")
+
+        let legacyNotifInfo: [AnyHashable: Any] = [
+            "cascadeId": "cas-notif-3",
+            "cascadeTitle": "Rate limiter",
+            "commandLine": "swift test"
+        ]
+        let parsedLegacyNotif = try XCTUnwrap(WatchConnectivityCodec.pendingApproval(fromNotificationUserInfo: legacyNotifInfo))
+        XCTAssertNil(parsedLegacyNotif.isWholeCommand)
+        XCTAssertNil(parsedLegacyNotif.hostName)
+        XCTAssertFalse(parsedLegacyNotif.canAllowOnWatch)
+    }
 }

@@ -76,6 +76,29 @@ public data class LongTextSplitResult(
 }
 
 /**
+ * Result of extracting a newly pasted long text block from a composer edit delta.
+ */
+public data class LongPasteExtraction(
+    public val card: LongTextCard,
+    public val remainingText: String,
+    public val cursorOffset: Int,
+)
+
+/**
+ * Single source of truth for assembling typed text and pasted-text cards into both wire items
+ * and local optimistic/echo prompt text.
+ */
+public data class AssembledLongTextPrompt(
+    public val fullPromptText: String,
+    public val pastedTextItems: List<String>,
+    public val typedText: String,
+    public val orderedTextItems: List<UserInputItem>,
+) {
+    public val hasPastedTexts: Boolean
+        get() = pastedTextItems.isNotEmpty()
+}
+
+/**
  * Pure functions for detecting, summarizing, classifying, and splitting long user messages into
  * compact cards with a dedicated reading page.
  *
@@ -461,6 +484,127 @@ public object LongText {
             ?: userInputItems.joinToString("") { it.plainText }.takeIf { it.isNotBlank() }
             ?: return null
         return collapseWhitespace(raw).ifEmpty { null }
+    }
+
+    /**
+     * Extracts a newly pasted long text block from a single contiguous edit delta between
+     * [previous] and [updated].
+     *
+     * Only triggers when the inserted substring is multi-character (so typing the `(limit + 1)`-th
+     * line by hand never creates a card) AND [isLong] returns `true` for the inserted substring.
+     */
+    public fun extractLongPaste(
+        previous: String,
+        updated: String,
+        columns: Int = DEFAULT_COLUMNS,
+        limit: Int = DEFAULT_LIMIT,
+    ): LongPasteExtraction? {
+        if (updated == previous || updated.isEmpty()) return null
+
+        val prevLen = previous.length
+        val updLen = updated.length
+
+        var prefixLen = 0
+        val minLen = kotlin.math.min(prevLen, updLen)
+        while (prefixLen < minLen && previous[prefixLen] == updated[prefixLen]) {
+            prefixLen += 1
+        }
+        if (prefixLen > 0 && previous[prefixLen - 1].isHighSurrogate()) {
+            prefixLen -= 1
+        }
+
+        val maxSuffix = kotlin.math.min(prevLen - prefixLen, updLen - prefixLen)
+        var suffixLen = 0
+        while (suffixLen < maxSuffix &&
+            previous[prevLen - 1 - suffixLen] == updated[updLen - 1 - suffixLen]
+        ) {
+            suffixLen += 1
+        }
+        if (suffixLen > 0 && previous[prevLen - suffixLen].isLowSurrogate()) {
+            suffixLen -= 1
+        }
+
+        val insertedEnd = updLen - suffixLen
+        if (insertedEnd <= prefixLen) return null
+        val inserted = updated.substring(prefixLen, insertedEnd)
+
+        if (!isMultiCharacterInsertion(inserted)) return null
+        if (!isLong(inserted, columns = columns, limit = limit)) return null
+
+        val remainingText = previous.substring(0, prefixLen) +
+            previous.substring(prevLen - suffixLen)
+        val card = makeCard(index = 0, text = inserted, limit = limit)
+        return LongPasteExtraction(
+            card = card,
+            remainingText = remainingText,
+            cursorOffset = prefixLen,
+        )
+    }
+
+    /**
+     * Single source of truth for assembling typed text and pasted-text cards into wire text items
+     * and full prompt text for both encoders and optimistic/echo message construction.
+     */
+    public fun assemblePrompt(
+        typedText: String,
+        pastedTexts: List<String>,
+        @Suppress("UNUSED_PARAMETER") limit: Int = DEFAULT_LIMIT,
+    ): AssembledLongTextPrompt {
+        val nonEmptyPastes = pastedTexts.filter { it.isNotEmpty() }
+        val trimmedTyped = typedText.trim()
+        if (nonEmptyPastes.isEmpty()) {
+            val ordered = if (trimmedTyped.isNotEmpty()) {
+                listOf(UserInputItem.text(trimmedTyped))
+            } else {
+                emptyList()
+            }
+            return AssembledLongTextPrompt(
+                fullPromptText = trimmedTyped,
+                pastedTextItems = emptyList(),
+                typedText = trimmedTyped,
+                orderedTextItems = ordered,
+            )
+        }
+
+        val pastedItems = ArrayList<String>(nonEmptyPastes.size)
+        val ordered = ArrayList<UserInputItem>(nonEmptyPastes.size + 1)
+        val fullBuilder = StringBuilder()
+
+        for (idx in nonEmptyPastes.indices) {
+            val raw = nonEmptyPastes[idx]
+            val hasFollowing = idx < nonEmptyPastes.lastIndex || trimmedTyped.isNotEmpty()
+            val separator = when {
+                !hasFollowing -> ""
+                raw.endsWith("\n\n") -> ""
+                raw.endsWith("\n") -> "\n"
+                else -> "\n\n"
+            }
+            val itemText = raw + separator
+            pastedItems.add(itemText)
+            ordered.add(UserInputItem.text(itemText))
+            fullBuilder.append(itemText)
+        }
+
+        if (trimmedTyped.isNotEmpty()) {
+            ordered.add(UserInputItem.text(trimmedTyped))
+            fullBuilder.append(trimmedTyped)
+        }
+
+        return AssembledLongTextPrompt(
+            fullPromptText = fullBuilder.toString(),
+            pastedTextItems = pastedItems,
+            typedText = trimmedTyped,
+            orderedTextItems = ordered,
+        )
+    }
+
+    private fun isMultiCharacterInsertion(text: String): Boolean {
+        if (text.length < 2) return false
+        if (text == "\r\n") return false
+        if (text.length == 2 && text[0].isHighSurrogate() && text[1].isLowSurrogate()) {
+            return false
+        }
+        return true
     }
 
     public fun formatGroupedNumber(value: Int): String {

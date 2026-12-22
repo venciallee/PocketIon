@@ -568,6 +568,11 @@ public struct AntigravityRootContainerView: View {
             if !store.isSidebarPresented {
                 scheduleIdleDrawerPrewarmIfNeeded()
             }
+            #if canImport(UIKit)
+            if !store.isVerificationMode {
+                scheduleIdleKeyboardPrewarmIfNeeded()
+            }
+            #endif
         }
         .onChange(of: navigationPath) { oldPath, newPath in
             if oldPath != newPath {
@@ -842,6 +847,33 @@ public struct AntigravityRootContainerView: View {
         #endif
     }
 
+    #if canImport(UIKit)
+    /// Warms UIKit's in-process keyboard pipeline (`UITextEffectsWindow`, `UIKeyboardLayoutStar`
+    /// locale plist, `UIAssistantBarButtonItemProvider` symbols, and dictation availability) once
+    /// per app process during post-launch idle time so the user's first tap on the composer avoids
+    /// a ~288ms synchronous main-thread stall before the keyboard even begins to rise.
+    private func scheduleIdleKeyboardPrewarmIfNeeded() {
+        guard !KeyboardPipelinePrewarmer.hasPrewarmed,
+              !store.isVerificationMode,
+              !ProcessInfo.processInfo.arguments.contains("--ui-verify"),
+              !ProcessInfo.processInfo.arguments.contains("--ui-showcase") else {
+            return
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(850))
+            guard !Task.isCancelled,
+                  !store.isVerificationMode,
+                  !drawerMotion.isDragging,
+                  !drawerMotion.targetPresented,
+                  activeModalSheet == nil,
+                  store.presentedSheet == nil else {
+                return
+            }
+            KeyboardPipelinePrewarmer.prewarmIfNeeded()
+        }
+    }
+    #endif
+
     private func scheduleIdleDrawerPrewarmIfNeeded() {
         guard !isExpandedWorkbench, !store.isVerificationMode, !drawerMotion.isMounted else { return }
         guard drawerMotion.idlePrewarmTask == nil else { return }
@@ -876,19 +908,25 @@ public struct AntigravityRootContainerView: View {
             return
         }
         drawerMotion.targetPresented = true
-        if !store.isSidebarPresented {
-            store.isSidebarPresented = true
-        }
-        animateDrawerOpen(fromCurrentProgress: drawerMotion.isMounted)
+        #if canImport(UIKit)
+        sidebarGestureHandler.isDrawerOpen = true
+        #endif
+        animateDrawerOpen(
+            fromCurrentProgress: drawerMotion.isMounted,
+            commitStoreOnCompletion: true
+        )
     }
 
     private func closeSidebarDrawer(immediate: Bool = false, unmount: Bool = false) {
         dismissKeyboard()
         drawerMotion.targetPresented = false
-        if store.isSidebarPresented {
-            store.isSidebarPresented = false
-        }
+        #if canImport(UIKit)
+        sidebarGestureHandler.isDrawerOpen = false
+        #endif
         if immediate {
+            if store.isSidebarPresented {
+                store.isSidebarPresented = false
+            }
             drawerMotion.idlePrewarmTask?.cancel()
             drawerMotion.idlePrewarmTask = nil
             drawerMotion.animationGeneration &+= 1
@@ -906,13 +944,14 @@ public struct AntigravityRootContainerView: View {
                 }
             }
         } else {
-            animateDrawerClosed()
+            animateDrawerClosed(commitStoreOnCompletion: true)
         }
     }
 
     private func animateDrawerOpen(
         fromCurrentProgress: Bool,
-        initialVelocity: CGFloat = 0.0
+        initialVelocity: CGFloat = 0.0,
+        commitStoreOnCompletion: Bool = false
     ) {
         drawerMotion.idlePrewarmTask?.cancel()
         drawerMotion.idlePrewarmTask = nil
@@ -920,10 +959,19 @@ public struct AntigravityRootContainerView: View {
         let gen = drawerMotion.animationGeneration
         drawerMotion.targetPresented = true
         drawerMotion.isAnimatingClose = false
+        let commitOpenState: @MainActor () -> Void = {
+            guard commitStoreOnCompletion,
+                  drawerMotion.animationGeneration == gen,
+                  drawerMotion.targetPresented,
+                  !drawerMotion.isDragging else { return }
+            if !store.isSidebarPresented {
+                store.isSidebarPresented = true
+            }
+        }
         if !drawerMotion.isMounted {
             drawerMotion.progress = 0.0
             drawerMotion.isSettledClosed = false
-            drawerMotion.pendingOpenAnimation = (gen, initialVelocity, reduceMotion)
+            drawerMotion.pendingOpenAnimation = (gen, initialVelocity, reduceMotion, commitStoreOnCompletion)
             var mountTransaction = Transaction()
             mountTransaction.disablesAnimations = true
             withTransaction(mountTransaction) {
@@ -931,7 +979,7 @@ public struct AntigravityRootContainerView: View {
             }
             Task { @MainActor in
                 guard drawerMotion.animationGeneration == gen,
-                      store.isSidebarPresented,
+                      drawerMotion.targetPresented,
                       !drawerMotion.isDragging else { return }
                 #if canImport(UIKit)
                 if let overlay = drawerMotion.overlayController,
@@ -942,13 +990,19 @@ public struct AntigravityRootContainerView: View {
                         toOpen: true,
                         initialVelocity: initialVelocity,
                         reduceMotion: reduceMotion
-                    ) { _ in }
+                    ) { finished in
+                        if finished {
+                            commitOpenState()
+                        }
+                    }
                     return
                 }
                 #else
                 drawerMotion.pendingOpenAnimation = nil
                 withAnimation(AntigravityMotion.drawerOpen(reduceMotion: reduceMotion)) {
                     drawerMotion.progress = 1.0
+                } completion: {
+                    commitOpenState()
                 }
                 #endif
             }
@@ -963,7 +1017,11 @@ public struct AntigravityRootContainerView: View {
                         toOpen: true,
                         initialVelocity: initialVelocity,
                         reduceMotion: reduceMotion
-                    ) { _ in }
+                    ) { finished in
+                        if finished {
+                            commitOpenState()
+                        }
+                    }
                     return
                 }
                 #endif
@@ -976,16 +1034,26 @@ public struct AntigravityRootContainerView: View {
                     : AntigravityMotion.drawerOpen(reduceMotion: reduceMotion)
                 withAnimation(animation) {
                     drawerMotion.progress = 1.0
+                } completion: {
+                    commitOpenState()
                 }
+            } else {
+                commitOpenState()
             }
         }
     }
 
-    private func animateDrawerClosed(initialVelocity: CGFloat = 0.0) {
+    private func animateDrawerClosed(
+        initialVelocity: CGFloat = 0.0,
+        commitStoreOnCompletion: Bool = false
+    ) {
         drawerMotion.targetPresented = false
         guard drawerMotion.isMounted else {
             drawerMotion.isAnimatingClose = false
             drawerMotion.isSettledClosed = true
+            if commitStoreOnCompletion && store.isSidebarPresented {
+                store.isSidebarPresented = false
+            }
             return
         }
         // Never clip an already-running close animation if a redundant close signal arrives.
@@ -1002,6 +1070,9 @@ public struct AntigravityRootContainerView: View {
             #if canImport(UIKit)
             drawerMotion.overlayController?.syncImmediate(progress: 0.0, isSettledClosed: true)
             #endif
+            if commitStoreOnCompletion && store.isSidebarPresented {
+                store.isSidebarPresented = false
+            }
             return
         }
         drawerMotion.isAnimatingClose = true
@@ -1015,12 +1086,15 @@ public struct AntigravityRootContainerView: View {
             ) { finished in
                 guard finished,
                       drawerMotion.animationGeneration == gen,
-                      !store.isSidebarPresented,
+                      !drawerMotion.targetPresented,
                       !drawerMotion.isDragging else { return }
                 drawerMotion.isAnimatingClose = false
                 drawerMotion.progress = 0.0
                 drawerMotion.isSettledClosed = true
                 overlay.syncImmediate(progress: 0.0, isSettledClosed: true)
+                if commitStoreOnCompletion && store.isSidebarPresented {
+                    store.isSidebarPresented = false
+                }
             }
             return
         }
@@ -1036,12 +1110,15 @@ public struct AntigravityRootContainerView: View {
             drawerMotion.progress = 0.0
         } completion: {
             if drawerMotion.animationGeneration == gen
-                && !store.isSidebarPresented
+                && !drawerMotion.targetPresented
                 && !drawerMotion.isDragging
                 && drawerMotion.progress <= 0.001 {
                 drawerMotion.isAnimatingClose = false
                 drawerMotion.progress = 0.0
                 drawerMotion.isSettledClosed = true
+                if commitStoreOnCompletion && store.isSidebarPresented {
+                    store.isSidebarPresented = false
+                }
             }
         }
     }
@@ -1102,17 +1179,21 @@ public struct AntigravityRootContainerView: View {
         )
         drawerMotion.isDragging = false
         drawerMotion.targetPresented = shouldOpen
+        #if canImport(UIKit)
+        sidebarGestureHandler.isDrawerOpen = shouldOpen
+        #endif
         if shouldOpen {
             AntigravityHaptics.softImpact()
-            if !store.isSidebarPresented {
-                store.isSidebarPresented = true
-            }
-            animateDrawerOpen(fromCurrentProgress: true, initialVelocity: springVelocity)
+            animateDrawerOpen(
+                fromCurrentProgress: true,
+                initialVelocity: springVelocity,
+                commitStoreOnCompletion: true
+            )
         } else {
-            if store.isSidebarPresented {
-                store.isSidebarPresented = false
-            }
-            animateDrawerClosed(initialVelocity: springVelocity)
+            animateDrawerClosed(
+                initialVelocity: springVelocity,
+                commitStoreOnCompletion: true
+            )
         }
     }
 
@@ -1634,7 +1715,7 @@ private final class SidebarDrawerMotionState {
     @ObservationIgnored var animationGeneration: UInt64 = 0
     @ObservationIgnored var dragSignpost: AntigravityPerfSignpost.IntervalState? = nil
     @ObservationIgnored var idlePrewarmTask: Task<Void, Never>? = nil
-    @ObservationIgnored var pendingOpenAnimation: (generation: UInt64, initialVelocity: CGFloat, reduceMotion: Bool)? = nil
+    @ObservationIgnored var pendingOpenAnimation: (generation: UInt64, initialVelocity: CGFloat, reduceMotion: Bool, commitStoreOnCompletion: Bool)? = nil
     #if canImport(UIKit)
     @ObservationIgnored weak var overlayController: (any SidebarDrawerOverlayControlling)? = nil
     #endif
@@ -1667,7 +1748,9 @@ private struct SidebarDrawerOverlayMountHost<PanelContent: View>: View {
             let isPanelVisible = store.isSidebarPresented
             #if canImport(UIKit)
             SidebarDrawerOverlayRepresentable(
+                store: store,
                 motion: motion,
+                isPanelVisible: isPanelVisible,
                 drawerWidth: drawerWidth,
                 layoutDirection: layoutDirection,
                 colorScheme: colorScheme,
@@ -1694,7 +1777,9 @@ private struct SidebarDrawerOverlayMountHost<PanelContent: View>: View {
 
 #if canImport(UIKit)
 private struct SidebarDrawerOverlayRepresentable<PanelContent: View>: UIViewControllerRepresentable {
+    let store: AntigravitySessionStore
     let motion: SidebarDrawerMotionState
+    let isPanelVisible: Bool
     let drawerWidth: CGFloat
     let layoutDirection: LayoutDirection
     let colorScheme: ColorScheme
@@ -1705,6 +1790,8 @@ private struct SidebarDrawerOverlayRepresentable<PanelContent: View>: UIViewCont
     func makeUIViewController(context: Context) -> SidebarDrawerOverlayViewController<PanelContent> {
         let controller = SidebarDrawerOverlayViewController(
             panelContent: panelContent,
+            isPanelVisible: isPanelVisible,
+            colorScheme: colorScheme,
             drawerWidth: drawerWidth,
             isRTL: layoutDirection == .rightToLeft,
             scrimOpacity: designProfile.drawerScrimOpacity(for: colorScheme),
@@ -1720,6 +1807,7 @@ private struct SidebarDrawerOverlayRepresentable<PanelContent: View>: UIViewCont
             let gen = pending.generation
             let velocity = pending.initialVelocity
             let rm = pending.reduceMotion
+            let commitStore = pending.commitStoreOnCompletion
             Task { @MainActor [weak controller] in
                 await Task.yield()
                 guard let controller,
@@ -1731,7 +1819,16 @@ private struct SidebarDrawerOverlayRepresentable<PanelContent: View>: UIViewCont
                     toOpen: true,
                     initialVelocity: velocity,
                     reduceMotion: rm
-                ) { _ in }
+                ) { finished in
+                    guard finished,
+                          commitStore,
+                          motion.animationGeneration == gen,
+                          motion.targetPresented,
+                          !motion.isDragging else { return }
+                    if !store.isSidebarPresented {
+                        store.isSidebarPresented = true
+                    }
+                }
             }
         }
         return controller
@@ -1744,6 +1841,8 @@ private struct SidebarDrawerOverlayRepresentable<PanelContent: View>: UIViewCont
         motion.overlayController = uiViewController
         uiViewController.updateConfiguration(
             panelContent: panelContent,
+            isPanelVisible: isPanelVisible,
+            colorScheme: colorScheme,
             drawerWidth: drawerWidth,
             isRTL: layoutDirection == .rightToLeft,
             scrimOpacity: designProfile.drawerScrimOpacity(for: colorScheme),
@@ -1780,6 +1879,8 @@ private final class SidebarDrawerOverlayViewController<PanelContent: View>: UIVi
     private let shadowStripLayer = CAGradientLayer()
     private let panelHostingController: UIHostingController<AnyView>
 
+    private var isPanelVisible: Bool
+    private var colorScheme: ColorScheme
     private var drawerWidth: CGFloat
     private var isRTL: Bool
     private var maxScrimOpacity: CGFloat
@@ -1794,6 +1895,8 @@ private final class SidebarDrawerOverlayViewController<PanelContent: View>: UIVi
 
     init(
         panelContent: PanelContent,
+        isPanelVisible: Bool,
+        colorScheme: ColorScheme,
         drawerWidth: CGFloat,
         isRTL: Bool,
         scrimOpacity: Double,
@@ -1803,6 +1906,8 @@ private final class SidebarDrawerOverlayViewController<PanelContent: View>: UIVi
         initialSettledClosed: Bool,
         onTapScrim: @escaping () -> Void
     ) {
+        self.isPanelVisible = isPanelVisible
+        self.colorScheme = colorScheme
         self.drawerWidth = drawerWidth
         self.isRTL = isRTL
         self.maxScrimOpacity = CGFloat(scrimOpacity)
@@ -1928,6 +2033,8 @@ private final class SidebarDrawerOverlayViewController<PanelContent: View>: UIVi
 
     func updateConfiguration(
         panelContent: PanelContent,
+        isPanelVisible: Bool,
+        colorScheme: ColorScheme,
         drawerWidth: CGFloat,
         isRTL: Bool,
         scrimOpacity: Double,
@@ -1935,10 +2042,15 @@ private final class SidebarDrawerOverlayViewController<PanelContent: View>: UIVi
         designProfile: AntigravityDesignProfile,
         onTapScrim: @escaping () -> Void
     ) {
+        let rootContentChanged = self.isPanelVisible != isPanelVisible
+            || self.colorScheme != colorScheme
+            || self.designProfile != designProfile
         let geometryChanged = abs(self.drawerWidth - drawerWidth) > 0.5 || self.isRTL != isRTL
         let appearanceChanged = abs(self.maxScrimOpacity - CGFloat(scrimOpacity)) > 0.001
             || abs(self.maxShadowOpacity - CGFloat(shadowOpacity)) > 0.001
             || self.isRTL != isRTL
+        self.isPanelVisible = isPanelVisible
+        self.colorScheme = colorScheme
         self.drawerWidth = drawerWidth
         self.isRTL = isRTL
         self.maxScrimOpacity = CGFloat(scrimOpacity)
@@ -1946,7 +2058,11 @@ private final class SidebarDrawerOverlayViewController<PanelContent: View>: UIVi
         self.designProfile = designProfile
         self.onTapScrim = onTapScrim
 
-        panelHostingController.rootView = Self.wrappedRootView(panelContent, designProfile: designProfile)
+        // Only replace `UIHostingController.rootView` when panel visibility or appearance
+        // actually changed; live session updates flow directly via `@Observable store`.
+        if rootContentChanged {
+            panelHostingController.rootView = Self.wrappedRootView(panelContent, designProfile: designProfile)
+        }
 
         if isViewLoaded {
             panelContainerView.backgroundColor = UIColor(AntigravityTheme.surfaceSheet)
@@ -2304,6 +2420,64 @@ func dismissActiveKeyboard(in window: UIWindow? = nil) {
                 _ = sceneWindow.endEditing(true)
             }
         }
+    }
+}
+
+/// One-shot idle keyboard pipeline prewarmer. On iOS, the first `becomeFirstResponder()` in a
+/// process synchronously loads keyplane plists, input-assistant SF Symbols, dictation availability,
+/// and `UITextEffectsWindow` (~288ms on Simulator). Performing a single zero-frame offscreen
+/// `becomeFirstResponder()` + immediate `resignFirstResponder()` inside `performWithoutAnimation`
+/// during post-launch idle time primes those caches before the user's first tap without showing
+/// any keyboard visually.
+@MainActor
+private enum KeyboardPipelinePrewarmer {
+    static var hasPrewarmed: Bool = false
+
+    static func prewarmIfNeeded() {
+        guard !hasPrewarmed else { return }
+        guard let keyWindow = activeKeyWindow() else { return }
+        guard !hasActiveResponderOrPresentation(in: keyWindow) else { return }
+        hasPrewarmed = true
+
+        let probe = UITextField(frame: .zero)
+        probe.alpha = 0.0
+        probe.isHidden = true
+        probe.isAccessibilityElement = false
+        probe.accessibilityElementsHidden = true
+        probe.autocorrectionType = .default
+
+        UIView.performWithoutAnimation {
+            keyWindow.addSubview(probe)
+            _ = probe.becomeFirstResponder()
+            _ = probe.resignFirstResponder()
+            probe.removeFromSuperview()
+        }
+    }
+
+    private static func activeKeyWindow() -> UIWindow? {
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene,
+                  windowScene.activationState == .foregroundActive else { continue }
+            if let key = windowScene.windows.first(where: { $0.isKeyWindow && !$0.isHidden }) {
+                return key
+            }
+        }
+        return nil
+    }
+
+    private static func hasActiveResponderOrPresentation(in window: UIWindow) -> Bool {
+        if window.rootViewController?.presentedViewController != nil {
+            return true
+        }
+        return containsFirstResponder(window)
+    }
+
+    private static func containsFirstResponder(_ view: UIView) -> Bool {
+        if view.isFirstResponder { return true }
+        for subview in view.subviews where containsFirstResponder(subview) {
+            return true
+        }
+        return false
     }
 }
 

@@ -16,6 +16,10 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.neverEqualPolicy
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -204,6 +208,7 @@ import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.chat.ComposerAttachmentsStrip
 import dev.antigravity.android.ui.chat.SlashCommandHighlightVisualTransformation
 import dev.antigravity.android.ui.chat.resolvePromptCapsuleColors
+import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -701,6 +706,8 @@ fun AgentsHomeScreen(
     var isSlashPopupForced by remember { mutableStateOf(false) }
     var isMentionPopupDismissed by remember { mutableStateOf(false) }
     var isAddContextOverlayOpen by remember { mutableStateOf(false) }
+    val homeLongTextLimit = dev.antigravity.android.ui.chat.LongTextDeviceThreshold.rememberLimit()
+    var activeHomePastedTextChip by remember { mutableStateOf<ComposerAttachmentChip?>(null) }
     var isFeedbackSheetOpen by remember { mutableStateOf(false) }
     var feedbackInitialTitle by remember { mutableStateOf<String?>(null) }
     var mentionBrowseFilter by remember { mutableStateOf<dev.antigravity.shared.model.MentionBrowseCategory?>(null) }
@@ -2718,7 +2725,7 @@ fun AgentsHomeScreen(
                             workflowCommand = composerWorkflowCommand,
                         )
                         val isHomeRimElevated = isHomeComposerExpanded || voiceController.isVoiceSessionUiActive
-                        val homeEditHighlightBg by animateColorAsState(
+                        val homeEditHighlightBgState = animateColorAsState(
                             targetValue = if (homeEditHandoffHighlight) {
                                 colors.inkReading.copy(alpha = 0.12f)
                             } else {
@@ -2738,7 +2745,7 @@ fun AgentsHomeScreen(
                             animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 160),
                             label = "home-composer-border-width",
                         )
-                        val homeToolbarAlpha by animateFloatAsState(
+                        val homeToolbarAlphaState = animateFloatAsState(
                             targetValue = if (isHomeComposerExpanded) 1f else 0f,
                             animationSpec = AntigravityMotion.Composer.toolbarFadeSpec(
                                 expanding = isHomeComposerExpanded,
@@ -2857,6 +2864,7 @@ fun AgentsHomeScreen(
                                             ComposerAttachmentsStrip(
                                                 chips = workspaceState.attachedComposerChips,
                                                 onRemoveChip = { coordinator.workspaceStore.removeComposerChip(it) },
+                                                onOpenPastedText = { activeHomePastedTextChip = it },
                                                 modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp),
                                             )
                                         }
@@ -2978,14 +2986,37 @@ fun AgentsHomeScreen(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .clip(RoundedCornerShape(style.radii.sm8))
-                                                    .background(homeEditHighlightBg)
+                                                    .drawBehind { drawRect(homeEditHighlightBgState.value) }
                                                     .padding(vertical = if (isHomeComposerExpanded) 2.dp else 0.dp),
                                                 contentAlignment = if (isHomeComposerExpanded) Alignment.TopStart else Alignment.CenterStart,
                                             ) {
                                                 val homeInputMinHeight = if (isHomeComposerExpanded) 28.dp else 40.dp
+                                                var homeFieldValue by remember {
+                                                    mutableStateOf(
+                                                        TextFieldValue(
+                                                            text = draftText,
+                                                            selection = TextRange(draftText.length),
+                                                        ),
+                                                        policy = neverEqualPolicy(),
+                                                    )
+                                                }
+                                                val resolvedHomeFieldValue = if (homeFieldValue.text == draftText) {
+                                                    homeFieldValue
+                                                } else {
+                                                    TextFieldValue(
+                                                        text = draftText,
+                                                        selection = TextRange(draftText.length),
+                                                    )
+                                                }
+                                                SideEffect {
+                                                    if (homeFieldValue.text != draftText) {
+                                                        homeFieldValue = resolvedHomeFieldValue
+                                                    }
+                                                }
                                                 BasicTextField(
-                                                    value = draftText,
-                                                    onValueChange = { updated ->
+                                                    value = resolvedHomeFieldValue,
+                                                    onValueChange = { nextFieldValue ->
+                                                        val updated = nextFieldValue.text
                                                         if (isHomeAutocompleteOpen &&
                                                             dev.antigravity.shared.model.MentionContextEngine.isAutocompleteReturnInsertion(
                                                                 previous = draftText,
@@ -2995,6 +3026,29 @@ fun AgentsHomeScreen(
                                                         ) {
                                                             return@BasicTextField
                                                         }
+                                                        val extraction = dev.antigravity.shared.model.LongText.extractLongPaste(
+                                                            previous = draftText,
+                                                            updated = updated,
+                                                            columns = dev.antigravity.shared.model.LongText.DEFAULT_COLUMNS,
+                                                            limit = homeLongTextLimit,
+                                                        )
+                                                        if (extraction != null) {
+                                                            coordinator.workspaceStore.addComposerChip(
+                                                                ComposerAttachmentChip.pastedText(
+                                                                    id = "pasted-${System.nanoTime()}",
+                                                                    text = extraction.card.text,
+                                                                ),
+                                                            )
+                                                            val clampedCursor = extraction.cursorOffset.coerceIn(0, extraction.remainingText.length)
+                                                            homeFieldValue = TextFieldValue(
+                                                                text = extraction.remainingText,
+                                                                selection = TextRange(clampedCursor),
+                                                            )
+                                                            voiceController.handleUserDraftChanged(extraction.remainingText)
+                                                            updateHomeDraft(extraction.remainingText)
+                                                            return@BasicTextField
+                                                        }
+                                                        homeFieldValue = nextFieldValue
                                                         voiceController.handleUserDraftChanged(updated)
                                                         updateHomeDraft(updated)
                                                         isSlashPopupDismissed = false
@@ -3099,7 +3153,7 @@ fun AgentsHomeScreen(
                                                     .fillMaxWidth()
                                                     .padding(start = 4.dp, end = 4.dp, bottom = 4.dp)
                                                     .height(style.metrics.minTouchTarget)
-                                                    .alpha(homeToolbarAlpha),
+                                                    .graphicsLayer { alpha = homeToolbarAlphaState.value },
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                             ) {
@@ -3484,6 +3538,35 @@ fun AgentsHomeScreen(
                     HomeList.RUNNING -> renderRunning(summary, position, true)
                 }
             }
+        }
+
+        activeHomePastedTextChip?.let { chip ->
+            val decoded = chip.decodedPastedText().orEmpty()
+            val card = dev.antigravity.shared.model.LongTextCard(
+                index = 0,
+                text = decoded,
+                title = chip.label,
+                size = dev.antigravity.shared.model.LongText.size(decoded, lineThreshold = homeLongTextLimit),
+                layout = dev.antigravity.shared.model.LongText.layout(decoded, monoLineThreshold = homeLongTextLimit),
+            )
+            dev.antigravity.android.ui.chat.LongTextViewerOverlay(
+                presentation = dev.antigravity.android.ui.chat.LongTextViewerPresentation(
+                    sourceId = "home-paste-${chip.id}",
+                    card = card,
+                ),
+                onDismiss = { activeHomePastedTextChip = null },
+                onEdit = {
+                    coordinator.workspaceStore.removeComposerChip(chip.id)
+                    val existing = draftText
+                    val updated = if (existing.isEmpty()) {
+                        decoded
+                    } else {
+                        "$decoded\n\n$existing"
+                    }
+                    updateHomeDraft(updated)
+                    activeHomePastedTextChip = null
+                },
+            )
         }
 
         if (isAddContextOverlayOpen) {

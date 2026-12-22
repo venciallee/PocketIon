@@ -765,6 +765,8 @@ class ApprovalLatencyAndSubmissionLockTest {
                     sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
                     relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
                     strictTargetMatch = false,
+                    // Each summary-stream open attempt marks the host SYNCING on its own, at any time after connect.
+                    startSummaryStream = false,
                 )
                 // The push stream connects in the background and would mark the host reachable again.
                 coordinator.conversationSyncStore.stopSummarySubscriptionStream()

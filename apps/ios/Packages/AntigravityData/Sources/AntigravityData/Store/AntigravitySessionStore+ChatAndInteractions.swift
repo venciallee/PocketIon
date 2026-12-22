@@ -163,10 +163,20 @@ extension AntigravitySessionStore {
             resolvedDeliveryStrategy = .unspecified
         }
 
-        let messageBody = combinedText.isEmpty
-            ? "Inspect attached context: \(composerAttachments.map(\.label).joined(separator: ", "))"
-            : combinedText
-        let mentionLabels = composerAttachments.map(\.label)
+        let pastedTexts = composerAttachments.compactMap(\.decodedPastedText)
+        let assembledPrompt = LongText.assemblePrompt(typedText: combinedText, pastedTexts: pastedTexts)
+        let messageBody: String = {
+            if assembledPrompt.hasPastedTexts {
+                return assembledPrompt.fullPromptText
+            }
+            if !combinedText.isEmpty {
+                return combinedText
+            }
+            return "Inspect attached context: \(composerAttachments.map(\.label).joined(separator: ", "))"
+        }()
+        let wireMessageText = assembledPrompt.hasPastedTexts ? assembledPrompt.typedText : messageBody
+        let optimisticUserInputItems: [UserInputItem] = assembledPrompt.hasPastedTexts ? assembledPrompt.orderedTextItems : []
+        let mentionLabels = composerAttachments.filter { !$0.isPastedText }.map(\.label)
 
         // Materialize an unsent pending draft conversation (e.g. Automations "Create with Prompt") only on Send.
         // If the target device is offline in paired live mode, block send cleanly without wiping user input or creating orphan sessions.
@@ -390,6 +400,7 @@ extension AntigravitySessionStore {
             status: .done,
             createdAt: now,
             userInput: messageBody,
+            userInputItems: optimisticUserInputItems,
             attachedMentions: mentionLabels,
             attachedMedia: optimisticMedia,
             isQueuedInOutbox: false,
@@ -619,7 +630,7 @@ extension AntigravitySessionStore {
         let outboxEntry = OutboxEntry(
             cascadeId: cid,
             kind: .userMessage,
-            messageText: messageBody,
+            messageText: wireMessageText,
             attachments: attachmentsSnapshot,
             workspaceUri: workspaceUri,
             isCloud: summaryIsCloud,
@@ -837,7 +848,7 @@ extension AntigravitySessionStore {
                         || (targetCascadeId.hasPrefix("cas-") && !Self.esddFixtureCascadeIds.contains(targetCascadeId))
                     let outcome = try await engineRef.sendMessage(
                         cascadeId: targetCascadeId,
-                        message: messageBody,
+                        message: wireMessageText,
                         workspaceUri: workspaceUri,
                         attachments: attachmentsSnapshot,
                         modelId: cfg.modelId,
@@ -938,7 +949,7 @@ extension AntigravitySessionStore {
                             let failedRecord = FailedSendSnapshot(
                                 cascadeId: targetCascadeId,
                                 stepIndex: nextIndex,
-                                message: messageBody,
+                                message: wireMessageText,
                                 attachments: attachmentsSnapshot,
                                 deliveryStrategy: resolvedDeliveryStrategy,
                                 errorMessage: formatted,
@@ -977,7 +988,7 @@ extension AntigravitySessionStore {
                         let atomicCreatedId: String? = summaryIsCloud
                             ? try await clientRef.tryStartAndSendDirectCloudCascade(
                                 workspaceUri: workspaceUri,
-                                message: messageBody,
+                                message: wireMessageText,
                                 attachments: attachmentsSnapshot,
                                 modelId: cfg.modelId,
                                 permissionPreset: effectivePreset,
@@ -1102,7 +1113,7 @@ extension AntigravitySessionStore {
                         do {
                             try await clientRef.sendUserCascadeMessage(
                                 cascadeId: targetCascadeId,
-                                message: messageBody,
+                                message: wireMessageText,
                                 attachments: attachmentsSnapshot,
                                 modelId: cfg.modelId,
                                 effort: cfg.effort,
@@ -1125,7 +1136,7 @@ extension AntigravitySessionStore {
                                 try await Task.sleep(nanoseconds: 350_000_000)
                                 try await clientRef.sendUserCascadeMessage(
                                     cascadeId: targetCascadeId,
-                                    message: messageBody,
+                                    message: wireMessageText,
                                     attachments: attachmentsSnapshot,
                                     modelId: cfg.modelId,
                                     effort: cfg.effort,
@@ -1146,7 +1157,7 @@ extension AntigravitySessionStore {
                                 let atomicFreshId: String? = summaryIsCloud
                                     ? try await clientRef.tryStartAndSendDirectCloudCascade(
                                         workspaceUri: workspaceUri,
-                                        message: messageBody,
+                                        message: wireMessageText,
                                         attachments: attachmentsSnapshot,
                                         modelId: cfg.modelId,
                                         permissionPreset: effectivePreset,
@@ -1186,7 +1197,7 @@ extension AntigravitySessionStore {
                                 if !directCloudAtomicSent {
                                     try await clientRef.sendUserCascadeMessage(
                                         cascadeId: targetCascadeId,
-                                        message: messageBody,
+                                        message: wireMessageText,
                                         attachments: attachmentsSnapshot,
                                         modelId: cfg.modelId,
                                         effort: cfg.effort,
@@ -1379,7 +1390,7 @@ extension AntigravitySessionStore {
                         let failedRecord = FailedSendSnapshot(
                             cascadeId: targetCascadeId,
                             stepIndex: nextIndex,
-                            message: messageBody,
+                            message: wireMessageText,
                             attachments: attachmentsSnapshot,
                             deliveryStrategy: resolvedDeliveryStrategy,
                             errorMessage: formatted,
@@ -2181,9 +2192,9 @@ extension AntigravitySessionStore {
                 if !entry.cascadeId.isEmpty { blockedCascadeKeys.insert(entry.cascadeId) }
                 continue
             }
+            let messageBody = entry.messageText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard entry.kind == .userMessage,
-                  let messageBody = entry.messageText?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !messageBody.isEmpty else {
+                  (!messageBody.isEmpty || entry.attachments.contains(where: \.isPastedText)) else {
                 await projectionStore.removeOutboxEntry(id: entry.id)
                 continue
             }
@@ -2328,7 +2339,11 @@ extension AntigravitySessionStore {
                 || targetCascadeId.isEmpty
                 || (targetCascadeId.hasPrefix("cas-") && !Self.esddFixtureCascadeIds.contains(targetCascadeId))
             let entryBaseline = entry.baselineMaxStepIndex
-            let entryPromptNorm = Self.normalizeOptimisticPrompt(messageBody)
+            let replayPastedTexts = entry.attachments.compactMap(\.decodedPastedText)
+            let replayAssembled = LongText.assemblePrompt(typedText: messageBody, pastedTexts: replayPastedTexts)
+            let entryPromptNorm = Self.normalizeOptimisticPrompt(
+                replayAssembled.hasPastedTexts ? replayAssembled.fullPromptText : messageBody
+            )
             var alreadyCommittedOnServer = !isOptimistic
                 && entryBaseline != nil
                 && !targetCascadeId.isEmpty
@@ -2845,12 +2860,15 @@ extension AntigravitySessionStore {
                         sendSequence: allocateSendSequence(),
                         localDisplayId: protectedStep.localDisplayId
                     )
+                    let failedPasted = failed.attachments.compactMap(\.decodedPastedText)
+                    let failedAssembled = LongText.assemblePrompt(typedText: failed.message, pastedTexts: failedPasted)
+                    let failedFull = failedAssembled.hasPastedTexts ? failedAssembled.fullPromptText : failed.message
                     pendingOptimisticTurnsByCascadeId[cid, default: []].append(
                         PendingMessageRecord(
                             identity: identity,
                             baselineMaxStepIndex: confirmed.map(\.stepIndex).max() ?? max(-1, preservedStep.stepIndex - 1),
                             preExistingUserStepIndices: preExisting,
-                            normalizedPrompt: Self.normalizeOptimisticPrompt(failed.message),
+                            normalizedPrompt: Self.normalizeOptimisticPrompt(failedFull),
                             attachmentSignature: AttachmentMatchSignature.fromStep(protectedStep),
                             isBrandNewSession: Self.isOptimisticLocalDraftId(cid),
                             deliveryState: failed.deliveryState,
@@ -5103,21 +5121,57 @@ extension AntigravitySessionStore {
     /// for edit-and-resend, and rolls back cleanly if the host rejects the revert RPC.
     public func revertUserMessage(
         _ step: CascadeStep,
-        conversationOnly: Bool = false
+        conversationOnly: Bool = false,
+        longTextLimit: Int = LongText.defaultLimit
     ) {
         let targetStepIndex = step.stepIndex - 1
-        let restoredText = step.userInput
         revertConversationToStep(
             targetStepIndex,
             conversationOnly: conversationOnly,
-            restoredDraftText: restoredText
+            restoredDraftText: step.userInput,
+            restoredUserInputItems: step.userInputItems,
+            longTextLimit: longTextLimit
         )
+    }
+
+    /// Restores a message's long-text cards as `pastedText` composer cards and its remaining words
+    /// into `composerDraftText`, appending to any existing draft without overwriting it.
+    public func restorePromptIntoComposer(
+        promptText: String?,
+        userInputItems: [UserInputItem] = [],
+        extraAttachments: [ComposerAttachmentChip] = [],
+        limit: Int = LongText.defaultLimit
+    ) {
+        let split = LongText.split(
+            promptText: promptText,
+            userInputItems: userInputItems,
+            columns: LongText.defaultColumns,
+            limit: limit
+        )
+        for card in split.cards {
+            composerAttachments.append(ComposerAttachmentChip.pastedText(text: card.text))
+        }
+        for att in extraAttachments where !composerAttachments.contains(where: { $0.id == att.id }) {
+            composerAttachments.append(att)
+        }
+        let restoredWords = (split.hasCards ? (split.bubblePromptText ?? "") : (promptText ?? ""))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !restoredWords.isEmpty {
+            let existingTrimmed = composerDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if existingTrimmed.isEmpty {
+                composerDraftText = restoredWords
+            } else {
+                composerDraftText = "\(composerDraftText)\n\(restoredWords)"
+            }
+        }
     }
 
     public func revertConversationToStep(
         _ stepIndex: Int,
         conversationOnly: Bool = false,
-        restoredDraftText: String? = nil
+        restoredDraftText: String? = nil,
+        restoredUserInputItems: [UserInputItem] = [],
+        longTextLimit: Int = LongText.defaultLimit
     ) {
         guard let previousSteps = stepsByCascadeId[activeCascadeId] else { return }
         let cid = activeCascadeId
@@ -5134,6 +5188,7 @@ extension AntigravitySessionStore {
         }
         let previousFeedback = stepFeedbackByStepId
         let previousDraft = composerDraftText
+        let previousAttachments = composerAttachments
         let summaryIdx = summaries.firstIndex(where: {
             $0.cascadeId == cid || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cid)
         })
@@ -5155,9 +5210,15 @@ extension AntigravitySessionStore {
         if let previousConfirmed {
             confirmedServerStepsByCascadeId[cid] = previousConfirmed.filter { $0.stepIndex <= stepIndex }
         }
-        if let restoredDraftText {
-            composerDraftText = restoredDraftText
+        if restoredDraftText != nil || !restoredUserInputItems.isEmpty {
+            restorePromptIntoComposer(
+                promptText: restoredDraftText,
+                userInputItems: restoredUserInputItems,
+                limit: longTextLimit
+            )
         }
+        let restoredDraftAfterMerge = composerDraftText
+        let restoredAttachmentsAfterMerge = composerAttachments
         if shouldMarkIdle, let idx = summaryIdx, summaries.indices.contains(idx) {
             summaries[idx].status = .done
         }
@@ -5196,8 +5257,13 @@ extension AntigravitySessionStore {
                 }
                 self.stepFeedbackByStepId = previousFeedback
                 self.stepsByCascadeId[cid] = previousSteps
-                if let restoredDraftText, self.composerDraftText == restoredDraftText {
-                    self.composerDraftText = previousDraft
+                if (restoredDraftText != nil || !restoredUserInputItems.isEmpty) {
+                    if self.composerDraftText == restoredDraftAfterMerge {
+                        self.composerDraftText = previousDraft
+                    }
+                    if self.composerAttachments == restoredAttachmentsAfterMerge {
+                        self.composerAttachments = previousAttachments
+                    }
                 }
                 if shouldMarkIdle,
                    let prevStatus = previousSummaryStatus,

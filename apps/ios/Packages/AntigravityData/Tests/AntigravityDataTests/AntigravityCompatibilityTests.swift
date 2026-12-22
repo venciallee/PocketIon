@@ -7140,12 +7140,12 @@ final class AntigravityCompatibilityTests: XCTestCase {
         XCTAssertEqual(store.composerDraftText, "existing draft")
         XCTAssertEqual(store.summaries.first?.status, CortexStepStatus.inProgress)
 
-        // Success truncates to 0..1, sets idle, restores prompt to composer, and sends stepIndex=1 + conversationOnly=true
+        // Success truncates to 0..1, sets idle, appends prompt without overwriting existing draft, and sends stepIndex=1 + conversationOnly=true
         shouldFailRevert.set(false)
         store.revertUserMessage(userStep, conversationOnly: true)
         try? await Task.sleep(nanoseconds: 180_000_000)
         XCTAssertEqual(store.stepsByCascadeId[cid]?.map { $0.stepIndex }, [0, 1])
-        XCTAssertEqual(store.composerDraftText, "Edit this prompt")
+        XCTAssertEqual(store.composerDraftText, "existing draft\nEdit this prompt")
         XCTAssertEqual(store.summaries.first?.status, CortexStepStatus.done)
         let lastCall = recordedCalls.snapshot().last
         XCTAssertEqual(lastCall?.0, "RevertToCascadeStep")

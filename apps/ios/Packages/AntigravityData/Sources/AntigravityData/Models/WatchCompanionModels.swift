@@ -1025,10 +1025,12 @@ public struct WatchPendingApproval: Codable, Sendable, Equatable, Identifiable, 
     public var detailSummary: String?
     public var riskLevel: WatchApprovalRiskLevel
     public var riskReason: String
+    public var isWholeCommand: Bool?
+    public var hostName: String?
 
     private enum CodingKeys: String, CodingKey {
         case id, cascadeId, cascadeTitle, stepIndex, totalSteps, promptTitle, commandLine, relativeTimeLabel
-        case workingDirectory, detailSummary, riskLevel, riskReason
+        case workingDirectory, detailSummary, riskLevel, riskReason, isWholeCommand, hostName
     }
 
     public init(
@@ -1043,7 +1045,9 @@ public struct WatchPendingApproval: Codable, Sendable, Equatable, Identifiable, 
         workingDirectory: String? = nil,
         detailSummary: String? = nil,
         riskLevel: WatchApprovalRiskLevel? = nil,
-        riskReason: String? = nil
+        riskReason: String? = nil,
+        isWholeCommand: Bool? = nil,
+        hostName: String? = nil
     ) {
         let classified = WatchApprovalRiskClassifier.classify(commandLine: commandLine)
         self.id = id ?? "\(cascadeId)-step-\(stepIndex)"
@@ -1058,6 +1062,9 @@ public struct WatchPendingApproval: Codable, Sendable, Equatable, Identifiable, 
         self.detailSummary = detailSummary
         self.riskLevel = riskLevel ?? classified.level
         self.riskReason = (riskReason?.isEmpty == false ? riskReason! : classified.reason)
+        self.isWholeCommand = isWholeCommand
+        let trimmedHost = hostName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.hostName = (trimmedHost?.isEmpty == false ? trimmedHost : nil)
     }
 
     public init(from decoder: Decoder) throws {
@@ -1076,6 +1083,14 @@ public struct WatchPendingApproval: Codable, Sendable, Equatable, Identifiable, 
         self.riskLevel = try container.decodeIfPresent(WatchApprovalRiskLevel.self, forKey: .riskLevel) ?? classified.level
         let decodedReason = try container.decodeIfPresent(String.self, forKey: .riskReason)
         self.riskReason = (decodedReason?.isEmpty == false ? decodedReason! : classified.reason)
+        self.isWholeCommand = try container.decodeIfPresent(Bool.self, forKey: .isWholeCommand)
+        let decodedHost = try container.decodeIfPresent(String.self, forKey: .hostName)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.hostName = (decodedHost?.isEmpty == false ? decodedHost : nil)
+    }
+
+    /// Missing (`nil`) or `false` means NEVER offer Allow on the Watch.
+    public var canAllowOnWatch: Bool {
+        isWholeCommand == true
     }
 
     public var contextSubtitle: String {
@@ -1740,10 +1755,15 @@ public enum WatchConnectivityCodec {
             return nil
         }
         let cascadeTitle = (userInfo["cascadeTitle"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let commandLine = (userInfo["commandLine"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawCommandLine = userInfo["commandLine"] as? String
+        let commandLine = (rawCommandLine?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? rawCommandLine!
+            : "Approve pending action"
         let promptTitle = (userInfo["promptTitle"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let cwd = (userInfo["workingDirectory"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let detail = (userInfo["detailSummary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isWholeCommand = userInfo["isWholeCommand"] as? Bool
+        let hostName = (userInfo["hostName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let stepIndex = (userInfo["stepIndex"] as? Int) ?? 1
         let totalSteps = (userInfo["totalSteps"] as? Int) ?? max(stepIndex, 1)
         return WatchPendingApproval(
@@ -1752,10 +1772,12 @@ public enum WatchConnectivityCodec {
             stepIndex: stepIndex,
             totalSteps: totalSteps,
             promptTitle: (promptTitle?.isEmpty == false ? promptTitle! : "Run this command?"),
-            commandLine: (commandLine?.isEmpty == false ? commandLine! : "Approve pending action"),
+            commandLine: commandLine,
             relativeTimeLabel: "now",
             workingDirectory: (cwd?.isEmpty == false ? cwd : nil),
-            detailSummary: (detail?.isEmpty == false ? detail : nil)
+            detailSummary: (detail?.isEmpty == false ? detail : nil),
+            isWholeCommand: isWholeCommand,
+            hostName: (hostName?.isEmpty == false ? hostName : nil)
         )
     }
 }
@@ -2335,12 +2357,11 @@ public enum WatchCompanionProjector {
         for summary in visibleSummaries {
             let steps = store.stepsByCascadeId[summary.cascadeId] ?? []
             let status = mapStatus(summary.status)
-            let approval = extractPendingApproval(summary: summary, steps: steps)
+            let sessionHostName = summary.isCloud ? "Cloud" : (summary.originHostName ?? activeDevice.name)
+            let approval = extractPendingApproval(summary: summary, steps: steps, hostName: sessionHostName)
             if firstPendingApproval == nil, let approval {
                 firstPendingApproval = approval
             }
-
-            let sessionHostName = summary.isCloud ? "Cloud" : (summary.originHostName ?? activeDevice.name)
             let sessionHostOnline: Bool = {
                 guard phoneOnline else { return false }
                 if summary.isCloud {
@@ -2468,35 +2489,69 @@ public enum WatchCompanionProjector {
 
     private static func extractPendingApproval(
         summary: CascadeSummary,
-        steps: [CascadeStep]
+        steps: [CascadeStep],
+        hostName: String?
     ) -> WatchPendingApproval? {
         guard summary.status == .waiting || summary.status == .blocked else { return nil }
         let waitingStep = steps.last(where: { $0.status == .waiting || $0.status == .blocked })
         let req = waitingStep?.effectiveRequestedInteraction
-        let cmdCandidates: [String?] = [
+        let wholeCommand: String? = [
             waitingStep?.runCommand?.proposedCommandLine,
-            waitingStep?.runCommand?.commandLine,
-            req?.permission.map { "\($0.action)(\($0.target))" },
-            req?.filePermission?.absolutePathUri,
-            req?.mcpToolName,
-            req?.askQuestion?.question,
-            req?.rawSummary,
-            summary.pendingInteractionTitle
+            waitingStep?.runCommand?.commandLine
         ]
-        let command = cmdCandidates.compactMap { $0 }.first(where: { !$0.isEmpty }) ?? "Approve pending action"
+        .compactMap { $0 }
+        .first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+
+        let isWholeCommand: Bool
+        let command: String
+        if let wholeCommand {
+            isWholeCommand = true
+            command = wholeCommand
+        } else {
+            isWholeCommand = false
+            let fallbackCandidates: [String?] = [
+                req?.permission.map { "\($0.action)(\($0.target))" },
+                req?.filePermission?.absolutePathUri,
+                req?.mcpToolName,
+                req?.askQuestion?.question,
+                req?.rawSummary,
+                summary.pendingInteractionTitle
+            ]
+            command = fallbackCandidates
+                .compactMap { $0 }
+                .first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+                ?? "Approve pending action"
+        }
+
+        let promptTitle: String = {
+            if isWholeCommand {
+                return "Run this command?"
+            }
+            if let desc = req?.permission?.actionDescription?.trimmingCharacters(in: .whitespacesAndNewlines), !desc.isEmpty {
+                return desc
+            }
+            if req?.askQuestion != nil {
+                return "Question for you"
+            }
+            return "Approval required"
+        }()
+
         let cwd = waitingStep?.runCommand?.cwd.trimmingCharacters(in: .whitespacesAndNewlines)
         let detail = req?.rawSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
             ?? summary.pendingInteractionTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedHost = hostName?.trimmingCharacters(in: .whitespacesAndNewlines)
         return WatchPendingApproval(
             cascadeId: summary.cascadeId,
             cascadeTitle: summary.title,
             stepIndex: waitingStep?.stepIndex ?? max(1, summary.currentStepIndex),
             totalSteps: max(summary.totalSteps, waitingStep?.stepIndex ?? 1),
-            promptTitle: "Run this command?",
+            promptTitle: promptTitle,
             commandLine: command,
             relativeTimeLabel: summary.relativeTimeLabel.isEmpty ? "now" : summary.relativeTimeLabel,
             workingDirectory: (cwd?.isEmpty == false ? cwd : nil),
-            detailSummary: (detail?.isEmpty == false ? detail : nil)
+            detailSummary: (detail?.isEmpty == false ? detail : nil),
+            isWholeCommand: isWholeCommand,
+            hostName: (trimmedHost?.isEmpty == false ? trimmedHost : nil)
         )
     }
 

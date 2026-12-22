@@ -90,6 +90,21 @@ public enum ChatFloatingPillHysteresisPolicy: Sendable {
     ) -> Bool {
         hasVisibleContent && !isVerificationMode
     }
+
+    /// Resolves the synchronous pill to render without waiting for an async hysteresis task.
+    /// Cold-open empty canvases and verification mode render `targetPill` immediately so the user
+    /// never sees a blank viewport; cached-content syncs defer to `hysteresisDisplayedPill`.
+    public static func effectivePill<Pill>(
+        targetPill: Pill?,
+        hysteresisDisplayedPill: Pill?,
+        hasVisibleContent: Bool,
+        isVerificationMode: Bool
+    ) -> Pill? {
+        if !shouldDelayShow(hasVisibleContent: hasVisibleContent, isVerificationMode: isVerificationMode) {
+            return targetPill
+        }
+        return hysteresisDisplayedPill
+    }
 }
 
 /// Counts newly arrived readable conversational messages at the tail while the user is reading

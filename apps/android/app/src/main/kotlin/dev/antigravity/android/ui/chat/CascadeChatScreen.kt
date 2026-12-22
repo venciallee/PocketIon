@@ -19,6 +19,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.neverEqualPolicy
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -136,6 +140,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1039,21 +1044,28 @@ fun CascadeChatScreen(
         }
     }
     var preEditDraftBackup by remember(activeCascadeId) { mutableStateOf("") }
+    var preEditChipsBackup by remember(activeCascadeId) { mutableStateOf<List<ComposerAttachmentChip>>(emptyList()) }
 
     fun beginEditingQueued(queued: dev.antigravity.shared.model.QueuedMessageItem) {
         if (activeEditingQueuedId == null) {
             preEditDraftBackup = localDraftText
+            preEditChipsBackup = workspaceState.attachedComposerChips
         }
         coordinator.beginEditingQueuedMessage(queued.id)
         localDraftText = queued.text
         coordinator.chatStore.setDraftInputText(queued.text)
+        coordinator.workspaceStore.clearComposerChips()
+        queued.attachments.forEach { coordinator.workspaceStore.addComposerChip(it) }
     }
 
     fun cancelEditingQueued() {
         coordinator.cancelEditingQueuedMessage()
         localDraftText = preEditDraftBackup
         coordinator.chatStore.setDraftInputText(preEditDraftBackup)
+        coordinator.workspaceStore.clearComposerChips()
+        preEditChipsBackup.forEach { coordinator.workspaceStore.addComposerChip(it) }
         preEditDraftBackup = ""
+        preEditChipsBackup = emptyList()
     }
 
     fun confirmEditingQueued() {
@@ -1065,7 +1077,10 @@ fun CascadeChatScreen(
         )
         localDraftText = preEditDraftBackup
         coordinator.chatStore.setDraftInputText(preEditDraftBackup)
+        coordinator.workspaceStore.clearComposerChips()
+        preEditChipsBackup.forEach { coordinator.workspaceStore.addComposerChip(it) }
         preEditDraftBackup = ""
+        preEditChipsBackup = emptyList()
     }
 
     fun sendAllQueuedNow() {
@@ -1502,8 +1517,12 @@ fun CascadeChatScreen(
             activeSummary.needsTitleHydration &&
             chatState.activeSteps.isEmpty())
     val isUncachedOfflineEmptyTopLevel = !isBrandNewEmptyTopLevel && chatState.activeSteps.isEmpty()
+    val longTextLineLimit = LongTextDeviceThreshold.rememberLimit()
     var activeLongTextPresentation by remember(activeCascadeId) {
         mutableStateOf<LongTextViewerPresentation?>(null)
+    }
+    var activeComposerPastedTextChip by remember(activeCascadeId) {
+        mutableStateOf<ComposerAttachmentChip?>(null)
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -2426,6 +2445,8 @@ fun CascadeChatScreen(
                     },
                     chips = workspaceState.attachedComposerChips,
                     onRemoveChip = { coordinator.workspaceStore.removeComposerChip(it) },
+                    onAddPastedTextChip = { coordinator.workspaceStore.addComposerChip(it) },
+                    onOpenPastedText = { activeComposerPastedTextChip = it },
                     workflowCommand = chatState.composerWorkflowCommand,
                     onRemoveWorkflowCommand = { coordinator.chatStore.setComposerWorkflowCommand(null) },
                     isSendBlocked = isPendingDraftSendBlocked && !isFeedbackDraft,
@@ -3417,7 +3438,7 @@ fun CascadeChatScreen(
                     if (useDelay) {
                         delay(ChatFloatingPillHysteresisPolicy.SHOW_DELAY_MS)
                     }
-                    floatingPillShownAtMs = SystemClock.elapsedRealtime()
+                    floatingPillShownAtMs = if (useDelay) SystemClock.elapsedRealtime() else 0L
                     hysteresisFloatingPillKind = floatingPillKind
                 }
             } else if (hysteresisFloatingPillKind != AndroidChatFloatingPillKind.NONE) {
@@ -3432,15 +3453,12 @@ fun CascadeChatScreen(
                 hysteresisFloatingPillKind = AndroidChatFloatingPillKind.NONE
             }
         }
-        val effectiveFloatingPillKind = if (!ChatFloatingPillHysteresisPolicy.shouldDelayShow(
-                hasVisibleContent = hasVisibleTimelineContent,
-                isVerificationMode = coordinator.isVerificationMode,
-            )
-        ) {
-            floatingPillKind
-        } else {
-            hysteresisFloatingPillKind
-        }
+        val effectiveFloatingPillKind = ChatFloatingPillHysteresisPolicy.effectivePill(
+            targetPill = floatingPillKind,
+            hysteresisDisplayedPill = hysteresisFloatingPillKind,
+            hasVisibleContent = hasVisibleTimelineContent,
+            isVerificationMode = coordinator.isVerificationMode,
+        )
         val activeFloatingPillTitle: String? = when (effectiveFloatingPillKind) {
             AndroidChatFloatingPillKind.NONE -> null
             AndroidChatFloatingPillKind.CONNECTING ->
@@ -5817,8 +5835,37 @@ fun CascadeChatScreen(
                                     onOpenActivity = onOpenActivityCenter,
                                     isLatestAssistantReply = step.id == latestAssistantReplyStepId,
                                     onEditUserMessage = { promptText ->
-                                        localDraftText = promptText
-                                        coordinator.chatStore.setDraftInputText(promptText)
+                                        val split = dev.antigravity.shared.model.LongText.split(
+                                            promptText = promptText,
+                                            userInputItems = step.userInputItems,
+                                            columns = dev.antigravity.shared.model.LongText.DEFAULT_COLUMNS,
+                                            limit = longTextLineLimit,
+                                        )
+                                        if (split.hasCards) {
+                                            val baseMs = System.currentTimeMillis()
+                                            split.cards.forEachIndexed { idx, card ->
+                                                coordinator.workspaceStore.addComposerChip(
+                                                    ComposerAttachmentChip.pastedText(
+                                                        id = "pasted-edit-$baseMs-$idx",
+                                                        text = card.text,
+                                                    ),
+                                                )
+                                            }
+                                        }
+                                        val restoredWords = if (split.hasCards) {
+                                            split.bubblePromptText.orEmpty().trim()
+                                        } else {
+                                            promptText.trim()
+                                        }
+                                        if (restoredWords.isNotEmpty()) {
+                                            val merged = if (localDraftText.trim().isEmpty()) {
+                                                restoredWords
+                                            } else {
+                                                "${localDraftText.trimEnd()}\n\n$restoredWords"
+                                            }
+                                            localDraftText = merged
+                                            coordinator.chatStore.setDraftInputText(merged)
+                                        }
                                     },
                                 )
                                 }
@@ -6435,6 +6482,7 @@ fun CascadeChatScreen(
                                     conversationOnly = effectiveConversationOnly,
                                     isCloudOverride = resolvedIsCloud,
                                     instanceUuidOverride = activeSummary?.originInstanceUuid,
+                                    longTextLimit = longTextLineLimit,
                                 )
                             } catch (e: kotlinx.coroutines.CancellationException) {
                                 throw e
@@ -6798,6 +6846,35 @@ fun CascadeChatScreen(
             onDismiss = { activeLongTextPresentation = null },
         )
     }
+    activeComposerPastedTextChip?.let { chip ->
+        val decoded = chip.decodedPastedText().orEmpty()
+        val card = dev.antigravity.shared.model.LongTextCard(
+            index = 0,
+            text = decoded,
+            title = chip.label,
+            size = dev.antigravity.shared.model.LongText.size(decoded, lineThreshold = longTextLineLimit),
+            layout = dev.antigravity.shared.model.LongText.layout(decoded, monoLineThreshold = longTextLineLimit),
+        )
+        LongTextViewerOverlay(
+            presentation = LongTextViewerPresentation(
+                sourceId = "composer-paste-${chip.id}",
+                card = card,
+            ),
+            onDismiss = { activeComposerPastedTextChip = null },
+            onEdit = {
+                coordinator.workspaceStore.removeComposerChip(chip.id)
+                val existing = localDraftText
+                val updated = if (existing.isEmpty()) {
+                    decoded
+                } else {
+                    "$decoded\n\n$existing"
+                }
+                localDraftText = updated
+                coordinator.chatStore.setDraftInputText(updated)
+                activeComposerPastedTextChip = null
+            },
+        )
+    }
     }
 }
 
@@ -7029,6 +7106,8 @@ private fun ChatComposerCard(
     onDraftChange: (String) -> Unit,
     chips: List<ComposerAttachmentChip>,
     onRemoveChip: (String) -> Unit,
+    onAddPastedTextChip: (ComposerAttachmentChip) -> Unit = {},
+    onOpenPastedText: (ComposerAttachmentChip) -> Unit = {},
     workflowCommand: String? = null,
     onRemoveWorkflowCommand: () -> Unit = {},
     isSendBlocked: Boolean = false,
@@ -7114,7 +7193,7 @@ private fun ChatComposerCard(
     )
     val showStopAction = !isEditingQueuedMessage && !hasContent && isCascadeStreaming && !isSendBlocked
     val showExternalActionButton = isEditingQueuedMessage || hasContent || showStopAction
-    val expandedToolbarAlpha by animateFloatAsState(
+    val expandedToolbarAlphaState = animateFloatAsState(
         targetValue = if (isComposerExpanded) 1f else 0f,
         animationSpec = AntigravityMotion.Composer.toolbarFadeSpec(
             expanding = isComposerExpanded,
@@ -7123,7 +7202,7 @@ private fun ChatComposerCard(
         label = "chat-composer-toolbar-alpha",
     )
 
-    val editHighlightBg by animateColorAsState(
+    val editHighlightBgState = animateColorAsState(
         targetValue = if (editHandoffHighlight) {
             colors.slotIonBlue.copy(alpha = 0.14f)
         } else {
@@ -7196,6 +7275,7 @@ private fun ChatComposerCard(
                     ComposerAttachmentsStrip(
                         chips = chips,
                         onRemoveChip = onRemoveChip,
+                        onOpenPastedText = onOpenPastedText,
                         modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp),
                     )
                 }
@@ -7314,14 +7394,38 @@ private fun ChatComposerCard(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(style.radii.sm8))
-                            .background(editHighlightBg)
+                            .drawBehind { drawRect(editHighlightBgState.value) }
                             .padding(vertical = if (isComposerExpanded) 2.dp else 0.dp),
                         contentAlignment = if (isComposerExpanded) Alignment.TopStart else Alignment.CenterStart,
                     ) {
                         val inputMinHeight = if (isComposerExpanded) 28.dp else 40.dp
+                        val composerLongTextLimit = LongTextDeviceThreshold.rememberLimit()
+                        var chatFieldValue by remember {
+                            mutableStateOf(
+                                TextFieldValue(
+                                    text = draftText,
+                                    selection = TextRange(draftText.length),
+                                ),
+                                policy = neverEqualPolicy(),
+                            )
+                        }
+                        val resolvedChatFieldValue = if (chatFieldValue.text == draftText) {
+                            chatFieldValue
+                        } else {
+                            TextFieldValue(
+                                text = draftText,
+                                selection = TextRange(draftText.length),
+                            )
+                        }
+                        SideEffect {
+                            if (chatFieldValue.text != draftText) {
+                                chatFieldValue = resolvedChatFieldValue
+                            }
+                        }
                         BasicTextField(
-                            value = draftText,
-                            onValueChange = { updated ->
+                            value = resolvedChatFieldValue,
+                            onValueChange = { nextFieldValue ->
+                                val updated = nextFieldValue.text
                                 if (dev.antigravity.shared.model.MentionContextEngine.isAutocompleteReturnInsertion(
                                         previous = draftText,
                                         updated = updated,
@@ -7330,6 +7434,28 @@ private fun ChatComposerCard(
                                 ) {
                                     return@BasicTextField
                                 }
+                                val extraction = dev.antigravity.shared.model.LongText.extractLongPaste(
+                                    previous = draftText,
+                                    updated = updated,
+                                    columns = dev.antigravity.shared.model.LongText.DEFAULT_COLUMNS,
+                                    limit = composerLongTextLimit,
+                                )
+                                if (extraction != null) {
+                                    onAddPastedTextChip(
+                                        ComposerAttachmentChip.pastedText(
+                                            id = "pasted-${System.nanoTime()}",
+                                            text = extraction.card.text,
+                                        ),
+                                    )
+                                    val clampedCursor = extraction.cursorOffset.coerceIn(0, extraction.remainingText.length)
+                                    chatFieldValue = TextFieldValue(
+                                        text = extraction.remainingText,
+                                        selection = TextRange(clampedCursor),
+                                    )
+                                    onDraftChange(extraction.remainingText)
+                                    return@BasicTextField
+                                }
+                                chatFieldValue = nextFieldValue
                                 onDraftChange(updated)
                             },
                             textStyle = style.typography.bodyLarge.copy(color = colors.inkReading),
@@ -7426,7 +7552,7 @@ private fun ChatComposerCard(
                             .fillMaxWidth()
                             .padding(start = 4.dp, end = 4.dp, bottom = 4.dp)
                             .height(style.metrics.minTouchTarget)
-                            .alpha(expandedToolbarAlpha),
+                            .graphicsLayer { alpha = expandedToolbarAlphaState.value },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {

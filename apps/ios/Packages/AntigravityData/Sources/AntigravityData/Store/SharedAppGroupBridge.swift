@@ -7,6 +7,8 @@ public struct PendingLiveActivityAction: Codable, Sendable, Equatable, Identifia
         case approveWithFaceID
         case deny
         case stopTurn
+        case markRead
+        case next
     }
 
     public var id: String
@@ -14,19 +16,22 @@ public struct PendingLiveActivityAction: Codable, Sendable, Equatable, Identifia
     public var stepIndex: Int
     public var kind: ActionKind
     public var createdAt: Date
+    public var shownAt: Date?
 
     public init(
         id: String = UUID().uuidString,
         cascadeId: String,
         stepIndex: Int = 0,
         kind: ActionKind,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        shownAt: Date? = nil
     ) {
         self.id = id
         self.cascadeId = cascadeId
         self.stepIndex = stepIndex
         self.kind = kind
         self.createdAt = createdAt
+        self.shownAt = shownAt
     }
 }
 
@@ -251,5 +256,132 @@ public enum SharedAppGroupLanguageStore {
             return AppLanguage.fromTag(stored).isChinese
         }
         return systemPreferredLanguages.first?.lowercased().hasPrefix("zh") == true
+    }
+}
+
+/// Extension-safe, credential-free persistence helper for `LiveQueueState` in the App Group.
+/// Uses the App Group container file with App Group / standard `UserDefaults` fallback so
+/// cold-start Live Activity taps can flip to the next card directly from disk without network I/O.
+public enum LiveQueueSnapshotStore {
+    public static let storageKey = "antigravity.live_queue_state.v1"
+
+    private static func fileURL(
+        storageDirectory: URL?,
+        suiteName: String
+    ) -> URL? {
+        if let storageDirectory {
+            return storageDirectory.appendingPathComponent("\(storageKey).json")
+        }
+        if let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName) {
+            return groupURL
+                .appendingPathComponent("SharedBridge", isDirectory: true)
+                .appendingPathComponent("\(storageKey).json")
+        }
+        return nil
+    }
+
+    @discardableResult
+    public static func save(
+        _ state: LiveQueueState,
+        suiteName: String = SharedAppGroupBridge.appGroupSuiteName,
+        storageDirectory: URL? = nil,
+        userDefaults: UserDefaults? = nil
+    ) -> Bool {
+        guard let data = try? JSONEncoder().encode(state) else { return false }
+        var wroteAny = false
+        if let url = fileURL(storageDirectory: storageDirectory, suiteName: suiteName) {
+            try? FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            if (try? data.write(to: url, options: .atomic)) != nil {
+                wroteAny = true
+            }
+        }
+        if let userDefaults {
+            userDefaults.set(data, forKey: storageKey)
+            wroteAny = true
+        } else if storageDirectory == nil {
+            if let suiteDefaults = UserDefaults(suiteName: suiteName) {
+                suiteDefaults.set(data, forKey: storageKey)
+                wroteAny = true
+            }
+            UserDefaults.standard.set(data, forKey: storageKey)
+            wroteAny = true
+        }
+        return wroteAny
+    }
+
+    public static func load(
+        suiteName: String = SharedAppGroupBridge.appGroupSuiteName,
+        storageDirectory: URL? = nil,
+        userDefaults: UserDefaults? = nil
+    ) -> LiveQueueState? {
+        if let url = fileURL(storageDirectory: storageDirectory, suiteName: suiteName),
+           let data = try? Data(contentsOf: url),
+           let decoded = try? JSONDecoder().decode(LiveQueueState.self, from: data) {
+            return decoded
+        }
+        if let userDefaults {
+            if let data = userDefaults.data(forKey: storageKey),
+               let decoded = try? JSONDecoder().decode(LiveQueueState.self, from: data) {
+                return decoded
+            }
+            return nil
+        }
+        if storageDirectory == nil {
+            if let suiteDefaults = UserDefaults(suiteName: suiteName),
+               let data = suiteDefaults.data(forKey: storageKey),
+               let decoded = try? JSONDecoder().decode(LiveQueueState.self, from: data) {
+                return decoded
+            }
+            if let data = UserDefaults.standard.data(forKey: storageKey),
+               let decoded = try? JSONDecoder().decode(LiveQueueState.self, from: data) {
+                return decoded
+            }
+        }
+        return nil
+    }
+
+    public static func clear(
+        suiteName: String = SharedAppGroupBridge.appGroupSuiteName,
+        storageDirectory: URL? = nil,
+        userDefaults: UserDefaults? = nil
+    ) {
+        if let url = fileURL(storageDirectory: storageDirectory, suiteName: suiteName) {
+            try? FileManager.default.removeItem(at: url)
+        }
+        if let userDefaults {
+            userDefaults.removeObject(forKey: storageKey)
+        } else if storageDirectory == nil {
+            UserDefaults(suiteName: suiteName)?.removeObject(forKey: storageKey)
+            UserDefaults.standard.removeObject(forKey: storageKey)
+        }
+    }
+
+    /// Loads the persisted queue, advances focus to the next card via `LiveQueue.next`,
+    /// persists the updated state, and returns it without touching the network.
+    @discardableResult
+    public static func advanceNext(
+        now: Date = Date(),
+        suiteName: String = SharedAppGroupBridge.appGroupSuiteName,
+        storageDirectory: URL? = nil,
+        userDefaults: UserDefaults? = nil
+    ) -> LiveQueueState? {
+        guard let current = load(
+            suiteName: suiteName,
+            storageDirectory: storageDirectory,
+            userDefaults: userDefaults
+        ) else {
+            return nil
+        }
+        let advanced = LiveQueue.next(state: current, now: now)
+        save(
+            advanced,
+            suiteName: suiteName,
+            storageDirectory: storageDirectory,
+            userDefaults: userDefaults
+        )
+        return advanced
     }
 }

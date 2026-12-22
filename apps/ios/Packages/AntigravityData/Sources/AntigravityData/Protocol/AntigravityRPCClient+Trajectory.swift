@@ -6869,36 +6869,31 @@ extension AntigravityRPCClient {
     /// Encodes `Planning` vs `Fast` via `conversational.agenticMode` (`CONVERSATIONAL_PLANNER_MODE_DEFAULT`),
     /// applies the selected `AgentPermissionPreset` via `plannerConfig.toolConfig`,
     /// and sets `planModel` alongside `requestedModel` for Antigravity Cloud (`BACKEND_TYPE_REMOTE_AICODE`) sessions.
-    public func sendUserCascadeMessage(
-        cascadeId: String,
+    /// Pure helper encoding a user message + composer attachments into JSON-RPC `items` and `media`
+    /// arrays. Pasted-text cards are checked BEFORE `inlineBase64Data` so they are always emitted
+    /// as raw `{"text": ...}` items (bypassing `SlashCommandPromptEncoder`) and never as media.
+    public static func buildUserCascadeMessagePayloadItems(
         message: String,
         attachments: [ComposerAttachmentChip] = [],
-        modelId: String,
-        effort: ThinkingEffortLevel = .high,
-        mode: CascadeExecutionMode = .planning,
-        agentPersona: String = "Default",
-        isModelAlias: Bool = false,
-        isCloud: Bool = false,
-        permissionPreset: AgentPermissionPreset? = nil,
-        instanceUuidOverride: String? = nil,
-        deliveryStrategy: MessageDeliveryStrategy = .unspecified,
-        clientMessageId: String? = nil,
         knownSlashCommands: [SlashCommandItem] = []
-    ) async throws {
-        let resolvedClientMessageId: String? = {
-            if let explicit = clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
-                return explicit
-            }
-            return "msg-\(UUID().uuidString.lowercased())"
-        }()
-        let encodedPrompt = SlashCommandPromptEncoder.encodeMessageItems(
-            message: message,
-            knownSlashCommands: knownSlashCommands
-        )
-        var items: [JSONValue] = encodedPrompt.items
-        var emittedSlashCommandNamesLower = encodedPrompt.matchedCommandNamesLowercased
+    ) -> (items: [JSONValue], mediaItems: [JSONValue]) {
+        let pastedTexts = attachments.compactMap(\.decodedPastedText)
+        let assembled = LongText.assemblePrompt(typedText: message, pastedTexts: pastedTexts)
+        var items: [JSONValue] = assembled.pastedTextItems.map { .object(["text": .string($0)]) }
+        var emittedSlashCommandNamesLower: Set<String> = []
+        if !assembled.hasPastedTexts || !assembled.typedText.isEmpty {
+            let encodedPrompt = SlashCommandPromptEncoder.encodeMessageItems(
+                message: assembled.hasPastedTexts ? assembled.typedText : message,
+                knownSlashCommands: knownSlashCommands
+            )
+            items.append(contentsOf: encodedPrompt.items)
+            emittedSlashCommandNamesLower = encodedPrompt.matchedCommandNamesLowercased
+        }
         var mediaItems: [JSONValue] = []
         for chip in attachments {
+            if chip.isPastedText {
+                continue
+            }
             if let b64 = chip.inlineBase64Data, !b64.isEmpty {
                 let resolvedMime: String = {
                     if let explicit = chip.mimeType, !explicit.isEmpty { return explicit }
@@ -6921,6 +6916,8 @@ extension AntigravityRPCClient {
                 continue
             }
             switch chip.kind {
+            case .pastedText:
+                break
             case .imageScreenshot, .audioRecording, .videoClip, .pdfDocument, .archiveZip, .genericFile, .fileMention:
                 items.append(
                     .object([
@@ -7030,6 +7027,38 @@ extension AntigravityRPCClient {
                 }
             }
         }
+        return (items: items, mediaItems: mediaItems)
+    }
+
+    public func sendUserCascadeMessage(
+        cascadeId: String,
+        message: String,
+        attachments: [ComposerAttachmentChip] = [],
+        modelId: String,
+        effort: ThinkingEffortLevel = .high,
+        mode: CascadeExecutionMode = .planning,
+        agentPersona: String = "Default",
+        isModelAlias: Bool = false,
+        isCloud: Bool = false,
+        permissionPreset: AgentPermissionPreset? = nil,
+        instanceUuidOverride: String? = nil,
+        deliveryStrategy: MessageDeliveryStrategy = .unspecified,
+        clientMessageId: String? = nil,
+        knownSlashCommands: [SlashCommandItem] = []
+    ) async throws {
+        let resolvedClientMessageId: String? = {
+            if let explicit = clientMessageId?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+                return explicit
+            }
+            return "msg-\(UUID().uuidString.lowercased())"
+        }()
+        let encodedPayload = Self.buildUserCascadeMessagePayloadItems(
+            message: message,
+            attachments: attachments,
+            knownSlashCommands: knownSlashCommands
+        )
+        let items = encodedPayload.items
+        let mediaItems = encodedPayload.mediaItems
 
         let protoModel = Self.normalizeProtoModelEnum(modelId)
         let requestedModelPayload: JSONValue = isModelAlias
@@ -7067,7 +7096,7 @@ extension AntigravityRPCClient {
                     let hasMappedCloudId = trimmedCascadeId.contains("/")
                         || authoritativeCloudIds.contains(trimmedCascadeId)
                         || qualifiedCloudIdByBareId[trimmedCascadeId] != nil
-                    let hasInlineMedia = attachments.contains(where: { !($0.inlineBase64Data ?? "").isEmpty })
+                    let hasInlineMedia = attachments.contains(where: { !$0.isPastedText && !($0.inlineBase64Data ?? "").isEmpty })
                     if !hasMappedCloudId && candidates.count > 1 && hasInlineMedia {
                         // Resolve unmapped bare UUIDs via 55-byte `GetConversation(pageSize: 1)` probes
                         // BEFORE uploading multi-MB photo payloads 3 times sequentially to 404 endpoints.

@@ -140,6 +140,7 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
     public let title: String
     public var hasBottomDock: Bool
     public var bottomDockClearance: CGFloat?
+    public var scrollable: Bool
     @ViewBuilder public var leftControl: () -> LeftControl
     @ViewBuilder public var rightControl: () -> RightControl
     @ViewBuilder public var bodyContent: () -> BodyContent
@@ -149,6 +150,7 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
         title: String,
         hasBottomDock: Bool = false,
         bottomDockClearance: CGFloat? = nil,
+        scrollable: Bool = true,
         @ViewBuilder leftControl: @escaping () -> LeftControl,
         @ViewBuilder rightControl: @escaping () -> RightControl,
         @ViewBuilder bodyContent: @escaping () -> BodyContent,
@@ -157,6 +159,7 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
         self.title = title
         self.hasBottomDock = hasBottomDock
         self.bottomDockClearance = bottomDockClearance
+        self.scrollable = scrollable
         self.leftControl = leftControl
         self.rightControl = rightControl
         self.bodyContent = bodyContent
@@ -172,31 +175,42 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
 
     public var body: some View {
         ZStack(alignment: .top) {
-            ScrollView {
+            if scrollable {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        bodyContent()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("watch.frame.body")
+                    .padding(.top, WatchMetrics.contentStartY)
+                    .padding(.bottom, scrollBottomClearance)
+                }
+                .contentMargins(.vertical, 0, for: .scrollContent)
+                .mask(
+                    VStack(spacing: 0) {
+                        Color.clear
+                            .frame(height: WatchMetrics.controlRowY + WatchMetrics.control - WatchMetrics.pair)
+                        LinearGradient(
+                            colors: [.clear, .black],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: WatchMetrics.group + WatchMetrics.pair)
+                        Color.black
+                    }
+                    .ignoresSafeArea()
+                )
+            } else {
                 VStack(alignment: .leading, spacing: 0) {
                     bodyContent()
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("watch.frame.body")
                 .padding(.top, WatchMetrics.contentStartY)
-                .padding(.bottom, scrollBottomClearance)
+                .padding(.bottom, hasBottomDock ? scrollBottomClearance : 0)
             }
-            .contentMargins(.vertical, 0, for: .scrollContent)
-            .mask(
-                VStack(spacing: 0) {
-                    Color.clear
-                        .frame(height: WatchMetrics.controlRowY + WatchMetrics.control - WatchMetrics.pair)
-                    LinearGradient(
-                        colors: [.clear, .black],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: WatchMetrics.group + WatchMetrics.pair)
-                    Color.black
-                }
-                .ignoresSafeArea()
-            )
 
             // Clock-band page name (left of system clock)
             HStack {
@@ -244,6 +258,7 @@ public struct WatchFrame<LeftControl: View, RightControl: View, BodyContent: Vie
 public extension WatchFrame where BottomDock == EmptyView {
     init(
         title: String,
+        scrollable: Bool = true,
         @ViewBuilder leftControl: @escaping () -> LeftControl,
         @ViewBuilder rightControl: @escaping () -> RightControl,
         @ViewBuilder bodyContent: @escaping () -> BodyContent
@@ -251,6 +266,7 @@ public extension WatchFrame where BottomDock == EmptyView {
         self.init(
             title: title,
             hasBottomDock: false,
+            scrollable: scrollable,
             leftControl: leftControl,
             rightControl: rightControl,
             bodyContent: bodyContent,
@@ -757,15 +773,21 @@ public extension WatchAsk where Extra == EmptyView {
 public struct WatchCodeWell: View {
     public let text: String
     public var lineLimit: Int?
+    public var verticalPadding: CGFloat
+    public var lineSpacing: CGFloat
     public var accessibilityId: String?
 
     public init(
         _ text: String,
         lineLimit: Int? = 4,
+        verticalPadding: CGFloat = WatchMetrics.sibling,
+        lineSpacing: CGFloat = 2,
         accessibilityId: String? = nil
     ) {
         self.text = text
         self.lineLimit = lineLimit
+        self.verticalPadding = verticalPadding
+        self.lineSpacing = lineSpacing
         self.accessibilityId = accessibilityId
     }
 
@@ -773,12 +795,12 @@ public struct WatchCodeWell: View {
         Text(text)
             .watchFont(.mono)
             .foregroundStyle(WatchTheme.ink)
-            .lineSpacing(2)
+            .lineSpacing(lineSpacing)
             .lineLimit(lineLimit)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, WatchMetrics.shapeEdge)
-            .padding(.vertical, WatchMetrics.sibling)
+            .padding(.vertical, verticalPadding)
             .background(
                 RoundedRectangle(cornerRadius: WatchMetrics.commandCorner, style: .continuous)
                     .fill(WatchTheme.platter)
@@ -792,7 +814,7 @@ public struct WatchCodeWell: View {
 public struct WatchHoldToConfirmButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public let title: String
-    public var systemName: String
+    public var systemName: String?
     public var holdDuration: TimeInterval
     public var isEnabled: Bool
     public var allowsTapCompletion: Bool
@@ -807,7 +829,7 @@ public struct WatchHoldToConfirmButton: View {
 
     public init(
         _ title: String = "Hold to allow",
-        systemName: String = "checkmark",
+        systemName: String? = "checkmark",
         holdDuration: TimeInterval = WatchMotion.holdToAllowDuration,
         isEnabled: Bool = true,
         allowsTapCompletion: Bool = false,
@@ -845,8 +867,10 @@ public struct WatchHoldToConfirmButton: View {
                     .scaleEffect(x: displayedProgress, y: 1.0, anchor: .leading)
 
                 HStack(spacing: WatchMetrics.sibling) {
-                    Image(systemName: systemName)
-                        .font(.system(size: 14, weight: .bold))
+                    if let systemName {
+                        Image(systemName: systemName)
+                            .font(.system(size: 14, weight: .bold))
+                    }
                     Text(title)
                         .watchFont(.act, weight: .semibold)
                         .lineLimit(1)

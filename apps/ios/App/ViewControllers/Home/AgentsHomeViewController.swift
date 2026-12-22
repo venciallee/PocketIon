@@ -505,7 +505,10 @@ public struct AgentsHomeViewController: View {
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.height
             } action: { newHeight in
-                if newHeight > 1, abs(draftState.canvasHeight - newHeight) > 1 {
+                guard newHeight > 1 else { return }
+                draftState.latestCanvasHeight = newHeight
+                if draftState.isAutocompletePopupVisible,
+                   abs(draftState.canvasHeight - newHeight) > 1 {
                     draftState.canvasHeight = newHeight
                 }
             }
@@ -5953,6 +5956,7 @@ private final class HomeDraftUIState {
     var isSlashPopupForced: Bool = false
     var isAutocompletePopupVisible: Bool = false
     var canvasHeight: CGFloat = 480
+    @ObservationIgnored var latestCanvasHeight: CGFloat = 480
     @ObservationIgnored var topSlashCommand: SlashCommandItem? = nil
     @ObservationIgnored var topMentionCandidate: ContextCandidateItem? = nil
     @ObservationIgnored var selectHighlightedAutocomplete: (() -> Bool)? = nil
@@ -6033,7 +6037,10 @@ private struct HomeAutocompleteOverlay: View {
         let mentionContext = activeHomeMentionContext(slashMatchesEmpty: slashMatches.isEmpty)
         let isPopupVisible = !slashMatches.isEmpty || mentionContext != nil
         // Anchor 8pt above the composer (6pt popup bottom + 2pt dock top) and grow upward to 8pt under the top bar.
-        let popupMaxHeight: CGFloat = isPopupVisible ? max(120, draftState.canvasHeight - 10) : 0
+        let effectiveCanvasHeight = isPopupVisible
+            ? (draftState.isAutocompletePopupVisible ? draftState.canvasHeight : draftState.latestCanvasHeight)
+            : 0
+        let popupMaxHeight: CGFloat = isPopupVisible ? max(120, effectiveCanvasHeight - 10) : 0
 
         ZStack(alignment: .bottom) {
             if isPopupVisible {
@@ -6145,6 +6152,9 @@ private struct HomeAutocompleteOverlay: View {
         // Liquid Glass material re-resolution on every keystroke.
         .animation(.easeOut(duration: 0.16), value: isPopupVisible)
         .onChange(of: isPopupVisible, initial: true) { _, visible in
+            if visible, abs(draftState.canvasHeight - draftState.latestCanvasHeight) > 1 {
+                draftState.canvasHeight = draftState.latestCanvasHeight
+            }
             if draftState.isAutocompletePopupVisible != visible {
                 draftState.isAutocompletePopupVisible = visible
             }

@@ -732,6 +732,9 @@ public struct StepMediaAttachment: Codable, Equatable, Hashable, Sendable, Ident
     }
 
     public static func fromComposerChip(_ chip: ComposerAttachmentChip, index: Int = 0) -> StepMediaAttachment? {
+        if chip.kind == .pastedText {
+            return nil
+        }
         let isImageChip = chip.kind == .imageScreenshot
             || (chip.mimeType?.lowercased().hasPrefix("image/") == true)
             || hasImageExtension(chip.label)

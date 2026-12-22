@@ -1347,7 +1347,8 @@ public actor LocalProjectionStore {
             "model_catalog.json",
             "usage_quota.json",
             "customizations_catalog.json",
-            "failed_sends.json"
+            "failed_sends.json",
+            "pending_mark_read.v1.json"
         ]
         if includeOutbox {
             fixedFiles.append("outbox_queue.json")
@@ -1365,5 +1366,29 @@ public actor LocalProjectionStore {
                 try? fm.removeItem(at: url)
             }
         }
+    }
+
+    // MARK: - Durable Pending Mark-Read Persistence
+
+    private var pendingMarkReadFileURL: URL {
+        storageDirectory.appendingPathComponent("pending_mark_read.v1.json")
+    }
+
+    public func loadPendingMarkReadRecords() -> [PendingMarkReadRecord] {
+        migrateFromLegacyCachesIfNeeded()
+        guard let data = try? Data(contentsOf: pendingMarkReadFileURL),
+              let decoded = try? JSONDecoder().decode([PendingMarkReadRecord].self, from: data) else {
+            return []
+        }
+        return decoded.filter { !$0.cascadeId.isEmpty }
+    }
+
+    public func savePendingMarkReadRecords(_ records: [PendingMarkReadRecord]) {
+        if records.isEmpty {
+            try? FileManager.default.removeItem(at: pendingMarkReadFileURL)
+            return
+        }
+        guard let data = try? JSONEncoder().encode(records) else { return }
+        writeAtomically(data, to: pendingMarkReadFileURL)
     }
 }
