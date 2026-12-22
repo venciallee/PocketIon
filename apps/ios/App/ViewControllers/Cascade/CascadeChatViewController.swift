@@ -153,6 +153,8 @@ public struct CascadeChatViewController: View {
     @State private var imagePreviewPresentation: ImagePreviewPresentation? = nil
     @State private var desktopOnlyLinkNotice: MarkdownDesktopOnlyLinkKind? = nil
     @State private var isRenameAlertPresented: Bool = false
+    /// Rows the header `•••` menu opened with; nil while it is closed.
+    @State private var openHeaderMenu: ChatOverflowMenuSnapshot?
     @State private var isDeleteAlertPresented: Bool = false
     @State private var renameDraftTitle: String = ""
     @State private var isHostInfoPopoverPresented: Bool = false
@@ -4663,7 +4665,7 @@ public struct CascadeChatViewController: View {
             if !duoLayout.usesVerticalSystemBar {
                 if activePendingDraft == nil || hasPersistedConversation {
                     Menu {
-                        chatOverflowMenuActions
+                        headerOverflowMenuActions
                     } label: {
                         Image(systemName: "ellipsis")
                             .font(.system(size: 17, weight: .medium))
@@ -4741,6 +4743,23 @@ public struct CascadeChatViewController: View {
             .equatable()
     }
 
+    /// The header menu also keeps its rows while open: a live change to them (Fork at a turn boundary,
+    /// diff totals) replaces the open menu too. SwiftUI does not document when a `Menu`'s content
+    /// appears, so this stays on iOS 27, where the UI tests confirm it tracks open and close.
+    @ViewBuilder
+    private var headerOverflowMenuActions: some View {
+        let live = chatOverflowMenuSnapshot
+        let shown = openHeaderMenu.flatMap { $0.cascadeId == live.cascadeId ? $0 : nil } ?? live
+        let rows = ChatOverflowMenuContent(snapshot: shown, onSelect: performChatOverflowMenuAction).equatable()
+        if #available(iOS 27.0, *) {
+            rows
+                .onAppear { openHeaderMenu = chatOverflowMenuSnapshot }
+                .onDisappear { openHeaderMenu = nil }
+        } else {
+            rows
+        }
+    }
+
     private func performChatOverflowMenuAction(
         _ item: ConversationMenuItemID,
         forkTarget: ForkConversationTarget?,
@@ -4752,7 +4771,8 @@ public struct CascadeChatViewController: View {
             store.presentedSheet = .conversationOverview
         case .pinToggle:
             AntigravityHaptics.selection()
-            guard !menu.cascadeId.isEmpty else { return }
+            // Already done elsewhere while the menu was open: toggling now would undo it.
+            guard !menu.cascadeId.isEmpty, (store.activeSummary?.isPinned ?? false) == menu.isPinned else { return }
             store.togglePinCascade(menu.cascadeId)
         case .rename:
             renameDraftTitle = conversationTitle
