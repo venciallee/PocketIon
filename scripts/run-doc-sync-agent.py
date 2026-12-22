@@ -27,7 +27,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SKILL_PATH = REPO_ROOT / ".agents" / "skills" / "antigravity-doc-sync" / "SKILL.md"
 
 
 def resolve_triage_target_dir(delta_report: dict, output_root: Path) -> tuple[str, Path]:
@@ -73,14 +72,9 @@ def build_agent_prompt(delta_report: dict, delta_summary_md: str, max_tier: str)
         or "vnext"
     )
     version = f"v{raw_ver}" if raw_ver and raw_ver[0].isdigit() else raw_ver
-    skill_text = SKILL_PATH.read_text(encoding="utf-8") if SKILL_PATH.exists() else ""
     return f"""You are running in automated pure-cloud GitHub Actions Doc-Sync mode for `venciallee/PocketIon`.
 
-Follow EVERY rule in `.agents/skills/antigravity-doc-sync/SKILL.md` and `AGENTS.md`:
-
-<SKILL>
-{skill_text}
-</SKILL>
+Follow EVERY rule in `AGENTS.md`:
 
 <UPSTREAM_DELTA_SUMMARY>
 {delta_summary_md}

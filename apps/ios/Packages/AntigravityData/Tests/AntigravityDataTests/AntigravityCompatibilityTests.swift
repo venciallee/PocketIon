@@ -839,6 +839,22 @@ final class AntigravityCompatibilityTests: XCTestCase {
         XCTAssertEqual(try decodeUnknown(AppAppearanceMode.self), .system)
     }
 
+    func testResilientStringEnumNormalizesCrossCasingAndHandlesNonStringTokens() throws {
+        struct Box<T: Decodable>: Decodable { let v: T }
+        func decode<T: ResilientStringEnum>(_ json: String, as type: T.Type) throws -> T {
+            try JSONDecoder().decode(Box<T>.self, from: Data(json.utf8)).v
+        }
+
+        // Cross-casing parity with KMP ResilientEnumSerializer (camelCase <-> UPPER_SNAKE_CASE / snake_case / kebab-case)
+        XCTAssertEqual(try decode("{\"v\":\"ALERT_WARNING\"}", as: SemanticIcon.self), .alertWarning)
+        XCTAssertEqual(try decode("{\"v\":\"alert_warning\"}", as: SemanticIcon.self), .alertWarning)
+        XCTAssertEqual(try decode("{\"v\":\"alert-warning\"}", as: SemanticIcon.self), .alertWarning)
+        XCTAssertEqual(try decode("{\"v\":\"  AlertWarning  \"}", as: SemanticIcon.self), .alertWarning)
+        // Non-string / null / blank tokens safely fall back instead of throwing
+        XCTAssertEqual(try decode("{\"v\":42}", as: SemanticIcon.self), .embedArtifact)
+        XCTAssertEqual(try decode("{\"v\":\"   \"}", as: SemanticIcon.self), .embedArtifact)
+    }
+
     func testUnknownFutureEnumTriggersSecondaryKeyStripFallbackAndCaches() async throws {
         let counter = CompatRequestCounter()
         let session = makeMockSession { req in

@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DOC_AUDIT_SKILL_REL = ".agents/skills/doc-audit/SKILL.md"
+DOC_AUDIT_SKILL_REL = ".github/cr-rules/doc-hygiene.md"
 STICKY_COMMENT_MARKER = "<!-- pocketion-ai-doc-hygiene -->"
 AUDIT_ISSUE_MARKER = "<!-- pocketion-doc-audit-issue -->"
 AUDIT_ISSUE_TITLE = "[Doc-Audit] Repository documentation drift & pruning review"
@@ -769,7 +769,7 @@ def render_audit_issue_body(
     lines.extend(
         [
             "### How to Resolve & Converge",
-            "1. Invoke `.agents/skills/doc-audit/SKILL.md` to prune code-mirroring prose and resolve stale/conflicting references.",
+            "1. Follow `.github/cr-rules/doc-hygiene.md` and `verification/verify_doc_hygiene.py` to prune code-mirroring prose and resolve stale/conflicting references.",
             "2. Verify locally with `python3 verification/verify_doc_hygiene.py --auto-diff` and open a cleanup PR.",
             "3. This issue updates in place on new drift and **auto-closes** once a subsequent full/push audit passes with 0 findings.",
             "",

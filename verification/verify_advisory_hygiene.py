@@ -560,6 +560,54 @@ def _check_personal_oss_path_hygiene(repo_root: Path) -> tuple[list[str], list[A
     return checks, warnings
 
 
+def _check_swift_doubly_linked_node_retain_cycle(repo_root: Path) -> tuple[list[str], list[AdvisoryWarning]]:
+    """Block Swift class types declaring both strong `var prev:` and strong `var next:` (ARC retain cycle)."""
+    checks: list[str] = []
+    warnings: list[AdvisoryWarning] = []
+    class_re = re.compile(r"^\s*(?:(?:public|internal|private|fileprivate|final)\s+)*class\s+([A-Za-z_][A-Za-z0-9_]*)\b")
+    strong_prev_re = re.compile(r"^\s*(?:(?:public|internal|private|fileprivate)\s+)?var\s+prev\s*:")
+    strong_next_re = re.compile(r"^\s*(?:(?:public|internal|private|fileprivate)\s+)?var\s+next\s*:")
+
+    ios_dir = repo_root / "apps" / "ios"
+    if ios_dir.exists():
+        for sf in sorted(ios_dir.rglob("*.swift")):
+            if "/Tests/" in sf.as_posix():
+                continue
+            rel = str(sf.relative_to(repo_root))
+            lines = sf.read_text(encoding="utf-8", errors="ignore").splitlines()
+            for idx, line in enumerate(lines):
+                m = class_re.match(line)
+                if not m:
+                    continue
+                _, block = _extract_brace_block(lines, idx)
+                prev_line: int | None = None
+                has_strong_next = False
+                for lineno, btext in block:
+                    code = btext.split("//", 1)[0]
+                    if "advisory-ignore" in btext:
+                        continue
+                    if strong_prev_re.match(code) and "weak " not in code and "unowned " not in code:
+                        prev_line = lineno
+                    if strong_next_re.match(code) and "weak " not in code and "unowned " not in code:
+                        has_strong_next = True
+                if prev_line is not None and has_strong_next:
+                    warnings.append(
+                        AdvisoryWarning(
+                            check_id="swift-doubly-linked-node-strong-prev",
+                            file=rel,
+                            line=prev_line,
+                            message=(
+                                f"Class `{m.group(1)}` declares strong `var prev:` alongside strong `var next:`; "
+                                "mark `weak var prev:` to prevent an ARC retain-cycle memory leak."
+                            ),
+                        )
+                    )
+
+    if not warnings:
+        checks.append("Swift doubly-linked node ARC safety clean (zero strong prev+next retain cycles)")
+    return checks, warnings
+
+
 def _check_composer_ui_and_esdd_parity(repo_root: Path) -> tuple[list[str], list[AdvisoryWarning]]:
     checks: list[str] = []
     warnings: list[AdvisoryWarning] = []
@@ -628,6 +676,7 @@ def inspect_advisory_hygiene(repo_root: Path = ROOT) -> dict:
         _check_extension_memory_boundary,
         _check_ios26_compiler_guard,
         _check_personal_oss_path_hygiene,
+        _check_swift_doubly_linked_node_retain_cycle,
     ):
         c, w = fn(repo_root)
         checks.extend(c)
@@ -698,6 +747,9 @@ def _run_self_test() -> int:
         leak_file = root / "scripts/leak_sample.py"
         leak_file.parent.mkdir(parents=True, exist_ok=True)
         leak_file.write_text('PATH = "/Users/' + 'corpemployee/work/repo"\n', encoding="utf-8")
+        node_file = root / "apps/ios/Packages/AntigravityData/Sources/AntigravityData/Store/LeakyNode.swift"
+        node_file.parent.mkdir(parents=True, exist_ok=True)
+        node_file.write_text("private final class Node {\n    var prev: Node?\n    var next: Node?\n}\n", encoding="utf-8")
 
         res = inspect_advisory_hygiene(root)
         ids = {w["check_id"] for w in res["warnings"]}
@@ -709,9 +761,10 @@ def _run_self_test() -> int:
             "extension-memory-boundary",
             "ios26-availability-compiler-guard",
             "personal-oss-path-hygiene",
+            "swift-doubly-linked-node-strong-prev",
         }
         assert expected.issubset(ids), f"Missing expected advisory IDs: {expected - ids}"
-        assert res["warning_count"] >= 12, f"Expected >= 12 synthetic warnings, got {res['warning_count']}"
+        assert res["warning_count"] >= 13, f"Expected >= 13 synthetic warnings, got {res['warning_count']}"
 
     print("verify_advisory_hygiene.py --self-test PASSED")
     return 0
