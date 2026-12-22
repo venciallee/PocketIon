@@ -1061,5 +1061,28 @@ class ChatConsistencyAndProjectionPolicyTest {
             AndroidChatFloatingPillKind.NONE,
             visibleStreamingPill,
         )
+
+        val internalOnlyStreamingLoadedPill = resolveAndroidChatFloatingPillKind(
+            isPullRefreshing = false,
+            isOfflineReconnectingTopLevel = false,
+            hasPendingDraft = false,
+            isVerificationMode = false,
+            isUnsentLocalDraft = false,
+            hasPairedOrConnectedBackend = true,
+            isConnected = true,
+            isConnecting = false,
+            isLoadingInitialChat = false,
+            isSyncingLatestSteps = false,
+            isCascadeStreaming = true,
+            hasPendingWaitingStep = false,
+            hasDisplayItems = false,
+            hasUnansweredLatestUserTurn = false,
+            isAwaitingHistoricalPrefix = false,
+        )
+        assertEquals(
+            "Once initial load finished with only internal running steps, live Working indicator owns the state without chat-loading-steps",
+            AndroidChatFloatingPillKind.NONE,
+            internalOnlyStreamingLoadedPill,
+        )
     }
 }

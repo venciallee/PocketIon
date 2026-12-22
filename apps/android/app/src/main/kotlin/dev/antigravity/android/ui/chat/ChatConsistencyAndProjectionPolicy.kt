@@ -833,7 +833,7 @@ internal fun resolveAndroidChatFloatingPillKind(
     if (hasPairedOrConnectedBackend && isSyncingLatestSteps) {
         return AndroidChatFloatingPillKind.SYNCING_LATEST
     }
-    if (!hasDisplayItems && (isConnecting || isLoadingInitialChat || isCascadeStreaming)) {
+    if (!hasDisplayItems && (isConnecting || isLoadingInitialChat)) {
         return AndroidChatFloatingPillKind.LOADING_INITIAL_CONVERSATION
     }
     if (isCascadeStreaming || hasPendingWaitingStep) {
