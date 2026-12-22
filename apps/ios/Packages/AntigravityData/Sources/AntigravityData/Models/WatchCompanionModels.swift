@@ -33,6 +33,7 @@ public enum WatchDeviceKind: String, ResilientStringEnum, CaseIterable {
     case laptop
     case cloud
     case desktop
+    case allHosts
 
     public static var unknownFallback: WatchDeviceKind { .laptop }
 
@@ -41,6 +42,7 @@ public enum WatchDeviceKind: String, ResilientStringEnum, CaseIterable {
         case .laptop: return "laptopcomputer"
         case .cloud: return "cloud"
         case .desktop: return "desktopcomputer"
+        case .allHosts: return "square.stack.3d.up"
         }
     }
 }
@@ -99,6 +101,7 @@ public enum WatchRemoteCommandKind: String, ResilientStringEnum, CaseIterable {
     case acceptAllChanges
     case openOnPhone
     case requestRefresh
+    case fetchSessionDetail
 
     public static var unknownFallback: WatchRemoteCommandKind { .requestRefresh }
 
@@ -107,7 +110,7 @@ public enum WatchRemoteCommandKind: String, ResilientStringEnum, CaseIterable {
         switch self {
         case .approveCommand, .proceedPlan, .acceptAllChanges:
             return true
-        case .selectDevice, .denyCommand, .sendVoiceReply, .createVoiceTask, .openOnPhone, .requestRefresh:
+        case .selectDevice, .denyCommand, .sendVoiceReply, .createVoiceTask, .openOnPhone, .requestRefresh, .fetchSessionDetail:
             return false
         }
     }
@@ -118,7 +121,7 @@ public enum WatchRemoteCommandKind: String, ResilientStringEnum, CaseIterable {
         switch self {
         case .approveCommand, .denyCommand, .proceedPlan, .acceptAllChanges:
             return true
-        case .selectDevice, .sendVoiceReply, .createVoiceTask, .openOnPhone, .requestRefresh:
+        case .selectDevice, .sendVoiceReply, .createVoiceTask, .openOnPhone, .requestRefresh, .fetchSessionDetail:
             return false
         }
     }
@@ -128,7 +131,7 @@ public enum WatchRemoteCommandKind: String, ResilientStringEnum, CaseIterable {
         switch self {
         case .sendVoiceReply, .createVoiceTask:
             return true
-        case .selectDevice, .approveCommand, .denyCommand, .proceedPlan, .acceptAllChanges, .openOnPhone, .requestRefresh:
+        case .selectDevice, .approveCommand, .denyCommand, .proceedPlan, .acceptAllChanges, .openOnPhone, .requestRefresh, .fetchSessionDetail:
             return false
         }
     }
@@ -307,15 +310,18 @@ public struct WatchCommandAck: Codable, Sendable, Equatable {
     public var accepted: Bool
     public var reason: String?
     public var updatedSnapshot: WatchCompanionSnapshot?
+    public var sessionDetail: WatchSessionSnapshot?
 
     public init(
         accepted: Bool,
         reason: String? = nil,
-        updatedSnapshot: WatchCompanionSnapshot? = nil
+        updatedSnapshot: WatchCompanionSnapshot? = nil,
+        sessionDetail: WatchSessionSnapshot? = nil
     ) {
         self.accepted = accepted
         self.reason = reason
         self.updatedSnapshot = updatedSnapshot
+        self.sessionDetail = sessionDetail
     }
 }
 
@@ -1025,10 +1031,12 @@ public struct WatchPendingApproval: Codable, Sendable, Equatable, Identifiable, 
     public var detailSummary: String?
     public var riskLevel: WatchApprovalRiskLevel
     public var riskReason: String
+    public var isWholeCommand: Bool?
+    public var hostName: String?
 
     private enum CodingKeys: String, CodingKey {
         case id, cascadeId, cascadeTitle, stepIndex, totalSteps, promptTitle, commandLine, relativeTimeLabel
-        case workingDirectory, detailSummary, riskLevel, riskReason
+        case workingDirectory, detailSummary, riskLevel, riskReason, isWholeCommand, hostName
     }
 
     public init(
@@ -1043,7 +1051,9 @@ public struct WatchPendingApproval: Codable, Sendable, Equatable, Identifiable, 
         workingDirectory: String? = nil,
         detailSummary: String? = nil,
         riskLevel: WatchApprovalRiskLevel? = nil,
-        riskReason: String? = nil
+        riskReason: String? = nil,
+        isWholeCommand: Bool? = nil,
+        hostName: String? = nil
     ) {
         let classified = WatchApprovalRiskClassifier.classify(commandLine: commandLine)
         self.id = id ?? "\(cascadeId)-step-\(stepIndex)"
@@ -1058,6 +1068,9 @@ public struct WatchPendingApproval: Codable, Sendable, Equatable, Identifiable, 
         self.detailSummary = detailSummary
         self.riskLevel = riskLevel ?? classified.level
         self.riskReason = (riskReason?.isEmpty == false ? riskReason! : classified.reason)
+        self.isWholeCommand = isWholeCommand
+        let trimmedHost = hostName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.hostName = (trimmedHost?.isEmpty == false ? trimmedHost : nil)
     }
 
     public init(from decoder: Decoder) throws {
@@ -1076,6 +1089,14 @@ public struct WatchPendingApproval: Codable, Sendable, Equatable, Identifiable, 
         self.riskLevel = try container.decodeIfPresent(WatchApprovalRiskLevel.self, forKey: .riskLevel) ?? classified.level
         let decodedReason = try container.decodeIfPresent(String.self, forKey: .riskReason)
         self.riskReason = (decodedReason?.isEmpty == false ? decodedReason! : classified.reason)
+        self.isWholeCommand = try container.decodeIfPresent(Bool.self, forKey: .isWholeCommand)
+        let decodedHost = try container.decodeIfPresent(String.self, forKey: .hostName)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.hostName = (decodedHost?.isEmpty == false ? decodedHost : nil)
+    }
+
+    /// Missing (`nil`) or `false` means NEVER offer Allow on the Watch.
+    public var canAllowOnWatch: Bool {
+        isWholeCommand == true
     }
 
     public var contextSubtitle: String {
@@ -1110,11 +1131,14 @@ public struct WatchSessionSnapshot: Codable, Sendable, Equatable, Identifiable, 
     public var artifactSummary: WatchArtifactSummarySnapshot?
     public var changes: WatchChangesSnapshot?
     public var pendingApproval: WatchPendingApproval?
+    /// True when `recentMessages` / `artifactSummary` / `changes` were hydrated for this row.
+    /// Lightweight list rows set this to `false` so Watch fetches full details on demand when tapped.
+    public var hasHydratedDetails: Bool
 
     private enum CodingKeys: String, CodingKey {
         case cascadeId, title, status, isCloud, currentStepIndex, totalSteps, statusSubtitle
         case additions, deletions, hasUnread, hostName, hostOnline
-        case recentMessages, artifactSummary, changes, pendingApproval
+        case recentMessages, artifactSummary, changes, pendingApproval, hasHydratedDetails
     }
 
     public init(
@@ -1133,7 +1157,8 @@ public struct WatchSessionSnapshot: Codable, Sendable, Equatable, Identifiable, 
         recentMessages: [WatchChatBubbleItem] = [],
         artifactSummary: WatchArtifactSummarySnapshot? = nil,
         changes: WatchChangesSnapshot? = nil,
-        pendingApproval: WatchPendingApproval? = nil
+        pendingApproval: WatchPendingApproval? = nil,
+        hasHydratedDetails: Bool = true
     ) {
         self.cascadeId = cascadeId
         self.title = title
@@ -1151,6 +1176,7 @@ public struct WatchSessionSnapshot: Codable, Sendable, Equatable, Identifiable, 
         self.artifactSummary = artifactSummary
         self.changes = changes
         self.pendingApproval = pendingApproval
+        self.hasHydratedDetails = hasHydratedDetails
     }
 
     public init(from decoder: Decoder) throws {
@@ -1171,6 +1197,8 @@ public struct WatchSessionSnapshot: Codable, Sendable, Equatable, Identifiable, 
         self.artifactSummary = try container.decodeIfPresent(WatchArtifactSummarySnapshot.self, forKey: .artifactSummary)
         self.changes = try container.decodeIfPresent(WatchChangesSnapshot.self, forKey: .changes)
         self.pendingApproval = try container.decodeIfPresent(WatchPendingApproval.self, forKey: .pendingApproval)
+        self.hasHydratedDetails = try container.decodeIfPresent(Bool.self, forKey: .hasHydratedDetails)
+            ?? (!self.recentMessages.isEmpty || self.artifactSummary != nil || self.changes != nil)
     }
 
     /// Resolves whether this session's target host (Cloud or local desktop) is currently online in `snapshot`.
@@ -1533,6 +1561,7 @@ public enum WatchConnectivityCodec {
 
     /// Encodes `snapshot` within `maxBytes` so multi-byte UTF-8 session histories never fail `WCSession`
     /// delivery with `WCErrorCodePayloadTooLarge` (65 KB hard limit).
+    /// Prioritizes keeping as many lightweight session rows as fit (details are fetched on demand when tapped).
     public static func compactSnapshotForWire(
         _ snapshot: WatchCompanionSnapshot,
         maxBytes: Int = maxWirePayloadBytes
@@ -1541,63 +1570,113 @@ public enum WatchConnectivityCodec {
             return (snapshot, raw)
         }
 
-        // Pass 1: Keep first 2 sessions rich; compact remaining sessions' message tails and secondary sheets.
+        // Pass 1: Keep first 2 sessions (and any waiting-approval session) rich; turn remaining rows lightweight.
         var candidate = snapshot
-        for idx in candidate.sessions.indices where idx >= 2 {
-            candidate.sessions[idx].recentMessages = compactMessages(
-                candidate.sessions[idx].recentMessages,
-                maxCount: 2,
-                maxChars: 80
-            )
-            candidate.sessions[idx].artifactSummary = nil
-            if var changes = candidate.sessions[idx].changes {
-                changes.compactFiles = []
-                changes.worthALookFiles = []
-                changes.intentGroups = []
-                changes.isGroupedMode = true
-                candidate.sessions[idx].changes = changes
-            }
-        }
-        if let data = encodeSnapshot(candidate), data.count <= maxBytes {
-            return (candidate, data)
-        }
-
-        // Pass 2: Compact every session's message list and drop secondary artifact/diff bodies beyond the top session.
-        for idx in candidate.sessions.indices {
-            candidate.sessions[idx].recentMessages = compactMessages(
-                candidate.sessions[idx].recentMessages,
-                maxCount: idx == 0 ? 4 : 1,
-                maxChars: idx == 0 ? 100 : 60
-            )
-            if idx >= 1 {
+        for idx in candidate.sessions.indices where idx >= 2 && candidate.sessions[idx].status != .waitingApproval {
+            if !candidate.sessions[idx].recentMessages.isEmpty
+                || candidate.sessions[idx].artifactSummary != nil
+                || candidate.sessions[idx].changes != nil {
+                candidate.sessions[idx].recentMessages = []
                 candidate.sessions[idx].artifactSummary = nil
                 candidate.sessions[idx].changes = nil
+                candidate.sessions[idx].hasHydratedDetails = false
             }
         }
         if let data = encodeSnapshot(candidate), data.count <= maxBytes {
             return (candidate, data)
         }
 
-        // Pass 3: Progressively bound session count until payload fits safely inside the wire limit.
-        for limit in [8, 6, 4, 2, 1, 0] {
-            var trimmed = candidate
-            trimmed.sessions = Array(trimmed.sessions.prefix(limit))
-            if limit <= 2 {
-                for idx in trimmed.sessions.indices {
-                    trimmed.sessions[idx].artifactSummary = nil
-                    trimmed.sessions[idx].changes = nil
-                    trimmed.sessions[idx].recentMessages = compactMessages(
-                        trimmed.sessions[idx].recentMessages,
-                        maxCount: 1,
-                        maxChars: 48
-                    )
+        // Pass 2: Strip details from every non-top session (keeping pendingApproval intact) and compact top session.
+        for idx in candidate.sessions.indices {
+            if idx == 0 {
+                candidate.sessions[idx].recentMessages = compactMessages(
+                    candidate.sessions[idx].recentMessages,
+                    maxCount: 4,
+                    maxChars: 100
+                )
+            } else {
+                if !candidate.sessions[idx].recentMessages.isEmpty
+                    || candidate.sessions[idx].artifactSummary != nil
+                    || candidate.sessions[idx].changes != nil {
+                    candidate.sessions[idx].recentMessages = []
+                    candidate.sessions[idx].artifactSummary = nil
+                    candidate.sessions[idx].changes = nil
+                    candidate.sessions[idx].hasHydratedDetails = false
                 }
             }
-            if let data = encodeSnapshot(trimmed), data.count <= maxBytes {
-                return (trimmed, data)
+        }
+        if let data = encodeSnapshot(candidate), data.count <= maxBytes {
+            return (candidate, data)
+        }
+
+        // Pass 3: Strip secondary bodies from top session too so maximum lightweight list rows fit in the budget.
+        if !candidate.sessions.isEmpty {
+            candidate.sessions[0].artifactSummary = nil
+            candidate.sessions[0].changes = nil
+            candidate.sessions[0].recentMessages = compactMessages(
+                candidate.sessions[0].recentMessages,
+                maxCount: 1,
+                maxChars: 60
+            )
+            candidate.sessions[0].hasHydratedDetails = false
+            if let data = encodeSnapshot(candidate), data.count <= maxBytes {
+                return (candidate, data)
+            }
+            candidate.sessions[0].recentMessages = []
+            if let data = encodeSnapshot(candidate), data.count <= maxBytes {
+                return (candidate, data)
             }
         }
-        return nil
+
+        // Pass 4: Binary-search the largest session prefix that fits cleanly inside `maxBytes`
+        // (avoids jumping down to a tiny hardcoded count when 80–120+ lightweight rows fit).
+        var low = 0
+        var high = candidate.sessions.count
+        var best: (snapshot: WatchCompanionSnapshot, data: Data)? = nil
+        while low <= high {
+            let mid = (low + high) / 2
+            var trimmed = candidate
+            trimmed.sessions = Array(candidate.sessions.prefix(mid))
+            if let data = encodeSnapshot(trimmed), data.count <= maxBytes {
+                best = (trimmed, data)
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        return best
+    }
+
+    /// Compacts a single on-demand session detail snapshot so `WatchCommandAck` stays safely within `maxBytes`.
+    public static func compactSessionDetailForWire(
+        _ detail: WatchSessionSnapshot,
+        maxBytes: Int = maxWirePayloadBytes - 2048
+    ) -> WatchSessionSnapshot {
+        if let raw = try? encoder.encode(detail), raw.count <= maxBytes {
+            return detail
+        }
+        var candidate = detail
+        if var changes = candidate.changes {
+            changes.compactFiles = Array(changes.compactFiles.prefix(8))
+            changes.worthALookFiles = Array(changes.worthALookFiles.prefix(4))
+            changes.intentGroups = changes.intentGroups.map { grp in
+                var copy = grp
+                copy.filePaths = []
+                return copy
+            }
+            candidate.changes = changes
+        }
+        if let raw = try? encoder.encode(candidate), raw.count <= maxBytes {
+            return candidate
+        }
+        candidate.recentMessages = compactMessages(candidate.recentMessages, maxCount: 6, maxChars: 120)
+        if let raw = try? encoder.encode(candidate), raw.count <= maxBytes {
+            return candidate
+        }
+        candidate.artifactSummary = nil
+        candidate.changes = nil
+        candidate.recentMessages = compactMessages(candidate.recentMessages, maxCount: 4, maxChars: 80)
+        return candidate
     }
 
     private static func compactMessages(
@@ -1740,10 +1819,15 @@ public enum WatchConnectivityCodec {
             return nil
         }
         let cascadeTitle = (userInfo["cascadeTitle"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let commandLine = (userInfo["commandLine"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawCommandLine = userInfo["commandLine"] as? String
+        let commandLine = (rawCommandLine?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? rawCommandLine!
+            : "Approve pending action"
         let promptTitle = (userInfo["promptTitle"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let cwd = (userInfo["workingDirectory"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let detail = (userInfo["detailSummary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isWholeCommand = userInfo["isWholeCommand"] as? Bool
+        let hostName = (userInfo["hostName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let stepIndex = (userInfo["stepIndex"] as? Int) ?? 1
         let totalSteps = (userInfo["totalSteps"] as? Int) ?? max(stepIndex, 1)
         return WatchPendingApproval(
@@ -1752,10 +1836,12 @@ public enum WatchConnectivityCodec {
             stepIndex: stepIndex,
             totalSteps: totalSteps,
             promptTitle: (promptTitle?.isEmpty == false ? promptTitle! : "Run this command?"),
-            commandLine: (commandLine?.isEmpty == false ? commandLine! : "Approve pending action"),
+            commandLine: commandLine,
             relativeTimeLabel: "now",
             workingDirectory: (cwd?.isEmpty == false ? cwd : nil),
-            detailSummary: (detail?.isEmpty == false ? detail : nil)
+            detailSummary: (detail?.isEmpty == false ? detail : nil),
+            isWholeCommand: isWholeCommand,
+            hostName: (hostName?.isEmpty == false ? hostName : nil)
         )
     }
 }
@@ -2196,17 +2282,19 @@ public enum WatchApprovalCommandValidator {
         }
 
         if command.kind == .approveCommand || command.kind == .denyCommand {
-            let steps = store.stepsByCascadeId[targetCascadeId] ?? []
-            let waitingSteps = steps.filter(\.isWaitingForUser)
+            let loadedWaitingSteps = (store.stepsByCascadeId[targetCascadeId] ?? []).filter(\.isWaitingForUser)
+            let subagentWaitingSteps = store.pendingSubagentWaitingSteps(for: targetCascadeId).filter(\.isWaitingForUser)
+            let summaryWaitingSteps = (summary?.pendingWaitingSteps ?? []).filter { $0.isWaitingForUser || $0.status == .waiting || $0.status == .blocked }
+            let allWaitingSteps = loadedWaitingSteps + subagentWaitingSteps + summaryWaitingSteps
             if let expectedStepIdx = command.stepIndex {
-                let matchesExactStep = waitingSteps.contains(where: { $0.stepIndex == expectedStepIdx })
-                let matchesSummaryWaiting = waitingSteps.isEmpty
+                let matchesExactStep = allWaitingSteps.contains(where: { $0.stepIndex == expectedStepIdx })
+                let matchesSummaryWaiting = allWaitingSteps.isEmpty
                     && (summary?.status == .waiting || summary?.status == .blocked)
                     && (summary?.currentStepIndex == expectedStepIdx || expectedStepIdx == max(1, summary?.currentStepIndex ?? 1))
                 if !matchesExactStep && !matchesSummaryWaiting {
                     return .reject("Request is no longer pending")
                 }
-            } else if waitingSteps.isEmpty && summary?.status != .waiting && summary?.status != .blocked {
+            } else if allWaitingSteps.isEmpty && summary?.status != .waiting && summary?.status != .blocked {
                 return .reject("Request is no longer pending")
             }
         }
@@ -2217,16 +2305,34 @@ public enum WatchApprovalCommandValidator {
 
 @MainActor
 public enum WatchCompanionProjector {
+    /// Number of top sessions whose chat messages / diffs are preloaded inline in the main snapshot.
+    /// Remaining rows travel as lightweight metadata and hydrate on demand when tapped on Watch.
+    public static let defaultPreloadedDetailCount = 6
+
     public static func project(
         from store: AntigravitySessionStore,
-        maxSessions: Int = 12,
+        maxSessions: Int? = nil,
+        preloadDetailCount: Int = defaultPreloadedDetailCount,
         queuedMessageStatuses: [WatchQueuedMessageStatus] = []
     ) -> WatchCompanionSnapshot {
         let phoneOnline = store.isVerificationMode ? true : store.isDeviceNetworkReachable
         // 1. Project Devices (`W02`)
-        var devices: [WatchDeviceSnapshot] = []
+        var concreteDevices: [WatchDeviceSnapshot] = []
         let localHosts = store.pairedLocalHosts
         let selectedScope = store.selectedHostScope
+
+        // Include Cloud runtime entry only when Cloud projects/sessions exist or a real/verified Cloud Relay backend is configured
+        let hasActiveRelayOrVerification = store.hasPairedBackend
+            || store.isLiveBackendConnected
+            || store.isCloudOnline
+            || store.isVerificationMode
+        let cloudRunning = store.runningCount(for: .antigravityCloud)
+        let hasCloudContext = cloudRunning > 0
+            || store.summaries.contains(where: \.isCloud)
+            || store.projects.contains(where: { $0.runtime == .cloud })
+            || (store.activeHost.channel == .cloudRelay && hasActiveRelayOrVerification)
+        let concreteCount = localHosts.count + (hasCloudContext ? 1 : 0)
+        let includeAllHostsRow = concreteCount >= 2
 
         for host in localHosts {
             let scope = AgentsHostFilterScope.localHost(id: host.instanceId, name: host.hostname)
@@ -2236,7 +2342,7 @@ public enum WatchCompanionProjector {
                 case .localHost(let id, let name):
                     return id == host.instanceId || name == host.hostname
                 case .allHosts:
-                    return host.instanceId == store.activeHost.instanceId
+                    return includeAllHostsRow ? false : (host.instanceId == store.activeHost.instanceId)
                 case .antigravityCloud:
                     return false
                 }
@@ -2247,7 +2353,7 @@ public enum WatchCompanionProjector {
                 || host.hostname.lowercased().contains("desktop")
                 ? .desktop
                 : .laptop
-            devices.append(
+            concreteDevices.append(
                 WatchDeviceSnapshot(
                     id: host.instanceId,
                     name: host.hostname,
@@ -2260,16 +2366,6 @@ public enum WatchCompanionProjector {
             )
         }
 
-        // Include Cloud runtime entry only when Cloud projects/sessions exist or a real/verified Cloud Relay backend is configured
-        let hasActiveRelayOrVerification = store.hasPairedBackend
-            || store.isLiveBackendConnected
-            || store.isCloudOnline
-            || store.isVerificationMode
-        let cloudRunning = store.runningCount(for: .antigravityCloud)
-        let hasCloudContext = cloudRunning > 0
-            || store.summaries.contains(where: \.isCloud)
-            || store.projects.contains(where: { $0.runtime == .cloud })
-            || (store.activeHost.channel == .cloudRelay && hasActiveRelayOrVerification)
         if hasCloudContext {
             let cloudOnline = store.isDeviceNetworkReachable && (
                 store.isVerificationMode
@@ -2281,7 +2377,7 @@ public enum WatchCompanionProjector {
                 if case .antigravityCloud = selectedScope { return true }
                 return false
             }()
-            devices.append(
+            concreteDevices.append(
                 WatchDeviceSnapshot(
                     id: "cloud",
                     name: "Cloud",
@@ -2294,9 +2390,9 @@ public enum WatchCompanionProjector {
             )
         }
 
-        if devices.isEmpty {
+        if concreteDevices.isEmpty {
             if store.activeHost.instanceId != "unpaired" && hasActiveRelayOrVerification {
-                devices.append(
+                concreteDevices.append(
                     WatchDeviceSnapshot(
                         id: store.activeHost.instanceId,
                         name: store.activeHost.hostname,
@@ -2314,57 +2410,183 @@ public enum WatchCompanionProjector {
             }
         }
 
+        var devices = concreteDevices
+        if includeAllHostsRow {
+            let anyOnline = concreteDevices.contains(where: \.isOnline)
+            let allHostsDevice = WatchDeviceSnapshot(
+                id: "all",
+                name: "All hosts",
+                kind: .allHosts,
+                isOnline: anyOnline,
+                runningCount: anyOnline ? store.runningCount(for: .allHosts) : 0,
+                lastSeenLabel: anyOnline ? nil : "offline",
+                isSelected: selectedScope == .allHosts
+            )
+            devices.insert(allHostsDevice, at: 0)
+        }
+
         let activeDevice = devices.first(where: \.isSelected) ?? devices[0]
+        let isAllHostsView = (selectedScope == .allHosts && concreteDevices.count > 1)
 
         // 2. Project Sessions (`W01`, `W03`, `W04`, `W05`/`W06`, `W08`)
-        let visibleSummaries = store.summaries
-            .filter { !$0.isArchived && !store.isUnsentLocalNewConversation($0.cascadeId) }
+        // Filter by the active host scope (`All hosts` shows everything; selecting a specific host shows only its sessions).
+        let filteredSummaries = store.summaries
+            .filter {
+                !$0.isArchived
+                    && !store.isUnsentLocalNewConversation($0.cascadeId)
+                    && store.summaryMatchesHostScope($0)
+            }
             .sorted { lhs, rhs in
                 let lp = statusPriority(lhs.status)
                 let rp = statusPriority(rhs.status)
                 if lp != rp { return lp < rp }
                 return lhs.updatedAt > rhs.updatedAt
             }
-            .prefix(maxSessions)
+        let visibleSummaries: ArraySlice<CascadeSummary> = {
+            if let maxSessions {
+                return filteredSummaries.prefix(max(0, maxSessions))
+            }
+            return filteredSummaries[...]
+        }()
 
         var firstPendingApproval: WatchPendingApproval?
         var projectedSessions: [WatchSessionSnapshot] = []
+        let cloudDeviceOnline = concreteDevices.first(where: { $0.kind == .cloud })?.isOnline ?? false
 
-        let cloudDeviceOnline = devices.first(where: { $0.kind == .cloud })?.isOnline ?? false
-
-        for summary in visibleSummaries {
-            let steps = store.stepsByCascadeId[summary.cascadeId] ?? []
+        for (index, summary) in visibleSummaries.enumerated() {
             let status = mapStatus(summary.status)
-            let approval = extractPendingApproval(summary: summary, steps: steps)
-            if firstPendingApproval == nil, let approval {
+            let isPrioritySession = (index < preloadDetailCount)
+                || status == .waitingApproval
+                || status == .running
+                || summary.cascadeId == store.activeCascadeId
+                || store.lastFailedSendByCascadeId[summary.cascadeId] != nil
+                || store.retryingOutboxByCascadeId[summary.cascadeId] != nil
+
+            let session = makeSessionSnapshot(
+                summary: summary,
+                store: store,
+                devices: concreteDevices,
+                activeDevice: activeDevice,
+                phoneOnline: phoneOnline,
+                cloudDeviceOnline: cloudDeviceOnline,
+                showHostPrefixInAllHosts: isAllHostsView,
+                includeRichDetails: isPrioritySession
+            )
+            if firstPendingApproval == nil, let approval = session.pendingApproval {
                 firstPendingApproval = approval
             }
+            projectedSessions.append(session)
+        }
 
-            let sessionHostName = summary.isCloud ? "Cloud" : (summary.originHostName ?? activeDevice.name)
-            let sessionHostOnline: Bool = {
-                guard phoneOnline else { return false }
-                if summary.isCloud {
-                    return cloudDeviceOnline
-                }
-                if let matched = devices.first(where: {
-                    ($0.id == summary.originInstanceUuid) || ($0.name.caseInsensitiveCompare(sessionHostName) == .orderedSame)
-                }) {
-                    return matched.isOnline
-                }
-                return activeDevice.isOnline
-            }()
+        return WatchCompanionSnapshot(
+            generatedAt: Date(),
+            activeDeviceId: activeDevice.id,
+            activeDeviceName: activeDevice.name,
+            activeDeviceKind: activeDevice.kind,
+            activeDeviceOnline: activeDevice.isOnline,
+            phoneOnline: phoneOnline,
+            devices: devices,
+            sessions: projectedSessions,
+            activeApproval: firstPendingApproval,
+            preferredLanguageCode: store.appearancePreferences.language.rawValue,
+            queuedMessageStatuses: queuedMessageStatuses
+        )
+    }
 
+    /// Projects full on-demand details (`recentMessages`, `artifactSummary`, `changes`, `pendingApproval`)
+    /// for a single session tapped on Apple Watch.
+    public static func projectSessionDetail(
+        cascadeId: String,
+        from store: AntigravitySessionStore
+    ) -> WatchSessionSnapshot? {
+        guard let summary = store.summaries.first(where: { $0.cascadeId == cascadeId }) else {
+            return nil
+        }
+        let phoneOnline = store.isVerificationMode ? true : store.isDeviceNetworkReachable
+        let baseSnapshot = project(from: store, maxSessions: 0)
+        let concreteDevices = baseSnapshot.devices.filter { $0.kind != .allHosts }
+        let activeDevice = baseSnapshot.devices.first(where: \.isSelected)
+            ?? baseSnapshot.devices.first
+            ?? WatchDeviceSnapshot(
+                id: store.activeHost.instanceId,
+                name: store.activeHost.hostname,
+                kind: .laptop,
+                isOnline: store.activeHost.isOnline
+            )
+        let cloudDeviceOnline = concreteDevices.first(where: { $0.kind == .cloud })?.isOnline ?? false
+        let isAllHostsView = (store.selectedHostScope == .allHosts && concreteDevices.count > 1)
+        var detail = makeSessionSnapshot(
+            summary: summary,
+            store: store,
+            devices: concreteDevices,
+            activeDevice: activeDevice,
+            phoneOnline: phoneOnline,
+            cloudDeviceOnline: cloudDeviceOnline,
+            showHostPrefixInAllHosts: isAllHostsView,
+            includeRichDetails: true
+        )
+        detail.hasHydratedDetails = true
+        return WatchConnectivityCodec.compactSessionDetailForWire(detail)
+    }
+
+    private static func makeSessionSnapshot(
+        summary: CascadeSummary,
+        store: AntigravitySessionStore,
+        devices: [WatchDeviceSnapshot],
+        activeDevice: WatchDeviceSnapshot,
+        phoneOnline: Bool,
+        cloudDeviceOnline: Bool,
+        showHostPrefixInAllHosts: Bool,
+        includeRichDetails: Bool
+    ) -> WatchSessionSnapshot {
+        let steps = store.stepsByCascadeId[summary.cascadeId] ?? []
+        let extraWaitingSteps = store.pendingSubagentWaitingSteps(for: summary.cascadeId)
+        let status = mapStatus(summary.status)
+
+        let fallbackLocalHost = devices.first(where: { $0.kind != .cloud && $0.kind != .allHosts })
+        let fallbackHostName = activeDevice.kind == .allHosts
+            ? (fallbackLocalHost?.name ?? store.activeHost.hostname)
+            : activeDevice.name
+        let sessionHostName = summary.isCloud ? "Cloud" : (summary.originHostName ?? fallbackHostName)
+        let approval = extractPendingApproval(
+            summary: summary,
+            steps: steps,
+            extraWaitingSteps: extraWaitingSteps,
+            hostName: sessionHostName
+        )
+        let sessionHostOnline: Bool = {
+            guard phoneOnline else { return false }
+            if summary.isCloud {
+                return cloudDeviceOnline
+            }
+            if let matched = devices.first(where: {
+                ($0.id == summary.originInstanceUuid) || ($0.name.caseInsensitiveCompare(sessionHostName) == .orderedSame)
+            }) {
+                return matched.isOnline
+            }
+            if activeDevice.kind == .allHosts {
+                return fallbackLocalHost?.isOnline ?? store.activeHost.isOnline
+            }
+            return activeDevice.isOnline
+        }()
+
+        let recentMessages: [WatchChatBubbleItem]
+        let artifactSummary: WatchArtifactSummarySnapshot?
+        let changes: WatchChangesSnapshot?
+        let hasHydratedDetails: Bool
+
+        if includeRichDetails {
             let failedSend = store.lastFailedSendByCascadeId[summary.cascadeId]
             let isRetryingOutbox = store.retryingOutboxByCascadeId[summary.cascadeId] != nil
             let queuedReason: String = !phoneOnline ? "No network" : "\(sessionHostName) offline"
-            let recentMessages = extractRecentMessages(
+            recentMessages = extractRecentMessages(
                 from: steps,
                 fallbackPreview: summary.lastMessagePreview,
                 failedSendText: failedSend?.message,
                 isRetryingOutbox: isRetryingOutbox,
                 queuedReason: queuedReason
             )
-            let artifactSummary: WatchArtifactSummarySnapshot? = {
+            artifactSummary = {
                 if summary.cascadeId == store.activeCascadeId,
                    let artifact = store.activeArtifacts.first(where: { $0.kind == .implementationPlan && $0.requestFeedback })
                     ?? store.activeArtifacts.first(where: { $0.kind == .walkthrough })
@@ -2373,8 +2595,7 @@ public enum WatchCompanionProjector {
                 }
                 return nil
             }()
-
-            let changes: WatchChangesSnapshot? = {
+            changes = {
                 if summary.cascadeId == store.activeCascadeId, !store.activeTurnDiffs.isEmpty {
                     return WatchDiffTriageEngine.buildChangesSnapshot(from: store.activeTurnDiffs)
                 }
@@ -2392,57 +2613,51 @@ public enum WatchCompanionProjector {
                 }
                 return nil
             }()
-
-            let subtitle: String = {
-                switch status {
-                case .waitingApproval:
-                    return summary.pendingInteractionTitle ?? "Approve command"
-                case .running:
-                    let prefix = summary.isCloud ? "Cloud · " : ""
-                    return "\(prefix)\(max(1, summary.currentStepIndex)) of \(max(summary.currentStepIndex, summary.totalSteps))"
-                case .done:
-                    return "Done"
-                case .error:
-                    return "Needs attention"
-                case .idle:
-                    return summary.statusSubtitle.isEmpty ? "Ready" : summary.statusSubtitle
-                }
-            }()
-
-            projectedSessions.append(
-                WatchSessionSnapshot(
-                    cascadeId: summary.cascadeId,
-                    title: summary.title,
-                    status: status,
-                    isCloud: summary.isCloud,
-                    currentStepIndex: summary.currentStepIndex,
-                    totalSteps: summary.totalSteps,
-                    statusSubtitle: subtitle,
-                    additions: summary.totalAdditions,
-                    deletions: summary.totalDeletions,
-                    hasUnread: summary.isUnread,
-                    hostName: sessionHostName,
-                    hostOnline: sessionHostOnline,
-                    recentMessages: recentMessages,
-                    artifactSummary: artifactSummary,
-                    changes: changes,
-                    pendingApproval: approval
-                )
-            )
+            // If iPhone hasn't loaded steps into memory yet for a non-empty conversation,
+            // leave `hasHydratedDetails = false` so tapping it on Watch triggers on-demand hydration.
+            hasHydratedDetails = !steps.isEmpty || summary.stepCount == 0 || !recentMessages.isEmpty
+        } else {
+            recentMessages = []
+            artifactSummary = nil
+            changes = nil
+            hasHydratedDetails = false
         }
 
-        return WatchCompanionSnapshot(
-            generatedAt: Date(),
-            activeDeviceId: activeDevice.id,
-            activeDeviceName: activeDevice.name,
-            activeDeviceKind: activeDevice.kind,
-            activeDeviceOnline: activeDevice.isOnline,
-            phoneOnline: phoneOnline,
-            devices: devices,
-            sessions: projectedSessions,
-            activeApproval: firstPendingApproval,
-            preferredLanguageCode: store.appearancePreferences.language.rawValue,
-            queuedMessageStatuses: queuedMessageStatuses
+        let subtitle: String = {
+            switch status {
+            case .waitingApproval:
+                return summary.pendingInteractionTitle ?? "Approve command"
+            case .running:
+                let showHostPrefix = summary.isCloud || showHostPrefixInAllHosts
+                let prefix = showHostPrefix ? "\(sessionHostName) · " : ""
+                return "\(prefix)\(max(1, summary.currentStepIndex)) of \(max(summary.currentStepIndex, summary.totalSteps))"
+            case .done:
+                return "Done"
+            case .error:
+                return "Needs attention"
+            case .idle:
+                return summary.statusSubtitle.isEmpty ? "Ready" : summary.statusSubtitle
+            }
+        }()
+
+        return WatchSessionSnapshot(
+            cascadeId: summary.cascadeId,
+            title: summary.title,
+            status: status,
+            isCloud: summary.isCloud,
+            currentStepIndex: summary.currentStepIndex,
+            totalSteps: summary.totalSteps,
+            statusSubtitle: subtitle,
+            additions: summary.totalAdditions,
+            deletions: summary.totalDeletions,
+            hasUnread: summary.isUnread,
+            hostName: sessionHostName,
+            hostOnline: sessionHostOnline,
+            recentMessages: recentMessages,
+            artifactSummary: artifactSummary,
+            changes: changes,
+            pendingApproval: approval,
+            hasHydratedDetails: hasHydratedDetails
         )
     }
 
@@ -2468,35 +2683,76 @@ public enum WatchCompanionProjector {
 
     private static func extractPendingApproval(
         summary: CascadeSummary,
-        steps: [CascadeStep]
+        steps: [CascadeStep],
+        extraWaitingSteps: [CascadeStep] = [],
+        hostName: String? = nil
     ) -> WatchPendingApproval? {
-        guard summary.status == .waiting || summary.status == .blocked else { return nil }
-        let waitingStep = steps.last(where: { $0.status == .waiting || $0.status == .blocked })
+        let hasWaitingStatus = summary.status == .waiting || summary.status == .blocked
+        let waitingStep = steps.last(where: { $0.isWaitingForUser })
+            ?? steps.last(where: { $0.status == .waiting || $0.status == .blocked })
+            ?? extraWaitingSteps.last(where: { $0.isWaitingForUser || $0.status == .waiting || $0.status == .blocked })
+            ?? summary.pendingWaitingSteps.last(where: { $0.isWaitingForUser || $0.status == .waiting || $0.status == .blocked })
+            ?? summary.pendingWaitingSteps.last
+        guard hasWaitingStatus || waitingStep != nil else { return nil }
         let req = waitingStep?.effectiveRequestedInteraction
-        let cmdCandidates: [String?] = [
+        let wholeCommand: String? = [
             waitingStep?.runCommand?.proposedCommandLine,
-            waitingStep?.runCommand?.commandLine,
-            req?.permission.map { "\($0.action)(\($0.target))" },
-            req?.filePermission?.absolutePathUri,
-            req?.mcpToolName,
-            req?.askQuestion?.question,
-            req?.rawSummary,
-            summary.pendingInteractionTitle
+            waitingStep?.runCommand?.commandLine
         ]
-        let command = cmdCandidates.compactMap { $0 }.first(where: { !$0.isEmpty }) ?? "Approve pending action"
+        .compactMap { $0 }
+        .first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+
+        let isWholeCommand: Bool
+        let command: String
+        if let wholeCommand {
+            isWholeCommand = true
+            command = wholeCommand
+        } else {
+            isWholeCommand = false
+            let fallbackCandidates: [String?] = [
+                req?.permission.map { "\($0.action)(\($0.target))" },
+                req?.filePermission?.absolutePathUri,
+                req?.mcpToolName,
+                req?.askQuestion?.question,
+                req?.rawSummary,
+                summary.pendingInteractionTitle
+            ]
+            command = fallbackCandidates
+                .compactMap { $0 }
+                .first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+                ?? "Approve pending action"
+        }
+
+        let promptTitle: String = {
+            if isWholeCommand {
+                return "Run this command?"
+            }
+            if let desc = req?.permission?.actionDescription?.trimmingCharacters(in: .whitespacesAndNewlines), !desc.isEmpty {
+                return desc
+            }
+            if req?.askQuestion != nil {
+                return "Question for you"
+            }
+            return "Approval required"
+        }()
+
         let cwd = waitingStep?.runCommand?.cwd.trimmingCharacters(in: .whitespacesAndNewlines)
         let detail = req?.rawSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
             ?? summary.pendingInteractionTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedHost = hostName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedStepIndex = waitingStep?.stepIndex ?? max(1, summary.currentStepIndex)
         return WatchPendingApproval(
             cascadeId: summary.cascadeId,
             cascadeTitle: summary.title,
-            stepIndex: waitingStep?.stepIndex ?? max(1, summary.currentStepIndex),
-            totalSteps: max(summary.totalSteps, waitingStep?.stepIndex ?? 1),
-            promptTitle: "Run this command?",
+            stepIndex: resolvedStepIndex,
+            totalSteps: max(summary.totalSteps, resolvedStepIndex),
+            promptTitle: promptTitle,
             commandLine: command,
             relativeTimeLabel: summary.relativeTimeLabel.isEmpty ? "now" : summary.relativeTimeLabel,
             workingDirectory: (cwd?.isEmpty == false ? cwd : nil),
-            detailSummary: (detail?.isEmpty == false ? detail : nil)
+            detailSummary: (detail?.isEmpty == false ? detail : nil),
+            isWholeCommand: isWholeCommand,
+            hostName: (trimmedHost?.isEmpty == false ? trimmedHost : nil)
         )
     }
 

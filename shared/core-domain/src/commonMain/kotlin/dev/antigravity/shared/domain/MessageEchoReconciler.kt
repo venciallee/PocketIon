@@ -79,8 +79,9 @@ public object MessageEchoReconciler {
         text.orEmpty()
             .trim()
             .lines()
-            .joinToString(" ") { it.trim() }
-            .trim()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString(" ")
             .lowercase()
 
     public fun isSyntheticAttachmentPrompt(normalized: String): Boolean =

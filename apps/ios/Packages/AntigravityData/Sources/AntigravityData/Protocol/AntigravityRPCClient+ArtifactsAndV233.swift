@@ -2767,7 +2767,7 @@ extension AntigravityRPCClient {
         let now = Date()
         if !forceRefresh,
            let cached = readDirDirectoryCache[cacheKey],
-           now.timeIntervalSince(cached.fetchedAt) < 30.0 {
+           now.timeIntervalSince(cached.fetchedAt) < 120.0 {
             return WorkspaceFileSearchResult(files: cached.items)
         }
 
@@ -2872,16 +2872,31 @@ extension AntigravityRPCClient {
 
         let cacheKey = "\(hostKey)|\(workspacePath.lowercased())"
         let now = Date()
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let rootDirCacheKey = "\(hostKey)|\(workspacePath.lowercased())|\(workspacePath.lowercased())"
         let baseItems: [WorkspaceFileSearchItem]
         if let cached = readDirWorkspaceFileCache[cacheKey], now.timeIntervalSince(cached.fetchedAt) < 60.0 {
             baseItems = cached.items
         } else {
-            guard let rootEntries = await fetchReadDirMentionEntries(
-                dirPath: workspacePath,
-                workspaceRootPath: workspacePath,
-                instanceUuidOverride: instanceUuidOverride
-            ) else {
-                return nil
+            let rootEntries: [WorkspaceFileSearchItem]
+            if let cachedRoot = readDirDirectoryCache[rootDirCacheKey],
+               now.timeIntervalSince(cachedRoot.fetchedAt) < 120.0 {
+                rootEntries = cachedRoot.items
+            } else {
+                guard let fetchedRoot = await fetchReadDirMentionEntries(
+                    dirPath: workspacePath,
+                    workspaceRootPath: workspacePath,
+                    instanceUuidOverride: instanceUuidOverride
+                ) else {
+                    return nil
+                }
+                if readDirDirectoryCache.count >= 64,
+                   readDirDirectoryCache[rootDirCacheKey] == nil,
+                   let firstKey = readDirDirectoryCache.keys.first {
+                    readDirDirectoryCache.removeValue(forKey: firstKey)
+                }
+                readDirDirectoryCache[rootDirCacheKey] = ReadDirWorkspaceFileCacheEntry(items: fetchedRoot, fetchedAt: Date())
+                rootEntries = fetchedRoot
             }
             var seen = Set<String>()
             var collected: [WorkspaceFileSearchItem] = []
@@ -2890,36 +2905,53 @@ extension AntigravityRPCClient {
                     collected.append(item)
                 }
             }
-            let subdirs = rootEntries.filter { item in
-                let trimmedName = item.displayName.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
-                return item.isDirectory
-                    && !item.displayName.hasPrefix(".")
-                    && !Self.readDirIgnoredDirs.contains(trimmedName)
-            }.prefix(12)
-            if !subdirs.isEmpty && collected.count < 400 {
-                let childBatches = await withTaskGroup(of: [WorkspaceFileSearchItem].self) { group in
-                    for dir in subdirs {
-                        var dirPath = RemoteFolderPathUtils.fileUriToPath(dir.uri)
-                        while dirPath.count > 1 && dirPath.hasSuffix("/") { dirPath.removeLast() }
-                        group.addTask { [dirPath] in
-                            await self.fetchReadDirMentionEntries(
-                                dirPath: dirPath,
-                                workspaceRootPath: workspacePath,
-                                instanceUuidOverride: instanceUuidOverride
-                            ) ?? []
+            if !q.isEmpty && collected.count < 400 {
+                let subdirs = rootEntries.filter { item in
+                    let trimmedName = item.displayName.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+                    return item.isDirectory
+                        && !item.displayName.hasPrefix(".")
+                        && !Self.readDirIgnoredDirs.contains(trimmedName)
+                }.prefix(6)
+                if !subdirs.isEmpty {
+                    let childBatches = await withTaskGroup(of: (String, [WorkspaceFileSearchItem]).self) { group in
+                        for dir in subdirs {
+                            var dirPath = RemoteFolderPathUtils.fileUriToPath(dir.uri)
+                            while dirPath.count > 1 && dirPath.hasSuffix("/") { dirPath.removeLast() }
+                            let childKey = "\(hostKey)|\(dirPath.lowercased())|\(workspacePath.lowercased())"
+                            if let cachedChild = readDirDirectoryCache[childKey],
+                               now.timeIntervalSince(cachedChild.fetchedAt) < 120.0 {
+                                group.addTask { (childKey, cachedChild.items) }
+                            } else {
+                                group.addTask { [dirPath, childKey] in
+                                    let fetched = await self.fetchReadDirMentionEntries(
+                                        dirPath: dirPath,
+                                        workspaceRootPath: workspacePath,
+                                        instanceUuidOverride: instanceUuidOverride
+                                    ) ?? []
+                                    return (childKey, fetched)
+                                }
+                            }
                         }
+                        var batches: [(String, [WorkspaceFileSearchItem])] = []
+                        for await batch in group {
+                            batches.append(batch)
+                        }
+                        return batches
                     }
-                    var batches: [[WorkspaceFileSearchItem]] = []
-                    for await batch in group {
-                        batches.append(batch)
-                    }
-                    return batches
-                }
-                for batch in childBatches {
-                    for item in batch {
-                        if collected.count >= 400 { break }
-                        if seen.insert(item.path.lowercased()).inserted {
-                            collected.append(item)
+                    for (childKey, batch) in childBatches {
+                        if !batch.isEmpty {
+                            if readDirDirectoryCache.count >= 64,
+                               readDirDirectoryCache[childKey] == nil,
+                               let firstKey = readDirDirectoryCache.keys.first {
+                                readDirDirectoryCache.removeValue(forKey: firstKey)
+                            }
+                            readDirDirectoryCache[childKey] = ReadDirWorkspaceFileCacheEntry(items: batch, fetchedAt: Date())
+                        }
+                        for item in batch {
+                            if collected.count >= 400 { break }
+                            if seen.insert(item.path.lowercased()).inserted {
+                                collected.append(item)
+                            }
                         }
                     }
                 }
@@ -2931,7 +2963,6 @@ extension AntigravityRPCClient {
             baseItems = collected
         }
 
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if q.isEmpty {
             return Array(baseItems.prefix(limit))
         }
@@ -2939,7 +2970,7 @@ extension AntigravityRPCClient {
         let rootSuffix = "|\(workspacePath.lowercased())"
         let extraBrowsedItems = readDirDirectoryCache.compactMap { key, entry -> [WorkspaceFileSearchItem]? in
             guard key.hasPrefix(hostPrefix), key.hasSuffix(rootSuffix),
-                  now.timeIntervalSince(entry.fetchedAt) < 60.0 else { return nil }
+                  now.timeIntervalSince(entry.fetchedAt) < 120.0 else { return nil }
             return entry.items
         }.flatMap { $0 }
         let allItems: [WorkspaceFileSearchItem]

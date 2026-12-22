@@ -4015,6 +4015,7 @@ public struct ComposerAttachmentChip: Codable, Sendable, Equatable, Identifiable
         case videoClip
         case codeQuote
         case pluginMention
+        case pastedText
 
         public static var unknownFallback: Kind { .genericFile }
     }
@@ -4026,6 +4027,38 @@ public struct ComposerAttachmentChip: Codable, Sendable, Equatable, Identifiable
     public var mimeType: String?
     public var byteSize: Int?
     public var inlineBase64Data: String?
+
+    public var isPastedText: Bool {
+        kind == .pastedText
+    }
+
+    /// Decodes UTF-8 pasted text stored in `inlineBase64Data` when `kind == .pastedText`.
+    public var decodedPastedText: String? {
+        guard kind == .pastedText,
+              let payload = inlineBase64Data,
+              !payload.isEmpty,
+              let data = Data(base64Encoded: payload, options: .ignoreUnknownCharacters) else {
+            return nil
+        }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// Creates a `ComposerAttachmentChip` representing a long pasted text card.
+    public static func pastedText(
+        id: String = "paste-\(UUID().uuidString.lowercased())",
+        text: String
+    ) -> ComposerAttachmentChip {
+        let data = Data(text.utf8)
+        return ComposerAttachmentChip(
+            id: id,
+            kind: .pastedText,
+            label: LongText.title(text),
+            targetUri: "pasted-text://\(id)",
+            mimeType: "text/plain",
+            byteSize: data.count,
+            inlineBase64Data: data.base64EncodedString()
+        )
+    }
 
     public init(
         id: String = UUID().uuidString,

@@ -967,4 +967,124 @@ class UnifiedSchedulerAndBackpressureTest {
             ConnectionPowerPolicy.enableSpeculativePreload = prevFlag
         }
     }
+
+    @Test
+    fun nativeInteractiveP1ReadBypassesMetadataStarvationAndP4WaitNeverPoisonsCongestion() = runTest {
+        var nowMs = 500_000L
+        val scheduler = UnifiedTaskNetworkScheduler(
+            clockMs = { nowMs },
+            config = SchedulerBudgetConfig(agePromotionIntervalMs = 1_500L),
+            initialTier = NetworkQualityTier.EXCELLENT_WIFI,
+        )
+
+        // Degrade mac-a to ordinaryReadConcurrencyCap == 1.
+        val degraded = scheduler.updateHostCongestionSignals(
+            hostKey = "desktop:mac-a",
+            signals = CongestionSignals(controlRttMs = 2_800L, timeoutRate = 0.5),
+            nowMs = nowMs,
+        )
+        assertEquals(1, degraded.ordinaryReadConcurrencyCap)
+
+        // 1. Slow P4 metadata RPC (e.g. GetSlashCommands / ReadProject) occupies the 1 base slot.
+        val slowMetaStarted = CompletableDeferred<Unit>()
+        val releaseSlowMeta = CompletableDeferred<Unit>()
+        val slowMetaJob = async {
+            scheduler.execute(
+                ScheduledTaskDescriptor(
+                    intent = SchedulerTaskIntent.LIST_OR_PROJECT_METADATA,
+                    rpcMethod = "GetSlashCommands",
+                    hostKey = "desktop:mac-a",
+                ),
+            ) {
+                slowMetaStarted.complete(Unit)
+                releaseSlowMeta.await()
+            }
+        }
+        slowMetaStarted.await()
+
+        // 2. Another P4 metadata RPC queues behind it and ages +5s (promoting P4 -> P1).
+        val queuedMetaStarted = CompletableDeferred<Unit>()
+        val queuedMetaJob = async {
+            scheduler.execute(
+                ScheduledTaskDescriptor(
+                    intent = SchedulerTaskIntent.LIST_OR_PROJECT_METADATA,
+                    rpcMethod = "ReadProject",
+                    hostKey = "desktop:mac-a",
+                ),
+            ) { permit ->
+                queuedMetaStarted.complete(Unit)
+                permit
+            }
+        }
+        yield()
+        nowMs += 5_000L
+
+        // 3. P4 metadata waiting 5s in queue MUST NOT poison host congestion back into SEVERE when RTT is healthy.
+        val healthyCheck = scheduler.updateHostCongestionSignals(
+            hostKey = "desktop:mac-a",
+            signals = CongestionSignals(controlRttMs = 120L, isTunnelDegraded = false),
+            nowMs = nowMs,
+        )
+        assertEquals(
+            CongestionLevel.NONE,
+            healthyCheck.congestionLevel,
+            "Queued P4 metadata must never trap a healthy link in SEVERE congestion",
+        )
+
+        // 4. User taps Add Context -> Files (native P1 ReadDir): must acquire +1 fast-lane headroom immediately
+        //    with queueWaitMs == 0ms, never blocked behind the in-flight slow metadata RPC!
+        val fastReadStarted = CompletableDeferred<Unit>()
+        val releaseFastRead = CompletableDeferred<Unit>()
+        val fastReadJob = async {
+            scheduler.execute(
+                ScheduledTaskDescriptor(
+                    intent = SchedulerTaskIntent.OPEN_CHAT_FIRST_SCREEN,
+                    rpcMethod = "ReadDir",
+                    hostKey = "desktop:mac-a",
+                    priority = SchedulerPriority.P1_ACTIVE_CHAT,
+                ),
+            ) { permit ->
+                fastReadStarted.complete(Unit)
+                releaseFastRead.await()
+                permit
+            }
+        }
+        fastReadStarted.await()
+
+        // 5. While both base + fast-lane slots are occupied, enqueue a second native P1 ReadDir.
+        //    When a slot frees up, native P1 MUST preempt the older age-promoted P4 ReadProject!
+        val dispatchOrder = mutableListOf<String>()
+        val secondFastReadJob = async {
+            scheduler.execute(
+                ScheduledTaskDescriptor(
+                    intent = SchedulerTaskIntent.OPEN_CHAT_FIRST_SCREEN,
+                    rpcMethod = "ReadDir",
+                    hostKey = "desktop:mac-a",
+                    priority = SchedulerPriority.P1_ACTIVE_CHAT,
+                ),
+            ) { permit ->
+                dispatchOrder.add("native-p1-readdir")
+                permit
+            }
+        }
+        yield()
+
+        releaseFastRead.complete(Unit)
+        val fastReadPermit = fastReadJob.await()
+        assertEquals(0L, fastReadPermit.queueWaitMs, "First native P1 ReadDir must bypass in-flight slow P4 metadata with 0ms wait")
+        secondFastReadJob.await()
+        assertFalse(queuedMetaStarted.isCompleted, "Queued P4 metadata must stay behind base cap while slow P4 still holds slot")
+
+        releaseSlowMeta.complete(Unit)
+        slowMetaJob.await()
+        val queuedMetaPermit = queuedMetaJob.await()
+        dispatchOrder.add("promoted-p4-readproject")
+
+        assertTrue(queuedMetaPermit.wasAgePromoted)
+        assertEquals(
+            listOf("native-p1-readdir", "promoted-p4-readproject"),
+            dispatchOrder,
+            "Native interactive P1 ReadDir must always preempt older age-promoted P4 metadata",
+        )
+    }
 }

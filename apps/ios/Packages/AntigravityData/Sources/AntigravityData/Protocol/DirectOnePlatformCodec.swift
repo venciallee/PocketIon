@@ -1522,7 +1522,10 @@ public enum DirectOnePlatformCodec: Sendable {
             ? encodeConfigOverrides(modelId: modelId, isModelAlias: isModelAlias, permissionPreset: permissionPreset)
             : Data()
         var w = ProtoWriter()
-        w.writeStringField(2, initialPrompt)
+        let pastedTexts = attachments.compactMap(\.decodedPastedText)
+        let assembled = LongText.assemblePrompt(typedText: initialPrompt, pastedTexts: pastedTexts)
+        let effectiveInitialPrompt = assembled.hasPastedTexts ? assembled.fullPromptText : initialPrompt
+        w.writeStringField(2, effectiveInitialPrompt)
         for uri in workspaceUris {
             if let cleaned = ProtobufStepCodec.sanitizeDirectCloudWorkspaceUri(uri) {
                 w.writeStringField(4, cleaned)
@@ -1560,9 +1563,12 @@ public enum DirectOnePlatformCodec: Sendable {
         let cfg = includeConfigOverrides
             ? encodeConfigOverrides(modelId: modelId, isModelAlias: isModelAlias, permissionPreset: nil)
             : Data()
+        let pastedTexts = attachments.compactMap(\.decodedPastedText)
+        let assembled = LongText.assemblePrompt(typedText: messageText, pastedTexts: pastedTexts)
+        let effectiveMessageText = assembled.hasPastedTexts ? assembled.fullPromptText : messageText
         var w = ProtoWriter()
         w.writeStringField(1, cascadeId)
-        w.writeStringField(2, messageText)
+        w.writeStringField(2, effectiveMessageText)
         for item in encodeTextAndScopeItems(messageText: messageText, attachments: attachments) {
             w.writeMessageField(4, item)
         }
@@ -1616,12 +1622,20 @@ public enum DirectOnePlatformCodec: Sendable {
         messageText: String,
         attachments: [ComposerAttachmentChip]
     ) -> [Data] {
-        let nonMedia = attachments.filter { ($0.inlineBase64Data ?? "").isEmpty }
-        guard !nonMedia.isEmpty else { return [] }
+        let pastedTexts = attachments.compactMap(\.decodedPastedText)
+        let nonMedia = attachments.filter { !$0.isPastedText && ($0.inlineBase64Data ?? "").isEmpty }
+        guard !pastedTexts.isEmpty || !nonMedia.isEmpty else { return [] }
+        let assembled = LongText.assemblePrompt(typedText: messageText, pastedTexts: pastedTexts)
         var out: [Data] = []
-        if !messageText.isEmpty {
+        for pastedItem in assembled.pastedTextItems {
             var tw = ProtoWriter()
-            tw.writeStringField(1, messageText)
+            tw.writeStringField(1, pastedItem)
+            out.append(tw.data)
+        }
+        let typedItemText = assembled.hasPastedTexts ? assembled.typedText : messageText
+        if !typedItemText.isEmpty {
+            var tw = ProtoWriter()
+            tw.writeStringField(1, typedItemText)
             out.append(tw.data)
         }
         for chip in nonMedia {
@@ -1670,6 +1684,7 @@ public enum DirectOnePlatformCodec: Sendable {
     private static func encodeInlineMedia(attachments: [ComposerAttachmentChip]) -> [Data] {
         var out: [Data] = []
         for chip in attachments {
+            if chip.isPastedText { continue }
             guard let b64 = chip.inlineBase64Data, !b64.isEmpty,
                   let rawBytes = CloudRelayJSPBCodec.decodeBase64Flexible(b64),
                   !rawBytes.isEmpty else {

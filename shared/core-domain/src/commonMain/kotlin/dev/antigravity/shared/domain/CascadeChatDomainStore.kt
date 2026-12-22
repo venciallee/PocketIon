@@ -18,6 +18,7 @@ import dev.antigravity.shared.model.CreateWorktreeResult
 import dev.antigravity.shared.model.ForkConversationResult
 import dev.antigravity.shared.model.ForkConversationTarget
 import dev.antigravity.shared.model.InteractionDecision
+import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.MessageFeedbackKind
 import dev.antigravity.shared.model.MessageIdentity
@@ -1678,11 +1679,14 @@ public class CascadeChatDomainStore(
                         if (existingPending.any { it.clientMessageId == failedClientId || it.step.stepIndex == protectedStep.stepIndex }) {
                             prev
                         } else {
+                            val failedPasted = failed.attachments.mapNotNull { it.decodedPastedText() }
+                            val failedAssembled = LongText.assemblePrompt(typedText = failed.message, pastedTexts = failedPasted)
+                            val failedFull = if (failedAssembled.hasPastedTexts) failedAssembled.fullPromptText else failed.message
                             prev + (cid to (existingPending + PendingMessageRecord(
                                 identity = identity,
                                 baselineMaxStepIndex = baselineIdx,
                                 preExistingUserStepIndices = preExisting,
-                                normalizedPrompt = normalizeOptimisticPrompt(failed.message),
+                                normalizedPrompt = normalizeOptimisticPrompt(failedFull),
                                 attachmentSignature = AttachmentMatchSignature.fromStep(protectedStep),
                                 isBrandNewSession = failed.isOptimisticDraft || isOptimisticLocalDraftId(cid),
                                 deliveryState = failed.deliveryState,
@@ -2307,8 +2311,19 @@ public class CascadeChatDomainStore(
         var revertedHome = ""
         var revertedDrafts: Map<String, String> = emptyMap()
         var shouldPersistRevertedDraft = false
+        var appliedDraftText: String? = null
         _state.update { prev ->
-            val nextDraftText = restoredDraftText ?: prev.draftInputText
+            val nextDraftText = if (restoredDraftText != null) {
+                val restoredClean = restoredDraftText.trim()
+                when {
+                    restoredClean.isEmpty() -> prev.draftInputText
+                    prev.draftInputText.isBlank() -> restoredClean
+                    else -> "${prev.draftInputText}\n$restoredClean"
+                }
+            } else {
+                prev.draftInputText
+            }
+            appliedDraftText = nextDraftText
             val updatedDrafts = if (restoredDraftText != null && targetDraftKey.isNotEmpty()) {
                 updateConversationDraftMap(prev.draftsByCascadeId, targetDraftKey, nextDraftText)
             } else {
@@ -2353,7 +2368,7 @@ public class CascadeChatDomainStore(
                 var rollbackDrafts: Map<String, String> = emptyMap()
                 var shouldPersistRollback = false
                 _state.update { prev ->
-                    val shouldRestoreDraft = restoredDraftText != null && prev.draftInputText == restoredDraftText
+                    val shouldRestoreDraft = restoredDraftText != null && prev.draftInputText == appliedDraftText
                     val nextDraft = if (shouldRestoreDraft) previousDraft else prev.draftInputText
                     val updatedDrafts = if (shouldRestoreDraft && targetDraftKey.isNotEmpty()) {
                         updateConversationDraftMap(prev.draftsByCascadeId, targetDraftKey, nextDraft)
@@ -4609,9 +4624,15 @@ public class CascadeChatDomainStore(
         if (trimmed.isEmpty() && attachments.isEmpty()) {
             return SendMessageOutcome(cascadeId, dispatchedLive = false, queuedInOutbox = false)
         }
-        val effectiveMessage = trimmed.ifEmpty {
-            "Inspect attached context: ${attachments.joinToString(", ") { it.label }}"
+        val pastedTexts = attachments.mapNotNull { it.decodedPastedText() }
+        val assembledPrompt = LongText.assemblePrompt(typedText = trimmed, pastedTexts = pastedTexts)
+        val effectiveMessage = when {
+            assembledPrompt.hasPastedTexts -> assembledPrompt.fullPromptText
+            trimmed.isNotEmpty() -> trimmed
+            else -> "Inspect attached context: ${attachments.joinToString(", ") { it.label }}"
         }
+        val wireMessageText = if (assembledPrompt.hasPastedTexts) assembledPrompt.typedText else effectiveMessage
+        val optimisticUserInputItems = if (assembledPrompt.hasPastedTexts) assembledPrompt.orderedTextItems else emptyList()
 
         var targetCascadeId = cascadeId.ifBlank { _state.value.activeCascadeId }
         invalidateFreshness(targetCascadeId)
@@ -4694,7 +4715,8 @@ public class CascadeChatDomainStore(
             status = CortexStepStatus.DONE,
             createdAtEpochMs = nowMs,
             userInput = effectiveMessage,
-            attachedMentions = attachments.map { it.label },
+            userInputItems = optimisticUserInputItems,
+            attachedMentions = attachments.filter { !it.isPastedText }.map { it.label },
             attachedMedia = optimisticMedia,
             isQueuedInOutbox = !isOfflineVerification && (!isDeviceNetworkReachable || (client == null && resolveClient == null)),
             deliveryStrategy = deliveryStrategy,
@@ -4863,7 +4885,7 @@ public class CascadeChatDomainStore(
                 id = "outbox-${currentTimeMillis()}-${Random.nextInt(1000, 9999)}",
                 cascadeId = targetCascadeId,
                 kind = OutboxPayloadKind.USER_MESSAGE,
-                messageText = effectiveMessage,
+                messageText = wireMessageText,
                 stepIndex = nextStepIndex,
                 workspaceUri = workspaceUri,
                 attachments = attachments,
@@ -5045,7 +5067,7 @@ public class CascadeChatDomainStore(
                         val atomicCreatedId = if (isCloud) {
                             resolvedClient.tryStartAndSendDirectCloudCascade(
                                 workspaceUri = workspaceUri,
-                                message = effectiveMessage,
+                                message = wireMessageText,
                                 attachments = attachments,
                                 modelId = modelId,
                                 permissionPreset = permissionPreset,
@@ -5164,7 +5186,7 @@ public class CascadeChatDomainStore(
                 try {
                     resolvedClient.sendUserCascadeMessage(
                         cascadeId = cid,
-                        message = effectiveMessage,
+                        message = wireMessageText,
                         attachments = attachments,
                         modelId = modelId,
                         effort = effort,
@@ -5206,7 +5228,7 @@ public class CascadeChatDomainStore(
                         val atomicFreshId = if (isCloud) {
                             resolvedClient.tryStartAndSendDirectCloudCascade(
                                 workspaceUri = workspaceUri,
-                                message = effectiveMessage,
+                                message = wireMessageText,
                                 attachments = attachments,
                                 modelId = modelId,
                                 permissionPreset = permissionPreset,
@@ -5400,7 +5422,7 @@ public class CascadeChatDomainStore(
                 val failedRequest = FailedSendRequest(
                     cascadeId = targetCascadeId,
                     stepIndex = nextStepIndex,
-                    message = effectiveMessage,
+                    message = wireMessageText,
                     workspaceUri = workspaceUri,
                     attachments = attachments,
                     modelId = modelId,

@@ -562,6 +562,23 @@ public struct AddContextSheetView: View {
         }
         .antigravityLiquidGlassSheetSurface(isNativeSheet: isPresentedAsNativeSheet)
         .background(isPresentedAsNativeSheet ? Color.clear : AntigravityTheme.canvasObsidian)
+        .task(id: "prewarm|\(isCloudSession)|\(effectiveBrowseRootUri)|\(instanceUuidOverride ?? "")") {
+            guard !store.isVerificationMode,
+                  !isCloudSession,
+                  store.isLiveBackendConnected,
+                  liveWorkspaceDrilldown == nil else {
+                return
+            }
+            let resolvedRoot = effectiveBrowseRootUri
+            guard !resolvedRoot.isEmpty else { return }
+            _ = await store.browseWorkspaceDirectoryForMention(
+                directoryPath: "",
+                workspaceRootUri: resolvedRoot,
+                isCloudSession: false,
+                instanceUuidOverride: instanceUuidOverride,
+                forceRefresh: false
+            )
+        }
         .task(id: liveWorkspaceSearchTaskKey) {
             guard liveWorkspaceDrilldown != nil, !isCloudSession else {
                 isSearchingWorkspace = false

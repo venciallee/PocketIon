@@ -132,6 +132,29 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         lock.unlock()
     }
 
+    func seedExtraUnreadCompletedSessions(count: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        for idx in 1...max(1, count) {
+            let cid = "cid-extra-unread-\(idx)"
+            summariesMap[cid] = [
+                "summary": "Extra Unread Task \(idx)",
+                "stepCount": 2,
+                "status": "CASCADE_RUN_STATUS_DONE",
+                "lastModifiedTime": String(format: "2026-11-11T08:%02d:00.000000000Z", max(1, 45 - idx)),
+                "annotations": [
+                    "lastUserViewTime": "2026-11-11T08:00:00.000000Z"
+                ],
+                "workspaces": [
+                    [
+                        "workspaceFolderAbsoluteUri": "file:///Users/dev/sample_app_ai",
+                        "gitBranch": "main"
+                    ]
+                ]
+            ]
+        }
+    }
+
     func setHandshakePaused(_ paused: Bool) {
         handshakeCondition.lock()
         handshakePaused = paused
@@ -4365,11 +4388,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
     }
 
     /// Verifies that Agents Home displays the Unread section (`Unread · N` + `Mark all read`),
-    /// collapses it immediately when `Mark all read` is tapped with an Undo toast, and restores
-    /// the section when `Undo` is tapped.
+    /// opens the overflow sheet without duplicating `Mark all read`, collapses the section when
+    /// Home's `Mark all read` is tapped with an Undo toast, and restores it when `Undo` is tapped.
     func testHomeUnreadSectionMarkAllReadAndUndo() throws {
         let server = try EmbeddedDesktopMockServer()
         defer { server.stop() }
+        server.seedExtraUnreadCompletedSessions(count: 4)
 
         let app = launchLiveApp(serverPort: server.port)
         let unreadHeader = app.descendants(matching: .any)["home-unread-count"].firstMatch
@@ -4381,6 +4405,34 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(
             markAllReadButton.waitForExistence(timeout: 5),
             "Agents Home Unread section must expose btn-mark-all-read-home"
+        )
+
+        let overflowRow = app.descendants(matching: .any)["home-unread-overflow"].firstMatch
+        XCTAssertTrue(
+            overflowRow.waitForExistence(timeout: 5),
+            "Agents Home Unread section must show overflow disclosure when more than 3 unread items exist"
+        )
+        overflowRow.tap()
+
+        let unreadSheet = app.descendants(matching: .any)["home-unread-sheet"].firstMatch
+        XCTAssertTrue(
+            unreadSheet.waitForExistence(timeout: 5),
+            "Tapping home-unread-overflow must open home-unread-sheet"
+        )
+        XCTAssertFalse(
+            unreadSheet.buttons["Mark all read"].exists,
+            "Unread overflow sheet must not duplicate Home's Mark all read action"
+        )
+
+        let closeSheetButton = app.buttons["btn-close-unread-sheet"].firstMatch
+        XCTAssertTrue(
+            closeSheetButton.waitForExistence(timeout: 5),
+            "Unread overflow sheet must expose btn-close-unread-sheet"
+        )
+        closeSheetButton.tap()
+        XCTAssertTrue(
+            waitForNonExistence(unreadSheet, timeout: 5),
+            "Tapping btn-close-unread-sheet must dismiss home-unread-sheet"
         )
 
         markAllReadButton.tap()
@@ -4482,6 +4534,82 @@ final class AntigravityInteractiveUITests: XCTestCase {
             minYBeforeOpen,
             accuracy: 2.0,
             "Closing the long-text reading page must preserve exact chat scroll position"
+        )
+    }
+
+    /// Domain: Cascade Chat Composer — Long Paste Becomes Card, Remove, Edit Back to Field, and Send as Card.
+    func testLongPasteBecomesComposerCardEditRemoveAndSend() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+
+        let syntheticLines: [String] = ["Synthetic Deployment Checklist"] + (2...214).map { idx in
+            "Step \(idx): verify shard-\(idx) synthetic checksum ok"
+        }
+        let longPaste = syntheticLines.joined(separator: "\n")
+
+        let app = launchLiveApp(serverPort: server.port)
+        let row = app.descendants(matching: .any)["cid-sample-review"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 12), "Expected seeded conversation row on Home")
+        row.tap()
+
+        let input = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 10), "Expected composer text input in chat")
+
+        // 1. Paste 214 lines -> composer pasted-text card appears, field stays empty, Send is enabled.
+        UIPasteboard.general.string = longPaste
+        input.tap()
+        input.press(forDuration: 1.0)
+        let pasteMenu = app.menuItems["Paste"].firstMatch
+        if pasteMenu.waitForExistence(timeout: 3) {
+            pasteMenu.tap()
+        } else {
+            input.typeText(longPaste)
+        }
+
+        let composerCardPredicate = NSPredicate(format: "identifier BEGINSWITH %@", "composer-pasted-text-card-")
+        let composerCard = app.buttons.matching(composerCardPredicate).firstMatch
+        XCTAssertTrue(
+            composerCard.waitForExistence(timeout: 6),
+            "Pasting 214 lines must turn into a pasted-text card in the composer strip"
+        )
+        let sendButton = app.buttons[PocketIonAccessibilityID.Composer.send].firstMatch
+        XCTAssertTrue(sendButton.exists && sendButton.isEnabled, "Send must be enabled with only a pasted-text card")
+
+        // 2. Tap × removes the card.
+        let removePredicate = NSPredicate(format: "identifier BEGINSWITH %@", "composer-pasted-text-remove-")
+        let removeButton = app.buttons.matching(removePredicate).firstMatch
+        XCTAssertTrue(removeButton.waitForExistence(timeout: 4), "Expected × button on pasted-text card")
+        removeButton.tap()
+        XCTAssertTrue(waitForNonExistence(composerCard, timeout: 4), "Tapping × must remove the pasted-text card")
+
+        // 3. Paste again -> tap card -> tap Edit -> brings text back into field as plain text.
+        UIPasteboard.general.string = longPaste
+        input.tap()
+        input.press(forDuration: 1.0)
+        if pasteMenu.waitForExistence(timeout: 3) {
+            pasteMenu.tap()
+        } else {
+            input.typeText(longPaste)
+        }
+        XCTAssertTrue(composerCard.waitForExistence(timeout: 6), "Second long paste must create a card")
+        composerCard.tap()
+
+        let viewer = app.descendants(matching: .any)["sheet-long-text-viewer"].firstMatch
+        XCTAssertTrue(viewer.waitForExistence(timeout: 6), "Tapping composer card must open reading page")
+        let editButton = app.buttons["btn-long-text-edit"].firstMatch
+        XCTAssertTrue(editButton.waitForExistence(timeout: 4), "Composer reading page must expose Edit button")
+        editButton.tap()
+        XCTAssertTrue(waitForNonExistence(viewer, timeout: 6), "Tapping Edit must dismiss the reading page")
+        XCTAssertTrue(waitForNonExistence(composerCard, timeout: 4), "Edit must remove the card from the composer strip")
+
+        // 4. Send -> card appears in the conversation.
+        XCTAssertTrue(sendButton.isEnabled, "Send must remain enabled after Edit moves text back to field")
+        sendButton.tap()
+        let bubbleCardPredicate = NSPredicate(format: "identifier BEGINSWITH %@", "card-long-text-")
+        let bubbleCard = app.buttons.matching(bubbleCardPredicate).firstMatch
+        XCTAssertTrue(
+            bubbleCard.waitForExistence(timeout: 8),
+            "Sending a 214-line message must display a long-text card in the conversation"
         )
     }
 }

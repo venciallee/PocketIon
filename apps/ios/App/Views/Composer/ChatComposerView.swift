@@ -90,6 +90,7 @@ public struct ChatComposerView: View {
     @State private var isImportingMedia: Bool = false
     @State private var mediaErrorMessage: String? = nil
     @State private var imagePreviewPresentation: ImagePreviewPresentation? = nil
+    @State private var viewingPastedTextChip: ComposerAttachmentChip? = nil
     @State private var voiceManager = VoiceInputManager()
     @State private var voiceRecordingStartedAt: Date? = nil
     @State private var voiceBaselineDraft: String = ""
@@ -620,11 +621,22 @@ public struct ChatComposerView: View {
                         )
                     }
 
-                    // Context & Image Preview Chips Strip (Glass-on-glass r=15pt chips, Board 002 & 041)
-                    if (!attachedChipLabels.isEmpty || isImportingMedia) && !isVoiceActive {
+                    // Context, Image & Pasted-Text Cards Strip (Board 002, 041 & v2-ios-longtext-composer)
+                    if (!store.composerAttachments.isEmpty || !attachedChipLabels.isEmpty || isImportingMedia) && !isVoiceActive {
+                        let legacyLabels = attachedChipLabels.filter { label in
+                            !store.composerAttachments.contains(where: { $0.label == label })
+                        }
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: PocketIonSpacing.s8) {
-                                ForEach(attachedChipLabels, id: \.self) { label in
+                                ForEach(store.composerAttachments) { chip in
+                                    attachmentChipView(for: chip)
+                                        .transition(
+                                            reduceMotion
+                                                ? .opacity
+                                                : .scale(scale: chip.isPastedText ? 0.92 : 0.86).combined(with: .opacity)
+                                        )
+                                }
+                                ForEach(legacyLabels, id: \.self) { label in
                                     attachmentChipView(for: label)
                                         .transition(
                                             reduceMotion
@@ -650,6 +662,12 @@ public struct ChatComposerView: View {
                         .onTapGesture {
                             focusComposerInput()
                         }
+                        .animation(
+                            reduceMotion
+                                ? .easeInOut(duration: 0.2)
+                                : .spring(response: 0.35, dampingFraction: 0.86),
+                            value: store.composerAttachments.map(\.id)
+                        )
                         .animation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion), value: attachedChipLabels)
                     }
 
@@ -735,6 +753,37 @@ public struct ChatComposerView: View {
                                             previous: currentDraftText,
                                             updated: newValue
                                         ), trySelectHighlightedAutocomplete() {
+                                            return
+                                        }
+                                        if !voiceManager.isVoiceSessionUIActive,
+                                           let extraction = LongText.extractLongPaste(
+                                               previous: currentDraftText,
+                                               updated: newValue,
+                                               columns: LongText.defaultColumns,
+                                               limit: LongTextDeviceThreshold.lineLimit
+                                           ) {
+                                            let chip = ComposerAttachmentChip.pastedText(text: extraction.card.text)
+                                            withAnimation(
+                                                reduceMotion
+                                                    ? .easeInOut(duration: 0.2)
+                                                    : .spring(response: 0.35, dampingFraction: 0.86)
+                                            ) {
+                                                store.composerAttachments.append(chip)
+                                                if !attachedChipLabels.contains(chip.label) {
+                                                    attachedChipLabels.append(chip.label)
+                                                }
+                                            }
+                                            let targetRemaining = extraction.remainingText
+                                            if targetRemaining == currentDraftText {
+                                                setCurrentDraftText(targetRemaining + "\u{200B}")
+                                                Task { @MainActor in
+                                                    if currentDraftText == targetRemaining + "\u{200B}" {
+                                                        setCurrentDraftText(targetRemaining)
+                                                    }
+                                                }
+                                            } else {
+                                                setCurrentDraftText(targetRemaining)
+                                            }
                                             return
                                         }
                                         setCurrentDraftText(newValue)
@@ -1021,6 +1070,24 @@ public struct ChatComposerView: View {
                         store: store
                     )
                 }
+            Color.clear
+                .frame(width: 0, height: 0)
+                .fullScreenCover(item: $viewingPastedTextChip) { chip in
+                    let fullText = chip.decodedPastedText ?? ""
+                    let card = LongTextCard(
+                        index: 0,
+                        text: fullText,
+                        title: chip.label,
+                        size: LongText.size(fullText, lineThreshold: LongTextDeviceThreshold.lineLimit),
+                        layout: LongText.layout(fullText, monoLineThreshold: LongTextDeviceThreshold.lineLimit)
+                    )
+                    LongTextViewerView(
+                        card: card,
+                        store: store,
+                        onClose: { viewingPastedTextChip = nil },
+                        onEdit: { editPastedTextChipInComposer(chip) }
+                    )
+                }
             #else
             Color.clear
                 .frame(width: 0, height: 0)
@@ -1029,6 +1096,24 @@ public struct ChatComposerView: View {
                         items: presentation.items,
                         initialIndex: presentation.initialIndex,
                         store: store
+                    )
+                }
+            Color.clear
+                .frame(width: 0, height: 0)
+                .sheet(item: $viewingPastedTextChip) { chip in
+                    let fullText = chip.decodedPastedText ?? ""
+                    let card = LongTextCard(
+                        index: 0,
+                        text: fullText,
+                        title: chip.label,
+                        size: LongText.size(fullText, lineThreshold: LongTextDeviceThreshold.lineLimit),
+                        layout: LongText.layout(fullText, monoLineThreshold: LongTextDeviceThreshold.lineLimit)
+                    )
+                    LongTextViewerView(
+                        card: card,
+                        store: store,
+                        onClose: { viewingPastedTextChip = nil },
+                        onEdit: { editPastedTextChipInComposer(chip) }
                     )
                 }
             #endif
@@ -1385,6 +1470,105 @@ public struct ChatComposerView: View {
         return thumbImage
     }
     #endif
+
+    private func editPastedTextChipInComposer(_ chip: ComposerAttachmentChip) {
+        let fullText = chip.decodedPastedText ?? ""
+        viewingPastedTextChip = nil
+        withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
+            store.composerAttachments.removeAll { $0.id == chip.id }
+            attachedChipLabels = store.composerAttachments.map(\.label)
+        }
+        guard !fullText.isEmpty else { return }
+        let existing = currentDraftText
+        let merged = existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? fullText
+            : "\(fullText)\n\n\(existing)"
+        setCurrentDraftText(merged)
+        focusComposerInput()
+    }
+
+    @ViewBuilder
+    private func attachmentChipView(for chip: ComposerAttachmentChip) -> some View {
+        if chip.isPastedText {
+            pastedTextChipView(for: chip)
+        } else {
+            attachmentChipView(for: chip.label)
+        }
+    }
+
+    private func pastedTextChipView(for chip: ComposerAttachmentChip) -> some View {
+        let fullText = chip.decodedPastedText ?? ""
+        let cardSize = LongText.size(fullText, lineThreshold: LongTextDeviceThreshold.lineLimit)
+        let subtitle = cardSize.subtitle(isChinese: lang == .zhHans)
+        return ZStack(alignment: .topTrailing) {
+            Button {
+                AntigravityHaptics.selection()
+                dismissComposerKeyboard()
+                viewingPastedTextChip = chip
+            } label: {
+                HStack(alignment: .center, spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(AntigravityTheme.inkReading.opacity(0.08))
+                            .frame(width: 36, height: 36)
+                        Image(systemName: "doc.text")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                    }
+                    .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(chip.label)
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Text(subtitle)
+                            .font(.system(size: 12.5, weight: .regular))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 10)
+                .frame(width: 204, height: 56, alignment: .leading)
+                .background(AntigravityTheme.surfaceBubble, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
+                )
+            }
+            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.92))
+            .accessibilityLabel(lang.t("\(chip.label). \(subtitle).", "\(chip.label)。\(subtitle)。"))
+            .accessibilityIdentifier("composer-pasted-text-card-\(chip.id)")
+
+            Button {
+                withAnimation(AntigravityMotion.composerChipInsert(reduceMotion: reduceMotion)) {
+                    store.composerAttachments.removeAll { $0.id == chip.id }
+                    attachedChipLabels = store.composerAttachments.map(\.label)
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Color.white)
+                    .frame(width: 20, height: 20)
+                    .background(Color.black.opacity(0.72), in: Circle())
+                    .overlay(
+                        Circle()
+                            .strokeBorder(Color.white.opacity(0.25), lineWidth: 0.75)
+                    )
+            }
+            .buttonStyle(.plain)
+            .offset(x: 4, y: -4)
+            .accessibilityLabel(lang.t("Remove \(chip.label)", "移除 \(chip.label)"))
+            .accessibilityIdentifier("composer-pasted-text-remove-\(chip.id)")
+        }
+        .padding(.top, 4)
+        .padding(.trailing, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("composer-pasted-text-chip-\(chip.id)")
+    }
 
     @ViewBuilder
     private func attachmentChipView(for label: String) -> some View {

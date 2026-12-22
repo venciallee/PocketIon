@@ -454,7 +454,8 @@ public struct CascadeChatViewController: View {
         // Strictly separate initial load, latest sync, and earlier history pagination:
         // earlier-history pagination renders exclusively in the constant-height top slot
         // (`historyTopStatusSlot`) — never in the floating pill, and never clobbering latest sync.
-        if !store.isSyncingLatestSteps
+        if !store.displayItems.isEmpty
+            && !store.isSyncingLatestSteps
             && !isActivelyConnectingForChat
             && (isLoadingEarlierServerHistoryForActiveCascade
                 || store.activeHistoryPaginationTopState.shouldShowTopLoading) {
@@ -2076,7 +2077,11 @@ public struct CascadeChatViewController: View {
                                         Label(lang.t("Copy", "复制"), systemImage: "doc.on.doc")
                                     }
                                     Button {
-                                        store.composerDraftText = userText
+                                        store.restorePromptIntoComposer(
+                                            promptText: userText,
+                                            userInputItems: step.userInputItems,
+                                            limit: LongTextDeviceThreshold.lineLimit
+                                        )
                                     } label: {
                                         Label(lang.t("Edit", "编辑"), systemImage: "pencil")
                                     }
@@ -2797,6 +2802,10 @@ public struct CascadeChatViewController: View {
                 && (!hasReadableBodyInDisplayItems || !isTimelineContentScrollable)
         )
         let floatingPill = floatingHistoryLoadingPillState
+        let activeFloatingPillModel: CascadeFloatingSyncPillModel? =
+            (!isStaticESDDFixtureView && !isHeaderOffline && activePendingDraft == nil)
+                ? floatingPill.map { CascadeFloatingSyncPillModel(title: $0.title, accessibilityId: $0.accessibilityId) }
+                : nil
         let effectiveTopInset = max(56, topFloatingChromeHeight)
 
         return ZStack(alignment: .top) {
@@ -2810,7 +2819,7 @@ public struct CascadeChatViewController: View {
                     if !isStaticESDDFixtureView && allDisplayItems.isEmpty {
                         ScrollView {
                             VStack(alignment: .leading, spacing: 9) {
-                                emptyOrLoadingSessionCard
+                                emptyOrLoadingSessionCard(isFloatingPillActive: activeFloatingPillModel != nil)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 14)
@@ -3392,13 +3401,12 @@ public struct CascadeChatViewController: View {
                     }
 
                 CascadeFloatingSyncPillHost(
-                    pill: (!isStaticESDDFixtureView && !isHeaderOffline && activePendingDraft == nil)
-                        ? floatingPill.map { CascadeFloatingSyncPillModel(title: $0.title, accessibilityId: $0.accessibilityId) }
-                        : nil,
+                    pill: activeFloatingPillModel,
                     hasVisibleContent: !allDisplayItems.isEmpty,
                     isVerificationMode: !shouldAnimateLive,
                     isAnimated: shouldAnimateLive
                 )
+                .id(store.activeCascadeId)
             }
         }
         .background(AntigravityTheme.canvasObsidian)
@@ -3638,7 +3646,11 @@ public struct CascadeChatViewController: View {
                         pendingRevertStep = nil
                     },
                     onConfirm: { conversationOnly in
-                        store.revertUserMessage(target, conversationOnly: conversationOnly)
+                        store.revertUserMessage(
+                            target,
+                            conversationOnly: conversationOnly,
+                            longTextLimit: LongTextDeviceThreshold.lineLimit
+                        )
                         pendingRevertStep = nil
                     }
                 )
@@ -3833,7 +3845,7 @@ public struct CascadeChatViewController: View {
     }
 
     @ViewBuilder
-    private var emptyOrLoadingSessionCard: some View {
+    private func emptyOrLoadingSessionCard(isFloatingPillActive: Bool) -> some View {
         if let draft = activePendingDraft {
             let isAutomationDraft = (draft.workflowCommand?.lowercased() == "/automation")
             let isNoInternet = store.hasPairedBackend && !store.isDeviceNetworkReachable
@@ -3931,8 +3943,8 @@ public struct CascadeChatViewController: View {
             .padding(.top, 12)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("chat-pending-draft-card")
-        } else if isShowingHistoryLoadPill {
-            // The single live running line owns the run-level indicator; never render an inline Working… duplicate.
+        } else if isFloatingPillActive {
+            // The floating top loading pill owns the loading indicator; never render an inline duplicate.
             EmptyView()
         } else if let failed = store.activeFailedSend {
             let trimmedReason = failed.errorMessage.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -5269,33 +5281,68 @@ private struct CascadeFloatingSyncPillHost: View {
     let isVerificationMode: Bool
     let isAnimated: Bool
 
-    @State private var displayedPill: CascadeFloatingSyncPillModel? = nil
-    @State private var shownAtUptime: TimeInterval? = nil
+    @State private var displayedPill: CascadeFloatingSyncPillModel?
+    @State private var shownAtUptime: TimeInterval?
+
+    init(
+        pill: CascadeFloatingSyncPillModel?,
+        hasVisibleContent: Bool,
+        isVerificationMode: Bool,
+        isAnimated: Bool
+    ) {
+        self.pill = pill
+        self.hasVisibleContent = hasVisibleContent
+        self.isVerificationMode = isVerificationMode
+        self.isAnimated = isAnimated
+        let showImmediately = pill != nil && !ChatFloatingPillHysteresisPolicy.shouldDelayShow(
+            hasVisibleContent: hasVisibleContent,
+            isVerificationMode: isVerificationMode
+        )
+        _displayedPill = State(initialValue: showImmediately ? pill : nil)
+        _shownAtUptime = State(initialValue: nil)
+    }
 
     private var taskKey: String {
         let pillKey = pill.map { "\($0.accessibilityId)|\($0.title)" } ?? "none"
         return "\(pillKey)|\(hasVisibleContent)|\(isVerificationMode)"
     }
 
+    private var effectiveDisplayedPill: CascadeFloatingSyncPillModel? {
+        ChatFloatingPillHysteresisPolicy.effectivePill(
+            targetPill: pill,
+            hysteresisDisplayedPill: displayedPill,
+            hasVisibleContent: hasVisibleContent,
+            isVerificationMode: isVerificationMode
+        )
+    }
+
     var body: some View {
         let transition: AnyTransition = reduceMotion
             ? .opacity
             : .move(edge: .top).combined(with: .opacity)
+        let activePill = effectiveDisplayedPill
 
-        Group {
-            if let displayedPill {
+        // Always keep a concrete mounted leaf inside `ZStack` (never a conditional `Group`, which
+        // drops `.task(id:)` when its child `if let` evaluates to nil so the pill can never appear).
+        ZStack {
+            Color.clear
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+
+            if let activePill {
                 AntigravityFloatingLoadingPill(
-                    title: displayedPill.title,
+                    title: activePill.title,
                     isAnimated: isAnimated
                 )
                 .allowsHitTesting(false)
                 .transition(transition)
-                .accessibilityIdentifier(displayedPill.accessibilityId)
+                .accessibilityIdentifier(activePill.accessibilityId)
             }
         }
+        .allowsHitTesting(false)
         .animation(
             isAnimated ? AntigravityMotion.disclosure(reduceMotion: reduceMotion) : nil,
-            value: displayedPill
+            value: activePill
         )
         .task(id: taskKey) {
             if let target = pill {
@@ -5305,14 +5352,15 @@ private struct CascadeFloatingSyncPillHost: View {
                     }
                     return
                 }
-                if ChatFloatingPillHysteresisPolicy.shouldDelayShow(
+                let useDelay = ChatFloatingPillHysteresisPolicy.shouldDelayShow(
                     hasVisibleContent: hasVisibleContent,
                     isVerificationMode: isVerificationMode
-                ) {
+                )
+                if useDelay {
                     try? await Task.sleep(for: .seconds(ChatFloatingPillHysteresisPolicy.showDelaySeconds))
                     guard !Task.isCancelled else { return }
                 }
-                shownAtUptime = ProcessInfo.processInfo.systemUptime
+                shownAtUptime = useDelay ? ProcessInfo.processInfo.systemUptime : nil
                 displayedPill = target
             } else if displayedPill != nil {
                 if ChatFloatingPillHysteresisPolicy.shouldEnforceMinDwell(

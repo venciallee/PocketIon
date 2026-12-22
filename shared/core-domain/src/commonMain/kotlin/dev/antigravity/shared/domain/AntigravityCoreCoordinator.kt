@@ -33,8 +33,10 @@ import dev.antigravity.shared.model.HomeBranchSelection
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.LiveModelCatalogResult
 import dev.antigravity.shared.model.LiveProgressAgentSummary
+import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.LiveProgressPhase
 import dev.antigravity.shared.model.LiveProgressSnapshot
+import dev.antigravity.shared.model.MarkReadOutcome
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.MessageFeedbackKind
 import dev.antigravity.shared.model.NotificationTransitionPolicy
@@ -717,6 +719,7 @@ public class AntigravityCoreCoordinator(
         scope = scope,
         projectionStorage = projectionStorage,
         onSummaryTransitions = ::handleSummaryTransitions,
+        preferencesStore = preferencesStore,
     ).also { store ->
         store.approvalSyncCoordinator = approvalSyncCoordinator
         store.hostSyncHealthTracker = connectionStore.hostSyncHealthTracker
@@ -1823,6 +1826,7 @@ public class AntigravityCoreCoordinator(
                     cascadeId = sanitizedCascadeId,
                     instanceUuidOverride = instanceUuidOverride,
                     userInitiated = userInitiated,
+                    forceFreshRead = force,
                     onPartialCommands = { partial ->
                         if (partial.isNotEmpty() && hostSwitchGeneration == capturedGen) {
                             if (targetHostKey.isNotBlank()) {
@@ -3167,8 +3171,12 @@ public class AntigravityCoreCoordinator(
             trimmed.lowercase().startsWith(workflowPrefix.lowercase()) -> trimmed
             else -> "$workflowPrefix $trimmed"
         }
-        val messageBody = combinedText.ifEmpty {
-            "Inspect attached context: ${attachments.joinToString(", ") { it.label }}"
+        val pastedTexts = attachments.mapNotNull { it.decodedPastedText() }
+        val assembledPrompt = LongText.assemblePrompt(typedText = combinedText, pastedTexts = pastedTexts)
+        val messageBody = when {
+            assembledPrompt.hasPastedTexts -> assembledPrompt.fullPromptText
+            combinedText.isNotEmpty() -> combinedText
+            else -> "Inspect attached context: ${attachments.joinToString(", ") { it.label }}"
         }
         val isDefaultGuided = trimmed == draft.defaultGuidedPrompt
         val effectiveTitle = if (trimmed.isNotEmpty() && !isDefaultGuided && draft.title == "New Automation") {
@@ -3759,6 +3767,13 @@ public class AntigravityCoreCoordinator(
                 } catch (_: Throwable) {
                     // Best-effort Cloud outbox replay.
                 }
+                try {
+                    flushPendingMarkReadRecords()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Best-effort pending mark-read flush.
+                }
                 resyncActiveConversationAfterRecovery(forceLiveStreamRestart = true)
                 startForegroundConnectivityLoopIfNeeded()
                 return@withContext connectionStore.state.value.selectedHostScope !is AgentsHostFilterScope.LocalHost
@@ -3785,6 +3800,13 @@ public class AntigravityCoreCoordinator(
             throw e
         } catch (_: Throwable) {
             // Best-effort outbox replay.
+        }
+        try {
+            flushPendingMarkReadRecords()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // Best-effort pending mark-read flush.
         }
         resyncActiveConversationAfterRecovery(forceLiveStreamRestart = true)
         startForegroundConnectivityLoopIfNeeded()
@@ -10081,6 +10103,7 @@ public class AntigravityCoreCoordinator(
         restoredDraftText: String? = null,
         isCloudOverride: Boolean? = null,
         instanceUuidOverride: String? = null,
+        longTextLimit: Int = LongText.DEFAULT_LIMIT,
     ): Boolean {
         val targetCascadeId = cascadeId.ifBlank { chatStore.state.value.activeCascadeId }
         val summary = syncState.value.summaries.firstOrNull { it.cascadeId == targetCascadeId }
@@ -10088,7 +10111,23 @@ public class AntigravityCoreCoordinator(
         val resolvedOriginUuid = instanceUuidOverride ?: summary?.originInstanceUuid
         val targetStep = chatStore.state.value.stepsByCascadeId[targetCascadeId]
             ?.firstOrNull { it.stepIndex == userStepIndex }
-        val promptToRestore = restoredDraftText ?: targetStep?.userInput
+        val rawPromptToRestore = restoredDraftText ?: targetStep?.userInput
+        val split = LongText.split(
+            promptText = rawPromptToRestore,
+            userInputItems = targetStep?.userInputItems.orEmpty(),
+            columns = LongText.DEFAULT_COLUMNS,
+            limit = longTextLimit,
+        )
+        val promptToRestore = if (split.hasCards) split.bubblePromptText else rawPromptToRestore
+        val addedCardChipIds = mutableListOf<String>()
+        if (split.hasCards) {
+            val baseMs = currentTimeMillis()
+            split.cards.forEachIndexed { idx, card ->
+                val chipId = "paste-revert-$baseMs-$idx"
+                workspaceStore.addComposerChip(ComposerAttachmentChip.pastedText(id = chipId, text = card.text))
+                addedCardChipIds.add(chipId)
+            }
+        }
         val previousSummaryStatus = summary?.status
         val shouldMarkIdle = previousSummaryStatus == CortexStepStatus.IN_PROGRESS ||
             previousSummaryStatus == CortexStepStatus.PENDING
@@ -10109,11 +10148,16 @@ public class AntigravityCoreCoordinator(
             isCloud = resolvedIsCloud,
             instanceUuidOverride = resolvedOriginUuid,
         )
-        if (!succeeded && shouldMarkIdle) {
-            val statusToRestore = previousSummaryStatus ?: CortexStepStatus.IN_PROGRESS
-            conversationSyncStore.updateSummaries { list ->
-                list.map { item ->
-                    if (item.cascadeId == targetCascadeId) item.copy(status = statusToRestore) else item
+        if (!succeeded) {
+            for (chipId in addedCardChipIds) {
+                workspaceStore.removeComposerChip(chipId)
+            }
+            if (shouldMarkIdle) {
+                val statusToRestore = previousSummaryStatus ?: CortexStepStatus.IN_PROGRESS
+                conversationSyncStore.updateSummaries { list ->
+                    list.map { item ->
+                        if (item.cascadeId == targetCascadeId) item.copy(status = statusToRestore) else item
+                    }
                 }
             }
         }
@@ -11994,6 +12038,140 @@ public class AntigravityCoreCoordinator(
                 }
             }
         }
+    }
+
+    /** Optional platform callback invoked to clear delivered alert notifications when a conversation is marked read. */
+    public var onMarkReadNotificationClear: ((cascadeId: String) -> Unit)? = null
+
+    /**
+     * Classifies whether a mark-read write error represents an explicit host refusal
+     * (permission, capability unsupported, or non-transient 4xx rejection) rather than
+     * a network timeout, offline state, or connection loss.
+     */
+    public fun isExplicitHostRefusalForMarkRead(error: Throwable): Boolean {
+        if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error)) return false
+        when (error) {
+            is AntigravityRpcError.Unauthorized -> return true
+            is AntigravityRpcError.InteractionRejected -> return true
+            is AntigravityRpcError.HttpError -> {
+                if (ProtocolCompatibilityEngine.isMethodUnimplementedError(error)) {
+                    return true
+                }
+                return error.statusCode in 400..499 && error.statusCode != 408 && error.statusCode != 429
+            }
+            else -> {
+                if (ProtocolCompatibilityEngine.isMethodUnimplementedError(error)) {
+                    return true
+                }
+            }
+        }
+        if (ConnectionDomainStore.isBackendOfflineError(error)) return false
+        return false
+    }
+
+    /**
+     * Idempotently marks [cascadeId] as read (`isUnread = false`). Never toggles back to unread.
+     *
+     * Persists a durable pending mark-read record that survives syncs and app restarts until the
+     * host confirms the write, a newer reply arrives, or the host explicitly refuses the write.
+     * Network timeouts and offline states keep the conversation read and retry on next reconnect.
+     */
+    @Throws(Throwable::class)
+    public suspend fun markRead(
+        cascadeId: String,
+        instanceUuidOverride: String? = null,
+        nowEpochMs: Long = currentTimeMillis(),
+        emitErrors: Boolean = false,
+    ): MarkReadOutcome {
+        val trimmed = cascadeId.trim()
+        if (trimmed.isEmpty()) return MarkReadOutcome.REFUSED
+        val record = conversationSyncStore.applyPendingMarkReadLocally(
+            cascadeId = trimmed,
+            nowMs = nowEpochMs,
+            instanceUuidOverride = instanceUuidOverride,
+        )
+        runCatching { onMarkReadNotificationClear?.invoke(record.cascadeId) }
+        if (isVerificationMode) return MarkReadOutcome.CONFIRMED
+
+        val conn = connectionStore.state.value
+        val existing = conversationSyncStore.state.value.summaries.firstOrNull {
+            it.cascadeId == record.cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, record.cascadeId)
+        }
+        val canReachBackend = conn.isDeviceNetworkReachable &&
+            !conn.isNetworkingSuspended &&
+            (conn.isConnected || (existing?.isCloud == true && conn.isCloudOnline))
+        if (!canReachBackend) return MarkReadOutcome.QUEUED_PENDING
+
+        val client = connectionStore.activeClient() ?: return MarkReadOutcome.QUEUED_PENDING
+        return try {
+            client.setCascadeUnread(
+                cascadeId = record.cascadeId,
+                isUnread = false,
+                updatedAtEpochMs = record.baselineUpdatedAtEpochMs.takeIf { it > 0L },
+                instanceUuidOverride = record.instanceUuidOverride,
+            )
+            conversationSyncStore.clearPendingMarkRead(record.cascadeId)
+            MarkReadOutcome.CONFIRMED
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (isExplicitHostRefusalForMarkRead(e)) {
+                conversationSyncStore.revertMarkReadToUnread(record.cascadeId)
+                if (emitErrors) {
+                    reportCapabilityError(e.message ?: "Failed to mark conversation read")
+                }
+                MarkReadOutcome.REFUSED
+            } else {
+                // Transient network/timeout/offline error: keep persisted pending record for next reconnect.
+                MarkReadOutcome.QUEUED_PENDING
+            }
+        }
+    }
+
+    /**
+     * Flushes persisted offline mark-read records once a backend connection is available.
+     * Drops records confirmed by the host or superseded by a newer reply; reverts only on explicit host refusal.
+     */
+    @Throws(Throwable::class)
+    public suspend fun flushPendingMarkReadRecords(): Int {
+        if (isVerificationMode) return 0
+        val pending = conversationSyncStore.pendingMarkReadSnapshot()
+        if (pending.isEmpty()) return 0
+        val conn = connectionStore.state.value
+        if (!conn.isDeviceNetworkReachable || conn.isNetworkingSuspended) return 0
+        val client = connectionStore.activeClient() ?: return 0
+
+        var flushedCount = 0
+        val summaries = conversationSyncStore.state.value.summaries
+        for (record in pending) {
+            val existing = summaries.firstOrNull {
+                it.cascadeId == record.cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, record.cascadeId)
+            }
+            if (existing != null && record.isSupersededBy(existing)) {
+                conversationSyncStore.clearPendingMarkRead(record.cascadeId)
+                continue
+            }
+            val canReachForRecord = conn.isConnected || (existing?.isCloud == true && conn.isCloudOnline)
+            if (!canReachForRecord) continue
+            try {
+                client.setCascadeUnread(
+                    cascadeId = record.cascadeId,
+                    isUnread = false,
+                    updatedAtEpochMs = record.baselineUpdatedAtEpochMs.takeIf { it > 0L },
+                    instanceUuidOverride = record.instanceUuidOverride ?: existing?.originInstanceUuid,
+                )
+                conversationSyncStore.clearPendingMarkRead(record.cascadeId)
+                flushedCount += 1
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (isExplicitHostRefusalForMarkRead(e)) {
+                    conversationSyncStore.revertMarkReadToUnread(record.cascadeId)
+                }
+                // Transient/offline errors leave the record persisted for the next reconnect.
+            }
+        }
+        return flushedCount
     }
 
     @Throws(Throwable::class)
@@ -15302,9 +15480,9 @@ public class AntigravityCoreCoordinator(
                     }
                     scope.launch {
                         try {
-                            if (projectionStorage.loadPendingOutbox().isNotEmpty()) {
-                                val liveConn = connectionStore.state.value
-                                if (liveConn.isConnected || liveConn.isCloudOnline) {
+                            val liveConn = connectionStore.state.value
+                            if (liveConn.isConnected || liveConn.isCloudOnline) {
+                                if (projectionStorage.loadPendingOutbox().isNotEmpty()) {
                                     val settings = settingsStore.state.value
                                     replayPendingOutbox(
                                         modelId = settings.selectedModelId,
@@ -15312,11 +15490,14 @@ public class AntigravityCoreCoordinator(
                                         mode = settings.selectedMode,
                                     )
                                 }
+                                if (conversationSyncStore.pendingMarkReadSnapshot().isNotEmpty()) {
+                                    flushPendingMarkReadRecords()
+                                }
                             }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Throwable) {
-                            // Best-effort outbox replay after reconnect; never crash process.
+                            // Best-effort outbox & pending mark-read replay after reconnect; never crash process.
                         }
                     }
                 }

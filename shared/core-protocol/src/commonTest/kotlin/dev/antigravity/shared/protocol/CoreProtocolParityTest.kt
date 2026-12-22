@@ -23,8 +23,12 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import okio.ByteString.Companion.decodeBase64
@@ -2429,5 +2433,157 @@ class CoreProtocolParityTest {
             chatWire.contains("mcp(mobile-use_mobile-use/mobile_screenshot)"),
             "PERMISSION_SCOPE_CONVERSATION must serialize persistGrants on OnePlatform wire",
         )
+    }
+
+    @Test
+    fun addContextBrowseWorkspaceFastLaneDoesNotWaitBehindStalledGetAllSkillsAndReusesReadDirCache() = runTest {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val hostUuid = "inst-fast-browse-1"
+            val skillsGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val skillsEntered = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val readProjectGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val readProjectEntered = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val countMutex = kotlinx.coroutines.sync.Mutex()
+            var readDirCount = 0
+            var getAllSkillsCount = 0
+
+            val mockEngine = MockEngine { req ->
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$hostUuid",["demo-mac","2.38.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") -> {
+                        val bodyText = (req.body as? io.ktor.http.content.ByteArrayContent)?.bytes()?.decodeToString().orEmpty()
+                        val jspb = Json.parseToJsonElement(bodyText).jsonArray
+                        val rpcPath = jspb[1].jsonPrimitive.content
+                        val innerJson = when {
+                            rpcPath.endsWith("/GetAllSkills") -> {
+                                countMutex.withLock { getAllSkillsCount += 1 }
+                                skillsEntered.complete(Unit)
+                                skillsGate.await()
+                                """{"skills":[{"name":"demo-skill","description":"Demo","path":"/Users/dev/.agents/skills/demo/SKILL.md"}]}"""
+                            }
+                            rpcPath.endsWith("/ReadProject") -> {
+                                readProjectEntered.complete(Unit)
+                                readProjectGate.await()
+                                """{"project":{"id":"proj-1","name":"PocketIon"}}"""
+                            }
+                            rpcPath.endsWith("/ReadDir") -> {
+                                countMutex.withLock { readDirCount += 1 }
+                                """{"entries":[{"uri":"file:///Users/dev/app/src","fileType":"FILE_TYPE_DIRECTORY"},{"uri":"file:///Users/dev/app/README.md","fileType":"FILE_TYPE_FILE"}]}"""
+                            }
+                            rpcPath.endsWith("/SearchFiles") -> {
+                                return@MockEngine respond(
+                                    content = "ProxyCommand/SearchFiles timed out",
+                                    status = HttpStatusCode.GatewayTimeout,
+                                    headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                                )
+                            }
+                            else -> "{}"
+                        }
+                        val b64 = okio.ByteString.of(*innerJson.encodeToByteArray()).base64()
+                        respond(
+                            content = """["$b64",[["content-type","application/json"]]]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+
+            val relayHost = dev.antigravity.shared.model.RemoteHostInstance(
+                instanceId = hostUuid,
+                hostname = "demo-mac",
+                endpointUrl = "https://antigravity.google.com",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+            )
+            val testRelayKey = "AI" + "zaSyFASTBROWSE000000000000000000000000"
+            val client = AntigravityKmpRpcClient(
+                host = relayHost,
+                sessionCookie = "SAPISID=test-sapisid",
+                resolvedInstanceUuid = hostUuid,
+                relayApiKey = testRelayKey,
+                httpClientOverride = HttpClient(mockEngine),
+            ).apply {
+                enableReadMicroCache = true
+            }
+            try {
+                assertEquals(1, client.listRelayInstances().size)
+                // Degrade host ordinaryReadConcurrencyCap to 1.
+                client.taskScheduler.updateHostCongestionSignals(
+                    hostKey = hostUuid,
+                    signals = CongestionSignals(controlRttMs = 2_800L, timeoutRate = 0.5),
+                )
+
+                // 1. Launch stalled GetAllSkills (BULK_RESPONSE) + stalled ReadProject (ORDINARY_READ base slot).
+                val stalledSkillsJob = async {
+                    client.fetchCustomizationsCatalog(
+                        workspaceUris = listOf("file:///Users/dev/app"),
+                        instanceUuidOverride = hostUuid,
+                    )
+                }
+                val stalledReadProjectJob = async {
+                    client.callUnaryJson(
+                        method = "ReadProject",
+                        body = JsonObject(mapOf("id" to JsonPrimitive("proj-1"))),
+                        instanceUuidOverride = hostUuid,
+                        perCallTimeoutMs = 6_000L,
+                    )
+                }
+                skillsEntered.await()
+                readProjectEntered.await()
+
+                // 2. While BOTH GetAllSkills and ReadProject are stalled in-flight on a cap=1 degraded host,
+                //    Add Context browseWorkspaceDirectory MUST complete immediately via P1 fast-lane!
+                val browseRes = client.browseWorkspaceDirectory(
+                    directoryPath = "/Users/dev/app",
+                    workspaceRootUri = "file:///Users/dev/app",
+                    instanceUuidOverride = hostUuid,
+                )
+                assertNotNull(browseRes)
+                assertEquals(listOf("src/", "README.md"), browseRes.files.map { it.path })
+                assertEquals(1, countMutex.withLock { readDirCount }, "Root directory browse should issue exactly 1 ReadDir")
+
+                // 3. Empty-query SearchFiles 504 fallback must reuse root readDirDirectoryCache with 0 extra ReadDir calls
+                //    (never fanning out 12 subdirectory ReadDir RPCs on an empty query).
+                val fallbackSearch = client.searchWorkspaceFiles(
+                    query = "",
+                    workspaceUri = "file:///Users/dev/app",
+                    instanceUuidOverride = hostUuid,
+                )
+                assertEquals(listOf("src/", "README.md"), fallbackSearch.files.map { it.path })
+                assertEquals(
+                    1,
+                    countMutex.withLock { readDirCount },
+                    "Empty-query fallback must reuse cached root ReadDir without subdirectory fanout",
+                )
+
+                // 4. Release stalled metadata RPCs, then verify subsequent fetchSlashCommands reuses micro-cached GetAllSkills.
+                skillsGate.complete(Unit)
+                readProjectGate.complete(Unit)
+                stalledSkillsJob.await()
+                stalledReadProjectJob.await()
+                assertEquals(1, countMutex.withLock { getAllSkillsCount })
+
+                val slashItems = client.fetchSlashCommands(
+                    workspaceUris = listOf("file:///Users/dev/app"),
+                    instanceUuidOverride = hostUuid,
+                    userInitiated = false,
+                )
+                assertNotNull(slashItems)
+                assertTrue(slashItems.any { it.command == "/demo-skill" })
+                assertEquals(
+                    1,
+                    countMutex.withLock { getAllSkillsCount },
+                    "Subsequent fetchSlashCommands must hit 60s GetAllSkills micro-cache instead of re-downloading 1.35MB",
+                )
+            } finally {
+                client.close()
+            }
+        }
     }
 }

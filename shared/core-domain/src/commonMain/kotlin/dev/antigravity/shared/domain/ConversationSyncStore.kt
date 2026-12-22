@@ -10,6 +10,7 @@ import dev.antigravity.shared.model.CascadeSummaryTitleResolver
 import dev.antigravity.shared.model.ConversationSearchMatcher
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
+import dev.antigravity.shared.model.PendingMarkReadRecord
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RemoteConnectionChannel
@@ -17,6 +18,8 @@ import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.WaitingInteractionPreviewFormatter
 import dev.antigravity.shared.model.WorkspaceInfo
+import dev.antigravity.shared.platform.InMemoryPreferencesStore
+import dev.antigravity.shared.platform.KeyValuePreferencesStore
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.BackendHandshakeResult
@@ -47,6 +50,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import kotlin.Throws
 
 public data class SummaryStatusTransition(
@@ -85,6 +90,7 @@ public class ConversationSyncStore(
     private val scope: CoroutineScope,
     private val projectionStorage: ProjectionStoragePort,
     private val onSummaryTransitions: ((transitions: List<SummaryStatusTransition>, isInitialSync: Boolean) -> Unit)? = null,
+    private val preferencesStore: KeyValuePreferencesStore = InMemoryPreferencesStore(),
 ) {
     private data class RefreshConcurrencyTracker(
         val activeCount: Int = 0,
@@ -187,6 +193,13 @@ public class ConversationSyncStore(
     private val protectedSummaryExpiryMs = MutableStateFlow<Map<String, Long>>(emptyMap())
     private val pendingPinOverrides = MutableStateFlow<Map<String, PendingPinOverride>>(emptyMap())
     private val pendingUnreadOverrides = MutableStateFlow<Map<String, PendingUnreadOverride>>(emptyMap())
+    private val pendingMarkReadPrefKey: String = "antigravity.pending_mark_read.v1"
+    private val pendingMarkReadJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        isLenient = true
+    }
+    private val pendingMarkReadRecords = MutableStateFlow<Map<String, PendingMarkReadRecord>>(loadPersistedPendingMarkReads())
     private val activeViewedCascadeId = MutableStateFlow("")
     private val observedCloudCascadeIds = MutableStateFlow<Set<String>>(emptySet())
     private val childWaitingByParentId =
@@ -237,6 +250,7 @@ public class ConversationSyncStore(
 
     @Throws(Throwable::class)
     public suspend fun hydrateFromCache() {
+        reloadPendingMarkReadsFromPreferences()
         val shards = projectionStorage.loadAllHostShards()
         if (shards.isEmpty()) return
         val rawProjects = shards.flatMap { it.projects }.distinctBy { it.id }
@@ -256,7 +270,27 @@ public class ConversationSyncStore(
                     } else {
                         summary
                     }
-                    demoteTransientCachedStatus(healed)
+                    val demoted = demoteTransientCachedStatus(healed)
+                    val effectiveUnread = resolveMergedUnreadState(
+                        cascadeId = demoted.cascadeId,
+                        fallbackUnread = demoted.isUnread,
+                        incoming = demoted,
+                    )
+                    if (effectiveUnread != demoted.isUnread) {
+                        demoted.copy(
+                            isUnread = effectiveUnread,
+                            statusSubtitle = JsonStepAndSummaryDecoder.buildLiveStatusSubtitle(
+                                status = demoted.status,
+                                stepCount = demoted.stepCount,
+                                isUnread = effectiveUnread,
+                                isBackgroundWorking = demoted.isBackgroundWorking,
+                                backgroundTaskCount = demoted.effectiveRunningBackgroundTaskCount,
+                                hasRunningSubagents = demoted.hasRunningSubagents,
+                            ),
+                        )
+                    } else {
+                        demoted
+                    }
                 }
         }
             .distinctBy { it.cascadeId }
@@ -1696,12 +1730,113 @@ public class ConversationSyncStore(
         }
     }
 
+    private fun loadPersistedPendingMarkReads(): Map<String, PendingMarkReadRecord> {
+        val raw = preferencesStore.getString(pendingMarkReadPrefKey)?.trim().orEmpty()
+        if (raw.isEmpty()) return emptyMap()
+        return runCatching {
+            pendingMarkReadJson.decodeFromString<List<PendingMarkReadRecord>>(raw)
+                .filter { it.cascadeId.isNotBlank() }
+                .associateBy { it.cascadeId }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun persistPendingMarkReads(records: Map<String, PendingMarkReadRecord>) {
+        if (records.isEmpty()) {
+            preferencesStore.putString(pendingMarkReadPrefKey, null)
+        } else {
+            runCatching {
+                preferencesStore.putString(
+                    pendingMarkReadPrefKey,
+                    pendingMarkReadJson.encodeToString(records.values.toList()),
+                )
+            }
+        }
+    }
+
+    public fun reloadPendingMarkReadsFromPreferences() {
+        pendingMarkReadRecords.value = loadPersistedPendingMarkReads()
+    }
+
+    public fun pendingMarkReadSnapshot(): List<PendingMarkReadRecord> =
+        pendingMarkReadRecords.value.values.toList()
+
+    public fun recordPendingMarkRead(record: PendingMarkReadRecord) {
+        if (record.cascadeId.isBlank()) return
+        val updated = pendingMarkReadRecords.updateAndGet { prev ->
+            val filtered = prev.filterKeys { key ->
+                key != record.cascadeId && !AntigravityCloudDetector.matchesCascadeIdentifier(key, record.cascadeId)
+            }
+            filtered + (record.cascadeId to record)
+        }
+        persistPendingMarkReads(updated)
+    }
+
+    public fun clearPendingMarkRead(cascadeId: String) {
+        if (cascadeId.isBlank()) return
+        val updated = pendingMarkReadRecords.updateAndGet { prev ->
+            prev.filterKeys { key ->
+                key != cascadeId && !AntigravityCloudDetector.matchesCascadeIdentifier(key, cascadeId)
+            }
+        }
+        persistPendingMarkReads(updated)
+    }
+
+    public fun applyPendingMarkReadLocally(
+        cascadeId: String,
+        nowMs: Long = currentTimeMillis(),
+        instanceUuidOverride: String? = null,
+    ): PendingMarkReadRecord {
+        val existing = _state.value.summaries.firstOrNull {
+            it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+        }
+        val priorRecord = pendingMarkReadRecords.value[cascadeId]
+            ?: pendingMarkReadRecords.value.entries.firstOrNull { (k, _) ->
+                AntigravityCloudDetector.matchesCascadeIdentifier(k, cascadeId)
+            }?.value
+        val baselineUpdatedAt = maxOf(existing?.updatedAtEpochMs ?: 0L, priorRecord?.baselineUpdatedAtEpochMs ?: 0L)
+        val baselineStepCount = maxOf(existing?.stepCount ?: 0, priorRecord?.baselineStepCount ?: 0)
+        val record = PendingMarkReadRecord(
+            cascadeId = existing?.cascadeId ?: cascadeId,
+            markedAtEpochMs = maxOf(nowMs, priorRecord?.markedAtEpochMs ?: 0L),
+            baselineUpdatedAtEpochMs = baselineUpdatedAt,
+            baselineStepCount = baselineStepCount,
+            instanceUuidOverride = instanceUuidOverride ?: existing?.originInstanceUuid ?: priorRecord?.instanceUuidOverride,
+        )
+        recordPendingMarkRead(record)
+        clearPendingUnreadOverride(cascadeId)
+        setUnread(cascadeId = cascadeId, isUnread = false, recordOverride = false)
+        return record
+    }
+
+    public fun revertMarkReadToUnread(cascadeId: String) {
+        if (cascadeId.isBlank()) return
+        clearPendingMarkRead(cascadeId)
+        clearPendingUnreadOverride(cascadeId)
+        setUnread(cascadeId = cascadeId, isUnread = true, recordOverride = false)
+    }
+
     private fun resolveMergedUnreadState(
         cascadeId: String,
         fallbackUnread: Boolean,
         incoming: CascadeSummary,
         nowMs: Long = currentTimeMillis(),
     ): Boolean {
+        val pendingMarkReads = pendingMarkReadRecords.value
+        if (pendingMarkReads.isNotEmpty()) {
+            val matchedRecord = pendingMarkReads[cascadeId]?.let { cascadeId to it }
+                ?: pendingMarkReads.entries.firstOrNull { (k, _) ->
+                    AntigravityCloudDetector.matchesCascadeIdentifier(k, cascadeId)
+                }?.let { it.key to it.value }
+            if (matchedRecord != null) {
+                val (key, record) = matchedRecord
+                if (record.isSupersededBy(incoming)) {
+                    clearPendingMarkRead(key)
+                    return if (incoming.isUnread) true else fallbackUnread
+                } else {
+                    return false
+                }
+            }
+        }
         val currentOverrides = pendingUnreadOverrides.value
         if (currentOverrides.isNotEmpty()) {
             val matchedEntry = currentOverrides[cascadeId]?.let { cascadeId to it }
@@ -1727,13 +1862,32 @@ public class ConversationSyncStore(
         incoming: CascadeSummary,
     ): CascadeSummary {
         if (existing == null) {
-            if (incoming.branchName.isBlank() && !AntigravityCloudDetector.isNoProjectSlug(incoming.projectSlug)) {
-                val rememberedBranch = sentConversationRuntime(incoming.cascadeId)?.branchName?.trim().orEmpty()
+            var resolved = incoming
+            if (resolved.branchName.isBlank() && !AntigravityCloudDetector.isNoProjectSlug(resolved.projectSlug)) {
+                val rememberedBranch = sentConversationRuntime(resolved.cascadeId)?.branchName?.trim().orEmpty()
                 if (rememberedBranch.isNotEmpty()) {
-                    return incoming.copy(branchName = rememberedBranch)
+                    resolved = resolved.copy(branchName = rememberedBranch)
                 }
             }
-            return incoming
+            val effectiveUnread = resolveMergedUnreadState(
+                cascadeId = resolved.cascadeId,
+                fallbackUnread = resolved.isUnread,
+                incoming = resolved,
+            )
+            if (effectiveUnread != resolved.isUnread) {
+                resolved = resolved.copy(
+                    isUnread = effectiveUnread,
+                    statusSubtitle = JsonStepAndSummaryDecoder.buildLiveStatusSubtitle(
+                        status = resolved.status,
+                        stepCount = resolved.stepCount,
+                        isUnread = effectiveUnread,
+                        isBackgroundWorking = resolved.isBackgroundWorking,
+                        backgroundTaskCount = resolved.effectiveRunningBackgroundTaskCount,
+                        hasRunningSubagents = resolved.hasRunningSubagents,
+                    ),
+                )
+            }
+            return resolved
         }
         val nowMs = currentTimeMillis()
         val mergedStepCount = maxOf(existing.stepCount, incoming.stepCount)
@@ -3141,6 +3295,9 @@ public class ConversationSyncStore(
         refreshTracker.value = RefreshConcurrencyTracker()
         protectedSummaryExpiryMs.value = emptyMap()
         pendingPinOverrides.value = emptyMap()
+        pendingUnreadOverrides.value = emptyMap()
+        pendingMarkReadRecords.value = emptyMap()
+        persistPendingMarkReads(emptyMap())
         activeViewedCascadeId.value = ""
         _state.value = ConversationSyncState()
     }
@@ -4025,6 +4182,8 @@ public class ConversationSyncStore(
             protectedSummaryExpiryMs.update { it - purgedCascadeIds }
             pendingPinOverrides.update { it - purgedCascadeIds }
             pendingUnreadOverrides.update { it - purgedCascadeIds }
+            val remainingMarkReads = pendingMarkReadRecords.updateAndGet { it - purgedCascadeIds }
+            persistPendingMarkReads(remainingMarkReads)
             childWaitingByParentId.update { it - purgedCascadeIds }
             stepConfirmedWaitingCascadeIds.update { it - purgedCascadeIds }
             sentConversationRuntimes.update { it - purgedCascadeIds }

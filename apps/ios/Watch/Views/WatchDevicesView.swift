@@ -97,6 +97,7 @@ public struct WatchDevicesView: View {
 
     private func deviceSymbolName(for device: WatchDeviceSnapshot) -> String {
         switch device.kind {
+        case .allHosts: return "square.stack.3d.up"
         case .cloud: return "cloud.fill"
         case .laptop: return "laptopcomputer"
         case .desktop: return "desktopcomputer"
@@ -110,7 +111,7 @@ public struct WatchDevicesView: View {
         if link == .phoneNoNetwork || !device.isOnline {
             return .coral
         }
-        return device.kind == .cloud ? .neutral : .emerald
+        return (device.kind == .cloud || device.kind == .allHosts) ? .neutral : .emerald
     }
 
     private func deviceSubtitle(for device: WatchDeviceSnapshot, link: WatchLinkState) -> String {
@@ -124,6 +125,9 @@ public struct WatchDevicesView: View {
             return "Can’t reach"
         }
         if device.isOnline {
+            if device.kind == .allHosts {
+                return device.runningCount > 0 ? "\(device.runningCount) running" : "Online"
+            }
             if device.kind == .cloud {
                 return device.runningCount > 0 ? device.subtitleText : "Always on"
             }
@@ -139,7 +143,7 @@ public struct WatchDevicesView: View {
         if link == .phoneNoNetwork || !device.isOnline {
             return WatchTheme.coral
         }
-        return device.kind == .cloud ? WatchTheme.soft : WatchTheme.emerald
+        return (device.kind == .cloud || device.kind == .allHosts) ? WatchTheme.soft : WatchTheme.emerald
     }
 
     // MARK: - Empty Devices Card

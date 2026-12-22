@@ -96,13 +96,11 @@ public final class WatchAppStore {
     public var acceptedChangesCascadeIds: Set<String> = []
     public var proceededArtifactIds: Set<String> = []
     public var isAuthorizingApproval: Bool = false
+    public var loadingDetailCascadeIds: Set<String> = []
 
-    // MARK: - Path A Voice Engine & Guarded Approval Confirmation State
+    // MARK: - Path A Voice Engine
     public let voiceEngine = WatchVoiceEngine()
     public var activeVoiceSessionId: String? = nil
-    public var isApprovalVoiceListening: Bool = false
-    public var voiceApprovalCountdownApproval: WatchPendingApproval? = nil
-    public var voiceApprovalCountdownSecondsRemaining: Double = 0
 
     // MARK: - Wrist-Unlock Guard, Handoff Activity & Connectivity Proxy
     private let wristAuthorizer: any WatchWristUnlockAuthorizing
@@ -110,10 +108,15 @@ public final class WatchAppStore {
     private var toastClearTask: Task<Void, Never>?
     private var queueExpiryTask: Task<Void, Never>?
     private var refreshRetryTask: Task<Void, Never>?
+    private var foregroundRefreshTask: Task<Void, Never>?
+    private var isSceneActive: Bool = false
     private var lastAutoRefreshAt: Date = .distantPast
-    private var voiceApprovalCountdownTask: Task<Void, Never>?
+    private var lastSnapshotAppliedAt: Date = .distantPast
+    private var lastWidgetReloadAt: Date = .distantPast
+    private var lastWidgetWaitingSignature: String? = nil
     private var activeVoiceCapturePurpose: WatchVoiceCapturePurpose = .dictatePrompt
-    private var voiceCaptureTargetApproval: WatchPendingApproval? = nil
+    private var detailFetchGenerationByCascadeId: [String: UInt64] = [:]
+    private var deviceSwitchGeneration: UInt64 = 0
     #if canImport(WatchConnectivity) && os(watchOS)
     private var sessionDelegateProxy: WatchSessionDelegateProxy?
     #endif
@@ -226,6 +229,20 @@ public final class WatchAppStore {
         return nil
     }
 
+    public static func detectVerifyApprovalCase() -> String? {
+        if let envVal = ProcessInfo.processInfo.environment["POCKETION_WATCH_APPROVAL_CASE"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased(),
+           !envVal.isEmpty {
+            return envVal
+        }
+        let args = CommandLine.arguments
+        if let idx = args.firstIndex(of: "--watch-approval-case"), idx + 1 < args.count {
+            return args[idx + 1].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        return nil
+    }
+
     public static func detectVerifyLinkState() -> WatchLinkState? {
         let raw: String? = {
             if let envVal = ProcessInfo.processInfo.environment["POCKETION_WATCH_LINK_STATE"]?
@@ -321,13 +338,26 @@ public final class WatchAppStore {
             }
         case .approvalNotification:
             let selectedApproval: WatchPendingApproval
-            switch Self.detectVerifyApprovalRisk() {
-            case .low:
-                selectedApproval = WatchVerificationFixtures.makeLowRiskPendingApproval()
-            case .high:
-                selectedApproval = WatchVerificationFixtures.makeHighRiskPendingApproval()
-            case .standard, .none:
-                selectedApproval = snapshot.activeApproval ?? WatchVerificationFixtures.makePendingApproval()
+            if let approvalCase = Self.detectVerifyApprovalCase() {
+                switch approvalCase {
+                case "four-line", "4-line", "4line":
+                    selectedApproval = WatchVerificationFixtures.makeFourLinePendingApproval()
+                case "five-line", "5-line", "5line":
+                    selectedApproval = WatchVerificationFixtures.makeFiveLinePendingApproval()
+                case "non-command", "noncommand", "question":
+                    selectedApproval = WatchVerificationFixtures.makeNonCommandPendingApproval()
+                default:
+                    selectedApproval = snapshot.activeApproval ?? WatchVerificationFixtures.makePendingApproval()
+                }
+            } else {
+                switch Self.detectVerifyApprovalRisk() {
+                case .low:
+                    selectedApproval = WatchVerificationFixtures.makeLowRiskPendingApproval()
+                case .high:
+                    selectedApproval = WatchVerificationFixtures.makeHighRiskPendingApproval()
+                case .standard, .none:
+                    selectedApproval = snapshot.activeApproval ?? WatchVerificationFixtures.makePendingApproval()
+                }
             }
             snapshot.activeApproval = selectedApproval
             if !snapshot.sessions.isEmpty {
@@ -513,6 +543,48 @@ public final class WatchAppStore {
         displayedSessions.first(where: { $0.cascadeId == cascadeId })
     }
 
+    public func isLoadingSessionDetail(for cascadeId: String) -> Bool {
+        loadingDetailCascadeIds.contains(cascadeId)
+    }
+
+    /// Fetches full chat messages / artifact / diff details from iPhone on demand when the user opens
+    /// a lightweight historical session row whose details were omitted from the main snapshot.
+    public func requestSessionDetailIfNeeded(for cascadeId: String, force: Bool = false) {
+        guard !isVerificationMode, !cascadeId.isEmpty else { return }
+        guard let existing = snapshot.sessions.first(where: { $0.cascadeId == cascadeId }) else { return }
+        if !force && existing.hasHydratedDetails {
+            return
+        }
+        guard isPhoneReachable else { return }
+        guard !loadingDetailCascadeIds.contains(cascadeId) else { return }
+
+        let nextGen = (detailFetchGenerationByCascadeId[cascadeId] ?? 0) &+ 1
+        detailFetchGenerationByCascadeId[cascadeId] = nextGen
+        loadingDetailCascadeIds.insert(cascadeId)
+
+        let command = WatchRemoteCommand(kind: .fetchSessionDetail, cascadeId: cascadeId)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let ack = await self.sendLiveCommandWithReply(command)
+            guard self.detailFetchGenerationByCascadeId[cascadeId] == nextGen else { return }
+            self.loadingDetailCascadeIds.remove(cascadeId)
+            if let detail = ack.sessionDetail {
+                self.applyHydratedSessionDetail(detail)
+            }
+        }
+    }
+
+    /// Merges an on-demand hydrated `WatchSessionSnapshot` into `snapshot.sessions` in place.
+    public func applyHydratedSessionDetail(_ detail: WatchSessionSnapshot) {
+        guard let idx = snapshot.sessions.firstIndex(where: { $0.cascadeId == detail.cascadeId }) else {
+            return
+        }
+        var hydrated = detail
+        hydrated.hasHydratedDetails = true
+        snapshot.sessions[idx] = hydrated
+        persistCachedSnapshot()
+    }
+
     public var isVoiceNewTask: Bool {
         voiceTargetCascadeId == nil
     }
@@ -555,7 +627,21 @@ public final class WatchAppStore {
             snapshot.devices[idx].isSelected = (snapshot.devices[idx].id == device.id)
         }
         persistCachedSnapshot()
-        sendCommand(WatchRemoteCommand(kind: .selectDevice, deviceId: device.id))
+        let command = WatchRemoteCommand(kind: .selectDevice, deviceId: device.id)
+        if !isVerificationMode {
+            deviceSwitchGeneration &+= 1
+            let expectedGen = deviceSwitchGeneration
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let ack = await self.sendLiveCommandWithReply(command)
+                guard self.deviceSwitchGeneration == expectedGen else { return }
+                if let updated = ack.updatedSnapshot {
+                    self.applyReceivedSnapshot(updated)
+                }
+            }
+        } else {
+            sendCommand(command)
+        }
         if !navigationPath.isEmpty {
             navigationPath.removeLast()
         }
@@ -875,30 +961,22 @@ public final class WatchAppStore {
         }
     }
 
-    // MARK: - Approval Actions (Tiered Scope + Wrist-Unlock Gate + Guarded Spoken Yes/No)
+    // MARK: - Approval Actions (Whole-Command Guard + Wrist-Unlock Gate)
 
-    /// Approval action (`W08` Allow / Allow once / Always allow): requires a live end-to-end path
+    /// Approval action (`W08` Hold to allow): requires `approval.canAllowOnWatch`, a live end-to-end path,
     /// AND an unlocked Apple Watch worn on wrist. Never queues via `transferUserInfo`.
-    public func approveCommand(
-        _ approval: WatchPendingApproval,
-        scope: WatchApprovalGrantScope = .once,
-        confirmedByVoice: Bool = false
-    ) {
-        cancelVoiceApprovalCountdown()
-        stopApprovalVoiceConfirmation()
+    /// After Allow, dismisses `activeApprovalSheet` and returns to wherever the user came from (`navigationPath` preserved).
+    public func approveCommand(_ approval: WatchPendingApproval) {
+        guard approval.canAllowOnWatch else {
+            WatchHaptics.failure()
+            showToast("Open on iPhone to approve")
+            return
+        }
 
         let link = linkState(for: approval)
         if !isVerificationMode && link.isBlockedForApproval {
             WatchHaptics.failure()
             showToast(link.approvalBlockedReason ?? "Needs iPhone to approve")
-            return
-        }
-
-        // Enforce risk tier on Watch before even prompting LAContext.
-        let effectiveScope: WatchApprovalGrantScope = (scope == .always && !approval.allowsAlwaysAllow) ? .once : scope
-        if confirmedByVoice && !approval.allowsVoiceConfirmation {
-            WatchHaptics.failure()
-            showToast("Tap or Double Tap to approve")
             return
         }
 
@@ -920,14 +998,14 @@ public final class WatchAppStore {
                 kind: .approveCommand,
                 cascadeId: approval.cascadeId,
                 stepIndex: approval.stepIndex,
-                approvalScope: effectiveScope,
-                confirmedByVoice: confirmedByVoice,
+                approvalScope: .once,
+                confirmedByVoice: false,
                 wristVerified: true
             )
 
             if self.isVerificationMode {
                 self.isAuthorizingApproval = false
-                self.applyConfirmedApprovalLocally(approval, scope: effectiveScope)
+                self.applyConfirmedApprovalLocally(approval)
                 return
             }
 
@@ -941,14 +1019,11 @@ public final class WatchAppStore {
                 self.showToast(ack.reason ?? "Not sent · Try again")
                 return
             }
-            self.applyConfirmedApprovalLocally(approval, scope: effectiveScope)
+            self.applyConfirmedApprovalLocally(approval)
         }
     }
 
-    private func applyConfirmedApprovalLocally(
-        _ approval: WatchPendingApproval,
-        scope effectiveScope: WatchApprovalGrantScope
-    ) {
+    private func applyConfirmedApprovalLocally(_ approval: WatchPendingApproval) {
         if let idx = snapshot.sessions.firstIndex(where: { $0.cascadeId == approval.cascadeId }) {
             snapshot.sessions[idx].status = .running
             snapshot.sessions[idx].currentStepIndex = min(
@@ -965,21 +1040,17 @@ public final class WatchAppStore {
             snapshot.activeApproval = nextPending
         }
         let remainingWaiting = snapshot.sessions.filter { $0.status == .waitingApproval }.count
-        activeApprovalSheet = (!isVerificationMode && nextPending != nil) ? nextPending : nil
+        activeApprovalSheet = nil
         WatchHaptics.success()
         persistCachedSnapshot()
-        let baseToast = effectiveScope == .always ? "Always allowed" : "Allowed"
-        showToast(remainingWaiting > 0 ? "\(baseToast) · \(remainingWaiting) more waiting" : baseToast)
+        showToast(remainingWaiting > 0 ? "Allowed · \(remainingWaiting) more waiting" : "Allowed")
         if !isVerificationMode {
-            let spoken = WatchSpokenSummaryFormatter.approvalResolvedSummary(approved: true, scope: effectiveScope)
+            let spoken = WatchSpokenSummaryFormatter.approvalResolvedSummary(approved: true, scope: .once)
             voiceEngine.speakSummary(spoken, isVerificationMode: false)
         }
     }
 
     public func denyCommand(_ approval: WatchPendingApproval) {
-        cancelVoiceApprovalCountdown()
-        stopApprovalVoiceConfirmation()
-
         let link = linkState(for: approval)
         if !isVerificationMode && link.isBlockedForApproval {
             WatchHaptics.failure()
@@ -1029,7 +1100,10 @@ public final class WatchAppStore {
             snapshot.activeApproval = nextPending
         }
         let remainingWaiting = snapshot.sessions.filter { $0.status == .waitingApproval }.count
-        activeApprovalSheet = (!isVerificationMode && nextPending != nil) ? nextPending : nil
+        if navigationPath.last != .chat(cascadeId: approval.cascadeId) {
+            navigationPath = [.chat(cascadeId: approval.cascadeId)]
+        }
+        activeApprovalSheet = nil
         persistCachedSnapshot()
         showToast(remainingWaiting > 0 ? "Denied · \(remainingWaiting) more waiting" : "Denied")
         if !isVerificationMode {
@@ -1039,110 +1113,8 @@ public final class WatchAppStore {
     }
 
     public func replyByVoice(for approval: WatchPendingApproval) {
-        cancelVoiceApprovalCountdown()
-        stopApprovalVoiceConfirmation()
         activeApprovalSheet = nil
         openVoiceInput(for: approval.cascadeId)
-    }
-
-    /// Starts guarded spoken `Yes / No` confirmation for `.low`-risk approvals only.
-    public func startApprovalVoiceConfirmation(for approval: WatchPendingApproval) {
-        let link = linkState(for: approval)
-        if !isVerificationMode && link.isBlockedForApproval {
-            WatchHaptics.failure()
-            showToast(link.approvalBlockedReason ?? "Needs iPhone to approve")
-            return
-        }
-        guard approval.allowsVoiceConfirmation else {
-            WatchHaptics.failure()
-            showToast("Tap or Double Tap to approve")
-            return
-        }
-        cancelVoiceApprovalCountdown()
-        voiceCaptureTargetApproval = approval
-        isApprovalVoiceListening = true
-        activeVoiceSessionId = UUID().uuidString
-
-        if isVerificationMode {
-            voiceEngine.phase = .listening
-            return
-        }
-
-        let prompt = WatchSpokenSummaryFormatter.approvalPromptSummary(for: approval)
-        if voiceEngine.isVoiceFeedbackEnabled {
-            voiceEngine.speakSummary(prompt, isVerificationMode: false) { [weak self] in
-                guard let self, self.isApprovalVoiceListening else { return }
-                self.voiceEngine.startListening(
-                    purpose: .approvalConfirmation,
-                    isVerificationMode: false,
-                    canStreamToPhone: self.isPhoneReachable
-                )
-            }
-        } else {
-            voiceEngine.startListening(
-                purpose: .approvalConfirmation,
-                isVerificationMode: false,
-                canStreamToPhone: isPhoneReachable
-            )
-        }
-    }
-
-    public func stopApprovalVoiceConfirmation() {
-        isApprovalVoiceListening = false
-        voiceCaptureTargetApproval = nil
-        if activeVoiceCapturePurpose == .approvalConfirmation {
-            voiceEngine.cancelAll()
-        }
-    }
-
-    /// Applies a spoken transcript during guarded low-risk approval confirmation.
-    /// Affirmative intent (`yes / 允许`) starts a 1.5s cancelable haptic countdown before invoking wrist-unlocked approval.
-    public func applySpokenApprovalTranscript(_ transcript: String, for approval: WatchPendingApproval) {
-        isApprovalVoiceListening = false
-        let intent = WatchVoiceApprovalParser.parseIntent(from: transcript)
-        switch intent {
-        case .approve:
-            guard approval.allowsVoiceConfirmation else {
-                WatchHaptics.failure()
-                showToast("Tap or Double Tap to approve")
-                return
-            }
-            beginVoiceApprovalCountdown(for: approval)
-        case .deny:
-            denyCommand(approval)
-        case .none:
-            WatchHaptics.failure()
-            showToast("Say yes or no")
-        }
-    }
-
-    private func beginVoiceApprovalCountdown(for approval: WatchPendingApproval) {
-        cancelVoiceApprovalCountdown()
-        voiceApprovalCountdownApproval = approval
-        voiceApprovalCountdownSecondsRemaining = 1.5
-        WatchHaptics.notification()
-
-        voiceApprovalCountdownTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            try? await Task.sleep(for: .milliseconds(500))
-            guard !Task.isCancelled else { return }
-            self.voiceApprovalCountdownSecondsRemaining = 1.0
-            try? await Task.sleep(for: .milliseconds(500))
-            guard !Task.isCancelled else { return }
-            self.voiceApprovalCountdownSecondsRemaining = 0.5
-            try? await Task.sleep(for: .milliseconds(500))
-            guard !Task.isCancelled else { return }
-            self.voiceApprovalCountdownApproval = nil
-            self.voiceApprovalCountdownSecondsRemaining = 0
-            self.approveCommand(approval, scope: .once, confirmedByVoice: true)
-        }
-    }
-
-    public func cancelVoiceApprovalCountdown() {
-        voiceApprovalCountdownTask?.cancel()
-        voiceApprovalCountdownTask = nil
-        voiceApprovalCountdownApproval = nil
-        voiceApprovalCountdownSecondsRemaining = 0
     }
 
     /// Approval action (`W04` Proceed on Implementation Plan): requires live path + unlocked Watch on wrist.
@@ -1292,10 +1264,39 @@ public final class WatchAppStore {
         }
     }
 
+    /// Currently focused session ID on Watch (active chat/artifact/changes screen or approval sheet),
+    /// sent with `.requestRefresh` so iPhone tail-syncs its latest steps immediately.
+    public var focusedCascadeId: String? {
+        if let approvalId = activeApprovalSheet?.cascadeId, !approvalId.isEmpty {
+            return approvalId
+        }
+        for destination in navigationPath.reversed() {
+            switch destination {
+            case .chat(let cascadeId), .artifact(let cascadeId), .changes(let cascadeId):
+                if !cascadeId.isEmpty {
+                    return cascadeId
+                }
+            case .devices:
+                continue
+            }
+        }
+        return nil
+    }
+
+    /// Cancels the foreground refresh loop immediately when Watch leaves `.active` to save battery.
+    public func handleWatchSceneDidEnterBackground() {
+        isSceneActive = false
+        foregroundRefreshTask?.cancel()
+        foregroundRefreshTask = nil
+    }
+
     /// Re-checks `WCSession` state and cached applicationContext whenever the Watch app becomes active
-    /// (e.g. wrist raise / returning from background) so stale `isReachable == false` states self-heal immediately.
+    /// (e.g. wrist raise / returning from background) so stale `isReachable == false` states self-heal immediately,
+    /// and starts the adaptive foreground refresh loop (3s active/focused, 8s idle).
     public func handleWatchSceneDidBecomeActive() {
         guard !isVerificationMode else { return }
+        isSceneActive = true
+        startForegroundRefreshLoopIfNeeded()
         #if canImport(WatchConnectivity) && os(watchOS)
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
@@ -1321,12 +1322,48 @@ public final class WatchAppStore {
         }
         if Date().timeIntervalSince(lastAutoRefreshAt) >= 1.5 {
             lastAutoRefreshAt = Date()
-            requestRefreshFromPhone(userInitiated: false)
+            requestRefreshFromPhone(userInitiated: false, focusCascadeId: focusedCascadeId)
         }
         #endif
     }
 
-    public func requestRefreshFromPhone(userInitiated: Bool = false, allowColdWakeRetry: Bool = true) {
+    private func startForegroundRefreshLoopIfNeeded() {
+        foregroundRefreshTask?.cancel()
+        guard !isVerificationMode, isSceneActive else {
+            foregroundRefreshTask = nil
+            return
+        }
+        foregroundRefreshTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.isSceneActive, !self.isVerificationMode else { break }
+                let hasActiveRunOrWaiting = self.snapshot.activeApproval != nil
+                    || self.snapshot.sessions.contains(where: { $0.status == .running || $0.status == .waitingApproval })
+                let intervalSeconds: TimeInterval = (self.focusedCascadeId != nil || hasActiveRunOrWaiting) ? 3.0 : 8.0
+                try? await Task.sleep(nanoseconds: UInt64(intervalSeconds * 1_000_000_000))
+                guard !Task.isCancelled, self.isSceneActive, !self.isVerificationMode else { break }
+                guard self.isPhoneReachable,
+                      !self.isRefreshingFromPhone,
+                      !self.isAuthorizingApproval,
+                      !self.isVoiceSheetPresented else {
+                    continue
+                }
+                if Date().timeIntervalSince(self.lastSnapshotAppliedAt) < 2.0 {
+                    continue
+                }
+                self.requestRefreshFromPhone(
+                    userInitiated: false,
+                    allowColdWakeRetry: false,
+                    focusCascadeId: self.focusedCascadeId
+                )
+            }
+        }
+    }
+
+    public func requestRefreshFromPhone(
+        userInitiated: Bool = false,
+        allowColdWakeRetry: Bool = true,
+        focusCascadeId: String? = nil
+    ) {
         guard !isVerificationMode else { return }
         refreshRetryTask?.cancel()
         refreshRetryTask = nil
@@ -1369,7 +1406,10 @@ public final class WatchAppStore {
             return
         }
 
-        guard let data = WatchConnectivityCodec.encodeCommand(WatchRemoteCommand(kind: .requestRefresh)) else {
+        let effectiveFocusId = focusCascadeId ?? focusedCascadeId
+        guard let data = WatchConnectivityCodec.encodeCommand(
+            WatchRemoteCommand(kind: .requestRefresh, cascadeId: effectiveFocusId)
+        ) else {
             return
         }
         let payload: [String: Any] = [WatchConnectivityCodec.commandKey: data]
@@ -1571,17 +1611,7 @@ public final class WatchAppStore {
         isVoiceListening = false
 
         if let errorMsg = response.errorMessage, response.committedText.isEmpty {
-            isApprovalVoiceListening = false
             showToast(errorMsg)
-            return
-        }
-
-        if isApprovalVoiceListening, let approval = voiceCaptureTargetApproval ?? activeApprovalSheet {
-            if response.detectedApprovalIntent != .none {
-                applySpokenApprovalTranscript(response.committedText, for: approval)
-            } else {
-                applySpokenApprovalTranscript(response.committedText, for: approval)
-            }
             return
         }
 
@@ -1628,13 +1658,16 @@ public final class WatchAppStore {
         guard !isVerificationMode else {
             return WatchCommandAck(accepted: true)
         }
+        let unreachableReason = command.kind.requiresLivePathOnly
+            ? "Needs iPhone to approve"
+            : "iPhone not connected"
         #if canImport(WatchConnectivity) && os(watchOS)
         guard WCSession.isSupported() else {
-            return WatchCommandAck(accepted: false, reason: "Needs iPhone to approve")
+            return WatchCommandAck(accepted: false, reason: unreachableReason)
         }
         let session = WCSession.default
         guard session.activationState == .activated, session.isReachable else {
-            return WatchCommandAck(accepted: false, reason: "Needs iPhone to approve")
+            return WatchCommandAck(accepted: false, reason: unreachableReason)
         }
         guard let data = WatchConnectivityCodec.encodeCommand(command) else {
             return WatchCommandAck(accepted: false, reason: "Not sent · Try again")
@@ -1653,7 +1686,7 @@ public final class WatchAppStore {
             )
         }
         #else
-        return WatchCommandAck(accepted: false, reason: "Needs iPhone to approve")
+        return WatchCommandAck(accepted: false, reason: unreachableReason)
         #endif
     }
 
@@ -1696,19 +1729,72 @@ public final class WatchAppStore {
 
     fileprivate func applyReceivedSnapshot(_ nextSnapshot: WatchCompanionSnapshot) {
         guard !isVerificationMode else { return }
-        let previousById = Dictionary(uniqueKeysWithValues: snapshot.sessions.map { ($0.cascadeId, $0.status) })
+        if hasSyncedFromPhone && nextSnapshot.generatedAt < snapshot.generatedAt {
+            return
+        }
+        let previousById = Dictionary(uniqueKeysWithValues: snapshot.sessions.map { ($0.cascadeId, $0) })
         let hadPriorSync = hasSyncedFromPhone
+        let viewedChatCascadeIds: Set<String> = Set(navigationPath.compactMap { route in
+            switch route {
+            case .chat(let cid), .artifact(let cid), .changes(let cid): return cid
+            case .devices: return nil
+            }
+        })
+
+        var mergedSnapshot = nextSnapshot
+        var refreshViewedCascadeIds: [String] = []
+        for idx in mergedSnapshot.sessions.indices {
+            let incoming = mergedSnapshot.sessions[idx]
+            guard !incoming.hasHydratedDetails,
+                  let previous = previousById[incoming.cascadeId],
+                  previous.hasHydratedDetails else {
+                continue
+            }
+            // Preserve Watch-hydrated details across lightweight background pushes so the open
+            // chat screen never flashes blank; re-fetch if step/status advanced while viewing.
+            mergedSnapshot.sessions[idx].recentMessages = previous.recentMessages
+            mergedSnapshot.sessions[idx].artifactSummary = previous.artifactSummary
+            mergedSnapshot.sessions[idx].changes = previous.changes
+            let unchangedProgress = previous.status == incoming.status
+                && previous.currentStepIndex == incoming.currentStepIndex
+                && previous.totalSteps == incoming.totalSteps
+            if unchangedProgress {
+                mergedSnapshot.sessions[idx].hasHydratedDetails = true
+            } else if viewedChatCascadeIds.contains(incoming.cascadeId) {
+                refreshViewedCascadeIds.append(incoming.cascadeId)
+            }
+        }
 
         self.hasSyncedFromPhone = true
-        self.snapshot = nextSnapshot
-        reconcileQueuedMessages(against: nextSnapshot)
+        self.lastSnapshotAppliedAt = Date()
+        self.snapshot = mergedSnapshot
+        if !isAuthorizingApproval, let presented = activeApprovalSheet {
+            let matchingSession = mergedSnapshot.sessions.first(where: { $0.cascadeId == presented.cascadeId })
+            if let updatedApproval = matchingSession?.pendingApproval, matchingSession?.status == .waitingApproval {
+                if updatedApproval != presented {
+                    activeApprovalSheet = updatedApproval
+                }
+            } else if mergedSnapshot.activeApproval?.cascadeId == presented.cascadeId,
+                      let active = mergedSnapshot.activeApproval {
+                if active != presented {
+                    activeApprovalSheet = active
+                }
+            } else {
+                activeApprovalSheet = nil
+            }
+        }
+        reconcileQueuedMessages(against: mergedSnapshot)
         sweepExpiredQueuedMessages()
         persistCachedSnapshot()
 
+        for cid in refreshViewedCascadeIds {
+            requestSessionDetailIfNeeded(for: cid, force: true)
+        }
+
         // Concise spoken feedback when a running session finishes or requests approval while Watch is foregrounded.
         if hadPriorSync && voiceEngine.phase == .idle && !isVoiceSheetPresented {
-            for updated in nextSnapshot.sessions {
-                let prior = previousById[updated.cascadeId]
+            for updated in mergedSnapshot.sessions {
+                let prior = previousById[updated.cascadeId]?.status
                 if prior == .running && (updated.status == .done || updated.status == .waitingApproval),
                    let summary = WatchSpokenSummaryFormatter.sessionUpdateSummary(for: updated) {
                     voiceEngine.speakSummary(summary, isVerificationMode: false)
@@ -1864,7 +1950,15 @@ public final class WatchAppStore {
         UserDefaults.standard.set(data, forKey: Self.cachedSnapshotDefaultsKey)
         WatchComplicationSnapshotStore.save(snapshot)
         #if canImport(WidgetKit) && os(watchOS)
-        WidgetCenter.shared.reloadAllTimelines()
+        let waitingCount = snapshot.sessions.filter { $0.status == .waitingApproval }.count
+        let waitingSignature = "\(waitingCount)|\(snapshot.activeApproval?.id ?? "")|\(snapshot.activeApproval?.stepIndex ?? -1)"
+        let now = Date()
+        let isUrgentChange = (waitingSignature != lastWidgetWaitingSignature)
+        if isUrgentChange || now.timeIntervalSince(lastWidgetReloadAt) >= 30.0 {
+            lastWidgetWaitingSignature = waitingSignature
+            lastWidgetReloadAt = now
+            WidgetCenter.shared.reloadAllTimelines()
+        }
         #endif
     }
 

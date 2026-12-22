@@ -702,6 +702,7 @@ enum KmpModelConverters {
         case .pdfDocument: kindName = "PDF_DOCUMENT"
         case .videoClip: kindName = "VIDEO_CLIP"
         case .codeQuote: kindName = "DIFF_QUOTE"
+        case .pastedText: kindName = "PASTED_TEXT"
         }
         return KmpBridgeHelpers.shared.makeAttachmentChip(
             id: chip.id,
@@ -730,6 +731,7 @@ enum KmpModelConverters {
         case "PDF_DOCUMENT": kind = .pdfDocument
         case "VIDEO_CLIP": kind = .videoClip
         case "DIFF_QUOTE": kind = .codeQuote
+        case "PASTED_TEXT": kind = .pastedText
         default: kind = .fileMention
         }
         return AntigravityData.ComposerAttachmentChip(

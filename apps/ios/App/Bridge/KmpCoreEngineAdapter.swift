@@ -1291,6 +1291,32 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    public func markRead(
+        cascadeId: String,
+        instanceUuidOverride: String?
+    ) async throws -> KmpMarkReadOutcome {
+        do {
+            let outcome = try await coordinator.markRead(
+                cascadeId: cascadeId,
+                instanceUuidOverride: instanceUuidOverride,
+                nowEpochMs: Int64(Date().timeIntervalSince1970 * 1000.0),
+                emitErrors: false
+            )
+            switch outcome {
+            case .confirmed:
+                return .confirmed
+            case .queuedPending:
+                return .queuedPending
+            case .refused:
+                return .refused
+            default:
+                return .queuedPending
+            }
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
     public func setConversationArchived(
         cascadeId: String,
         isArchived: Bool,
