@@ -15,6 +15,13 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
     private var trajectoriesByCascadeId: [String: [[String: Any]]] = [:]
     private var summariesMap: [String: [String: Any]] = [:]
     private var createdCounter = 0
+    enum LivePushMode: String { case off, quiet, tick, stream, flip }
+    private var livePushMode: LivePushMode = .off
+    func setLivePush(_ mode: LivePushMode) {
+        lock.lock()
+        livePushMode = mode
+        lock.unlock()
+    }
     private var recordedFeedbackEvents: [[String: String]] = []
     private var automationsRefreshCount = 0
     private var searchWorkspaceFilesRequests: [[String: String]] = []
@@ -518,6 +525,14 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
         let path = parts.count >= 2 ? String(parts[1]) : "/"
         let bodyData = rawData.subdata(in: bodyStart..<min(rawData.count, bodyStart + expectedBodyBytes))
 
+        lock.lock()
+        let pushMode = livePushMode
+        lock.unlock()
+        if pushMode != .off, path.hasSuffix("/StreamAgentStateUpdates") {
+            streamLiveUpdates(fd, bodyData: bodyData, mode: pushMode)
+            return
+        }
+
         let (statusCode, contentType, responseBody) = routeRequest(path: path, bodyData: bodyData)
         lock.lock()
         recordRequest(path: path, bodyData: bodyData, statusCode: statusCode, responseBody: responseBody)
@@ -537,6 +552,95 @@ private final class EmbeddedDesktopMockServer: @unchecked Sendable {
                 if written <= 0 { break }
                 sent += written
             }
+        }
+    }
+
+    private func sendAll(_ fd: Int32, _ data: Data) -> Bool {
+        data.withUnsafeBytes { rawBuf in
+            guard let base = rawBuf.baseAddress else { return true }
+            var sent = 0
+            while sent < data.count {
+                let written = Darwin.send(fd, base.advanced(by: sent), data.count - sent, 0)
+                if written <= 0 { return false }
+                sent += written
+            }
+            return true
+        }
+    }
+
+    private func streamLiveUpdates(_ fd: Int32, bodyData: Data, mode: LivePushMode) {
+        var requestJson = bodyData
+        if requestJson.count >= 5, requestJson[requestJson.startIndex] <= 0x01 {
+            requestJson = requestJson.dropFirst(5)
+        }
+        let streamRequest = (try? JSONSerialization.jsonObject(with: requestJson) as? [String: Any]) ?? [:]
+        let cid = (streamRequest["conversationId"] as? String) ?? (streamRequest["cascadeId"] as? String) ?? ""
+        print("[MENUDIAG-UI] stream open mode=\(mode.rawValue) cid=\(cid)")
+        defer { print("[MENUDIAG-UI] stream closed mode=\(mode.rawValue) cid=\(cid)") }
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: application/connect+json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+        guard sendAll(fd, Data(head.utf8)) else { return }
+        lock.lock()
+        let baseSteps = Array((trajectoriesByCascadeId[cid] ?? []).prefix(2))
+        lock.unlock()
+        var tick = 0
+        while true {
+            tick += 1
+            var steps = baseSteps
+            var status = "CASCADE_RUN_STATUS_IDLE"
+            let grown = String(repeating: "正在整理埋点。", count: 1 + tick % 40) + " \(tick)"
+            if mode == .tick, steps.count == 2 {
+                steps[1]["notifyUser"] = ["notificationContent": "已整理完冷启动、会话切换与异常捕获三处核心埋点。" + grown]
+            }
+            if mode == .stream || mode == .flip {
+                let running = mode == .stream || tick % 2 == 1
+                status = running ? "CASCADE_RUN_STATUS_RUNNING" : "CASCADE_RUN_STATUS_IDLE"
+                steps.append([
+                    "stepIndex": 2, "type": "CORTEX_STEP_TYPE_USER_INPUT", "status": "CORTEX_STEP_STATUS_DONE",
+                    "userInput": ["items": [["text": "继续补充埋点说明"]]]
+                ])
+                steps.append([
+                    "stepIndex": 3, "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+                    "status": running ? "CORTEX_STEP_STATUS_IN_PROGRESS" : "CORTEX_STEP_STATUS_DONE",
+                    "plannerResponse": ["response": grown]
+                ])
+            }
+            lock.lock()
+            let stopped = isStopped
+            trajectoriesByCascadeId[cid] = steps
+            if mode != .quiet, var summary = summariesMap[cid] {
+                summary["stepCount"] = steps.count
+                summary["status"] = status
+                summary["lastModifiedTime"] = nextLiveModifiedTime()
+                summariesMap[cid] = summary
+            }
+            lock.unlock()
+            if stopped { return }
+            let update: [String: Any] = ["update": [
+                "conversationId": cid, "status": status,
+                "mainTrajectoryUpdate": ["stepsUpdate": [
+                    "indices": Array(0..<steps.count), "totalLength": steps.count, "steps": steps
+                ]]
+            ]]
+            let json = (try? JSONSerialization.data(withJSONObject: update)) ?? Data("{}".utf8)
+            var frame = Data([0x00])
+            var lenBE = UInt32(json.count).bigEndian
+            withUnsafeBytes(of: &lenBE) { frame.append(contentsOf: $0) }
+            frame.append(json)
+            var chunk = Data((String(frame.count, radix: 16) + "\r\n").utf8)
+            chunk.append(frame)
+            chunk.append(Data("\r\n".utf8))
+            guard sendAll(fd, chunk) else { return }
+            if mode == .quiet {
+                var byte: UInt8 = 0
+                while true {
+                    lock.lock()
+                    let nowStopped = isStopped
+                    lock.unlock()
+                    if nowStopped { return }
+                    if Darwin.recv(fd, &byte, 1, 0) == 0 { return }
+                }
+            }
+            usleep(mode == .flip ? 400_000 : 150_000)
         }
     }
 
@@ -894,8 +998,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
         print("=== [UITEST-HIERARCHY-END] ===")
     }
 
-    private func launchLiveApp(serverPort: UInt16, hostName: String = "MacBook-Pro-Live") -> XCUIApplication {
+    private func launchLiveApp(
+        serverPort: UInt16,
+        hostName: String = "MacBook-Pro-Live",
+        extraEnvironment: [String: String] = [:]
+    ) -> XCUIApplication {
         let app = XCUIApplication()
+        for (key, value) in extraEnvironment { app.launchEnvironment[key] = value }
         app.launchEnvironment["ANTIGRAVITY_BACKEND_URL"] = "http://127.0.0.1:\(serverPort)"
         app.launchEnvironment["ANTIGRAVITY_CSRF_TOKEN"] = "uitest-csrf-token"
         app.launchEnvironment["ANTIGRAVITY_HOST_NAME"] = hostName
@@ -1839,6 +1948,55 @@ final class AntigravityInteractiveUITests: XCTestCase {
             heroGreeting.waitForExistence(timeout: 5),
             "Edge-swipe back from Conversation must pop directly back to Home"
         )
+    }
+
+    func testMenuDiag1LegacyQuiet() throws { try runMenuDiag(arm: "legacy", mode: .quiet) }
+    func testMenuDiag2LegacyOff() throws { try runMenuDiag(arm: "legacy", mode: .off) }
+    func testMenuDiag3LegacyTick() throws { try runMenuDiag(arm: "legacy", mode: .tick) }
+    func testMenuDiag4LegacyStream() throws { try runMenuDiag(arm: "legacy", mode: .stream) }
+    func testMenuDiag5ContentTick() throws { try runMenuDiag(arm: "content", mode: .tick) }
+    func testMenuDiag6ContentStream() throws { try runMenuDiag(arm: "content", mode: .stream) }
+    func testMenuDiag7ButtonStream() throws { try runMenuDiag(arm: "button", mode: .stream) }
+    func testMenuDiag8ButtonFlip() throws { try runMenuDiag(arm: "button", mode: .flip) }
+    func testMenuDiag9FreezeFlip() throws { try runMenuDiag(arm: "freeze", mode: .flip) }
+
+    private func runMenuDiag(arm: String, mode: EmbeddedDesktopMockServer.LivePushMode, trials: Int = 12) throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+        server.setLivePush(mode)
+        let app = launchLiveApp(serverPort: server.port, extraEnvironment: ["ANTIGRAVITY_MENU_ARM": arm])
+        let sidebarButton = app.buttons[PocketIonAccessibilityID.Home.sidebarButton]
+        XCTAssertTrue(sidebarButton.waitForExistence(timeout: 15))
+        sidebarButton.tap()
+        let row = app.buttons["drawer-conv-cid-sample-tracking"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        let more = app.buttons[PocketIonAccessibilityID.ChatMenu.moreButton]
+        XCTAssertTrue(more.waitForExistence(timeout: 8))
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        let copy = app.buttons["Copy ID"].firstMatch
+        var ok = 0, dropped = 0, openFailed = 0
+        let start = Date()
+        for trial in 1...trials where Date().timeIntervalSince(start) < 200 {
+            more.tap()
+            guard copy.waitForExistence(timeout: 4) else {
+                openFailed += 1
+                print("[MENUDIAG-UI] arm=\(arm) mode=\(mode.rawValue) trial=\(trial) openFailed")
+                continue
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+            copy.tap()
+            if waitForNonExistence(copy, timeout: 3) {
+                ok += 1
+                print("[MENUDIAG-UI] arm=\(arm) mode=\(mode.rawValue) trial=\(trial) ok")
+            } else {
+                dropped += 1
+                print("[MENUDIAG-UI] arm=\(arm) mode=\(mode.rawValue) trial=\(trial) DROPPED")
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.6)).tap()
+                _ = waitForNonExistence(copy, timeout: 3)
+            }
+        }
+        print("[MENUDIAG-UI] SUMMARY arm=\(arm) mode=\(mode.rawValue) ok=\(ok) dropped=\(dropped) openFailed=\(openFailed) elapsed=\(Int(Date().timeIntervalSince(start)))s")
     }
 
     /// Domain: Sidebar Drawer (`UE01B`) — Pinned section defaults expanded and collapses/expands via both chevron and header tap.
