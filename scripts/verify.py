@@ -62,6 +62,7 @@ PY_COMPILE_FILES = [
     "scripts/verify.py",
     "scripts/release_version.py",
     "scripts/sync-antigravity-docs.py",
+    "scripts/sync-upstream-rpc-catalog.py",
     "scripts/run-doc-sync-agent.py",
     "scripts/ai_doc_review.py",
     "scripts/audit-release-e2e-gaps.py",

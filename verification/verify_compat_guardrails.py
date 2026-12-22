@@ -463,6 +463,7 @@ def inspect_compatibility_guardrails(repo_root: Path = ROOT) -> dict:
         ls_methods = set(services.get("exa.language_server_pb.LanguageServerService") or [])
         cloud_methods = set(services.get("google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService") or [])
         bridge_only = set((catalog.get("companionBridgeOnlyMethods") or {}).keys())
+        deprecated_upstream = set((catalog.get("deprecatedUpstreamMethods") or {}).keys())
         cloud_only_quarantine = set((catalog.get("legacyCloudOnlyOnDesktopQuarantine") or {}).keys())
         unverified_quarantine = set((catalog.get("legacyUnverifiedQuarantine") or {}).keys())
 
@@ -494,7 +495,9 @@ def inspect_compatibility_guardrails(repo_root: Path = ROOT) -> dict:
                 )
 
             # 5c. Validate all Desktop LanguageServerService calls + HostCapabilityRegistry entries
-            allowed_desktop_methods = ls_methods | bridge_only | cloud_only_quarantine | unverified_quarantine
+            allowed_desktop_methods = (
+                ls_methods | bridge_only | deprecated_upstream | cloud_only_quarantine | unverified_quarantine
+            )
             all_desktop_referenced = set(used_methods.keys()) | set(kmp_used_methods.keys()) | registered_methods | kmp_registered_methods
             unknown_desktop = sorted(all_desktop_referenced - allowed_desktop_methods)
             if unknown_desktop:
@@ -510,9 +513,11 @@ def inspect_compatibility_guardrails(repo_root: Path = ROOT) -> dict:
                 )
             else:
                 verified_desktop_count = len(all_desktop_referenced & ls_methods)
+                deprecated_count = len(all_desktop_referenced & deprecated_upstream)
+                deprecated_note = f", {deprecated_count} deprecated-fallback" if deprecated_count else ""
                 checks.append(
                     f"Upstream LanguageServerService catalog guardrail passed: {verified_desktop_count} verified upstream "
-                    f"methods ({len(all_desktop_referenced & bridge_only)} bridge-only, "
+                    f"methods ({len(all_desktop_referenced & bridge_only)} bridge-only{deprecated_note}, "
                     f"{len(all_desktop_referenced & unverified_quarantine)} legacy-quarantined, 0 unverified new methods)"
                 )
 
@@ -535,19 +540,26 @@ def inspect_compatibility_guardrails(repo_root: Path = ROOT) -> dict:
                     f"methods verified (Swift={len(swift_cloud_methods)}, KMP={len(kmp_cloud_methods)})"
                 )
 
-            # 5e. Quarantine monotonic ratchet: stale entries removed once fixed, invalid overlaps forbidden
+            # 5e. Quarantine & deprecated-fallback monotonic ratchet: stale entries removed once fixed, invalid overlaps forbidden
             stale_unverified = sorted(unverified_quarantine - all_desktop_referenced)
             stale_cloud_only = sorted(cloud_only_quarantine - all_desktop_referenced)
+            stale_deprecated = sorted(deprecated_upstream - all_desktop_referenced)
             misclassified_unverified = sorted(unverified_quarantine & (ls_methods | cloud_methods | bridge_only))
-            if stale_unverified or stale_cloud_only:
+            misclassified_deprecated = sorted(deprecated_upstream & ls_methods)
+            if stale_unverified or stale_cloud_only or stale_deprecated:
                 errors.append(
-                    "Stale quarantine entry(ies) in specs/upstream-rpc-catalog.json no longer referenced in client code "
-                    f"(remove them to ratchet quarantine downward): unverified={stale_unverified}, cloud_only={stale_cloud_only}"
+                    "Stale quarantine/deprecated entry(ies) in specs/upstream-rpc-catalog.json no longer referenced in client code "
+                    f"(remove them to ratchet downward): unverified={stale_unverified}, cloud_only={stale_cloud_only}, deprecated={stale_deprecated}"
                 )
             if misclassified_unverified:
                 errors.append(
                     "Entries in legacyUnverifiedQuarantine already exist in verified services or companionBridgeOnlyMethods: "
                     f"{misclassified_unverified}"
+                )
+            if misclassified_deprecated:
+                errors.append(
+                    "Entries in deprecatedUpstreamMethods still exist in verified LanguageServerService: "
+                    f"{misclassified_deprecated}"
                 )
 
     return {

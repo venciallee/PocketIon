@@ -1,0 +1,118 @@
+name: Sync Upstream Antigravity RPC Catalog
+
+on:
+  schedule:
+    - cron: "30 2 * * 1,4"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Optional explicit Antigravity Web version (e.g. 2.42.0); auto-discovered from changelog if blank
+        type: string
+        required: false
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: upstream-rpc-catalog-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync specs/upstream-rpc-catalog.json from live Antigravity descriptors
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout main (no persisted credentials)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Run offline catalog-sync self-test
+        run: python3 scripts/sync-upstream-rpc-catalog.py --self-test
+
+      - name: Sync catalog against latest Antigravity Web descriptors
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          args=(--write --json-out "$RUNNER_TEMP/catalog-delta.json")
+          if [ -n "$INPUT_VERSION" ]; then
+            if ! [[ "$INPUT_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "Invalid semantic version input: $INPUT_VERSION" >&2
+              exit 1
+            fi
+            args+=(--version "$INPUT_VERSION")
+          fi
+          python3 scripts/sync-upstream-rpc-catalog.py "${args[@]}"
+
+      - name: Verify compatibility guardrails and core RPC smoke plan
+        run: |
+          python3 verification/verify_compat_guardrails.py
+          python3 scripts/smoke-core-rpcs.py --dry-run
+
+      - name: Open or update catalog sync PR when changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- specs/upstream-rpc-catalog.json; then
+            echo "Catalog is already up to date."
+            exit 0
+          fi
+
+          branch="chore/sync-upstream-rpc-catalog"
+          target_version=$(python3 -c 'import json, os; print(json.load(open(os.environ["RUNNER_TEMP"] + "/catalog-delta.json"))["targetVersion"])')
+          prev_version=$(python3 -c 'import json, os; print(json.load(open(os.environ["RUNNER_TEMP"] + "/catalog-delta.json"))["previousVersion"])')
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add specs/upstream-rpc-catalog.json
+          git commit -m "chore(specs): sync upstream RPC catalog to Antigravity v${target_version}"
+
+          gh auth setup-git
+          git fetch origin "refs/heads/${branch}:refs/remotes/origin/${branch}" 2>/dev/null || true
+          git push --force-with-lease origin "$branch"
+
+          python3 - <<'PY' > "$RUNNER_TEMP/pr-body.md"
+          import json, os
+          d = json.load(open(os.environ["RUNNER_TEMP"] + "/catalog-delta.json"))
+          lines = [
+              f"## Automated Upstream RPC Catalog Sync (`v{d['previousVersion']}` → `v{d['targetVersion']}`)",
+              "",
+              f"- `exa.language_server_pb.LanguageServerService`: **{d['counts']['languageServerService']}** methods (`+{len(d['lsAdded'])} / -{len(d['lsRemoved'])}`)",
+              f"- `google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService`: **{d['counts']['jetskiRemoteAgentProxyService']}** methods (`+{len(d['cloudAdded'])}`)",
+              f"- `devtools_jetski_boq_api_proto.ApiService`: **{d['counts']['boqApiService']}** methods (`+{len(d['apiAdded'])}`)",
+              f"- `deprecatedUpstreamMethods`: **{d['counts']['deprecatedUpstreamMethods']}**",
+              "",
+          ]
+          def section(title, items):
+              if not items:
+                  return
+              lines.append(f"### {title} ({len(items)})")
+              lines.append(", ".join(f"`{m}`" for m in items))
+              lines.append("")
+          section("LanguageServerService Added", d["lsAdded"])
+          section("LanguageServerService Removed", d["lsRemoved"])
+          section("JetskiRemoteAgentProxyService Added", d["cloudAdded"])
+          section("ApiService Added", d["apiAdded"])
+          section("Moved to deprecatedUpstreamMethods (older-host fallback)", d["deprecatedAdded"])
+          section("Quarantine Methods Now Verified Upstream", d["quarantineNowUpstream"])
+          print("\n".join(lines))
+          PY
+
+          existing_pr=$(gh pr list --head "$branch" --base main --state open --json number --jq '.[0].number // ""')
+          if [ -n "$existing_pr" ]; then
+            gh pr edit "$existing_pr" \
+              --title "chore(specs): sync upstream RPC catalog to Antigravity v${target_version}" \
+              --body-file "$RUNNER_TEMP/pr-body.md"
+          else
+            gh pr create \
+              --base main \
+              --head "$branch" \
+              --title "chore(specs): sync upstream RPC catalog to Antigravity v${target_version}" \
+              --body-file "$RUNNER_TEMP/pr-body.md"
+          fi

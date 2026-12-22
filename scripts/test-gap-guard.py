@@ -351,11 +351,12 @@ SIGNAL_RULES: list[tuple[str, str, Any, Any, str]] = [
         "Connect-RPC / relay / companion protocol changed without protocol tests or live-RPC verifier updates",
         lambda p: (
             p.startswith(("apps/ios/Packages/AntigravityData/Sources/AntigravityData/Protocol/", "shared/core-protocol/src/"))
-            or p in {"scripts/mac-companion-bridge.py", "specs/upstream-rpc-catalog.json"}
+            or p == "scripts/mac-companion-bridge.py"
             or re.search(r"(?i)relay", p.rsplit("/", 1)[-1]) is not None
         )
         and not is_test_file(p),
         lambda p: p.startswith("verification/verify-")
+        or p in {"verification/verify_compat_guardrails.py", "scripts/test_upstream.py"}
         or (p.startswith("shared/core-protocol/") and KMP_TEST_RE.match(p) is not None)
         or "AntigravityData/Tests/" in p,
         "shared/core-protocol/src/commonTest/, AntigravityData/Tests/, verification/verify-live-rpc-flow.py",

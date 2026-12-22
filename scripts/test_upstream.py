@@ -396,3 +396,32 @@ class DesignTests(unittest.TestCase):
         queue.save(self.issue, rows)
         self.assertEqual(set(api.call_args.kwargs["labels"]),
                          {queue.LABEL, "custom", "design-needed", "design-approved", "manual-implementation"})
+
+
+class UpstreamRpcCatalogSyncTests(unittest.TestCase):
+    def test_sync_script_self_test_and_live_catalog_version(self):
+        import importlib.util
+        import sys
+
+        script_path = Path(__file__).resolve().parent / "sync-upstream-rpc-catalog.py"
+        spec = importlib.util.spec_from_file_location("sync_upstream_rpc_catalog", script_path)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        try:
+            spec.loader.exec_module(mod)
+        finally:
+            sys.modules.pop(spec.name, None)
+
+        self.assertEqual(mod.run_self_test(), 0)
+
+        catalog = json.loads((Path(__file__).resolve().parents[1] / "specs/upstream-rpc-catalog.json").read_text())
+        parsed = mod.parse_semver(catalog["upstreamWebVersion"])
+        self.assertIsNotNone(parsed)
+        self.assertGreaterEqual(parsed, (2, 42, 0))
+        ls_methods = set(catalog["services"][mod.LS_SERVICE])
+        self.assertIn("GetUserQuotaSummary", ls_methods)
+        self.assertIn("CancelAgentTurn", ls_methods)
+        deprecated = catalog.get("deprecatedUpstreamMethods", {})
+        self.assertIsInstance(deprecated, dict)
+        self.assertEqual(ls_methods & set(deprecated.keys()), set())

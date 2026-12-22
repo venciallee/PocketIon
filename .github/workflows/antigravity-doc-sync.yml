@@ -24,6 +24,7 @@ jobs:
       - name: Check offline contracts
         run: |
           python3 scripts/sync-antigravity-docs.py --self-test
+          python3 scripts/sync-upstream-rpc-catalog.py --self-test
           python3 scripts/smoke-core-rpcs.py --dry-run
           python3 -m unittest discover -s scripts -p test_upstream.py
       - name: Remember guide line hashes for this manifest

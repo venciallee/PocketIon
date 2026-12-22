@@ -44,7 +44,8 @@ def check_plan():
     catalog = json.loads((SPECS / "upstream-rpc-catalog.json").read_text())
     methods = CORE["methods"]
     low, high = (parse_semver(CORE[k]) for k in ("minSupportedDesktopVersion", "maxVerifiedDesktopVersion"))
-    if not low or not high or low > high or not set(methods) <= set(catalog["services"][CORE["service"]]):
+    allowed_methods = set(catalog["services"][CORE["service"]]) | set((catalog.get("deprecatedUpstreamMethods") or {}).keys())
+    if not low or not high or low > high or not set(methods) <= allowed_methods:
         raise ValueError("Invalid Desktop window or catalog")
     if not set((*READS, STEPS, *WRITES)) <= methods.keys() or {
         k for k, v in methods.items() if v["required"]
