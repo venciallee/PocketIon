@@ -13,6 +13,7 @@ Four checks, cheapest first:
    UNKNOWN_TEST_ID (same severity and waiver) covers what the diff cannot show: an iOS / watchOS UI
    test queries a literal identifier that no app source produces, removed long ago or never there.
    "Must not exist" assertions on such an id always pass, so they only cost E2E time.
+   Only references this branch adds or breaks block it; ones already unknown at the merge-base are listed.
 2. MUST_REVIEW (blocks the PR unless tests changed or the PR body carries a waiver line
    `无需新增用例：<reason>` / `No new tests needed: <reason>`):
    - the release classifier from `scripts/audit-release-e2e-gaps.py`, run on the whole diff;
@@ -89,6 +90,7 @@ class GuardResult:
     changed: list[ChangedFile]
     stale_ids: list[dict[str, Any]] = field(default_factory=list)
     ignored_ids: list[str] = field(default_factory=list)
+    inherited_ids: list[str] = field(default_factory=list)
     classifier: dict[str, Any] = field(default_factory=dict)
     signals: list[Signal] = field(default_factory=list)
     waiver_reason: str = ""
@@ -483,7 +485,14 @@ def run_guard(base: str, head: str, subject: str, pr_body: str, labels: list[str
     stale = find_stale_test_ids(merge_base, head, changed, repo_root)
     stale += find_stale_shared_id_refs(merge_base, head, changed, repo_root)
     known = {s["id"] for s in stale}
-    stale += [u for u in find_unknown_test_ids(head, repo_root) if u["id"] not in known]
+    # A branch cut before main cleaned up its unknown ids still carries them: not this change's fault.
+    # Counting references (lines move) still catches a new query of an id that was unknown already.
+    at_base = {u["id"]: len(u["references"]) for u in find_unknown_test_ids(merge_base, repo_root)}
+    for u in find_unknown_test_ids(head, repo_root):
+        if len(u["references"]) <= at_base.get(u["id"], 0):
+            result.inherited_ids.append(u["id"])
+        elif u["id"] not in known:
+            stale.append(u)
     result.stale_ids = [s for s in stale if s["id"] not in ignored]
     result.ignored_ids = sorted(s["id"] for s in stale if s["id"] in ignored)
     result.classifier = run_release_classifier(subject or "chore: branch diff", changed)
@@ -509,6 +518,8 @@ def render_markdown(r: GuardResult, mode: str) -> str:
                   "Delete an assertion that only checks a removed element stays gone."]
     if r.ignored_ids:
         lines += ["", "- Ignored by PR body: " + ", ".join(f"`{i}`" for i in r.ignored_ids)]
+    if r.inherited_ids:
+        lines += ["", "- Unknown to the app already at the merge-base (not blocking): " + ", ".join(f"`{i}`" for i in r.inherited_ids)]
     gaps = r.must_review
     if gaps:
         head = "### ⚠️ Changes that need test review"
@@ -548,6 +559,7 @@ def to_json(r: GuardResult) -> dict[str, Any]:
         "changedFiles": len(r.changed),
         "staleTestIds": r.stale_ids,
         "ignoredIds": r.ignored_ids,
+        "inheritedIds": r.inherited_ids,
         "mustReview": r.must_review,
         "classifierMustReview": r.classifier.get("mustReview", []),
         "signals": [{"key": s.key, "title": s.title, "files": list(s.files), "wants": s.wants} for s in r.signals],
@@ -631,7 +643,7 @@ def run_self_test() -> int:
         r5 = run_guard("main", "HEAD", "feat(ui): new overflow button", "", [], repo)
         assert [(s["id"], s.get("constant")) for s in r5.stale_ids] == [("btn-chat-more-menu", "PocketIonAccessibilityID.Chat.more")], r5.stale_ids
 
-        # Never-existing ids are caught even when the diff does not touch them; interpolated ids are not.
+        # Queries of ids the app never had block the branch that adds them; interpolated ids are fine.
         view.write_text(
             'Text("y").accessibilityIdentifier("chat-title")\n'
             'Text("z").accessibilityIdentifier("row-\\(kind.map { "x\\($0)" } ?? "none")-\\(id)")\n'
@@ -644,9 +656,20 @@ def run_self_test() -> int:
             'app.staticTexts["chat-title"].tap()\n'
         )
         sh(repo, "git", "commit", "-qam", "test: legacy pill")
-        sh(repo, "git", "branch", "-f", "main", "HEAD")
-        r6 = run_guard("main", "HEAD", "docs: x", "", [], repo)
+        r6 = run_guard("main", "HEAD", "test: x", "", [], repo)
         assert [s["id"] for s in r6.stale_ids] == ["btn-legacy-pill"], r6.stale_ids
+        # Already on the base (branch cut before main cleaned it up): listed, not blocking...
+        sh(repo, "git", "branch", "-f", "main", "HEAD")
+        test.write_text("\n" + test.read_text())
+        sh(repo, "git", "commit", "-qam", "test: move lines")
+        r7 = run_guard("main", "HEAD", "test: x", "", [], repo)
+        assert not r7.stale_ids and r7.inherited_ids == ["btn-legacy-pill"], to_json(r7)
+        # ...unless the branch queries it once more, or removes the element an old query relies on.
+        test.write_text(test.read_text() + 'XCTAssertFalse(app.buttons["btn-legacy-pill"].exists)\n')
+        view.write_text(view.read_text().replace('"\\(idPrefix)-5h"', '"\\(idPrefix)-7d"'))
+        sh(repo, "git", "commit", "-qam", "feat(ui): x")
+        r8 = run_guard("main", "HEAD", "feat(ui): x", "", [], repo)
+        assert [s["id"] for s in r8.stale_ids] == ["btn-legacy-pill", "usage-5h"], r8.stale_ids
 
     assert WAIVER_RE.search("- No new tests needed: docs-only rename") is not None
     assert WAIVER_RE.search("无需新增用例：") is None
