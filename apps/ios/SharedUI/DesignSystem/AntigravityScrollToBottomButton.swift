@@ -183,15 +183,19 @@ public extension View {
     }
 }
 
-/// Reusable Codex-inspired circular Liquid Glass scroll-to-bottom button (`↓`).
-/// Designed to float horizontally centered directly above a bottom composer / input box
-/// whenever scrolled-up content is occluded beneath the input area.
+/// Reusable Codex-inspired circular Liquid Glass scroll-to-bottom button (`↓`) that morphs
+/// smoothly via a continuous `Capsule()` spring into an unread-count pill (`● N new ↓`) when
+/// new readable messages arrive while the user is scrolled up reading earlier history.
 public struct AntigravityScrollToBottomButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public var systemImage: String
     public var diameter: CGFloat
     public var iconSize: CGFloat
     public var iconWeight: Font.Weight
     public var iconTint: Color
+    public var unreadCount: Int
+    public var unreadBadgeLabel: String?
+    public var isAnimated: Bool
     public var accessibilityLabel: String
     public var accessibilityIdentifier: String
     public var action: () -> Void
@@ -202,6 +206,9 @@ public struct AntigravityScrollToBottomButton: View {
         iconSize: CGFloat = 16,
         iconWeight: Font.Weight = .semibold,
         iconTint: Color = AntigravityTheme.inkReading,
+        unreadCount: Int = 0,
+        unreadBadgeLabel: String? = nil,
+        isAnimated: Bool = true,
         accessibilityLabel: String = "Scroll to bottom",
         accessibilityIdentifier: String = "btn-scroll-to-bottom",
         action: @escaping () -> Void
@@ -211,26 +218,69 @@ public struct AntigravityScrollToBottomButton: View {
         self.iconSize = iconSize
         self.iconWeight = iconWeight
         self.iconTint = iconTint
+        self.unreadCount = unreadCount
+        self.unreadBadgeLabel = unreadBadgeLabel
+        self.isAnimated = isAnimated
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityIdentifier = accessibilityIdentifier
         self.action = action
     }
 
+    private var isExpandedBadge: Bool {
+        unreadCount > 0 && !(unreadBadgeLabel?.isEmpty ?? true)
+    }
+
+    private var resolvedAccessibilityLabel: String {
+        if isExpandedBadge, let label = unreadBadgeLabel {
+            return "\(label), \(accessibilityLabel)"
+        }
+        return accessibilityLabel
+    }
+
     public var body: some View {
+        let morphAnimation: Animation? = isAnimated
+            ? AntigravityMotion.composerModelChipWidth(reduceMotion: reduceMotion)
+            : nil
+        let badgeTransition: AnyTransition = reduceMotion
+            ? .opacity
+            : .opacity.combined(with: .scale(scale: 0.86, anchor: .trailing))
+
         Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: iconSize, weight: iconWeight))
-                .foregroundStyle(iconTint)
-                .frame(width: diameter, height: diameter)
-                .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                .frame(
-                    minWidth: AntigravityTheme.minTouchTargetPt,
-                    minHeight: AntigravityTheme.minTouchTargetPt
-                )
-                .contentShape(Circle())
+            HStack(spacing: isExpandedBadge ? 6 : 0) {
+                if isExpandedBadge, let badgeLabel = unreadBadgeLabel {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(AntigravityTheme.accentPeriwinkle)
+                            .frame(width: 7, height: 7)
+                            .accessibilityHidden(true)
+
+                        Text(badgeLabel)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .contentTransition(.numericText())
+                    }
+                    .transition(badgeTransition)
+                }
+
+                Image(systemName: systemImage)
+                    .font(.system(size: iconSize, weight: iconWeight))
+                    .foregroundStyle(isExpandedBadge ? AntigravityTheme.accentPeriwinkle : iconTint)
+            }
+            .padding(.horizontal, isExpandedBadge ? 13 : 0)
+            .frame(minWidth: diameter, height: diameter)
+            .antigravityLiquidGlass(in: Capsule(), isInteractive: true)
+            .frame(
+                minWidth: AntigravityTheme.minTouchTargetPt,
+                minHeight: AntigravityTheme.minTouchTargetPt
+            )
+            .contentShape(Capsule())
+            .animation(morphAnimation, value: isExpandedBadge)
+            .animation(morphAnimation, value: unreadCount)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityLabel)
+        .accessibilityLabel(resolvedAccessibilityLabel)
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 }
@@ -302,6 +352,8 @@ public struct AntigravityScrollToBottomOverlayModifier: ViewModifier {
     public var isVisible: Bool
     public var bottomPadding: CGFloat
     public var systemImage: String
+    public var unreadCount: Int
+    public var unreadBadgeLabel: String?
     public var accessibilityLabel: String
     public var accessibilityIdentifier: String
     public var isAnimated: Bool
@@ -311,6 +363,8 @@ public struct AntigravityScrollToBottomOverlayModifier: ViewModifier {
         isVisible: Bool,
         bottomPadding: CGFloat = 12,
         systemImage: String = "arrow.down",
+        unreadCount: Int = 0,
+        unreadBadgeLabel: String? = nil,
         accessibilityLabel: String = "Scroll to bottom",
         accessibilityIdentifier: String = "btn-scroll-to-bottom",
         isAnimated: Bool = true,
@@ -319,6 +373,8 @@ public struct AntigravityScrollToBottomOverlayModifier: ViewModifier {
         self.isVisible = isVisible
         self.bottomPadding = bottomPadding
         self.systemImage = systemImage
+        self.unreadCount = unreadCount
+        self.unreadBadgeLabel = unreadBadgeLabel
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityIdentifier = accessibilityIdentifier
         self.isAnimated = isAnimated
@@ -335,6 +391,9 @@ public struct AntigravityScrollToBottomOverlayModifier: ViewModifier {
                 if isVisible {
                     AntigravityScrollToBottomButton(
                         systemImage: systemImage,
+                        unreadCount: unreadCount,
+                        unreadBadgeLabel: unreadBadgeLabel,
+                        isAnimated: isAnimated,
                         accessibilityLabel: accessibilityLabel,
                         accessibilityIdentifier: accessibilityIdentifier,
                         action: onScrollToBottom
@@ -548,6 +607,8 @@ public extension View {
         isVisible: Bool,
         bottomPadding: CGFloat = 12,
         systemImage: String = "arrow.down",
+        unreadCount: Int = 0,
+        unreadBadgeLabel: String? = nil,
         accessibilityLabel: String = "Scroll to bottom",
         accessibilityIdentifier: String = "btn-scroll-to-bottom",
         isAnimated: Bool = true,
@@ -558,6 +619,8 @@ public extension View {
                 isVisible: isVisible,
                 bottomPadding: bottomPadding,
                 systemImage: systemImage,
+                unreadCount: unreadCount,
+                unreadBadgeLabel: unreadBadgeLabel,
                 accessibilityLabel: accessibilityLabel,
                 accessibilityIdentifier: accessibilityIdentifier,
                 isAnimated: isAnimated,

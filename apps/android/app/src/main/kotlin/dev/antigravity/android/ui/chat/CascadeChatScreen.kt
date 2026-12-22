@@ -5,6 +5,7 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -16,6 +17,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -3273,6 +3275,7 @@ fun CascadeChatScreen(
             }
         }
 
+        val chatView = LocalView.current
         fun triggerPullRefresh() {
             if (!latestPullToRefreshPolicy.canStartRefresh) return
             remoteRelayTracker.clearFailureBoundary()
@@ -3280,6 +3283,7 @@ fun CascadeChatScreen(
             earlierServerHistoryErrorMessage = null
             manualDataVersionOffset += 1L
             val targetCascadeId = activeCascadeId
+            val initialStepCount = coordinator.chatState.value.activeSteps.size
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 isPullRefreshing = true
                 try {
@@ -3319,7 +3323,11 @@ fun CascadeChatScreen(
                 } catch (_: Throwable) {
                     // Sync errors are surfaced via chatStore.stepLoadErrorText.
                 } finally {
+                    val didReceiveNewSteps = coordinator.chatState.value.activeSteps.size > initialStepCount
                     isPullRefreshing = false
+                    if (!didReceiveNewSteps && !coordinator.isVerificationMode) {
+                        chatView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
                 }
             }
         }
@@ -3352,7 +3360,64 @@ fun CascadeChatScreen(
             isSendingActiveMessage = activeCascadeId in chatState.inFlightSendCascadeIds,
         )
         val isShowingHistoryLoadPill = floatingPillKind != AndroidChatFloatingPillKind.NONE
-        val activeFloatingPillTitle: String? = when (floatingPillKind) {
+        val hasVisibleTimelineContent = displayItems.isNotEmpty()
+        // Board 154 hysteresis: fast syncs (<300ms) remain silent when cached messages are already
+        // visible; once shown, the pill dwells for at least 500ms so it never flashes in and out.
+        var hysteresisFloatingPillKind by remember(activeCascadeId) {
+            mutableStateOf(
+                if (ChatFloatingPillHysteresisPolicy.shouldDelayShow(
+                        hasVisibleContent = hasVisibleTimelineContent,
+                        isVerificationMode = coordinator.isVerificationMode,
+                    )
+                ) {
+                    AndroidChatFloatingPillKind.NONE
+                } else {
+                    floatingPillKind
+                },
+            )
+        }
+        var floatingPillShownAtMs by remember(activeCascadeId) { mutableLongStateOf(0L) }
+        LaunchedEffect(activeCascadeId, floatingPillKind, hasVisibleTimelineContent, coordinator.isVerificationMode) {
+            val useDelay = ChatFloatingPillHysteresisPolicy.shouldDelayShow(
+                hasVisibleContent = hasVisibleTimelineContent,
+                isVerificationMode = coordinator.isVerificationMode,
+            )
+            val useMinDwell = ChatFloatingPillHysteresisPolicy.shouldEnforceMinDwell(
+                hasVisibleContent = hasVisibleTimelineContent,
+                isVerificationMode = coordinator.isVerificationMode,
+            )
+            if (floatingPillKind != AndroidChatFloatingPillKind.NONE) {
+                if (hysteresisFloatingPillKind != AndroidChatFloatingPillKind.NONE) {
+                    hysteresisFloatingPillKind = floatingPillKind
+                } else {
+                    if (useDelay) {
+                        delay(ChatFloatingPillHysteresisPolicy.SHOW_DELAY_MS)
+                    }
+                    floatingPillShownAtMs = SystemClock.elapsedRealtime()
+                    hysteresisFloatingPillKind = floatingPillKind
+                }
+            } else if (hysteresisFloatingPillKind != AndroidChatFloatingPillKind.NONE) {
+                if (useMinDwell && floatingPillShownAtMs > 0L) {
+                    val elapsed = SystemClock.elapsedRealtime() - floatingPillShownAtMs
+                    val remaining = ChatFloatingPillHysteresisPolicy.MIN_VISIBLE_MS - elapsed
+                    if (remaining > 10L) {
+                        delay(remaining)
+                    }
+                }
+                floatingPillShownAtMs = 0L
+                hysteresisFloatingPillKind = AndroidChatFloatingPillKind.NONE
+            }
+        }
+        val effectiveFloatingPillKind = if (!ChatFloatingPillHysteresisPolicy.shouldDelayShow(
+                hasVisibleContent = hasVisibleTimelineContent,
+                isVerificationMode = coordinator.isVerificationMode,
+            )
+        ) {
+            floatingPillKind
+        } else {
+            hysteresisFloatingPillKind
+        }
+        val activeFloatingPillTitle: String? = when (effectiveFloatingPillKind) {
             AndroidChatFloatingPillKind.NONE -> null
             AndroidChatFloatingPillKind.CONNECTING ->
                 tr("Connecting to $cleanHostLabel...", "正在连接 $cleanHostLabel...")
@@ -3367,7 +3432,7 @@ fun CascadeChatScreen(
             AndroidChatFloatingPillKind.AWAITING_HISTORICAL_PREFIX ->
                 tr("Loading older messages...", "正在加载历史消息...")
         }
-        val activeFloatingPillTag = when (floatingPillKind) {
+        val activeFloatingPillTag = when (effectiveFloatingPillKind) {
             AndroidChatFloatingPillKind.SYNCING_LATEST -> "chat-syncing-latest-pill"
             else -> "chat-loading-steps"
         }
@@ -3442,6 +3507,9 @@ fun CascadeChatScreen(
             }
             val isChatAutocompleteOpen = chatSlashMatches.isNotEmpty() || chatMentionContext != null
 
+            var hadEmptyCanvasBeforeContent by remember(activeCascadeId) {
+                mutableStateOf(displayItems.isEmpty())
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -4701,8 +4769,65 @@ fun CascadeChatScreen(
                     }
                 }
 
+                var unreadTailMessageCount by remember(activeCascadeId) { mutableIntStateOf(0) }
+                val previousUnreadTrackingStepsBox = remember(activeCascadeId) {
+                    arrayOf<List<CascadeStep>>(chatState.activeSteps)
+                }
+                LaunchedEffect(activeCascadeId, chatState.activeSteps, isAutoScrollPinnedToBottom) {
+                    if (isAutoScrollPinnedToBottom) {
+                        if (unreadTailMessageCount != 0) {
+                            unreadTailMessageCount = 0
+                        }
+                    } else {
+                        val delta = ChatUnreadTailCounter.computeUnreadTailDelta(
+                            previousSteps = previousUnreadTrackingStepsBox[0],
+                            newSteps = chatState.activeSteps,
+                            isPinnedToBottom = false,
+                            isSameCascade = true,
+                        )
+                        if (delta > 0) {
+                            unreadTailMessageCount = (unreadTailMessageCount + delta).coerceAtMost(99)
+                        }
+                    }
+                    previousUnreadTrackingStepsBox[0] = chatState.activeSteps
+                }
+
+                val coldRevealAlpha = remember(activeCascadeId) {
+                    Animatable(if (coordinator.isVerificationMode || style.reducedMotion || !hadEmptyCanvasBeforeContent) 1f else 0f)
+                }
+                val coldRevealOffsetPx = remember(activeCascadeId) {
+                    Animatable(if (coordinator.isVerificationMode || style.reducedMotion || !hadEmptyCanvasBeforeContent) 0f else 18f)
+                }
+                LaunchedEffect(activeCascadeId, renderedRows.isNotEmpty(), coordinator.isVerificationMode, style.reducedMotion) {
+                    if (renderedRows.isNotEmpty()) {
+                        hadEmptyCanvasBeforeContent = false
+                        if (coldRevealAlpha.value < 1f) {
+                            if (coordinator.isVerificationMode || style.reducedMotion) {
+                                coldRevealAlpha.snapTo(1f)
+                                coldRevealOffsetPx.snapTo(0f)
+                            } else {
+                                withFrameNanos { }
+                                launch {
+                                    coldRevealAlpha.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = tween(durationMillis = 160, easing = AntigravityMotion.EaseOutEasing),
+                                    )
+                                }
+                                launch {
+                                    coldRevealOffsetPx.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = tween(durationMillis = 180, easing = AntigravityMotion.EaseOutEasing),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 LaunchedEffect(activeCascadeId, tailFollowSignature) {
                     val didBackfillHistoryPrepend = tailWindow.didBackfillHistoryPrepend
+                    val previousDisplayItemCount = lastTotalDisplayItemCount
+                    val newlyAddedDisplayItemCount = (displayItems.size - previousDisplayItemCount).coerceAtLeast(0)
                     anchoredTopItemId = tailWindow.nextAnchoredTopItemId
                     anchoredHiddenPrefixCount = tailWindow.nextAnchoredHiddenPrefixCount
                     lastTotalDisplayItemCount = displayItems.size
@@ -4720,10 +4845,28 @@ fun CascadeChatScreen(
                                 isExplicitRemoteRevealPending = isExplicitRemoteRevealPending,
                             )
                         ) {
-                            snapListToBottom(
-                                maxPasses = if (didBackfillHistoryPrepend) 4 else 3,
-                                requiredSettledFrames = 1,
-                            )
+                            val shouldGlideSmoothly = !isInitialAnchor &&
+                                !didBackfillHistoryPrepend &&
+                                hasSettledInitialScroll &&
+                                !isCascadeStreaming &&
+                                !style.reducedMotion &&
+                                !isPullRefreshing &&
+                                newlyAddedDisplayItemCount in 1..ChatTimelineTransitionMode.MAX_INDIVIDUAL_TAIL_ANIMATED_ITEMS
+                            if (shouldGlideSmoothly) {
+                                programmaticScrollDepth += 1
+                                try {
+                                    withFrameNanos { }
+                                    listState.animateScrollToBottom()
+                                } finally {
+                                    programmaticScrollDepth = (programmaticScrollDepth - 1).coerceAtLeast(0)
+                                    viewportScrollTracker.markLayoutCompensationApplied()
+                                }
+                            } else {
+                                snapListToBottom(
+                                    maxPasses = if (didBackfillHistoryPrepend) 4 else 3,
+                                    requiredSettledFrames = 1,
+                                )
+                            }
                             if (!isAwaitingHistoricalPrefix) {
                                 anchoredCascadeId = activeCascadeId
                             }
@@ -5182,10 +5325,24 @@ fun CascadeChatScreen(
                     LocalOpenSwarmBoardHandler provides onOpenSwarmBoard,
                     LocalIsParentListScrolling provides isChatListScrollingForMedia,
                 ) {
+                val allowTailRowFadeIn = !coordinator.isVerificationMode &&
+                    !style.reducedMotion &&
+                    hasSettledInitialScroll &&
+                    isAutoScrollPinnedToBottom &&
+                    !isUserDragging &&
+                    !isChatListScrollingForMedia &&
+                    !isPreparingLocalBatch &&
+                    !isLoadingEarlierServerHistory &&
+                    !isExplicitRemoteRevealPending &&
+                    !isCascadeStreaming
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = coldRevealAlpha.value
+                            translationY = coldRevealOffsetPx.value
+                        }
                         .antigravityInteractiveScrollDismissIme()
                         .testTag("chat-steps-list"),
                     contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 64.dp),
@@ -5253,6 +5410,16 @@ fun CascadeChatScreen(
                         },
                     ) { row ->
                         val isFirstRow = row.id == firstRenderedRowId
+                        val rowAnimationModifier = if (allowTailRowFadeIn) {
+                            Modifier.animateItem(
+                                fadeInSpec = tween(durationMillis = 200, easing = AntigravityMotion.EaseOutEasing),
+                                placementSpec = null,
+                                fadeOutSpec = null,
+                            )
+                        } else {
+                            Modifier
+                        }
+                        Box(modifier = rowAnimationModifier) {
                         when (row) {
                             is CascadeTimelineRow.EvidenceGroupHeader -> {
                                 val group = row.group
@@ -5615,6 +5782,7 @@ fun CascadeChatScreen(
                                 }
                             }
                         }
+                        }
                     }
 
                     if (pendingSubagentWaitingSteps.isNotEmpty()) {
@@ -5804,11 +5972,17 @@ fun CascadeChatScreen(
                 }
                 }
 
+                val activeUnreadCount = if (isAutoScrollPinnedToBottom) 0 else unreadTailMessageCount
+                val activeUnreadBadgeLabel = ChatUnreadTailCounter.formattedBadgeLabel(
+                    count = activeUnreadCount,
+                    isChinese = lang.isChinese,
+                )
                 AntigravityScrollToBottomOverlay(
                     visible = (coordinator.isVerificationMode || hasSettledInitialScroll || !isAutoScrollPinnedToBottom) &&
                         (isContentOccludedBelowComposer || boundedWindow.trimmedSuffixCount > 0) &&
                         renderedItems.isNotEmpty(),
                     onClick = {
+                        unreadTailMessageCount = 0
                         val nowMs = System.currentTimeMillis()
                         if (nowMs - lastScrollToBottomTapMs < 120L && scrollToBottomJob?.isActive == true) {
                             return@AntigravityScrollToBottomOverlay
@@ -5846,6 +6020,8 @@ fun CascadeChatScreen(
                     },
                     modifier = Modifier.align(Alignment.BottomCenter),
                     animated = !coordinator.isVerificationMode,
+                    unreadCount = activeUnreadCount,
+                    unreadBadgeLabel = activeUnreadBadgeLabel,
                     contentDescription = tr("Scroll to bottom", "滚动到底部"),
                     testTag = "btn-scroll-to-bottom",
                 )
@@ -5887,7 +6063,7 @@ fun CascadeChatScreen(
                 )
             }
 
-            if (pullToRefreshPolicy.isRefreshControlEnabled) {
+            if (pullToRefreshPolicy.canSupportPullToRefresh) {
                 AntigravityPullToRefreshIndicator(
                     state = pullRefreshState,
                     isRefreshing = isPullRefreshing,

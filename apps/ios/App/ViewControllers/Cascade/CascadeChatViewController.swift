@@ -57,6 +57,8 @@ public struct CascadeChatViewController: View {
         var lastViewportHeightPts: Double = 800.0
         var lastDistanceFromBottomPts: Double = 0.0
         var lastDistanceToLocalTopPts: Double = 800.0
+        var lastUnreadTrackingCascadeId: String = ""
+        var lastUnreadTrackingSteps: [CascadeStep] = []
 
         func beginTopRevealWindow() -> UInt64 {
             topRevealWatcherTask?.cancel()
@@ -1613,18 +1615,29 @@ public struct CascadeChatViewController: View {
                     && step.stepIndex == lastUserStepIndex
                 let isAgentReplyInCurrentTurn = CascadeTimelineCompleteness.isAgentReplyBodyStep(step)
                     && (isLatestReply || lastUserStepIndex == nil || step.stepIndex > lastUserStepIndex!)
+                // Scope global reachability / workspace / fork flags strictly to rows whose rendered
+                // UI depends on them so reconnect ticks never trigger full-viewport `reconfigureItems`.
+                let rowNeedsHostOnline = isTrailingItem
+                    || step.isQueuedInOutbox
+                    || step.isWaitingForUser
+                    || step.isErrorMessageStep
+                    || step.showsStepError
+                    || isLastUserStepForFailedMatch
+                let rowTargetHostOnline = rowNeedsHostOnline ? isCurrentTargetHostOnline : true
+                let rowHasWorkspace = showFooter ? activeWorkspaceHasUri : false
+                let rowIsForking = showFooter ? store.isForkingConversation : false
                 entries.append(
                     .singleStep(
                         step: step,
                         isTrailingItem: isTrailingItem,
                         isFirstRow: isFirstRow,
                         feedback: store.feedbackKind(for: step),
-                        isTargetHostOnline: isCurrentTargetHostOnline,
+                        isTargetHostOnline: rowTargetHostOnline,
                         isCloudConversation: isActiveSessionCloud,
-                        hasWorkspace: activeWorkspaceHasUri,
+                        hasWorkspace: rowHasWorkspace,
                         isHistoricalFork: isHistoricalFork,
                         isLastUserStepForFailedMatch: isLastUserStepForFailedMatch,
-                        isForkingConversation: store.isForkingConversation,
+                        isForkingConversation: rowIsForking,
                         showAssistantFooter: showFooter,
                         isLatestAssistantReply: isLatestReply,
                         isAgentReplyInCurrentTurn: isAgentReplyInCurrentTurn
@@ -1846,7 +1859,10 @@ public struct CascadeChatViewController: View {
             renderFingerprint: timelineRenderFingerprint,
             expandedEvidenceGroupCount: store.expandedEvidenceGroupIds.count,
             topContentInset: effectiveTopInset,
+            canSupportPullToRefresh: pullToRefreshPolicy.canSupportPullToRefresh,
             isPullToRefreshEnabled: pullToRefreshPolicy.isRefreshControlEnabled,
+            isCascadeStreaming: store.isCascadeStreamingForDisplay,
+            isVerificationMode: !shouldAnimateLive,
             hiddenPrefixCount: hiddenPrefixCount,
             hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
             oldestLoadedStepIndex: store.activeSteps.first?.stepIndex ?? 0,
@@ -1907,6 +1923,9 @@ public struct CascadeChatViewController: View {
                 }
                 if scrollOverlayState.isPinnedToBottom != isPinned {
                     scrollOverlayState.isPinnedToBottom = isPinned
+                }
+                if isPinned && scrollOverlayState.unreadTailMessageCount != 0 {
+                    scrollOverlayState.unreadTailMessageCount = 0
                 }
             },
             onScrollViewportChanged: { signals, topContentRowId, distanceFromBottomPts in
@@ -2938,6 +2957,33 @@ public struct CascadeChatViewController: View {
                             )
                         }
                         .onChange(of: streamingFollowSignature) { _, _ in
+                            let currentCascadeId = store.activeCascadeId
+                            let currentSteps = store.activeSteps
+                            let isSameUnreadCascade = !currentCascadeId.isEmpty
+                                && (scrollBookkeeping.lastUnreadTrackingCascadeId == currentCascadeId
+                                    || store.isInPlaceCascadeMigration(
+                                        from: scrollBookkeeping.lastUnreadTrackingCascadeId,
+                                        to: currentCascadeId
+                                    ))
+                            if !isStaticESDDFixtureView && isSameUnreadCascade {
+                                let unreadDelta = ChatUnreadTailCounter.computeUnreadTailDelta(
+                                    previousSteps: scrollBookkeeping.lastUnreadTrackingSteps,
+                                    newSteps: currentSteps,
+                                    isPinnedToBottom: store.isAutoScrollPinnedToBottom,
+                                    isSameCascade: true
+                                )
+                                if unreadDelta > 0 {
+                                    scrollOverlayState.unreadTailMessageCount = min(
+                                        99,
+                                        scrollOverlayState.unreadTailMessageCount + unreadDelta
+                                    )
+                                }
+                            } else if !isSameUnreadCascade {
+                                scrollOverlayState.unreadTailMessageCount = 0
+                            }
+                            scrollBookkeeping.lastUnreadTrackingCascadeId = currentCascadeId
+                            scrollBookkeeping.lastUnreadTrackingSteps = currentSteps
+
                             let didBackfillHistoryPrepend = tailWindow.didBackfillHistoryPrepend
                             let didGrowTotalCount = allDisplayItems.count > lastTotalDisplayItemCount
                             windowStateCascadeId = store.activeCascadeId
@@ -3034,9 +3080,11 @@ public struct CascadeChatViewController: View {
                         overlayState: scrollOverlayState,
                         isBaseEligible: isStaticESDDFixtureView || hasSettledInitialScroll,
                         hasItems: isStaticESDDFixtureView || !allDisplayItems.isEmpty,
+                        isChinese: lang == .zhHans,
                         accessibilityLabel: lang.t("Scroll to bottom", "滚动到底部"),
                         isAnimated: shouldAnimateLive
                     ) {
+                        scrollOverlayState.unreadTailMessageCount = 0
                         scrollBookkeeping.deferredOlderLoadAction = nil
                         if isStaticESDDFixtureView {
                             scrollProxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
@@ -3313,18 +3361,14 @@ public struct CascadeChatViewController: View {
                         }
                     }
 
-                if !isStaticESDDFixtureView,
-                   !isHeaderOffline,
-                   activePendingDraft == nil,
-                   let floatingPill {
-                    AntigravityFloatingLoadingPill(
-                        title: floatingPill.title,
-                        isAnimated: shouldAnimateLive
-                    )
-                    .allowsHitTesting(false)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .accessibilityIdentifier(floatingPill.accessibilityId)
-                }
+                CascadeFloatingSyncPillHost(
+                    pill: (!isStaticESDDFixtureView && !isHeaderOffline && activePendingDraft == nil)
+                        ? floatingPill.map { CascadeFloatingSyncPillModel(title: $0.title, accessibilityId: $0.accessibilityId) }
+                        : nil,
+                    hasVisibleContent: !allDisplayItems.isEmpty,
+                    isVerificationMode: !shouldAnimateLive,
+                    isAnimated: shouldAnimateLive
+                )
             }
         }
         .background(AntigravityTheme.canvasObsidian)
@@ -3473,6 +3517,9 @@ public struct CascadeChatViewController: View {
             scrollBookkeeping.isAutoScrollPinnedSnapshot = true
             store.isAutoScrollPinnedToBottom = true
             scrollOverlayState.isLiveLineVisible = false
+            scrollOverlayState.unreadTailMessageCount = 0
+            scrollBookkeeping.lastUnreadTrackingCascadeId = store.activeCascadeId
+            scrollBookkeeping.lastUnreadTrackingSteps = store.activeSteps
             if windowStateCascadeId != store.activeCascadeId {
                 windowStateCascadeId = store.activeCascadeId
                 anchoredTopItemId = nil
@@ -5122,24 +5169,113 @@ private final class ChatScrollOverlayState {
     var isContentOccludedBelowComposer: Bool = false
     var isPinnedToBottom: Bool = true
     var isLiveLineVisible: Bool = false
+    var unreadTailMessageCount: Int = 0
 }
 
 private struct CascadeScrollToBottomOverlayHost: ViewModifier {
     let overlayState: ChatScrollOverlayState
     let isBaseEligible: Bool
     let hasItems: Bool
+    let isChinese: Bool
     let accessibilityLabel: String
     let isAnimated: Bool
     let action: () -> Void
 
     func body(content: Content) -> some View {
         let isEligible = (isBaseEligible || !overlayState.isPinnedToBottom) && hasItems
+        let unreadCount = overlayState.isPinnedToBottom ? 0 : overlayState.unreadTailMessageCount
+        let badgeLabel = ChatUnreadTailCounter.formattedBadgeLabel(
+            count: unreadCount,
+            isChinese: isChinese
+        )
         content.antigravityScrollToBottomOverlay(
             isVisible: isEligible && overlayState.isContentOccludedBelowComposer,
+            unreadCount: unreadCount,
+            unreadBadgeLabel: badgeLabel,
             accessibilityLabel: accessibilityLabel,
             isAnimated: isAnimated,
             onScrollToBottom: action
         )
+    }
+}
+
+private struct CascadeFloatingSyncPillModel: Equatable, Sendable {
+    let title: String
+    let accessibilityId: String
+}
+
+/// Leaf host for `AntigravityFloatingLoadingPill` implementing Board 154 hysteresis
+/// (`300ms` show delay + `500ms` minimum dwell when cached messages are already visible)
+/// and binding an explicit spring animation to the pill's top-edge transition so it never
+/// hard-flashes in 0ms. Isolated from `CascadeChatViewController.body` to avoid parent redraws.
+private struct CascadeFloatingSyncPillHost: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let pill: CascadeFloatingSyncPillModel?
+    let hasVisibleContent: Bool
+    let isVerificationMode: Bool
+    let isAnimated: Bool
+
+    @State private var displayedPill: CascadeFloatingSyncPillModel? = nil
+    @State private var shownAtUptime: TimeInterval? = nil
+
+    private var taskKey: String {
+        let pillKey = pill.map { "\($0.accessibilityId)|\($0.title)" } ?? "none"
+        return "\(pillKey)|\(hasVisibleContent)|\(isVerificationMode)"
+    }
+
+    var body: some View {
+        let transition: AnyTransition = reduceMotion
+            ? .opacity
+            : .move(edge: .top).combined(with: .opacity)
+
+        Group {
+            if let displayedPill {
+                AntigravityFloatingLoadingPill(
+                    title: displayedPill.title,
+                    isAnimated: isAnimated
+                )
+                .allowsHitTesting(false)
+                .transition(transition)
+                .accessibilityIdentifier(displayedPill.accessibilityId)
+            }
+        }
+        .animation(
+            isAnimated ? AntigravityMotion.disclosure(reduceMotion: reduceMotion) : nil,
+            value: displayedPill
+        )
+        .task(id: taskKey) {
+            if let target = pill {
+                if displayedPill != nil {
+                    if displayedPill != target {
+                        displayedPill = target
+                    }
+                    return
+                }
+                if ChatFloatingPillHysteresisPolicy.shouldDelayShow(
+                    hasVisibleContent: hasVisibleContent,
+                    isVerificationMode: isVerificationMode
+                ) {
+                    try? await Task.sleep(for: .seconds(ChatFloatingPillHysteresisPolicy.showDelaySeconds))
+                    guard !Task.isCancelled else { return }
+                }
+                shownAtUptime = ProcessInfo.processInfo.systemUptime
+                displayedPill = target
+            } else if displayedPill != nil {
+                if ChatFloatingPillHysteresisPolicy.shouldEnforceMinDwell(
+                    hasVisibleContent: hasVisibleContent,
+                    isVerificationMode: isVerificationMode
+                ), let shownAt = shownAtUptime {
+                    let elapsed = ProcessInfo.processInfo.systemUptime - shownAt
+                    let remaining = ChatFloatingPillHysteresisPolicy.minVisibleSeconds - elapsed
+                    if remaining > 0.01 {
+                        try? await Task.sleep(for: .seconds(remaining))
+                        guard !Task.isCancelled else { return }
+                    }
+                }
+                shownAtUptime = nil
+                displayedPill = nil
+            }
+        }
     }
 }
 
@@ -5991,7 +6127,10 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         let renderFingerprint: Int
         let expandedEvidenceGroupCount: Int
         let topContentInset: CGFloat
+        let canSupportPullToRefresh: Bool
         let isPullToRefreshEnabled: Bool
+        let isCascadeStreaming: Bool
+        let isVerificationMode: Bool
         let hiddenPrefixCount: Int
         let hasUnloadedServerHistoryPrefix: Bool
         let oldestLoadedStepIndex: Int
@@ -6034,7 +6173,12 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     private var lastRenderFingerprint: Int = 0
     private var lastScrollToBottomNonce: Int = 0
     private var lastExpandedEvidenceGroupCount: Int = 0
+    private var canSupportPullToRefresh: Bool = false
     private var isPullToRefreshEnabled: Bool = false
+    private var isCascadeStreaming: Bool = false
+    private var isVerificationMode: Bool = false
+    private var lastRefreshEndedAtUptime: TimeInterval = 0
+    private var refreshInitialItemCount: Int = 0
     private var hiddenPrefixCount: Int = 0
     private var hasUnloadedServerHistoryPrefix: Bool = false
     private var oldestLoadedStepIndex: Int = 0
@@ -6226,10 +6370,19 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         collectionView.bounds.origin.y = maxY
     }
 
+    private var isRefreshControlSettling: Bool {
+        if refreshControlInstance?.isRefreshing == true || isPerformingRefresh {
+            return true
+        }
+        return lastRefreshEndedAtUptime > 0
+            && (ProcessInfo.processInfo.systemUptime - lastRefreshEndedAtUptime) < 0.30
+    }
+
     private func snapContentOffsetFlushToBottomIfNeeded() {
         guard let collectionView,
               !isAdjustingContentOffset,
               !isUserDragging,
+              !isRefreshControlSettling,
               !currentItemIds.isEmpty,
               collectionView.bounds.height > 0 else {
             return
@@ -6253,7 +6406,10 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         renderFingerprint: Int,
         expandedEvidenceGroupCount: Int,
         topContentInset: CGFloat,
+        canSupportPullToRefresh: Bool,
         isPullToRefreshEnabled: Bool,
+        isCascadeStreaming: Bool,
+        isVerificationMode: Bool,
         hiddenPrefixCount: Int,
         hasUnloadedServerHistoryPrefix: Bool,
         oldestLoadedStepIndex: Int,
@@ -6279,10 +6435,12 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         self.liveLineItemId = liveLineItemId
         self.isAutoScrollPinnedToBottom = isAutoScrollPinnedToBottom
         self.hasSettledInitialScroll = hasSettledInitialScroll
+        self.isCascadeStreaming = isCascadeStreaming
+        self.isVerificationMode = isVerificationMode
         if boundaryChanged {
             lastQuantizedScrollKey = nil
         }
-        syncRefreshControl(isEnabled: isPullToRefreshEnabled)
+        syncRefreshControl(canSupport: canSupportPullToRefresh, isEnabled: isPullToRefreshEnabled)
 
         let isFirstUpdate = lastCascadeId.isEmpty
         let isInPlaceMigration = !isFirstUpdate
@@ -6362,7 +6520,10 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 renderFingerprint: renderFingerprint,
                 expandedEvidenceGroupCount: expandedEvidenceGroupCount,
                 topContentInset: topContentInset,
+                canSupportPullToRefresh: canSupportPullToRefresh,
                 isPullToRefreshEnabled: isPullToRefreshEnabled,
+                isCascadeStreaming: isCascadeStreaming,
+                isVerificationMode: isVerificationMode,
                 hiddenPrefixCount: hiddenPrefixCount,
                 hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
                 oldestLoadedStepIndex: oldestLoadedStepIndex,
@@ -6463,6 +6624,9 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         snapshot.appendItems(newIds, toSection: 0)
 
         if didSwitchCascade || previousIds.isEmpty {
+            let shouldColdFadeIn = previousIds.isEmpty
+                && !newIds.isEmpty
+                && !isVerificationMode
             if didRequestExplicitScroll {
                 haltScrollDeceleration()
                 shouldPinToBottomOnLayout = true
@@ -6475,6 +6639,24 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 if !newIds.isEmpty && (didRequestExplicitScroll || isAutoScrollPinnedToBottom) {
                     scrollToBottom(targetId: nil, animated: false)
                 }
+            }
+            if shouldColdFadeIn {
+                let reduceMotion = UIAccessibility.isReduceMotionEnabled
+                collectionView.layer.removeAllAnimations()
+                collectionView.alpha = 0
+                collectionView.transform = reduceMotion ? .identity : CGAffineTransform(translationX: 0, y: 6)
+                UIView.animate(
+                    withDuration: reduceMotion ? 0.12 : 0.16,
+                    delay: 0,
+                    options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
+                ) {
+                    self.collectionView.alpha = 1
+                    self.collectionView.transform = .identity
+                }
+            } else {
+                collectionView.layer.removeAllAnimations()
+                if collectionView.alpha != 1 { collectionView.alpha = 1 }
+                if collectionView.transform != .identity { collectionView.transform = .identity }
             }
             reportOcclusionIfNeeded(deferCallback: true)
             return
@@ -6594,6 +6776,24 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             shouldPinToBottomOnLayout = false
         }
 
+        let previousContentIdsForTransition = previousIds.filter { previousEntriesById[$0]?.isContentRow == true }
+        let newContentIdsForTransition = newIds.filter { newEntriesById[$0]?.isContentRow == true }
+        let isPureInPlaceStreamingGrowth = isCascadeStreaming
+            && newContentIdsForTransition == previousContentIdsForTransition
+        let transitionMode = ChatTimelineTransitionMode.classify(
+            didSwitchCascade: didSwitchCascade,
+            isInPlaceMigration: isInPlaceMigration,
+            isTopPrepend: topPrependAnchor != nil,
+            previousContentIds: previousContentIdsForTransition,
+            newContentIds: newContentIdsForTransition,
+            isAutoScrollPinnedToBottom: isAutoScrollPinnedToBottom,
+            isUserDragging: isUserDragging,
+            isActivelyStreamingTailGrowth: isPureInPlaceStreamingGrowth,
+            isVerificationMode: isVerificationMode,
+            reduceMotion: UIAccessibility.isReduceMotionEnabled
+        )
+        let preApplyOffsetY = collectionView.contentOffset.y
+
         var configuredIdsInApply: Set<String> = []
         configuredIdsInApply.reserveCapacity(changePlan.reconfigureIds.count + changePlan.reloadIds.count)
         activeApplyConfiguredIds = { id in configuredIdsInApply.insert(id) }
@@ -6601,7 +6801,6 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
         UIView.performWithoutAnimation {
             dataSource.apply(snapshot, animatingDifferences: false)
             // Guard against UIKit coalescing `reconfigureItems` on visible cells during a
@@ -6670,8 +6869,30 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 }
             } else if shouldSnapToBottomAfterApply {
                 collectionView.layoutIfNeeded()
-                scrollToBottom(targetId: nil, animated: false)
+                if case .tailAppend = transitionMode, !isRefreshControlSettling {
+                    // Defer offset glide to the smooth GPU transition block right after `CATransaction.commit()`.
+                } else if !isRefreshControlSettling || didRequestExplicitScroll {
+                    scrollToBottom(targetId: nil, animated: false)
+                }
             }
+        }
+        CATransaction.commit()
+
+        switch transitionMode {
+        case .tailAppend(let insertedIds):
+            animateTailAppendTransition(
+                insertedIds: insertedIds,
+                shouldGlideToBottom: shouldSnapToBottomAfterApply && !isRefreshControlSettling,
+                previousOffsetY: preApplyOffsetY
+            )
+        case .batchCrossDissolve:
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.16
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            collectionView.layer.add(fade, forKey: "chatBatchSyncDissolve")
+        case .atomicNoAnimation, .coldContentFadeIn:
+            break
         }
         let occludedAfterUpdate = AntigravityScrollOcclusionMetrics.isContentOccludedBelow(
             contentOffsetY: collectionView.contentOffset.y,
@@ -6760,15 +6981,75 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         reportOcclusionIfNeeded(deferCallback: isUpdatingFromSwiftUI)
     }
 
-    private func syncRefreshControl(isEnabled: Bool) {
+    /// GPU-composited fade + subtle upward rise on 1...5 newly inserted tail cells paired with
+    /// a critically damped contentOffset glide to the bottom (zero extra UIKit layout passes).
+    private func animateTailAppendTransition(
+        insertedIds: [String],
+        shouldGlideToBottom: Bool,
+        previousOffsetY: CGFloat
+    ) {
         guard let collectionView else { return }
+        if shouldGlideToBottom && collectionView.bounds.height > 0 {
+            let minY = -collectionView.adjustedContentInset.top
+            let maxY = max(
+                minY,
+                collectionView.contentSize.height + collectionView.adjustedContentInset.bottom - collectionView.bounds.height
+            )
+            if abs(maxY - previousOffsetY) > 0.5 {
+                let wasAdjusting = isAdjustingContentOffset
+                isAdjustingContentOffset = true
+                UIView.animate(
+                    withDuration: 0.26,
+                    delay: 0,
+                    usingSpringWithDamping: 0.94,
+                    initialSpringVelocity: 0.35,
+                    options: [.allowUserInteraction, .beginFromCurrentState]
+                ) {
+                    collectionView.contentOffset = CGPoint(x: collectionView.contentOffset.x, y: maxY)
+                } completion: { [weak self] _ in
+                    self?.isAdjustingContentOffset = wasAdjusting
+                    self?.reportOcclusionIfNeeded(deferCallback: true)
+                }
+            }
+        }
+
+        var newlyInsertedCells: [UICollectionViewCell] = []
+        newlyInsertedCells.reserveCapacity(insertedIds.count)
+        for itemId in insertedIds {
+            if let indexPath = dataSource.indexPath(for: itemId),
+               let cell = collectionView.cellForItem(at: indexPath) {
+                cell.contentView.alpha = 0
+                cell.contentView.transform = CGAffineTransform(translationX: 0, y: 8)
+                newlyInsertedCells.append(cell)
+            }
+        }
+        guard !newlyInsertedCells.isEmpty else { return }
+        UIView.animate(
+            withDuration: 0.22,
+            delay: 0,
+            usingSpringWithDamping: 0.92,
+            initialSpringVelocity: 0.2,
+            options: [.allowUserInteraction, .beginFromCurrentState]
+        ) {
+            for cell in newlyInsertedCells {
+                cell.contentView.alpha = 1
+                cell.contentView.transform = .identity
+            }
+        }
+    }
+
+    private func syncRefreshControl(canSupport: Bool, isEnabled: Bool) {
+        guard let collectionView else { return }
+        self.canSupportPullToRefresh = canSupport
         self.isPullToRefreshEnabled = isEnabled
-        if isEnabled {
+        if canSupport {
             if refreshControlInstance == nil {
                 let rc = AntigravityRefreshControl()
                 rc.addTarget(self, action: #selector(handlePullToRefresh), for: .valueChanged)
                 refreshControlInstance = rc
             }
+            // Keep `refreshControl` mounted while the chat supports pull-to-refresh so background
+            // syncs toggling `isPullToRefreshEnabled` never tear down the control or jitter `adjustedContentInset`.
             if collectionView.refreshControl !== refreshControlInstance {
                 collectionView.refreshControl = refreshControlInstance
             }
@@ -6783,15 +7064,24 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     }
 
     @objc private func handlePullToRefresh() {
-        guard !isPerformingRefresh, let action = onPullToRefresh else {
+        guard isPullToRefreshEnabled, !isPerformingRefresh, let action = onPullToRefresh else {
+            lastRefreshEndedAtUptime = ProcessInfo.processInfo.systemUptime
             refreshControlInstance?.endRefreshing()
             return
         }
         isPerformingRefresh = true
+        refreshInitialItemCount = currentItemIds.count
         Task { @MainActor [weak self] in
             defer {
-                self?.isPerformingRefresh = false
-                self?.refreshControlInstance?.endRefreshing()
+                if let self {
+                    let didReceiveNewItems = self.currentItemIds.count > self.refreshInitialItemCount
+                    self.isPerformingRefresh = false
+                    self.lastRefreshEndedAtUptime = ProcessInfo.processInfo.systemUptime
+                    self.refreshControlInstance?.endRefreshing()
+                    if !didReceiveNewItems {
+                        AntigravityHaptics.lightImpact()
+                    }
+                }
             }
             await action()
         }
@@ -7108,7 +7398,10 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             renderFingerprint: pending.renderFingerprint,
             expandedEvidenceGroupCount: pending.expandedEvidenceGroupCount,
             topContentInset: pending.topContentInset,
+            canSupportPullToRefresh: pending.canSupportPullToRefresh,
             isPullToRefreshEnabled: pending.isPullToRefreshEnabled,
+            isCascadeStreaming: pending.isCascadeStreaming,
+            isVerificationMode: pending.isVerificationMode,
             hiddenPrefixCount: pending.hiddenPrefixCount,
             hasUnloadedServerHistoryPrefix: pending.hasUnloadedServerHistoryPrefix,
             oldestLoadedStepIndex: pending.oldestLoadedStepIndex,
@@ -7152,7 +7445,10 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
     let renderFingerprint: Int
     let expandedEvidenceGroupCount: Int
     let topContentInset: CGFloat
+    let canSupportPullToRefresh: Bool
     let isPullToRefreshEnabled: Bool
+    let isCascadeStreaming: Bool
+    let isVerificationMode: Bool
     let hiddenPrefixCount: Int
     let hasUnloadedServerHistoryPrefix: Bool
     let oldestLoadedStepIndex: Int
@@ -7178,6 +7474,12 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
         return { cell, entry in
             if cell.backgroundConfiguration == nil {
                 cell.backgroundConfiguration = UIBackgroundConfiguration.clear()
+            }
+            if cell.contentView.alpha != 1 {
+                cell.contentView.alpha = 1
+            }
+            if cell.contentView.transform != .identity {
+                cell.contentView.transform = .identity
             }
             // Keep `.id(entry.id)` ONLY on rare stateful approval/error/workflow cards so local
             // form state never leaks; omit `.id` on standard message/markdown/evidence cells so
@@ -7235,7 +7537,10 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
             renderFingerprint: renderFingerprint,
             expandedEvidenceGroupCount: expandedEvidenceGroupCount,
             topContentInset: topContentInset,
+            canSupportPullToRefresh: canSupportPullToRefresh,
             isPullToRefreshEnabled: isPullToRefreshEnabled,
+            isCascadeStreaming: isCascadeStreaming,
+            isVerificationMode: isVerificationMode,
             hiddenPrefixCount: hiddenPrefixCount,
             hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
             oldestLoadedStepIndex: oldestLoadedStepIndex,

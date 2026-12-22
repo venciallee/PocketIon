@@ -1,37 +1,55 @@
 package dev.antigravity.android.core.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
@@ -205,8 +223,8 @@ fun rememberIsScrollStateContentOccludedBelow(
 
 /**
  * Reusable circular floating scroll-to-bottom button (`↓`) consuming PocketIon v2 tokens.
- * Uses tonal elevated surface + crystal hairline rim with spring press feedback and zero
- * offscreen RenderEffect blur on Android 10–11.
+ * Smoothly morphs from a `40dp` circle into a capsule unread-count pill (`● N new ↓`) via
+ * spring-driven [animateContentSize] when [unreadCount] > 0 and [unreadBadgeLabel] is provided.
  */
 @Composable
 fun AntigravityScrollToBottomButton(
@@ -215,35 +233,120 @@ fun AntigravityScrollToBottomButton(
     contentDescription: String = tr("Scroll to bottom", "滚动到底部"),
     icon: ImageVector = Icons.Rounded.ArrowDownward,
     diameter: Dp = LocalPocketIonStyle.current.metrics.composerActionSlotSize,
+    unreadCount: Int = 0,
+    unreadBadgeLabel: String? = null,
+    animated: Boolean = true,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val glass = style.glass
     val metrics = style.metrics
+    val reducedMotion = style.reducedMotion || !animated
     val interactionSource = remember { MutableInteractionSource() }
+    val isExpandedBadge = unreadCount > 0 && !unreadBadgeLabel.isNullOrBlank()
+    val resolvedDescription = if (isExpandedBadge && !unreadBadgeLabel.isNullOrBlank()) {
+        "$unreadBadgeLabel, $contentDescription"
+    } else {
+        contentDescription
+    }
 
     val containerColor = if (colors.isDark) {
         colors.surfacePopover.copy(alpha = 0.94f)
     } else {
         colors.surfaceCard.copy(alpha = 0.96f)
     }
+    val borderColor by animateColorAsState(
+        targetValue = if (isExpandedBadge) {
+            colors.accentPeriwinkle.copy(alpha = if (colors.isDark) 0.40f else 0.32f)
+        } else {
+            glass.controlBorder
+        },
+        animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = reducedMotion),
+        label = "scrollToBottomBorderColor",
+    )
+    val arrowTint by animateColorAsState(
+        targetValue = if (isExpandedBadge) colors.accentPeriwinkle else colors.inkReading,
+        animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = reducedMotion),
+        label = "scrollToBottomArrowTint",
+    )
 
     Surface(
         onClick = onClick,
         interactionSource = interactionSource,
         modifier = modifier
-            .size(diameter)
+            .defaultMinSize(minWidth = diameter, minHeight = diameter)
+            .height(diameter)
             .antigravityTactilePress(interactionSource = interactionSource),
-        shape = CircleShape,
+        shape = RoundedCornerShape(percent = 50),
         color = containerColor,
-        border = BorderStroke(metrics.dividerThickness, glass.controlBorder),
+        border = BorderStroke(metrics.dividerThickness, borderColor),
         shadowElevation = if (style.profile.supportsSurfaceBlur) style.spacing.s6 else style.spacing.s4,
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Row(
+            modifier = Modifier
+                .animateContentSize(
+                    animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = reducedMotion),
+                )
+                .padding(horizontal = if (isExpandedBadge) 13.dp else 0.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            AnimatedVisibility(
+                visible = isExpandedBadge,
+                enter = if (reducedMotion) {
+                    fadeIn(animationSpec = tween(durationMillis = 120))
+                } else {
+                    fadeIn(animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = false)) +
+                        expandHorizontally(
+                            expandFrom = Alignment.End,
+                            animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = false),
+                        )
+                },
+                exit = if (reducedMotion) {
+                    fadeOut(animationSpec = tween(durationMillis = 120))
+                } else {
+                    fadeOut(animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = false)) +
+                        shrinkHorizontally(
+                            shrinkTowards = Alignment.End,
+                            animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = false),
+                        )
+                },
+            ) {
+                Row(
+                    modifier = Modifier.padding(end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(colors.accentPeriwinkle),
+                    )
+                    AnimatedContent(
+                        targetState = unreadBadgeLabel.orEmpty(),
+                        transitionSpec = {
+                            fadeIn(animationSpec = tween(durationMillis = if (reducedMotion) 0 else 140)) togetherWith
+                                fadeOut(animationSpec = tween(durationMillis = if (reducedMotion) 0 else 100))
+                        },
+                        label = "scrollToBottomUnreadLabel",
+                    ) { labelText ->
+                        Text(
+                            text = labelText,
+                            style = style.typography.secondary.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.accentPeriwinkle,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Clip,
+                        )
+                    }
+                }
+            }
+
             Icon(
                 imageVector = icon,
-                contentDescription = contentDescription,
-                tint = colors.inkReading,
+                contentDescription = resolvedDescription,
+                tint = arrowTint,
                 modifier = Modifier.size(style.iconSizes.toolbar),
             )
         }
@@ -261,6 +364,8 @@ fun AntigravityScrollToBottomOverlay(
     modifier: Modifier = Modifier,
     bottomPadding: Dp = LocalPocketIonStyle.current.spacing.s12,
     animated: Boolean = true,
+    unreadCount: Int = 0,
+    unreadBadgeLabel: String? = null,
     contentDescription: String = tr("Scroll to bottom", "滚动到底部"),
     testTag: String = "btn-scroll-to-bottom",
 ) {
@@ -300,6 +405,9 @@ fun AntigravityScrollToBottomOverlay(
             AntigravityScrollToBottomButton(
                 onClick = onClick,
                 contentDescription = contentDescription,
+                unreadCount = unreadCount,
+                unreadBadgeLabel = unreadBadgeLabel,
+                animated = true,
                 modifier = Modifier.testTag(testTag),
             )
         }
@@ -308,6 +416,9 @@ fun AntigravityScrollToBottomOverlay(
             AntigravityScrollToBottomButton(
                 onClick = onClick,
                 contentDescription = contentDescription,
+                unreadCount = unreadCount,
+                unreadBadgeLabel = unreadBadgeLabel,
+                animated = false,
                 modifier = Modifier.testTag(testTag),
             )
         }
