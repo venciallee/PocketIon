@@ -2076,7 +2076,11 @@ public struct CascadeChatViewController: View {
                                         Label(lang.t("Copy", "复制"), systemImage: "doc.on.doc")
                                     }
                                     Button {
-                                        store.composerDraftText = userText
+                                        store.restorePromptIntoComposer(
+                                            promptText: userText,
+                                            userInputItems: step.userInputItems,
+                                            limit: LongTextDeviceThreshold.lineLimit
+                                        )
                                     } label: {
                                         Label(lang.t("Edit", "编辑"), systemImage: "pencil")
                                     }
@@ -3635,7 +3639,11 @@ public struct CascadeChatViewController: View {
                         pendingRevertStep = nil
                     },
                     onConfirm: { conversationOnly in
-                        store.revertUserMessage(target, conversationOnly: conversationOnly)
+                        store.revertUserMessage(
+                            target,
+                            conversationOnly: conversationOnly,
+                            longTextLimit: LongTextDeviceThreshold.lineLimit
+                        )
                         pendingRevertStep = nil
                     }
                 )

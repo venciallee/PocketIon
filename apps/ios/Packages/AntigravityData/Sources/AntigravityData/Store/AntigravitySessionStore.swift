@@ -3077,12 +3077,15 @@ public final class AntigravitySessionStore {
                     sendSequence: allocateSendSequence(),
                     localDisplayId: protectedStep.localDisplayId
                 )
+                let failedPastedTexts = failed.attachments.compactMap(\.decodedPastedText)
+                let failedAssembled = LongText.assemblePrompt(typedText: failed.message, pastedTexts: failedPastedTexts)
+                let failedFullPrompt = failedAssembled.hasPastedTexts ? failedAssembled.fullPromptText : failed.message
                 pendingOptimisticTurnsByCascadeId[cid, default: []].append(
                     PendingMessageRecord(
                         identity: identity,
                         baselineMaxStepIndex: confirmed.map(\.stepIndex).max() ?? max(-1, preservedStep.stepIndex - 1),
                         preExistingUserStepIndices: preExisting,
-                        normalizedPrompt: Self.normalizeOptimisticPrompt(failed.message),
+                        normalizedPrompt: Self.normalizeOptimisticPrompt(failedFullPrompt),
                         attachmentSignature: AttachmentMatchSignature.fromStep(protectedStep),
                         isBrandNewSession: Self.isOptimisticLocalDraftId(cid),
                         deliveryState: failed.deliveryState,

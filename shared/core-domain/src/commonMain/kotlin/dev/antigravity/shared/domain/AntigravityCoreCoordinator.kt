@@ -33,6 +33,7 @@ import dev.antigravity.shared.model.HomeBranchSelection
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.LiveModelCatalogResult
 import dev.antigravity.shared.model.LiveProgressAgentSummary
+import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.LiveProgressPhase
 import dev.antigravity.shared.model.LiveProgressSnapshot
 import dev.antigravity.shared.model.MessageDeliveryStrategy
@@ -3106,8 +3107,12 @@ public class AntigravityCoreCoordinator(
             trimmed.lowercase().startsWith(workflowPrefix.lowercase()) -> trimmed
             else -> "$workflowPrefix $trimmed"
         }
-        val messageBody = combinedText.ifEmpty {
-            "Inspect attached context: ${attachments.joinToString(", ") { it.label }}"
+        val pastedTexts = attachments.mapNotNull { it.decodedPastedText() }
+        val assembledPrompt = LongText.assemblePrompt(typedText = combinedText, pastedTexts = pastedTexts)
+        val messageBody = when {
+            assembledPrompt.hasPastedTexts -> assembledPrompt.fullPromptText
+            combinedText.isNotEmpty() -> combinedText
+            else -> "Inspect attached context: ${attachments.joinToString(", ") { it.label }}"
         }
         val isDefaultGuided = trimmed == draft.defaultGuidedPrompt
         val effectiveTitle = if (trimmed.isNotEmpty() && !isDefaultGuided && draft.title == "New Automation") {
@@ -10020,6 +10025,7 @@ public class AntigravityCoreCoordinator(
         restoredDraftText: String? = null,
         isCloudOverride: Boolean? = null,
         instanceUuidOverride: String? = null,
+        longTextLimit: Int = LongText.DEFAULT_LIMIT,
     ): Boolean {
         val targetCascadeId = cascadeId.ifBlank { chatStore.state.value.activeCascadeId }
         val summary = syncState.value.summaries.firstOrNull { it.cascadeId == targetCascadeId }
@@ -10027,7 +10033,23 @@ public class AntigravityCoreCoordinator(
         val resolvedOriginUuid = instanceUuidOverride ?: summary?.originInstanceUuid
         val targetStep = chatStore.state.value.stepsByCascadeId[targetCascadeId]
             ?.firstOrNull { it.stepIndex == userStepIndex }
-        val promptToRestore = restoredDraftText ?: targetStep?.userInput
+        val rawPromptToRestore = restoredDraftText ?: targetStep?.userInput
+        val split = LongText.split(
+            promptText = rawPromptToRestore,
+            userInputItems = targetStep?.userInputItems.orEmpty(),
+            columns = LongText.DEFAULT_COLUMNS,
+            limit = longTextLimit,
+        )
+        val promptToRestore = if (split.hasCards) split.bubblePromptText else rawPromptToRestore
+        val addedCardChipIds = mutableListOf<String>()
+        if (split.hasCards) {
+            val baseMs = currentTimeMillis()
+            split.cards.forEachIndexed { idx, card ->
+                val chipId = "paste-revert-$baseMs-$idx"
+                workspaceStore.addComposerChip(ComposerAttachmentChip.pastedText(id = chipId, text = card.text))
+                addedCardChipIds.add(chipId)
+            }
+        }
         val previousSummaryStatus = summary?.status
         val shouldMarkIdle = previousSummaryStatus == CortexStepStatus.IN_PROGRESS ||
             previousSummaryStatus == CortexStepStatus.PENDING
@@ -10048,11 +10070,16 @@ public class AntigravityCoreCoordinator(
             isCloud = resolvedIsCloud,
             instanceUuidOverride = resolvedOriginUuid,
         )
-        if (!succeeded && shouldMarkIdle) {
-            val statusToRestore = previousSummaryStatus ?: CortexStepStatus.IN_PROGRESS
-            conversationSyncStore.updateSummaries { list ->
-                list.map { item ->
-                    if (item.cascadeId == targetCascadeId) item.copy(status = statusToRestore) else item
+        if (!succeeded) {
+            for (chipId in addedCardChipIds) {
+                workspaceStore.removeComposerChip(chipId)
+            }
+            if (shouldMarkIdle) {
+                val statusToRestore = previousSummaryStatus ?: CortexStepStatus.IN_PROGRESS
+                conversationSyncStore.updateSummaries { list ->
+                    list.map { item ->
+                        if (item.cascadeId == targetCascadeId) item.copy(status = statusToRestore) else item
+                    }
                 }
             }
         }

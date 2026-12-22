@@ -245,7 +245,9 @@ public struct UserPromptContextBubbleView: View {
                             store?.revertConversationToStep(
                                 stepIndex - 1,
                                 conversationOnly: false,
-                                restoredDraftText: promptText
+                                restoredDraftText: promptText,
+                                restoredUserInputItems: userInputItems,
+                                longTextLimit: LongTextDeviceThreshold.lineLimit
                             )
                         }
                     }

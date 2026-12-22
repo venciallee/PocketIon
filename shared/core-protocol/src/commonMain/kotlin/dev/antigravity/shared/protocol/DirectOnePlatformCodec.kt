@@ -17,6 +17,7 @@ import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.ForkConversationResult
 import dev.antigravity.shared.model.ForkConversationTarget
 import dev.antigravity.shared.model.GitHubRepoItem
+import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RequestedInteraction
@@ -1496,8 +1497,11 @@ public object DirectOnePlatformCodec {
         } else {
             ByteArray(0)
         }
+        val pastedTexts = attachments.mapNotNull { it.decodedPastedText() }
+        val assembled = LongText.assemblePrompt(typedText = initialPrompt, pastedTexts = pastedTexts)
+        val effectiveInitialPrompt = if (assembled.hasPastedTexts) assembled.fullPromptText else initialPrompt
         return ProtoWriter().apply {
-            writeStringField(2, initialPrompt)
+            writeStringField(2, effectiveInitialPrompt)
             for (uri in workspaceUris) {
                 val cleaned = ProtobufStepCodec.sanitizeDirectCloudWorkspaceUri(uri)
                 if (cleaned != null) {
@@ -1541,9 +1545,12 @@ public object DirectOnePlatformCodec {
         } else {
             ByteArray(0)
         }
+        val pastedTexts = attachments.mapNotNull { it.decodedPastedText() }
+        val assembled = LongText.assemblePrompt(typedText = messageText, pastedTexts = pastedTexts)
+        val effectiveMessageText = if (assembled.hasPastedTexts) assembled.fullPromptText else messageText
         return ProtoWriter().apply {
             writeStringField(1, cascadeId)
-            writeStringField(2, messageText)
+            writeStringField(2, effectiveMessageText)
             val encodedItems = encodeTextAndScopeItems(messageText, attachments)
             for (item in encodedItems) {
                 writeMessageField(4, item)
@@ -1593,11 +1600,17 @@ public object DirectOnePlatformCodec {
         messageText: String,
         attachments: List<ComposerAttachmentChip>,
     ): List<ByteArray> {
-        val nonMediaAttachments = attachments.filter { it.inlinePayload.isNullOrEmpty() }
-        if (nonMediaAttachments.isEmpty()) return emptyList()
-        val out = ArrayList<ByteArray>(nonMediaAttachments.size + 1)
-        if (messageText.isNotEmpty()) {
-            out.add(ProtoWriter().apply { writeStringField(1, messageText) }.toByteArray())
+        val pastedTexts = attachments.mapNotNull { it.decodedPastedText() }
+        val nonMediaAttachments = attachments.filter { !it.isPastedText && it.inlinePayload.isNullOrEmpty() }
+        if (pastedTexts.isEmpty() && nonMediaAttachments.isEmpty()) return emptyList()
+        val assembled = LongText.assemblePrompt(typedText = messageText, pastedTexts = pastedTexts)
+        val out = ArrayList<ByteArray>(assembled.pastedTextItems.size + nonMediaAttachments.size + 1)
+        for (pastedItem in assembled.pastedTextItems) {
+            out.add(ProtoWriter().apply { writeStringField(1, pastedItem) }.toByteArray())
+        }
+        val typedItemText = if (assembled.hasPastedTexts) assembled.typedText else messageText
+        if (typedItemText.isNotEmpty()) {
+            out.add(ProtoWriter().apply { writeStringField(1, typedItemText) }.toByteArray())
         }
         for (chip in nonMediaAttachments) {
             val uri = chip.targetUri ?: chip.label
@@ -1647,6 +1660,7 @@ public object DirectOnePlatformCodec {
     private fun encodeInlineMedia(attachments: List<ComposerAttachmentChip>): List<ByteArray> {
         val out = mutableListOf<ByteArray>()
         for (chip in attachments) {
+            if (chip.isPastedText) continue
             val b64 = chip.inlinePayload?.takeIf { it.isNotEmpty() } ?: continue
             val rawBytes = CloudRelayJspbCodec.decodeBase64Flexible(b64) ?: continue
             if (rawBytes.isEmpty()) continue

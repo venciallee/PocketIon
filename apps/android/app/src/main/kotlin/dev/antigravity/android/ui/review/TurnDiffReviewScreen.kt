@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Image
@@ -1152,6 +1153,8 @@ fun PocketIonDocumentViewerFrame(
     closeTestTag: String? = null,
     copyTestTag: String? = null,
     shareTestTag: String? = null,
+    onEdit: (() -> Unit)? = null,
+    editTestTag: String? = null,
     topBarActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
@@ -1204,6 +1207,14 @@ fun PocketIonDocumentViewerFrame(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
+                if (onEdit != null) {
+                    PocketIonTopBarIconButton(
+                        icon = Icons.Rounded.Edit,
+                        contentDescription = tr("Edit", "编辑"),
+                        onClick = onEdit,
+                        modifier = if (editTestTag != null) Modifier.testTag(editTestTag) else Modifier,
+                    )
+                }
                 PocketIonTopBarIconButton(
                     icon = if (didCopy) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                     contentDescription = if (didCopy) tr("Copied", "已复制") else tr("Copy", "复制"),

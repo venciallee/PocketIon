@@ -32,6 +32,7 @@ import dev.antigravity.shared.model.GitCommitResult
 import dev.antigravity.shared.model.GitHubRepoItem
 import dev.antigravity.shared.model.LiveModelCatalogResult
 import dev.antigravity.shared.model.LiveUserProfile
+import dev.antigravity.shared.model.LongText
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.MessageFeedbackKind
 import dev.antigravity.shared.model.ModelUsageQuota
@@ -239,7 +240,182 @@ public class AntigravityKmpRpcClient(
     private val onSetCookieReceived: (suspend (String, List<String>) -> Unit)? = null,
     private val onSilentSessionRenew: (suspend (originUrl: String, reason: String) -> SilentCookieRenewalResult?)? = null,
 ) {
+    public data class EncodedUserCascadeMessagePayload(
+        public val items: JsonArray,
+        public val mediaEntries: List<JsonObject>,
+    )
+
     public companion object {
+        /**
+         * Pure helper encoding a user message + composer attachments into JSON-RPC `items` and
+         * `media` arrays. Checks `PASTED_TEXT` BEFORE `inlinePayload` so pasted-text cards are
+         * always emitted as raw `{"text": ...}` items (bypassing [SlashCommandPromptEncoder]) and
+         * never as media attachments.
+         */
+        public fun encodeUserCascadeMessagePayloadItems(
+            message: String,
+            attachments: List<ComposerAttachmentChip> = emptyList(),
+            knownSlashCommands: List<SlashCommandItem> = emptyList(),
+        ): EncodedUserCascadeMessagePayload {
+            val pastedTexts = attachments.mapNotNull { it.decodedPastedText() }
+            val assembled = LongText.assemblePrompt(typedText = message, pastedTexts = pastedTexts)
+            val seenSlashCommandNames = mutableSetOf<String>()
+            val mediaEntries = mutableListOf<JsonObject>()
+            val items = buildJsonArray {
+                for (pastedItem in assembled.pastedTextItems) {
+                    add(buildJsonObject {
+                        put("text", pastedItem)
+                    })
+                }
+                if (!assembled.hasPastedTexts || assembled.typedText.isNotEmpty()) {
+                    val encodedPrompt = SlashCommandPromptEncoder.encode(
+                        message = if (assembled.hasPastedTexts) assembled.typedText else message,
+                        knownSlashCommands = knownSlashCommands,
+                    )
+                    seenSlashCommandNames.addAll(encodedPrompt.matchedCommandNamesLowercase)
+                    for (promptItem in encodedPrompt.items) {
+                        add(promptItem)
+                    }
+                }
+                for (chip in attachments) {
+                    if (chip.isPastedText) continue
+                    val uri = chip.targetUri ?: chip.label
+                    if (!chip.inlinePayload.isNullOrEmpty()) {
+                        mediaEntries.add(buildJsonObject {
+                            put("mimeType", chip.mimeType ?: when (chip.kind) {
+                                ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT -> "image/jpeg"
+                                ComposerAttachmentChip.Kind.PDF_DOCUMENT -> "application/pdf"
+                                ComposerAttachmentChip.Kind.AUDIO_CLIP -> "audio/m4a"
+                                ComposerAttachmentChip.Kind.VIDEO_CLIP -> "video/mp4"
+                                else -> "application/octet-stream"
+                            })
+                            put("inlineData", chip.inlinePayload)
+                            if (chip.label.isNotBlank()) {
+                                put("description", chip.label)
+                            }
+                        })
+                        continue
+                    }
+                    when (chip.kind) {
+                        ComposerAttachmentChip.Kind.PASTED_TEXT -> Unit
+                        ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT,
+                        ComposerAttachmentChip.Kind.AUDIO_CLIP,
+                        ComposerAttachmentChip.Kind.VIDEO_CLIP,
+                        ComposerAttachmentChip.Kind.PDF_DOCUMENT,
+                        ComposerAttachmentChip.Kind.FILE_MENTION -> {
+                            add(buildJsonObject {
+                                put("item", buildJsonObject {
+                                    put("file", buildJsonObject {
+                                        put("absoluteUri", uri)
+                                    })
+                                })
+                            })
+                        }
+                        ComposerAttachmentChip.Kind.FOLDER -> {
+                            add(buildJsonObject {
+                                put("item", buildJsonObject {
+                                    put("directory", buildJsonObject {
+                                        put("absoluteUri", uri)
+                                    })
+                                })
+                            })
+                        }
+                        ComposerAttachmentChip.Kind.RULE_MENTION -> {
+                            val ruleName = chip.label.trim().removePrefix("@rule:").removePrefix("@").trim()
+                            add(buildJsonObject {
+                                put("item", buildJsonObject {
+                                    put("rule", buildJsonObject {
+                                        put("rulePath", uri)
+                                        if (ruleName.isNotEmpty()) put("ruleName", ruleName)
+                                    })
+                                })
+                            })
+                        }
+                        ComposerAttachmentChip.Kind.CONVERSATION_MENTION -> {
+                            val convTitle = chip.label.trim().removePrefix("@").trim()
+                            add(buildJsonObject {
+                                put("item", buildJsonObject {
+                                    put("conversation", buildJsonObject {
+                                        put("id", uri)
+                                        if (convTitle.isNotEmpty()) put("title", convTitle)
+                                    })
+                                })
+                            })
+                        }
+                        ComposerAttachmentChip.Kind.PLUGIN_MENTION -> {
+                            val displayName = chip.label.trim().removePrefix("@").trim()
+                            val pluginName = uri.removePrefix("plugin://").trim().ifEmpty { displayName }
+                            add(buildJsonObject {
+                                put("item", buildJsonObject {
+                                    put("plugin", buildJsonObject {
+                                        put("name", pluginName)
+                                        if (displayName.isNotEmpty()) put("displayName", displayName)
+                                        put("path", uri)
+                                    })
+                                })
+                            })
+                        }
+                        ComposerAttachmentChip.Kind.SKILL,
+                        ComposerAttachmentChip.Kind.WORKFLOW -> {
+                            val scopeItem = SlashCommandPromptEncoder.buildAttachmentSlashCommandScopeItem(
+                                chip = chip,
+                                knownSlashCommands = knownSlashCommands,
+                                alreadyIncludedCommandNamesLowercase = seenSlashCommandNames,
+                            )
+                            if (scopeItem != null) {
+                                add(scopeItem)
+                                SlashCommandPromptEncoder.extractWireNameLowercase(scopeItem)?.let {
+                                    seenSlashCommandNames.add(it)
+                                }
+                            }
+                        }
+                        ComposerAttachmentChip.Kind.TERMINAL_LOG -> {
+                            val procId = uri.removePrefix("terminal://").trim()
+                            val termName = chip.label.trim()
+                            add(buildJsonObject {
+                                put("item", buildJsonObject {
+                                    put("terminal", buildJsonObject {
+                                        if (procId.isNotEmpty()) put("processId", procId)
+                                        if (termName.isNotEmpty()) put("name", termName)
+                                    })
+                                })
+                            })
+                        }
+                        ComposerAttachmentChip.Kind.DIFF_QUOTE -> {
+                            val lineRangeRegex = Regex("""^(.*?)(?:#L(\d+)(?:-L?(\d+))?|:(\d+)(?:-(\d+))?)$""")
+                            val match = lineRangeRegex.matchEntire(uri)
+                            val baseUri = match?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() } ?: uri
+                            val startLine = (match?.groupValues?.getOrNull(2)?.takeIf { it.isNotEmpty() }
+                                ?: match?.groupValues?.getOrNull(4)?.takeIf { it.isNotEmpty() })?.toIntOrNull()
+                            val endLine = (match?.groupValues?.getOrNull(3)?.takeIf { it.isNotEmpty() }
+                                ?: match?.groupValues?.getOrNull(5)?.takeIf { it.isNotEmpty() })?.toIntOrNull()
+                                ?: startLine
+                            if (baseUri.startsWith("file://") || baseUri.startsWith("/")) {
+                                add(buildJsonObject {
+                                    put("item", buildJsonObject {
+                                        put("fileLineRange", buildJsonObject {
+                                            put("absoluteUri", baseUri)
+                                            if (startLine != null) put("startLine", startLine)
+                                            if (endLine != null) put("endLine", endLine)
+                                        })
+                                    })
+                                })
+                            } else {
+                                add(buildJsonObject {
+                                    put("item", buildJsonObject {
+                                        put("textBlock", buildJsonObject {
+                                            put("label", chip.label)
+                                            put("content", uri)
+                                        })
+                                    })
+                                })
+                            }
+                        }
+                    }
+                }
+            }
+            return EncodedUserCascadeMessagePayload(items = items, mediaEntries = mediaEntries)
+        }
         public const val SERVICE_PREFIX: String = "/exa.language_server_pb.LanguageServerService"
         internal const val END_TO_END_FRESHNESS_WINDOW_MS: Long = 120_000L
         internal const val LIVENESS_PROBE_TIMEOUT_MS: Long = 10_000L
@@ -16637,7 +16813,7 @@ public class AntigravityKmpRpcClient(
                     val hasMappedCloudId = '/' in trimmedCascadeId || stateMutex.withLock {
                         trimmedCascadeId in authoritativeCloudIds || qualifiedCloudIdByBareId.containsKey(trimmedCascadeId)
                     }
-                    val hasInlineMedia = attachments.any { !it.inlinePayload.isNullOrEmpty() }
+                    val hasInlineMedia = attachments.any { !it.isPastedText && !it.inlinePayload.isNullOrEmpty() }
                     if (!hasMappedCloudId && candidates.size > 1 && hasInlineMedia) {
                         // Resolve unmapped bare UUIDs via 55-byte `GetConversation(pageSize = 1)` probes
                         // BEFORE uploading multi-MB photo payloads 3 times sequentially to 404 endpoints.
@@ -16784,151 +16960,13 @@ public class AntigravityKmpRpcClient(
             }
         }
 
-        val encodedPrompt = SlashCommandPromptEncoder.encode(
+        val encodedPayload = encodeUserCascadeMessagePayloadItems(
             message = message,
+            attachments = attachments,
             knownSlashCommands = knownSlashCommands,
         )
-        val seenSlashCommandNames = encodedPrompt.matchedCommandNamesLowercase.toMutableSet()
-        val mediaEntries = mutableListOf<JsonObject>()
-        val items = buildJsonArray {
-            for (promptItem in encodedPrompt.items) {
-                add(promptItem)
-            }
-            for (chip in attachments) {
-                val uri = chip.targetUri ?: chip.label
-                if (!chip.inlinePayload.isNullOrEmpty()) {
-                    mediaEntries.add(buildJsonObject {
-                        put("mimeType", chip.mimeType ?: when (chip.kind) {
-                            ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT -> "image/jpeg"
-                            ComposerAttachmentChip.Kind.PDF_DOCUMENT -> "application/pdf"
-                            ComposerAttachmentChip.Kind.AUDIO_CLIP -> "audio/m4a"
-                            ComposerAttachmentChip.Kind.VIDEO_CLIP -> "video/mp4"
-                            else -> "application/octet-stream"
-                        })
-                        put("inlineData", chip.inlinePayload)
-                        if (chip.label.isNotBlank()) {
-                            put("description", chip.label)
-                        }
-                    })
-                    continue
-                }
-                when (chip.kind) {
-                    ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT,
-                    ComposerAttachmentChip.Kind.AUDIO_CLIP,
-                    ComposerAttachmentChip.Kind.VIDEO_CLIP,
-                    ComposerAttachmentChip.Kind.PDF_DOCUMENT,
-                    ComposerAttachmentChip.Kind.FILE_MENTION -> {
-                        add(buildJsonObject {
-                            put("item", buildJsonObject {
-                                put("file", buildJsonObject {
-                                    put("absoluteUri", uri)
-                                })
-                            })
-                        })
-                    }
-                    ComposerAttachmentChip.Kind.FOLDER -> {
-                        add(buildJsonObject {
-                            put("item", buildJsonObject {
-                                put("directory", buildJsonObject {
-                                    put("absoluteUri", uri)
-                                })
-                            })
-                        })
-                    }
-                    ComposerAttachmentChip.Kind.RULE_MENTION -> {
-                        val ruleName = chip.label.trim().removePrefix("@rule:").removePrefix("@").trim()
-                        add(buildJsonObject {
-                            put("item", buildJsonObject {
-                                put("rule", buildJsonObject {
-                                    put("rulePath", uri)
-                                    if (ruleName.isNotEmpty()) put("ruleName", ruleName)
-                                })
-                            })
-                        })
-                    }
-                    ComposerAttachmentChip.Kind.CONVERSATION_MENTION -> {
-                        val convTitle = chip.label.trim().removePrefix("@").trim()
-                        add(buildJsonObject {
-                            put("item", buildJsonObject {
-                                put("conversation", buildJsonObject {
-                                    put("id", uri)
-                                    if (convTitle.isNotEmpty()) put("title", convTitle)
-                                })
-                            })
-                        })
-                    }
-                    ComposerAttachmentChip.Kind.PLUGIN_MENTION -> {
-                        val displayName = chip.label.trim().removePrefix("@").trim()
-                        val pluginName = uri.removePrefix("plugin://").trim().ifEmpty { displayName }
-                        add(buildJsonObject {
-                            put("item", buildJsonObject {
-                                put("plugin", buildJsonObject {
-                                    put("name", pluginName)
-                                    if (displayName.isNotEmpty()) put("displayName", displayName)
-                                    put("path", uri)
-                                })
-                            })
-                        })
-                    }
-                    ComposerAttachmentChip.Kind.SKILL,
-                    ComposerAttachmentChip.Kind.WORKFLOW -> {
-                        val scopeItem = SlashCommandPromptEncoder.buildAttachmentSlashCommandScopeItem(
-                            chip = chip,
-                            knownSlashCommands = knownSlashCommands,
-                            alreadyIncludedCommandNamesLowercase = seenSlashCommandNames,
-                        )
-                        if (scopeItem != null) {
-                            add(scopeItem)
-                            SlashCommandPromptEncoder.extractWireNameLowercase(scopeItem)?.let {
-                                seenSlashCommandNames.add(it)
-                            }
-                        }
-                    }
-                    ComposerAttachmentChip.Kind.TERMINAL_LOG -> {
-                        val procId = uri.removePrefix("terminal://").trim()
-                        val termName = chip.label.trim()
-                        add(buildJsonObject {
-                            put("item", buildJsonObject {
-                                put("terminal", buildJsonObject {
-                                    if (procId.isNotEmpty()) put("processId", procId)
-                                    if (termName.isNotEmpty()) put("name", termName)
-                                })
-                            })
-                        })
-                    }
-                    ComposerAttachmentChip.Kind.DIFF_QUOTE -> {
-                        val lineRangeRegex = Regex("""^(.*?)(?:#L(\d+)(?:-L?(\d+))?|:(\d+)(?:-(\d+))?)$""")
-                        val match = lineRangeRegex.matchEntire(uri)
-                        val baseUri = match?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() } ?: uri
-                        val startLine = (match?.groupValues?.getOrNull(2)?.takeIf { it.isNotEmpty() }
-                            ?: match?.groupValues?.getOrNull(4)?.takeIf { it.isNotEmpty() })?.toIntOrNull()
-                        val endLine = (match?.groupValues?.getOrNull(3)?.takeIf { it.isNotEmpty() }
-                            ?: match?.groupValues?.getOrNull(5)?.takeIf { it.isNotEmpty() })?.toIntOrNull()
-                            ?: startLine
-                        if (baseUri.startsWith("file://") || baseUri.startsWith("/")) {
-                            add(buildJsonObject {
-                                put("item", buildJsonObject {
-                                    put("fileLineRange", buildJsonObject {
-                                        put("absoluteUri", baseUri)
-                                        if (startLine != null) put("startLine", startLine)
-                                        if (endLine != null) put("endLine", endLine)
-                                    })
-                                })
-                            })
-                        } else {
-                            add(buildJsonObject {
-                                put("item", buildJsonObject {
-                                    put("textBlock", buildJsonObject {
-                                        put("label", chip.label)
-                                        put("content", uri)
-                                    })
-                                })
-                            })
-                        }
-                    }
-                }
-            }
-        }
+        val items = encodedPayload.items
+        val mediaEntries = encodedPayload.mediaEntries
 
         val toolConfig = buildToolConfigForPermissionPreset(effectivePermission)
 
