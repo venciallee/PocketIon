@@ -4,20 +4,20 @@
   100% original filter-free geometric vector artwork aligned with "Make Things Simple and Safe".
   Board 003 watchOS correction: same open ring + prompt mark at 75% (768px centered in 1024x1024,
   scale=32, offset=128) for circular watchOS mask, optically weighted stroke-width=73.6 (2.3 in 24x24),
-  ink #F4F5F6 on radial-gradient(80% 80% at 50% 30%, #1E1F22, #0A0A0B).
+  ink #0C0D10 on #FFFFFF canvas.
   Contains zero third-party or Google LLC trademarked shapes/assets.
 -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
   <!-- Open Ring (305-degree arc with top-right 1:30 opening) -->
   <path data-role="ring"
     d="M749.76 400.96 A262.4 262.4 0 1 1 557.44 253.44"
-    stroke="#F4F5F6" stroke-width="73.6" stroke-linecap="round" stroke-linejoin="round" />
+    stroke="#0C0D10" stroke-width="73.6" stroke-linecap="round" stroke-linejoin="round" />
 
   <!-- Central Terminal Prompt (`>_`) -->
   <path data-role="core"
     d="M406.4 432 L486.4 512 L406.4 592"
-    stroke="#F4F5F6" stroke-width="73.6" stroke-linecap="round" stroke-linejoin="round" />
+    stroke="#0C0D10" stroke-width="73.6" stroke-linecap="round" stroke-linejoin="round" />
   <line data-role="core"
     x1="531.2" y1="598.4" x2="627.2" y2="598.4"
-    stroke="#F4F5F6" stroke-width="73.6" stroke-linecap="round" stroke-linejoin="round" />
+    stroke="#0C0D10" stroke-width="73.6" stroke-linecap="round" stroke-linejoin="round" />
 </svg>

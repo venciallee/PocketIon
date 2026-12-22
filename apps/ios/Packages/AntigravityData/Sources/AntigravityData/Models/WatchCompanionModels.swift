@@ -1285,13 +1285,14 @@ public struct WatchCompanionSnapshot: Codable, Sendable, Equatable {
     }
 
     /// Clean initial snapshot used on a real Apple Watch before the first `WatchConnectivity` sync arrives from iPhone.
+    /// Keeps `phoneOnline: true` so Watch never falsely reports `"No network"` before receiving iPhone's first snapshot.
     public static var emptyAwaitingSync: WatchCompanionSnapshot {
         WatchCompanionSnapshot(
             activeDeviceId: "",
             activeDeviceName: "iPhone",
             activeDeviceKind: .laptop,
             activeDeviceOnline: false,
-            phoneOnline: false,
+            phoneOnline: true,
             devices: [],
             sessions: [],
             activeApproval: nil
@@ -1523,8 +1524,94 @@ public enum WatchConnectivityCodec {
         return dec
     }
 
+    /// Safe wire byte budget well below Apple's 65,536-byte `WCSession` applicationContext / sendMessage cap.
+    public static let maxWirePayloadBytes = 48 * 1024
+
     public static func encodeSnapshot(_ snapshot: WatchCompanionSnapshot) -> Data? {
         try? encoder.encode(snapshot)
+    }
+
+    /// Encodes `snapshot` within `maxBytes` so multi-byte UTF-8 session histories never fail `WCSession`
+    /// delivery with `WCErrorCodePayloadTooLarge` (65 KB hard limit).
+    public static func compactSnapshotForWire(
+        _ snapshot: WatchCompanionSnapshot,
+        maxBytes: Int = maxWirePayloadBytes
+    ) -> (snapshot: WatchCompanionSnapshot, data: Data)? {
+        if let raw = encodeSnapshot(snapshot), raw.count <= maxBytes {
+            return (snapshot, raw)
+        }
+
+        // Pass 1: Keep first 2 sessions rich; compact remaining sessions' message tails and secondary sheets.
+        var candidate = snapshot
+        for idx in candidate.sessions.indices where idx >= 2 {
+            candidate.sessions[idx].recentMessages = compactMessages(
+                candidate.sessions[idx].recentMessages,
+                maxCount: 2,
+                maxChars: 80
+            )
+            candidate.sessions[idx].artifactSummary = nil
+            if var changes = candidate.sessions[idx].changes {
+                changes.compactFiles = []
+                changes.worthALookFiles = []
+                changes.intentGroups = []
+                changes.isGroupedMode = true
+                candidate.sessions[idx].changes = changes
+            }
+        }
+        if let data = encodeSnapshot(candidate), data.count <= maxBytes {
+            return (candidate, data)
+        }
+
+        // Pass 2: Compact every session's message list and drop secondary artifact/diff bodies beyond the top session.
+        for idx in candidate.sessions.indices {
+            candidate.sessions[idx].recentMessages = compactMessages(
+                candidate.sessions[idx].recentMessages,
+                maxCount: idx == 0 ? 4 : 1,
+                maxChars: idx == 0 ? 100 : 60
+            )
+            if idx >= 1 {
+                candidate.sessions[idx].artifactSummary = nil
+                candidate.sessions[idx].changes = nil
+            }
+        }
+        if let data = encodeSnapshot(candidate), data.count <= maxBytes {
+            return (candidate, data)
+        }
+
+        // Pass 3: Progressively bound session count until payload fits safely inside the wire limit.
+        for limit in [8, 6, 4, 2, 1, 0] {
+            var trimmed = candidate
+            trimmed.sessions = Array(trimmed.sessions.prefix(limit))
+            if limit <= 2 {
+                for idx in trimmed.sessions.indices {
+                    trimmed.sessions[idx].artifactSummary = nil
+                    trimmed.sessions[idx].changes = nil
+                    trimmed.sessions[idx].recentMessages = compactMessages(
+                        trimmed.sessions[idx].recentMessages,
+                        maxCount: 1,
+                        maxChars: 48
+                    )
+                }
+            }
+            if let data = encodeSnapshot(trimmed), data.count <= maxBytes {
+                return (trimmed, data)
+            }
+        }
+        return nil
+    }
+
+    private static func compactMessages(
+        _ messages: [WatchChatBubbleItem],
+        maxCount: Int,
+        maxChars: Int
+    ) -> [WatchChatBubbleItem] {
+        Array(messages.suffix(maxCount)).map { item in
+            var copy = item
+            if copy.text.count > maxChars {
+                copy.text = String(copy.text.prefix(maxChars)) + "…"
+            }
+            return copy
+        }
     }
 
     public static func decodeSnapshot(from data: Data) -> WatchCompanionSnapshot? {
@@ -1532,8 +1619,8 @@ public enum WatchConnectivityCodec {
     }
 
     public static func encodeSnapshotPayload(_ snapshot: WatchCompanionSnapshot) -> [String: Any]? {
-        guard let data = encodeSnapshot(snapshot) else { return nil }
-        return [snapshotKey: data]
+        guard let packed = compactSnapshotForWire(snapshot) else { return nil }
+        return [snapshotKey: packed.data]
     }
 
     public static func decodeSnapshotPayload(_ payload: [String: Any]) -> WatchCompanionSnapshot? {

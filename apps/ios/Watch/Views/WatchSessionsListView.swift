@@ -72,11 +72,19 @@ public struct WatchSessionsListView: View {
     /// Single cohesive `30pt` Liquid Glass capsule (`144` & `v2-watch-home-*`) naming the exact broken link
     /// (`No iPhone` / `No network` / coral host dot) without adding a banner above the fold.
     private var deviceSwitcherGlassPill: some View {
+        let awaitingSync = store.isAwaitingInitialSync
         let link = store.homeLinkState
-        let labelText = link.topChipLabel ?? store.snapshot.activeDeviceName
-        let statusColor = store.snapshot.activeDeviceOnline
-            ? WatchTheme.slotEmerald
-            : WatchTheme.slotCoralGlyph
+        let labelText = awaitingSync
+            ? "Syncing…"
+            : (link.topChipLabel ?? store.snapshot.activeDeviceName)
+        let statusColor: Color = {
+            if awaitingSync {
+                return WatchTheme.slotIonBlue
+            }
+            return store.snapshot.activeDeviceOnline
+                ? WatchTheme.slotEmerald
+                : WatchTheme.slotCoralGlyph
+        }()
 
         return HStack(spacing: 0) {
             Button {
@@ -84,7 +92,7 @@ public struct WatchSessionsListView: View {
                 store.navigationPath.append(.devices)
             } label: {
                 Group {
-                    if let symbolName = link.topChipSymbolName {
+                    if !awaitingSync, let symbolName = link.topChipSymbolName {
                         Image(systemName: symbolName)
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(WatchTheme.slotCoralGlyph)
@@ -311,6 +319,12 @@ public struct WatchSessionsListView: View {
         }()
         let bodyText: String = {
             if !store.hasSyncedFromPhone {
+                if store.phoneNeedsUnlockAfterReboot {
+                    return "Unlock your paired iPhone once to reconnect PocketIon."
+                }
+                if store.isWatchSessionActivated && !store.isCompanionAppInstalled {
+                    return "Install the matching PocketIon app on iPhone to sync."
+                }
                 return "Open PocketIon on iPhone to sync hosts and sessions."
             }
             if isUnpairedOnPhone {

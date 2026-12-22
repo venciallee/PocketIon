@@ -30,7 +30,7 @@ public struct WatchDevicesView: View {
                 }
 
                 let link = store.homeLinkState
-                if link.isPhoneLevelBreak {
+                if !store.isAwaitingInitialSync && link.isPhoneLevelBreak {
                     diagnosticCard(for: link)
                         .padding(.horizontal, WatchMetrics.listHorizontalInset)
                         .padding(.top, WatchMetrics.listStackGap)

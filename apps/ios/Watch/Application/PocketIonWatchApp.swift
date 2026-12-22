@@ -3,6 +3,7 @@ import AntigravityData
 
 @main
 public struct PocketIonWatchApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var store = WatchAppStore()
 
     public init() {}
@@ -13,6 +14,12 @@ public struct PocketIonWatchApp: App {
                 .preferredColorScheme(.dark)
                 .onAppear {
                     WatchLaunchRouteCoordinator.shared.attach(store: store)
+                    store.handleWatchSceneDidBecomeActive()
+                }
+                .onChange(of: scenePhase) { _, newPhase in
+                    if newPhase == .active {
+                        store.handleWatchSceneDidBecomeActive()
+                    }
                 }
                 .onOpenURL { url in
                     store.handleDeepLinkURL(url)

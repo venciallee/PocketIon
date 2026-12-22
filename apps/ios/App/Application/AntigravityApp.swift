@@ -79,6 +79,7 @@ public struct AntigravityApp: App {
         self._launchAppearanceOverride = State(initialValue: appearanceOverride)
         if launchCase == nil && showcaseCase == nil && !isSettingsVerify {
             LiveActivityCoordinator.shared.attach(store: initialStore)
+            WatchConnectivityBridge.shared.activateEarly(store: initialStore)
         }
     }
 
@@ -363,6 +364,7 @@ public struct AntigravityApp: App {
             }
             guard store.isNetworkingSuspended
                     || (store.isInitialSessionCheckComplete && !store.isConnectingToBackend && store.hasPairedBackend && !store.isLiveBackendConnected) else {
+                WatchConnectivityBridge.shared.sync(with: store, immediate: true, force: true)
                 if oldPhase == .inactive
                     && store.isInitialSessionCheckComplete
                     && !store.isConnectingToBackend
@@ -383,7 +385,7 @@ public struct AntigravityApp: App {
                 await activeStore.resumeNetworkingFromForeground()
                 await activeStore.consumePendingLiveActivityActions()
                 LiveActivityCoordinator.shared.setAppForeground(true, store: activeStore)
-                WatchConnectivityBridge.shared.sync(with: activeStore, immediate: true)
+                WatchConnectivityBridge.shared.sync(with: activeStore, immediate: true, force: true)
             }
         @unknown default:
             break

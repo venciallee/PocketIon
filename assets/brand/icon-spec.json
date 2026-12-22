@@ -65,17 +65,21 @@
       "borderAlpha": 0.12
     },
     "watch": {
-      "gradientType": "radial",
-      "gradientInner": "#1E1F22",
-      "gradientOuter": "#0A0A0B",
-      "radialCenterX": 0.5,
-      "radialCenterY": 0.3,
-      "radialRadius": 0.8,
-      "glyphColor": "#F4F5F6",
-      "topRimColor": "#FFFFFF",
-      "topRimAlpha": 0.16,
-      "borderColor": "#FFFFFF",
-      "borderAlpha": 0.12
+      "gradientTop": "#FFFFFF",
+      "gradientMid": "#FFFFFF",
+      "gradientBottom": "#FFFFFF",
+      "glyphColor": "#0C0D10",
+      "auraColor": "#FFFFFF",
+      "auraMidColor": "#FFFFFF",
+      "auraCenterY": 0.5,
+      "auraAlpha": 0.0,
+      "auraMidAlpha": 0.0,
+      "bloomWideRadius": 0.0,
+      "bloomWideAlpha": 0.0,
+      "bloomTightRadius": 0.0,
+      "bloomTightAlpha": 0.0,
+      "borderColor": "#0C0D10",
+      "borderAlpha": 0.06
     },
     "androidAdaptive": {
       "backgroundColor": "#131416",

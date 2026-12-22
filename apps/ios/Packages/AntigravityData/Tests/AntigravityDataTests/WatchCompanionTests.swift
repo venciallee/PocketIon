@@ -991,4 +991,112 @@ final class WatchCompanionTests: XCTestCase {
         XCTAssertTrue(WatchRemoteCommandKind.sendVoiceReply.allowsOfflineQueueing)
         XCTAssertTrue(WatchRemoteCommandKind.createVoiceTask.allowsOfflineQueueing)
     }
+
+    func testEmptyAwaitingSyncDoesNotFalseAlarmNoNetworkWhenPhoneIsReachable() {
+        let empty = WatchCompanionSnapshot.emptyAwaitingSync
+        XCTAssertTrue(empty.phoneOnline, "Before first iPhone snapshot arrives, Watch must not claim iPhone has no network")
+        let link = WatchLinkState.resolve(
+            isPhoneReachable: true,
+            phoneOnline: empty.phoneOnline,
+            hostOnline: empty.activeDeviceOnline,
+            hostName: empty.activeDeviceName
+        )
+        XCTAssertNotEqual(link, .phoneNoNetwork)
+        XCTAssertNil(link.topChipLabel)
+    }
+
+    func testCompactSnapshotForWireStaysBelowWCSessionLimitForLargeMultibyteSessions() throws {
+        let longChinese = String(repeating: "同步校验手表消息载荷上限测试文本", count: 12) // ~576 UTF-8 bytes each
+        let titlePrefix = String(longChinese.prefix(32))
+        let subtitlePrefix = String(longChinese.prefix(80))
+        let bulletPrefix = String(longChinese.prefix(90))
+        var sessions: [WatchSessionSnapshot] = []
+        for idx in 0..<12 {
+            var bubbles: [WatchChatBubbleItem] = []
+            for bIdx in 0..<8 {
+                bubbles.append(
+                    WatchChatBubbleItem(
+                        id: "b-\(idx)-\(bIdx)",
+                        isUser: bIdx % 2 == 0,
+                        isVoiceInput: false,
+                        text: "\(idx)-\(bIdx): \(longChinese)"
+                    )
+                )
+            }
+            var compactFiles: [WatchChangedFileItem] = []
+            for fIdx in 0..<6 {
+                compactFiles.append(
+                    WatchChangedFileItem(
+                        id: "f-\(idx)-\(fIdx)",
+                        filePath: "apps/ios/Watch/State/File\(fIdx).swift",
+                        summary: "Updated sync state \(fIdx)",
+                        additions: 20,
+                        deletions: 5
+                    )
+                )
+            }
+            let artifact = WatchArtifactSummarySnapshot(
+                id: "art-\(idx)",
+                title: "Plan \(idx)",
+                headline: subtitlePrefix,
+                artifactPath: "/brain/plan_\(idx).md",
+                points: [
+                    WatchArtifactPoint(index: 1, spans: [WatchStyledTextSpan(text: bulletPrefix)]),
+                    WatchArtifactPoint(index: 2, spans: [WatchStyledTextSpan(text: bulletPrefix)])
+                ],
+                primaryAction: .proceed
+            )
+            let changes = WatchChangesSnapshot(
+                totalFiles: 6,
+                totalAdditions: 120,
+                totalDeletions: 35,
+                compactFiles: compactFiles,
+                worthALookFiles: [],
+                intentGroups: [],
+                isGroupedMode: true
+            )
+            sessions.append(
+                WatchSessionSnapshot(
+                    cascadeId: "cas-cjk-\(idx)",
+                    title: "任务 \(idx) · \(titlePrefix)",
+                    status: idx == 0 ? .running : .idle,
+                    isCloud: idx % 2 == 1,
+                    currentStepIndex: 3,
+                    totalSteps: 6,
+                    statusSubtitle: "Running",
+                    hostName: "MacBook Pro",
+                    hostOnline: true,
+                    recentMessages: bubbles,
+                    artifactSummary: artifact,
+                    changes: changes
+                )
+            )
+        }
+
+        let giant = WatchCompanionSnapshot(
+            activeDeviceId: "mac-1",
+            activeDeviceName: "MacBook Pro",
+            activeDeviceKind: .laptop,
+            activeDeviceOnline: true,
+            phoneOnline: true,
+            devices: [
+                WatchDeviceSnapshot(id: "mac-1", name: "MacBook Pro", kind: .laptop, isOnline: true, runningCount: 1, isSelected: true),
+                WatchDeviceSnapshot(id: "cloud", name: "Cloud", kind: .cloud, isOnline: true, runningCount: 0, isSelected: false)
+            ],
+            sessions: sessions
+        )
+
+        let rawData = try XCTUnwrap(WatchConnectivityCodec.encodeSnapshot(giant))
+        XCTAssertGreaterThan(rawData.count, WatchConnectivityCodec.maxWirePayloadBytes, "Test fixture must exceed wire cap before compaction")
+
+        let packed = try XCTUnwrap(WatchConnectivityCodec.compactSnapshotForWire(giant))
+        XCTAssertLessThanOrEqual(packed.data.count, WatchConnectivityCodec.maxWirePayloadBytes)
+        XCTAssertLessThan(packed.data.count, 65_536)
+
+        let decoded = try XCTUnwrap(WatchConnectivityCodec.decodeSnapshot(from: packed.data))
+        XCTAssertEqual(decoded.activeDeviceId, "mac-1")
+        XCTAssertEqual(decoded.devices.count, 2)
+        XCTAssertFalse(decoded.sessions.isEmpty)
+        XCTAssertEqual(decoded.sessions.first?.cascadeId, "cas-cjk-0")
+    }
 }
