@@ -4428,7 +4428,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
 
         let app = launchLiveApp(serverPort: server.port)
-        let row = app.descendants(matching: .any)["cid-sample-review"].firstMatch
+        let row = app.buttons["home-unread-cid-sample-review"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 12), "Expected seeded conversation row on Home")
         row.tap()
 
@@ -4514,7 +4514,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let longPaste = syntheticLines.joined(separator: "\n")
 
         let app = launchLiveApp(serverPort: server.port)
-        let row = app.descendants(matching: .any)["cid-sample-review"].firstMatch
+        let row = app.buttons["home-unread-cid-sample-review"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 12), "Expected seeded conversation row on Home")
         row.tap()
 
