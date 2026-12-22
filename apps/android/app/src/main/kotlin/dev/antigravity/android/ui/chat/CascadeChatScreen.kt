@@ -1502,8 +1502,16 @@ fun CascadeChatScreen(
             activeSummary.needsTitleHydration &&
             chatState.activeSteps.isEmpty())
     val isUncachedOfflineEmptyTopLevel = !isBrandNewEmptyTopLevel && chatState.activeSteps.isEmpty()
+    var activeLongTextPresentation by remember(activeCascadeId) {
+        mutableStateOf<LongTextViewerPresentation?>(null)
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
+    CompositionLocalProvider(
+        LocalOpenLongTextViewer provides { presentation ->
+            activeLongTextPresentation = presentation
+        },
+    ) {
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -6132,7 +6140,9 @@ fun CascadeChatScreen(
                     try {
                         coordinator.refreshSlashCommands(
                             workspaceUris = wsUris,
-                            cascadeId = activeCascadeId.takeIf { it.isNotBlank() },
+                            cascadeId = activeCascadeId.takeIf {
+                                it.isNotBlank() && !it.startsWith("cas-") && !it.startsWith("cascade-new-")
+                            },
                             instanceUuidOverride = effectiveMentionOriginUuid,
                             force = false,
                             userInitiated = true,
@@ -6239,10 +6249,43 @@ fun CascadeChatScreen(
                 )
 
                 if (chatSlashMatches.isNotEmpty()) {
+                    val hasActiveChatSlashQuery = !isSlashPopupForced &&
+                        !SlashCommandItem.activeSlashContext(localDraftText)?.query.isNullOrEmpty()
+                    val canRetryChatSlash = !resolvedIsCloud &&
+                        !coordinator.isVerificationMode &&
+                        connectionState.isConnected &&
+                        !settingsState.isRefreshingSlashCommands &&
+                        (settingsState.liveSlashCommands.isNullOrEmpty() || coordinator.isLastSlashCommandsFetchIncomplete())
                     SlashCommandAutocompletePopup(
                         commands = chatSlashMatches,
                         projectName = displayHeaderProject,
                         maxHeight = chatPopupMaxHeight,
+                        hasActiveQuery = hasActiveChatSlashQuery,
+                        isLoading = !resolvedIsCloud && settingsState.isRefreshingSlashCommands,
+                        onRetry = if (canRetryChatSlash) {
+                            {
+                                val wsUris = effectiveMentionWorkspaceUri.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty()
+                                val cleanCid = activeCascadeId.takeIf {
+                                    it.isNotBlank() && !it.startsWith("cas-") && !it.startsWith("cascade-new-")
+                                }
+                                scope.launch {
+                                    try {
+                                        coordinator.refreshSlashCommands(
+                                            workspaceUris = wsUris,
+                                            cascadeId = cleanCid,
+                                            instanceUuidOverride = effectiveMentionOriginUuid,
+                                            force = true,
+                                            userInitiated = true,
+                                        )
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e
+                                    } catch (_: Throwable) {
+                                    }
+                                }
+                            }
+                        } else {
+                            null
+                        },
                         onSelectCommand = { cmd ->
                             isSlashPopupForced = false
                             if (cmd.insertsDraftOnSelection || !handleChatClientSlashAction(cmd)) {
@@ -6737,6 +6780,13 @@ fun CascadeChatScreen(
             onRetryCheck = {
                 scope.launch { coordinator.reconnectNow() }
             },
+        )
+    }
+    }
+    activeLongTextPresentation?.let { presentation ->
+        LongTextViewerOverlay(
+            presentation = presentation,
+            onDismiss = { activeLongTextPresentation = null },
         )
     }
     }

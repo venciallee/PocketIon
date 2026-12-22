@@ -610,4 +610,104 @@ class GetAllSkillsAndSlashEncodingTest {
             }
         }
     }
+
+    @Test
+    fun fetchSlashCommandsDetailedStripsTempCascadeIdStreamsPartialAndFallsBackToPluginSkills() = runTest {
+        var capturedSlashReq: JsonObject? = null
+        val partialSnapshots = mutableListOf<List<String>>()
+        val engine = MockEngine { req ->
+            val path = req.url.encodedPath
+            when {
+                path.endsWith("/GetSlashCommands") -> {
+                    capturedSlashReq = Json.parseToJsonElement(req.body.toByteArray().decodeToString()).jsonObject
+                    respond(
+                        content = """
+                            {
+                              "commands": [
+                                {
+                                  "info": {
+                                    "name": "plan",
+                                    "type": "SLASH_COMMAND_TYPE_SYSTEM"
+                                  },
+                                  "description": "Draft an implementation plan"
+                                }
+                              ]
+                            }
+                        """.trimIndent(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+                path.endsWith("/GetAllSkills") -> respond(
+                    content = """{"code":"deadline_exceeded","message":"payload timeout"}""",
+                    status = HttpStatusCode.GatewayTimeout,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                path.endsWith("/GetAllPlugins") -> respond(
+                    content = """
+                        {
+                          "plugins": [
+                            {
+                              "id": "mobile-use",
+                              "name": "mobile-use",
+                              "isEnabled": true,
+                              "skills": [
+                                {
+                                  "name": "mobile-use",
+                                  "description": "Operate iOS and Android simulators",
+                                  "path": "/Users/dev/.gemini/config/plugins/mobile-use/skills/mobile-use/SKILL.md"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                    """.trimIndent(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                path.endsWith("/GetAllWorkflows") -> respond(
+                    content = """{"workflows":[]}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                path.endsWith("/ListMcpPrompts") -> respond(
+                    content = """{"prompts":[]}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                else -> respond("""{}""", HttpStatusCode.NotFound)
+            }
+        }
+
+        val client = AntigravityKmpRpcClient(
+            host = testDirectHost(),
+            csrfToken = "test-csrf",
+            httpClientOverride = HttpClient(engine),
+        )
+        try {
+            val result = client.fetchSlashCommandsDetailed(
+                workspaceUris = listOf("file:///Users/dev/repo"),
+                cascadeId = "cas-optimistic-local-1",
+                userInitiated = true,
+                onPartialCommands = { partial ->
+                    partialSnapshots.add(partial.map { it.command })
+                },
+            )
+            // 1. Optimistic local `cas-...` ID is stripped and `cascadeConfig` is sent.
+            val slashReq = assertNotNull(capturedSlashReq)
+            assertNull(slashReq["cascadeId"], "Optimistic temp cascadeId must never be sent to GetSlashCommands")
+            assertNotNull(slashReq["cascadeConfig"], "GetSlashCommands must include cascadeConfig")
+
+            // 2. Partial callback emitted `/plan` before final completion.
+            assertTrue(partialSnapshots.any { "/plan" in it })
+
+            // 3. Plugin fallback surfaced `/mobile-use` even when `GetAllSkills` timed out, while flagging partial primary failure.
+            val cmds = assertNotNull(result.commands)
+            assertTrue(cmds.any { it.command == "/plan" })
+            assertTrue(cmds.any { it.command == "/mobile-use" && it.definitionPath?.endsWith("mobile-use/SKILL.md") == true })
+            assertTrue(result.hasPartialPrimaryFailure)
+        } finally {
+            client.close()
+        }
+    }
 }

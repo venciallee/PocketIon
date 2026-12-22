@@ -469,6 +469,7 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.antigravityOpenLongText) private var parentOpenLongText
 
     public static let dimmedOpacity: Double = 0.58
     public static let editingOpacity: Double = 0.88
@@ -519,48 +520,93 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
     }
 
     public var body: some View {
+        let longTextSplit = LongText.split(
+            promptText: item.text,
+            limit: LongTextDeviceThreshold.lineLimit
+        )
+        let activeOpacity = isEditing ? Self.editingOpacity : Self.dimmedOpacity
+        let hasRemainingBubble = longTextSplit.hasBubbleContent || !item.attachments.isEmpty || !longTextSplit.hasCards
+
         HStack(spacing: 0) {
             Spacer(minLength: 0)
 
-            Menu {
-                bubbleMenuActions
-            } label: {
-                bubbleCard(opacity: isEditing ? Self.editingOpacity : Self.dimmedOpacity, showEditingOutline: isEditing)
+            VStack(alignment: .trailing, spacing: PocketIonSpacing.s6) {
+                if longTextSplit.hasCards {
+                    ForEach(longTextSplit.cards) { card in
+                        let sourceId = "longtext-queued-\(item.id)-\(card.index)"
+                        LongTextCardView(
+                            card: card,
+                            sourceId: sourceId,
+                            opacity: activeOpacity,
+                            editingOutlineColor: isEditing ? editingOutlineColor : nil,
+                            lang: lang
+                        ) {
+                            parentOpenLongText?(LongTextPresentation(sourceId: sourceId, card: card))
+                        }
+                        .equatable()
+                        .contentShape(.contextMenuPreview, LongTextCardView.cardShape)
+                        .contextMenu {
+                            bubbleMenuActions
+                        } preview: {
+                            LongTextCardView(
+                                card: card,
+                                sourceId: "preview-\(sourceId)",
+                                opacity: 1.0,
+                                lang: lang,
+                                onTap: {}
+                            )
+                            .frame(maxWidth: LongTextCardView.cardMaxWidth, alignment: .trailing)
+                        }
+                    }
+                }
+
+                if hasRemainingBubble {
+                    let bubbleDisplayText = longTextSplit.hasCards ? (longTextSplit.bubblePromptText ?? "") : item.text
+                    Menu {
+                        bubbleMenuActions
+                    } label: {
+                        bubbleCard(
+                            text: bubbleDisplayText,
+                            opacity: activeOpacity,
+                            showEditingOutline: isEditing
+                        )
+                    }
+                    .layoutPriority(1)
+                    .buttonStyle(.plain)
+                    .contentShape(.contextMenuPreview, Self.bubbleShape)
+                    .contextMenu {
+                        bubbleMenuActions
+                    } preview: {
+                        bubbleCard(text: bubbleDisplayText, opacity: 1.0, showEditingOutline: false)
+                            .frame(maxWidth: 300, alignment: .trailing)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(
+                        isEditing
+                            ? lang.t("Editing queued message: \(accessibilityText)", "正在编辑排队消息：\(accessibilityText)")
+                            : lang.t("Queued message: \(accessibilityText)", "排队消息：\(accessibilityText)")
+                    )
+                    .accessibilityHint(
+                        lang.t(
+                            "Tap or hold to edit or unsend.",
+                            "点按或长按以编辑或撤回。"
+                        )
+                    )
+                    .accessibilityAction(named: Text(lang.t("Edit", "编辑"))) {
+                        AntigravityHaptics.selection()
+                        onEdit(item)
+                    }
+                    .accessibilityAction(named: Text(lang.t("Unsend", "撤回"))) {
+                        AntigravityHaptics.lightImpact()
+                        onUnsend(item)
+                    }
+                    .accessibilityIdentifier(
+                        isEditing
+                            ? "queued-inline-bubble-editing-\(item.id)"
+                            : "queued-inline-bubble-\(item.id)"
+                    )
+                }
             }
-            .layoutPriority(1)
-            .buttonStyle(.plain)
-            .contentShape(.contextMenuPreview, Self.bubbleShape)
-            .contextMenu {
-                bubbleMenuActions
-            } preview: {
-                bubbleCard(opacity: 1.0, showEditingOutline: false)
-                    .frame(maxWidth: 300, alignment: .trailing)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(
-                isEditing
-                    ? lang.t("Editing queued message: \(accessibilityText)", "正在编辑排队消息：\(accessibilityText)")
-                    : lang.t("Queued message: \(accessibilityText)", "排队消息：\(accessibilityText)")
-            )
-            .accessibilityHint(
-                lang.t(
-                    "Tap or hold to edit or unsend.",
-                    "点按或长按以编辑或撤回。"
-                )
-            )
-            .accessibilityAction(named: Text(lang.t("Edit", "编辑"))) {
-                AntigravityHaptics.selection()
-                onEdit(item)
-            }
-            .accessibilityAction(named: Text(lang.t("Unsend", "撤回"))) {
-                AntigravityHaptics.lightImpact()
-                onUnsend(item)
-            }
-            .accessibilityIdentifier(
-                isEditing
-                    ? "queued-inline-bubble-editing-\(item.id)"
-                    : "queued-inline-bubble-\(item.id)"
-            )
         }
         .animation(
             reduceMotion ? .easeOut(duration: 0.15) : .easeOut(duration: 0.18),
@@ -588,8 +634,8 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
     }
 
     @ViewBuilder
-    private func bubbleCard(opacity: Double, showEditingOutline: Bool) -> some View {
-        let trimmedText = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func bubbleCard(text: String, opacity: Double, showEditingOutline: Bool) -> some View {
+        let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachmentLabels = item.attachments.map(\.label)
         let parsedPrompt = UserPromptCapsuleParser.parse(
             promptText: trimmedText.isEmpty ? nil : trimmedText,

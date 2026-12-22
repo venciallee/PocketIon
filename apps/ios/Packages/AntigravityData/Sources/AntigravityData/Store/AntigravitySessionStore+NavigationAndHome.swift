@@ -3452,13 +3452,17 @@ extension AntigravitySessionStore {
         if case .localHost(let id, _) = scope {
             liveSlashCommands = cachedSlashCommandsByHostId[id]
             lastSlashCommandsScopeKey = nil
+            lastSlashCommandsIncomplete = false
             lastSlashCommandsFailedScopeKey = nil
             lastSlashCommandsFailedDate = nil
+            lastSlashCommandsFailedUserInitiated = false
         } else if scope == .antigravityCloud {
             liveSlashCommands = cachedSlashCommandsByHostId["cloud"]
             lastSlashCommandsScopeKey = nil
+            lastSlashCommandsIncomplete = false
             lastSlashCommandsFailedScopeKey = nil
             lastSlashCommandsFailedDate = nil
+            lastSlashCommandsFailedUserInitiated = false
         }
 
         let switchId = deviceSwitchTelemetry.startSwitch(

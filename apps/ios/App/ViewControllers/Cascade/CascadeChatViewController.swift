@@ -148,9 +148,11 @@ public struct CascadeChatViewController: View {
     @State private var anchoredCascadeId: String? = nil
     @State private var scrollOverlayState = ChatScrollOverlayState()
     @State private var scrollBookkeeping = ChatScrollBookkeeping()
+    @Namespace private var longTextTransitionNamespace
     @State private var pendingRevertStep: CascadeStep? = nil
     @State private var inspectedArtifactURI: String? = nil
     @State private var imagePreviewPresentation: ImagePreviewPresentation? = nil
+    @State private var longTextPresentation: LongTextPresentation? = nil
     @State private var desktopOnlyLinkNotice: MarkdownDesktopOnlyLinkKind? = nil
     @State private var isRenameAlertPresented: Bool = false
     @State private var isDeleteAlertPresented: Bool = false
@@ -1987,6 +1989,10 @@ public struct CascadeChatViewController: View {
         .environment(\.antigravityOpenImagePreview) { presentation in
             imagePreviewPresentation = presentation
         }
+        .environment(\.antigravityOpenLongText) { presentation in
+            longTextPresentation = presentation
+        }
+        .environment(\.antigravityLongTextNamespace, longTextTransitionNamespace)
         .environment(\.antigravityShowDesktopOnlyLinkNotice) { kind in
             handleDesktopOnlyLink(kind)
         }
@@ -2058,7 +2064,12 @@ public struct CascadeChatViewController: View {
                         )
                         .contextMenu {
                             if step.type == .userInput {
-                                if let userText = step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines), !userText.isEmpty {
+                                let fullUserText: String = {
+                                    let direct = step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                                    if !direct.isEmpty { return direct }
+                                    return step.userInputItems.map(\.plainText).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+                                }()
+                                if let userText = fullUserText.isEmpty ? nil : fullUserText {
                                     Button {
                                         MarkdownClipboardHelper.copyText(userText)
                                     } label: {
@@ -3113,6 +3124,10 @@ public struct CascadeChatViewController: View {
                 .environment(\.antigravityOpenImagePreview) { presentation in
                     imagePreviewPresentation = presentation
                 }
+                .environment(\.antigravityOpenLongText) { presentation in
+                    longTextPresentation = presentation
+                }
+                .environment(\.antigravityLongTextNamespace, longTextTransitionNamespace)
                 .environment(\.antigravityShowDesktopOnlyLinkNotice) { kind in
                     handleDesktopOnlyLink(kind)
                 }
@@ -3653,6 +3668,16 @@ public struct CascadeChatViewController: View {
                             store: store
                         )
                     }
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .fullScreenCover(item: $longTextPresentation) { presentation in
+                        LongTextZoomDestinationView(
+                            presentation: presentation,
+                            namespace: longTextTransitionNamespace,
+                            store: store,
+                            onClose: { longTextPresentation = nil }
+                        )
+                    }
                 #else
                 Color.clear
                     .frame(width: 0, height: 0)
@@ -3661,6 +3686,15 @@ public struct CascadeChatViewController: View {
                             items: presentation.items,
                             initialIndex: presentation.initialIndex,
                             store: store
+                        )
+                    }
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .sheet(item: $longTextPresentation) { presentation in
+                        LongTextViewerView(
+                            card: presentation.card,
+                            store: store,
+                            onClose: { longTextPresentation = nil }
                         )
                     }
                 #endif
@@ -5522,7 +5556,11 @@ private struct CascadeComposerDockSection<Header: View>: View {
                        store.hasPairedBackend || store.isLiveBackendConnected {
                         let wsUri = store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri
                         let wsUris = wsUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [wsUri]
-                        let cid = store.activeCascadeId.isEmpty ? nil : store.activeCascadeId
+                        let cid: String? = {
+                            let raw = store.activeCascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !raw.isEmpty, !raw.hasPrefix("cas-"), !raw.hasPrefix("cascade-new-") else { return nil }
+                            return raw
+                        }()
                         let hostOverride = store.activeSummary?.originInstanceUuid
                         if store.needsSlashCommandsRefresh(workspaceUris: wsUris, instanceUuidOverride: hostOverride) {
                             Task { @MainActor in
@@ -5721,11 +5759,33 @@ private struct CascadeAutocompleteOverlay: View {
                     let last = trimmed.split(separator: "/").last.map(String.init)
                     return (last?.isEmpty ?? true) ? nil : last
                 }()
+                let hasActiveSlashQuery = !draftState.isSlashPopupForced
+                    && !(SlashCommandItem.activeSlashContext(in: draftState.draftText)?.query.isEmpty ?? true)
+                let showSlashRetry = !isActiveSessionCloud && store.canRetrySlashCommandsDiscovery
+                let wsUrisForRetry = workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [workspaceUri]
+                let cidForRetry: String? = {
+                    let raw = store.activeCascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !raw.isEmpty, !raw.hasPrefix("cas-"), !raw.hasPrefix("cascade-new-") else { return nil }
+                    return raw
+                }()
                 SlashCommandAutocompletePopupView(
                     commands: chatSlashMatches,
                     workspaceName: workspaceShortName,
                     language: lang,
                     maxHeight: popupMaxHeight,
+                    hasActiveQuery: hasActiveSlashQuery,
+                    isLoading: !isActiveSessionCloud && store.isRefreshingSlashCommands,
+                    onRetry: showSlashRetry ? {
+                        Task { @MainActor in
+                            await store.refreshSlashCommands(
+                                workspaceUris: wsUrisForRetry,
+                                cascadeId: cidForRetry,
+                                instanceUuidOverride: instanceUuidOverride,
+                                force: true,
+                                userInitiated: true
+                            )
+                        }
+                    } : nil,
                     onSelect: { cmd in
                         handleChatSlashSelection(cmd)
                     },
@@ -5809,7 +5869,11 @@ private struct CascadeAutocompleteOverlay: View {
         ) { _, _ in
             let slashVisible = !chatSlashMatches.isEmpty
             let wsUris = workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [workspaceUri]
-            let cid = store.activeCascadeId.isEmpty ? nil : store.activeCascadeId
+            let cid: String? = {
+                let raw = store.activeCascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !raw.isEmpty, !raw.hasPrefix("cas-"), !raw.hasPrefix("cascade-new-") else { return nil }
+                return raw
+            }()
             let hostOverride = instanceUuidOverride
             guard slashVisible,
                   !isActiveSessionCloud,

@@ -6052,10 +6052,27 @@ private struct HomeAutocompleteOverlay: View {
             }
 
             if !slashMatches.isEmpty {
+                let hasActiveSlashQuery = !draftState.isSlashPopupForced
+                    && !(SlashCommandItem.activeSlashContext(in: draftState.draftText)?.query.isEmpty ?? true)
+                let showSlashRetry = !isSelectedProjectCloud && store.canRetrySlashCommandsDiscovery
+                let wsUrisForRetry = mentionWorkspaceUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [mentionWorkspaceUri]
                 SlashCommandAutocompletePopupView(
                     commands: slashMatches,
                     language: language,
                     maxHeight: popupMaxHeight,
+                    hasActiveQuery: hasActiveSlashQuery,
+                    isLoading: !isSelectedProjectCloud && store.isRefreshingSlashCommands,
+                    onRetry: showSlashRetry ? {
+                        Task { @MainActor in
+                            await store.refreshSlashCommands(
+                                workspaceUris: wsUrisForRetry,
+                                cascadeId: nil,
+                                instanceUuidOverride: instanceUuidOverride,
+                                force: true,
+                                userInitiated: true
+                            )
+                        }
+                    } : nil,
                     onSelect: { cmd in
                         handleHomeSlashSelection(cmd)
                     },

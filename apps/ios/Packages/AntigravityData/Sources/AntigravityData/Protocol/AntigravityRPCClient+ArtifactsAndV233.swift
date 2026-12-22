@@ -3152,9 +3152,68 @@ extension AntigravityRPCClient {
         Dictionary(uniqueKeysWithValues: SlashCommandItem.allCommands.map { ($0.command.lowercased(), $0) })
     }()
 
+    /// Structured outcome for live Desktop slash-command & skill discovery.
+    /// `hasPartialPrimaryFailure` is `true` when at least one result arrived while either
+    /// `GetSlashCommands` or `GetAllSkills` failed, so callers can display what arrived immediately
+    /// without permanently caching an incomplete catalog.
+    public struct SlashCommandDiscoveryResult: Sendable {
+        public let commands: [SlashCommandItem]?
+        public let hasPartialPrimaryFailure: Bool
+
+        public init(commands: [SlashCommandItem]?, hasPartialPrimaryFailure: Bool = false) {
+            self.commands = commands
+            self.hasPartialPrimaryFailure = hasPartialPrimaryFailure
+        }
+    }
+
+    public static func skillSummariesToSlashCommands(_ skills: [SkillSummary]) -> [SlashCommandItem] {
+        var out: [SlashCommandItem] = []
+        var seen = Set<String>()
+        for skill in skills where skill.isEnabled && !skill.disableSlashCommand {
+            let trimmed = skill.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanName = trimmed.hasPrefix("/")
+                ? String(trimmed.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+                : trimmed
+            guard !cleanName.isEmpty else { continue }
+            let cmd = "/\(cleanName)"
+            let lowerCmd = cmd.lowercased()
+            guard seen.insert(lowerCmd).inserted else { continue }
+            let known = knownSlashCommandsByLowercase[lowerCmd]
+            let scope = skill.scope.trimmingCharacters(in: .whitespacesAndNewlines)
+            let effectiveScope = scope.isEmpty ? "Workspace" : scope
+            let cleanPath = nonEmptyString(skill.path)
+            let isBuiltIn = effectiveScope.caseInsensitiveCompare("Built-in") == .orderedSame
+                || (cleanPath?.localizedCaseInsensitiveContains("/builtin/") == true)
+                || (known?.isBuiltInSkill == true)
+            let summary = nonEmptyString(skill.description) ?? known?.summary ?? "\(effectiveScope) skill"
+            out.append(
+                SlashCommandItem(
+                    command: cmd,
+                    title: known?.title ?? cleanName,
+                    summary: summary,
+                    icon: known?.icon ?? .commandCustomSkill,
+                    category: .customSkill,
+                    availableInRemoteAgent: known?.availableInRemoteAgent ?? true,
+                    requiresPaidPlan: known?.requiresPaidPlan ?? false,
+                    aliases: known?.aliases ?? [],
+                    executionKind: .promptPrefix,
+                    availableInNewConversation: known?.availableInNewConversation ?? true,
+                    scopeLabel: effectiveScope,
+                    isBuiltInSkill: isBuiltIn,
+                    slashCommandType: "SLASH_COMMAND_TYPE_SKILL",
+                    definitionPath: cleanPath,
+                    modelFacingText: nil,
+                    wireName: cleanName
+                )
+            )
+        }
+        return out
+    }
+
     /// Fetches live Desktop slash commands by merging upstream `GetSlashCommands`,
-    /// `GetAllSkills`, `GetAllWorkflows`, and `ListMcpPrompts` (matching Antigravity Desktop).
-    /// Returns `nil` when all four RPCs fail, or when the merged catalog is empty while either
+    /// `GetAllSkills`, `GetAllWorkflows`, and `ListMcpPrompts` (with `GetAllPlugins` skill fallback
+    /// if `GetAllSkills` fails).
+    /// Returns `nil` when all RPCs fail, or when the merged catalog is empty while either
     /// primary discovery RPC (`GetSlashCommands` or `GetAllSkills`) failed so callers never
     /// poison their cache with an empty array and can retry cleanly.
     public func fetchSlashCommands(
@@ -3163,6 +3222,25 @@ extension AntigravityRPCClient {
         instanceUuidOverride: String? = nil,
         userInitiated: Bool = false
     ) async throws -> [SlashCommandItem]? {
+        try await fetchSlashCommandsDetailed(
+            workspaceUris: workspaceUris,
+            cascadeId: cascadeId,
+            instanceUuidOverride: instanceUuidOverride,
+            userInitiated: userInitiated,
+            onPartialCommands: nil
+        ).commands
+    }
+
+    /// Progressive & diagnostic variant of `fetchSlashCommands` that streams merged results via
+    /// `onPartialCommands` as each parallel discovery RPC resolves and reports partial primary failures.
+    public func fetchSlashCommandsDetailed(
+        workspaceUris: [String] = [],
+        cascadeId: String? = nil,
+        instanceUuidOverride: String? = nil,
+        userInitiated: Bool = false,
+        onPartialCommands: (@Sendable ([SlashCommandItem]) -> Void)? = nil
+    ) async throws -> SlashCommandDiscoveryResult {
+        let startedAt = Date()
         let cleanedWorkspaceUris = Array(
             Set(
                 workspaceUris
@@ -3170,10 +3248,27 @@ extension AntigravityRPCClient {
                     .filter { !$0.isEmpty && !AntigravityCloudDetector.isCloudWorkspaceURI($0) }
             )
         ).sorted()
-        let cleanCascadeId = cascadeId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanCascadeId: String? = {
+            guard let raw = cascadeId?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty,
+                  !raw.hasPrefix("cas-"),
+                  !raw.hasPrefix("cascade-new-") else {
+                return nil
+            }
+            return raw
+        }()
 
-        var slashReqBody: [String: JSONValue] = [:]
-        if let cleanCascadeId, !cleanCascadeId.isEmpty {
+        var slashReqBody: [String: JSONValue] = [
+            "cascadeConfig": .object([
+                "plannerConfig": .object([
+                    "conversational": .object([
+                        "plannerMode": .string("CONVERSATIONAL_PLANNER_MODE_DEFAULT"),
+                        "agenticMode": .bool(true)
+                    ])
+                ])
+            ])
+        ]
+        if let cleanCascadeId {
             slashReqBody["cascadeId"] = .string(cleanCascadeId)
         }
         if !cleanedWorkspaceUris.isEmpty {
@@ -3182,6 +3277,79 @@ extension AntigravityRPCClient {
         let workspaceOnlyReqBody: [String: JSONValue] = cleanedWorkspaceUris.isEmpty
             ? [:]
             : ["workspaceUris": .array(cleanedWorkspaceUris.map { .string($0) })]
+
+        final class PartialAccumulator: @unchecked Sendable {
+            private let lock = NSLock()
+            var slash: [SlashCommandItem]? = nil
+            var skills: [SlashCommandItem]? = nil
+            var workflows: [SlashCommandItem]? = nil
+            var mcp: [SlashCommandItem]? = nil
+            var pluginSkills: [SlashCommandItem]? = nil
+            var slashDiag = "pending"
+            var skillsDiag = "pending"
+            var workflowsDiag = "pending"
+            var mcpDiag = "pending"
+            var pluginDiag = "skip"
+            private var lastSig = ""
+
+            func update(
+                onPartial: (@Sendable ([SlashCommandItem]) -> Void)?,
+                _ mutate: (PartialAccumulator) -> Void
+            ) {
+                let snapshot: [SlashCommandItem]? = lock.withLock {
+                    mutate(self)
+                    guard onPartial != nil else { return nil }
+                    let merged = AntigravityRPCClient.mergeLiveSlashCommands(
+                        slashCommands: slash ?? [],
+                        skills: (skills ?? []) + (pluginSkills ?? []),
+                        workflows: workflows ?? [],
+                        mcpPrompts: mcp ?? []
+                    )
+                    guard !merged.isEmpty else { return nil }
+                    let sig = "\(merged.count):\(merged.first?.command ?? ""):\(merged.last?.command ?? "")"
+                    guard sig != lastSig else { return nil }
+                    lastSig = sig
+                    return merged
+                }
+                if let snapshot {
+                    onPartial?(snapshot)
+                }
+            }
+
+            func summary() -> (
+                slash: [SlashCommandItem]?,
+                skills: [SlashCommandItem]?,
+                workflows: [SlashCommandItem]?,
+                mcp: [SlashCommandItem]?,
+                pluginSkills: [SlashCommandItem]?,
+                diag: String
+            ) {
+                lock.withLock {
+                    (
+                        slash,
+                        skills,
+                        workflows,
+                        mcp,
+                        pluginSkills,
+                        "slash=\(slashDiag) skills=\(skillsDiag) workflows=\(workflowsDiag) mcp=\(mcpDiag) plugins=\(pluginDiag)"
+                    )
+                }
+            }
+        }
+
+        func formatErrTag(_ error: Error) -> String {
+            if let rpcErr = error as? AntigravityRPCError {
+                switch rpcErr {
+                case .httpError(let code, _): return "http\(code)"
+                case .decodingError: return "decode"
+                case .unauthorized: return "unauth"
+                default: return "rpcErr"
+                }
+            }
+            return String(describing: type(of: error))
+        }
+
+        let acc = PartialAccumulator()
 
         async let slashResult: [SlashCommandItem]? = {
             do {
@@ -3193,13 +3361,20 @@ extension AntigravityRPCClient {
                     timeoutInterval: 10.0,
                     bypassMetadataShedding: userInitiated
                 )
-                return Self.parseGetSlashCommandsResponse(resp)
+                let parsed = Self.parseGetSlashCommandsResponse(resp)
+                acc.update(onPartial: onPartialCommands) {
+                    $0.slash = parsed
+                    $0.slashDiag = "ok(\(parsed.count))"
+                }
+                return parsed
             } catch is CancellationError {
                 throw CancellationError()
             } catch let auth as AntigravityRPCError {
                 if case .unauthorized = auth { throw auth }
+                acc.update(onPartial: nil) { $0.slashDiag = formatErrTag(auth) }
                 return nil
             } catch {
+                acc.update(onPartial: nil) { $0.slashDiag = formatErrTag(error) }
                 return nil
             }
         }()
@@ -3211,16 +3386,23 @@ extension AntigravityRPCClient {
                     body: workspaceOnlyReqBody,
                     instanceUuidOverride: instanceUuidOverride,
                     allowCrossHostFailover: false,
-                    timeoutInterval: 15.0,
+                    timeoutInterval: 25.0,
                     bypassMetadataShedding: userInitiated
                 )
-                return Self.parseGetAllSkillsResponse(resp).slashCommands
+                let parsed = Self.parseGetAllSkillsResponse(resp).slashCommands
+                acc.update(onPartial: onPartialCommands) {
+                    $0.skills = parsed
+                    $0.skillsDiag = "ok(\(parsed.count))"
+                }
+                return parsed
             } catch is CancellationError {
                 throw CancellationError()
             } catch let auth as AntigravityRPCError {
                 if case .unauthorized = auth { throw auth }
+                acc.update(onPartial: nil) { $0.skillsDiag = formatErrTag(auth) }
                 return nil
             } catch {
+                acc.update(onPartial: nil) { $0.skillsDiag = formatErrTag(error) }
                 return nil
             }
         }()
@@ -3235,13 +3417,20 @@ extension AntigravityRPCClient {
                     timeoutInterval: 8.0,
                     bypassMetadataShedding: userInitiated
                 )
-                return Self.parseGetAllWorkflowsResponse(resp)
+                let parsed = Self.parseGetAllWorkflowsResponse(resp)
+                acc.update(onPartial: onPartialCommands) {
+                    $0.workflows = parsed
+                    $0.workflowsDiag = "ok(\(parsed.count))"
+                }
+                return parsed
             } catch is CancellationError {
                 throw CancellationError()
             } catch let auth as AntigravityRPCError {
                 if case .unauthorized = auth { throw auth }
+                acc.update(onPartial: nil) { $0.workflowsDiag = formatErrTag(auth) }
                 return nil
             } catch {
+                acc.update(onPartial: nil) { $0.workflowsDiag = formatErrTag(error) }
                 return nil
             }
         }()
@@ -3256,31 +3445,82 @@ extension AntigravityRPCClient {
                     timeoutInterval: 8.0,
                     bypassMetadataShedding: userInitiated
                 )
-                return Self.parseListMcpPromptsResponse(resp)
+                let parsed = Self.parseListMcpPromptsResponse(resp)
+                acc.update(onPartial: onPartialCommands) {
+                    $0.mcp = parsed
+                    $0.mcpDiag = "ok(\(parsed.count))"
+                }
+                return parsed
             } catch is CancellationError {
                 throw CancellationError()
             } catch let auth as AntigravityRPCError {
                 if case .unauthorized = auth { throw auth }
+                acc.update(onPartial: nil) { $0.mcpDiag = formatErrTag(auth) }
                 return nil
             } catch {
+                acc.update(onPartial: nil) { $0.mcpDiag = formatErrTag(error) }
                 return nil
             }
         }()
 
         let (slash, skills, workflows, mcp) = try await (slashResult, skillsResult, workflowsResult, mcpResult)
-        if slash == nil && skills == nil && workflows == nil && mcp == nil {
-            return nil
+
+        var pluginFallbackSkills: [SlashCommandItem]? = nil
+        let hasSkillFromPrimary = ((slash ?? []) + (skills ?? [])).contains(where: \.isSkillSection)
+        let allowPluginFallback = userInitiated || !isMetadataSheddingActive()
+        if skills == nil && !hasSkillFromPrimary && allowPluginFallback {
+            do {
+                let pluginsResp = try await callUnaryJSON(
+                    method: "GetAllPlugins",
+                    body: workspaceOnlyReqBody,
+                    instanceUuidOverride: instanceUuidOverride,
+                    allowCrossHostFailover: false,
+                    timeoutInterval: 10.0,
+                    bypassMetadataShedding: userInitiated
+                )
+                let pluginCatalog = Self.parseGetAllPluginsResponse(pluginsResp)
+                let parsed = Self.skillSummariesToSlashCommands(pluginCatalog.skills)
+                pluginFallbackSkills = parsed
+                acc.update(onPartial: nil) {
+                    $0.pluginSkills = parsed
+                    $0.pluginDiag = "ok(\(parsed.count))"
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let auth as AntigravityRPCError {
+                if case .unauthorized = auth { throw auth }
+                acc.update(onPartial: nil) { $0.pluginDiag = formatErrTag(auth) }
+            } catch {
+                acc.update(onPartial: nil) { $0.pluginDiag = formatErrTag(error) }
+            }
+        }
+
+        let elapsedMs = Int(max(0, Date().timeIntervalSince(startedAt) * 1000.0))
+        let targetTag = String((instanceUuidOverride ?? resolvedInstanceUuid ?? targetInstanceIdentifier).prefix(8))
+        let diag = acc.summary().diag
+        if slash == nil && skills == nil && workflows == nil && mcp == nil && pluginFallbackSkills == nil {
+            Self.logStepSyncDiagnostic(
+                "SlashDiscovery target=\(targetTag) interactive=\(userInitiated) \(diag) merged=0 t=\(elapsedMs)ms"
+            )
+            return SlashCommandDiscoveryResult(commands: nil, hasPartialPrimaryFailure: true)
         }
         let merged = Self.mergeLiveSlashCommands(
             slashCommands: slash ?? [],
-            skills: skills ?? [],
+            skills: (skills ?? []) + (pluginFallbackSkills ?? []),
             workflows: workflows ?? [],
             mcpPrompts: mcp ?? []
         )
-        if merged.isEmpty && (slash == nil || skills == nil) {
-            return nil
+        let hasPartialPrimaryFailure = (slash == nil || skills == nil)
+        Self.logStepSyncDiagnostic(
+            "SlashDiscovery target=\(targetTag) interactive=\(userInitiated) \(diag) merged=\(merged.count) partial=\(hasPartialPrimaryFailure) t=\(elapsedMs)ms"
+        )
+        if merged.isEmpty && hasPartialPrimaryFailure {
+            return SlashCommandDiscoveryResult(commands: nil, hasPartialPrimaryFailure: true)
         }
-        return merged
+        return SlashCommandDiscoveryResult(
+            commands: merged,
+            hasPartialPrimaryFailure: hasPartialPrimaryFailure
+        )
     }
 
     public static func parseGetSlashCommandsResponse(_ res: [String: JSONValue]) -> [SlashCommandItem] {

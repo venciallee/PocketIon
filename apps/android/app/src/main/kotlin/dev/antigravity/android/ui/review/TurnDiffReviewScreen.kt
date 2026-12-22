@@ -1133,6 +1133,97 @@ private fun GoToFileSheet(
 }
 
 /**
+ * Shared full-screen document reading frame used by both [RichArtifactViewerSheet] and the
+ * long-text message viewer (`LongTextViewerOverlay`).
+ *
+ * Provides the Material 3 top bar (`×` Close, title + subtitle, optional trailing [topBarActions])
+ * and the docked `surfaceElevated` bottom bar with Copy and Share actions.
+ */
+@Composable
+fun PocketIonDocumentViewerFrame(
+    title: String,
+    subtitle: String?,
+    onDismiss: () -> Unit,
+    didCopy: Boolean,
+    onCopy: () -> Unit,
+    onShare: () -> Unit,
+    modifier: Modifier = Modifier,
+    containerTestTag: String? = null,
+    closeTestTag: String? = null,
+    copyTestTag: String? = null,
+    shareTestTag: String? = null,
+    topBarActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
+    content: @Composable (PaddingValues) -> Unit,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+
+    Scaffold(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.canvasObsidian)
+            .let { base -> if (containerTestTag != null) base.testTag(containerTestTag) else base },
+        containerColor = colors.canvasObsidian,
+        topBar = {
+            PocketIonTopAppBar(
+                title = title,
+                modifier = Modifier.statusBarsPadding(),
+                navigationIcon = {
+                    PocketIonTopBarIconButton(
+                        icon = Icons.Rounded.Close,
+                        contentDescription = tr("Close", "关闭"),
+                        onClick = onDismiss,
+                        iconSize = style.iconSizes.androidBar,
+                        modifier = if (closeTestTag != null) Modifier.testTag(closeTestTag) else Modifier,
+                    )
+                },
+                subtitleContent = {
+                    val resolvedSubtitle = subtitle?.takeIf { it.isNotBlank() }
+                    if (resolvedSubtitle != null) {
+                        Text(
+                            text = resolvedSubtitle,
+                            style = style.typography.secondary,
+                            color = colors.inkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+                actions = topBarActions,
+            )
+        },
+        bottomBar = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.surfaceElevated)
+                    .navigationBarsPadding()
+                    .heightIn(min = spacing.s48 + spacing.s16)
+                    .padding(horizontal = spacing.s8, vertical = spacing.s6),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                PocketIonTopBarIconButton(
+                    icon = if (didCopy) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                    contentDescription = if (didCopy) tr("Copied", "已复制") else tr("Copy", "复制"),
+                    onClick = onCopy,
+                    tint = if (didCopy) colors.slotEmeraldText else colors.inkReading,
+                    modifier = if (copyTestTag != null) Modifier.testTag(copyTestTag) else Modifier,
+                )
+                PocketIonTopBarIconButton(
+                    icon = Icons.Rounded.Share,
+                    contentDescription = tr("Share", "分享"),
+                    onClick = onShare,
+                    modifier = if (shareTestTag != null) Modifier.testTag(shareTestTag) else Modifier,
+                )
+            }
+        },
+        content = content,
+    )
+}
+
+/**
  * Board 112 (`v2-and-artifact-viewer.png`) Multi-Format Artifact Viewer:
  * - Material 3 Top App Bar (`×` Close, title + conversation subtitle, More `⋮` — no duplicate Share icon)
  * - Clean full-bleed Markdown / PDF / Jupyter `.ipynb` / Image / Video / HTML / Unknown rendering
@@ -1205,113 +1296,67 @@ fun RichArtifactViewerSheet(
         }
     }
 
-    Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.canvasObsidian)
-            .testTag("sheet-rich-artifact-viewer"),
-        containerColor = colors.canvasObsidian,
-        topBar = {
-            PocketIonTopAppBar(
-                title = artifact.title,
-                modifier = Modifier.statusBarsPadding(),
-                navigationIcon = {
-                    PocketIonTopBarIconButton(
-                        icon = Icons.Rounded.Close,
-                        contentDescription = tr("Close", "关闭"),
-                        onClick = onDismiss,
-                        iconSize = style.iconSizes.androidBar,
-                        modifier = Modifier.testTag("btn-artifact-viewer-close"),
-                    )
-                },
-                subtitleContent = {
-                    val subtitle = conversationTitle?.takeIf { it.isNotBlank() } ?: cleanPath
-                    if (subtitle.isNotBlank()) {
-                        Text(
-                            text = subtitle,
-                            style = style.typography.secondary,
-                            color = colors.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-                actions = {
-                    Box {
-                        PocketIonTopBarIconButton(
-                            icon = Icons.Rounded.MoreVert,
-                            contentDescription = tr("More", "更多"),
-                            onClick = { showOverflowMenu = true },
-                            modifier = Modifier.testTag("btn-artifact-viewer-more"),
-                        )
-                        DropdownMenu(
-                            expanded = showOverflowMenu,
-                            onDismissRequest = { showOverflowMenu = false },
-                            containerColor = colors.surfacePopover,
-                        ) {
-                            if (cleanPath.isNotBlank()) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = tr("Copy path", "复制路径"),
-                                            style = style.typography.bodyMedium,
-                                            color = colors.inkReading,
-                                        )
-                                    },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        copyPayload(cleanPath)
-                                    },
-                                )
-                            }
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = tr("Copy content", "复制内容"),
-                                        style = style.typography.bodyMedium,
-                                        color = colors.inkReading,
-                                    )
-                                },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    copyPayload(effectiveTextPayload)
-                                },
-                            )
-                        }
-                    }
-                },
+    val subtitle = conversationTitle?.takeIf { it.isNotBlank() } ?: cleanPath
+    PocketIonDocumentViewerFrame(
+        title = artifact.title,
+        subtitle = subtitle,
+        onDismiss = onDismiss,
+        didCopy = didCopy,
+        onCopy = { copyPayload(effectiveTextPayload) },
+        onShare = {
+            shareArtifactPlainText(
+                context = context,
+                subject = artifact.title,
+                body = effectiveTextPayload,
             )
         },
-        bottomBar = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colors.surfaceElevated)
-                    .navigationBarsPadding()
-                    .heightIn(min = spacing.s48 + spacing.s16)
-                    .padding(horizontal = spacing.s8, vertical = spacing.s6),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceEvenly,
-            ) {
+        modifier = modifier,
+        containerTestTag = "sheet-rich-artifact-viewer",
+        closeTestTag = "btn-artifact-viewer-close",
+        copyTestTag = "btn-artifact-viewer-copy",
+        shareTestTag = "btn-artifact-viewer-share",
+        topBarActions = {
+            Box {
                 PocketIonTopBarIconButton(
-                    icon = if (didCopy) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                    contentDescription = tr("Copy", "复制"),
-                    onClick = { copyPayload(effectiveTextPayload) },
-                    tint = if (didCopy) colors.slotEmeraldText else colors.inkReading,
-                    modifier = Modifier.testTag("btn-artifact-viewer-copy"),
+                    icon = Icons.Rounded.MoreVert,
+                    contentDescription = tr("More", "更多"),
+                    onClick = { showOverflowMenu = true },
+                    modifier = Modifier.testTag("btn-artifact-viewer-more"),
                 )
-                PocketIonTopBarIconButton(
-                    icon = Icons.Rounded.Share,
-                    contentDescription = tr("Share", "分享"),
-                    onClick = {
-                        shareArtifactPlainText(
-                            context = context,
-                            subject = artifact.title,
-                            body = effectiveTextPayload,
+                DropdownMenu(
+                    expanded = showOverflowMenu,
+                    onDismissRequest = { showOverflowMenu = false },
+                    containerColor = colors.surfacePopover,
+                ) {
+                    if (cleanPath.isNotBlank()) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = tr("Copy path", "复制路径"),
+                                    style = style.typography.bodyMedium,
+                                    color = colors.inkReading,
+                                )
+                            },
+                            onClick = {
+                                showOverflowMenu = false
+                                copyPayload(cleanPath)
+                            },
                         )
-                    },
-                    modifier = Modifier.testTag("btn-artifact-viewer-share"),
-                )
+                    }
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = tr("Copy content", "复制内容"),
+                                style = style.typography.bodyMedium,
+                                color = colors.inkReading,
+                            )
+                        },
+                        onClick = {
+                            showOverflowMenu = false
+                            copyPayload(effectiveTextPayload)
+                        },
+                    )
+                }
             }
         },
     ) { innerPadding ->

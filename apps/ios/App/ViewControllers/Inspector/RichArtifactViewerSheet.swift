@@ -10,6 +10,166 @@ import WebKit
 import UIKit
 #endif
 
+/// Shared reusable document viewer container used by both `RichArtifactViewerSheet` and
+/// `LongTextViewerView`: obsidian canvas, floating glass top bar (`✕` / `<`, centered title +
+/// subtitle, right Share button), and optional bottom-right floating glass Copy capsule.
+public struct PocketIonDocumentViewerFrame<Content: View>: View {
+    public let title: String
+    public let subtitle: String
+    public let closeSystemImage: String
+    public let closeIconSize: CGFloat
+    public let closeAccessibilityLabel: String
+    public let closeAccessibilityIdentifier: String
+    public let onClose: () -> Void
+    public let shareText: String?
+    public let shareAccessibilityLabel: String
+    public let shareAccessibilityIdentifier: String
+    public let showsCopyDock: Bool
+    public let didCopy: Bool
+    public let copyAccessibilityLabel: String
+    public let copyAccessibilityIdentifier: String
+    public let onCopy: () -> Void
+    public let containerAccessibilityIdentifier: String
+    @ViewBuilder public let content: () -> Content
+
+    public init(
+        title: String,
+        subtitle: String,
+        closeSystemImage: String = "xmark",
+        closeIconSize: CGFloat = 16,
+        closeAccessibilityLabel: String,
+        closeAccessibilityIdentifier: String,
+        onClose: @escaping () -> Void,
+        shareText: String?,
+        shareAccessibilityLabel: String,
+        shareAccessibilityIdentifier: String,
+        showsCopyDock: Bool,
+        didCopy: Bool,
+        copyAccessibilityLabel: String,
+        copyAccessibilityIdentifier: String,
+        onCopy: @escaping () -> Void,
+        containerAccessibilityIdentifier: String,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.closeSystemImage = closeSystemImage
+        self.closeIconSize = closeIconSize
+        self.closeAccessibilityLabel = closeAccessibilityLabel
+        self.closeAccessibilityIdentifier = closeAccessibilityIdentifier
+        self.onClose = onClose
+        self.shareText = shareText
+        self.shareAccessibilityLabel = shareAccessibilityLabel
+        self.shareAccessibilityIdentifier = shareAccessibilityIdentifier
+        self.showsCopyDock = showsCopyDock
+        self.didCopy = didCopy
+        self.copyAccessibilityLabel = copyAccessibilityLabel
+        self.copyAccessibilityIdentifier = copyAccessibilityIdentifier
+        self.onCopy = onCopy
+        self.containerAccessibilityIdentifier = containerAccessibilityIdentifier
+        self.content = content
+    }
+
+    public var body: some View {
+        ZStack(alignment: .top) {
+            AntigravityTheme.canvasObsidian.ignoresSafeArea()
+
+            content()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            floatingTopBar
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if showsCopyDock {
+                floatingBottomActionPill
+                    .padding(.trailing, PocketIonSpacing.s12)
+                    .padding(.bottom, PocketIonSpacing.s20)
+            }
+        }
+        #if os(iOS)
+        .toolbar(.hidden, for: .navigationBar)
+        #endif
+        .accessibilityIdentifier(containerAccessibilityIdentifier)
+    }
+
+    private var floatingTopBar: some View {
+        AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
+            HStack(spacing: PocketIonSpacing.s8) {
+                AntigravityGlassIconButton(
+                    systemImage: closeSystemImage,
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    iconSize: closeIconSize,
+                    iconWeight: .semibold,
+                    accessibilityLabel: closeAccessibilityLabel,
+                    accessibilityIdentifier: closeAccessibilityIdentifier,
+                    action: onClose
+                )
+
+                VStack(spacing: PocketIonSpacing.s2) {
+                    Text(title)
+                        .pocketIonFont(.calloutSemibold, maxPointSize: 19)
+                        .fontWeight(.bold)
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .lineLimit(1)
+
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .pocketIonFont(.caption1, maxPointSize: 15)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .multilineTextAlignment(.center)
+
+                if let shareText, !shareText.isEmpty {
+                    ShareLink(item: shareText) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                            .frame(
+                                width: PocketIonMetrics.GlassControl.iconButtonSize,
+                                height: PocketIonMetrics.GlassControl.iconButtonSize
+                            )
+                            .antigravityLiquidGlass(in: Circle(), isInteractive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(shareAccessibilityLabel)
+                    .accessibilityIdentifier(shareAccessibilityIdentifier)
+                } else {
+                    Color.clear
+                        .frame(
+                            width: PocketIonMetrics.GlassControl.iconButtonSize,
+                            height: PocketIonMetrics.GlassControl.iconButtonSize
+                        )
+                }
+            }
+            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.top, PocketIonSpacing.s10)
+            .padding(.bottom, PocketIonSpacing.s4)
+        }
+        .antigravityTopChromeBackdrop(fadeHeight: 14)
+    }
+
+    private var floatingBottomActionPill: some View {
+        HStack(spacing: PocketIonSpacing.s4) {
+            PocketIonSheetNestedIconButton(
+                systemImage: didCopy ? "checkmark" : "doc.on.doc",
+                diameter: 40,
+                iconSize: 16,
+                iconWeight: .medium,
+                iconTint: didCopy ? PocketIonAccentSlot.emerald.textColor : AntigravityTheme.inkReading,
+                accessibilityLabel: copyAccessibilityLabel,
+                accessibilityIdentifier: copyAccessibilityIdentifier,
+                action: onCopy
+            )
+        }
+        .padding(.horizontal, PocketIonSpacing.s6)
+        .frame(height: 52)
+        .antigravityLiquidGlass(in: Capsule(), isInteractive: true)
+    }
+}
+
 /// Native v2 Artifact Viewer (`105_iOS_Artifact_查看器`):
 /// - Floating glass top bar (`44pt` Close/Back circle + centered 2-line title/conversation subtitle
 ///   + `44pt` Share circle) over a soft top scroll fade gradient
@@ -86,24 +246,34 @@ public struct RichArtifactViewerSheet: View {
     }
 
     public var body: some View {
-        ZStack(alignment: .top) {
-            AntigravityTheme.canvasObsidian.ignoresSafeArea()
-
+        PocketIonDocumentViewerFrame(
+            title: headerTitle,
+            subtitle: headerSubtitle,
+            closeSystemImage: isEmbeddedInNavigationStack ? "chevron.left" : "xmark",
+            closeIconSize: isEmbeddedInNavigationStack ? 18 : 16,
+            closeAccessibilityLabel: isEmbeddedInNavigationStack ? lang.t("Back", "返回") : lang.t("Close", "关闭"),
+            closeAccessibilityIdentifier: "btn-artifact-viewer-close",
+            onClose: {
+                AntigravityHaptics.selection()
+                if !isEmbeddedInNavigationStack {
+                    store.presentedSheet = nil
+                }
+                dismiss()
+            },
+            shareText: copyableText.isEmpty ? nil : copyableText,
+            shareAccessibilityLabel: lang.t("Share", "分享"),
+            shareAccessibilityIdentifier: "btn-artifact-viewer-share",
+            showsCopyDock: showsFloatingCopyDock,
+            didCopy: didCopy,
+            copyAccessibilityLabel: didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"),
+            copyAccessibilityIdentifier: "btn-artifact-viewer-copy",
+            onCopy: {
+                copyArtifactText(copyableText)
+            },
+            containerAccessibilityIdentifier: "sheet_rich_artifact_viewer"
+        ) {
             viewerContent
-
-            floatingTopBar
         }
-        .overlay(alignment: .bottomTrailing) {
-            if showsFloatingCopyDock {
-                floatingBottomActionPill
-                    .padding(.trailing, PocketIonSpacing.s12)
-                    .padding(.bottom, PocketIonSpacing.s20)
-            }
-        }
-        #if os(iOS)
-        .toolbar(.hidden, for: .navigationBar)
-        #endif
-        .accessibilityIdentifier("sheet_rich_artifact_viewer")
         .task(id: artifactPath) {
             guard let art = artifact else { return }
             let needsRemote = art.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -115,91 +285,6 @@ public struct RichArtifactViewerSheet: View {
             defer { isLoadingResource = false }
             resolvedResource = await store.resolveEmbedResource(uri: art.artifactPath)
         }
-    }
-
-    // MARK: - Floating Top Bar & Bottom Action Pill (Board 105)
-
-    private var floatingTopBar: some View {
-        AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
-            HStack(spacing: PocketIonSpacing.s8) {
-                AntigravityGlassIconButton(
-                    systemImage: isEmbeddedInNavigationStack ? "chevron.left" : "xmark",
-                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: isEmbeddedInNavigationStack ? 18 : 16,
-                    iconWeight: .semibold,
-                    accessibilityLabel: isEmbeddedInNavigationStack ? lang.t("Back", "返回") : lang.t("Close", "关闭"),
-                    accessibilityIdentifier: "btn-artifact-viewer-close"
-                ) {
-                    AntigravityHaptics.selection()
-                    if !isEmbeddedInNavigationStack {
-                        store.presentedSheet = nil
-                    }
-                    dismiss()
-                }
-
-                VStack(spacing: PocketIonSpacing.s2) {
-                    Text(headerTitle)
-                        .pocketIonFont(.calloutSemibold, maxPointSize: 19)
-                        .fontWeight(.bold)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-
-                    if !headerSubtitle.isEmpty {
-                        Text(headerSubtitle)
-                            .pocketIonFont(.caption1, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .multilineTextAlignment(.center)
-
-                if !copyableText.isEmpty {
-                    ShareLink(item: copyableText) {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .frame(
-                                width: PocketIonMetrics.GlassControl.iconButtonSize,
-                                height: PocketIonMetrics.GlassControl.iconButtonSize
-                            )
-                            .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(lang.t("Share", "分享"))
-                    .accessibilityIdentifier("btn-artifact-viewer-share")
-                } else {
-                    Color.clear
-                        .frame(
-                            width: PocketIonMetrics.GlassControl.iconButtonSize,
-                            height: PocketIonMetrics.GlassControl.iconButtonSize
-                        )
-                }
-            }
-            .padding(.horizontal, PocketIonSpacing.s12)
-            .padding(.top, PocketIonSpacing.s10)
-            .padding(.bottom, PocketIonSpacing.s4)
-        }
-        .antigravityTopChromeBackdrop(fadeHeight: 14)
-    }
-
-    private var floatingBottomActionPill: some View {
-        HStack(spacing: PocketIonSpacing.s4) {
-            PocketIonSheetNestedIconButton(
-                systemImage: didCopy ? "checkmark" : "doc.on.doc",
-                diameter: 40,
-                iconSize: 16,
-                iconWeight: .medium,
-                iconTint: didCopy ? PocketIonAccentSlot.emerald.textColor : AntigravityTheme.inkReading,
-                accessibilityLabel: didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"),
-                accessibilityIdentifier: "btn-artifact-viewer-copy"
-            ) {
-                copyArtifactText(copyableText)
-            }
-        }
-        .padding(.horizontal, PocketIonSpacing.s6)
-        .frame(height: 52)
-        .antigravityLiquidGlass(in: Capsule(), isInteractive: true)
     }
 
     private var viewerContent: some View {

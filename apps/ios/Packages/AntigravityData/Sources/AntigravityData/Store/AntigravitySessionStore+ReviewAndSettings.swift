@@ -2026,8 +2026,9 @@ extension AntigravitySessionStore {
         return (scopeKey: "\(hostKey)|\(cleanedUris.joined(separator: ","))", hostKey: hostKey, cleanedUris: cleanedUris)
     }
 
-    /// Returns `true` when the live `/` catalog is unhydrated/empty or was fetched for a different
-    /// host/workspace scope than the active composer selection.
+    /// Returns `true` when the live `/` catalog is unhydrated/empty, was fetched for a different
+    /// host/workspace scope, had a partial primary discovery failure (`GetSlashCommands` or
+    /// `GetAllSkills` failed), or exceeded the 60s freshness window.
     public func needsSlashCommandsRefresh(
         workspaceUris: [String] = [],
         instanceUuidOverride: String? = nil
@@ -2038,7 +2039,17 @@ extension AntigravitySessionStore {
             workspaceUris: workspaceUris,
             instanceUuidOverride: instanceUuidOverride
         )
-        return lastSlashCommandsScopeKey != resolved.scopeKey
+        if lastSlashCommandsScopeKey != resolved.scopeKey { return true }
+        if lastSlashCommandsIncomplete { return true }
+        guard let lastDate = lastSlashCommandsFetchDate else { return true }
+        return Date().timeIntervalSince(lastDate) >= 60.0
+    }
+
+    /// True when the last slash-command fetch failed or was incomplete and live skills are still missing/stale.
+    public var canRetrySlashCommandsDiscovery: Bool {
+        guard !isVerificationMode, !isRefreshingSlashCommands else { return false }
+        guard hasPairedBackend || isLiveBackendConnected else { return false }
+        return (liveSlashCommands?.isEmpty != false && lastSlashCommandsFailedDate != nil) || lastSlashCommandsIncomplete
     }
 
     /// Refreshes live Desktop slash commands from upstream `GetSlashCommands`, `GetAllSkills`,
@@ -2058,17 +2069,22 @@ extension AntigravitySessionStore {
         let cleanedUris = resolved.cleanedUris
         let hostKey = resolved.hostKey
         let scopeKey = resolved.scopeKey
+        let capturedGen = hostSwitchGeneration
 
         let hasHydratedCurrent = !(liveSlashCommands?.isEmpty ?? true)
         if !force,
            hasHydratedCurrent,
+           !lastSlashCommandsIncomplete,
            lastSlashCommandsScopeKey == scopeKey,
            let lastDate = lastSlashCommandsFetchDate,
            Date().timeIntervalSince(lastDate) < 60.0 {
             return
         }
+        // Never let an earlier background connect failure's cooldown block an explicit interactive `/` open.
+        let cooldownApplies = !userInitiated || lastSlashCommandsFailedUserInitiated
         let failureCooldownSeconds: TimeInterval = userInitiated ? 1.5 : 5.0
         if !force,
+           cooldownApplies,
            lastSlashCommandsFailedScopeKey == scopeKey,
            let lastFailedDate = lastSlashCommandsFailedDate,
            Date().timeIntervalSince(lastFailedDate) < failureCooldownSeconds {
@@ -2078,59 +2094,107 @@ extension AntigravitySessionStore {
         guard hasLiveEngine || rpcClient != nil else {
             return
         }
+
+        let cleanCascadeId: String? = {
+            guard let raw = cascadeId?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty,
+                  !raw.hasPrefix("cas-"),
+                  !raw.hasPrefix("cascade-new-") else {
+                return nil
+            }
+            return raw
+        }()
+
+        isRefreshingSlashCommands = true
+        defer {
+            if hostSwitchGeneration == capturedGen {
+                isRefreshingSlashCommands = false
+            }
+        }
+
+        let trimmedOverride = instanceUuidOverride?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let onPartial: @Sendable ([SlashCommandItem]) -> Void = { [weak self] partial in
+            guard !partial.isEmpty else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.hostSwitchGeneration == capturedGen else { return }
+                if !hostKey.isEmpty {
+                    self.cachedSlashCommandsByHostId[hostKey] = partial
+                }
+                if self.matchesSlashCommandsActiveHost(trimmedOverride: trimmedOverride) {
+                    self.liveSlashCommands = partial
+                }
+            }
+        }
+
         do {
-            let fetched: [SlashCommandItem]?
+            let result: AntigravityRPCClient.SlashCommandDiscoveryResult
             if let engine = kmpEngine, engine.supportsNativeCustomizations, engine.hasActiveBackendClient {
-                fetched = try await engine.fetchSlashCommands(
+                result = try await engine.fetchSlashCommandsDetailed(
                     workspaceUris: cleanedUris,
-                    cascadeId: cascadeId,
+                    cascadeId: cleanCascadeId,
                     instanceUuidOverride: instanceUuidOverride,
-                    userInitiated: userInitiated
+                    userInitiated: userInitiated,
+                    onPartialCommands: onPartial
                 )
             } else if let client = rpcClient {
-                fetched = try await client.fetchSlashCommands(
+                result = try await client.fetchSlashCommandsDetailed(
                     workspaceUris: cleanedUris,
-                    cascadeId: cascadeId,
+                    cascadeId: cleanCascadeId,
                     instanceUuidOverride: instanceUuidOverride,
-                    userInitiated: userInitiated
+                    userInitiated: userInitiated,
+                    onPartialCommands: onPartial
                 )
             } else {
-                fetched = nil
+                result = AntigravityRPCClient.SlashCommandDiscoveryResult(commands: nil, hasPartialPrimaryFailure: true)
             }
-            if let fetched, !fetched.isEmpty {
+            guard hostSwitchGeneration == capturedGen else { return }
+            if let fetched = result.commands, !fetched.isEmpty {
                 lastSlashCommandsScopeKey = scopeKey
                 lastSlashCommandsFetchDate = Date()
-                lastSlashCommandsFailedScopeKey = nil
-                lastSlashCommandsFailedDate = nil
+                lastSlashCommandsIncomplete = result.hasPartialPrimaryFailure
+                if result.hasPartialPrimaryFailure {
+                    lastSlashCommandsFailedScopeKey = scopeKey
+                    lastSlashCommandsFailedDate = Date()
+                    lastSlashCommandsFailedUserInitiated = userInitiated
+                } else {
+                    lastSlashCommandsFailedScopeKey = nil
+                    lastSlashCommandsFailedDate = nil
+                    lastSlashCommandsFailedUserInitiated = false
+                }
                 if !hostKey.isEmpty {
                     cachedSlashCommandsByHostId[hostKey] = fetched
                 }
-                let matchesActiveHost: Bool = {
-                    if let override = instanceUuidOverride?.trimmingCharacters(in: .whitespacesAndNewlines),
-                       !override.isEmpty {
-                        if activeHost.instanceId == override { return true }
-                        if case .localHost(let selectedId, _) = selectedHostScope, selectedId == override {
-                            return true
-                        }
-                        if selectedHostScope == .allHosts { return true }
-                        return false
-                    }
-                    return true
-                }()
-                if matchesActiveHost {
+                if matchesSlashCommandsActiveHost(trimmedOverride: trimmedOverride) {
                     liveSlashCommands = fetched
                 }
             } else {
+                lastSlashCommandsIncomplete = true
                 lastSlashCommandsFailedScopeKey = scopeKey
                 lastSlashCommandsFailedDate = Date()
+                lastSlashCommandsFailedUserInitiated = userInitiated
             }
         } catch is CancellationError {
             return
         } catch {
+            guard hostSwitchGeneration == capturedGen else { return }
+            lastSlashCommandsIncomplete = true
             lastSlashCommandsFailedScopeKey = scopeKey
             lastSlashCommandsFailedDate = Date()
+            lastSlashCommandsFailedUserInitiated = userInitiated
             // Best-effort read; keep fallback commands cleanly.
         }
+    }
+
+    private func matchesSlashCommandsActiveHost(trimmedOverride: String?) -> Bool {
+        if let override = trimmedOverride, !override.isEmpty {
+            if activeHost.instanceId == override { return true }
+            if case .localHost(let selectedId, _) = selectedHostScope, selectedId == override {
+                return true
+            }
+            if selectedHostScope == .allHosts { return true }
+            return false
+        }
+        return true
     }
 
     public func restartMcpServer(_ serverName: String) {

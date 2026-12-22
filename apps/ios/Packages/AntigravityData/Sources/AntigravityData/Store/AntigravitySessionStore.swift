@@ -861,13 +861,16 @@ public final class AntigravitySessionStore {
     /// True once `customizations` has been hydrated from a real host fetch
     /// (prevents offline ESDD fixture skills from polluting live hosts' `/` slash menu).
     public var hasLiveCustomizationsCatalog: Bool = false
-    /// Live Desktop slash commands fetched from upstream `GetSlashCommands`, `GetAllWorkflows`,
-    /// and `ListMcpPrompts` (`nil` until hydrated or when offline / Cloud).
+    /// Live Desktop slash commands fetched from upstream `GetSlashCommands`, `GetAllSkills`,
+    /// `GetAllWorkflows`, and `ListMcpPrompts` (`nil` until hydrated or when offline / Cloud).
     public var liveSlashCommands: [SlashCommandItem]? = nil
+    public var isRefreshingSlashCommands: Bool = false
     internal var lastSlashCommandsFetchDate: Date? = nil
     internal var lastSlashCommandsScopeKey: String? = nil
+    internal var lastSlashCommandsIncomplete: Bool = false
     internal var lastSlashCommandsFailedDate: Date? = nil
     internal var lastSlashCommandsFailedScopeKey: String? = nil
+    internal var lastSlashCommandsFailedUserInitiated: Bool = false
     public var appearancePreferences: AppAppearancePreferences = AppAppearancePreferences()
     public var diffCompareMode: DiffCompareMode = .turn
     public var gitCommitDraft: GitCommitDraft = GitCommitDraft()

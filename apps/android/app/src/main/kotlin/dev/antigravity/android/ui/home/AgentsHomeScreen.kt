@@ -3322,9 +3322,39 @@ fun AgentsHomeScreen(
                         )
 
                         if (homeSlashMatches.isNotEmpty()) {
+                            val hasActiveHomeSlashQuery = !isSlashPopupForced &&
+                                !SlashCommandItem.activeSlashContext(draftText)?.query.isNullOrEmpty()
+                            val canRetryHomeSlash = !isSelectedProjectCloud &&
+                                !coordinator.isVerificationMode &&
+                                connectionState.isConnected &&
+                                !settingsState.isRefreshingSlashCommands &&
+                                (settingsState.liveSlashCommands.isNullOrEmpty() || coordinator.isLastSlashCommandsFetchIncomplete())
                             SlashCommandAutocompletePopup(
                                 commands = homeSlashMatches,
                                 maxHeight = homePopupMaxHeight,
+                                hasActiveQuery = hasActiveHomeSlashQuery,
+                                isLoading = !isSelectedProjectCloud && settingsState.isRefreshingSlashCommands,
+                                onRetry = if (canRetryHomeSlash) {
+                                    {
+                                        val wsUris = selectedProject?.workspaceUri?.takeIf { it.isNotBlank() }?.let(::listOf).orEmpty()
+                                        val hostOverride = selectedProject?.originInstanceUuid
+                                        scope.launch {
+                                            try {
+                                                coordinator.refreshSlashCommands(
+                                                    workspaceUris = wsUris,
+                                                    instanceUuidOverride = hostOverride,
+                                                    force = true,
+                                                    userInitiated = true,
+                                                )
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (_: Throwable) {
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    null
+                                },
                                 onSelectCommand = { cmd ->
                                     isSlashPopupForced = false
                                     if (cmd.insertsDraftOnSelection || !handleHomeClientSlashAction(cmd)) {
