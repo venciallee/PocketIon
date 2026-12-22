@@ -248,7 +248,12 @@ public object MermaidDocumentBuilder {
         cachedNaturalHeight: Double = 0.0,
         scriptSrc: String? = null,
     ): String {
-        val bg = if (isDarkMode) "#0D0E12" else "#FBFCFE"
+        // In the conversation the diagram sits on the card fill, on its own screen on the canvas.
+        val bg = if (mode == MermaidRenderMode.FULLSCREEN_INTERACTIVE) {
+            if (isDarkMode) "#0D0E12" else "#FBFCFE"
+        } else {
+            if (isDarkMode) "#1B1C1E" else "#ECEEF1"
+        }
         val text = if (isDarkMode) "#F3F5F9" else "#111827"
         val muted = if (isDarkMode) "#9CA5B8" else "#475569"
         val nodeBg = if (isDarkMode) "#181B24" else "#FFFFFF"

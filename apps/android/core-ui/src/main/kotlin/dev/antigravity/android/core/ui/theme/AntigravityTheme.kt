@@ -166,7 +166,55 @@ data class AntigravityExtendedColors(
     val stepsRailLine: Color = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFF0C0D10).copy(alpha = 0.13f),
     /** Steps v4 completed dot fill (`muted` at 0.75 dark / 0.60 light). */
     val stepsRailDoneDot: Color = if (isDark) Color(0xFF808288).copy(alpha = 0.75f) else Color(0xFF686B72).copy(alpha = 0.60f),
+
+    // -------------------------------------------------------------------------
+    // What a reply holds (`v2-ds-chat-render`): text has no frame, what opens has one plain surface
+    // -------------------------------------------------------------------------
+    /** The one surface for code, files, plugins, sound, diagrams and loading. No border. */
+    val surfaceReply: Color = if (isDark) Color(0xFF1B1C1E) else Color(0xFFECEEF1),
+    /** Line under a table head, the bar of a quote and the edge of a still column. [cardBorder] is the plain hairline. */
+    val hairlineStrong: Color = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFF0C0D10).copy(alpha = 0.16f),
+    /** Code and keys in a sentence. */
+    val surfaceInlineChip: Color = if (isDark) Color.White.copy(alpha = 0.11f) else Color(0xFF0C0D10).copy(alpha = 0.06f),
+    /** The Expand capsule. */
+    val surfaceCapsule: Color = if (isDark) Color(0xFFF4F5F6).copy(alpha = 0.11f) else Color(0xFF0C0D10).copy(alpha = 0.07f),
 ) {
+    /** The one button a row can carry, and the bars of a sound still to come. */
+    val surfaceRowButton: Color
+        get() = inkReading.copy(alpha = 0.08f)
+
+    /** A finished task's box. */
+    val surfaceTaskDone: Color
+        get() = inkReading.copy(alpha = 0.14f)
+
+    /** Marked words: a wash behind them, the words keep their ink. */
+    val surfaceMarkedText: Color
+        get() = slotAmber.copy(alpha = 0.28f)
+
+    /** Under what opens. */
+    val linkUnderline: Color
+        get() = slotIonBlueText.copy(alpha = 0.5f)
+
+    /** Markers of a list. */
+    val inkMarker: Color
+        get() = inkMuted.copy(alpha = 0.8f)
+
+    /** The scroll indicator of a wide table. */
+    val scrollIndicator: Color
+        get() = inkReading.copy(alpha = 0.35f)
+
+    /** Behind a video that has no picture yet, in both themes. */
+    val videoPosterStart: Color
+        get() = Color(0xFF26304A)
+    val videoPosterEnd: Color
+        get() = Color(0xFF11141C)
+
+    /** An added / a removed line. */
+    val surfaceLineAdded: Color
+        get() = slotEmerald.copy(alpha = 0.12f)
+    val surfaceLineRemoved: Color
+        get() = slotCoral.copy(alpha = 0.12f)
+
     /** Alias for long body text (Board 001 Body: `#D4D6DA` / `#2A2C31`). */
     val inkBody: Color
         get() = inkLabel
