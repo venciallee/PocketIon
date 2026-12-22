@@ -137,10 +137,13 @@ class RunningStatusAntigravityParityTest {
     }
 
     @Test
-    fun nonAuthoritativeSnapshotPreservesJetboxBackgroundStateUntilJetboxClearsIt() {
-        val transitions = mutableListOf<ConversationSyncStore.SummaryStatusTransition>()
-        val store = ConversationSyncStore()
-        store.onSummaryTransitions = { batch, _ -> transitions.addAll(batch) }
+    fun nonAuthoritativeSnapshotPreservesJetboxBackgroundStateUntilJetboxClearsIt() = runTest {
+        val transitions = mutableListOf<SummaryStatusTransition>()
+        val store = ConversationSyncStore(
+            scope = backgroundScope,
+            projectionStorage = InMemoryProjectionStorage(),
+            onSummaryTransitions = { batch, _ -> transitions.addAll(batch) },
+        )
 
         val initialJetbox = JsonStepAndSummaryDecoder.decodeJetboxSummariesEvent(
             json.parseToJsonElement(

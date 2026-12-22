@@ -597,7 +597,7 @@ fun AgentsHomeScreen(
     fun runningSubtitle(runtime: String, summary: CascadeSummary, focus: String?): String {
         if (summary.isBackgroundWorking) {
             val bgCount = summary.effectiveRunningBackgroundTaskCount
-            val bgLabel = tr(
+            val bgLabel = lang.t(
                 if (bgCount == 1) "1 task running" else "$bgCount tasks running",
                 "$bgCount 个后台任务运行中",
             )
