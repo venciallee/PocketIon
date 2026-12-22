@@ -1,21 +1,20 @@
 """Apple Watch standard: the tokens, the parts and the moves every page is built from, and the flow between pages.
 
 The Watch does four things: see where the work stands, answer an ask, speak, and hand over to the iPhone. It never
-shows what's inside a file, never lets text run past five lines, and never offers Allow for something it can't show.
+shows what's inside a file, never lets a reply run past ten lines, and never offers Allow for something it can't show.
 All values are synthetic placeholders (AGENTS.md)."""
 from v2_watch_kit import *
 import v2_watch_hosts as H
 import v2_watch_voice as V
 import v2_watch_offline as WO
+import v2_watch_chat as C
 
 mark = lambda f, c: ring(14, f, c, TRK, prompt=False)
-LONG_SAY = 'Burst limits are in and the unit tests pass. Next is the load test against staging, to see how the queue behaves at twice the usual traffic.'
-running = lambda: chat('Add rate limiter', REPLY(), status(mark(4 / 7, INK), '4 of 7'), LONG_SAY, 5, more=True)
-asks = lambda: chat('Add rate limiter', REVIEW(), status(dot(AMBER, 8), 'Needs approval · 3m', AMBER), 'Tests pass. The load test needs your OK.', 3)
+asks = lambda: chat('Add rate limiter', REVIEW(), status(dot(AMBER, 8), 'Needs approval · 3m', AMBER), 'Tests pass. The load test needs your OK.')
 FILES = lambda n=9: ''.join([product('doc', 'Walkthrough', 'Markdown', n == 0), product('web', 'coverage.html', 'HTML page', n == 1), product('files', '3 files changed', '+40 −6', n == 2)])
-CAP = f'<span style="padding-left: 6px; {F13}; color: {SOFT}">View on iPhone or Mac</span>'
-done = lambda n=9: chat('Fix flaky test', REPLY(), status(mark(1, EMERALD), 'Done · 12m', EMERALD), 'The clock race is gone. 200 runs pass.', 3, after=CAP + FILES(n))
-plan = lambda: chat('Retry budget', REPLY(), status(dot(AMBER, 8), 'Plan to review', AMBER), 'A budget per client, then backoff.', 3, after=CAP + product('doc', 'Plan', 'Markdown'))
+CAP = ''
+done = lambda n=9: chat('Fix flaky test', REPLY(), worked('Worked 2m 4s', ('run', 'Ran go test -race')), 'The clock race is gone. 200 runs pass.', after=CAP + FILES(n))
+plan = lambda: chat('Retry budget', REPLY(), status(dot(AMBER, 8), 'Plan to review', AMBER), 'A budget per client, then backoff.', after=CAP + product('doc', 'Plan', 'Markdown'))
 ask = lambda f=0.0: approve(hold(f))
 WIDE_DENY = f'<button style="flex: 1; height: 40px; border-radius: 20px; display: flex; align-items: center; justify-content: center; color: {INK}; {glass("dark")}; {F15}; {B}">Deny</button>'
 too_long = lambda: (frame('Upgrade Go', back(), pill('On iPhone', 'phone', True, '#'), words(f'<span style="{F17}; letter-spacing: -0.03em; {B}; white-space: nowrap">Run on Mac mini?</span>{well(LONG, 2)}{soft("6 more lines. Too long here.")}')) + dock(WIDE_DENY, deny=False))
@@ -25,7 +24,7 @@ def old_home():
     """Yesterday's home, for the comparison only, at its own sizes."""
     g = f'height: 32px; box-sizing: border-box; border-radius: 16px; display: flex; align-items: center; {glass("dark")};'
     r = lambda m, a, b: (f'<div style="display: flex; align-items: center; gap: 9px; height: 54px; padding: 0 10px; border-radius: 18px; background: {PLAT}">{m}<span style="line-height: 1.2"><span style="display: block; font-size: 14.5px; font-weight: 600">{a}</span><span style="font-size: 12.5px; color: {SOFT}">{b}</span></span></div>')
-    return (band('PocketIon') + f'<div style="position: absolute; left: 14px; right: 14px; top: 34px; display: flex; gap: 8px"><span style="{g} width: 32px; padding-left: 7px">{host_icon("desktop")}</span><span style="{g} flex: 1; padding: 0 7px 0 13px; justify-content: space-between; font-size: 13px; font-weight: 600">Tap to speak{ic("mic", 16)}</span></div>'
+    return (band('PocketIon', 10) + f'<div style="position: absolute; left: 14px; right: 14px; top: 34px; display: flex; gap: 8px"><span style="{g} width: 32px; padding-left: 7px">{host_icon("desktop")}</span><span style="{g} flex: 1; padding: 0 7px 0 13px; justify-content: space-between; font-size: 13px; font-weight: 600">Tap to speak{ic("mic", 16)}</span></div>'
             f'<div style="position: absolute; left: 8px; right: 8px; top: 72px; display: flex; flex-direction: column; gap: 6px">{r(SPIN(), "Upgrade Go", "1 of 3 done")}{r(DONE(), "Ledger metrics", "Done · 40m")}{r(SPIN(), "Dark mode", "Cloud · 2 of 5")}</div>')
 
 
@@ -53,16 +52,15 @@ def flow_motion():
     dim = L.an('opacity: $', [(0, 1), (A, 1), (A + m, 0), (R, 0), (R + m, 1), (N, 1)], '', 'linear')
     s0, s1 = L.show((0, P), (P + 3, N)), L.show((P + .05, P + 3))
     row2 = (f'<div style="position: relative; height: 54px"><div class="{s0}" style="position: absolute; inset: 0">{product("doc", "Walkthrough", "Markdown")}</div><div class="{s1}" style="position: absolute; inset: 0">{product("doc", "Walkthrough", "", True)}</div></div>')
-    talk = words(status(mark(1, EMERALD), 'Done · 12m', EMERALD) + say('The clock race is gone. 200 runs pass.', 3)
+    talk = words(worked('Worked 2m 4s', ('run', 'Ran go test -race')) + say('The clock race is gone. 200 runs pass.')
                  + f'<div style="align-self: stretch; margin: {SIB}px -6px 0; display: flex; flex-direction: column; gap: {SIB}px">{CAP}{row2}{product("web", "coverage.html", "HTML page")}</div>')
     names = band('').replace('></span><span', f'><span class="{hm}" style="position: absolute; white-space: nowrap">PocketIon</span><span class="{ch}" style="white-space: nowrap">Fix flaky test</span></span><span', 1).replace('overflow: hidden; ', '', 1)
     row = (f'<div style="{SHELL} left: {EDGE}px; width: {CTRL}px">{lay(hm, host_icon("laptop"), "left: 6px; top: 6.5px")}{lay(ch, ic("back", 16, INK, 2.4), "left: 7px; top: 7px; display: flex")}</div>'
            f'<div style="{SHELL} right: {EDGE}px; width: {PILL_W}px">{lay(hm, "Hold to speak", TXT + "; left: 13px")}{lay(ch, "Hold to reply", TXT + "; left: 13px")}<span style="position: absolute; right: 7px; top: 7px; display: flex">{ic("mic", 16)}</span></div>')
     return (f'<div class="{dim}" style="position: absolute; inset: 0"><div class="{left_}" style="position: absolute; inset: 0">{shapes(H.MACBOOK)}</div></div><div class="{right_}" style="position: absolute; inset: 0">{talk}</div>'
-            + names + row + L.tap(96, 171, A) + L.tap(96, 214, P) + L.tap(26, 50, R) + L.style())
+            + names + row + L.tap(96, 177, A) + L.tap(96, 200, P) + L.tap(26, ROW_Y + 16, R) + L.style())
 
 
-wpage('v2-watch-chat', 'Watch v2 · Conversation · Working', running())
 wpage('v2-watch-chat-ask', 'Watch v2 · Conversation · Needs approval', asks())
 wpage('v2-watch-chat-done', 'Watch v2 · Conversation · Done, with files', done())
 wpage('v2-watch-chat-plan', 'Watch v2 · Conversation · Plan to review', plan())
@@ -96,13 +94,14 @@ space = table(['', 'Points', 'Between', 'Where'], [
     ('Group', '16', 'Different things', 'Control row and content')])
 fixed = table(['', 'Value', '', ' Value'], [
     ('Shapes start at', '10 from the edge: controls, rows, cards, buttons', '<b>Heights</b>', 'Control 32 · button 40 · row 54'),
-    ('Words start at', '16 from the edge: page name, status, reply', '<b>Corners</b>', 'Rows and cards 18 · commands 12 · controls and buttons round')])
-b4 = [(0, 84, 8, 30, '8', 'b'), (0, 40, 14, 20, '14', 'b'), (90, 66, 12, 6, '6', 'r'), (90, 126, 12, 6, '6', 'r')]
-af = [(0, 40, 10, 20, '10', 'b'), (0, 92, 10, 34, '10', 'b'), (90, 66, 12, 16, '16', 'r'), (90, 136, 12, 8, '8', 'r'), (42, 44, 8, 12, '8', 'b')]
-cap2 = lambda t, s, bad=False: f'<div style="display: flex; flex-direction: column; gap: 4px; min-height: 58px; padding-bottom: 12px"><span style="font-size: 13px; font-weight: 700; color: {CORAL if bad else D["ink"]}">{t}</span><span style="font-size: 12px; line-height: 1.45; color: {D["sec"]}; max-width: 390px">{s}</span></div>'
+    ('Words start at', '16 from the edge: page name, status, reply', '<b>Corners</b>', 'Rows and cards 18 · commands 12 · controls and buttons round'),
+    ('System clock', 'Digits at 20 to 31.5 from the top on 46 mm. Its icon sits left of it, so the page name stops at 112 wide', '<b>From the top</b>', 'Control row 40 · content 88')])
+b4 = [(172, 31.5, 12, 2.5, '2.5', 'r'), (0, 84, 8, 30, '8', 'b'), (0, 40, 14, 20, '14', 'b'), (90, 66, 12, 6, '6', 'r'), (90, 126, 12, 6, '6', 'r')]
+af = [(172, 31.5, 12, 8.5, '8', 'r'), (0, 46, 10, 20, '10', 'b'), (0, 98, 10, 34, '10', 'b'), (90, 72, 12, 16, '16', 'r'), (90, 142, 12, 8, '8', 'r'), (42, 50, 8, 12, '8', 'b')]
+cap2 = lambda t, s, bad=False: f'<div style="display: flex; flex-direction: column; gap: 4px; min-height: 76px; padding-bottom: 12px"><span style="font-size: 13px; font-weight: 700; color: {CORAL if bad else D["ink"]}">{t}</span><span style="font-size: 12px; line-height: 1.45; color: {D["sec"]}; max-width: 390px">{s}</span></div>'
 compare = ('<div style="display: flex; gap: 40px; align-items: flex-start">'
-           f'<div>{cap2("Before · too tight", "The same 6 pt under the controls and between the rows, so nothing groups. Two different left edges, 14 and 8.", True)}{dims(old_home(), b4)}</div>'
-           f'<div>{cap2("Now", "16 pt under the controls, 8 between rows, one left edge. Text is a size larger. The third row shows its title, so you know there is more.")}{dims(frame("PocketIon", left_btn("desktop"), speak(), shapes(V.R_GO + V.R_MET + H.R_DARK("Cloud · 2 of 5"))), af)}</div>'
+           f'<div>{cap2("Before · too tight", "2.5 pt under the clock. The same 6 under the controls and between the rows, so nothing groups. Two left edges, 14 and 8.", True)}{dims(old_home(), b4)}</div>'
+           f'<div>{cap2("Now", "8 pt under the clock, 16 under the controls, 8 between rows, one left edge. Text is a size larger. The third row shows its title, so you know there is more.")}{dims(frame("PocketIon", left_btn("desktop"), speak(), shapes(V.R_GO + V.R_MET + H.R_DARK("Cloud · 2 of 5"))), af)}</div>'
            + note('What the audit found in the Watch code', [
                '<b>Colour:</b> 61 names, 29 never used. Now 9.', '<b>Type:</b> 27 styles in ten sizes, 10.5 to 15, set as fixed points, so the wearer’s text size setting does nothing. Commands and toasts are 11.5: under the 12 pt watchOS minimum, whose default is 16. Now 3 system styles.',
                '<b>Space:</b> 14 different gaps and insets. Now 4, plus two edges.', '<b>Motion:</b> 35 timings and springs, 23 never used. Now 3 curves.', '<b>Parts:</b> 29 components, 4 never used, several pairs doing the same job. Now 8.',
@@ -111,11 +110,11 @@ parts = table(['', 'What it is', 'Used by', 'Takes over from (Watch/Theme, Watch
     ('1 · Frame', 'Page name and clock, then one row that stays put while content scrolls under it: a circle (where you are, back, cancel) and a pill (the page’s main action)', 'Every page', 'WatchTopChromeBar, WatchNavigationHeader, WatchGlassCircleButton, WatchGlassPillButton, WatchCircleChromeButton, voiceReplyFab, replyByVoiceRow'),
     ('2 · Row', 'Mark or tile, title, one second line', 'Home, Devices, files', 'sessionRowCard, deviceCard, compactFileRow, artifactCard, diffSummaryPill, WatchCollapsibleSection, WatchFileChangeBadge, WatchDiffStatsLabel'),
     ('3 · Card', 'Heading, one or two lines, at most one button', 'First sync, sign in, empty, no iPhone', 'emptyStateCard, emptyDevicesCard, diagnosticCard, WatchAppIconTile'),
-    ('4 · Words', 'Status, capped text, one quiet link', 'Conversation, voice', 'messageRow, headerRow, WatchStatusPill, bullets'),
+    ('4 · Words', 'How long it worked and its last step, capped text laid out from Markdown, one quiet link', 'Conversation, voice', 'messageRow, headerRow, WatchStatusPill, bullets'),
     ('5 · Button', 'White, 40 pt. One per screen', 'Card', 'WatchPrimaryCTAButton, WatchSecondaryTextAction'),
     ('6 · Ask', 'The question, the whole command, Deny and Hold to allow', 'Approve, notification', 'WatchCodeWell, WatchHoldToConfirmButton, WatchLockedApprovalDock, WatchBottomActionDock'),
     ('7 · Mark', 'Ring with prompt (a conversation), dot (a state), tile (a kind of file or device)', 'Rows, status', 'WatchPocketIonMark, WatchProgressRing, WatchRunningArcView, WatchIconBadge, WatchSymbolGlyph, WatchAmberHaloDot, WatchBrandGlyphView'),
-    ('8 · Toast', 'One line at the bottom, only when nothing on the page can say it', 'Host is offline, not sent', 'WatchToastBanner. Today 23 messages; most repeat what the page shows')])
+    ('8 · Toast', 'One line at the bottom, only when nothing on the page can say it. “2 new ↓” is the one you can tap', 'Host is offline, not sent, new below', 'WatchToastBanner. Today 23 messages; most repeat what the page shows')])
 moves = table(['', 'When', 'What moves', 'Curve'], [
     ('Swap', 'A control changes its job: name ↔ circle, Hold to speak → waveform → back, Hold to speak ↔ Review', 'Widths move, old words fade in 0.12 s, new ones in the last 0.2 s. Icons stay pinned to the edges', 'Move'),
     ('Push', 'One level deeper or back: a conversation, Devices', 'Content slides with the system push. The control row stays and swaps', 'System'),
@@ -131,7 +130,7 @@ haptic = table(['Haptic', 'When', 'Not for'], [
     ('Start · Stop', 'Recording starts · stops', '—'),
     ('Click', 'Ticks while holding to allow; the finger leaving or re-entering Hold to speak', 'Ordinary taps. Today 38 places play it; Apple means it for progress in steps'),
     ('Success · Failure', 'Allowed, sent · not sent, can’t reach', 'Anything still on its way')])
-spec('v2-ds-watch-standard', 'PocketIon v4 · Watch standard', 'Watch · the standard', 'One frame, nine colours, three text sizes, four gaps, eight parts, five moves. Every Watch page is built from these and nothing else.', 2740,
+spec('v2-ds-watch-standard', 'PocketIon v4 · Watch standard', 'Watch · the standard', 'One frame, nine colours, three text sizes, four gaps, eight parts, five moves. Every Watch page is built from these and nothing else.', 2800,
      compare, sec('Colour', colour), sec('Type', typ), sec('Space', space + '<div style="height: 14px"></div>' + fixed), sec('Parts', parts), sec('Moves', moves), sec('Curves and loops', curves), sec('Haptics', haptic))
 
 
@@ -159,7 +158,7 @@ def flow_map():
     arrow(X[1] + w + g, mid(1) + 40, X[2] - g, mid(2), 'Swap', ly=mid(2) - 34)
     arrow(X[2] + w + g, mid(1), X[3] - g, mid(1), 'Rise')
     arrow(X[2] + w + g, mid(1) + 40, X[3] - g, mid(2), 'Swap', ly=mid(2) - 34)
-    arrow(X[2] + w + g, mid(1) - 40, X[3] - g, Y[0] + 100, 'Row says Ready', False, ly=Y[0] + 118)
+    arrow(X[2] + w + g, mid(1) - 40, X[3] - g, Y[0] + 100, 'A card says so', False, ly=Y[0] + 118)
     arrow(X[4] - g, mid(1), X[3] + w + g, mid(1), 'Rise', False)
     arrow(X[4] - g, mid(2), X[3] + w + g, mid(2), 'Open', False)
     svg_ = (f'<svg width="1624" height="730" style="position: absolute; left: 0; top: 0"><defs><marker id="wa" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 7 4 1 7" fill="none" stroke="#8B8E96" stroke-width="1.4"/></marker>'
@@ -171,12 +170,12 @@ def flow_map():
             + '</div>')
 
 
-r_text = line(mini('Working', 'Five lines, then stop', 'The latest reply only, cut at a word. “More on iPhone” when there is more.', running()),
-              mini('Done', 'Files say what they are', 'Name and type, never the content. One line says where to read them.', done()),
-              mini('Tap a file', 'The row answers', '“Ready on iPhone” in place for 3 s. No page, no toast.', done(0)),
+r_text = line(mini('Conversation', 'Opens on the latest', 'Its work, then the reply, whole up to 10 lines. Scroll up for earlier turns: v2-ds-watch-chat.', C.latest()),
+              mini('Done', 'Files say what they are', 'Name and type, never the content.', done()),
+              mini('Tap a file', 'The card answers', '“On iPhone or Mac”, in place, for 3 s. No page, no toast.', done(0)),
               mini('Plan', 'To review', 'Same row. Read it elsewhere, then hold to reply from here.', plan()),
-              note('Conversation is one screen, not a chat log', ['Where it stands, the last thing it said, what it made. Nothing else.', 'The pill is the one thing to do: Hold to reply, or Review in white when it waits for you.',
-                                                                  '“Ready on iPhone” is what really happens: PocketIon there is on that page when you pick the phone up. The Watch can’t light the phone up, so it no longer says “Opened”.',
+              note('Files are handed over, not opened', ['The Watch says what was made and what kind of thing it is. Reading it is for a bigger screen.', 'The pill is the one thing to do: Hold to reply, or Review in white when it waits for you.',
+                                                                  'When you tap, PocketIon on the iPhone goes to that page, so it is there when you pick the phone up. The Watch can’t light the phone up, so it doesn’t say “Opened”.',
                                                                   'On the Mac there is nothing to send: the conversation is already there.']))
 r_ask = line(mini('Ask', 'The whole command', 'Question, command, answer. The pill is On iPhone: a second tap on the same spot can’t allow or deny.', ask()),
              mini('Hold', 'Holding', 'Emerald fills. Let go early and nothing happens.', ask(0.58)),
@@ -187,22 +186,22 @@ r_ask = line(mini('Ask', 'The whole command', 'Question, command, answer. The pi
                                                      'Saying no is always safe, so Deny stays, also for long commands. After Deny the pill is Hold to reply: tell it what to do instead.']))
 limits = table(['Text', 'Lines', 'When it’s longer'], [
     ('Page name, row title, second line, file name, toast', '1', '“…” at the end'),
-    ('Agent’s reply', '5 — 3 when an ask or files follow', 'Cut at a word with “…”, then “More on iPhone”'),
+    ('Any message, yours or its', '10', 'Its reply: the first 10, then the card “Full reply · 1,240 words”. A text of yours: a card from the start'),
     ('Card text', '2, at most 3', 'Rewrite it'),
     ('A command to approve', '4, whole — what fits above the buttons on 46 mm, without scrolling', 'No Allow on the Watch'),
-    ('What you said', '2, once it is sent', '“…”. All of it is on the iPhone')])
-kinds = table(['It made', 'Shown as', 'Tile', 'It made ', 'Shown as ', 'Tile '], [
-    ('Plan, walkthrough, task list', 'Plan · Markdown', 'Page', '<b>Image · video</b>', 'login.png · Image', 'Picture'),
-    ('HTML page', 'coverage.html · HTML page', 'Globe', '<b>PDF · notebook · link</b>', 'report.pdf · PDF', 'Page, globe for links'),
-    ('Code file', 'batch.go · Go', '&lt; &gt;', '<b>Changed files</b>', '3 files changed · +40 −6', 'Two pages'),
-    ('Code or a table inside a reply', 'Left out of the text; a row “Code · Go” or “Table”', '&lt; &gt;', '<b>Anything else</b>', 'data.parquet · PARQUET', 'Box')])
+    ('The last step', '1', '“…” at the end')])
+kinds = table(['It made', 'Shown as', 'It made ', 'Shown as '], [
+    ('Plan, walkthrough, task list', 'Plan · Markdown', '<b>Image, video, audio</b>', 'login.png · Image'),
+    ('HTML page, link', 'coverage.html · HTML page', '<b>PDF, notebook, document</b>', 'report.pdf · PDF'),
+    ('Code file', 'batch.go · Go', '<b>Changed files</b>', '3 files changed · +40 −6'),
+    ('Code, table, diagram inside a reply', 'Left out of the text; a row “Code block · Go, 24 lines”', '<b>Anything else</b>', 'data.parquet · PARQUET')])
 rl = rules([('Depth', 'Two levels: Home, then a conversation or Devices. Approve and voice sit on top and always return to where they came from.'),
             ('Circle · pill', 'The circle is where you are or the way out: host, back, cancel. The pill is the main action. With a mic you hold it: Hold to speak, Hold to reply. Without one you tap it: Review, On iPhone. White when it is waiting for you.'),
             ('Bottom', 'Only an ask has buttons at the bottom, away from the spot you just tapped.'),
             ('Gestures', 'Tap, scroll, swipe back, and two holds that both say so on the button: Hold to speak, Hold to allow. Double Tap does the pill, or Hold to allow on an ask. No hidden long press, no swipe actions.'),
-            ('Files', 'At most three rows, newest first, then “2 more on iPhone”. No previews, no line counts except for changes.'),
-            ('Clean text', 'The iPhone sends the first paragraph of the last reply as plain words: no #, **, tables or links. Up to 280 characters, with a flag when there is more. Today it sends the raw text cut at 180, even in the middle of a word.'),
+            ('Files', 'At most three rows, newest first, then “2 more on iPhone”. No previews. Every kind is drawn in v2-ds-watch-render.'),
+            ('Text', 'Replies are laid out from their Markdown: lists, bold, code and file names, no symbols and no paths. Rules: v2-ds-watch-chat.'),
             ('Off the Watch', 'Plan points and Proceed, changed-files pages and Accept all, command details, Always allow, Say yes / no. All of them stay on the iPhone.')])
-spec('v2-ds-watch-flow', 'PocketIon v4 · Watch flow', 'Watch · flow, text and files', 'See where it stands, answer, speak, hand over. Two levels deep, five lines at most, and files open on the iPhone or the Mac.', 2600,
-     sec('Flow', flow_map()), r_text, r_ask, sec('How much text', limits), sec('Files', kinds), sec('Rules', rl))
+spec('v2-ds-watch-flow', 'PocketIon v4 · Watch flow', 'Watch · flow, text and files', 'See where it stands, answer, speak, hand over. Two levels deep, up to 10 lines a message, and files open on the iPhone or the Mac.', 2600,
+     sec('Flow', flow_map()), r_text, r_ask, sec('How much text', limits), sec('Files · every kind is drawn in v2-ds-watch-render', kinds), sec('Rules', rl))
 print('watch standard ok')

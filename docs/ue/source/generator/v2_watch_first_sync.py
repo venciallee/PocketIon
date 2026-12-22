@@ -20,7 +20,7 @@ def before():
     """The first shipped version, for the spec only, at its own sizes."""
     btn = f'<button style="height: 34px; border-radius: 17px; background: {WHITE}; color: {ON_WHITE}; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 600; margin-top: 10px">Sync now</button>'
     g = f'height: 32px; box-sizing: border-box; border-radius: 16px; display: flex; align-items: center; {glass("dark")};'
-    return (band('Agents') + f'<div style="position: absolute; left: 14px; right: 14px; top: 34px; display: flex; justify-content: space-between"><span style="{g} gap: 7px; padding: 0 10px; font-size: 13px; font-weight: 600">{dot(BLUE_, 7)}Syncing…</span><span style="{g} width: 32px; justify-content: center">{ic("mic", 16)}</span></div>'
+    return (band('Agents', 10) + f'<div style="position: absolute; left: 14px; right: 14px; top: 34px; display: flex; justify-content: space-between"><span style="{g} gap: 7px; padding: 0 10px; font-size: 13px; font-weight: 600">{dot(BLUE_, 7)}Syncing…</span><span style="{g} width: 32px; justify-content: center">{ic("mic", 16)}</span></div>'
             f'<div style="position: absolute; left: 8px; right: 8px; top: 72px; border-radius: 18px; background: {PLAT}; padding: 10px 12px; box-sizing: border-box; display: flex; flex-direction: column">'
             f'<span style="display: flex; align-items: center; gap: 7px; font-size: 14.5px; font-weight: 600; white-space: nowrap">{app_icon("dark", 20, 6)}Waiting for iPhone</span>'
             f'<span style="margin-top: 6px; font-size: 12px; line-height: 15px; color: {SOFT}">Install the matching PocketIon app on iPhone to sync.</span>{btn}</div>')
