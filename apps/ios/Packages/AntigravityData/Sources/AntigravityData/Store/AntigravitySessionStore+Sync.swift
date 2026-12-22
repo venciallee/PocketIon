@@ -1837,6 +1837,7 @@ extension AntigravitySessionStore {
         if projectsChanged {
             projects = updatedProjects
         }
+        replaceStrandedDefaultProject()
 
         // Reconcile any active unsent pending draft's target host UUID/name when a host rotates after restart.
         if var draft = pendingDraftConversation, !draft.isCloud {

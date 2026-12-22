@@ -120,8 +120,9 @@ public struct RemotePairingViewController: View {
     }
 
     private var displayedHosts: [RelayInstanceInfo] {
-        if !store.availableRelayInstances.isEmpty {
-            return RelayInstanceInfo.sortForDisplay(store.availableRelayInstances)
+        let hosts = store.settingsHosts
+        if !hosts.isEmpty {
+            return hosts
         }
         if store.isVerificationMode {
             let defaults = [
@@ -1065,12 +1066,17 @@ public struct RemotePairingViewController: View {
             Button(lang.t("Cancel", "取消"), role: .cancel) {
                 pendingDeleteHost = nil
             }
-        } message: { _ in
+        } message: { target in
             Text(
-                lang.t(
-                    "Removes this offline computer from your account's Remote Control list. It will reappear automatically if you turn Remote Control back on.",
-                    "将从账号的远程控制列表中移除这台离线电脑。如果之后在该电脑重新开启远程控制，它会自动重新出现。"
-                )
+                store.directHost(instanceId: target.uuid) != nil
+                    ? lang.t(
+                        "Removes this computer and its cached conversations from this device. To add it back, scan its QR code again.",
+                        "将从这台设备上移除该电脑及其缓存的会话。如需重新添加，请再次扫描它的二维码。"
+                    )
+                    : lang.t(
+                        "Removes this offline computer from your account's Remote Control list. It will reappear automatically if you turn Remote Control back on.",
+                        "将从账号的远程控制列表中移除这台离线电脑。如果之后在该电脑重新开启远程控制，它会自动重新出现。"
+                    )
             )
         }
 
@@ -1215,6 +1221,7 @@ public struct RemotePairingViewController: View {
         let isInstOnline = state != .unavailable
         let isRefreshingThisHost = store.isRefreshingHost(instanceId: inst.uuid, hostname: inst.name)
         let isDeletingThisHost = store.deletingHostIds.contains(inst.uuid)
+        let isRemovable = !isInstOnline && !isDeletingThisHost && store.canRemoveOfflineHost(instanceId: inst.uuid)
         let hostSymbol = inst.name.lowercased().contains("imac") ? "desktopcomputer" : "laptopcomputer"
         let subtitle: String = isDeletingThisHost
             ? lang.t("Removing…", "正在移除…")
@@ -1233,7 +1240,12 @@ public struct RemotePairingViewController: View {
                     }
                 } else {
                     Task {
-                        let connected = await store.switchToRelayInstance(inst)
+                        let connected: Bool
+                        if let directHost = store.directHost(instanceId: inst.uuid) {
+                            connected = await store.switchActiveHost(directHost)
+                        } else {
+                            connected = await store.switchToRelayInstance(inst)
+                        }
                         if connected || (store.hasPairedBackend && store.activeHost.instanceId == inst.uuid) {
                             onConnected?()
                         }
@@ -1265,7 +1277,7 @@ public struct RemotePairingViewController: View {
             .accessibilityIdentifier("settings-host-\(inst.uuid)")
             .accessibilityAddTraits(isSelected ? [.isSelected] : [])
 
-            if !isInstOnline && !isDeletingThisHost {
+            if isRemovable {
                 Button {
                     AntigravityHaptics.selection()
                     pendingDeleteHost = inst
@@ -1288,7 +1300,7 @@ public struct RemotePairingViewController: View {
             RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
         )
         .contextMenu {
-            if !isInstOnline && !isDeletingThisHost {
+            if isRemovable {
                 Button(role: .destructive) {
                     pendingDeleteHost = inst
                 } label: {

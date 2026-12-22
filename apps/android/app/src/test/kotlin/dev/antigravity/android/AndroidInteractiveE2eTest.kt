@@ -1325,6 +1325,46 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun atc22d_offlineDirectHostRemovalSaysItOnlyAffectsThisDevice() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        val relayHost = RemoteHostInstance(
+            instanceId = "demo-online-mac",
+            hostname = "Demo MacBook",
+            channel = RemoteConnectionChannel.CLOUD_RELAY,
+            endpointUrl = "https://antigravity.google.com/r/demo-online-mac",
+            isOnline = true,
+        )
+        val directHost = RemoteHostInstance(
+            instanceId = "direct-127.0.0.1",
+            hostname = "Demo LAN Mac",
+            channel = RemoteConnectionChannel.DIRECT_HOST,
+            endpointUrl = "http://127.0.0.1:18799",
+            isOnline = false,
+        )
+        coordinator.connectionStore.seedVerificationConnection(
+            activeHost = relayHost,
+            knownHosts = listOf(relayHost, directHost),
+            isCloudOnline = true,
+        )
+        composeRule.setContent {
+            AntigravityAppRoot(
+                coordinator = coordinator,
+                initialVerifyScene = EsddVerifySceneCase.SETTINGS,
+            )
+        }
+
+        composeRule.onNodeWithTag("row-settings-hosts").performClick()
+        composeRule.onNodeWithTag("btn-delete-host-direct-127.0.0.1").performScrollTo().performClick()
+        composeRule.onNodeWithText("from this device", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-confirm-delete-host").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            coordinator.connectionState.value.knownHosts.none { it.instanceId == directHost.instanceId }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings-host-direct-127.0.0.1").assertDoesNotExist()
+    }
+
+    @Test
     fun atc23_pairingScreenOpensRemoteLinkDialog() {
         val coordinator = AntigravityCoreCoordinator()
         composeRule.setContent {
