@@ -2718,7 +2718,7 @@ fun AgentsHomeScreen(
                             workflowCommand = composerWorkflowCommand,
                         )
                         val isHomeRimElevated = isHomeComposerExpanded || voiceController.isVoiceSessionUiActive
-                        val homeEditHighlightBg by animateColorAsState(
+                        val homeEditHighlightBgState = animateColorAsState(
                             targetValue = if (homeEditHandoffHighlight) {
                                 colors.inkReading.copy(alpha = 0.12f)
                             } else {
@@ -2738,7 +2738,7 @@ fun AgentsHomeScreen(
                             animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 160),
                             label = "home-composer-border-width",
                         )
-                        val homeToolbarAlpha by animateFloatAsState(
+                        val homeToolbarAlphaState = animateFloatAsState(
                             targetValue = if (isHomeComposerExpanded) 1f else 0f,
                             animationSpec = AntigravityMotion.Composer.toolbarFadeSpec(
                                 expanding = isHomeComposerExpanded,
@@ -2978,7 +2978,7 @@ fun AgentsHomeScreen(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .clip(RoundedCornerShape(style.radii.sm8))
-                                                    .background(homeEditHighlightBg)
+                                                    .drawBehind { drawRect(homeEditHighlightBgState.value) }
                                                     .padding(vertical = if (isHomeComposerExpanded) 2.dp else 0.dp),
                                                 contentAlignment = if (isHomeComposerExpanded) Alignment.TopStart else Alignment.CenterStart,
                                             ) {
@@ -3099,7 +3099,7 @@ fun AgentsHomeScreen(
                                                     .fillMaxWidth()
                                                     .padding(start = 4.dp, end = 4.dp, bottom = 4.dp)
                                                     .height(style.metrics.minTouchTarget)
-                                                    .alpha(homeToolbarAlpha),
+                                                    .graphicsLayer { alpha = homeToolbarAlphaState.value },
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                             ) {

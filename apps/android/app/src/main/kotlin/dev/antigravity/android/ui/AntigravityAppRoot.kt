@@ -60,6 +60,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -74,6 +75,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -363,7 +365,8 @@ fun AntigravityAppRoot(
     var previewArtifactSnapshot by remember(initialVerifyScene, initialShowcaseScene) { mutableStateOf<dev.antigravity.shared.model.ArtifactSnapshot?>(null) }
     var isDrawerOpen by remember(initialVerifyScene, initialShowcaseScene) { mutableStateOf(startsWithSidebarOpen) }
     val drawerProgress = remember(initialVerifyScene, initialShowcaseScene) { Animatable(if (startsWithSidebarOpen) 1f else 0f) }
-    var dragDrawerProgress by remember(initialVerifyScene, initialShowcaseScene) { mutableStateOf<Float?>(null) }
+    var isDraggingDrawer by remember(initialVerifyScene, initialShowcaseScene) { mutableStateOf(false) }
+    var dragDrawerProgressValue by remember(initialVerifyScene, initialShowcaseScene) { mutableFloatStateOf(if (startsWithSidebarOpen) 1f else 0f) }
     val drawerAnimJobHolder = remember(initialVerifyScene, initialShowcaseScene) {
         DrawerAnimationJobHolder()
     }
@@ -415,7 +418,7 @@ fun AntigravityAppRoot(
     fun openDrawer(immediate: Boolean = false) {
         dismissKeyboard()
         isDrawerOpen = true
-        dragDrawerProgress = null
+        isDraggingDrawer = false
         drawerAnimJobHolder.job?.cancel()
         drawerAnimJobHolder.job = scope.launch {
             if (immediate) {
@@ -431,6 +434,9 @@ fun AntigravityAppRoot(
 
     LaunchedEffect(isDrawerOpen) {
         if (isDrawerOpen && !coordinator.isVerificationMode) {
+            // Wait until the settle spring finishes so network & preload work never competes
+            // with drawer motion frames on finger release.
+            snapshotFlow { !isDraggingDrawer && drawerProgress.value >= 0.99f }.first { it }
             coordinator.scheduleConversationPreload()
             try {
                 coordinator.refreshAvailableRelayHostsIfStale(
@@ -455,7 +461,7 @@ fun AntigravityAppRoot(
     fun closeDrawer(immediate: Boolean = false) {
         dismissKeyboard()
         isDrawerOpen = false
-        dragDrawerProgress = null
+        isDraggingDrawer = false
         drawerAnimJobHolder.job?.cancel()
         drawerAnimJobHolder.job = scope.launch {
             if (immediate) {
@@ -497,7 +503,7 @@ fun AntigravityAppRoot(
         if (deepLinkNavigationNonce <= 0 || coordinator.isVerificationMode) return@LaunchedEffect
         dismissKeyboard()
         isDrawerOpen = false
-        dragDrawerProgress = null
+        isDraggingDrawer = false
         activeChatOverlay = ChatOverlaySheet.NONE
         previewFileDiffTarget = null
         previewArtifactSnapshot = null
@@ -1049,7 +1055,8 @@ fun AntigravityAppRoot(
                     interactiveImeScrubber.updateDismissProgress(progress)
                 }
                 if (scrubbingDrawer) {
-                    dragDrawerProgress = (1f - progress).coerceIn(0f, 1f)
+                    isDraggingDrawer = true
+                    dragDrawerProgressValue = (1f - progress).coerceIn(0f, 1f)
                 } else {
                     predictiveBackProgress = progress
                 }
@@ -1058,7 +1065,7 @@ fun AntigravityAppRoot(
                 interactiveImeScrubber.finishInteractiveDismiss(dismiss = true)
             }
             if (scrubbingDrawer) {
-                dragDrawerProgress = null
+                isDraggingDrawer = false
             }
             predictiveBackProgress = 0f
             navigateBack()
@@ -1067,7 +1074,7 @@ fun AntigravityAppRoot(
                 interactiveImeScrubber.finishInteractiveDismiss(dismiss = false)
             }
             if (scrubbingDrawer) {
-                dragDrawerProgress = null
+                isDraggingDrawer = false
             }
             predictiveBackProgress = 0f
             throw e
@@ -1155,8 +1162,9 @@ fun AntigravityAppRoot(
                                     // Anchor at lock position so crossing touchSlop never jumps the drawer.
                                     startDragX = change.position.x
                                     dismissKeyboard()
-                                    val baseline = (dragDrawerProgress ?: drawerProgress.value).coerceIn(0f, 1f)
-                                    dragDrawerProgress = baseline
+                                    val baseline = (if (isDraggingDrawer) dragDrawerProgressValue else drawerProgress.value).coerceIn(0f, 1f)
+                                    dragDrawerProgressValue = baseline
+                                    isDraggingDrawer = true
                                     change.consume()
 
                                     val velocityTracker = VelocityTracker()
@@ -1178,13 +1186,13 @@ fun AntigravityAppRoot(
                                         val dragDelta = dragChange.position.x - startDragX
                                         val signedDragDelta = if (isRtl) -dragDelta else dragDelta
                                         val updatedProgress = (baseline + signedDragDelta / drawerWidthPx).coerceIn(0f, 1f)
-                                        dragDrawerProgress = updatedProgress
+                                        dragDrawerProgressValue = updatedProgress
                                         dragChange.consume()
                                     }
 
                                     val rawVx = velocityTracker.calculateVelocity().x
                                     val signedVx = if (isRtl) -rawVx else rawVx
-                                    val finalProgress = (dragDrawerProgress ?: drawerProgress.value).coerceIn(0f, 1f)
+                                    val finalProgress = (if (isDraggingDrawer) dragDrawerProgressValue else drawerProgress.value).coerceIn(0f, 1f)
                                     val totalDragDx = lastPositionX - down.position.x
                                     val signedTotalDx = if (isRtl) -totalDragDx else totalDragDx
                                     val shouldOpen = if (baseline < 0.5f) {
@@ -1199,7 +1207,7 @@ fun AntigravityAppRoot(
                                     drawerAnimJobHolder.job?.cancel()
                                     drawerAnimJobHolder.job = scope.launch {
                                         drawerProgress.snapTo(finalProgress)
-                                        dragDrawerProgress = null
+                                        isDraggingDrawer = false
                                         drawerProgress.animateTo(
                                             targetValue = if (shouldOpen) 1f else 0f,
                                             initialVelocity = normalizedVelocity,
@@ -1854,12 +1862,7 @@ fun AntigravityAppRoot(
                 // Interactive Slide-Over Left Sidebar Drawer Overlay (`UE01B_SIDEBAR_DRAWER`)
                 val showDrawerLayer by remember(initialVerifyScene) {
                     derivedStateOf {
-                        isDrawerOpen || dragDrawerProgress != null || drawerProgress.value > 0.001f
-                    }
-                }
-                val scrimClickable by remember(initialVerifyScene) {
-                    derivedStateOf {
-                        isDrawerOpen || (dragDrawerProgress ?: drawerProgress.value) > 0.05f
+                        isDrawerOpen || isDraggingDrawer || drawerProgress.value > 0.001f
                     }
                 }
 
@@ -1870,15 +1873,20 @@ fun AntigravityAppRoot(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                alpha = (dragDrawerProgress ?: drawerProgress.value).coerceIn(0f, 1f)
+                                val progress = if (isDraggingDrawer) dragDrawerProgressValue else drawerProgress.value
+                                alpha = progress.coerceIn(0f, 1f)
                             }
                             .background(style.glass.drawerScrimColor)
                             .testTag("sidebar-scrim")
                             .clickable(
-                                enabled = scrimClickable,
                                 interactionSource = scrimInteraction,
                                 indication = null,
-                                onClick = { closeDrawer() },
+                                onClick = {
+                                    val progress = if (isDraggingDrawer) dragDrawerProgressValue else drawerProgress.value
+                                    if (isDrawerOpen || progress > 0.05f) {
+                                        closeDrawer()
+                                    }
+                                },
                             ),
                     )
 
@@ -1888,7 +1896,7 @@ fun AntigravityAppRoot(
                             .fillMaxWidth(0.84f)
                             .align(Alignment.CenterStart)
                             .graphicsLayer {
-                                val progress = (dragDrawerProgress ?: drawerProgress.value).coerceIn(0f, 1f)
+                                val progress = (if (isDraggingDrawer) dragDrawerProgressValue else drawerProgress.value).coerceIn(0f, 1f)
                                 val sign = if (isRtl) 1f else -1f
                                 translationX = sign * drawerWidthPx * (1f - progress)
                             }

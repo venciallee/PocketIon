@@ -3356,7 +3356,10 @@ public struct CascadeChatViewController: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
-                if newHeight > 1, abs(draftState.chatBodyHeight - newHeight) > 1 {
+                guard newHeight > 1 else { return }
+                draftState.latestChatBodyHeight = newHeight
+                if draftState.isAutocompletePopupVisible,
+                   abs(draftState.chatBodyHeight - newHeight) > 1 {
                     draftState.chatBodyHeight = newHeight
                 }
             }
@@ -5161,6 +5164,8 @@ private final class ChatDraftUIState {
     /// Isolated from `CascadeChatViewController.body` so keyboard show/hide and interactive
     /// keyboard-dismiss animations never trigger message-list re-flattening or diffing.
     var chatBodyHeight: CGFloat = 520
+    @ObservationIgnored var latestComposerHeight: CGFloat = 100
+    @ObservationIgnored var latestChatBodyHeight: CGFloat = 520
     var isMentionPopupDismissed: Bool = false
     /// Set by the composer "Actions" button when the draft cannot take a `/` trigger.
     var isSlashPopupForced: Bool = false
@@ -5576,7 +5581,10 @@ private struct CascadeComposerDockSection<Header: View>: View {
             .padding(.bottom, 8)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
-            if newHeight > 1, abs(draftState.composerHeight - newHeight) > 1 {
+            guard newHeight > 1 else { return }
+            draftState.latestComposerHeight = newHeight
+            if draftState.isAutocompletePopupVisible,
+               abs(draftState.composerHeight - newHeight) > 1 {
                 draftState.composerHeight = newHeight
             }
         }
@@ -5692,14 +5700,20 @@ private struct CascadeAutocompleteOverlay: View {
         let chatMentionContext = activeChatMentionContext(slashMatchesEmpty: chatSlashMatches.isEmpty)
         let isPopupVisible = !chatSlashMatches.isEmpty || chatMentionContext != nil
         let effectiveTopChrome = max(topChromeHeight, 56)
-        let bottomOffset = max(draftState.composerHeight, 92) + PocketIonSpacing.s8
-        let popupMaxHeight = max(120, draftState.chatBodyHeight - effectiveTopChrome - bottomOffset - PocketIonSpacing.s2)
+        let activeComposerHeight: CGFloat = isPopupVisible
+            ? (draftState.isAutocompletePopupVisible ? draftState.composerHeight : draftState.latestComposerHeight)
+            : 100
+        let activeChatBodyHeight: CGFloat = isPopupVisible
+            ? (draftState.isAutocompletePopupVisible ? draftState.chatBodyHeight : draftState.latestChatBodyHeight)
+            : 520
+        let bottomOffset = max(activeComposerHeight, 92) + PocketIonSpacing.s8
+        let popupMaxHeight = max(120, activeChatBodyHeight - effectiveTopChrome - bottomOffset - PocketIonSpacing.s2)
 
         ZStack(alignment: .bottom) {
             if isPopupVisible {
                 Color.clear
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.bottom, max(draftState.composerHeight, 92))
+                    .padding(.bottom, max(activeComposerHeight, 92))
                     .contentShape(Rectangle())
                     .onTapGesture {
                         if !chatSlashMatches.isEmpty {
@@ -5794,6 +5808,14 @@ private struct CascadeAutocompleteOverlay: View {
         // forces frame-by-frame Liquid Glass material re-resolution on every keystroke.
         .animation(.easeOut(duration: 0.16), value: isPopupVisible)
         .onChange(of: isPopupVisible, initial: true) { _, visible in
+            if visible {
+                if abs(draftState.chatBodyHeight - draftState.latestChatBodyHeight) > 1 {
+                    draftState.chatBodyHeight = draftState.latestChatBodyHeight
+                }
+                if abs(draftState.composerHeight - draftState.latestComposerHeight) > 1 {
+                    draftState.composerHeight = draftState.latestComposerHeight
+                }
+            }
             if draftState.isAutocompletePopupVisible != visible {
                 draftState.isAutocompletePopupVisible = visible
             }

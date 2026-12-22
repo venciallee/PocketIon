@@ -136,6 +136,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -7055,7 +7056,7 @@ private fun ChatComposerCard(
     )
     val showStopAction = !isEditingQueuedMessage && !hasContent && isCascadeStreaming && !isSendBlocked
     val showExternalActionButton = isEditingQueuedMessage || hasContent || showStopAction
-    val expandedToolbarAlpha by animateFloatAsState(
+    val expandedToolbarAlphaState = animateFloatAsState(
         targetValue = if (isComposerExpanded) 1f else 0f,
         animationSpec = AntigravityMotion.Composer.toolbarFadeSpec(
             expanding = isComposerExpanded,
@@ -7064,7 +7065,7 @@ private fun ChatComposerCard(
         label = "chat-composer-toolbar-alpha",
     )
 
-    val editHighlightBg by animateColorAsState(
+    val editHighlightBgState = animateColorAsState(
         targetValue = if (editHandoffHighlight) {
             colors.slotIonBlue.copy(alpha = 0.14f)
         } else {
@@ -7255,7 +7256,7 @@ private fun ChatComposerCard(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(style.radii.sm8))
-                            .background(editHighlightBg)
+                            .drawBehind { drawRect(editHighlightBgState.value) }
                             .padding(vertical = if (isComposerExpanded) 2.dp else 0.dp),
                         contentAlignment = if (isComposerExpanded) Alignment.TopStart else Alignment.CenterStart,
                     ) {
@@ -7367,7 +7368,7 @@ private fun ChatComposerCard(
                             .fillMaxWidth()
                             .padding(start = 4.dp, end = 4.dp, bottom = 4.dp)
                             .height(style.metrics.minTouchTarget)
-                            .alpha(expandedToolbarAlpha),
+                            .graphicsLayer { alpha = expandedToolbarAlphaState.value },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
