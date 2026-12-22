@@ -2896,7 +2896,7 @@ extension AntigravitySessionStore {
                 return true
             case .httpError(let statusCode, _):
                 return statusCode == -1 || statusCode == 502 || statusCode == 503 || statusCode == 504
-            case .decodingError, .interactionRejected:
+            case .decodingError, .interactionRejected, .interactionRejectedDetail:
                 return false
             }
         }
@@ -2967,7 +2967,7 @@ extension AntigravitySessionStore {
         }
         if let rpcErr = error as? AntigravityRPCError {
             switch rpcErr {
-            case .unauthorized, .invalidEndpoint, .decodingError, .interactionRejected:
+            case .unauthorized, .invalidEndpoint, .decodingError, .interactionRejected, .interactionRejectedDetail:
                 return false
             case .httpError(let statusCode, let body):
                 if statusCode == 408 || statusCode == 413 {

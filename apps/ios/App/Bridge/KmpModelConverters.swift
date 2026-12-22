@@ -61,7 +61,10 @@ enum KmpModelConverters {
                 return AntigravityData.AntigravityRPCError.decodingError(msg)
             }
             if tag == "interactionRejected" {
-                return AntigravityData.AntigravityRPCError.interactionRejected
+                let trimmed = msg.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty
+                    ? AntigravityData.AntigravityRPCError.interactionRejected
+                    : AntigravityData.AntigravityRPCError.interactionRejectedDetail(trimmed)
             }
         }
         return error

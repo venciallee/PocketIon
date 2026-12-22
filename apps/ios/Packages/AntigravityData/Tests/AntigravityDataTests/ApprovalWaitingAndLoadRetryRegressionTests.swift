@@ -1333,4 +1333,117 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
             "Skipping duplicate Swift catch-up must not leave local hostSyncHealthTracker stuck in .syncing"
         )
     }
+
+    func testNonTrailingWaitingStepDoesNotLoopKnownApprovalReverifyWhenStepCountUnchanged() {
+        let baseDate = Date(timeIntervalSince1970: 1_700_000_000)
+        var now = baseDate
+        let coordinator = ApprovalSyncCoordinator(clock: { baseDate })
+        let hostId = "host-nontrailing"
+        let cid = "cas-nontrailing-387"
+
+        let waitingStep = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 387,
+            type: .runCommand,
+            status: .waiting,
+            runCommand: RunCommandPayload(commandId: "cmd-387", commandLine: "echo ok", cwd: "/Users/dev/demo"),
+            requestedInteraction: RequestedInteraction(
+                kind: .runCommand,
+                runCommand: RunCommandInteractionSpec(proposedCommandLine: "echo ok", cwd: "/Users/dev/demo")
+            )
+        )
+        let trailingStep = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 388,
+            type: .checkpoint,
+            status: .done
+        )
+
+        coordinator.onStepPageReceived(
+            hostId: hostId,
+            cascadeId: cid,
+            steps: [waitingStep, trailingStep],
+            coveredStartIndex: 359,
+            coveredEndExclusive: 389,
+            totalStepCount: 389,
+            source: .boundedCatchUp,
+            now: now
+        )
+        XCTAssertTrue(coordinator.hasPendingApproval(cascadeId: cid, hostId: hostId))
+
+        now = baseDate.addingTimeInterval(1.0)
+        let unchangedSummary = CascadeSummary(
+            cascadeId: cid,
+            title: "Non-trailing Approval",
+            projectSlug: "demo",
+            workspaceUri: "file:///Users/dev/demo",
+            branchName: "main",
+            status: .waiting,
+            stepCount: 389,
+            updatedAt: now,
+            relativeTimeLabel: "now",
+            statusSubtitle: "Waiting",
+            originInstanceUuid: hostId,
+            originHostName: "Demo-Mac"
+        )
+        coordinator.onSummaryBatchReceived(
+            hostId: hostId,
+            summaries: [unchangedSummary],
+            source: .summaryStream,
+            now: now
+        )
+
+        let planWhileUnchanged = coordinator.planBoundedCatchUp(
+            hostId: hostId,
+            activeCascadeId: nil,
+            summaries: [unchangedSummary],
+            reason: .runningStaleCheck,
+            now: now
+        )
+        XCTAssertTrue(
+            planWhileUnchanged.allSatisfy { !($0.cascadeId == cid && $0.reason == .knownApprovalReverify) },
+            "Unchanged WAITING summary with stepCount=389 for step 387 must not loop known-approval-reverify"
+        )
+
+        // When Desktop actually advances beyond the verified stepCount=389, reverify MUST trigger immediately.
+        now = baseDate.addingTimeInterval(2.0)
+        var advancedSummary = unchangedSummary
+        advancedSummary.status = .inProgress
+        advancedSummary.stepCount = 390
+        coordinator.onSummaryBatchReceived(
+            hostId: hostId,
+            summaries: [advancedSummary],
+            source: .summaryStream,
+            now: now
+        )
+        let planAfterAdvance = coordinator.planBoundedCatchUp(
+            hostId: hostId,
+            activeCascadeId: nil,
+            summaries: [advancedSummary],
+            reason: .runningStaleCheck,
+            now: now
+        )
+        XCTAssertTrue(
+            planAfterAdvance.contains(where: { $0.cascadeId == cid && $0.reason == .knownApprovalReverify }),
+            "Genuine stepCount advance past verified baseline must schedule known-approval-reverify"
+        )
+    }
+
+    func testInteractionRejectedDetailPreservesMessageAndStaysPreExecutionRetryable() {
+        let detail = "Could not verify the pending command (host timed out). Tap Allow to retry."
+        let err = AntigravityRPCError.interactionRejectedDetail(detail)
+        XCTAssertEqual(ProtocolCompatibilityEngine.formatUserFacingRpcError(err), detail)
+        XCTAssertFalse(
+            AntigravitySessionStore.isUncertainApproval(err),
+            "Pre-execution verification timeout must remain retryable instead of entering uncertain check state"
+        )
+        XCTAssertEqual(
+            AntigravitySessionStore.conciseBatchApprovalFailureReason(err.localizedDescription, isChinese: false),
+            "host didn’t answer"
+        )
+        XCTAssertEqual(
+            AntigravitySessionStore.conciseBatchApprovalFailureReason(err.localizedDescription, isChinese: true),
+            "主机未响应"
+        )
+    }
 }

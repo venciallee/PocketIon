@@ -84,6 +84,7 @@ public data class ApprovalRecord(
     public val hostGeneration: Long = 0L,
     public val source: ApprovalDiscoverySource,
     public val lastFailureReason: String? = null,
+    public val verifiedStepCount: Int = 0,
 )
 
 /** Outcome of pre-submission safety validation in [ApprovalSyncCoordinator.beginSubmission]. */
@@ -322,6 +323,7 @@ public class ApprovalSyncCoordinator(
                             lastVerifiedAtMs = nowMs,
                             isStaleUnverified = false,
                             hostGeneration = max(existingRec.hostGeneration, generation),
+                            verifiedStepCount = max(existingRec.verifiedStepCount, max(summary.stepCount, ws.stepIndex + 1)),
                         )
                     } else if (existingRec != null && existingRec.state.isTerminal &&
                         (nowMs - existingRec.lastVerifiedAtMs) in 0L..TERMINAL_RESURRECTION_COOLDOWN_MS
@@ -342,6 +344,7 @@ public class ApprovalSyncCoordinator(
                             isStaleUnverified = false,
                             hostGeneration = generation,
                             source = source,
+                            verifiedStepCount = max(summary.stepCount, ws.stepIndex + 1),
                         )
                         recordLifecycleEvent(
                             stage = "approval-store-committed",
@@ -411,7 +414,8 @@ public class ApprovalSyncCoordinator(
                         ) {
                             continue
                         }
-                        val stepsAdvancedPastWaiting = summary.stepCount > rec.identity.stepIndex + 1
+                        val verifiedBaseline = max(rec.identity.stepIndex + 1, rec.verifiedStepCount)
+                        val stepsAdvancedPastWaiting = summary.stepCount > verifiedBaseline
                         if (stepsAdvancedPastWaiting || leftWaitingOrIdle) {
                             if (!rec.isStaleUnverified) {
                                 records[key] = rec.copy(isStaleUnverified = true)
@@ -549,6 +553,8 @@ public class ApprovalSyncCoordinator(
                         lastVerifiedAtMs = nowMs,
                         isStaleUnverified = false,
                         hostGeneration = max(existing.hostGeneration, generation),
+                        source = source,
+                        verifiedStepCount = max(existing.verifiedStepCount, max(effectiveTotal, ws.stepIndex + 1)),
                     )
                 } else {
                     discoveredDelta += 1L
@@ -563,6 +569,7 @@ public class ApprovalSyncCoordinator(
                         isStaleUnverified = false,
                         hostGeneration = generation,
                         source = source,
+                        verifiedStepCount = max(effectiveTotal, ws.stepIndex + 1),
                     )
                     recordLifecycleEvent(
                         stage = "waiting-decoded",
@@ -813,6 +820,40 @@ public class ApprovalSyncCoordinator(
         val conv = snap.conversationsByKey[conversationKey(cleanHost, cid)] ?: return false
         val verifiedAt = conv.lastStepVerifiedAtMs ?: return false
         return conv.coversStepIndex(stepIndex) && (nowMs - verifiedAt) in 0L..maxAgeMs
+    }
+
+    /**
+     * Stricter freshness predicate for shell `RUN_COMMAND` pre-execution checks:
+     * returns `true` ONLY when [stepIndex] was directly confirmed from a live step payload
+     * (`STEP_STREAM` or `BOUNDED_CATCHUP`, never summary-only or disk cache) within [maxAgeMs],
+     * has not been marked stale, and (when [expectedStep] is provided) still matches the exact
+     * same pending action.
+     */
+    public fun isStepFreshlyVerifiedFromLiveSteps(
+        hostId: String,
+        cascadeId: String,
+        stepIndex: Int,
+        expectedStep: CascadeStep? = null,
+        maxAgeMs: Long = 10_000L,
+        nowMs: Long = clockMs(),
+    ): Boolean {
+        val cid = cascadeId.trim()
+        if (cid.isEmpty() || stepIndex < 0 || maxAgeMs <= 0L) return false
+        val cleanHost = normalizeHost(hostId)
+        val snap = _state.value
+        val matchingActive = snap.recordsByKey.values.filter { rec ->
+            rec.identity.hostId == cleanHost &&
+                matchesCascade(rec.identity.cascadeId, cid) &&
+                rec.identity.stepIndex == stepIndex &&
+                rec.state.isActiveOnUi
+        }
+        if (matchingActive.any { it.isStaleUnverified }) return false
+        return matchingActive.any { rec ->
+            (rec.source == ApprovalDiscoverySource.STEP_STREAM ||
+                rec.source == ApprovalDiscoverySource.BOUNDED_CATCHUP) &&
+                (nowMs - rec.lastVerifiedAtMs) in 0L..maxAgeMs &&
+                (expectedStep == null || expectedStep.samePendingAction(rec.step))
+        }
     }
 
     /**
@@ -1072,8 +1113,9 @@ public class ApprovalSyncCoordinator(
             if (conv?.nextRetryAtMs != null && nowMs < conv.nextRetryAtMs) continue
             val isReconciling = rec.state == ApprovalLifecycleState.RECONCILING ||
                 rec.state == ApprovalLifecycleState.RESULT_UNKNOWN
+            val verifiedBaseline = max(rec.identity.stepIndex + 1, rec.verifiedStepCount)
             val summaryProgressedPastWaiting = conv != null && (
-                conv.summaryStepCount > rec.identity.stepIndex + 1 ||
+                conv.summaryStepCount > verifiedBaseline ||
                     conv.summaryStatus == CortexStepStatus.UNSPECIFIED
                 )
             val needsVerify = isReconciling || rec.isStaleUnverified || summaryProgressedPastWaiting ||

@@ -14,6 +14,8 @@ import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.ConnectEnvelope
 import dev.antigravity.shared.protocol.HostBusinessSyncState
 import dev.antigravity.shared.protocol.JsonStepAndSummaryDecoder
+import dev.antigravity.shared.protocol.ProtobufStepCodec
+import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -952,6 +954,355 @@ class ApprovalLatencyAndSubmissionLockTest {
                 val updated = coordinator.syncState.value.summaries.first { it.cascadeId == cid }
                 assertEquals(CortexStepStatus.IN_PROGRESS, updated.status)
                 assertTrue(updated.pendingWaitingSteps.isEmpty())
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
+
+    @Test
+    fun freshlyLiveVerifiedRunCommandSkipsRedundantPreflightAndNonTrailingWaitingDoesNotLoopReverify() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "host-cmd-fresh-nontrailing"
+            val cid = "cas-cmd-fresh-387"
+            val counterMutex = Mutex()
+            var preflightReadCount = 0
+            var interactionCount = 0
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bytes = (request.body as? ByteArrayContent)?.bytes() ?: ByteArray(0)
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$hostUuid",["Demo-Mac","2.35.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/StreamProxyCommand") -> {
+                        val arr = json.parseToJsonElement(bytes.decodeToString()) as JsonArray
+                        val method = (arr[1] as JsonPrimitive).content.substringAfterLast('/')
+                        if (method == "StreamAgentStateUpdates") {
+                            counterMutex.withLock { preflightReadCount += 1 }
+                        }
+                        respond("", HttpStatusCode.GatewayTimeout)
+                    }
+                    path.endsWith("/ProxyCommand") -> {
+                        val arr = json.parseToJsonElement(bytes.decodeToString()) as JsonArray
+                        val method = (arr[1] as JsonPrimitive).content.substringAfterLast('/')
+                        when (method) {
+                            "HandleCascadeUserInteraction" -> {
+                                counterMutex.withLock { interactionCount += 1 }
+                                respond(
+                                    content = proxyOk("{}"),
+                                    status = HttpStatusCode.OK,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            }
+                            "GetCascadeTrajectorySteps" -> {
+                                counterMutex.withLock { preflightReadCount += 1 }
+                                respond("", HttpStatusCode.GatewayTimeout)
+                            }
+                            else -> respond(
+                                content = proxyOk("""{"workspaceInfos":[],"trajectorySummaries":{}}"""),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+
+            val coordinator = buildCoordinatorWithEngine(engine)
+            try {
+                coordinator.connectCloudRelay(
+                    relayUrlString = "https://antigravity.google.com/r/$hostUuid",
+                    sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                    relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
+                    strictTargetMatch = false,
+                )
+                val cmdStep = CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 387,
+                    type = CortexStepType.RUN_COMMAND,
+                    status = CortexStepStatus.WAITING,
+                    runCommand = RunCommandPayload(commandId = "cmd-387", commandLine = "echo ok", cwd = "/Users/dev/demo-repo"),
+                    requestedInteraction = RequestedInteraction(
+                        kind = RequestedInteraction.MemberKind.RUN_COMMAND,
+                        runCommand = RunCommandInteractionSpec(proposedCommandLine = "echo ok", cwd = "/Users/dev/demo-repo"),
+                    ),
+                )
+                val trailingStep = CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 388,
+                    type = CortexStepType.CHECKPOINT,
+                    status = CortexStepStatus.DONE,
+                )
+                val waitingSummary = CascadeSummary(
+                    cascadeId = cid,
+                    title = "Non-trailing Command Approval",
+                    status = CortexStepStatus.WAITING,
+                    workspaceUri = "file:///Users/dev/demo-repo",
+                    stepCount = 389,
+                    originInstanceUuid = hostUuid,
+                    originHostName = "Demo-Mac",
+                )
+                coordinator.conversationSyncStore.upsertSummary(waitingSummary)
+                coordinator.chatStore.applyLiveSteps(cid, listOf(cmdStep, trailingStep))
+                coordinator.approvalSyncCoordinator.onStepPageReceived(
+                    hostId = hostUuid,
+                    cascadeId = cid,
+                    steps = listOf(cmdStep, trailingStep),
+                    coveredStartIndex = 359,
+                    coveredEndExclusive = 389,
+                    totalStepCount = 389,
+                    source = ApprovalDiscoverySource.BOUNDED_CATCHUP,
+                )
+                assertTrue(coordinator.approvalSyncCoordinator.hasPendingApproval(cid, hostUuid))
+
+                // Subsequent unchanged WAITING summary at stepCount=389 (389 > 387+1) must NOT mark stale
+                // or trigger a redundant known-approval-reverify loop.
+                val triggeredHosts = mutableListOf<String>()
+                coordinator.approvalSyncCoordinator.onImmediateVerificationNeeded = { triggeredHosts.add(it) }
+                coordinator.approvalSyncCoordinator.onSummaryBatchReceived(
+                    hostId = hostUuid,
+                    summaries = listOf(waitingSummary),
+                    source = ApprovalDiscoverySource.SUMMARY_STREAM,
+                )
+                assertTrue(
+                    triggeredHosts.isEmpty(),
+                    "Unchanged WAITING summary with trailing step (387 of 389) must not trigger immediate reverify",
+                )
+                val catchUpPlan = coordinator.approvalSyncCoordinator.planBoundedCatchUp(
+                    hostId = hostUuid,
+                    activeCascadeId = null,
+                    summaries = listOf(waitingSummary),
+                    reason = CatchUpReason.RUNNING_STALE_CHECK,
+                )
+                assertTrue(
+                    catchUpPlan.none { it.cascadeId == cid && it.reason == CatchUpReason.KNOWN_APPROVAL_REVERIFY },
+                    "Freshly verified non-trailing waiting step must not loop known-approval-reverify",
+                )
+
+                // Tapping Allow immediately dispatches HandleCascadeUserInteraction without a redundant pre-check.
+                coordinator.resolveWaitingInteraction(
+                    cascadeId = cid,
+                    stepIndex = 387,
+                    decision = InteractionDecision.AllowOnce,
+                    stepOverride = cmdStep,
+                    instanceUuidOverride = hostUuid,
+                )
+                assertEquals(
+                    0,
+                    counterMutex.withLock { preflightReadCount },
+                    "Freshly live-verified RUN_COMMAND approval must skip redundant pre-flight check",
+                )
+                assertEquals(1, counterMutex.withLock { interactionCount })
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
+
+    @Test
+    fun checkApprovalStepFallsBackToUnaryProtoWhenBoundedStreamTimesOut() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "host-cmd-unary-fallback"
+            val cid = "cas-cmd-unary-387"
+            val counterMutex = Mutex()
+            var streamAttempts = 0
+            var unaryAttempts = 0
+            var interactionCount = 0
+
+            fun pbVarint(v: Long): ByteArray = ProtobufStepCodec.encodeVarint(v.toULong())
+            fun pbLd(field: Int, bytes: ByteArray): ByteArray =
+                pbVarint(((field shl 3) or 2).toLong()) + pbVarint(bytes.size.toLong()) + bytes
+            fun pbStr(field: Int, text: String): ByteArray = pbLd(field, text.encodeToByteArray())
+            fun pbVar(field: Int, value: Long): ByteArray = pbVarint((field shl 3).toLong()) + pbVarint(value)
+
+            val rcPayload = pbStr(2, "/Users/dev/demo-repo") + pbStr(23, "echo ok") + pbStr(25, "echo ok")
+            val rcStepBytes = pbVar(1, 21) + pbVar(4, 9) + pbLd(56, pbLd(3, ByteArray(0))) + pbLd(28, rcPayload)
+            val protoB64 = pbLd(1, rcStepBytes).toByteString().base64()
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bytes = (request.body as? ByteArrayContent)?.bytes() ?: ByteArray(0)
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$hostUuid",["Demo-Mac","2.35.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/StreamProxyCommand") -> {
+                        val arr = json.parseToJsonElement(bytes.decodeToString()) as JsonArray
+                        val method = (arr[1] as JsonPrimitive).content.substringAfterLast('/')
+                        if (method == "StreamAgentStateUpdates") {
+                            counterMutex.withLock { streamAttempts += 1 }
+                        }
+                        respond("Stream timed out", HttpStatusCode.GatewayTimeout)
+                    }
+                    path.endsWith("/ProxyCommand") -> {
+                        val arr = json.parseToJsonElement(bytes.decodeToString()) as JsonArray
+                        val method = (arr[1] as JsonPrimitive).content.substringAfterLast('/')
+                        when (method) {
+                            "GetCascadeTrajectorySteps" -> {
+                                counterMutex.withLock { unaryAttempts += 1 }
+                                respond(
+                                    content = """["$protoB64",[["content-type","application/proto"]]]""",
+                                    status = HttpStatusCode.OK,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            }
+                            "HandleCascadeUserInteraction" -> {
+                                counterMutex.withLock { interactionCount += 1 }
+                                respond(
+                                    content = proxyOk("{}"),
+                                    status = HttpStatusCode.OK,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            }
+                            else -> respond(
+                                content = proxyOk("""{"workspaceInfos":[],"trajectorySummaries":{}}"""),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+
+            val coordinator = buildCoordinatorWithEngine(engine)
+            try {
+                coordinator.connectCloudRelay(
+                    relayUrlString = "https://antigravity.google.com/r/$hostUuid",
+                    sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                    relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
+                    strictTargetMatch = false,
+                )
+                val cmdStep = CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 387,
+                    type = CortexStepType.RUN_COMMAND,
+                    status = CortexStepStatus.WAITING,
+                    runCommand = RunCommandPayload(commandId = "cmd-387", commandLine = "echo ok", cwd = "/Users/dev/demo-repo"),
+                    requestedInteraction = RequestedInteraction(
+                        kind = RequestedInteraction.MemberKind.RUN_COMMAND,
+                        runCommand = RunCommandInteractionSpec(proposedCommandLine = "echo ok", cwd = "/Users/dev/demo-repo"),
+                    ),
+                )
+                val waitingSummary = CascadeSummary(
+                    cascadeId = cid,
+                    title = "Unary Fallback Command Approval",
+                    status = CortexStepStatus.WAITING,
+                    workspaceUri = "file:///Users/dev/demo-repo",
+                    stepCount = 389,
+                    pendingWaitingSteps = listOf(cmdStep),
+                    originInstanceUuid = hostUuid,
+                    originHostName = "Demo-Mac",
+                )
+                coordinator.conversationSyncStore.upsertSummary(waitingSummary)
+                // Summary-only discovery (not live-step verified) forces pre-flight checkApprovalStep.
+                coordinator.approvalSyncCoordinator.onSummaryBatchReceived(hostUuid, listOf(waitingSummary))
+                coordinator.chatStore.applyLiveSteps(cid, listOf(cmdStep))
+
+                coordinator.resolveWaitingInteraction(
+                    cascadeId = cid,
+                    stepIndex = 387,
+                    decision = InteractionDecision.AllowOnce,
+                    stepOverride = cmdStep,
+                    instanceUuidOverride = hostUuid,
+                )
+
+                assertEquals(1, counterMutex.withLock { streamAttempts })
+                assertEquals(1, counterMutex.withLock { unaryAttempts })
+                assertEquals(1, counterMutex.withLock { interactionCount })
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
+
+    @Test
+    fun runCommandPreflightTimeoutSurfacesClearRetryableDetailWithoutPrefix() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "host-cmd-timeout-msg"
+            val cid = "cas-cmd-timeout-msg"
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bytes = (request.body as? ByteArrayContent)?.bytes() ?: ByteArray(0)
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$hostUuid",["Demo-Mac","2.35.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/StreamProxyCommand") -> respond("Gateway Timeout", HttpStatusCode.GatewayTimeout)
+                    path.endsWith("/ProxyCommand") -> {
+                        val arr = json.parseToJsonElement(bytes.decodeToString()) as JsonArray
+                        val method = (arr[1] as JsonPrimitive).content.substringAfterLast('/')
+                        when (method) {
+                            "GetCascadeTrajectorySteps" -> respond("Gateway Timeout", HttpStatusCode.GatewayTimeout)
+                            else -> respond(
+                                content = proxyOk("""{"workspaceInfos":[],"trajectorySummaries":{}}"""),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+
+            val coordinator = buildCoordinatorWithEngine(engine)
+            try {
+                coordinator.connectCloudRelay(
+                    relayUrlString = "https://antigravity.google.com/r/$hostUuid",
+                    sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                    relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
+                    strictTargetMatch = false,
+                )
+                val cmdStep = CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 10,
+                    type = CortexStepType.RUN_COMMAND,
+                    status = CortexStepStatus.WAITING,
+                    runCommand = RunCommandPayload(commandId = "cmd-10", commandLine = "echo ok", cwd = "/Users/dev/demo-repo"),
+                    requestedInteraction = RequestedInteraction(
+                        kind = RequestedInteraction.MemberKind.RUN_COMMAND,
+                        runCommand = RunCommandInteractionSpec(proposedCommandLine = "echo ok", cwd = "/Users/dev/demo-repo"),
+                    ),
+                )
+                coordinator.conversationSyncStore.upsertSummary(
+                    CascadeSummary(
+                        cascadeId = cid,
+                        title = "Timeout Detail Test",
+                        status = CortexStepStatus.WAITING,
+                        workspaceUri = "file:///Users/dev/demo-repo",
+                        stepCount = 12,
+                        originInstanceUuid = hostUuid,
+                        originHostName = "Demo-Mac",
+                    ),
+                )
+                coordinator.chatStore.applyLiveSteps(cid, listOf(cmdStep))
+
+                val err = runCatching {
+                    coordinator.resolveWaitingInteraction(
+                        cascadeId = cid,
+                        stepIndex = 10,
+                        decision = InteractionDecision.AllowOnce,
+                        stepOverride = cmdStep,
+                        instanceUuidOverride = hostUuid,
+                    )
+                }.exceptionOrNull()
+
+                val rejected = assertIs<AntigravityRpcError.InteractionRejected>(err)
+                assertTrue(rejected.detail.contains("timed out", ignoreCase = true))
+                assertFalse(rejected.isUncertainApproval(), "Pre-execution verification timeout must stay immediately retryable")
+                val formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(rejected)
+                assertEquals(rejected.detail, formatted)
+                assertFalse(formatted.startsWith("Interaction rejected:"))
             } finally {
                 coordinator.close()
             }

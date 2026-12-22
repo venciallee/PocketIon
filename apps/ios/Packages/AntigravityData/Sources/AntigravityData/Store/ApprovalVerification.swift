@@ -165,7 +165,7 @@ extension AntigravitySessionStore {
         switch error {
         case AntigravityRPCError.httpError(let code, _): return [408, 502, 503, 504].contains(code)
         case AntigravityRPCError.unauthorized, AntigravityRPCError.interactionRejected,
-             AntigravityRPCError.invalidEndpoint: return false
+             AntigravityRPCError.interactionRejectedDetail, AntigravityRPCError.invalidEndpoint: return false
         default: return true
         }
     }

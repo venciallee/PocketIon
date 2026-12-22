@@ -12,6 +12,7 @@ public enum AntigravityRPCError: Error, LocalizedError, Sendable, Equatable {
     case httpError(statusCode: Int, body: String)
     case decodingError(String)
     case interactionRejected
+    case interactionRejectedDetail(String)
 
     public var errorDescription: String? {
         switch self {
@@ -28,6 +29,9 @@ public enum AntigravityRPCError: Error, LocalizedError, Sendable, Equatable {
             return trimmed.isEmpty ? "Response decoding failed." : "Decoding error: \(trimmed)"
         case .interactionRejected:
             return "Biometric verification cancelled or rejected."
+        case .interactionRejectedDetail(let reason):
+            let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "Action could not be completed." : trimmed
         }
     }
 }

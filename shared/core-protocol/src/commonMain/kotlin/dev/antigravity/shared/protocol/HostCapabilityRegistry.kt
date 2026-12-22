@@ -903,6 +903,9 @@ public object ProtocolCompatibilityEngine {
      * or leaking raw Boq JSON-array brackets like `[5,"not_found: ..."]` or internal `ProxyCommand/...` jargon).
      */
     public fun formatUserFacingRpcError(error: Throwable): String {
+        if (error is AntigravityRpcError.InteractionRejected) {
+            return error.detail.trim().takeIf { it.isNotEmpty() } ?: "Action could not be completed."
+        }
         val http = error as? AntigravityRpcError.HttpError
         if (http != null) {
             val detail = unwrapErrorDetail(http.body, statusCode = http.statusCode)

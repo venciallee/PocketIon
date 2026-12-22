@@ -1693,6 +1693,9 @@ extension AntigravitySessionStore {
                 return "Invalid response from host: \(msg)"
             case .interactionRejected:
                 return "Automation action was rejected by host."
+            case .interactionRejectedDetail(let msg):
+                let trimmed = msg.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? "Automation action was rejected by host." : trimmed
             }
         }
         return error.localizedDescription

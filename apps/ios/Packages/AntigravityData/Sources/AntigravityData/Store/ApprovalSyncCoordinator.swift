@@ -598,6 +598,7 @@ public struct ApprovalRecord: Sendable, Equatable {
     public var hostGeneration: Int64
     public var source: ApprovalDiscoverySource
     public var lastFailureReason: String?
+    public var verifiedStepCount: Int
 
     public init(
         identity: ApprovalIdentity,
@@ -610,7 +611,8 @@ public struct ApprovalRecord: Sendable, Equatable {
         isStaleUnverified: Bool = false,
         hostGeneration: Int64 = 0,
         source: ApprovalDiscoverySource,
-        lastFailureReason: String? = nil
+        lastFailureReason: String? = nil,
+        verifiedStepCount: Int = 0
     ) {
         self.identity = identity
         self.state = state
@@ -623,6 +625,7 @@ public struct ApprovalRecord: Sendable, Equatable {
         self.hostGeneration = hostGeneration
         self.source = source
         self.lastFailureReason = lastFailureReason
+        self.verifiedStepCount = verifiedStepCount
     }
 }
 
@@ -892,6 +895,7 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
                     existing.lastVerifiedAt = ts
                     existing.isStaleUnverified = false
                     existing.hostGeneration = max(existing.hostGeneration, generation)
+                    existing.verifiedStepCount = max(existing.verifiedStepCount, max(summary.stepCount, ws.stepIndex + 1))
                     recordsByKey[identity.storageKey] = existing
                 } else if let existing = recordsByKey[identity.storageKey],
                           existing.state.isTerminal,
@@ -910,7 +914,8 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
                         lastVerifiedAt: ts,
                         isStaleUnverified: false,
                         hostGeneration: generation,
-                        source: source
+                        source: source,
+                        verifiedStepCount: max(summary.stepCount, ws.stepIndex + 1)
                     )
                     recordLifecycleEventLocked(
                         stage: "approval-store-committed",
@@ -963,7 +968,8 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
                           rec.state.isActiveOnUi,
                           rec.state != .submitting,
                           !incomingWaitingKeys.contains(rec.identity.interactionKey) else { continue }
-                    let stepsAdvancedPastWaiting = summary.stepCount > rec.identity.stepIndex + 1
+                    let verifiedBaseline = max(rec.identity.stepIndex + 1, rec.verifiedStepCount)
+                    let stepsAdvancedPastWaiting = summary.stepCount > verifiedBaseline
                     if stepsAdvancedPastWaiting || leftWaitingOrIdle {
                         if !rec.isStaleUnverified {
                             rec.isStaleUnverified = true
@@ -1060,6 +1066,8 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
                 existing.lastVerifiedAt = ts
                 existing.isStaleUnverified = false
                 existing.hostGeneration = max(existing.hostGeneration, generation)
+                existing.source = source
+                existing.verifiedStepCount = max(existing.verifiedStepCount, max(effectiveTotal, ws.stepIndex + 1))
                 recordsByKey[identity.storageKey] = existing
             } else {
                 discoveredTotal += 1
@@ -1073,7 +1081,8 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
                     lastVerifiedAt: ts,
                     isStaleUnverified: false,
                     hostGeneration: generation,
-                    source: source
+                    source: source,
+                    verifiedStepCount: max(effectiveTotal, ws.stepIndex + 1)
                 )
                 recordLifecycleEventLocked(
                     stage: "waiting-decoded",
@@ -1477,8 +1486,9 @@ public final class ApprovalSyncCoordinator: @unchecked Sendable {
             let conv = conversationsByKey[conversationKey(cleanHost, rec.identity.cascadeId)]
             if let nextRetry = conv?.nextRetryAt, ts < nextRetry { continue }
             let isReconciling = rec.state == .reconciling || rec.state == .resultUnknown
+            let verifiedBaseline = max(rec.identity.stepIndex + 1, rec.verifiedStepCount)
             let summaryProgressedPastWaiting = conv.map {
-                $0.summaryStepCount > rec.identity.stepIndex + 1 || $0.summaryStatus == .unspecified
+                $0.summaryStepCount > verifiedBaseline || $0.summaryStatus == .unspecified
             } ?? false
             let needsVerify = isReconciling || rec.isStaleUnverified || summaryProgressedPastWaiting
                 || ts.timeIntervalSince(rec.lastVerifiedAt) >= runningPriorityVerifyStaleSeconds

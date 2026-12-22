@@ -299,7 +299,7 @@ public enum ConnectionPowerPolicy: Sendable {
                     return 1
                 }
                 return (channel == .cloudRelay || statusCode == 504) ? 2 : 1
-            case .decodingError, .interactionRejected:
+            case .decodingError, .interactionRejected, .interactionRejectedDetail:
                 return Int.max
             }
         }
