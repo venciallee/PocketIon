@@ -87,6 +87,17 @@ internal object ChatFloatingPillHysteresisPolicy {
         hasVisibleContent: Boolean,
         isVerificationMode: Boolean,
     ): Boolean = hasVisibleContent && !isVerificationMode
+
+    fun <T> effectivePill(
+        targetPill: T,
+        hysteresisDisplayedPill: T,
+        hasVisibleContent: Boolean,
+        isVerificationMode: Boolean,
+    ): T = if (!shouldDelayShow(hasVisibleContent = hasVisibleContent, isVerificationMode = isVerificationMode)) {
+        targetPill
+    } else {
+        hysteresisDisplayedPill
+    }
 }
 
 /**
