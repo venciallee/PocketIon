@@ -1281,13 +1281,13 @@ public struct AgentsHomeViewController: View {
         .contextMenu {
             Button {
                 AntigravityHaptics.selection()
-                store.toggleConversationUnread(summary.cascadeId)
+                store.toggleUnreadCascade(summary.cascadeId)
             } label: {
                 Label(lang.t("Mark as read", "标为已读"), systemImage: "envelope.open")
             }
             Button {
                 AntigravityHaptics.selection()
-                store.togglePin(summary.cascadeId)
+                store.togglePinCascade(summary.cascadeId)
             } label: {
                 Label(
                     summary.isPinned ? lang.t("Unpin", "取消置顶") : lang.t("Pin", "置顶"),
