@@ -186,9 +186,12 @@ public enum MessageEchoReconciler {
             }
             // Disjoint fresh tail slice leaping past a stale cached prefix (e.g. cached 0..<16,
             // fresh tail 272..<320): adopt the clean tail slice without introducing a middle hole.
-            if isSnapshotComplete
-                && (source == .tailPage || source == .reconnectCatchup || source == .fullSnapshot)
-                && firstIncomingIdx > lastExistingIdx + 1 {
+            if firstIncomingIdx > lastExistingIdx + 1 && (
+                source == .tailPage
+                    || source == .reconnectCatchup
+                    || (isSnapshotComplete && source == .fullSnapshot)
+                    || (source == .streamDelta && CascadeStep.hasContiguousStepRange(in: cleanIncoming))
+            ) {
                 return (cleanIncoming, lastIncomingIdx >= lastExistingIdx)
             }
             var byIdx: [Int: CascadeStep] = Dictionary(minimumCapacity: cleanExisting.count + cleanIncoming.count)

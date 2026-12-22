@@ -2586,10 +2586,15 @@ public data class CascadeStep(
             val firstExisting = canonicalExisting.first().stepIndex
             val lastExisting = canonicalExisting.last().stepIndex
 
-            // Stale-cache large-gap clean-tail adoption: e.g. stale [0, 16) + fresh authoritative tail [272, 320).
-            if (writeSemantics == StepWriteSemantics.AUTHORITATIVE_SNAPSHOT &&
-                firstIncoming > lastExisting + 1
-            ) {
+            // Stale-cache large-gap clean-tail adoption: e.g. stale [0, 16) + fresh tail [272, 320).
+            // Applies to authoritative snapshots, tail refreshes, and contiguous live-stream tail windows
+            // (>= 2 consecutive steps) while preserving single-step sparse live frames.
+            val adoptDisjointFreshTail = firstIncoming > lastExisting + 1 && (
+                writeSemantics == StepWriteSemantics.AUTHORITATIVE_SNAPSHOT ||
+                    writeSemantics == StepWriteSemantics.TAIL_REFRESH ||
+                    (writeSemantics == StepWriteSemantics.LIVE_DELTA && hasContiguousStepRange(canonicalIncoming))
+                )
+            if (adoptDisjointFreshTail) {
                 val mediaPreserved = StepMediaAttachment.preserveLocalMediaAcrossSync(canonicalExisting, canonicalIncoming)
                 val changed = mediaPreserved.mapTo(linkedSetOf()) { it.stepIndex }
                 return buildResult(mediaPreserved, changed)
