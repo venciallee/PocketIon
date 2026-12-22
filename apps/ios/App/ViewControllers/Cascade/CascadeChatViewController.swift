@@ -6453,6 +6453,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         }
 
         let previousEntriesById = self.entriesById
+        let previousReuseKindById = self.reuseKindById
         let previousIds = self.currentItemIds
 
         self.entriesById = newEntriesById
@@ -6532,16 +6533,24 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             return (anchorId, attrs.frame.minY - collectionView.contentOffset.y)
         }()
 
-        // Reconfigure only items whose equatable payload actually changed.
-        var changedExistingIds: [String] = []
-        for entry in entries {
-            if let oldEntry = previousEntriesById[entry.id], oldEntry != entry {
-                changedExistingIds.append(entry.id)
+        // Classify surviving items into disjoint `reloadItems` (when cell registration / reuseKind
+        // changed) vs `reconfigureItems` (same reuseKind, payload changed). Never pass a reuseKind-
+        // changed item to `reconfigureItems`: UIKit throws NSInternalInconsistencyException when
+        // cellProvider dequeues a different CellRegistration during in-place reconfiguration.
+        let changePlan = CollectionSnapshotChangePlan.plan(
+            newIds: newIds,
+            previousReuseKindById: previousReuseKindById,
+            newReuseKindById: newReuseKindById
+        ) { id in
+            guard let oldEntry = previousEntriesById[id],
+                  let newEntry = newEntriesById[id] else {
+                return false
             }
+            return oldEntry != newEntry
         }
-        // Short-circuit completely when neither item order/IDs nor any item payload changed:
+        // Short-circuit completely when neither item order/IDs nor any item payload/reuseKind changed:
         // prevents redundant `dataSource.apply` + UIKit layout passes during typing, pull-to-refresh, or occlusion toggles.
-        if newIds == previousIds && changedExistingIds.isEmpty {
+        if newIds == previousIds && changePlan.isEmpty {
             if didRequestExplicitScroll {
                 haltScrollDeceleration()
                 shouldPinToBottomOnLayout = true
@@ -6556,8 +6565,9 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         // without calling `dataSource.apply` or `layoutIfNeeded()`, preserving exact scroll offset
         // and active fling deceleration velocity.
         if newIds == previousIds
-            && changedExistingIds.count == 1
-            && changedExistingIds[0] == ChatTimelineEntry.historyTopStatusSlotId
+            && changePlan.reloadIds.isEmpty
+            && changePlan.reconfigureIds.count == 1
+            && changePlan.reconfigureIds[0] == ChatTimelineEntry.historyTopStatusSlotId
             && !didRequestExplicitScroll {
             if let indexPath = dataSource.indexPath(for: ChatTimelineEntry.historyTopStatusSlotId),
                let cell = collectionView.cellForItem(at: indexPath) {
@@ -6568,8 +6578,11 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             reportOcclusionIfNeeded(deferCallback: true)
             return
         }
-        if !changedExistingIds.isEmpty {
-            snapshot.reconfigureItems(changedExistingIds)
+        if !changePlan.reloadIds.isEmpty {
+            snapshot.reloadItems(changePlan.reloadIds)
+        }
+        if !changePlan.reconfigureIds.isEmpty {
+            snapshot.reconfigureItems(changePlan.reconfigureIds)
         }
 
         let didTailChange: Bool = {
@@ -6600,7 +6613,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         }
 
         var configuredIdsInApply: Set<String> = []
-        configuredIdsInApply.reserveCapacity(changedExistingIds.count)
+        configuredIdsInApply.reserveCapacity(changePlan.reconfigureIds.count + changePlan.reloadIds.count)
         activeApplyConfiguredIds = { id in configuredIdsInApply.insert(id) }
         defer { activeApplyConfiguredIds = nil }
 
@@ -6612,7 +6625,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             // Guard against UIKit coalescing `reconfigureItems` on visible cells during a
             // simultaneous structural insert/delete with `animatingDifferences: false` (e.g.
             // leaving an expanded `Worked for` header chevron stuck on `>`).
-            for itemId in changedExistingIds where !configuredIdsInApply.contains(itemId) {
+            for itemId in changePlan.reconfigureIds where !configuredIdsInApply.contains(itemId) {
                 if let indexPath = dataSource.indexPath(for: itemId),
                    let cell = collectionView.cellForItem(at: indexPath) {
                     applyContentConfiguration(to: cell, itemId: itemId)

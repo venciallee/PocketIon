@@ -1720,6 +1720,7 @@ extension TurnDiffReviewViewController {
         private var dataSource: UICollectionViewDiffableDataSource<Int, String>!
         private var rowsById: [String: TurnDiffRow] = [:]
         private var fingerprintsById: [String: Int] = [:]
+        private var reuseKindById: [String: Bool] = [:]
         private var currentIds: [String] = []
         private var currentIsDark: Bool = false
         private var isUserDrivingScroll: Bool = false
@@ -1809,7 +1810,7 @@ extension TurnDiffReviewViewController {
             nextIds.reserveCapacity(rows.count)
             var nextRowsById: [String: TurnDiffRow] = Dictionary(minimumCapacity: rows.count)
             var nextFingerprints: [String: Int] = Dictionary(minimumCapacity: rows.count)
-            var changedExistingIds: [String] = []
+            var nextReuseKinds: [String: Bool] = Dictionary(minimumCapacity: rows.count)
 
             for row in rows {
                 let id = row.id
@@ -1818,23 +1819,39 @@ extension TurnDiffReviewViewController {
                 nextIds.append(id)
                 nextRowsById[id] = row
                 nextFingerprints[id] = fp
-                if let oldFp = fingerprintsById[id], oldFp != fp {
-                    changedExistingIds.append(id)
+                nextReuseKinds[id] = row.isCodeLine
+            }
+
+            let previousFingerprints = fingerprintsById
+            let previousReuseKinds = reuseKindById
+            let changePlan = CollectionSnapshotChangePlan.plan(
+                newIds: nextIds,
+                previousReuseKindById: previousReuseKinds,
+                newReuseKindById: nextReuseKinds
+            ) { id in
+                guard let oldFp = previousFingerprints[id],
+                      let newFp = nextFingerprints[id] else {
+                    return false
                 }
+                return oldFp != newFp
             }
 
             let idsChanged = (nextIds != currentIds)
             currentIsDark = isDark
             rowsById = nextRowsById
             fingerprintsById = nextFingerprints
+            reuseKindById = nextReuseKinds
 
-            if idsChanged || !changedExistingIds.isEmpty {
+            if idsChanged || !changePlan.isEmpty {
                 currentIds = nextIds
                 var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
                 snapshot.appendSections([0])
                 snapshot.appendItems(nextIds, toSection: 0)
-                if !changedExistingIds.isEmpty {
-                    snapshot.reconfigureItems(changedExistingIds)
+                if !changePlan.reloadIds.isEmpty {
+                    snapshot.reloadItems(changePlan.reloadIds)
+                }
+                if !changePlan.reconfigureIds.isEmpty {
+                    snapshot.reconfigureItems(changePlan.reconfigureIds)
                 }
                 dataSource.apply(snapshot, animatingDifferences: false)
             }
