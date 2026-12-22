@@ -287,15 +287,14 @@ class ApprovalStepIdentityTest {
     }
 
     @Test
-    fun aRecentReadOfTheShownRequestNeedsNoFurtherCheck() = runTest {
-        listOf(permissionStep("read"), waitingStep(stepIndex = 3)).forEach { shown ->
-            withConnectedCoordinator { coordinator, writes ->
-                seedShownAndRead(coordinator, shown = shown, readFromHost = listOf(shown))
+    fun aRecentReadOfTheShownCommandNeedsNoFurtherCheck() = runTest {
+        val shown = waitingStep(stepIndex = 3)
+        withConnectedCoordinator { coordinator, writes ->
+            seedShownAndRead(coordinator, shown = shown, readFromHost = listOf(shown))
 
-                coordinator.allowShown(shown)
+            coordinator.allowShown(shown)
 
-                assertEquals(1, writes.value)
-            }
+            assertEquals(1, writes.value)
         }
     }
 
@@ -379,6 +378,97 @@ class ApprovalStepIdentityTest {
             coordinator.allow(shown)
             list()
             assertFailsWith<AntigravityRpcError> { coordinator.allow(shown) }
+
+            assertEquals(1, writes.value)
+        }
+    }
+
+    /** The chat read the request a moment ago, but the host does not compare files, so it has to be asked again. */
+    @Test
+    fun aRecentReadDoesNotConfirmAFile() = runTest {
+        listOf(null, "subagent-1").forEach { asker ->
+            val shown = fileStep("file:///demo/a.txt", asker)
+            withConnectedCoordinator(liveStep = fileStep("file:///demo/b.txt", asker)) { coordinator, writes ->
+                if (asker == null) {
+                    seedShownAndRead(coordinator, shown, readFromHost = listOf(shown))
+                } else {
+                    seedStaleCopy(coordinator, stale = shown, listed = shown)
+                }
+
+                assertFailsWith<AntigravityRpcError> { coordinator.allow(shown) }
+
+                assertEquals(0, writes.value, "asked by: $asker")
+            }
+        }
+    }
+
+    /** The finger was already on its way when the sync put another request under it. */
+    @Test
+    fun aRequestThatTheSyncReplacedIsNotAllowedAtOnce() = runTest {
+        listOf(
+            fileStep("file:///demo/a.txt") to fileStep("file:///demo/b.txt"),
+            fileStep("file:///demo/a.txt", "subagent-1") to fileStep("file:///demo/b.txt", "subagent-1"),
+            waitingStep(stepIndex = 5) to waitingStep(stepIndex = 5, command = "make clean"),
+        ).map { (shown, waitingNow) ->
+            launch {
+                withConnectedCoordinator(liveStep = waitingNow) { coordinator, writes ->
+                    seedStaleCopy(coordinator, stale = shown, listed = shown)
+                    seedStaleCopy(coordinator, stale = waitingNow, listed = waitingNow)
+
+                    assertFailsWith<AntigravityRpcError> { coordinator.allow(waitingNow) }
+                    assertEquals(0, writes.value, "${waitingNow.effectiveRequestedInteraction}")
+
+                    delay(AntigravityCoreCoordinator.UNREAD_REQUEST_HOLD_MS)
+                    coordinator.allow(waitingNow)
+                    assertEquals(1, writes.value)
+                }
+            }
+        }.joinAll()
+    }
+
+    /** The conversation list replaces the requests of subagents too, and other conversations change meanwhile. */
+    @Test
+    fun aSubagentsRequestThatTheListReplacedIsNotAllowedAtOnce() = runTest {
+        val shown = fileStep("file:///demo/a.txt", "subagent-1")
+        val waitingNow = fileStep("file:///demo/b.txt", "subagent-1")
+        withConnectedCoordinator(liveStep = waitingNow) { coordinator, writes ->
+            listOf(shown, waitingNow).forEach { step ->
+                val listed = summary(stepCount = 6, waiting = listOf(step))
+                coordinator.conversationSyncStore.updateSummaries { listOf(listed) }
+                coordinator.chatStore.syncSubagentWaitingStepsFromSummaries(listOf(listed))
+                coordinator.chatStore.applyLiveSteps("another-conversation", listOf(step.copy(cascadeId = "another-conversation", sourceCascadeId = null)))
+            }
+
+            assertFailsWith<AntigravityRpcError> { coordinator.allow(waitingNow) }
+
+            assertEquals(0, writes.value)
+        }
+    }
+
+    /** The list can lack the owner of a conversation, but the decision still goes to the connected host. */
+    @Test
+    fun aFileCanBeAllowedWhenTheListDoesNotNameTheHost() = runTest {
+        val shown = fileStep("file:///demo/a.txt")
+        listOf(shown to 1, fileStep("file:///demo/b.txt") to 0).forEach { (live, expectedWrites) ->
+            withConnectedCoordinator(liveStep = live) { coordinator, writes ->
+                val listed = summary(stepCount = 6, waiting = listOf(shown)).copy(originInstanceUuid = null)
+                coordinator.conversationSyncStore.updateSummaries { listOf(listed) }
+
+                val result = runCatching { coordinator.allow(shown) }
+
+                assertEquals(expectedWrites, writes.value, "${result.exceptionOrNull()}")
+            }
+        }
+    }
+
+    @Test
+    fun theSameRequestReadAgainCanBeAllowedAtOnce() = runTest {
+        val shown = fileStep("file:///demo/a.txt")
+        withConnectedCoordinator(liveStep = shown) { coordinator, writes ->
+            seedStaleCopy(coordinator, stale = shown, listed = shown)
+            seedStaleCopy(coordinator, stale = shown.copy(toolSummary = "Read again"), listed = shown)
+
+            coordinator.allow(shown)
 
             assertEquals(1, writes.value)
         }

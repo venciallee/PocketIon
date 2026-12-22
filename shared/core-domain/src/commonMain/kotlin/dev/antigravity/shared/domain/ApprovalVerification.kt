@@ -2,6 +2,7 @@ package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 
@@ -46,6 +47,13 @@ internal fun CascadeStep.knownWorkingDirectory(): String? =
 
 internal fun CascadeStep.hasProposedCommand(): Boolean =
     !effectiveRequestedInteraction?.runCommand?.proposedCommandLine.isNullOrBlank() || !runCommand?.commandLine.isNullOrBlank()
+
+/** Whether the host itself refuses an Allow for this request once it waits for another: it is sent what was shown. */
+internal fun CascadeStep.isComparedByHost(): Boolean = when (effectiveRequestedInteraction?.kind) {
+    RequestedInteraction.MemberKind.RUN_COMMAND -> hasProposedCommand()
+    RequestedInteraction.MemberKind.ASK_QUESTION, RequestedInteraction.MemberKind.ELICITATION -> true
+    else -> false
+}
 
 internal fun CascadeStep.hasDefinitiveApprovalState(): Boolean =
     isWaitingForUser || status == CortexStepStatus.DONE ||

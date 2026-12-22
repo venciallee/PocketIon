@@ -8995,9 +8995,14 @@ public class AntigravityCoreCoordinator(
         if (index !in 0 until Int.MAX_VALUE || sourceCascadeId.isBlank()) return@withContext null
         val client = connectionStore.activeClient() ?: return@withContext null
         val pending = pendingChecks.value[cascadeId]
-        val owner = origin?.takeIf { it.isNotBlank() }
-        if (!isCloud && client.channel == RemoteConnectionChannel.CLOUD_RELAY && owner == null) return@withContext null
-        if (pending != null && (pending.host != owner || pending.cloud != isCloud ||
+        val namedOwner = origin?.takeIf { it.isNotBlank() }
+        // Without a named owner a decision goes to the pinned or connected host, so that is the one to ask.
+        val owner = namedOwner ?: if (!isCloud && client.channel == RemoteConnectionChannel.CLOUD_RELAY) {
+            client.pinnedInstanceForCascade(sourceCascadeId) ?: client.currentResolvedInstanceUuid() ?: return@withContext null
+        } else {
+            null
+        }
+        if (pending != null && (pending.host != namedOwner || pending.cloud != isCloud ||
                 pending.step.effectiveApprovalTargetCascadeId != sourceCascadeId ||
                 (pending.step.sourceStepIndex ?: pending.step.stepIndex) != index)
         ) return@withContext null
@@ -9066,7 +9071,7 @@ public class AntigravityCoreCoordinator(
         val live = fetchedSteps.singleOrNull { it.stepIndex == index && it.cascadeId == sourceCascadeId }
             ?: return@withContext null
         if (connectionStore.activeClient() !== client || !live.hasDefinitiveApprovalState()) return@withContext null
-        lastWaitingStepRead.value = WaitingStepRead(owner, live, currentTimeMillis()).takeIf { live.isWaitingForUser }
+        lastWaitingStepRead.value = WaitingStepRead(namedOwner, live, currentTimeMillis()).takeIf { live.isWaitingForUser }
         if (pending != null) {
             if (pendingChecks.value[cascadeId] !== pending || !pending.step.sameApprovalSlot(live)) return@withContext null
             val summary = syncState.value.summaries.firstOrNull { it.cascadeId == cascadeId }
@@ -9243,7 +9248,7 @@ public class AntigravityCoreCoordinator(
     private fun showCurrentRequest(cascadeId: String, current: CascadeStep) {
         if (!current.isWaitingForUser) return
         val reference = ApprovalRequestReference.of(current)
-        lastUnreadRequest.value = UnreadRequest(cascadeId, reference, currentTimeMillis())
+        chatStore.unreadApprovalRequest.remember(cascadeId, current)
         fun refreshed(copies: List<CascadeStep>) = copies.map { copy ->
             if (!reference.waitsAtSameStepAs(copy)) {
                 copy
@@ -9271,16 +9276,6 @@ public class AntigravityCoreCoordinator(
         }
     }
 
-    /** A request that replaced another one on the screen, under the finger that decided about the old one. */
-    private class UnreadRequest(val cascadeId: String, val request: ApprovalRequestReference, val sinceEpochMs: Long)
-
-    private val lastUnreadRequest = MutableStateFlow<UnreadRequest?>(null)
-
-    private fun hasJustReplacedAnother(cascadeId: String, step: CascadeStep): Boolean = lastUnreadRequest.value?.let {
-        it.cascadeId == cascadeId && it.request.waitsAtSameStepAs(step) &&
-            currentTimeMillis() - it.sinceEpochMs in 0L until UNREAD_REQUEST_HOLD_MS
-    } == true
-
     /** Every copy on this device of the steps that wait in the conversation. */
     private fun knownStepsOf(cascadeId: String, summary: CascadeSummary?): List<CascadeStep> {
         val chat = chatStore.state.value
@@ -9291,17 +9286,10 @@ public class AntigravityCoreCoordinator(
 
     /**
      * Whether an Allow given outside the app needs an answer from the host that the later check does not ask
-     * for: it leaves out subagents and weak links. The host compares a command it is sent, but nothing else.
+     * for, because it leaves out weak links.
      */
-    private suspend fun onlyTheHostCanConfirm(shown: CascadeStep, origin: String?): Boolean {
-        val isComparedByHost = when (shown.effectiveRequestedInteraction?.kind) {
-            RequestedInteraction.MemberKind.RUN_COMMAND -> shown.hasProposedCommand()
-            RequestedInteraction.MemberKind.ASK_QUESTION, RequestedInteraction.MemberKind.ELICITATION -> true
-            else -> false
-        }
-        val client = connectionStore.activeClient() ?: return false
-        return !isComparedByHost && (shown.isSubagentWaitingStep || client.isWeakNetworkLink(origin))
-    }
+    private suspend fun onlyTheHostCanConfirm(shown: CascadeStep, origin: String?): Boolean =
+        !shown.isComparedByHost() && connectionStore.activeClient()?.isWeakNetworkLink(origin) == true
 
     /** Whether anything already read from the host shows something else at the step of [expected]. */
     private fun knowsAnotherRequest(
@@ -9511,7 +9499,7 @@ public class AntigravityCoreCoordinator(
                     val isQuestionOrElicitation = expectedKind == RequestedInteraction.MemberKind.ASK_QUESTION ||
                         expectedKind == RequestedInteraction.MemberKind.ELICITATION
                     if (!isRejectDecision && !isQuestionOrElicitation && expectedStepBeforeRefresh != null &&
-                        hasJustReplacedAnother(targetCid, expectedStepBeforeRefresh)
+                        chatStore.unreadApprovalRequest.covers(targetCid, expectedStepBeforeRefresh)
                     ) {
                         throw AntigravityRpcError.InteractionRejected("The request has just changed. Read it, then tap Allow again.")
                     }
@@ -9613,17 +9601,20 @@ public class AntigravityCoreCoordinator(
                         }
                     } else if (!isRejectDecision && !isQuestionOrElicitation &&
                         expectedStepBeforeRefresh != null &&
-                        (!expectedStepBeforeRefresh.isSubagentWaitingStep || mayHaveChanged)
+                        (!expectedStepBeforeRefresh.isSubagentWaitingStep || mayHaveChanged || !expectedStepBeforeRefresh.isComparedByHost())
                     ) {
+                        // A recent read is only enough where the host would notice that its request has changed since.
                         val isFreshlyVerified = !mayHaveChanged && (
-                            isLiveStreamFresh ||
-                                (isWeakLink && expectedStepBeforeRefresh.effectiveRequestedInteraction != null) ||
-                                approvalSyncCoordinator.isStepFreshlyVerified(
-                                    hostId = approvalHostId,
-                                    cascadeId = targetCid,
-                                    stepIndex = resolvedStepIndex,
-                                    maxAgeMs = freshLiveWindowMs,
-                                )
+                            (isWeakLink && expectedStepBeforeRefresh.effectiveRequestedInteraction != null) ||
+                                expectedStepBeforeRefresh.isComparedByHost() && (
+                                    isLiveStreamFresh ||
+                                        approvalSyncCoordinator.isStepFreshlyVerified(
+                                            hostId = approvalHostId,
+                                            cascadeId = targetCid,
+                                            stepIndex = resolvedStepIndex,
+                                            maxAgeMs = freshLiveWindowMs,
+                                        )
+                                    )
                             )
                         if (!isFreshlyVerified) {
                             // The host compares the command it is sent, so only a decision that carries the

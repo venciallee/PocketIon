@@ -382,7 +382,7 @@ public final class AntigravitySessionStore {
             }
         }
     }
-    private static func sameStepArrayBuffer(_ lhs: [CascadeStep]?, _ rhs: [CascadeStep]?) -> Bool {
+    static func sameStepArrayBuffer(_ lhs: [CascadeStep]?, _ rhs: [CascadeStep]?) -> Bool {
         switch (lhs, rhs) {
         case (nil, nil): return true
         case (nil, _), (_, nil): return false
@@ -404,6 +404,7 @@ public final class AntigravitySessionStore {
             if lastObservedRawStreamingCascadeId == activeCascadeId || streamingIdleGraceCascadeId != nil {
                 reconcileStreamingIdleHysteresis()
             }
+            noteReplacedRequest(before: oldValue[activeCascadeId], after: stepsByCascadeId[activeCascadeId])
             guard !isApplyingPrecomputedSteps else { return }
             // O(1) Copy-on-Write buffer-identity diff across stored conversations:
             // detects ANY mid-array mutation regardless of list size (39/40/41, 63/64/65, 218, 1000+)
@@ -474,7 +475,14 @@ public final class AntigravitySessionStore {
     }
     /// Monotonic revision per cascade bumped whenever precomputed `displayItems` are updated.
     public internal(set) var displayItemsRevisionByCascadeId: [String: UInt64] = [:]
-    public var pendingSubagentWaitingStepsByCascadeId: [String: [CascadeStep]] = [:]
+    public var pendingSubagentWaitingStepsByCascadeId: [String: [CascadeStep]] = [:] {
+        didSet {
+            noteReplacedRequest(
+                before: oldValue[activeCascadeId],
+                after: pendingSubagentWaitingStepsByCascadeId[activeCascadeId]
+            )
+        }
+    }
     /// Approval interaction keys currently submitting (`"\(cascadeId)|\(step.waitingInteractionKey)"`).
     internal var pendingApprovalChecks: [String: PendingApprovalCheck] = [:]
     @ObservationIgnored internal var checkingApprovalIDs = Set<UUID>()
@@ -2507,7 +2515,7 @@ public final class AntigravitySessionStore {
     internal var stepCacheSoftTtlSeconds: TimeInterval = 120.0
     @ObservationIgnored internal var pendingOptimisticTurnsByCascadeId: [String: [PendingOptimisticUserTurn]] = [:]
     @ObservationIgnored internal var confirmedServerStepsByCascadeId: [String: [CascadeStep]] = [:]
-    @ObservationIgnored internal var lastUnreadRequest: UnreadRequest?
+    @ObservationIgnored internal var unreadRequests: [UnreadRequest] = []
     @ObservationIgnored internal var confirmedMessageMappingsByCascadeId: [String: [String: ConfirmedMessageMapping]] = [:]
     @ObservationIgnored internal var inFlightClientMessageIds: Set<String> = []
     @ObservationIgnored internal var nextSendSequence: Int64 = 0

@@ -4114,8 +4114,10 @@ extension AntigravitySessionStore {
 
         let approvalKey = Self.approvalStateKey(cascadeId: cid, step: targetStep)
         guard !submittingApprovalKeys.contains(approvalKey) else { return }
-        // The card still says that the request changed and has to be read again.
-        guard !allowsUnreadRequest(decision, step: targetStep, cascadeId: cid) else { return }
+        guard !allowsUnreadRequest(decision, step: targetStep, cascadeId: cid) else {
+            approvalFailureByKey[approvalKey] = "The request has just changed. Read it, then tap Allow again."
+            return
+        }
 
         let previousSummary = summaries.first(where: { $0.cascadeId == cid })
         let effectiveWorkspaceUri = previousSummary?.workspaceUri ?? selectedWorkspaceUri

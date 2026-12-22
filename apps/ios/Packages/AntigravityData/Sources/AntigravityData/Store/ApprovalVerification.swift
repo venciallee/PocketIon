@@ -238,7 +238,7 @@ extension AntigravitySessionStore {
     func showCurrentRequest(_ current: CascadeStep, cascadeId cid: String) {
         guard current.isWaitingForUser else { return }
         let reference = ApprovalRequestReference(step: current)
-        lastUnreadRequest = UnreadRequest(cascadeId: cid, request: reference, since: Date())
+        rememberUnreadRequest(reference, cascadeId: cid)
         func refreshed(_ copies: [CascadeStep]) -> [CascadeStep] {
             copies.map { copy in
                 guard reference.waitsAtSameStep(as: copy) else { return copy }
@@ -265,11 +265,41 @@ extension AntigravitySessionStore {
         let cascadeId: String
         let request: ApprovalRequestReference
         let since: Date
+
+        func isUnread(at now: Date) -> Bool {
+            (0..<AntigravitySessionStore.unreadRequestHold).contains(now.timeIntervalSince(since))
+        }
     }
 
     /// How long, in seconds, an Allow is held off a request that replaced another one, so a double tap can't
     /// reach it.
-    static let unreadRequestHold: TimeInterval = 1
+    nonisolated static let unreadRequestHold: TimeInterval = 1
+
+    /// The agent stops at a waiting step, so it is near the end. This runs on the main thread for every streamed
+    /// frame, and looking at every step of a long conversation there would make scrolling stutter.
+    private static let stepsThatMayWait = 100
+
+    /// Remembers when a sync puts another request in the open chat under the finger that decides about the old one.
+    func noteReplacedRequest(before: [CascadeStep]?, after: [CascadeStep]?) {
+        guard let before, let after, !Self.sameStepArrayBuffer(before, after) else { return }
+        let shown = before.suffix(Self.stepsThatMayWait).filter(\.isWaitingForUser)
+        guard !shown.isEmpty else { return }
+        for step in after.suffix(Self.stepsThatMayWait) where step.isWaitingForUser {
+            let isReplacement = shown.contains { old in
+                old.stepIndex == step.stepIndex && old != step
+                    && ApprovalRequestReference(step: old).isContradicted(by: step)
+            }
+            if isReplacement {
+                rememberUnreadRequest(ApprovalRequestReference(step: step), cascadeId: activeCascadeId)
+            }
+        }
+    }
+
+    private func rememberUnreadRequest(_ request: ApprovalRequestReference, cascadeId: String) {
+        let now = Date()
+        unreadRequests = unreadRequests.filter { $0.isUnread(at: now) }
+            + [UnreadRequest(cascadeId: cascadeId, request: request, since: now)]
+    }
 
     /// Whether `decision` would allow a request that nobody can have read yet.
     func allowsUnreadRequest(_ decision: InteractionDecision, step: CascadeStep, cascadeId: String) -> Bool {
@@ -280,9 +310,10 @@ extension AntigravitySessionStore {
     }
 
     private func hasJustReplacedAnother(_ step: CascadeStep, cascadeId: String) -> Bool {
-        guard let unread = lastUnreadRequest, unread.cascadeId == cascadeId else { return false }
-        return (0..<Self.unreadRequestHold).contains(Date().timeIntervalSince(unread.since))
-            && unread.request.waitsAtSameStep(as: step)
+        let now = Date()
+        return unreadRequests.contains {
+            $0.cascadeId == cascadeId && $0.isUnread(at: now) && $0.request.waitsAtSameStep(as: step)
+        }
     }
 
     /// The host settled `step` or waits for something else there, so what is shown has to be read again.

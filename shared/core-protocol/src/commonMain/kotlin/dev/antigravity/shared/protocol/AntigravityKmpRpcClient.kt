@@ -1116,7 +1116,7 @@ public class AntigravityKmpRpcClient(
      * `(account, channel, stableHostIdentity, cascadeOwnership)`.
      * Never clears or drops ownership solely because the host is currently in cooldown or offline.
      */
-    internal suspend fun pinnedInstanceForCascade(cascadeId: String): String? =
+    public suspend fun pinnedInstanceForCascade(cascadeId: String): String? =
         pinnedInstancePinForCascade(cascadeId)?.instanceUuid?.takeIf { it.isNotBlank() }
 
     private fun extractServerCascadeId(res: JsonObject): String? {

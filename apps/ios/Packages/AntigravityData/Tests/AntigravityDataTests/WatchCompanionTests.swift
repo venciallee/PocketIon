@@ -2146,6 +2146,43 @@ final class WatchCompanionTests: XCTestCase {
         XCTAssertTrue(denied)
     }
 
+    /// The finger was already on its way when the sync put another request under it.
+    @MainActor
+    func testARequestThatTheSyncReplacedIsNotAllowedAtOnce() async {
+        for asker in [nil, "subagent-1"] as [String?] {
+            func step(_ file: String) -> CascadeStep {
+                Self.requestStep(Self.fileRequest("file:///workspace/app/\(file)"), askedBy: asker)
+            }
+            let engine = WatchSyncTestKmpEngineDouble()
+            await engine.configure(summaries: [], stepsByCascadeId: [:])
+            let store = AntigravitySessionStore.makeLiveStore()
+            store.kmpEngine = engine
+            store.hasPairedBackend = true
+            store.isLiveBackendConnected = true
+            store.activeCascadeId = Self.notificationCascadeId
+            func sync(_ step: CascadeStep) {
+                if asker == nil {
+                    store.stepsByCascadeId = [Self.notificationCascadeId: [step]]
+                } else {
+                    store.pendingSubagentWaitingStepsByCascadeId = [Self.notificationCascadeId: [step]]
+                }
+            }
+            sync(step("a.txt"))
+            sync(step("b.txt"))
+            let current = step("b.txt")
+
+            store.resolveWaitingStep(stepIndex: 3, decision: .allowOnce, stepOverride: current)
+
+            let key = AntigravitySessionStore.approvalStateKey(cascadeId: Self.notificationCascadeId, step: current)
+            XCTAssertFalse(store.submittingApprovalKeys.contains(key))
+            XCTAssertTrue(store.approvalFailureByKey[key]?.contains("changed") == true, "The card has to say why")
+
+            try? await Task.sleep(for: .seconds(AntigravitySessionStore.unreadRequestHold))
+            store.resolveWaitingStep(stepIndex: 3, decision: .allowOnce, stepOverride: current)
+            XCTAssertTrue(store.submittingApprovalKeys.contains(key))
+        }
+    }
+
     /// Some hosts ask for a tool without naming it; then only the call itself does.
     func testToolsTheRequestDoesNotNameAreToldApart() {
         func call(_ tool: String) -> CascadeStep {
