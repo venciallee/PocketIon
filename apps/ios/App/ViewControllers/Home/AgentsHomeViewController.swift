@@ -77,15 +77,32 @@ public struct AgentsHomeViewController: View {
     /// Isolated per-keystroke Home draft & autocomplete state so typing/deleting in the composer
     /// never invalidates `AgentsHomeViewController.body`, the top bar, or the project selector bar.
     @State private var draftState: HomeDraftUIState
-    @State private var isBatchApproving: Bool = false
-    @State private var approvingCascadeIds: Set<String> = []
-    @State private var failedApprovalReasonsByCascadeId: [String: String] = [:]
-    @State private var batchApprovalTask: Task<Void, Never>? = nil
+    /// What the lists show while `Approve all` or `Mark all read` is at work.
+    @State private var presentation = HomeListPresentation()
 
-    private struct HomeCanvasLayoutKey: Equatable {
-        let hasNeedsYou: Bool
-        let hasUnread: Bool
-        let hasRunning: Bool
+    /// The three lists for one pass of `body`. The store's lists (`live…`) give the numbers; the rows on
+    /// screen can stay a moment longer, until they leave together after `Approve all` or `Mark all read`.
+    private struct HomeListsSnapshot {
+        let waiting: [CascadeSummary]
+        let liveWaiting: [CascadeSummary]
+        let unread: [CascadeSummary]
+        let liveUnread: [CascadeSummary]
+        let isUnreadRead: Bool
+        let running: [CascadeSummary]
+        let liveRunning: [CascadeSummary]
+        let budget: HomeSectionRowBudget
+        let count: Int
+        let layoutKey: HomeListsLayoutKey
+    }
+
+    /// Everything that changes the height of the lists. Only a change here folds or opens them.
+    private struct HomeListsLayoutKey: Equatable {
+        let waiting: [String]
+        let unread: [String]
+        let running: [String]
+        let hasMoreWaiting: Bool
+        let hasMoreUnread: Bool
+        let hasMoreRunning: Bool
     }
 
     private enum HomeModalSheet: String, Identifiable {
@@ -200,8 +217,8 @@ public struct AgentsHomeViewController: View {
         }
     }
 
-    private func approvalActionPreviewText(for summary: CascadeSummary) -> String {
-        guard let item = store.buildBatchApprovalItems(for: [summary]).first else {
+    private func approvalActionPreviewText(for summary: CascadeSummary, item: BatchApprovalItem?) -> String {
+        guard let item else {
             return lang.t("Review request", "查看请求")
         }
         if item.isQuestionOnly { return lang.t("Answer a question", "回答问题") }
@@ -216,25 +233,42 @@ public struct AgentsHomeViewController: View {
         return item.riskLevel == .high ? action + lang.t(" · risky", " · 高风险") : action
     }
 
-    private func approvalSubtitleText(for summary: CascadeSummary) -> String {
+    private func approvalSubtitleText(
+        for summary: CascadeSummary,
+        item: BatchApprovalItem?,
+        failureReason: String?
+    ) -> String {
         if !store.isSummaryHostOnline(summary) {
             return lang.t("Host offline", "主机离线")
         }
         if store.approvalNeedsCheck(summary.cascadeId) {
             return lang.t("Approval unconfirmed", "审批结果待核对")
         }
-        if let failureReason = failedApprovalReasonsByCascadeId[summary.cascadeId] {
+        if let failureReason {
             return lang.t("Failed · \(failureReason)", "失败 · \(failureReason)")
         }
         let isUnverified = store.approvalSyncCoordinator
             .activePendingApprovals(cascadeId: summary.cascadeId)
             .contains(where: \.isStaleUnverified)
-        let action = approvalActionPreviewText(for: summary)
+        let action = approvalActionPreviewText(for: summary, item: item)
         if isUnverified {
             return lang.t("\(action) · Verifying status", "\(action) · 状态待确认")
         }
         let rel = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
         return rel.isEmpty ? action : "\(action) · \(rel)"
+    }
+
+    /// Mark, words and tone of a waiting row.
+    private func approvalPicture(for summary: CascadeSummary, failureReason: String? = nil) -> HomeApprovalPicture {
+        let item = store.buildBatchApprovalItems(for: [summary]).first
+        return HomeApprovalPicture(
+            summary: summary,
+            symbolName: approvalBadgeSymbol(for: summary),
+            subtitle: approvalSubtitleText(for: summary, item: item, failureReason: failureReason),
+            isRisky: item?.riskLevel == .high
+                && item?.isQuestionOnly == false
+                && !store.approvalNeedsCheck(summary.cascadeId)
+        )
     }
 
     /// True only when at least one failed-send conversation is actually visible in the drawer
@@ -387,31 +421,11 @@ public struct AgentsHomeViewController: View {
                 ?? (store.isVerificationMode ? "ledger-svc" : AntigravityCloudDetector.noProjectDisplayName)
         }()
         let isAutocompleteOpen = draftState.isAutocompletePopupVisible
-        let pendingApprovals = waitingApprovalConversations
-        let unreadConversations = unreadHomeConversations
-        let runningConversations = runningHomeConversations
-        let activeHomeListCount =
-            (pendingApprovals.isEmpty ? 0 : 1)
-            + (unreadConversations.isEmpty ? 0 : 1)
-            + (runningConversations.isEmpty ? 0 : 1)
-        let hasActiveHomeCards = activeHomeListCount > 0
-        let rowBudget = HomeSectionRowBudget.allocate(
-            needsYouCount: pendingApprovals.count,
-            unreadCount: unreadConversations.count,
-            runningCount: runningConversations.count
-        )
-        let homeLayoutKey = HomeCanvasLayoutKey(
-            hasNeedsYou: !pendingApprovals.isEmpty,
-            hasUnread: !unreadConversations.isEmpty,
-            hasRunning: !runningConversations.isEmpty
-        )
-        let homeSectionTransition: AnyTransition = reduceMotion
-            ? .opacity
-            : .opacity.combined(with: .scale(scale: 0.98, anchor: .top))
+        let lists = homeListsSnapshot
 
         VStack(spacing: 0) {
             topNavigationBar
-                .padding(.horizontal, PocketIonSpacing.s14)
+                .padding(.horizontal, HomeListMetrics.edge)
                 .padding(.top, PocketIonSpacing.s8)
                 .padding(.bottom, PocketIonSpacing.s6)
                 .antigravityTopChromeBackdrop(fadeHeight: 0)
@@ -431,50 +445,8 @@ public struct AgentsHomeViewController: View {
                     VStack(spacing: PocketIonSpacing.s16) {
                         homeStatusBanners
 
-                        if activeHomeListCount >= 2 {
-                            compactHomeGreeting(
-                                waitingCount: pendingApprovals.count,
-                                unreadCount: unreadConversations.count,
-                                runningCount: runningConversations.count
-                            )
-                            .padding(.top, PocketIonSpacing.s6)
-                            .transition(.opacity)
-                        } else {
-                            VStack(spacing: 0) {
-                                // Follow the scroll viewport without feeding keyboard motion back into Home state.
-                                if !hasActiveHomeCards {
-                                    Color.clear
-                                        .containerRelativeFrame(.vertical) { height, _ in
-                                            max(48, (height - 200) * 0.42)
-                                        }
-                                        .allowsHitTesting(false)
-                                }
-                                verticalBrandHero
-                                    .padding(.top, hasActiveHomeCards ? PocketIonSpacing.s20 : 0)
-                            }
-                            .padding(.bottom, hasActiveHomeCards ? PocketIonSpacing.s8 : PocketIonSpacing.s24)
-                            .transition(.opacity)
-                        }
-
-                        if !pendingApprovals.isEmpty {
-                            homeNeedsYouSection(pendingApprovals, rowLimit: rowBudget.needsYouLimit)
-                                .transition(homeSectionTransition)
-                        }
-
-                        if !unreadConversations.isEmpty {
-                            homeUnreadSection(unreadConversations, rowLimit: rowBudget.unreadLimit)
-                                .transition(homeSectionTransition)
-                        }
-
-                        if !runningConversations.isEmpty {
-                            homeRunningSection(runningConversations, rowLimit: rowBudget.runningLimit)
-                                .transition(homeSectionTransition)
-                        }
+                        homeGreetingAndLists(lists)
                     }
-                    .animation(
-                        store.isVerificationMode ? nil : AntigravityMotion.expandHeight(reduceMotion: reduceMotion),
-                        value: homeLayoutKey
-                    )
                     .padding(.horizontal, PocketIonSpacing.s16)
                     .padding(.bottom, PocketIonSpacing.s16)
                     .antigravityReadableContentWidth()
@@ -560,7 +532,6 @@ public struct AgentsHomeViewController: View {
                             activeHomeSheet = .branchPicker
                         }
                     )
-                    .padding(.horizontal, PocketIonSpacing.s2)
                     .padding(.top, PocketIonSpacing.s8)
                 }
 
@@ -572,7 +543,7 @@ public struct AgentsHomeViewController: View {
                     language: lang
                 )
             }
-            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.horizontal, HomeListMetrics.edge)
             .padding(.top, PocketIonSpacing.s2)
             .padding(.bottom, PocketIonSpacing.s8)
             .antigravityReadableContentWidth()
@@ -591,6 +562,11 @@ public struct AgentsHomeViewController: View {
                 }
             }
         }
+        .task { await presentation.becomeSettled() }
+        .onChange(of: lists.liveUnread.isEmpty) { _, isEmpty in
+            // Undo, or a new reply while the dots go out.
+            if !isEmpty { presentation.endReadEarly() }
+        }
         .onChange(of: store.selectedHostScope) { _, _ in
             if activeHomeSheet == .pendingApprovals
                 || activeHomeSheet == .unreadConversations
@@ -599,8 +575,7 @@ public struct AgentsHomeViewController: View {
             }
             // Clear transient approval UI state from the previous host scope so Host A's rows/errors
             // never bleed into Host B.
-            failedApprovalReasonsByCascadeId.removeAll()
-            approvingCascadeIds.removeAll()
+            presentation.hostChanged()
             // Live `store.selectHostScope(_:)` already reconciles the selected project synchronously;
             // avoid running a duplicate `UserDefaults` decode & project scan on the same frame.
             if !usesLiveStoreData {
@@ -745,8 +720,7 @@ public struct AgentsHomeViewController: View {
             }
         }
         .onDisappear {
-            batchApprovalTask?.cancel()
-            batchApprovalTask = nil
+            presentation.viewDisappeared()
             store.stopPeriodicRepoBranchRefresh()
         }
     }
@@ -839,12 +813,13 @@ public struct AgentsHomeViewController: View {
                 }
             } label: {
                 PocketIonGroupedCard {
-                    PocketIonListRow(
-                        leading: .statusDot(slot: .ionBlue, diameter: 8),
+                    HomeListRow(
                         title: lang.t("Offline Demo · Sample data", "离线演示模式 · 本地示例数据"),
-                        trailingValue: lang.t("Pair Host", "配对主机"),
-                        showsChevron: true
-                    )
+                        time: lang.t("Pair Host", "配对主机"),
+                        minHeight: HomeListMetrics.moreRowHeight
+                    ) {
+                        HomeDotMark(color: PocketIonAccentSlot.ionBlue.swatchColor)
+                    }
                 }
             }
             .buttonStyle(.plain)
@@ -860,32 +835,108 @@ public struct AgentsHomeViewController: View {
         }
     }
 
-    private var verticalBrandHero: some View {
-        VStack(spacing: PocketIonSpacing.s14) {
-            AntigravityBrandVectorBadge(size: 52, cornerRadius: 12)
-
-            VStack(spacing: PocketIonSpacing.s6) {
-                Text(homeGreetingEyebrow)
-                    .pocketIonFont(.subhead, maxPointSize: 18)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .multilineTextAlignment(.center)
-                    .accessibilityIdentifier(PocketIonAccessibilityID.Home.heroSubtitle)
-
-                Text(lang.t("I’m PocketIon, your Personal Dev Agent.", "我是 PocketIon，你的个人助理。"))
-                    .font(.system(size: 27, weight: .bold))
-                    .tracking(-0.4)
-                    .lineSpacing(3)
-                    .multilineTextAlignment(.center)
-                    .minimumScaleFactor(0.76)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .accessibilityIdentifier(PocketIonAccessibilityID.Home.heroGreeting)
-            }
-            .padding(.horizontal, PocketIonSpacing.s12)
-        }
-        .frame(maxWidth: .infinity)
+    private var homeListsSnapshot: HomeListsSnapshot {
+        let liveWaiting = waitingApprovalConversations
+        let liveUnread = unreadHomeConversations
+        let liveRunning = runningHomeConversations
+        let isUnreadRead = liveUnread.isEmpty && !presentation.heldUnread.isEmpty
+        let waiting = presentation.displayedWaiting(liveWaiting)
+        let unread = isUnreadRead ? presentation.heldUnread : liveUnread
+        let running = presentation.displayedRunning(liveRunning)
+        let budget = HomeSectionRowBudget.allocate(
+            needsYouCount: waiting.count,
+            unreadCount: unread.count,
+            runningCount: running.count
+        )
+        return HomeListsSnapshot(
+            waiting: waiting,
+            liveWaiting: liveWaiting,
+            unread: unread,
+            liveUnread: liveUnread,
+            isUnreadRead: isUnreadRead,
+            running: running,
+            liveRunning: liveRunning,
+            budget: budget,
+            count: (waiting.isEmpty ? 0 : 1) + (unread.isEmpty ? 0 : 1) + (running.isEmpty ? 0 : 1),
+            layoutKey: HomeListsLayoutKey(
+                waiting: waiting.prefix(budget.needsYouLimit).map(\.cascadeId),
+                unread: unread.prefix(budget.unreadLimit).map(\.cascadeId),
+                running: running.prefix(budget.runningLimit).map(\.cascadeId),
+                hasMoreWaiting: waiting.count > budget.needsYouLimit,
+                hasMoreUnread: unread.count > budget.unreadLimit,
+                hasMoreRunning: running.count > budget.runningLimit
+            )
+        )
     }
 
-    private func compactHomeGreeting(waitingCount: Int, unreadCount: Int, runningCount: Int) -> some View {
+    /// The greeting over the lists: small with two or more of them, large with one or none.
+    private func homeGreetingAndLists(_ lists: HomeListsSnapshot) -> some View {
+        let isMotionOn = !store.isVerificationMode && presentation.isSettled
+        let isEmpty = lists.count == 0
+        let moveAnimation: Animation? = isMotionOn && !reduceMotion
+            ? .spring(response: 0.4, dampingFraction: 1)
+            : nil
+
+        return VStack(spacing: 0) {
+            // Follow the scroll viewport without feeding keyboard motion back into Home state.
+            if isEmpty {
+                Color.clear
+                    .containerRelativeFrame(.vertical) { height, _ in
+                        max(48, (height - 200) * 0.42) - HomeGreetingGeometry.largeTop
+                    }
+                    .allowsHitTesting(false)
+            }
+
+            HomeGreetingStack(
+                isCompact: lists.count >= 2,
+                isMotionOn: isMotionOn,
+                delay: presentation.isLeaving ? HomeListMotion.leaveDuration : 0,
+                hello: homeGreetingEyebrow,
+                title: lang.t("I’m PocketIon, your Personal Dev Agent.", "我是 PocketIon，你的个人助理。"),
+                counts: homeCountsText(
+                    waitingCount: lists.liveWaiting.count,
+                    unreadCount: lists.liveUnread.count,
+                    runningCount: lists.liveRunning.count
+                )
+            ) {
+                homeLists(lists, isMotionOn: isMotionOn)
+            }
+        }
+        .padding(.bottom, isEmpty ? PocketIonSpacing.s24 : 0)
+        .animation(moveAnimation, value: isEmpty)
+    }
+
+    private func homeLists(_ lists: HomeListsSnapshot, isMotionOn: Bool) -> some View {
+        let foldAnimation: Animation? = isMotionOn && !reduceMotion
+            ? HomeListMotion.fold(afterLeave: presentation.isLeaving)
+            : nil
+        let transition = homeListTransition
+
+        return VStack(alignment: .leading, spacing: HomeListMetrics.blockGap) {
+            if !lists.waiting.isEmpty {
+                homeNeedsYouSection(lists.waiting, live: lists.liveWaiting, rowLimit: lists.budget.needsYouLimit)
+                    .transition(transition)
+            }
+            if !lists.unread.isEmpty {
+                homeUnreadSection(
+                    lists.unread,
+                    liveCount: lists.liveUnread.count,
+                    isRead: lists.isUnreadRead,
+                    rowLimit: lists.budget.unreadLimit
+                )
+                .transition(transition)
+            }
+            if !lists.running.isEmpty {
+                homeRunningSection(lists.running, live: lists.liveRunning, rowLimit: lists.budget.runningLimit)
+                    .transition(transition)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(foldAnimation, value: lists.layoutKey)
+    }
+
+    /// `2 need you · 6 unread · 9 running`, always the store's numbers.
+    private func homeCountsText(waitingCount: Int, unreadCount: Int, runningCount: Int) -> String {
         var parts: [String] = []
         if waitingCount > 0 {
             parts.append(
@@ -900,289 +951,179 @@ public struct AgentsHomeViewController: View {
         if runningCount > 0 {
             parts.append(lang.t("\(runningCount) running", "\(runningCount) 项运行中"))
         }
-        return HStack(spacing: PocketIonSpacing.s12) {
-            AntigravityBrandVectorBadge(size: 40, cornerRadius: 9)
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                Text(homeGreetingEyebrow)
-                    .font(.footnote)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .accessibilityIdentifier(PocketIonAccessibilityID.Home.heroSubtitle)
-                Text(parts.joined(separator: " · "))
-                    .font(.headline)
-                    .minimumScaleFactor(0.8)
-                    .accessibilityIdentifier(PocketIonAccessibilityID.Home.heroGreeting)
-            }
-            .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        return parts.joined(separator: " · ")
     }
 
-    private func homeNeedsYouSection(_ summaries: [CascadeSummary], rowLimit: Int = 3) -> some View {
-        let visibleItems = Array(summaries.prefix(rowLimit))
-        let overflowItems = Array(summaries.dropFirst(visibleItems.count))
-        let overflowCount = overflowItems.count
-        let approvableCount = summaries.filter { !store.isWaitingConversationQuestionOnly($0) && !store.approvalNeedsCheck($0.cascadeId) }.count
-        let showApproveAll = (approvableCount >= 1 && isCurrentHostOnline) || isBatchApproving
-        let isAnimated = !store.isVerificationMode || store.isLiveBackendConnected
+    private var homeListTransition: AnyTransition {
+        HomeListMotion.transition(reduceMotion: reduceMotion, isStill: store.isVerificationMode)
+    }
 
+    private var isHomeRingAnimated: Bool {
+        !store.isVerificationMode || store.isLiveBackendConnected
+    }
 
-        return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-            HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
-                Text(lang.t("Needs you", "待你处理"))
-                .pocketIonFont(.eyebrow, maxPointSize: 16)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-                .lineLimit(1)
-                .accessibilityIdentifier("banner-needs-approval-count")
+    private var homeRowDivider: some View {
+        PocketIonInsetDivider(leadingInset: HomeListMetrics.textLeading)
+    }
 
-                Spacer(minLength: PocketIonSpacing.s8)
+    /// Asks one tap can approve: no question, nothing that waits for a status check.
+    private func approvableCount(in summaries: [CascadeSummary]) -> Int {
+        summaries.filter {
+            !store.isWaitingConversationQuestionOnly($0) && !store.approvalNeedsCheck($0.cascadeId)
+        }.count
+    }
 
-                if showApproveAll {
-                    Button {
-                        AntigravityHaptics.selection()
-                        dismissHomeKeyboard()
-                        triggerOneTapApproveAll(summaries)
-                    } label: {
-                        HStack(spacing: PocketIonSpacing.s6) {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                            Text(lang.t("Approve all", "全部批准"))
-                                .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                        }
-                        .padding(.horizontal, PocketIonSpacing.s12)
-                        .frame(height: 30)
-                        .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: !isBatchApproving)
-                        .opacity(isBatchApproving ? 0.42 : 1.0)
-                    }
-                    .disabled(isBatchApproving)
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
-                    .accessibilityIdentifier("btn-approve-all-home")
-                }
+    /// The solid button of Needs you, on Home and at full width in its sheet. Absent when nothing can
+    /// be approved or the computer is offline.
+    @ViewBuilder
+    private func homeApproveButton(live: [CascadeSummary], isWide: Bool) -> some View {
+        let approvable = approvableCount(in: live)
+        if (approvable >= 1 && isCurrentHostOnline) || presentation.isBatchOnScreen {
+            HomeApproveButton(
+                progress: presentation.progress,
+                isBatchOnScreen: presentation.isBatchOnScreen,
+                idleLabel: HomeListActionLabel.approve(approvable: approvable, total: live.count, language: lang),
+                isEnabled: !presentation.isBatchInFlight,
+                isWide: isWide,
+                language: lang,
+                accessibilityIdentifier: isWide ? "btn-approve-all-sheet" : "btn-approve-all-home"
+            ) {
+                dismissHomeKeyboard()
+                triggerOneTapApproveAll(live)
             }
-            .padding(.horizontal, PocketIonSpacing.s4)
+        }
+    }
+
+    /// `summaries`: the rows on screen. `live`: the store's list, for the numbers and the button.
+    private func homeNeedsYouSection(
+        _ summaries: [CascadeSummary],
+        live: [CascadeSummary],
+        rowLimit: Int
+    ) -> some View {
+        let visibleItems = Array(summaries.prefix(rowLimit))
+        let overflowCount = summaries.count - visibleItems.count
+        let title = lang.t("Needs you", "待你处理")
+
+        return VStack(alignment: .leading, spacing: HomeListMetrics.blockGap) {
+            HomeListHead(
+                title: title,
+                count: live.count,
+                countColor: PocketIonAccentSlot.amber.textColor,
+                accessibilityLabel: lang.t("\(title), \(live.count)", "\(title)，\(live.count)"),
+                accessibilityIdentifier: "banner-needs-approval-count"
+            ) {
+                homeApproveButton(live: live, isWide: false)
+            }
 
             PocketIonGroupedCard {
                 ForEach(Array(visibleItems.enumerated()), id: \.element.id) { index, summary in
-                    homeNeedsYouRowContainer(
-                        summary: summary,
-                        isFirst: index == 0,
-                        isAnimated: isAnimated
-                    )
-                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
-
+                    homeNeedsYouRow(summary, isFirst: index == 0, isAnimated: isHomeRingAnimated)
+                        .transition(homeListTransition)
                     if index < visibleItems.count - 1 || overflowCount > 0 {
-                        PocketIonInsetDivider()
+                        homeRowDivider.transition(homeListTransition)
                     }
                 }
 
                 if overflowCount > 0 {
-                    homeDisclosure(summaries, section: .waiting, visibleLimit: visibleItems.count)
-                        .accessibilityIdentifier("btn-see-all-approvals")
+                    homeDisclosure(
+                        count: overflowCount,
+                        section: .waiting,
+                        order: summaries,
+                        hiddenApprovals: presentation.approvals.isEmpty
+                            ? []
+                            : summaries.dropFirst(visibleItems.count).compactMap { presentation.approvals[$0.cascadeId] }
+                    )
+                    .transition(homeListTransition)
+                    .accessibilityIdentifier("btn-see-all-approvals")
                 }
             }
             .clipped()
-            .animation(
-                (reduceMotion || store.isVerificationMode) ? nil : .easeInOut(duration: 0.25),
-                value: visibleItems.map(\.cascadeId)
-            )
         }
     }
 
-    private func homeNeedsYouRowContainer(
-        summary: CascadeSummary,
-        isFirst: Bool,
-        isAnimated: Bool
-    ) -> some View {
+    private func homeNeedsYouRow(_ summary: CascadeSummary, isFirst: Bool, isAnimated: Bool) -> some View {
         let cid = summary.cascadeId
-        let isRowApproving = approvingCascadeIds.contains(cid)
-        let failureReason = failedApprovalReasonsByCascadeId[cid]
-        let isCoral = failureReason != nil
-        let badgeSlot: PocketIonAccentSlot = isCoral ? .coral : .amber
-        let subtitleColor: Color = {
-            if !isCurrentHostOnline {
-                return AntigravityTheme.inkMuted
-            }
-            return isCoral ? PocketIonAccentSlot.coral.textColor : PocketIonAccentSlot.amber.textColor
+        let approval = presentation.approvals[cid]
+        let failureReason = approval == nil ? presentation.failureReasons[cid] : nil
+        // While an ask is on its way its row keeps the words it had at the tap.
+        let picture = approval?.picture ?? approvalPicture(for: summary, failureReason: failureReason)
+        let isOnline = isCurrentHostOnline
+        let tone: PocketIonAccentSlot = failureReason != nil || picture.isRisky ? .coral : .amber
+        let trailing: HomeNeedsYouRow.Trailing = {
+            if approval != nil { return .chevron }
+            if store.approvalNeedsCheck(cid) { return .checkStatus }
+            return failureReason != nil && isOnline ? .retry : .chevron
         }()
 
-        return HStack(spacing: 0) {
-            Button {
-                AntigravityHaptics.selection()
-                triggerOpenConversation(cid)
-            } label: {
-                HStack(spacing: 0) {
-                    AntigravityIconBadge(
-                        systemName: approvalBadgeSymbol(for: summary),
-                        slot: badgeSlot
-                    )
-                    .frame(
-                        width: PocketIonSpacing.rowLeadSlotWidth,
-                        height: PocketIonSpacing.rowLeadSlotHeight,
-                        alignment: .center
-                    )
-                    .padding(.trailing, PocketIonSpacing.rowLeadToTextGap)
-
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                        Text(store.displayTitle(for: summary))
-                            .pocketIonFont(.calloutSemibold, maxPointSize: 20)
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-
-                        Text(approvalSubtitleText(for: summary))
-                            .pocketIonFont(.footnote, maxPointSize: 16)
-                            .foregroundStyle(subtitleColor)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
-            .accessibilityIdentifier(isFirst ? "banner-needs-approval" : "home-needs-you-\(cid)")
-
-            if isRowApproving {
-                AntigravityRunningArcIndicatorView(
-                    isAnimated: isAnimated,
-                    size: 16
-                )
-                .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
-                .accessibilityIdentifier("home-needs-you-spinner-\(cid)")
-            } else if store.approvalNeedsCheck(cid) {
-                Button(lang.t("Check status", "核对状态")) {
-                    Task { await store.checkPendingApproval(cid) }
-                }
-                .accessibilityIdentifier("btn-check-approval-\(cid)")
-            } else if failureReason != nil && isCurrentHostOnline {
-                Button {
-                    AntigravityHaptics.selection()
-                    triggerRetrySingleApproval(summary)
-                } label: {
-                    HStack(spacing: PocketIonSpacing.s4) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                        Text(lang.t("Retry", "重试"))
-                            .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s12)
-                    .frame(height: 30)
-                    .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
-                }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.86))
-                .padding(.leading, PocketIonSpacing.s8)
-                .accessibilityIdentifier("btn-retry-approval-\(cid)")
-            } else {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                    .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
-                    .accessibilityHidden(true)
-            }
-        }
-        .padding(.leading, PocketIonSpacing.rowLeadingInset)
-        .padding(.trailing, PocketIonSpacing.rowTrailingInset)
-        .padding(.vertical, PocketIonSpacing.s10)
-        .frame(minHeight: PocketIonSpacing.listRowHeightSubtitle)
+        return HomeNeedsYouRow(
+            title: store.displayTitle(for: summary),
+            subtitle: picture.subtitle,
+            symbolName: picture.symbolName,
+            color: tone.textColor,
+            subtitleColor: isOnline ? tone.textColor : AntigravityTheme.inkMuted,
+            approval: approval,
+            trailing: trailing,
+            isAnimated: isAnimated,
+            language: lang,
+            cascadeId: cid,
+            openIdentifier: isFirst ? "banner-needs-approval" : "home-needs-you-\(cid)",
+            onOpen: { triggerOpenConversation(cid) },
+            onCheck: { Task { await store.checkPendingApproval(cid) } },
+            onRetry: { triggerRetrySingleApproval(summary) }
+        )
     }
 
     private func triggerOneTapApproveAll(_ summaries: [CascadeSummary]) {
-        guard !isBatchApproving, isCurrentHostOnline else { return }
+        guard !presentation.isBatchInFlight, !presentation.isBatchOnScreen, isCurrentHostOnline else { return }
         let items = store.buildBatchApprovalItems(for: summaries).filter { !$0.isQuestionOnly && !store.approvalNeedsCheck($0.cascadeId) }
         let targets = items.map { $0.toTarget() }
         guard !targets.isEmpty else { return }
 
-        isBatchApproving = true
-        for target in targets {
-            approvingCascadeIds.insert(target.cascadeId)
-            failedApprovalReasonsByCascadeId.removeValue(forKey: target.cascadeId)
-        }
-
-        let isZh = (lang == .zhHans)
-        batchApprovalTask?.cancel()
-        batchApprovalTask = Task { @MainActor in
+        let targetIds = Set(targets.map(\.cascadeId))
+        let batch = presentation.beginBatch(
+            summaries.filter { targetIds.contains($0.cascadeId) }.map { approvalPicture(for: $0) },
+            total: targets.count,
+            order: presentation.displayedWaiting(summaries).map(\.cascadeId)
+        )
+        presentation.runBatch {
             var approvedCount = 0
             var failedCount = 0
-            let _ = await store.resolveBatchApprovals(targets, maxConcurrency: 4) { cid, outcome in
-                let applyUpdate = {
-                    approvingCascadeIds.remove(cid)
-                    switch outcome {
-                    case .approved:
-                        approvedCount += 1
-                        failedApprovalReasonsByCascadeId.removeValue(forKey: cid)
-                    case .failed(let rawReason):
-                        failedCount += 1
-                        failedApprovalReasonsByCascadeId[cid] = AntigravitySessionStore.conciseBatchApprovalFailureReason(
-                            rawReason,
-                            isChinese: isZh
-                        )
-                    case .changed:
-                        failedCount += 1
-                        failedApprovalReasonsByCascadeId[cid] = isZh ? "内容已变化" : "action changed"
-                    case .checking, .skippedQuestion:
-                        break
-                    }
+            _ = await store.resolveBatchApprovals(targets, maxConcurrency: 4) { cid, outcome in
+                switch outcome {
+                case .approved: approvedCount += 1
+                case .failed, .changed: failedCount += 1
+                case .checking, .skippedQuestion: break
                 }
-                if reduceMotion {
-                    applyUpdate()
-                } else {
-                    withAnimation(.easeInOut(duration: 0.25)) {
-                        applyUpdate()
-                    }
-                }
+                settleApproval(cid, outcome: outcome, batch: batch, countsInBatch: true)
             }
             guard !Task.isCancelled else { return }
-            isBatchApproving = false
-            approvingCascadeIds.subtract(targets.map(\.cascadeId))
+            presentation.endRequests(allApproved: approvedCount == targets.count)
             if failedCount > 0 {
                 AntigravityHaptics.errorNotification()
             } else if approvedCount > 0 {
                 AntigravityHaptics.successNotification()
             }
+            await presentation.leave(batch: batch, isButtonBatch: true)
         }
     }
 
     private func triggerRetrySingleApproval(_ summary: CascadeSummary) {
         let cid = summary.cascadeId
-        guard !approvingCascadeIds.contains(cid), isCurrentHostOnline else { return }
+        guard presentation.approvals[cid] == nil, isCurrentHostOnline else { return }
         let items = store.buildBatchApprovalItems(for: [summary]).filter { !$0.isQuestionOnly }
         guard let target = items.first?.toTarget() else { return }
 
-        approvingCascadeIds.insert(cid)
-        failedApprovalReasonsByCascadeId.removeValue(forKey: cid)
-        let isZh = (lang == .zhHans)
-
+        let batch = presentation.beginRetry(
+            approvalPicture(for: summary),
+            order: presentation.displayedWaiting(waitingApprovalConversations).map(\.cascadeId)
+        )
         Task { @MainActor in
             let outcome = await store.resolveBatchApprovalItem(target)
-            let applyUpdate = {
-                approvingCascadeIds.remove(cid)
-                switch outcome {
-                case .approved:
-                    failedApprovalReasonsByCascadeId.removeValue(forKey: cid)
-                case .failed(let rawReason):
-                    failedApprovalReasonsByCascadeId[cid] = AntigravitySessionStore.conciseBatchApprovalFailureReason(
-                        rawReason,
-                        isChinese: isZh
-                    )
-                case .changed:
-                    failedApprovalReasonsByCascadeId[cid] = isZh ? "内容已变化" : "action changed"
-                case .checking, .skippedQuestion:
-                    break
-                }
-            }
-            if reduceMotion {
-                applyUpdate()
-            } else {
-                withAnimation(.easeInOut(duration: 0.25)) {
-                    applyUpdate()
-                }
-            }
+            settleApproval(cid, outcome: outcome, batch: batch, countsInBatch: false)
             switch outcome {
             case .approved:
                 AntigravityHaptics.successNotification()
+                await presentation.leave(batch: batch, isButtonBatch: false)
             case .failed, .changed:
                 AntigravityHaptics.errorNotification()
             case .checking, .skippedQuestion:
@@ -1191,61 +1132,100 @@ public struct AgentsHomeViewController: View {
         }
     }
 
-    private func homeUnreadSection(_ summaries: [CascadeSummary], rowLimit: Int = 3) -> some View {
-        let visibleUnread = Array(summaries.prefix(rowLimit))
-        let overflowCount = summaries.count - visibleUnread.count
-
-        return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-            HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
-                Text(lang.t("Unread · \(summaries.count)", "未读 · \(summaries.count)"))
-                    .pocketIonFont(.eyebrow, maxPointSize: 16)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
-                    .accessibilityIdentifier("home-unread-count")
-
-                Spacer(minLength: PocketIonSpacing.s8)
-
-                Button {
-                    AntigravityHaptics.selection()
-                    dismissHomeKeyboard()
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
-                        store.markHomeUnreadAsReadWithUndo(summaries)
-                    }
-                } label: {
-                    Text(lang.t("Mark all read", "全部标为已读"))
-                        .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .padding(.horizontal, PocketIonSpacing.s12)
-                        .frame(height: 30)
-                        .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
-                }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
-                .accessibilityIdentifier("btn-mark-all-read-home")
-            }
-            .padding(.horizontal, PocketIonSpacing.s4)
-
-            PocketIonGroupedCard {
-                ForEach(Array(visibleUnread.enumerated()), id: \.element.id) { index, summary in
-                    homeUnreadRow(summary, inSheet: false)
-                        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
-                    if index < visibleUnread.count - 1 || overflowCount > 0 {
-                        PocketIonInsetDivider()
-                    }
-                }
-                if overflowCount > 0 {
-                    homeDisclosure(summaries, section: .unread, visibleLimit: visibleUnread.count)
-                        .accessibilityIdentifier("home-unread-overflow")
-                }
-            }
-            .clipped()
-            .animation(
-                reduceMotion ? nil : .easeInOut(duration: 0.25),
-                value: visibleUnread.map(\.cascadeId)
-            )
+    /// One answer: the row's mark becomes a check, or the row is itself again, with Retry when it failed.
+    private func settleApproval(
+        _ cid: String,
+        outcome: BatchApprovalItemOutcome,
+        batch: Int,
+        countsInBatch: Bool
+    ) {
+        let isChinese = lang == .zhHans
+        let failure: String?
+        let isOpen: Bool
+        switch outcome {
+        case .approved:
+            failure = nil
+            isOpen = false
+        case .failed(let rawReason):
+            failure = AntigravitySessionStore.conciseBatchApprovalFailureReason(rawReason, isChinese: isChinese)
+            isOpen = true
+        case .changed:
+            failure = isChinese ? "内容已变化" : "action changed"
+            isOpen = true
+        case .checking, .skippedQuestion:
+            failure = nil
+            isOpen = true
+        }
+        // The mark of an approved row moves by itself; the other rows change their right side.
+        withAnimation(isOpen && !reduceMotion ? .easeInOut(duration: 0.25) : nil) {
+            presentation.settle(cid, batch: batch, failure: failure, isOpen: isOpen, countsInBatch: countsInBatch)
         }
     }
 
-    private func homeUnreadRow(_ summary: CascadeSummary, inSheet: Bool) -> some View {
+    /// `isRead`: Mark all read was tapped. The rows stay while their dots go out from the top.
+    private func homeUnreadSection(
+        _ summaries: [CascadeSummary],
+        liveCount: Int,
+        isRead: Bool,
+        rowLimit: Int
+    ) -> some View {
+        let visibleUnread = Array(summaries.prefix(rowLimit))
+        let overflowCount = summaries.count - visibleUnread.count
+        let title = lang.t("Unread", "未读")
+
+        return VStack(alignment: .leading, spacing: HomeListMetrics.blockGap) {
+            HomeListHead(
+                title: title,
+                count: liveCount,
+                countColor: PocketIonAccentSlot.emerald.textColor,
+                accessibilityLabel: lang.t("\(title), \(liveCount)", "\(title)，\(liveCount)"),
+                accessibilityIdentifier: "home-unread-count"
+            ) {
+                HomeMarkReadButton(
+                    isRead: isRead,
+                    language: lang,
+                    accessibilityIdentifier: "btn-mark-all-read-home"
+                ) {
+                    dismissHomeKeyboard()
+                    presentation.beginRead(
+                        summaries,
+                        marks: visibleUnread.count + (overflowCount > 0 ? 1 : 0),
+                        reduceMotion: reduceMotion
+                    )
+                    store.markHomeUnreadAsReadWithUndo(summaries)
+                }
+            }
+
+            PocketIonGroupedCard {
+                ForEach(Array(visibleUnread.enumerated()), id: \.element.id) { index, summary in
+                    homeUnreadRow(summary, inSheet: false, isRead: isRead, index: index)
+                        .transition(homeListTransition)
+                    if index < visibleUnread.count - 1 || overflowCount > 0 {
+                        homeRowDivider.transition(homeListTransition)
+                    }
+                }
+                if overflowCount > 0 {
+                    homeDisclosure(
+                        count: overflowCount,
+                        section: .unread,
+                        order: summaries,
+                        isRead: isRead,
+                        index: visibleUnread.count
+                    )
+                    .transition(homeListTransition)
+                    .accessibilityIdentifier("home-unread-overflow")
+                }
+            }
+            .clipped()
+        }
+    }
+
+    private func homeUnreadRow(
+        _ summary: CascadeSummary,
+        inSheet: Bool,
+        isRead: Bool = false,
+        index: Int = 0
+    ) -> some View {
         let isError = summary.status == .error
         let isCloud = store.isSummaryCloudRuntime(summary)
         let envLabel = isCloud
@@ -1271,14 +1251,18 @@ public struct AgentsHomeViewController: View {
             AntigravityHaptics.selection()
             triggerOpenConversation(summary.cascadeId)
         } label: {
-            PocketIonListRow(
-                leading: .statusDot(slot: isError ? .coral : .emerald),
+            HomeListRow(
                 title: store.displayTitle(for: summary),
                 subtitle: previewText,
-                subtitleColor: isError ? AntigravityTheme.statusError : AntigravityTheme.inkSecondary,
-                trailingValue: relTime.isEmpty ? nil : relTime,
-                showsChevron: true
-            )
+                subtitleColor: isError ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkSecondary,
+                time: relTime
+            ) {
+                HomeDotMark(
+                    color: (isError ? PocketIonAccentSlot.coral : .emerald).swatchColor,
+                    isOut: isRead,
+                    index: index
+                )
+            }
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
         .contextMenu {
@@ -1301,36 +1285,45 @@ public struct AgentsHomeViewController: View {
         .accessibilityIdentifier(inSheet ? "sheet-unread-\(summary.cascadeId)" : "home-unread-\(summary.cascadeId)")
     }
 
-    private func homeRunningSection(_ summaries: [CascadeSummary], rowLimit: Int = 3) -> some View {
+    private func homeRunningSection(
+        _ summaries: [CascadeSummary],
+        live: [CascadeSummary],
+        rowLimit: Int
+    ) -> some View {
         let visibleRunning = Array(summaries.prefix(rowLimit))
-        let overflowCount = summaries.count - visibleRunning.count
-        let isAnimated = !store.isVerificationMode || store.isLiveBackendConnected
+        let title = lang.t("Running", "运行中")
 
-        return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-            PocketIonSectionEyebrow(
-                summaries.count >= 1
-                    ? lang.t("Running · \(summaries.count)", "运行中 · \(summaries.count)")
-                    : lang.t("Running", "运行中")
-            )
+        return VStack(alignment: .leading, spacing: HomeListMetrics.blockGap) {
+            HomeListHead(
+                title: title,
+                count: live.count,
+                countColor: AntigravityTheme.inkMuted,
+                accessibilityLabel: lang.t("\(title), \(live.count)", "\(title)，\(live.count)"),
+                accessibilityIdentifier: "home-running-count"
+            ) {
+                EmptyView()
+            }
 
             PocketIonGroupedCard {
                 ForEach(Array(visibleRunning.enumerated()), id: \.element.id) { index, summary in
-                    homeRunningRow(summary, isAnimated: isAnimated)
-                        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
-                    if index < visibleRunning.count - 1 || overflowCount > 0 {
-                        PocketIonInsetDivider()
+                    homeRunningRow(summary, isAnimated: isHomeRingAnimated)
+                        .transition(homeListTransition)
+                    if index < visibleRunning.count - 1 || summaries.count > visibleRunning.count {
+                        homeRowDivider.transition(homeListTransition)
                     }
                 }
-                if overflowCount > 0 {
-                    homeDisclosure(summaries, section: .running, visibleLimit: visibleRunning.count)
-                        .accessibilityIdentifier("home-running-overflow")
+                if summaries.count > visibleRunning.count {
+                    homeDisclosure(
+                        // Counts up while asks go through, before their rows are here.
+                        count: live.count - visibleRunning.count,
+                        section: .running,
+                        order: live
+                    )
+                    .transition(homeListTransition)
+                    .accessibilityIdentifier("home-running-overflow")
                 }
             }
             .clipped()
-            .animation(
-                (reduceMotion || store.isVerificationMode) ? nil : .easeInOut(duration: 0.25),
-                value: visibleRunning.map(\.cascadeId)
-            )
         }
     }
 
@@ -1379,27 +1372,28 @@ public struct AgentsHomeViewController: View {
                     let minutes = Int(context.date.timeIntervalSince(date) / 60)
                     return minutes < 1 ? lang.t("<1m", "不到 1 分钟") : lang.t("\(minutes)m", "\(minutes) 分钟")
                 }
-                PocketIonListRow(
-                    leading: .spinner(isAnimated: isAnimated),
+                HomeListRow(
                     title: store.displayTitle(for: summary),
                     subtitle: subtitle,
-                    trailingValue: elapsed,
-                    showsChevron: true
-                )
+                    time: elapsed
+                ) {
+                    AntigravityRunningArcIndicatorView(isAnimated: isAnimated, size: HomeListMetrics.markSlot)
+                }
             }
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
         .accessibilityIdentifier("home-running-\(summary.cascadeId)")
-
     }
 
-    private func homeDisclosure(_ summaries: [CascadeSummary], section: HomeListSection, visibleLimit: Int) -> some View {
-        let count = max(0, summaries.count - visibleLimit)
-        let leading: PocketIonRowLeading = switch section {
-        case .waiting: .statusDot(slot: .amber)
-        case .unread: .statusDot(slot: .emerald)
-        case .running: .spinner(isAnimated: !store.isVerificationMode)
-        }
+    /// `N more …`: opens the whole list. Its mark goes with the asks or dots behind it.
+    private func homeDisclosure(
+        count: Int,
+        section: HomeListSection,
+        order: [CascadeSummary],
+        hiddenApprovals: [HomeApprovalRow] = [],
+        isRead: Bool = false,
+        index: Int = 0
+    ) -> some View {
         let title: String = switch section {
         case .waiting: lang.t("\(count) more waiting", "还有 \(count) 项待处理")
         case .unread: lang.t("\(count) more unread", "还有 \(count) 项未读")
@@ -1414,25 +1408,40 @@ public struct AgentsHomeViewController: View {
             AntigravityHaptics.selection()
             dismissHomeKeyboard()
             listContentHeight = 0
-            homeListOrder = summaries.map(\.cascadeId)
+            homeListOrder = order.map(\.cascadeId)
             activeHomeSheet = targetSheet
         } label: {
-            PocketIonListRow(
-                leading: leading,
+            HomeListRow(
                 title: title,
-                showsChevron: true,
-                minHeight: 44
-            )
+                minHeight: HomeListMetrics.moreRowHeight,
+                isChevronVisible: hiddenApprovals.isEmpty
+            ) {
+                switch section {
+                case .waiting:
+                    HomeHiddenApprovalsMark(approvals: hiddenApprovals, isAnimated: isHomeRingAnimated)
+                case .unread:
+                    HomeDotMark(color: PocketIonAccentSlot.emerald.swatchColor, isOut: isRead, index: index)
+                case .running:
+                    AntigravityRunningArcIndicatorView(
+                        isAnimated: !store.isVerificationMode,
+                        size: 14,
+                        tint: AntigravityTheme.inkSecondary
+                    )
+                }
+            }
         }
         .buttonStyle(.plain)
+        .allowsHitTesting(!isRead)
     }
 
     private func homeListSheet(section: HomeListSection) -> some View {
-        let source: [CascadeSummary] = switch section {
+        let live: [CascadeSummary] = switch section {
         case .waiting: waitingApprovalConversations
         case .unread: unreadHomeConversations
         case .running: runningHomeConversations
         }
+        // The same rows as on Home: asks that go through stay until they leave together.
+        let source = section == .waiting ? presentation.displayedWaiting(live) : live
         let ranks = Dictionary(homeListOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
         let rows = source.sorted { (ranks[$0.cascadeId] ?? Int.max) < (ranks[$1.cascadeId] ?? Int.max) }
         let ids = rows.map(\.cascadeId)
@@ -1451,20 +1460,19 @@ public struct AgentsHomeViewController: View {
         case .unread: "home-unread-sheet"
         case .running: "home-running-sheet"
         }
-        let canApprove = section == .waiting
-            && isCurrentHostOnline
-            && rows.filter { !store.isWaitingConversationQuestionOnly($0) && !store.approvalNeedsCheck($0.cascadeId) }.count >= 1
-        let showsApproveAll = section == .waiting && (canApprove || isBatchApproving)
+        let showsApprove = section == .waiting
+            && ((isCurrentHostOnline && approvableCount(in: live) >= 1) || presentation.isBatchOnScreen)
+        // Header 14 + 44 + 10; footer 44 + 16.
         let headerChromeHeight: CGFloat = 68
-        let footerChromeHeight: CGFloat = showsApproveAll ? 68 : 0
+        let footerChromeHeight: CGFloat = showsApprove ? 60 : 0
         let estimatedContentHeight = listContentHeight > 0
             ? listContentHeight
-            : CGFloat(max(rows.count, 1)) * 68 + 24
+            : CGFloat(max(rows.count, 1)) * HomeListMetrics.rowHeight + (showsApprove ? 18 : 20)
         let preferredSheetHeight = estimatedContentHeight + headerChromeHeight + footerChromeHeight
 
         return VStack(spacing: 0) {
             PocketIonSheetHeaderBar(
-                title: "\(title) · \(rows.count)",
+                title: "\(title) · \(live.count)",
                 closeAccessibilityLabel: lang.t("Close", "关闭"),
                 closeAccessibilityIdentifier: closeId,
                 horizontalPadding: PocketIonSpacing.s16,
@@ -1480,44 +1488,39 @@ public struct AgentsHomeViewController: View {
                             Group {
                                 switch section {
                                 case .waiting:
-                                    homeNeedsYouRowContainer(summary: summary, isFirst: false, isAnimated: !store.isVerificationMode)
+                                    homeNeedsYouRow(summary, isFirst: false, isAnimated: !store.isVerificationMode)
                                 case .unread:
                                     homeUnreadRow(summary, inSheet: true)
                                 case .running:
                                     homeRunningRow(summary, isAnimated: !store.isVerificationMode)
                                 }
                             }
-                            .transition(.opacity)
-                            if summary.cascadeId != ids.last { PocketIonInsetDivider() }
+                            .transition(homeListTransition)
+                            if summary.cascadeId != ids.last {
+                                homeRowDivider.transition(homeListTransition)
+                            }
                         }
                     }
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: ids)
+                    .animation(
+                        reduceMotion || store.isVerificationMode
+                            ? nil
+                            : HomeListMotion.fold(afterLeave: presentation.isLeaving),
+                        value: ids
+                    )
                 }
                 .padding(.horizontal, PocketIonSpacing.s16)
                 .padding(.top, PocketIonSpacing.s4)
-                .padding(.bottom, showsApproveAll ? PocketIonSpacing.s12 : PocketIonSpacing.s20)
+                .padding(.bottom, showsApprove ? PocketIonSpacing.s14 : PocketIonSpacing.s16)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                     if height > 0 && abs(height - listContentHeight) > 1 { listContentHeight = height }
                 }
             }
             .antigravitySoftVerticalScrollEdges()
 
-            if showsApproveAll {
-                PocketIonCapsuleButton(
-                    lang.t("Approve all", "全部批准"),
-                    systemImage: "checkmark",
-                    role: .prominent,
-                    size: .regular,
-                    isFullWidth: true,
-                    isLoading: isBatchApproving,
-                    accessibilityIdentifier: "btn-approve-all-sheet"
-                ) {
-                    triggerOneTapApproveAll(rows)
-                }
-                .disabled(isBatchApproving || !canApprove)
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, PocketIonSpacing.s8)
-                .padding(.bottom, PocketIonSpacing.s16)
+            if showsApprove {
+                homeApproveButton(live: live, isWide: true)
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.bottom, PocketIonSpacing.s16)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -6117,7 +6120,7 @@ private struct HomeAutocompleteOverlay: View {
                         draftState.isSlashPopupForced = false
                     }
                 )
-                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.horizontal, HomeListMetrics.edge)
                 // Keep the popup 6pt off the dock's 2pt top edge (8pt visual gap, avoiding ScrollView safe-area bleed).
                 .padding(.bottom, PocketIonSpacing.s6)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -6163,7 +6166,7 @@ private struct HomeAutocompleteOverlay: View {
                         draftState.isMentionPopupDismissed = true
                     }
                 )
-                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.horizontal, HomeListMetrics.edge)
                 .padding(.bottom, PocketIonSpacing.s6)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }

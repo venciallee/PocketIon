@@ -4220,10 +4220,21 @@ final class AntigravityInteractiveUITests: XCTestCase {
             waitForTextContaining("All checks on PR #42 passed", in: app, timeout: 5),
             "Final assistant reply must sit outside the fold"
         )
+        XCTAssertFalse(
+            workedForRow.label.localizedCaseInsensitiveContains("failed"),
+            "The work line must not count failed steps (saw: \(workedForRow.label))"
+        )
+        let lineTopBeforeTap = workedForRow.frame.minY
         workedForRow.tap()
         XCTAssertTrue(
             waitForTextContaining("79 earlier steps", in: app, timeout: 6),
             "Tapping Worked for must open the rail and show earlier steps"
+        )
+        XCTAssertEqual(
+            workedForRow.frame.minY,
+            lineTopBeforeTap,
+            accuracy: 1,
+            "The tapped work line must stay where it is while its steps open under it"
         )
         XCTAssertTrue(
             waitForTextContaining("Opened PR #42 on GitHub", in: app, timeout: 5),
@@ -4387,7 +4398,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
     }
 
-    /// Verifies that Agents Home displays the Unread section (`Unread · N` + `Mark all read`),
+    /// Verifies that Agents Home displays the Unread section (`Unread N` + `Mark all read`),
     /// opens the overflow sheet without duplicating `Mark all read`, collapses the section when
     /// Home's `Mark all read` is tapped with an Undo toast, and restores it when `Undo` is tapped.
     func testHomeUnreadSectionMarkAllReadAndUndo() throws {
@@ -4401,6 +4412,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(
             unreadHeader.waitForExistence(timeout: 12),
             "Agents Home must show Unread section header when unread completed conversations exist"
+        )
+        XCTAssertTrue(
+            unreadHeader.label.hasPrefix("Unread, "),
+            "The Unread head must read title and count as one heading (saw: \(unreadHeader.label))"
         )
         XCTAssertTrue(
             markAllReadButton.waitForExistence(timeout: 5),
