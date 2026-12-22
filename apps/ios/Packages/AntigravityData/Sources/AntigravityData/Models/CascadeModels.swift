@@ -2783,6 +2783,8 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
     public var subagentsCount: Int
     public var failedStepsCount: Int
     public var outcome: CascadeEvidenceGroupOutcome
+    /// The turn in order (notes and the work between them). Empty unless `TurnFoldPolicy.fold` merged the group.
+    public var segments: [EvidenceSegment]
 
     public var changedFileCount: Int {
         get { filesChangedCount }
@@ -2806,7 +2808,8 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
         searchesCount: Int = 0,
         subagentsCount: Int = 0,
         failedStepsCount: Int = 0,
-        outcome: CascadeEvidenceGroupOutcome = .completed
+        outcome: CascadeEvidenceGroupOutcome = .completed,
+        segments: [EvidenceSegment] = []
     ) {
         self.absorbedThinkingSeconds = absorbedThinkingSeconds
         self.startedAt = startedAt
@@ -2823,6 +2826,7 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
         self.subagentsCount = subagentsCount
         self.failedStepsCount = failedStepsCount
         self.outcome = outcome
+        self.segments = segments
     }
 
     public static func countDistinctChangedFiles(in steps: [CascadeStep]) -> Int {
@@ -2930,6 +2934,8 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
         return combined.joined(separator: isChinese ? "，" : ", ")
     }
 
+    /// The work line: `"Worked for 6m 40s · 1 edit, 14 commands"`. Time, then the two biggest kinds of work, never a
+    /// failed count: a step that failed and was retried is counted inside the line (`EvidenceWorkSummary`).
     public func formatFoldTitle(
         resolvedOutcome: CascadeEvidenceGroupOutcome? = nil,
         durationSeconds: Int,
@@ -2954,9 +2960,15 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
         return base
     }
 
+    /// Only for a turn that failed itself (`outcome == .failed`); a finished turn's line never shows it.
     public func formatFoldFailedSuffix(isChinese: Bool = false) -> String? {
-        guard failedStepsCount > 0 else { return nil }
-        return isChinese ? " · \(failedStepsCount) 项失败" : " · \(failedStepsCount) failed"
+        Self.formatFailedCountSuffix(failedStepsCount, isChinese: isChinese)
+    }
+
+    /// `" · 1 failed"` / `" · 1 项失败"`, or `nil` when nothing failed.
+    public static func formatFailedCountSuffix(_ failed: Int, isChinese: Bool = false) -> String? {
+        guard failed > 0 else { return nil }
+        return isChinese ? " · \(failed) 项失败" : " · \(failed) failed"
     }
 
     public static func formatWorkedDurationSecondsChinese(_ seconds: Int) -> String {
@@ -3040,6 +3052,40 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
             let thinking = (step.plannerResponse?.thinking ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let prose = (step.plannerResponse?.response ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return !thinking.isEmpty && prose.isEmpty
+        }
+    }
+
+    /// Index of the first step this item stands for, a folded note included; `nil` for a plan without steps.
+    public var firstStepIndex: Int? {
+        switch self {
+        case .single(let step):
+            return step.stepIndex
+        case .evidenceGroup(_, let steps, let metadata):
+            return (metadata.segments.first?.firstStep ?? steps.first)?.stepIndex
+        }
+    }
+
+    /// Index of the last step this item stands for; see `firstStepIndex`.
+    public var lastStepIndex: Int? {
+        switch self {
+        case .single(let step):
+            return step.stepIndex
+        case .evidenceGroup(_, let steps, let metadata):
+            return (metadata.segments.last?.lastStep ?? steps.last)?.stepIndex
+        }
+    }
+
+    /// Returns `true` when this item shows the step at `stepIndex`: itself, as a work step, or as a note that
+    /// `TurnFoldPolicy.fold` moved into the turn's line.
+    public func containsStepIndex(_ stepIndex: Int) -> Bool {
+        switch self {
+        case .single(let step):
+            return step.stepIndex == stepIndex
+        case .evidenceGroup(_, let steps, let metadata):
+            return steps.contains { $0.stepIndex == stepIndex } || metadata.segments.contains {
+                if case .note(let note) = $0 { return note.stepIndex == stepIndex }
+                return false
+            }
         }
     }
 
@@ -3294,6 +3340,13 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
     /// Reads the trailing evidence group's `metadata.startedAt` (never resets to `Date()` on view appear).
     public static func activeTurnStartedAt(in items: [CascadeDisplayItem]) -> Date? {
         if let trailingGroup = activeTurnTrailingEvidenceGroup(in: items) {
+            // A folded line covers the whole turn; the clock keeps counting from its last stretch of work.
+            for case .work(let lastWork) in trailingGroup.metadata.segments.reversed() {
+                if let first = lastWork.first(where: { $0.createdAt.timeIntervalSince1970 > 1_000_000_000 }) {
+                    return first.createdAt
+                }
+                break
+            }
             if let started = trailingGroup.metadata.startedAt,
                started.timeIntervalSince1970 > 1_000_000_000 {
                 return started
@@ -3633,6 +3686,89 @@ public struct ToolGroupSummary: Sendable, Equatable {
     }
 }
 
+/// Counts of one stretch of work (two steps or more) between two notes of an open folded turn:
+/// `"Edited 1 file, ran 2 commands"`.
+public struct EvidenceWorkSummary: Sendable, Equatable {
+    public let edits: Int
+    public let commands: Int
+    public let reads: Int
+    public let searches: Int
+    public let subagents: Int
+    /// Steps that failed (and were retried): the suffix and the mark are coral when this is above 0.
+    public let failed: Int
+    /// Steps of no counted kind; named only when nothing else can be.
+    public let otherTools: Int
+
+    public init(
+        edits: Int = 0,
+        commands: Int = 0,
+        reads: Int = 0,
+        searches: Int = 0,
+        subagents: Int = 0,
+        failed: Int = 0,
+        otherTools: Int = 0
+    ) {
+        self.edits = edits
+        self.commands = commands
+        self.reads = reads
+        self.searches = searches
+        self.subagents = subagents
+        self.failed = failed
+        self.otherTools = otherTools
+    }
+
+    public init(steps: [CascadeStep]) {
+        let edits = CascadeEvidenceGroupMetadata.countDistinctChangedFiles(in: steps)
+        let commands = CascadeEvidenceGroupMetadata.countCommands(in: steps)
+        let reads = CascadeEvidenceGroupMetadata.countFilesRead(in: steps)
+        let searches = CascadeEvidenceGroupMetadata.countSearches(in: steps)
+        let subagents = CascadeEvidenceGroupMetadata.countSubagents(in: steps)
+        self.init(
+            edits: edits,
+            commands: commands,
+            reads: reads,
+            searches: searches,
+            subagents: subagents,
+            failed: CascadeEvidenceGroupMetadata.countFailedSteps(in: steps),
+            otherTools: edits + commands + reads + searches + subagents == 0 ? steps.count : 0
+        )
+    }
+
+    /// The two biggest kinds, edits and commands before the rest.
+    public func formatTitle(isChinese: Bool = false) -> String {
+        if isChinese {
+            return CascadeEvidenceGroupMetadata.formatFoldCountsSummary(
+                edits: edits,
+                commands: commands,
+                subagents: subagents,
+                reads: reads,
+                searches: searches,
+                isChinese: true
+            ) ?? "使用 \(otherTools) 个工具"
+        }
+        func count(_ n: Int, _ one: String, _ many: String) -> String { n == 1 ? "1 \(one)" : "\(n) \(many)" }
+        var parts: [String] = []
+        if edits > 0 { parts.append("edited \(count(edits, "file", "files"))") }
+        if commands > 0 { parts.append("ran \(count(commands, "command", "commands"))") }
+        if parts.count < 2 {
+            let rest = [
+                (subagents, "ran \(count(subagents, "subagent", "subagents"))"),
+                (reads, "read \(count(reads, "file", "files"))"),
+                (searches, "searched \(count(searches, "time", "times"))")
+            ]
+            parts += rest.filter { $0.0 > 0 }.sorted { $0.0 > $1.0 }.map(\.1)
+        }
+        if parts.isEmpty { parts.append("used \(count(otherTools, "tool", "tools"))") }
+        let title = parts.prefix(2).joined(separator: ", ")
+        return title.prefix(1).uppercased() + title.dropFirst()
+    }
+
+    /// `" · 1 failed"` / `" · 1 项失败"`, or `nil`.
+    public func formatFailedSuffix(isChinese: Bool = false) -> String? {
+        CascadeEvidenceGroupMetadata.formatFailedCountSuffix(failed, isChinese: isChinese)
+    }
+}
+
 public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
     case singleStep(CascadeStep, isTrailingItem: Bool)
     case evidenceGroupHeader(
@@ -3666,6 +3802,23 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
         step: CascadeStep,
         position: EvidenceRowPosition = .last
     )
+    /// A note the agent wrote between two stretches of work, inside an open folded turn: body text on the rail,
+    /// without a mark (`TurnFoldPolicy`).
+    case evidenceNoteRow(
+        groupId: String,
+        step: CascadeStep,
+        position: EvidenceRowPosition = .middle
+    )
+    /// One stretch of work (two steps or more) between two notes of an open folded turn. `key` toggles it through
+    /// `expandedEvidenceGroupIds`; when open, its steps follow as `.evidenceStepRow`s and `.evidenceShowMoreRow`
+    /// (`groupId == key`) pages the earlier ones.
+    case evidenceWorkRow(
+        groupId: String,
+        key: String,
+        summary: EvidenceWorkSummary,
+        expanded: Bool,
+        position: EvidenceRowPosition = .middle
+    )
 
     public var id: String {
         switch self {
@@ -3683,6 +3836,10 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
             return "\(groupId)-live-status"
         case .evidenceWaitingRow(let groupId, let step, _):
             return "\(groupId)-waiting-\(step.displayId)"
+        case .evidenceNoteRow(let groupId, let step, _):
+            return "\(groupId)-note-\(step.id)"
+        case .evidenceWorkRow(_, let key, _, _, _):
+            return key
         }
     }
 
@@ -3700,9 +3857,86 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
             return .evidenceLiveStatusRow(groupId: groupId, label: label, position: position)
         case .evidenceWaitingRow(let groupId, let step, _):
             return .evidenceWaitingRow(groupId: groupId, step: step, position: position)
-        default:
+        case .evidenceNoteRow(let groupId, let step, _):
+            return .evidenceNoteRow(groupId: groupId, step: step, position: position)
+        case .evidenceWorkRow(let groupId, let key, let summary, let expanded, _):
+            return .evidenceWorkRow(groupId: groupId, key: key, summary: summary, expanded: expanded, position: position)
+        case .singleStep, .evidenceGroupHeader:
             return row
         }
+    }
+
+    /// Key of the row that stands for one stretch of work inside a folded turn.
+    static func workRowKey(_ steps: [CascadeStep]) -> String {
+        "work-\(steps.first?.id ?? "")"
+    }
+
+    /// Rows under the line of a folded turn: its notes, and one row for each stretch of work between them.
+    private static func appendSegmentRows(
+        _ segments: [EvidenceSegment],
+        to rows: inout [CascadeTimelineRow],
+        groupId: String,
+        expandedEvidenceGroupIds: Set<String>,
+        additionalEvidenceStepsByGroup: [String: Int],
+        initialExpandedStepLimit: Int?
+    ) {
+        for segment in segments {
+            switch segment {
+            case .note(let step):
+                rows.append(.evidenceNoteRow(groupId: groupId, step: step))
+            case .work(let steps):
+                let visible = steps.filter(\.hasVisibleEvidenceRowContent)
+                if visible.count < 2 {
+                    rows += visible.map { .evidenceStepRow(groupId: groupId, step: $0, position: .middle) }
+                    continue
+                }
+                let key = workRowKey(steps)
+                let open = expandedEvidenceGroupIds.contains(key)
+                rows.append(
+                    .evidenceWorkRow(groupId: groupId, key: key, summary: EvidenceWorkSummary(steps: steps), expanded: open)
+                )
+                guard open else { continue }
+                let limit = initialExpandedStepLimit.flatMap { $0 > 0 ? $0 : nil } ?? visible.count
+                let start = max(0, visible.count - limit - (additionalEvidenceStepsByGroup[key] ?? 0))
+                if start > 0 {
+                    rows.append(.evidenceShowMoreRow(groupId: key, remainingCount: start, position: .middle))
+                }
+                rows += visible[start...].map { .evidenceStepRow(groupId: groupId, step: $0, position: .middle) }
+            }
+        }
+    }
+
+    /// Id of the row `flatten` draws for the step at `stepIndex`, or `nil` when no item holds it (search, jump to a
+    /// step). Inside a folded turn it is the turn's line while that is closed; once open, the note's row, the step's
+    /// row, or the row of a closed stretch of work.
+    public static func rowId(
+        forStepIndex stepIndex: Int,
+        in items: [CascadeDisplayItem],
+        expandedEvidenceGroupIds: Set<String> = []
+    ) -> String? {
+        guard let item = items.first(where: { $0.containsStepIndex(stepIndex) }) else { return nil }
+        guard case .evidenceGroup(let groupId, let steps, let metadata) = item,
+              expandedEvidenceGroupIds.contains(groupId) else {
+            return item.id
+        }
+        for segment in metadata.segments {
+            switch segment {
+            case .note(let note):
+                if note.stepIndex == stepIndex {
+                    return CascadeTimelineRow.evidenceNoteRow(groupId: groupId, step: note).id
+                }
+            case .work(let work):
+                if work.contains(where: { $0.stepIndex == stepIndex }),
+                   work.filter(\.hasVisibleEvidenceRowContent).count > 1 {
+                    let key = workRowKey(work)
+                    if !expandedEvidenceGroupIds.contains(key) { return key }
+                }
+            }
+        }
+        guard let step = steps.first(where: { $0.stepIndex == stepIndex }), step.hasVisibleEvidenceRowContent else {
+            return groupId
+        }
+        return CascadeTimelineRow.evidenceStepRow(groupId: groupId, step: step, position: .middle).id
     }
 
     public static func flatten(
@@ -3734,8 +3968,12 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                 let active = steps.last { ($0.status == .inProgress || $0.status == .pending) && $0.hasVisibleEvidenceRowContent }
                 let currentStep = active ?? steps.last(where: \.hasVisibleEvidenceRowContent)
                 let hasActiveStep = metadata.hasActiveWork || active != nil
-                let isExpanded = wantsRows && (currentStep != nil || (isTrailing && trailingWaitingStep != nil))
+                let segments = metadata.segments
+                let hasRows = currentStep != nil || !segments.isEmpty
+                let isExpanded = wantsRows && (hasRows || (isTrailing && trailingWaitingStep != nil))
                 var resolvedMetadata = metadata
+                // The rows below carry the segments; the header stays cheap to compare.
+                resolvedMetadata.segments = []
                 if resolvedMetadata.cachedWorkedDurationSeconds == nil {
                     resolvedMetadata.cachedWorkedDurationSeconds = steps.resolveWorkedDurationSeconds(metadata: metadata)
                 }
@@ -3763,7 +4001,7 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                 rows.append(
                     .evidenceGroupHeader(
                         groupId: groupId,
-                        stepCount: currentStep == nil ? 0 : steps.count,
+                        stepCount: currentStep == nil ? segments.count : steps.count,
                         hasActiveStep: hasActiveStep,
                         metadata: resolvedMetadata,
                         currentStep: currentStep,
@@ -3773,7 +4011,16 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                 )
                 if isExpanded {
                     let railStartIdx = rows.count
-                    let visibleSteps = steps.filter(\.hasVisibleEvidenceRowContent)
+                    appendSegmentRows(
+                        segments,
+                        to: &rows,
+                        groupId: groupId,
+                        expandedEvidenceGroupIds: expandedEvidenceGroupIds,
+                        additionalEvidenceStepsByGroup: additionalEvidenceStepsByGroup,
+                        initialExpandedStepLimit: initialExpandedStepLimit
+                    )
+                    // A folded turn is drawn from its segments above; a plain group from its steps.
+                    let visibleSteps = segments.isEmpty ? steps.filter(\.hasVisibleEvidenceRowContent) : []
                     let total = visibleSteps.count
                     let limit = initialExpandedStepLimit.flatMap { $0 > 0 ? $0 : nil } ?? total
                     let start = max(0, total - limit - (additionalEvidenceStepsByGroup[groupId] ?? 0))
