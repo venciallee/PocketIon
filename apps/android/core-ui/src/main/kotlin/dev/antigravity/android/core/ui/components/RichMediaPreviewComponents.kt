@@ -11,10 +11,13 @@ import android.graphics.Color as AndroidColor
 import android.graphics.pdf.PdfRenderer
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.text.format.Formatter
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -99,6 +102,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -120,6 +124,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.markdown.AntigravityMarkdownParser
+import dev.antigravity.shared.markdown.InlineEmbedSizingPolicy
 import dev.antigravity.shared.markdown.MarkdownDesktopOnlyLinkKind
 import dev.antigravity.shared.markdown.MarkdownEmbedKind
 import dev.antigravity.shared.model.EmbedFileCategory
@@ -186,13 +191,156 @@ object AndroidPdfThumbnailCache {
 }
 
 /**
- * Injects adaptive Light/Dark Antigravity theme CSS variables and responsive viewport meta
- * into agent-generated HTML/SVG widgets (1:1 parity with iOS `AntigravityEmbedHTMLWrapper`).
+ * Bounded in-memory cache of measured inline HTML/SVG WebView heights (in dp) so recycled chat
+ * cells mount at their exact height on Frame 0 without jumping during scroll (1:1 parity with iOS
+ * `InlineEmbedHeightCache`).
+ */
+object AndroidInlineEmbedHeightCache {
+    private const val MAX_ENTRIES = 128
+
+    private val cache = object : LinkedHashMap<String, Int>(MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean =
+            size > MAX_ENTRIES
+    }
+
+    fun height(key: String): Int? = synchronized(cache) { cache[key] }
+
+    fun setHeight(key: String, heightDp: Int) {
+        if (heightDp < 40) return
+        synchronized(cache) {
+            cache[key] = heightDp.coerceAtMost(InlineEmbedSizingPolicy.MAX_MEASURED_CONTENT_HEIGHT)
+        }
+    }
+
+    fun clearAll() {
+        synchronized(cache) {
+            cache.clear()
+        }
+    }
+}
+
+/**
+ * Injects adaptive Light/Dark Antigravity theme CSS variables, responsive viewport meta, and
+ * `ResizeObserver` height + fit-to-width layout bridge into agent-generated HTML/SVG widgets
+ * (1:1 parity with iOS `AntigravityEmbedHTMLWrapper`).
  */
 object AndroidEmbedHtmlWrapper {
     private const val BRIDGE_MARKER = "data-agy-theme-bridge"
 
-    private fun themeBridgeInjection(isDarkMode: Boolean): String {
+    fun layoutBridgeScript(scaleToFitWidth: Boolean): String {
+        val fitFlag = if (scaleToFitWidth) "true" else "false"
+        return """
+            (function() {
+              if (window.__agyLayoutBridgeInstalled) return;
+              window.__agyLayoutBridgeInstalled = true;
+              var fitToWidth = $fitFlag;
+              var lastPosted = -1;
+              var lastAppliedScale = 1;
+              var measuring = false;
+              function measureContentSize(root, body, vw) {
+                var cw = Math.max(root.scrollWidth || 0, body.scrollWidth || 0);
+                if (fitToWidth && vw > 0) {
+                  var minLeft = 0;
+                  var maxRight = cw;
+                  var queue = [body];
+                  var visited = 0;
+                  while (queue.length > 0 && visited < 400) {
+                    var el = queue.shift();
+                    visited++;
+                    var cs = window.getComputedStyle(el);
+                    if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+                    var ox = cs.overflowX;
+                    if (el !== body && (ox === 'auto' || ox === 'scroll' || cs.position === 'fixed')) continue;
+                    if (el !== body) {
+                      var r = el.getBoundingClientRect();
+                      if (r.width > 2 && r.height > 2 && r.left >= -vw && r.right <= vw * 4) {
+                        if (r.left < minLeft) minLeft = r.left;
+                        if (r.right > maxRight) maxRight = r.right;
+                      }
+                    }
+                    var kids = el.children;
+                    if (kids) {
+                      for (var i = 0; i < kids.length; i++) queue.push(kids[i]);
+                    }
+                  }
+                  cw = Math.max(cw, Math.ceil(maxRight - Math.min(0, minLeft)));
+                }
+                var bodyRect = body.getBoundingClientRect();
+                var bodyStyle = window.getComputedStyle(body);
+                var mt = parseFloat(bodyStyle.marginTop) || 0;
+                var mb = parseFloat(bodyStyle.marginBottom) || 0;
+                var pb = parseFloat(bodyStyle.paddingBottom) || 0;
+                var sy = window.scrollY || 0;
+                var ch = Math.max(bodyRect.height + mt + mb, body.offsetHeight + mt + mb);
+                var bKids = body.children;
+                for (var j = 0; j < bKids.length; j++) {
+                  var kr = bKids[j].getBoundingClientRect();
+                  if (kr.height > 0) {
+                    var kcs = window.getComputedStyle(bKids[j]);
+                    var kb = kr.bottom + sy + (parseFloat(kcs.marginBottom) || 0) + pb;
+                    if (kb > ch) ch = kb;
+                  }
+                }
+                if (ch <= 0) {
+                  ch = Math.max(root.scrollHeight || 0, body.scrollHeight || 0);
+                }
+                return { cw: cw, ch: ch };
+              }
+              function postHeight(force) {
+                if (measuring) return;
+                measuring = true;
+                try {
+                  var root = document.documentElement;
+                  var body = document.body;
+                  if (!root || !body) return;
+                  if (fitToWidth && lastAppliedScale !== 1) {
+                    body.style.zoom = '';
+                    lastAppliedScale = 1;
+                  }
+                  var vw = root.clientWidth || window.innerWidth || 0;
+                  var size = measureContentSize(root, body, vw);
+                  var scale = 1;
+                  if (fitToWidth && vw > 0 && size.cw > vw + 2) {
+                    scale = Math.max(0.35, Math.min(1, vw / size.cw));
+                    if (scale < 0.99) {
+                      body.style.zoom = String(scale);
+                      lastAppliedScale = scale;
+                    }
+                  }
+                  var h = Math.ceil(size.ch * scale);
+                  if (h > 0 && (force || Math.abs(h - lastPosted) > 2) && window.__agyEmbedBridge && typeof window.__agyEmbedBridge.postHeight === 'function') {
+                    lastPosted = h;
+                    window.__agyEmbedBridge.postHeight(h);
+                  }
+                } catch (e) {} finally {
+                  measuring = false;
+                }
+              }
+              window.__agyPostHeight = function() { postHeight(true); };
+              window.addEventListener('load', function() { postHeight(false); });
+              window.addEventListener('resize', function() { postHeight(false); });
+              window.addEventListener('orientationchange', function() { postHeight(false); });
+              if (typeof ResizeObserver !== 'undefined') {
+                var ro = new ResizeObserver(function() { postHeight(false); });
+                if (document.body) {
+                  ro.observe(document.body);
+                  postHeight(false);
+                } else {
+                  document.addEventListener('DOMContentLoaded', function() {
+                    if (document.body) ro.observe(document.body);
+                    postHeight(false);
+                  });
+                }
+              } else if (document.readyState !== 'loading') {
+                postHeight(false);
+              }
+              setTimeout(function() { postHeight(false); }, 120);
+              setTimeout(function() { postHeight(false); }, 450);
+            })();
+        """.trimIndent()
+    }
+
+    private fun themeBridgeInjection(isDarkMode: Boolean, scaleToFitWidth: Boolean): String {
         val background = if (isDarkMode) "#08090A" else "#F4F5F8"
         val card = if (isDarkMode) "#1B1C1E" else "#FFFFFF"
         val popover = if (isDarkMode) "#222326" else "#FFFFFF"
@@ -207,6 +355,8 @@ object AndroidEmbedHtmlWrapper {
         val border = if (isDarkMode) "rgba(255,255,255,0.08)" else "rgba(0,0,0,0.08)"
         val input = if (isDarkMode) "rgba(255,255,255,0.12)" else "rgba(0,0,0,0.12)"
         val colorSchemeCss = if (isDarkMode) "dark" else "light"
+        val overflowXRule = if (scaleToFitWidth) "hidden" else "auto"
+        val layoutBridge = layoutBridgeScript(scaleToFitWidth)
 
         return """
             <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0">
@@ -239,16 +389,19 @@ object AndroidEmbedHtmlWrapper {
                 color: var(--foreground);
                 font-family: -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
                 max-width: 100%;
-                overflow-x: auto;
+                overflow-x: $overflowXRule;
               }
               svg, img, canvas { max-width: 100%; height: auto; }
             </style>
+            <script>
+              $layoutBridge
+            </script>
         """.trimIndent()
     }
 
-    fun wrapHtml(rawHtml: String, isDarkMode: Boolean): String {
+    fun wrapHtml(rawHtml: String, isDarkMode: Boolean, scaleToFitWidth: Boolean = false): String {
         if (rawHtml.contains(BRIDGE_MARKER)) return rawHtml
-        val injection = themeBridgeInjection(isDarkMode)
+        val injection = themeBridgeInjection(isDarkMode, scaleToFitWidth)
         val headIdx = rawHtml.indexOf("<head>", ignoreCase = true)
         if (headIdx >= 0) {
             val insertAt = headIdx + "<head>".length
@@ -260,8 +413,8 @@ object AndroidEmbedHtmlWrapper {
         return "<!doctype html><html><head><meta charset=\"utf-8\">$injection</head><body>$rawHtml</body></html>"
     }
 
-    fun wrapSvg(rawSvg: String, isDarkMode: Boolean): String {
-        val injection = themeBridgeInjection(isDarkMode)
+    fun wrapSvg(rawSvg: String, isDarkMode: Boolean, scaleToFitWidth: Boolean = false): String {
+        val injection = themeBridgeInjection(isDarkMode, scaleToFitWidth)
         return """
             <!doctype html>
             <html>
@@ -281,10 +434,37 @@ object AndroidEmbedHtmlWrapper {
  */
 object AndroidInlineWebViewPool {
     private const val MAX_IDLE = 4
+    private const val HEIGHT_BRIDGE_NAME = "__agyEmbedBridge"
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    internal class DelegatingHeightBridge {
+        @Volatile
+        var onMeasuredHeight: ((Int) -> Unit)? = null
+
+        @JavascriptInterface
+        fun postHeight(rawHeight: Double) {
+            if (!rawHeight.isFinite() || rawHeight < 40.0) return
+            val targetHeight = (kotlin.math.ceil(rawHeight).toInt() + 4)
+                .coerceIn(40, InlineEmbedSizingPolicy.MAX_MEASURED_CONTENT_HEIGHT)
+            val callback = onMeasuredHeight ?: return
+            mainHandler.post { callback(targetHeight) }
+        }
+    }
 
     internal class DelegatingSandboxWebViewClient : WebViewClient() {
         var onExternalUrl: ((String) -> Unit)? = null
         var allowedRemoteUrl: String? = null
+        var injectLayoutBridgeOnFinish: Boolean = false
+
+        override fun onPageFinished(view: WebView?, url: String?) {
+            super.onPageFinished(view, url)
+            if (injectLayoutBridgeOnFinish && view != null) {
+                view.evaluateJavascript(
+                    AndroidEmbedHtmlWrapper.layoutBridgeScript(scaleToFitWidth = true),
+                    null,
+                )
+            }
+        }
 
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
             val url = request?.url?.toString() ?: return false
@@ -306,6 +486,7 @@ object AndroidInlineWebViewPool {
     internal data class PooledEntry(
         val webView: WebView,
         val client: DelegatingSandboxWebViewClient,
+        val heightBridge: DelegatingHeightBridge,
         var lastSignature: String? = null,
     )
 
@@ -318,6 +499,7 @@ object AndroidInlineWebViewPool {
         surfaceBgColor: Int,
         remoteUrl: String?,
         onExternalUrl: (String) -> Unit,
+        onMeasuredHeight: ((Int) -> Unit)?,
     ): Pair<PooledEntry, Boolean> {
         val matchIdx = if (preferredSignature != null) {
             idlePool.indexOfLast { it.lastSignature == preferredSignature }
@@ -333,12 +515,16 @@ object AndroidInlineWebViewPool {
         entry.webView.setBackgroundColor(surfaceBgColor)
         entry.client.allowedRemoteUrl = remoteUrl
         entry.client.onExternalUrl = onExternalUrl
+        entry.client.injectLayoutBridgeOnFinish = onMeasuredHeight != null
+        entry.heightBridge.onMeasuredHeight = onMeasuredHeight
         return entry to matchedWarm
     }
 
     internal fun release(entry: PooledEntry, loadedSignature: String?) {
         entry.client.onExternalUrl = null
         entry.client.allowedRemoteUrl = null
+        entry.client.injectLayoutBridgeOnFinish = false
+        entry.heightBridge.onMeasuredHeight = null
         (entry.webView.parent as? ViewGroup)?.removeView(entry.webView)
         entry.lastSignature = loadedSignature
         if (idlePool.size >= MAX_IDLE) {
@@ -360,6 +546,7 @@ object AndroidInlineWebViewPool {
     @SuppressLint("SetJavaScriptEnabled")
     private fun createEntry(appContext: Context): PooledEntry {
         val client = DelegatingSandboxWebViewClient()
+        val heightBridge = DelegatingHeightBridge()
         val wv = WebView(appContext).apply {
             overScrollMode = View.OVER_SCROLL_NEVER
             isVerticalScrollBarEnabled = false
@@ -380,14 +567,17 @@ object AndroidInlineWebViewPool {
                 useWideViewPort = true
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             }
+            addJavascriptInterface(heightBridge, HEIGHT_BRIDGE_NAME)
             webViewClient = client
         }
-        return PooledEntry(webView = wv, client = client, lastSignature = null)
+        return PooledEntry(webView = wv, client = client, heightBridge = heightBridge, lastSignature = null)
     }
 
     private fun destroyEntry(entry: PooledEntry) {
         runCatching {
             entry.client.onExternalUrl = null
+            entry.client.injectLayoutBridgeOnFinish = false
+            entry.heightBridge.onMeasuredHeight = null
             (entry.webView.parent as? ViewGroup)?.removeView(entry.webView)
             entry.webView.stopLoading()
             entry.webView.loadUrl("about:blank")
@@ -408,6 +598,7 @@ fun SandboxedHtmlWidgetWebView(
     remoteUrl: String?,
     isDarkMode: Boolean = isSystemInDarkTheme(),
     allowInternalScroll: Boolean = true,
+    onMeasuredHeight: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -460,10 +651,14 @@ fun SandboxedHtmlWidgetWebView(
                     surfaceBgColor = surfaceBgColor,
                     remoteUrl = remoteUrl,
                     onExternalUrl = openExternalUrl,
+                    onMeasuredHeight = onMeasuredHeight,
                 )
                 pooledEntryRef = entry
                 if (matchedWarm) {
                     lastLoadedSignature = signature
+                    if (onMeasuredHeight != null) {
+                        entry.webView.evaluateJavascript("window.__agyPostHeight && window.__agyPostHeight()", null)
+                    }
                 }
                 entry.webView
             } else {
@@ -514,9 +709,11 @@ fun SandboxedHtmlWidgetWebView(
             wv.isVerticalScrollBarEnabled = allowInternalScroll
             wv.isHorizontalScrollBarEnabled = allowInternalScroll
             wv.isNestedScrollingEnabled = allowInternalScroll
-            pooledEntryRef?.client?.let { client ->
-                client.allowedRemoteUrl = remoteUrl
-                client.onExternalUrl = openExternalUrl
+            pooledEntryRef?.let { entry ->
+                entry.client.allowedRemoteUrl = remoteUrl
+                entry.client.onExternalUrl = openExternalUrl
+                entry.client.injectLayoutBridgeOnFinish = onMeasuredHeight != null
+                entry.heightBridge.onMeasuredHeight = onMeasuredHeight
             }
             if (lastLoadedSignature != signature && (allowInternalScroll || !isParentListScrolling)) {
                 lastLoadedSignature = signature
@@ -1204,6 +1401,30 @@ fun MarkdownAgentEmbedCard(
     val resolver = LocalEmbedResourceResolver.current
     val moreLoader = LocalEmbedResourceMoreLoader.current
     val isDark = isSystemInDarkTheme()
+    val configuration = LocalConfiguration.current
+    val inlineMaxHeightDp = InlineEmbedSizingPolicy.maxInlineHeight(
+        viewportHeight = configuration.screenHeightDp.toDouble(),
+        isCompactVertical = configuration.screenHeightDp in 1 until 500,
+        isExpandedWorkbench = configuration.screenWidthDp >= 600 && configuration.screenHeightDp >= 600,
+    )
+    val inlinePlaceholderHeightDp = InlineEmbedSizingPolicy.placeholderHeight(inlineMaxHeightDp)
+    val heightCacheKey = remember(src) { "embed|${src.trim()}" }
+    var measuredWebHeightDp by remember(heightCacheKey) {
+        mutableStateOf(AndroidInlineEmbedHeightCache.height(heightCacheKey))
+    }
+    val onInlineMeasuredHeight: (Int) -> Unit = { newHeight ->
+        val previous = measuredWebHeightDp
+        if (previous == null || abs(previous - newHeight) > 2) {
+            measuredWebHeightDp = newHeight
+            if (src.isNotBlank()) {
+                AndroidInlineEmbedHeightCache.setHeight(heightCacheKey, newHeight)
+            }
+        }
+    }
+    val inlineWebHeightMetrics = InlineEmbedSizingPolicy.resolveDisplayHeight(
+        measuredHeight = measuredWebHeightDp?.toDouble(),
+        maxInlineHeight = inlineMaxHeightDp,
+    )
 
     val displayTitle = remember(src, explicitTitle) {
         AntigravityMarkdownParser.humanReadableEmbedTitle(src, explicitTitle)
@@ -1467,11 +1688,11 @@ fun MarkdownAgentEmbedCard(
             // Body
             when {
                 isStreamingIncomplete -> {
-                    // Board 082: 190dp surfaceObsidian streaming container with 22dp ring spinner
+                    // Centered streaming placeholder sized near the inline cap to minimize height jump
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(190.dp)
+                            .height(inlinePlaceholderHeightDp.dp)
                             .background(colors.surfaceObsidian),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -1493,7 +1714,7 @@ fun MarkdownAgentEmbedCard(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(120.dp)
+                            .height(inlinePlaceholderHeightDp.dp)
                             .background(colors.surfaceObsidian),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -1544,17 +1765,18 @@ fun MarkdownAgentEmbedCard(
                 }
 
                 res != null && (res.isHtml || res.isSvg) && !res.textContent.isNullOrEmpty() -> {
-                    val docHtml = remember(res.textContent, res.isSvg, isDark) {
+                    val scaleToFitWidth = !expandedHeightMode
+                    val docHtml = remember(res.textContent, res.isSvg, isDark, scaleToFitWidth) {
                         if (res.isSvg) {
-                            AndroidEmbedHtmlWrapper.wrapSvg(res.textContent!!, isDark)
+                            AndroidEmbedHtmlWrapper.wrapSvg(res.textContent!!, isDark, scaleToFitWidth)
                         } else {
-                            AndroidEmbedHtmlWrapper.wrapHtml(res.textContent!!, isDark)
+                            AndroidEmbedHtmlWrapper.wrapHtml(res.textContent!!, isDark, scaleToFitWidth)
                         }
                     }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(if (expandedHeightMode) 560.dp else 190.dp)
+                            .height(if (expandedHeightMode) 560.dp else inlineWebHeightMetrics.displayHeight.dp)
                             .background(colors.surfaceObsidian),
                     ) {
                         SandboxedHtmlWidgetWebView(
@@ -1562,14 +1784,15 @@ fun MarkdownAgentEmbedCard(
                             remoteUrl = null,
                             isDarkMode = isDark,
                             allowInternalScroll = expandedHeightMode,
+                            onMeasuredHeight = if (expandedHeightMode) null else onInlineMeasuredHeight,
                             modifier = Modifier.fillMaxSize(),
                         )
-                        if (!expandedHeightMode) {
+                        if (!expandedHeightMode && inlineWebHeightMetrics.isTruncated) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
-                                    .height(40.dp)
+                                    .height(36.dp)
                                     .background(
                                         Brush.verticalGradient(
                                             colors = listOf(Color.Transparent, colors.surfaceObsidian),
@@ -1584,7 +1807,7 @@ fun MarkdownAgentEmbedCard(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(if (expandedHeightMode) 560.dp else 190.dp)
+                            .height(if (expandedHeightMode) 560.dp else inlineWebHeightMetrics.displayHeight.dp)
                             .background(colors.surfaceObsidian),
                     ) {
                         SandboxedHtmlWidgetWebView(
@@ -1592,14 +1815,15 @@ fun MarkdownAgentEmbedCard(
                             remoteUrl = res.uri,
                             isDarkMode = isDark,
                             allowInternalScroll = expandedHeightMode,
+                            onMeasuredHeight = if (expandedHeightMode) null else onInlineMeasuredHeight,
                             modifier = Modifier.fillMaxSize(),
                         )
-                        if (!expandedHeightMode) {
+                        if (!expandedHeightMode && inlineWebHeightMetrics.isTruncated) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
-                                    .height(40.dp)
+                                    .height(36.dp)
                                     .background(
                                         Brush.verticalGradient(
                                             colors = listOf(Color.Transparent, colors.surfaceObsidian),
