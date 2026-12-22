@@ -4,6 +4,9 @@ import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
+import dev.antigravity.shared.model.BrowserUploadInteractionSpec
+import dev.antigravity.shared.model.DownloadUrlInteractionSpec
+import dev.antigravity.shared.model.FilePermissionInteractionSpec
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.LiveProgressSnapshot
 import dev.antigravity.shared.model.McpToolCallPayload
@@ -11,6 +14,7 @@ import dev.antigravity.shared.model.PermissionInteractionSpec
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.RunCommandInteractionSpec
 import dev.antigravity.shared.model.RunCommandPayload
+import dev.antigravity.shared.model.SearchPayload
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.ConnectEnvelope
@@ -26,6 +30,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -292,6 +299,158 @@ class ApprovalStepIdentityTest {
         }
     }
 
+    /** Nothing on the phone knows about the rewind yet, so only the host can tell the two requests apart. */
+    @Test
+    fun allowForAFileNeverReachesWhateverWaitsAtItsStepNow() = runTest {
+        val shown = fileStep("file:///demo/a.txt")
+        val waitingNow = listOf(
+            fileStep("file:///demo/b.txt"),
+            waitingStep(stepIndex = 5, command = "make clean"),
+            permissionStep("write_file"),
+        )
+        listOf(false, true).forEach { onWeakLink ->
+            waitingNow.forEach { live ->
+                withConnectedCoordinator(liveStep = live) { coordinator, writes ->
+                    if (onWeakLink) coordinator.weakenLink()
+                    coordinator.conversationSyncStore.updateSummaries { listOf(summary(stepCount = 6, waiting = listOf(shown))) }
+
+                    assertFailsWith<AntigravityRpcError> { coordinator.allowShown(shown) }
+                    if (!onWeakLink) assertFailsWith<AntigravityRpcError> { coordinator.allow(shown) }
+
+                    assertEquals(0, writes.value, "weak link: $onWeakLink, waiting now: ${live.effectiveRequestedInteraction}")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun allowForAFileIsSentWhenTheHostStillAsksForIt() = runTest {
+        listOf(false, true).forEach { onWeakLink ->
+            listOf(null, "subagent-1").forEach { asker ->
+                val shown = fileStep("file:///demo/a.txt", sourceCascadeId = asker)
+                withConnectedCoordinator(liveStep = shown) { coordinator, writes ->
+                    if (onWeakLink) coordinator.weakenLink()
+                    coordinator.conversationSyncStore.updateSummaries { listOf(summary(stepCount = 6, waiting = listOf(shown))) }
+
+                    assertEquals(asker ?: CASCADE_ID, coordinator.allowShown(shown).cascadeId)
+
+                    assertEquals(1, writes.value)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aSubagentsFileIsNotAllowedOnceAnotherOneWaits() = runTest {
+        val shown = fileStep("file:///demo/a.txt", sourceCascadeId = "subagent-1")
+        val waitingNow = fileStep("file:///demo/b.txt", sourceCascadeId = "subagent-1")
+        withConnectedCoordinator(liveStep = waitingNow) { coordinator, writes ->
+            coordinator.conversationSyncStore.updateSummaries { listOf(summary(stepCount = 6, waiting = listOf(shown))) }
+            assertFailsWith<AntigravityRpcError> { coordinator.allowShown(shown) }
+
+            seedStaleCopy(coordinator, stale = shown, listed = waitingNow)
+            assertFailsWith<AntigravityRpcError> { coordinator.allow(shown) }
+
+            assertEquals(0, writes.value)
+        }
+    }
+
+    /** The host confirmed the request a moment ago; an old copy on the phone must not make it answer twice. */
+    @Test
+    fun oneAnswerFromTheHostIsEnough() = runTest {
+        listOf(waitingStep(stepIndex = 3), fileStep("file:///demo/a.txt")).forEach { shown ->
+            withConnectedCoordinator(liveStep = shown, liveReads = 1) { coordinator, writes ->
+                seedStaleCopy(coordinator, stale = shown.copy(status = CortexStepStatus.DONE), listed = shown)
+
+                coordinator.allowShown(shown)
+
+                assertEquals(1, writes.value)
+            }
+        }
+    }
+
+    /** The answer is for the tap it was asked for: by the next one the agent may have moved on. */
+    @Test
+    fun anAnswerFromTheHostCountsForOneDecision() = runTest {
+        val shown = fileStep("file:///demo/a.txt")
+        withConnectedCoordinator(liveStep = shown, laterLiveStep = fileStep("file:///demo/b.txt")) { coordinator, writes ->
+            fun list() = coordinator.conversationSyncStore.updateSummaries { listOf(summary(stepCount = 6, waiting = listOf(shown))) }
+            list()
+            coordinator.allow(shown)
+            list()
+            assertFailsWith<AntigravityRpcError> { coordinator.allow(shown) }
+
+            assertEquals(1, writes.value)
+        }
+    }
+
+    /** Being told to look again only helps when the screen then shows what the host waits for. */
+    @Test
+    fun aRefusalShowsTheRequestThatWaitsNow() = runTest {
+        val fromOutside: suspend (AntigravityCoreCoordinator, CascadeStep) -> Unit = { it, shown -> it.allowShown(shown) }
+        val inChat: suspend (AntigravityCoreCoordinator, CascadeStep) -> Unit = { it, shown -> it.allow(shown) }
+        val command = waitingStep(stepIndex = 5)
+        val otherCommand = waitingStep(stepIndex = 5, command = "make clean")
+        listOf(
+            Triple(fileStep("file:///demo/a.txt"), fileStep("file:///demo/b.txt"), fromOutside),
+            Triple(fileStep("file:///demo/a.txt"), fileStep("file:///demo/b.txt"), inChat),
+            Triple(fileStep("file:///demo/a.txt", "subagent-1"), fileStep("file:///demo/b.txt", "subagent-1"), fromOutside),
+            Triple(command, otherCommand, inChat),
+        ).map { (shown, waitingNow, allow) ->
+            launch {
+                withConnectedCoordinator(liveStep = waitingNow) { coordinator, writes ->
+                    assertRefusalShowsTheCurrentRequest(coordinator, writes, shown, waitingNow, allow)
+                }
+            }
+        }.joinAll()
+    }
+
+    private suspend fun assertRefusalShowsTheCurrentRequest(
+        coordinator: AntigravityCoreCoordinator,
+        writes: MutableStateFlow<Int>,
+        shown: CascadeStep,
+        waitingNow: CascadeStep,
+        allow: suspend (AntigravityCoreCoordinator, CascadeStep) -> Unit,
+    ) {
+        seedStaleCopy(coordinator, stale = shown, listed = shown)
+        assertFailsWith<AntigravityRpcError> { allow(coordinator, shown) }
+
+        val listed = coordinator.syncState.value.summaries.single().pendingWaitingSteps.single()
+        val current = assertNotNull(coordinator.waitingStepForConversation(CASCADE_ID, shown.stepIndex))
+        listOf(listed, current).forEach {
+            assertTrue(ApprovalRequestReference.of(waitingNow).matches(it), "${it.effectiveRequestedInteraction}")
+        }
+        // The second half of a double tap lands on a request that nobody has read yet.
+        assertFailsWith<AntigravityRpcError> { allow(coordinator, current) }
+        assertEquals(0, writes.value)
+        val told = assertNotNull(coordinator.chatState.value.approvalFailureMessage(CASCADE_ID, current))
+        assertTrue("changed" in told, told)
+
+        delay(AntigravityCoreCoordinator.UNREAD_REQUEST_HOLD_MS)
+        allow(coordinator, current)
+        assertEquals(1, writes.value)
+    }
+
+    @Test
+    fun aRequestThatJustReplacedAnotherCanBeDeniedAtOnce() = runTest {
+        val shown = fileStep("file:///demo/a.txt")
+        val waitingNow = fileStep("file:///demo/b.txt")
+        withConnectedCoordinator(liveStep = waitingNow) { coordinator, writes ->
+            seedStaleCopy(coordinator, stale = shown, listed = shown)
+            assertFailsWith<AntigravityRpcError> { coordinator.allow(shown) }
+
+            coordinator.resolveWaitingInteraction(CASCADE_ID, 5, InteractionDecision.Reject, stepOverride = waitingNow)
+
+            assertEquals(1, writes.value)
+        }
+    }
+
+    private suspend fun AntigravityCoreCoordinator.weakenLink() {
+        val client = assertNotNull(connectionStore.activeClient())
+        repeat(2) { client.networkQualityTracker.recordRequestOutcome(timedOut = true, targetId = HOST_ID) }
+        assertTrue(client.isWeakNetworkLink(HOST_ID))
+    }
+
     private suspend fun AntigravityCoreCoordinator.allowShown(shown: CascadeStep) =
         resolveShownApproval(CASCADE_ID, ApprovalRequestReference.of(shown).encoded, InteractionDecision.AllowOnce)
 
@@ -350,6 +509,91 @@ class ApprovalStepIdentityTest {
         assertTellsApart(command, waitingStep(stepIndex = 5, cwd = "/production"))
         assertTellsApart(mcpStep("""{"table":"drafts"}"""), mcpStep("""{"table":"orders"}"""))
         assertTellsApart(permissionStep("read_file"), permissionStep("write_file"))
+    }
+
+    @Test
+    fun everyKindOfRequestSaysWhatItIsFor() {
+        val requests = listOf(
+            waitingStep(stepIndex = 5),
+            waitingStep(stepIndex = 5, command = "make clean"),
+            permissionStep("read_file"),
+            permissionStep("write_file"),
+            mcpStep("""{"table":"drafts"}"""),
+            mcpStep("""{"table":"orders"}"""),
+            fileStep("file:///demo/a.txt"),
+            fileStep("file:///demo/b.txt"),
+            downloadStep("https://example.com/a.zip"),
+            downloadStep("https://example.com/b.zip"),
+            uploadStep("a.txt"),
+            uploadStep("b.txt"),
+            textStep("Type yes to continue"),
+            textStep("Type yes to delete everything"),
+        )
+        requests.forEachIndexed { shownIndex, shown ->
+            requests.forEachIndexed { liveIndex, live ->
+                val isAnother = shownIndex != liveIndex
+                val pair = "${shown.requestedInteraction} -> ${live.requestedInteraction}"
+                assertEquals(isAnother, ApprovalRequestReference.isAnotherRequest(expected = shown, live = live), pair)
+                assertEquals(isAnother, ApprovalRequestReference.of(shown).isContradictedBy(live), pair)
+                assertEquals(!isAnother, ApprovalRequestReference.of(shown).matches(live), pair)
+            }
+        }
+    }
+
+    /** Refused before anything is sent, so only the card can say why the tap did nothing. */
+    @Test
+    fun anAllowThatIsNotSentSaysWhy() = runTest {
+        val shown = fileStep("file:///demo/a.txt")
+        withConnectedCoordinator(liveStep = shown, liveReads = 0) { coordinator, writes ->
+            seedStaleCopy(coordinator, stale = shown, listed = shown)
+
+            assertFailsWith<AntigravityRpcError> { coordinator.allow(shown) }
+
+            assertEquals(0, writes.value)
+            val state = coordinator.chatState.value
+            assertNotNull(state.approvalFailureMessage(CASCADE_ID, shown))
+            assertFalse(state.isSubmittingApproval(CASCADE_ID, shown))
+        }
+    }
+
+    /** The iOS app hands over the request it made up itself, so both have to make up the same one. */
+    @Test
+    fun aSearchWithoutARequestIsAskedForLikeOnIos() {
+        val live = CascadeStep(
+            cascadeId = CASCADE_ID,
+            stepIndex = 5,
+            type = CortexStepType.GENERIC,
+            status = CortexStepStatus.WAITING,
+            search = SearchPayload(query = "token", scopeDirectory = "/demo", matchCount = 0),
+        )
+        val handedOver = permissionStep("search").let { step ->
+            val asked = step.requestedInteraction?.permission?.copy(target = "/demo", reason = "token")
+            live.copy(search = null, requestedInteraction = step.requestedInteraction?.copy(permission = asked))
+        }
+        assertFalse(ApprovalRequestReference.isAnotherRequest(expected = handedOver, live = live))
+        assertTrue(ApprovalRequestReference.isAnotherRequest(expected = handedOver, live = permissionStep("write_file")))
+        val otherQuery = live.copy(search = SearchPayload(query = "password", scopeDirectory = "/demo", matchCount = 0))
+        assertTrue(ApprovalRequestReference.isAnotherRequest(expected = handedOver, live = otherQuery))
+    }
+
+    /** Some hosts ask for a tool without naming it; then only the call itself does. */
+    @Test
+    fun toolsTheRequestDoesNotNameAreToldApart() {
+        fun unnamed(tool: String) = mcpStep("{}").copy(
+            mcpToolCall = McpToolCallPayload(serverName = "demo-db", toolName = tool),
+            requestedInteraction = RequestedInteraction(
+                kind = RequestedInteraction.MemberKind.MCP,
+                mcpServerName = "mcp-server",
+                mcpToolName = "invoke_tool",
+            ),
+        )
+        assertTrue(ApprovalRequestReference.isAnotherRequest(expected = unnamed("list_tables"), live = unnamed("drop_table")))
+        assertFalse(ApprovalRequestReference.isAnotherRequest(expected = mcpStep("{}"), live = unnamed("drop_table")))
+    }
+
+    @Test
+    fun theSameFileWrittenAnotherWayIsTheSameRequest() {
+        assertFalse(ApprovalRequestReference.isAnotherRequest(fileStep("/demo/dir"), fileStep("file:///demo/dir/")))
     }
 
     @Test
@@ -435,6 +679,47 @@ class ApprovalStepIdentityTest {
         type = CortexStepType.MCP_TOOL_CALL,
         status = CortexStepStatus.WAITING,
         mcpToolCall = McpToolCallPayload(serverName = "demo-db", toolName = "drop_table", argumentsPreview = arguments),
+    )
+
+    private fun fileStep(path: String, sourceCascadeId: String? = null) = requestStep(
+        RequestedInteraction(
+            kind = RequestedInteraction.MemberKind.FILE_PERMISSION,
+            filePermission = FilePermissionInteractionSpec(absolutePathUri = path),
+        ),
+    ).copy(
+        type = CortexStepType.VIEW_FILE,
+        sourceCascadeId = sourceCascadeId,
+        sourceTrajectoryId = sourceCascadeId?.let { "$it-trajectory" },
+        sourceStepIndex = sourceCascadeId?.let { 5 },
+    )
+
+    private fun downloadStep(url: String) = requestStep(
+        RequestedInteraction(
+            kind = RequestedInteraction.MemberKind.DOWNLOAD_URL,
+            downloadUrl = DownloadUrlInteractionSpec(url = url, origin = "example.com", fileName = "demo.zip"),
+        ),
+        fallbackSummary = "Download $url",
+    )
+
+    private fun uploadStep(fileName: String) = requestStep(
+        RequestedInteraction(
+            kind = RequestedInteraction.MemberKind.BROWSER_UPLOAD,
+            browserUpload = BrowserUploadInteractionSpec(origin = "https://example.com", fileNames = listOf(fileName)),
+        ),
+        fallbackSummary = "Upload $fileName",
+    )
+
+    private fun textStep(text: String) = requestStep(
+        RequestedInteraction(kind = RequestedInteraction.MemberKind.SEND_COMMAND_INPUT, rawSummary = text),
+    )
+
+    private fun requestStep(request: RequestedInteraction, fallbackSummary: String? = null) = CascadeStep(
+        cascadeId = CASCADE_ID,
+        stepIndex = 5,
+        type = CortexStepType.GENERIC,
+        status = CortexStepStatus.WAITING,
+        requestedInteraction = request,
+        fallbackSummary = fallbackSummary,
     )
 
     private fun permissionStep(action: String) = CascadeStep(
@@ -531,10 +816,12 @@ class ApprovalStepIdentityTest {
     private suspend fun withConnectedCoordinator(
         stepReadDelayMs: Long = 0L,
         liveStep: CascadeStep? = null,
+        liveReads: Int = Int.MAX_VALUE,
+        laterLiveStep: CascadeStep? = liveStep,
         block: suspend (AntigravityCoreCoordinator, MutableStateFlow<Int>) -> Unit,
     ) = withContext(Dispatchers.Default) {
         val writes = MutableStateFlow(0)
-        val coordinator = coordinatorCountingWrites(writes, stepReadDelayMs, liveStep)
+        val coordinator = coordinatorCountingWrites(writes, stepReadDelayMs, liveStep, liveReads, laterLiveStep)
         try {
             coordinator.connectCloudRelay(
                 relayUrlString = "https://antigravity.google.com/r/$HOST_ID",
@@ -552,7 +839,10 @@ class ApprovalStepIdentityTest {
         writes: MutableStateFlow<Int>,
         stepReadDelayMs: Long,
         liveStep: CascadeStep?,
+        liveReads: Int,
+        laterLiveStep: CascadeStep?,
     ): AntigravityCoreCoordinator {
+        val readsAnswered = MutableStateFlow(0)
         val jspb = headersOf(HttpHeaders.ContentType, "application/json+protobuf")
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
@@ -563,8 +853,13 @@ class ApprovalStepIdentityTest {
                     HttpStatusCode.OK,
                     jspb,
                 )
-                liveStep != null && path.endsWith("/StreamProxyCommand") && body.contains("StreamAgentStateUpdates") ->
-                    respond(liveStepFrame(liveStep), HttpStatusCode.OK, jspb)
+                liveStep != null && path.endsWith("/StreamProxyCommand") && body.contains("StreamAgentStateUpdates") &&
+                    readsAnswered.updateAndGet { it + 1 } <= liveReads ->
+                    respond(
+                        liveStepFrame(laterLiveStep?.takeIf { readsAnswered.value > 1 } ?: liveStep),
+                        HttpStatusCode.OK,
+                        jspb,
+                    )
                 path.endsWith("/ProxyCommand") -> {
                     val method = ((Json.parseToJsonElement(body) as JsonArray)[1] as JsonPrimitive).content.substringAfterLast('/')
                     if (method == "HandleCascadeUserInteraction") writes.update { it + 1 }
@@ -601,13 +896,21 @@ class ApprovalStepIdentityTest {
         )
     }
 
-    /** The host's answer to a read of one waiting command. */
+    /** The host's answer to a read of one waiting step. */
     private fun liveStepFrame(step: CascadeStep): String {
+        val request = step.requestedInteraction
         val command = step.runCommand?.commandLine
         val cwd = step.runCommand?.cwd
-        val json = """{"type":"CORTEX_STEP_TYPE_RUN_COMMAND","status":"CORTEX_STEP_STATUS_WAITING",""" +
-            """"runCommand":{"commandLine":"$command","cwd":"$cwd"},""" +
-            """"requestedInteraction":{"runCommand":{"confirm":false,"proposedCommandLine":"$command","cwd":"$cwd"}}}"""
+        val (type, content) = when (request?.kind) {
+            RequestedInteraction.MemberKind.FILE_PERMISSION -> "VIEW_FILE" to
+                """"requestedInteraction":{"filePermission":{"absolutePathUri":"${request.filePermission?.absolutePathUri}"}}"""
+            RequestedInteraction.MemberKind.PERMISSION -> "CODE_ACTION" to
+                """"requestedInteraction":{"permission":{"resource":{"action":"${request.permission?.action}",""" +
+                """"target":"${request.permission?.target}"}}}"""
+            else -> "RUN_COMMAND" to """"runCommand":{"commandLine":"$command","cwd":"$cwd"},""" +
+                """"requestedInteraction":{"runCommand":{"confirm":false,"proposedCommandLine":"$command","cwd":"$cwd"}}"""
+        }
+        val json = """{"type":"CORTEX_STEP_TYPE_$type","status":"CORTEX_STEP_STATUS_WAITING",$content}"""
         val update = """{"cascadeId":"${step.sourceCascadeId ?: CASCADE_ID}","mainTrajectoryUpdate":{"stepsUpdate":""" +
             """{"indices":[${step.stepIndex}],"steps":[$json],"totalLength":6}}}"""
         val frame = ConnectEnvelope.encode(update.encodeToByteArray()).encodeBase64()

@@ -16,6 +16,8 @@ public struct ApprovalRequestReference: Sendable, Equatable {
     private static let detailSeparator: Character = ","
     private static let actionDigestLength = 32
     private static let detailDigestLength = 16
+    /// How many of the details, from the first, only name the kind of request.
+    private static let kindDetails = 1
 
     public init(step: CascadeStep) {
         targetCascadeId = step.effectiveApprovalTargetCascadeId
@@ -61,8 +63,16 @@ public struct ApprovalRequestReference: Sendable, Equatable {
     /// Whether `step` is proof that something else now waits at the step of this request.
     func isContradicted(by step: CascadeStep) -> Bool {
         let other = Self(step: step)
-        return step.isWaitingForUser && stepIndex == other.stepIndex
-            && hasSameAsker(as: other) && namesAnotherAction(than: other)
+        return step.isWaitingForUser && hasSameSlot(as: other) && namesAnotherAction(than: other)
+    }
+
+    /// Whether `step` waits where this request does, for whatever reason.
+    func waitsAtSameStep(as step: CascadeStep) -> Bool {
+        step.isWaitingForUser && hasSameSlot(as: Self(step: step))
+    }
+
+    private func hasSameSlot(as other: Self) -> Bool {
+        stepIndex == other.stepIndex && hasSameAsker(as: other)
     }
 
     private func hasSameAsker(as other: Self) -> Bool {
@@ -72,9 +82,15 @@ public struct ApprovalRequestReference: Sendable, Equatable {
     }
 
     private func namesAnotherAction(than other: Self) -> Bool {
-        let known = zip(detailDigests, other.detailDigests).filter { !$0.isEmpty && !$1.isEmpty }
-        return !hasSameDetails(as: other)
-            || (known.isEmpty && detailDigests.contains { !$0.isEmpty } && other.detailDigests.contains { !$0.isEmpty })
+        !hasSameDetails(as: other) || sharesOnlyItsKind(with: other)
+    }
+
+    /// Both say what they are for, but in terms that can't be compared.
+    private func sharesOnlyItsKind(with other: Self) -> Bool {
+        let mine = detailDigests.dropFirst(Self.kindDetails)
+        let theirs = other.detailDigests.dropFirst(Self.kindDetails)
+        return mine.contains { !$0.isEmpty } && theirs.contains { !$0.isEmpty }
+            && !zip(mine, theirs).contains { !$0.isEmpty && !$1.isEmpty }
     }
 
     /// A summary can leave out a detail that the full step has, so only two known values can differ.
@@ -100,20 +116,28 @@ public struct ApprovalRequestReference: Sendable, Equatable {
         return digest("\(kind)\n\(shown)", length: actionDigestLength)
     }
 
-    /// What the preview leaves out although it makes a different request; empty where the host did not say.
+    /// Everything that makes a different request, the kind first; empty where the host did not say. Every
+    /// kind needs a detail here: without one, another request of that kind can't be told apart.
     private static func digestsOfDetails(_ step: CascadeStep) -> [String] {
         let request = step.effectiveRequestedInteraction
         let arguments = step.mcpToolCall?.argumentsPreview.trimmingCharacters(in: .whitespacesAndNewlines)
         let details: [String?] = [
+            request?.kind.rawValue,
             command(of: step),
             workingDirectory(of: step),
             request?.permission?.action,
             request?.permission?.target,
-            request?.mcpServerName,
-            request?.mcpToolName,
+            request?.permission.flatMap { $0.action == "search" ? $0.reason : nil },
+            name(request?.mcpServerName, step.mcpToolCall?.serverName),
+            name(request?.mcpToolName, step.mcpToolCall?.toolName),
             arguments == "{}" ? nil : arguments,
             request?.executeUrl?.url,
-            request?.workflowScript?.pythonScript
+            request?.workflowScript?.pythonScript,
+            path(of: request),
+            request?.downloadUrl?.url,
+            request?.browserUpload?.fileNames.joined(separator: "\n"),
+            request?.askQuestion?.question,
+            textOfPlainRequest(step)
         ]
         return details.map { detail in
             let text = detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -126,7 +150,34 @@ public struct ApprovalRequestReference: Sendable, Equatable {
         return String(bytes.map { String(format: "%02x", $0) }.joined().prefix(length))
     }
 
-    private static func command(of step: CascadeStep) -> String? {
+    /// What the decoders fill in when a host does not name the server or the tool.
+    private static let namesForUnknown: Set<String> = ["", "mcp-server", "invoke_tool", "mcp", "tool"]
+
+    private static func name(_ requested: String?, _ called: String?) -> String? {
+        [requested, called]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !namesForUnknown.contains($0) }
+    }
+
+    private static func path(of request: RequestedInteraction?) -> String? {
+        guard var path = request?.filePermission?.absolutePathUri.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            return nil
+        }
+        if path.hasPrefix("file://") { path.removeFirst("file://".count) }
+        while path.hasSuffix("/") { path.removeLast() }
+        return path
+    }
+
+    /// The host's own words, for the kinds of request that have nothing but them.
+    private static func textOfPlainRequest(_ step: CascadeStep) -> String? {
+        guard let request = step.requestedInteraction, request.kind != .mcp, request.runCommand == nil,
+              request.permission == nil, request.filePermission == nil, request.askQuestion == nil,
+              request.executeUrl == nil, request.downloadUrl == nil, request.browserUpload == nil,
+              request.workflowScript == nil else { return nil }
+        return request.rawSummary
+    }
+
+    fileprivate static func command(of step: CascadeStep) -> String? {
         [
             step.effectiveRequestedInteraction?.runCommand?.proposedCommandLine,
             step.runCommand?.proposedCommandLine,
@@ -143,5 +194,17 @@ public struct ApprovalRequestReference: Sendable, Equatable {
         [step.effectiveRequestedInteraction?.runCommand?.cwd, step.runCommand?.cwd]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .first { !foldersForUnknown.contains($0) }
+    }
+}
+
+extension CascadeStep {
+    /// Whether the host itself notices that the answer is for another request: it is sent the command or the
+    /// chosen options along with the decision.
+    var isComparedByHost: Bool {
+        switch effectiveRequestedInteraction?.kind {
+        case .askQuestion, .elicitation: true
+        case .runCommand: ApprovalRequestReference.command(of: self) != nil
+        default: false
+        }
     }
 }

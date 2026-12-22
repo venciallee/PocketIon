@@ -233,6 +233,79 @@ extension AntigravitySessionStore {
         } else { return nil }
     }
 
+    /// Puts `current`, which the host waits for now, in place of the copies of its step on this device. A refused
+    /// decision asks the user to look again, and that only helps when the screen then shows the current request.
+    func showCurrentRequest(_ current: CascadeStep, cascadeId cid: String) {
+        guard current.isWaitingForUser else { return }
+        let reference = ApprovalRequestReference(step: current)
+        lastUnreadRequest = UnreadRequest(cascadeId: cid, request: reference, since: Date())
+        func refreshed(_ copies: [CascadeStep]) -> [CascadeStep] {
+            copies.map { copy in
+                guard reference.waitsAtSameStep(as: copy) else { return copy }
+                var step = current
+                step.stepIndex = copy.stepIndex
+                step.subagentRole = copy.subagentRole
+                step.subagentTypeName = copy.subagentTypeName
+                return step
+            }
+        }
+        if let steps = stepsByCascadeId[cid] { stepsByCascadeId[cid] = refreshed(steps) }
+        if let steps = confirmedServerStepsByCascadeId[cid] { confirmedServerStepsByCascadeId[cid] = refreshed(steps) }
+        if let steps = pendingSubagentWaitingStepsByCascadeId[cid] {
+            pendingSubagentWaitingStepsByCascadeId[cid] = refreshed(steps)
+        }
+        if let index = summaries.firstIndex(where: { $0.cascadeId == cid }) {
+            summaries[index].pendingWaitingSteps = refreshed(summaries[index].pendingWaitingSteps)
+        }
+        syncHealthRevision &+= 1
+    }
+
+    /// A request that replaced another one on the screen, under the finger that decided about the old one.
+    struct UnreadRequest {
+        let cascadeId: String
+        let request: ApprovalRequestReference
+        let since: Date
+    }
+
+    /// How long, in seconds, an Allow is held off a request that replaced another one, so a double tap can't
+    /// reach it.
+    static let unreadRequestHold: TimeInterval = 1
+
+    /// Whether `decision` would allow a request that nobody can have read yet.
+    func allowsUnreadRequest(_ decision: InteractionDecision, step: CascadeStep, cascadeId: String) -> Bool {
+        switch decision {
+        case .reject, .answerQuestion: false
+        default: hasJustReplacedAnother(step, cascadeId: cascadeId)
+        }
+    }
+
+    private func hasJustReplacedAnother(_ step: CascadeStep, cascadeId: String) -> Bool {
+        guard let unread = lastUnreadRequest, unread.cascadeId == cascadeId else { return false }
+        return (0..<Self.unreadRequestHold).contains(Date().timeIntervalSince(unread.since))
+            && unread.request.waitsAtSameStep(as: step)
+    }
+
+    /// The host settled `step` or waits for something else there, so what is shown has to be read again.
+    func refreshRefusedRequest(_ step: CascadeStep, cascadeId cid: String, summary: CascadeSummary?, after error: Error) {
+        guard case AntigravityRPCError.httpError(409, _) = error else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let live = try await readApprovalStep(
+                    cid, step: step, owner: summary?.originInstanceUuid,
+                    cloud: resolveEffectiveCloudRuntime(for: cid, summary: summary)
+                )
+                guard let live else { return }
+                showCurrentRequest(ApprovalRequestReference(step: step).listed(by: cid, live), cascadeId: cid)
+            } catch {
+                recordConnectionDiagnostic(
+                    code: "approval-check",
+                    detail: "step=\(step.stepIndex) error=\(DrawerRefreshJournal.failure(error))"
+                )
+            }
+        }
+    }
+
     public func checkPendingApproval(_ cid: String) async {
         guard !isNetworkingSuspended, isDeviceNetworkReachable, let check = pendingApprovalChecks[cid],
               checkingApprovalIDs.insert(check.id).inserted else { return }

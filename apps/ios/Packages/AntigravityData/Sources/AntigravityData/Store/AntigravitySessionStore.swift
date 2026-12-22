@@ -2507,6 +2507,7 @@ public final class AntigravitySessionStore {
     internal var stepCacheSoftTtlSeconds: TimeInterval = 120.0
     @ObservationIgnored internal var pendingOptimisticTurnsByCascadeId: [String: [PendingOptimisticUserTurn]] = [:]
     @ObservationIgnored internal var confirmedServerStepsByCascadeId: [String: [CascadeStep]] = [:]
+    @ObservationIgnored internal var lastUnreadRequest: UnreadRequest?
     @ObservationIgnored internal var confirmedMessageMappingsByCascadeId: [String: [String: ConfirmedMessageMapping]] = [:]
     @ObservationIgnored internal var inFlightClientMessageIds: Set<String> = []
     @ObservationIgnored internal var nextSendSequence: Int64 = 0

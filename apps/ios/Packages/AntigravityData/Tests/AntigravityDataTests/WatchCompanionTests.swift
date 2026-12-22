@@ -2033,6 +2033,191 @@ final class WatchCompanionTests: XCTestCase {
         }
     }
 
+    /// Nothing on the phone knows about the rewind yet, so only the host can tell the two requests apart.
+    @MainActor
+    func testAllowForAFileNeverReachesWhateverWaitsAtItsStepNow() async {
+        let shown = Self.requestStep(Self.fileRequest("file:///workspace/app/a.txt"))
+        let cases: [(waitingNow: CascadeStep, decided: [Int])] = [
+            (Self.requestStep(Self.fileRequest("file:///workspace/app/b.txt")), []),
+            (Self.shownStep(index: 3, command: "git clean -fdx"), []),
+            (shown, [3])
+        ]
+        for (waitingNow, decided) in cases {
+            let engine = WatchSyncTestKmpEngineDouble()
+            await engine.configure(summaries: [], stepsByCascadeId: [Self.notificationCascadeId: [waitingNow]])
+            let store = AntigravitySessionStore.makeLiveStore()
+            store.kmpEngine = engine
+            store.hasPairedBackend = true
+            store.isLiveBackendConnected = true
+            store.stepsByCascadeId = [Self.notificationCascadeId: [shown]]
+
+            let sent = await store.resolveShownApproval(
+                Self.notificationCascadeId,
+                requestId: ApprovalRequestReference(step: shown).encoded,
+                allow: true
+            )
+
+            XCTAssertEqual(sent, !decided.isEmpty)
+            let steps = await engine.resolvedInteractions.map(\.stepIndex)
+            XCTAssertEqual(steps, decided)
+            // Being told to look again only helps when the screen then shows what the host waits for.
+            if !sent {
+                let current = store.waitingStep(forCascadeId: Self.notificationCascadeId)
+                XCTAssertEqual(current?.effectiveRequestedInteraction, waitingNow.effectiveRequestedInteraction)
+            }
+        }
+    }
+
+    @MainActor
+    func testARefusalInTheChatShowsTheRequestThatWaitsNow() async {
+        for asker in [nil, "subagent-1"] {
+            let shown = Self.requestStep(Self.fileRequest("file:///workspace/app/a.txt"), askedBy: asker)
+            let waitingNow = Self.requestStep(Self.fileRequest("file:///workspace/app/b.txt"))
+            let engine = WatchSyncTestKmpEngineDouble()
+            await engine.configure(summaries: [], stepsByCascadeId: [Self.notificationCascadeId: [waitingNow]])
+            await engine.setInteractionError(AntigravityRPCError.httpError(statusCode: 409, body: "The approval changed."))
+            let store = AntigravitySessionStore.makeLiveStore()
+            store.kmpEngine = engine
+            store.hasPairedBackend = true
+            store.isLiveBackendConnected = true
+            store.activeCascadeId = Self.notificationCascadeId
+            if asker == nil {
+                store.stepsByCascadeId = [Self.notificationCascadeId: [shown]]
+            } else {
+                store.pendingSubagentWaitingStepsByCascadeId = [Self.notificationCascadeId: [shown]]
+            }
+
+            store.resolveWaitingStep(stepIndex: 3, decision: .allowOnce, stepOverride: shown)
+
+            var current: CascadeStep?
+            for _ in 0..<200 {
+                current = store.waitingStep(forCascadeId: Self.notificationCascadeId)
+                if current?.effectiveRequestedInteraction == waitingNow.effectiveRequestedInteraction { break }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(current?.effectiveRequestedInteraction, waitingNow.effectiveRequestedInteraction)
+            XCTAssertEqual(current?.waitingInteractionKey, shown.waitingInteractionKey)
+
+            // The second half of a double tap lands on a request that nobody has read yet.
+            guard let current else { return XCTFail("The current request is missing") }
+            await engine.setInteractionError(nil)
+            store.resolveWaitingStep(stepIndex: 3, decision: .allowOnce, stepOverride: current)
+            let sentAgain = await store.resolveShownApproval(
+                Self.notificationCascadeId,
+                requestId: ApprovalRequestReference(step: current).encoded,
+                allow: true
+            )
+            XCTAssertFalse(sentAgain)
+            let early = await engine.resolvedInteractions.count
+            XCTAssertEqual(early, 1)
+
+            try? await Task.sleep(for: .seconds(AntigravitySessionStore.unreadRequestHold))
+            let sentLater = await store.resolveShownApproval(
+                Self.notificationCascadeId,
+                requestId: ApprovalRequestReference(step: current).encoded,
+                allow: true
+            )
+            XCTAssertTrue(sentLater)
+            let decided = await engine.resolvedInteractions.count
+            XCTAssertEqual(decided, 2)
+        }
+    }
+
+    @MainActor
+    func testARequestThatJustReplacedAnotherCanBeDeniedAtOnce() async {
+        let waitingNow = Self.requestStep(Self.fileRequest("file:///workspace/app/b.txt"))
+        let engine = WatchSyncTestKmpEngineDouble()
+        await engine.configure(summaries: [], stepsByCascadeId: [Self.notificationCascadeId: [waitingNow]])
+        let store = AntigravitySessionStore.makeLiveStore()
+        store.kmpEngine = engine
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.stepsByCascadeId = [
+            Self.notificationCascadeId: [Self.requestStep(Self.fileRequest("file:///workspace/app/a.txt"))]
+        ]
+        store.showCurrentRequest(waitingNow, cascadeId: Self.notificationCascadeId)
+
+        let denied = await store.resolveShownApproval(
+            Self.notificationCascadeId,
+            requestId: ApprovalRequestReference(step: waitingNow).encoded,
+            allow: false
+        )
+
+        XCTAssertTrue(denied)
+    }
+
+    /// Some hosts ask for a tool without naming it; then only the call itself does.
+    func testToolsTheRequestDoesNotNameAreToldApart() {
+        func call(_ tool: String) -> CascadeStep {
+            var step = Self.requestStep(
+                RequestedInteraction(kind: .mcp, mcpServerName: "mcp-server", mcpToolName: "invoke_tool")
+            )
+            step.mcpToolCall = McpToolCallPayload(serverName: "demo-db", toolName: tool)
+            return step
+        }
+        let reference = ApprovalRequestReference(step: call("list_tables"))
+        XCTAssertTrue(reference.isContradicted(by: call("drop_table")))
+        XCTAssertFalse(reference.isContradicted(by: call("list_tables")))
+    }
+
+    func testEveryKindOfRequestSaysWhatItIsFor() {
+        let requests = [
+            Self.shownStep(index: 3),
+            Self.shownStep(index: 3, command: "git clean -fdx"),
+            Self.requestStep(Self.fileRequest("file:///workspace/app/a.txt")),
+            Self.requestStep(Self.fileRequest("file:///workspace/app/b.txt")),
+            Self.requestStep(Self.downloadRequest("https://example.com/a.zip"), summary: "Download a.zip"),
+            Self.requestStep(Self.downloadRequest("https://example.com/b.zip"), summary: "Download b.zip"),
+            Self.requestStep(Self.uploadRequest("a.txt"), summary: "Upload a.txt"),
+            Self.requestStep(Self.uploadRequest("b.txt"), summary: "Upload b.txt"),
+            Self.requestStep(RequestedInteraction(kind: .sendCommandInput, rawSummary: "Type yes to continue")),
+            Self.requestStep(RequestedInteraction(kind: .sendCommandInput, rawSummary: "Type yes to delete everything"))
+        ]
+        for (shownIndex, shown) in requests.enumerated() {
+            for (liveIndex, live) in requests.enumerated() {
+                let reference = ApprovalRequestReference(step: shown)
+                XCTAssertEqual(reference.matches(live), shownIndex == liveIndex, "\(shownIndex) \(liveIndex)")
+                XCTAssertEqual(reference.isContradicted(by: live), shownIndex != liveIndex, "\(shownIndex) \(liveIndex)")
+            }
+        }
+    }
+
+    private static func requestStep(
+        _ request: RequestedInteraction,
+        summary: String? = nil,
+        askedBy asker: String? = nil
+    ) -> CascadeStep {
+        var step = CascadeStep(
+            cascadeId: notificationCascadeId,
+            stepIndex: 3,
+            type: .generic,
+            status: .waiting,
+            requestedInteraction: request,
+            fallbackSummary: summary
+        )
+        step.sourceCascadeId = asker
+        step.sourceStepIndex = asker.map { _ in 3 }
+        return step
+    }
+
+    private static func fileRequest(_ path: String) -> RequestedInteraction {
+        RequestedInteraction(kind: .filePermission, filePermission: FilePermissionInteractionSpec(absolutePathUri: path))
+    }
+
+    private static func downloadRequest(_ url: String) -> RequestedInteraction {
+        RequestedInteraction(
+            kind: .downloadUrl,
+            downloadUrl: DownloadUrlInteractionSpec(url: url, origin: "example.com", fileName: "demo.zip")
+        )
+    }
+
+    private static func uploadRequest(_ fileName: String) -> RequestedInteraction {
+        RequestedInteraction(
+            kind: .browserUpload,
+            browserUpload: BrowserUploadInteractionSpec(origin: "https://example.com", fileNames: [fileName])
+        )
+    }
+
     func testRequestReferenceTellsRequestsApart() throws {
         let main = Self.shownStep(index: 5)
         let subagent = Self.shownStep(index: 5, sourceCascadeId: "subagent-1")

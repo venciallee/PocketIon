@@ -2,6 +2,7 @@ package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.WaitingInteractionPreviewFormatter
 import okio.ByteString.Companion.encodeUtf8
 
@@ -31,15 +32,18 @@ public class ApprovalRequestReference private constructor(
     /** Whether [step] is proof that the step of this request has moved on: settled, or waiting for something else. */
     internal fun isContradictedBy(step: CascadeStep): Boolean {
         val other = of(step)
-        return stepIndex == other.stepIndex && hasSameAsker(other) && step.hasDefinitiveApprovalState() &&
+        return hasSameSlot(other) && step.hasDefinitiveApprovalState() &&
             (!step.isWaitingForUser || namesAnotherActionThan(other))
     }
 
+    /** Whether [step] waits where this request does, for whatever reason. */
+    internal fun waitsAtSameStepAs(step: CascadeStep): Boolean = step.isWaitingForUser && hasSameSlot(of(step))
+
     private fun showsSameRequest(other: ApprovalRequestReference): Boolean =
-        stepIndex == other.stepIndex &&
-            actionDigest == other.actionDigest &&
-            hasSameDetails(other) &&
-            hasSameAsker(other)
+        hasSameSlot(other) && actionDigest == other.actionDigest && hasSameDetails(other)
+
+    private fun hasSameSlot(other: ApprovalRequestReference): Boolean =
+        stepIndex == other.stepIndex && hasSameAsker(other)
 
     private fun hasSameAsker(other: ApprovalRequestReference): Boolean =
         (targetCascadeId == other.targetCascadeId ||
@@ -54,10 +58,15 @@ public class ApprovalRequestReference private constructor(
         detailDigests.zip(other.detailDigests).filter { (mine, theirs) -> mine.isNotEmpty() && theirs.isNotEmpty() }
 
     private fun namesAnotherActionThan(other: ApprovalRequestReference): Boolean =
-        !hasSameDetails(other) ||
-            (detailDigests.any { it.isNotEmpty() } &&
-                other.detailDigests.any { it.isNotEmpty() } &&
-                detailsKnownToBoth(other).isEmpty())
+        !hasSameDetails(other) || sharesOnlyItsKindWith(other)
+
+    /** Both say what they are for, but in terms that can't be compared. */
+    private fun sharesOnlyItsKindWith(other: ApprovalRequestReference): Boolean {
+        val mine = detailDigests.drop(KIND_DETAILS)
+        val theirs = other.detailDigests.drop(KIND_DETAILS)
+        return mine.any { it.isNotEmpty() } && theirs.any { it.isNotEmpty() } &&
+            mine.zip(theirs).none { (a, b) -> a.isNotEmpty() && b.isNotEmpty() }
+    }
 
     /** Presents a step read from the asking conversation the way [ownerCascadeId] lists it. */
     internal fun asListedBy(ownerCascadeId: String, live: CascadeStep): CascadeStep =
@@ -78,6 +87,9 @@ public class ApprovalRequestReference private constructor(
         private const val ACTION_DIGEST_LENGTH = 32
         private const val DETAIL_DIGEST_LENGTH = 16
 
+        /** How many of the details, from the first, only name the kind of request. */
+        private const val KIND_DETAILS = 1
+
         public fun of(step: CascadeStep): ApprovalRequestReference = ApprovalRequestReference(
             targetCascadeId = step.effectiveApprovalTargetCascadeId,
             trajectoryId = if (step.isSubagentWaitingStep) step.sourceTrajectoryId?.trim().orEmpty() else "",
@@ -88,7 +100,7 @@ public class ApprovalRequestReference private constructor(
 
         /**
          * Whether [live] is certainly not the request that [expected] describes. Unlike [matches], this leaves
-         * out the shown text, because the iOS app hands over steps that do not carry all of it.
+         * out the preview, because the same request can be summarized in more than one way.
          */
         internal fun isAnotherRequest(expected: CascadeStep, live: CascadeStep): Boolean =
             of(expected).namesAnotherActionThan(of(live))
@@ -109,29 +121,51 @@ public class ApprovalRequestReference private constructor(
             return digest("$kind\n$shown", ACTION_DIGEST_LENGTH)
         }
 
-        /** What the preview leaves out although it makes a different request; empty where the host did not say. */
+        /**
+         * Everything that makes a different request, the kind first; empty where the host did not say. Every
+         * kind needs a detail here: without one, another request of that kind can't be told apart.
+         */
         private fun digestsOfDetails(step: CascadeStep): List<String> {
             val request = step.effectiveRequestedInteraction
             return listOf(
+                request?.kind?.name,
                 commandOf(step),
                 step.knownWorkingDirectory(),
                 request?.permission?.action,
                 request?.permission?.target,
-                request?.mcpServerName,
-                request?.mcpToolName,
+                request?.permission?.takeIf { it.action == "search" }?.reason,
+                nameOf(request?.mcpServerName, step.mcpToolCall?.serverName),
+                nameOf(request?.mcpToolName, step.mcpToolCall?.toolName),
                 step.mcpToolCall?.argumentsPreview?.takeIf { it.trim() != "{}" },
                 request?.executeUrl?.url,
                 request?.workflowScript?.pythonScript,
+                request?.filePermission?.absolutePathUri?.trim()?.removePrefix("file://")?.trimEnd('/'),
+                request?.downloadUrl?.url,
+                request?.browserUpload?.fileNames?.joinToString("\n"),
+                request?.askQuestion?.question,
+                textOfPlainRequest(step),
             ).map { detail -> detail?.trim()?.takeIf { it.isNotEmpty() }?.let { digest(it, DETAIL_DIGEST_LENGTH) }.orEmpty() }
         }
 
         private fun digest(text: String, length: Int): String = text.encodeUtf8().sha256().hex().take(length)
+
+        /** What the decoders fill in when a host does not name the server or the tool. */
+        private val NAMES_FOR_UNKNOWN = setOf("mcp-server", "invoke_tool", "mcp", "tool")
+
+        private fun nameOf(requested: String?, called: String?): String? =
+            listOf(requested, called).firstOrNull { !it.isNullOrBlank() && it.trim() !in NAMES_FOR_UNKNOWN }
+
+        /** The host's own words, for the kinds of request that have nothing but them. */
+        private fun textOfPlainRequest(step: CascadeStep): String? = step.requestedInteraction?.takeIf {
+            it.kind != RequestedInteraction.MemberKind.MCP && it.runCommand == null && it.permission == null &&
+                it.filePermission == null && it.askQuestion == null && it.executeUrl == null &&
+                it.downloadUrl == null && it.browserUpload == null && it.workflowScript == null
+        }?.rawSummary
 
         private fun commandOf(step: CascadeStep): String? = listOf(
             step.effectiveRequestedInteraction?.runCommand?.proposedCommandLine,
             step.runCommand?.proposedCommandLine,
             step.runCommand?.commandLine,
         ).firstOrNull { !it.isNullOrBlank() }
-
     }
 }

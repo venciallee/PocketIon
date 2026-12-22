@@ -847,7 +847,11 @@ enum KmpModelConverters {
             sourceCascadeId: step.sourceCascadeId,
             subagentRole: step.subagentRole,
             subagentTypeName: step.subagentTypeName,
-            askQuestionOptionIdByLabel: req?.askQuestion?.optionIdByLabel ?? [:]
+            askQuestionOptionIdByLabel: req?.askQuestion?.optionIdByLabel ?? [:],
+            mcpCallServerName: step.mcpToolCall?.serverName,
+            mcpCallToolName: step.mcpToolCall?.toolName,
+            mcpArgumentsPreview: step.mcpToolCall?.argumentsPreview,
+            interactionRawSummary: step.requestedInteraction?.rawSummary
         )
     }
 

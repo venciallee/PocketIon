@@ -1118,6 +1118,18 @@ public data class CascadeStep(
                     rawSummary = ca.targetFileUri,
                 )
             }
+            search?.let { search ->
+                return RequestedInteraction(
+                    kind = RequestedInteraction.MemberKind.PERMISSION,
+                    permission = PermissionInteractionSpec(
+                        action = "search",
+                        target = search.scopeDirectory,
+                        reason = search.query,
+                    ),
+                    rawMemberKey = "permission",
+                    rawSummary = "${search.query} in ${search.scopeDirectory}",
+                )
+            }
             return RequestedInteraction(
                 kind = RequestedInteraction.MemberKind.APPROVAL_INTERACTION,
                 rawMemberKey = "approvalInteraction",

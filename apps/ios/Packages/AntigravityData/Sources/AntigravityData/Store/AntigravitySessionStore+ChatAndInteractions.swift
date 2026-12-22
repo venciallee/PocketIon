@@ -3419,8 +3419,10 @@ extension AntigravitySessionStore {
         beginInteractivePriorityRequest()
         defer { endInteractivePriorityRequest() }
         var shown = waitingStep(forCascadeId: resolvedCid, requestId: requestId)
-        // One copy that says otherwise means that some copy is old, and only the host knows which.
-        if isLive, shown == nil || hasContradictingCopy(of: reference, cascadeId: resolvedCid) {
+        // One copy that says otherwise means that some copy is old, and only the host knows which. It compares
+        // a command it is sent, but nothing else, so an Allow for anything else asks it first as well.
+        let isCopyEnough = shown.map { !allow || $0.isComparedByHost } ?? false
+        if isLive, !isCopyEnough || hasContradictingCopy(of: reference, cascadeId: resolvedCid) {
             shown = await readShownApproval(reference, cascadeId: resolvedCid, summary: summary)
         }
         guard let shown else { return false }
@@ -3460,7 +3462,9 @@ extension AntigravitySessionStore {
             )
             guard let live else { return nil }
             let step = reference.listed(by: cascadeId, live)
-            return reference.matches(step) ? step : nil
+            if reference.matches(step) { return step }
+            showCurrentRequest(step, cascadeId: cascadeId)
+            return nil
         } catch {
             recordExpiredSignIn(error)
             recordConnectionDiagnostic(
@@ -3591,6 +3595,7 @@ extension AntigravitySessionStore {
             }
         }()
         let effectiveAllow = (decision != .reject)
+        if let step = targetStep, allowsUnreadRequest(decision, step: step, cascadeId: resolvedCid) { return false }
         lastNotifiedAlertSignatureByCascadeId.removeValue(forKey: resolvedCid)
 
         let isSubagentTarget = targetStep?.isSubagentWaitingStep == true
@@ -3751,6 +3756,7 @@ extension AntigravitySessionStore {
             if reportsAlreadySettled { recordExpiredSignIn(error) }
             // The write never changed the step. A late error must not restore a stale summary.
             approvalFailureByKey[approvalKey] = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+            refreshRefusedRequest(step, cascadeId: resolvedCid, summary: summary, after: error)
             return false
         }
     }
@@ -4108,6 +4114,8 @@ extension AntigravitySessionStore {
 
         let approvalKey = Self.approvalStateKey(cascadeId: cid, step: targetStep)
         guard !submittingApprovalKeys.contains(approvalKey) else { return }
+        // The card still says that the request changed and has to be read again.
+        guard !allowsUnreadRequest(decision, step: targetStep, cascadeId: cid) else { return }
 
         let previousSummary = summaries.first(where: { $0.cascadeId == cid })
         let effectiveWorkspaceUri = previousSummary?.workspaceUri ?? selectedWorkspaceUri
@@ -4193,6 +4201,7 @@ extension AntigravitySessionStore {
                         uncertain = true
                     } else {
                         interactionError = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+                        self?.refreshRefusedRequest(targetStep, cascadeId: cid, summary: previousSummary, after: error)
                     }
                 }
                 if usesSwiftApprovalOutbox {
