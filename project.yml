@@ -80,6 +80,10 @@ targets:
         NSSpeechRecognitionUsageDescription: "Transcribe spoken voice prompts and live dictation directly into PocketIon."
         NSLocalNetworkUsageDescription: "Connect directly to your paired desktop host or Companion Bridge over LAN and Tailscale."
         NSSupportsLiveActivities: true
+        UIBackgroundModes:
+          - fetch
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.thousandtimes.pocketion.live-queue-expiry
         ITSAppUsesNonExemptEncryption: false
         POCKETION_GITHUB_FEEDBACK_CLIENT_ID: "$(POCKETION_GITHUB_FEEDBACK_CLIENT_ID)"
         NSAppTransportSecurity:
