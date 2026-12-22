@@ -49,7 +49,7 @@ internal enum InlineEmbedHeightCache {
 /// Bounded `@MainActor` cache for wrapped HTML/SVG embed documents so `MarkdownAgentEmbedCardView.body`
 /// re-evaluations never re-allocate or re-wrap large HTML payloads on the main thread.
 @MainActor
-private enum WrappedEmbedHTMLCache {
+internal enum WrappedEmbedHTMLCache {
     private struct Entry {
         let rawContent: String
         let wrappedHTML: String
@@ -84,811 +84,37 @@ private enum WrappedEmbedHTMLCache {
     }
 }
 
-// MARK: - Antigravity `<agent-embed>` Interactive Widget Card & Sandboxed WKWebView
-
-internal struct MarkdownAgentEmbedCardView: View {
-    let src: String
-    let explicitTitle: String?
-    let kind: MarkdownEmbedKind
-    let isStreamingIncomplete: Bool
-    let store: AntigravitySessionStore?
-    var expandedSheetMode: Bool = false
-
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.appLanguage) private var lang
-    @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
-    @State private var resolved: ResolvedEmbedResource?
-    @State private var isLoading: Bool
-    @State private var webViewHeight: CGFloat
-    @State private var showFullScreenSheet: Bool = false
-    @State private var showSourceCode: Bool = false
-    @State private var didCopyPath: Bool = false
-
-    init(
-        src: String,
-        explicitTitle: String?,
-        kind: MarkdownEmbedKind,
-        isStreamingIncomplete: Bool,
-        store: AntigravitySessionStore?,
-        expandedSheetMode: Bool = false
-    ) {
-        self.src = src
-        self.explicitTitle = explicitTitle
-        self.kind = kind
-        self.isStreamingIncomplete = isStreamingIncomplete
-        self.store = store
-        self.expandedSheetMode = expandedSheetMode
-
-        let trimmed = src.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lower = trimmed.lowercased()
-        let initialResolved: ResolvedEmbedResource? = {
-            guard !isStreamingIncomplete, !trimmed.isEmpty else { return nil }
-            if let cached = store?.cachedEmbedResource(for: trimmed) {
-                return cached
-            }
-            if lower.hasPrefix("data:") {
-                return ResolvedEmbedResource.decodeDataURI(trimmed)
-            }
-            if lower.hasPrefix("https://") || lower.hasPrefix("http://") {
-                return ResolvedEmbedResource(
-                    uri: trimmed,
-                    mimeType: ResolvedEmbedResource.inferredMimeType(for: trimmed),
-                    source: .directNetwork
-                )
-            }
-            return nil
-        }()
-        self._resolved = State(initialValue: initialResolved)
-        self._isLoading = State(initialValue: !isStreamingIncomplete && !trimmed.isEmpty && initialResolved == nil)
-        let cachedHeight = InlineEmbedHeightCache.height(for: "embed|\(trimmed)") ?? 0
-        self._webViewHeight = State(initialValue: cachedHeight)
-    }
-
-    private var displayTitle: String {
-        AntigravityMarkdownParser.humanReadableEmbedTitle(src: src, explicitTitle: explicitTitle)
-    }
-
-    private var shortFilename: String {
-        MarkdownLinkFormatting.shortFileBadge(src)
-    }
-
-    /// Workspace-relative path (or `parent/file`) for the header, never the absolute host path.
-    /// Reads `nonTrackingActiveWorkspaceURI` so scrolling/heartbeats never trigger `@Observable`
-    /// invalidations on every visible inline HTML card.
-    private var displayPath: String {
-        ResolvedEmbedResource.displayPath(for: src, workspaceURI: store?.nonTrackingActiveWorkspaceURI)
-    }
-
-    private var isDarkMode: Bool {
-        colorScheme == .dark
-    }
-
-    private var isCompactStandaloneMediaCard: Bool {
-        guard !expandedSheetMode, !isStreamingIncomplete, !isLoading, let res = resolved else { return false }
-        if res.isPDF && res.binaryData != nil { return true }
-        if res.isVideo && (res.binaryData != nil || res.source == .directNetwork) { return true }
-        if res.isAudio && (res.binaryData != nil || res.source == .directNetwork) { return true }
-        return false
-    }
-
-    private var isCompactFileCodeCard: Bool {
-        guard !expandedSheetMode, !isStreamingIncomplete, !isLoading, let res = resolved else { return false }
-        guard !res.isHTML && !res.isSVG && !res.isImage && !res.isVideo && !res.isAudio && !res.isPDF && !res.isMermaid && kind != .markdown else {
-            return false
-        }
-        return res.textContent?.isEmpty == false
-    }
-
-    private var cardCornerRadius: CGFloat {
-        (kind == .htmlWidget || kind == .svg || resolved?.isHTML == true || resolved?.isSVG == true) ? 20 : PocketIonRadii.card
-    }
-
-    var body: some View {
-        Group {
-            if isCompactStandaloneMediaCard, let res = resolved {
-                standaloneMediaCard(res: res)
-            } else if isCompactFileCodeCard, let res = resolved, let rawText = res.textContent {
-                compactFileCodeCard(res: res, rawText: rawText)
-            } else {
-                standardEmbedCard
-            }
-        }
-        .onChange(of: src) { _, newSrc in
-            let trimmed = newSrc.trimmingCharacters(in: .whitespacesAndNewlines)
-            showSourceCode = false
-            webViewHeight = InlineEmbedHeightCache.height(for: "embed|\(trimmed)") ?? 0
-            if let cached = store?.cachedEmbedResource(for: trimmed) {
-                resolved = cached
-                isLoading = false
-            } else if trimmed.lowercased().hasPrefix("data:") {
-                resolved = ResolvedEmbedResource.decodeDataURI(trimmed)
-                isLoading = false
-            } else if trimmed.lowercased().hasPrefix("https://") || trimmed.lowercased().hasPrefix("http://") {
-                resolved = ResolvedEmbedResource(
-                    uri: trimmed,
-                    mimeType: ResolvedEmbedResource.inferredMimeType(for: trimmed),
-                    source: .directNetwork
-                )
-                isLoading = false
-            } else {
-                resolved = nil
-                isLoading = !isStreamingIncomplete && !trimmed.isEmpty
-            }
-        }
-        .onChange(of: webViewHeight) { _, newHeight in
-            let trimmed = src.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                InlineEmbedHeightCache.setHeight(newHeight, for: "embed|\(trimmed)")
-            }
-        }
-        .task(id: src) {
-            guard !isStreamingIncomplete, !src.isEmpty else { return }
-            await loadEmbedResource()
-        }
-        .sheet(isPresented: $showFullScreenSheet) {
-            if let res = resolved, res.isImage, let data = res.binaryData {
-                FullScreenImagePreviewSheet(
-                    items: [
-                        ImagePreviewItem(
-                            id: "embed-img-\(src)",
-                            title: displayTitle,
-                            mimeType: res.mimeType,
-                            binaryData: data,
-                            hostResourceURI: src
-                        )
-                    ],
-                    initialIndex: 0,
-                    store: store
-                )
-            } else {
-                EmbedFullScreenModalView(
-                    title: displayTitle,
-                    src: src,
-                    resolved: resolved,
-                    store: store,
-                    displayPath: displayPath
-                )
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func standaloneMediaCard(res: ResolvedEmbedResource) -> some View {
-        if res.isPDF, let data = res.binaryData {
-            #if canImport(PDFKit) && canImport(UIKit)
-            InlinePDFThumbnailCardView(
-                title: shortFilename.isEmpty ? displayTitle : shortFilename,
-                data: data,
-                onOpenPreview: { showFullScreenSheet = true }
-            )
-            #else
-            standardEmbedCard
-            #endif
-        } else if res.isVideo {
-            #if canImport(AVKit) && canImport(UIKit)
-            InlineVideoPosterCardView(
-                title: shortFilename.isEmpty ? displayTitle : shortFilename,
-                binaryData: res.binaryData,
-                remoteURL: res.source == .directNetwork ? URL(string: res.uri) : nil,
-                onTapPlay: { showFullScreenSheet = true }
-            )
-            #else
-            standardEmbedCard
-            #endif
-        } else if res.isAudio {
-            #if canImport(AVFoundation) && canImport(UIKit)
-            InlineAudioPlayerCardView(
-                title: shortFilename.isEmpty ? displayTitle : shortFilename,
-                binaryData: res.binaryData,
-                remoteURL: res.source == .directNetwork ? URL(string: res.uri) : nil
-            )
-            #else
-            standardEmbedCard
-            #endif
-        } else {
-            standardEmbedCard
-        }
-    }
-
-    /// Board 074 compact file code preview card (`r=18`, MIT file icon, mono path, `#0B0C0E` `r=10` well).
-    private func compactFileCodeCard(res: ResolvedEmbedResource, rawText: String) -> some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-            HStack(spacing: PocketIonSpacing.s8) {
-                AntigravityFileIconView(
-                    path: src.isEmpty ? displayTitle : src,
-                    size: 16,
-                    style: .bare
-                )
-                Text(displayPath.isEmpty ? displayTitle : displayPath)
-                    .font(.system(size: 12.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: PocketIonSpacing.s6)
-                Button {
-                    AntigravityHaptics.selection()
-                    MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(src))
-                    didCopyPath = true
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(1.5))
-                        didCopyPath = false
-                    }
-                } label: {
-                    Text(didCopyPath ? lang.t("Copied", "已复制") : lang.t("Copy path", "复制路径"))
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(
-                            didCopyPath
-                                ? PocketIonAccentSlot.emerald.textColor
-                                : AntigravityTheme.inkSecondary
-                        )
-                }
-                .buttonStyle(.plain)
-            }
-
-            ProgressiveCodePreviewView(
-                text: rawText,
-                hasMoreRemoteBytes: res.hasMoreRemoteBytes,
-                loadedByteCount: Int64(res.nextByteOffset ?? Int64(rawText.utf8.count)),
-                initialLineLimit: 120,
-                fontSize: 11.5,
-                fillsAvailableHeight: false,
-                useInsetWellStyle: true,
-                onLoadMoreRemote: store != nil ? { await loadMoreRemoteChunk() } : nil
-            )
-        }
-        .padding(.top, PocketIonSpacing.s12)
-        .padding(.bottom, PocketIonSpacing.s12)
-        .padding(.leading, PocketIonSpacing.s16)
-        .padding(.trailing, PocketIonSpacing.s14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AntigravityTheme.surfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-        )
-    }
-
-    private var standardEmbedCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Board 070 46pt Single-Line Header
-            HStack(spacing: PocketIonSpacing.s8) {
-                HStack(spacing: PocketIonSpacing.s6) {
-                    AntigravityFileIconView(
-                        path: src.isEmpty ? "embed.\(kind.displayBadge.lowercased())" : src,
-                        size: 16,
-                        style: .bare
-                    )
-                    Text(displayTitle)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Text("· \(kind.displayBadge)")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                .layoutPriority(0)
-                .contentShape(
-                    .contextMenuPreview,
-                    RoundedRectangle(cornerRadius: PocketIonRadii.chip, style: .continuous)
-                )
-                .contextMenu {
-                    if !displayPath.isEmpty {
-                        Button {
-                            MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(src))
-                        } label: {
-                            Label(lang.t("Copy Path", "复制路径"), systemImage: "doc.on.doc")
-                        }
-                    }
-                } preview: {
-                    CompactContextPreviewCard(
-                        title: displayTitle,
-                        subtitle: displayPath,
-                        subtitleIsMonospaced: true,
-                        systemImage: "doc.text.fill",
-                        accentSlot: .neutral
-                    )
-                }
-
-                Spacer(minLength: PocketIonSpacing.s6)
-
-                if expandedSheetMode,
-                   resolved?.textContent != nil && (resolved?.isHTML == true || resolved?.isSVG == true) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            showSourceCode.toggle()
-                        }
-                    } label: {
-                        Text(showSourceCode ? lang.t("Preview", "预览") : lang.t("Source", "源码"))
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, PocketIonSpacing.s10)
-                            .frame(height: 30)
-                            .background(AntigravityTheme.attachmentChipFill, in: Capsule())
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(AntigravityTheme.attachmentChipBorder, lineWidth: 1)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .layoutPriority(2)
-                }
-
-                if !expandedSheetMode && canPresentInteractivePreview {
-                    Button {
-                        AntigravityHaptics.selection()
-                        showFullScreenSheet = true
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Text(lang.t("Open Preview", "全屏预览"))
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .lineLimit(1)
-                        }
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .padding(.horizontal, PocketIonSpacing.s10)
-                        .frame(height: 30)
-                        .background(AntigravityTheme.attachmentChipFill, in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(AntigravityTheme.attachmentChipBorder, lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .layoutPriority(2)
-                }
-            }
-            .padding(.leading, PocketIonSpacing.s14)
-            .padding(.trailing, PocketIonSpacing.s8)
-            .frame(height: 46)
-
-            Rectangle()
-                .fill(AntigravityTheme.glassHairline)
-                .frame(height: 1)
-
-            // Body Content
-            if isStreamingIncomplete {
-                // Centered streaming placeholder sized near the inline cap to minimize height jump
-                VStack(spacing: PocketIonSpacing.s10) {
-                    PocketIonRingSpinner(
-                        size: 22,
-                        tint: AntigravityTheme.inkReading,
-                        respectsShowDelay: false
-                    )
-                    Text(lang.t("Streaming interactive embed…", "正在流式接收交互式组件…"))
-                        .font(.system(size: 13))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: inlineWebPlaceholderHeight)
-                .background(AntigravityTheme.surfaceObsidian)
-            } else if isLoading {
-                VStack(spacing: PocketIonSpacing.s10) {
-                    PocketIonRingSpinner(
-                        size: 18,
-                        tint: AntigravityTheme.inkSecondary,
-                        respectsShowDelay: false
-                    )
-                    Text(lang.t("Loading \(shortFilename.isEmpty ? "artifact" : shortFilename)…", "正在加载 \(shortFilename.isEmpty ? "产物" : shortFilename)…"))
-                        .font(.system(size: 13))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: inlineWebPlaceholderHeight)
-                .background(AntigravityTheme.surfaceObsidian)
-            } else if showSourceCode, let res = resolved, let rawText = res.textContent {
-                ProgressiveCodePreviewView(
-                    text: rawText,
-                    hasMoreRemoteBytes: res.hasMoreRemoteBytes,
-                    loadedByteCount: Int64(res.nextByteOffset ?? Int64(rawText.utf8.count)),
-                    initialLineLimit: expandedSheetMode ? 300 : 160,
-                    fontSize: expandedSheetMode ? 12 : 11.5,
-                    fillsAvailableHeight: expandedSheetMode,
-                    onLoadMoreRemote: store != nil ? { await loadMoreRemoteChunk() } : nil
-                )
-                .frame(maxHeight: expandedSheetMode ? .infinity : 260)
-                .background(AntigravityTheme.surfaceCodeBlock)
-            } else if let res = resolved, res.isHTML || res.isSVG, let htmlText = res.textContent {
-                #if canImport(WebKit) && canImport(UIKit)
-                let documentHTML = WrappedEmbedHTMLCache.wrappedDocument(
-                    rawContent: htmlText,
-                    isSVG: res.isSVG,
-                    isDarkMode: isDarkMode,
-                    scaleToFitWidth: !expandedSheetMode
-                )
-                if expandedSheetMode {
-                    SandboxedHTMLWidgetWebView(
-                        htmlContent: documentHTML,
-                        remoteURL: nil,
-                        allowInternalScroll: true,
-                        scaleToFitWidth: false,
-                        isDarkMode: isDarkMode,
-                        measuredHeight: $webViewHeight
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(AntigravityTheme.surfaceObsidian)
-                } else {
-                    inlineCappedWebPreview(
-                        htmlContent: documentHTML,
-                        remoteURL: nil,
-                        minHeight: CGFloat(InlineEmbedSizingPolicy.defaultMinInlineHeight),
-                        maxHeight: inlineWebPreviewMaxHeight
-                    )
-                }
-                #else
-                unavailableEmbedFooter(reason: lang.t("Interactive HTML preview is available on iOS.", "交互式 HTML 预览仅在 iOS 上可用。"))
-                #endif
-            } else if let res = resolved, res.source == .directNetwork, let url = URL(string: res.uri) {
-                #if canImport(WebKit) && canImport(UIKit)
-                if expandedSheetMode {
-                    SandboxedHTMLWidgetWebView(
-                        htmlContent: nil,
-                        remoteURL: url,
-                        allowInternalScroll: true,
-                        scaleToFitWidth: false,
-                        isDarkMode: isDarkMode,
-                        measuredHeight: $webViewHeight
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(AntigravityTheme.surfaceObsidian)
-                } else {
-                    inlineCappedWebPreview(
-                        htmlContent: nil,
-                        remoteURL: url,
-                        minHeight: CGFloat(InlineEmbedSizingPolicy.defaultMinInlineHeight),
-                        maxHeight: inlineWebPreviewMaxHeight
-                    )
-                }
-                #else
-                unavailableEmbedFooter(reason: res.uri)
-                #endif
-            } else if let res = resolved, res.isImage, let data = res.binaryData {
-                #if canImport(UIKit)
-                InlineEmbedImageView(
-                    cacheKey: "embed-img:\(src):\(data.count)",
-                    binaryData: data,
-                    maxPixelSide: 960,
-                    onTap: { showFullScreenSheet = true },
-                    unavailableReason: lang.t("Could not decode image data.", "无法解码图片数据。")
-                )
-                #else
-                unavailableEmbedFooter(reason: lang.t("Image preview is available on iOS.", "图片预览仅在 iOS 上可用。"))
-                #endif
-            } else if let res = resolved, res.isVideo, (res.binaryData != nil || res.source == .directNetwork) {
-                #if canImport(AVKit) && canImport(UIKit)
-                SandboxedVideoPlayerView(
-                    binaryData: res.binaryData,
-                    remoteURL: res.source == .directNetwork ? URL(string: res.uri) : nil,
-                    fileNameHint: shortFilename.isEmpty ? "video.mp4" : shortFilename
-                )
-                .frame(height: 260)
-                .background(Color.black)
-                #else
-                unavailableEmbedFooter(reason: lang.t("Video preview is available on iOS.", "视频预览仅在 iOS 上可用。"))
-                #endif
-            } else if let res = resolved, res.isAudio, (res.binaryData != nil || res.source == .directNetwork) {
-                #if canImport(AVKit) && canImport(UIKit)
-                SandboxedVideoPlayerView(
-                    binaryData: res.binaryData,
-                    remoteURL: res.source == .directNetwork ? URL(string: res.uri) : nil,
-                    fileNameHint: shortFilename.isEmpty ? "audio.m4a" : shortFilename
-                )
-                .frame(height: 120)
-                .background(Color.black)
-                #else
-                unavailableEmbedFooter(reason: lang.t("Audio preview is available on iOS.", "音频预览仅在 iOS 上可用。"))
-                #endif
-            } else if let res = resolved, res.isPDF, let data = res.binaryData {
-                #if canImport(PDFKit) && canImport(UIKit)
-                SandboxedPDFPreviewView(data: data)
-                    .frame(height: 420)
-                    .background(AntigravityTheme.surfaceCodeBlock)
-                #else
-                unavailableEmbedFooter(reason: lang.t("PDF preview is available on iOS.", "PDF 预览仅在 iOS 上可用。"))
-                #endif
-            } else if let res = resolved, res.isMermaid, let source = res.textContent, !source.isEmpty {
-                AntigravityMarkdownView(markdown: "```mermaid\n\(source)\n```", variant: .blockquote, store: store)
-                    .padding(PocketIonSpacing.s12)
-            } else if let res = resolved, let mdText = res.textContent, kind == .markdown {
-                AntigravityMarkdownView(markdown: mdText, variant: .blockquote, store: store)
-                    .padding(PocketIonSpacing.s12)
-            } else if let res = resolved, let rawText = res.textContent, !rawText.isEmpty {
-                ProgressiveCodePreviewView(
-                    text: rawText,
-                    hasMoreRemoteBytes: res.hasMoreRemoteBytes,
-                    loadedByteCount: Int64(res.nextByteOffset ?? Int64(rawText.utf8.count)),
-                    initialLineLimit: expandedSheetMode ? 300 : 120,
-                    fontSize: expandedSheetMode ? 12 : 11.5,
-                    fillsAvailableHeight: expandedSheetMode,
-                    onLoadMoreRemote: store != nil ? { await loadMoreRemoteChunk() } : nil
-                )
-                .frame(maxHeight: expandedSheetMode ? .infinity : 280)
-                .background(AntigravityTheme.surfaceCodeBlock)
-            } else if let res = resolved, res.isDocument, let data = res.binaryData, !data.isEmpty {
-                #if canImport(QuickLook) && canImport(UIKit)
-                QuickLookDocumentLauncher(
-                    data: data,
-                    fileName: (ResolvedEmbedResource.normalizePath(src) as NSString).lastPathComponent
-                )
-                #else
-                unavailableEmbedFooter(reason: lang.t("Document preview is available on iOS.", "文档预览仅在 iOS 上可用。"), canRetry: false)
-                #endif
-            } else if let res = resolved, let data = res.binaryData, !data.isEmpty {
-                unavailableEmbedFooter(
-                    reason: lang.t(
-                        "Preview isn't available for this file type. Copy the path to open it on your computer.",
-                        "暂不支持预览此文件类型。可复制路径后在电脑上打开。"
-                    ),
-                    canRetry: false
-                )
-            } else {
-                unavailableEmbedFooter(reason: nil)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: expandedSheetMode ? .infinity : nil, alignment: .topLeading)
-        .background(AntigravityTheme.surfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous)
-                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-        )
-    }
-
-    private var viewportHeightPt: Double {
-        #if canImport(UIKit)
-        let windowScenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        if let activeWindow = windowScenes
-            .first(where: { $0.activationState == .foregroundActive })?
-            .windows.first(where: \.isKeyWindow)
-            ?? windowScenes.first?.windows.first {
-            let h = Double(activeWindow.bounds.height)
-            if h.isFinite && h > 0 { return h }
-        }
-        #endif
-        return 0
-    }
-
-    /// Adaptive cap for inline web previews (~1/3 of viewport height, bounded for compact/expanded layouts).
-    private var inlineWebPreviewMaxHeight: CGFloat {
-        CGFloat(
-            InlineEmbedSizingPolicy.maxInlineHeight(
-                viewportHeight: viewportHeightPt,
-                isCompactVertical: duoLayout.isPartiallyFolded || !duoLayout.isRegularVertical,
-                isExpandedWorkbench: duoLayout.isExpandedWorkbench
-            )
-        )
-    }
-
-    private var inlineWebPlaceholderHeight: CGFloat {
-        CGFloat(
-            InlineEmbedSizingPolicy.placeholderHeight(
-                maxInlineHeight: Int(inlineWebPreviewMaxHeight)
-            )
-        )
-    }
-
-    #if canImport(WebKit) && canImport(UIKit)
-    @ViewBuilder
-    private func inlineCappedWebPreview(
-        htmlContent: String?,
-        remoteURL: URL?,
-        minHeight: CGFloat,
-        maxHeight: CGFloat
-    ) -> some View {
-        let metrics = InlineEmbedSizingPolicy.resolveDisplayHeight(
-            measuredHeight: webViewHeight >= 40 ? Double(webViewHeight) : nil,
-            maxInlineHeight: Int(maxHeight),
-            minInlineHeight: Int(minHeight)
-        )
-        let isTruncated = metrics.isTruncated
-        let displayHeight = CGFloat(metrics.displayHeight)
-        ZStack(alignment: .bottom) {
-            SandboxedHTMLWidgetWebView(
-                htmlContent: htmlContent,
-                remoteURL: remoteURL,
-                allowInternalScroll: false,
-                scaleToFitWidth: true,
-                isDarkMode: isDarkMode,
-                isScrollingActive: { [weak store] in store?.isUiBusyForPreload == true },
-                measuredHeight: $webViewHeight
-            )
-            .frame(height: displayHeight)
-            .background(AntigravityTheme.surfaceObsidian)
-
-            if isTruncated {
-                LinearGradient(
-                    colors: [
-                        AntigravityTheme.surfaceObsidian.opacity(0),
-                        AntigravityTheme.surfaceObsidian.opacity(0.94),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 36)
-                .allowsHitTesting(false)
-            }
-        }
-    }
-    #endif
-
-    private var canPresentInteractivePreview: Bool {
-        guard let res = resolved else { return false }
-        return (res.textContent != nil && (res.isHTML || res.isSVG))
-            || res.source == .directNetwork
-            || (res.isImage && res.binaryData != nil)
-            || (res.isVideo && (res.binaryData != nil || res.source == .directNetwork))
-            || (res.isPDF && res.binaryData != nil)
-            || (res.textContent?.isEmpty == false)
-    }
-
-    private func loadEmbedResource() async {
-        let trimmed = src.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let cached = store?.cachedEmbedResource(for: trimmed) {
-            resolved = cached
-            isLoading = false
-            return
-        }
-        if let current = resolved,
-           current.uri == trimmed || ResolvedEmbedResource.normalizePath(current.uri) == ResolvedEmbedResource.normalizePath(trimmed) {
-            isLoading = false
-            return
-        }
-        isLoading = true
-        defer {
-            isLoading = false
-        }
-        if let store {
-            resolved = await store.resolveEmbedResource(uri: src)
-        } else if src.lowercased().hasPrefix("data:") {
-            resolved = ResolvedEmbedResource.decodeDataURI(src)
-        } else if src.lowercased().hasPrefix("https://") || src.lowercased().hasPrefix("http://") {
-            resolved = ResolvedEmbedResource(
-                uri: src,
-                mimeType: ResolvedEmbedResource.inferredMimeType(for: src),
-                source: .directNetwork
-            )
-        }
-    }
-
-    private func loadMoreRemoteChunk() async -> Bool {
-        guard let store, let current = resolved, current.hasMoreRemoteBytes else {
-            return false
-        }
-        guard let updated = await store.loadMoreEmbedResource(for: current) else {
-            return false
-        }
-        resolved = updated
-        return true
-    }
-
-    @ViewBuilder
-    private func unavailableEmbedFooter(reason: String?, canRetry: Bool = true) -> some View {
-        let isLocalHostPath = src.lowercased().hasPrefix("file://") || src.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
-        let desktopKind = MarkdownDesktopOnlyLinkKind.detect(destination: src, label: explicitTitle)
-        let isDesktopOnlyPanel = kind == .sidecar || desktopKind != nil
-        let effectiveCanRetry = canRetry && !isDesktopOnlyPanel
-        VStack(alignment: .leading, spacing: 8) {
-            Text(
-                reason ?? (
-                    isDesktopOnlyPanel
-                        ? (desktopKind ?? .desktopPanel).alertMessage(language: lang)
-                        : isLocalHostPath
-                        ? lang.t(
-                            "Host-local artifact on your paired machine. Tap Retry when Desktop or Cloud host is online, or copy the file path.",
-                            "此产物位于已配对主机本地。请在桌面端或云端宿主在线时点击重试，或复制文件路径。"
-                        )
-                        : lang.t("Interactive embed preview unavailable.", "暂无法预览交互式嵌入内容。")
-                )
-            )
-            .font(.system(size: 12.5))
-            .foregroundStyle(AntigravityTheme.inkSecondary)
-            .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 8) {
-                if effectiveCanRetry, store != nil {
-                    Button {
-                        Task { await loadEmbedResource() }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(lang.t("Retry", "重试"))
-                                .font(.system(size: 12, weight: .semibold))
-                        }
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(AntigravityTheme.accentPeriwinkle.opacity(0.14))
-                        .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Button {
-                    MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(src))
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        didCopyPath = true
-                    }
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(1.5))
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            didCopyPath = false
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: didCopyPath ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text(didCopyPath ? lang.t("Path Copied", "已复制路径") : lang.t("Copy Path", "复制路径"))
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    .foregroundStyle(didCopyPath ? AntigravityTheme.statusDone : AntigravityTheme.inkLabel)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .background(AntigravityTheme.surfaceElevated)
-                    .clipShape(Capsule())
-                }
-                .buttonStyle(.plain)
-
-                Spacer()
-            }
-        }
-        .padding(12)
-    }
-}
-
-/// Off-main-thread chunked code/text preview with virtualized `LazyVStack` blocks,
-/// bidirectional scrolling, progressive local "Load more" / "Show all", and 2 MB offset-based
-/// remote continuation so multi-megabyte files never block the main thread.
+/// A long file as text: split into blocks off the main thread and laid out lazily, both ways scrollable.
+/// The rest of a file over 2 MB is read from the computer on request.
 internal struct ProgressiveCodePreviewView: View {
     let text: String
     let hasMoreRemoteBytes: Bool
     let loadedByteCount: Int64
-    let initialLineLimit: Int
-    let fontSize: CGFloat
-    let fillsAvailableHeight: Bool
-    var useInsetWellStyle: Bool = false
     let onLoadMoreRemote: (() async -> Bool)?
 
     private static let linesPerBlock = 60
+    private static let firstPageLines = 300
     private static let localPageStepLines = 400
 
     @Environment(\.appLanguage) private var lang
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var blocks: [String] = []
-    @State private var totalLines: Int = 0
-    @State private var visibleLineLimit: Int
-    @State private var isPreparingChunks: Bool = true
-    @State private var isLoadingRemoteMore: Bool = false
-    @State private var remoteLoadFailed: Bool = false
+    @State private var totalLines = 0
+    @State private var visibleLineLimit = Self.firstPageLines
+    @State private var isPreparing = true
+    @State private var isLoadingRemoteMore = false
+    @State private var remoteLoadFailed = false
 
     init(
         text: String,
         hasMoreRemoteBytes: Bool,
         loadedByteCount: Int64,
-        initialLineLimit: Int = 300,
-        fontSize: CGFloat = 12,
-        fillsAvailableHeight: Bool = true,
-        useInsetWellStyle: Bool = false,
         onLoadMoreRemote: (() async -> Bool)? = nil
     ) {
         self.text = text
         self.hasMoreRemoteBytes = hasMoreRemoteBytes
         self.loadedByteCount = loadedByteCount
-        self.initialLineLimit = initialLineLimit
-        self.fontSize = fontSize
-        self.fillsAvailableHeight = fillsAvailableHeight
-        self.useInsetWellStyle = useInsetWellStyle
         self.onLoadMoreRemote = onLoadMoreRemote
-        self._visibleLineLimit = State(initialValue: initialLineLimit)
     }
 
     private var visibleBlockCount: Int {
@@ -905,155 +131,120 @@ internal struct ProgressiveCodePreviewView: View {
         displayedLineCount < totalLines
     }
 
-    private var shouldShowFooter: Bool {
-        !isPreparingChunks && (hasMoreLocalLines || hasMoreRemoteBytes || isLoadingRemoteMore || remoteLoadFailed)
-    }
-
-    private var formattedLoadedSize: String {
-        ByteCountFormatter.string(fromByteCount: max(0, loadedByteCount), countStyle: .file)
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: useInsetWellStyle ? PocketIonSpacing.s8 : 0) {
-            Group {
-                if isPreparingChunks && blocks.isEmpty {
-                    HStack(spacing: PocketIonSpacing.s8) {
-                        PocketIonRingSpinner(size: 13, tint: AntigravityTheme.inkSecondary, respectsShowDelay: false)
-                        Text(lang.t("Preparing code preview…", "正在准备代码预览…"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                        Spacer()
-                    }
-                    .padding(PocketIonSpacing.s12)
-                    .frame(maxHeight: fillsAvailableHeight ? .infinity : nil, alignment: .topLeading)
-                } else {
-                    ScrollView([.vertical, .horizontal], showsIndicators: true) {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(0..<visibleBlockCount, id: \.self) { idx in
-                                Text(blocks[idx])
-                                    .font(.system(size: fontSize, design: .monospaced))
-                                    .foregroundStyle(AntigravityTheme.inkLabel)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .textSelection(.enabled)
-                            }
+        let metrics = MarkdownTextStyle.code.metrics(at: textSize)
+        VStack(alignment: .leading, spacing: 0) {
+            if isPreparing && blocks.isEmpty {
+                PocketIonRingSpinner(size: 18, tint: AntigravityTheme.inkSecondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityLabel(lang.t("Loading", "正在加载"))
+            } else {
+                ScrollView([.vertical, .horizontal]) {
+                    LazyVStack(alignment: .leading, spacing: metrics.lineSpacing) {
+                        ForEach(0..<visibleBlockCount, id: \.self) { index in
+                            Text(verbatim: blocks[index])
+                                .font(metrics.font)
+                                .lineSpacing(metrics.lineSpacing)
+                                .foregroundStyle(AntigravityTheme.inkLabel)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .textSelection(.enabled)
                         }
-                        .padding(useInsetWellStyle ? 10 : 12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(
-                        maxWidth: .infinity,
-                        maxHeight: fillsAvailableHeight ? .infinity : (useInsetWellStyle ? 200 : nil)
-                    )
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .background(useInsetWellStyle ? AntigravityTheme.surfaceCodeBlock : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: useInsetWellStyle ? 10 : 0, style: .continuous))
-
-            if shouldShowFooter || (useInsetWellStyle && totalLines > 0) {
-                if !useInsetWellStyle {
-                    Rectangle()
-                        .fill(AntigravityTheme.glassHairline)
-                        .frame(height: 1)
-                }
-
-                VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
-                    HStack(spacing: PocketIonSpacing.s8) {
-                        Text(footerStatusText)
-                            .font(.system(size: 12))
-                            .monospacedDigit()
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-
-                        Spacer(minLength: PocketIonSpacing.s4)
-
-                        if hasMoreLocalLines {
-                            Button {
-                                visibleLineLimit += Self.localPageStepLines
-                            } label: {
-                                Text(lang.t("Load more", "加载更多"))
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.inkReading)
-                            }
-                            .buttonStyle(.plain)
-
-                            if totalLines - displayedLineCount > Self.localPageStepLines {
-                                Button {
-                                    visibleLineLimit = totalLines
-                                } label: {
-                                    Text(lang.t("Show all", "显示全部"))
-                                        .font(.system(size: 12, weight: .medium))
-                                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        } else if hasMoreRemoteBytes, onLoadMoreRemote != nil {
-                            Button {
-                                triggerLoadMoreRemote()
-                            } label: {
-                                HStack(spacing: 5) {
-                                    if isLoadingRemoteMore {
-                                        PocketIonRingSpinner(size: 11, tint: AntigravityTheme.inkReading, respectsShowDelay: false)
-                                    }
-                                    Text(
-                                        isLoadingRemoteMore
-                                            ? lang.t("Loading…", "加载中…")
-                                            : lang.t("Load more (+2 MB)", "加载更多 (+2 MB)")
-                                    )
-                                    .font(.system(size: 12, weight: .semibold))
-                                }
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(isLoadingRemoteMore)
-                        }
-                    }
-
-                    if remoteLoadFailed {
-                        Text(lang.t("Failed to load next chunk. Tap Load more to retry.", "加载下一分块失败，请点击“加载更多”重试。"))
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-                    }
-                }
-                .padding(.horizontal, useInsetWellStyle ? 0 : PocketIonSpacing.s12)
-                .padding(.vertical, useInsetWellStyle ? 0 : PocketIonSpacing.s8)
+            if !isPreparing && (hasMoreLocalLines || hasMoreRemoteBytes || remoteLoadFailed) {
+                footer
             }
         }
-        .task(id: text.count) {
-            let sourceText = text
+        .task(id: text.utf8.count) {
+            let source = text
             let linesPerBlock = Self.linesPerBlock
-            isPreparingChunks = blocks.isEmpty
+            isPreparing = blocks.isEmpty
             let result = await Task.detached(priority: .userInitiated) {
-                Self.buildChunks(from: sourceText, linesPerBlock: linesPerBlock)
+                Self.buildBlocks(from: source, linesPerBlock: linesPerBlock)
             }.value
             guard !Task.isCancelled else { return }
             blocks = result.blocks
             totalLines = result.totalLines
-            isPreparingChunks = false
+            isPreparing = false
         }
     }
 
-    private var footerStatusText: String {
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Rectangle()
+                .fill(AntigravityTheme.glassHairline)
+                .frame(height: 1)
+            HStack(spacing: 16) {
+                Text(footerText)
+                    .markdownText(.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(AntigravityTheme.inkMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if isLoadingRemoteMore {
+                    PocketIonRingSpinner(size: 14, tint: AntigravityTheme.inkSecondary, respectsShowDelay: false)
+                        .frame(minHeight: 44)
+                } else if hasMoreLocalLines {
+                    footerButton(lang.t("Load more", "加载更多")) {
+                        visibleLineLimit += Self.localPageStepLines
+                    }
+                    if totalLines - displayedLineCount > Self.localPageStepLines {
+                        footerButton(lang.t("Show all", "显示全部")) {
+                            visibleLineLimit = totalLines
+                        }
+                    }
+                } else if hasMoreRemoteBytes, onLoadMoreRemote != nil {
+                    footerButton(
+                        remoteLoadFailed ? lang.t("Retry", "重试") : lang.t("Load more", "加载更多"),
+                        action: loadMoreRemote
+                    )
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private func footerButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(verbatim: title)
+                .markdownText(.cell, weight: .medium)
+                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                .fixedSize()
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var footerText: String {
+        if remoteLoadFailed {
+            return lang.t("Couldn't load the rest", "无法加载其余部分")
+        }
         if hasMoreRemoteBytes {
+            let size = ByteCountFormatter.string(fromByteCount: max(0, loadedByteCount), countStyle: .file)
             return lang.t(
-                "Showing 1–\(displayedLineCount) of \(totalLines)+ lines · \(formattedLoadedSize)",
-                "显示 1–\(displayedLineCount) / \(totalLines)+ 行 · \(formattedLoadedSize)"
+                "Lines 1–\(displayedLineCount) of \(totalLines)+, \(size) so far",
+                "第 1–\(displayedLineCount) 行，共 \(totalLines)+ 行，已加载 \(size)"
             )
         }
         return lang.t(
-            "Showing 1–\(displayedLineCount) of \(totalLines) lines",
-            "显示 1–\(displayedLineCount) / \(totalLines) 行"
+            "Lines 1–\(displayedLineCount) of \(totalLines)",
+            "第 1–\(displayedLineCount) 行，共 \(totalLines) 行"
         )
     }
 
-    private func triggerLoadMoreRemote() {
+    private func loadMoreRemote() {
         guard !isLoadingRemoteMore, let onLoadMoreRemote else { return }
         isLoadingRemoteMore = true
         remoteLoadFailed = false
         Task {
-            let ok = await onLoadMoreRemote()
+            let didLoad = await onLoadMoreRemote()
             isLoadingRemoteMore = false
-            if ok {
+            if didLoad {
                 visibleLineLimit += Self.localPageStepLines
             } else {
                 remoteLoadFailed = true
@@ -1061,376 +252,331 @@ internal struct ProgressiveCodePreviewView: View {
         }
     }
 
-    nonisolated private static func buildChunks(
-        from rawText: String,
+    nonisolated private static func buildBlocks(
+        from text: String,
         linesPerBlock: Int
     ) -> (blocks: [String], totalLines: Int) {
-        guard !rawText.isEmpty else { return ([], 0) }
-        let lines = rawText.split(separator: "\n", omittingEmptySubsequences: false)
-        let total = lines.count
-        var result: [String] = []
-        result.reserveCapacity((total + linesPerBlock - 1) / linesPerBlock)
+        guard !text.isEmpty else { return ([], 0) }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        var blocks: [String] = []
+        blocks.reserveCapacity((lines.count + linesPerBlock - 1) / linesPerBlock)
         var start = 0
-        while start < total {
-            let end = min(total, start + linesPerBlock)
-            result.append(lines[start..<end].joined(separator: "\n"))
+        while start < lines.count {
+            let end = min(lines.count, start + linesPerBlock)
+            blocks.append(lines[start..<end].joined(separator: "\n"))
             start = end
         }
-        return (result, total)
+        return (blocks, lines.count)
     }
 }
 
-// MARK: - Board 071 Fullscreen Embed Modal (Floating Glass Top Chrome)
+// MARK: - A page or a file on its own screen
 
 internal struct EmbedFullScreenModalView: View {
     let title: String
     let src: String
-    let resolved: ResolvedEmbedResource?
-    var store: AntigravitySessionStore? = nil
-    /// Workspace-relative path shown under the title; empty hides the line.
-    var displayPath: String = ""
-    @Environment(\.dismiss) private var dismiss
+    let store: AntigravitySessionStore?
+
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appLanguage) private var lang
-    @State private var dummyHeight: CGFloat = 600
-    @State private var currentResolved: ResolvedEmbedResource?
-    @State private var showSourceCode: Bool = false
-    #if canImport(UIKit)
-    @State private var shareActivityItems: [Any]? = nil
-    #endif
+    @State private var resource: ResolvedEmbedResource?
+    @State private var isLoading: Bool
+    @State private var showsSource = false
+    @State private var unusedHeight: CGFloat = 600
+    @State private var shared: SharedFile?
 
-    init(
-        title: String,
-        src: String,
-        resolved: ResolvedEmbedResource?,
-        store: AntigravitySessionStore? = nil,
-        displayPath: String = ""
-    ) {
+    private struct SharedFile: Identifiable {
+        let id = UUID()
+        let items: [Any]
+        /// Holds a copy of the file under its own name until the share sheet closes.
+        let directory: URL?
+    }
+
+    init(title: String, src: String, resolved: ResolvedEmbedResource?, store: AntigravitySessionStore? = nil) {
         self.title = title
         self.src = src
-        self.resolved = resolved
         self.store = store
-        self.displayPath = displayPath
-        self._currentResolved = State(initialValue: resolved)
+        self._resource = State(initialValue: resolved)
+        self._isLoading = State(initialValue: resolved == nil && store != nil)
     }
 
-    private var activeResolved: ResolvedEmbedResource? {
-        currentResolved ?? resolved
+    private var isOnlyOnComputer: Bool {
+        !src.isDataAddress
+            && (MarkdownEmbedKind.detect(from: src) == .sidecar
+                || MarkdownDesktopOnlyLinkKind.detect(destination: src, label: nil) != nil)
     }
 
-    private var isDarkMode: Bool {
-        colorScheme == .dark
+    private var isPage: Bool {
+        guard let resource else { return false }
+        return (resource.isHTML || resource.isSVG) && resource.textContent != nil
     }
 
-    private var isSandboxedLocalHTML: Bool {
-        guard let res = activeResolved else { return false }
-        return (res.isHTML || res.isSVG) && res.textContent != nil
-    }
-
-    private var headerSubtitle: String? {
-        if isSandboxedLocalHTML {
-            return lang.t("Sandboxed preview · no network", "沙盒预览 · 无网络访问")
-        }
-        return displayPath.isEmpty ? nil : displayPath
-    }
-
-    private func triggerShare() {
-        #if canImport(UIKit)
-        var items: [Any] = []
-        if let text = activeResolved?.textContent, !text.isEmpty {
-            items.append(text)
-        } else if let data = activeResolved?.binaryData, !data.isEmpty {
-            items.append(data)
-        } else if let url = URL(string: src), src.lowercased().hasPrefix("http") {
-            items.append(url)
-        } else if !src.isEmpty {
-            items.append(src)
-        }
-        if !items.isEmpty {
-            shareActivityItems = items
-        }
-        #endif
+    /// "HTML · MacBook Pro"
+    private var subtitle: String {
+        if src.isWebAddress { return URL(string: src)?.host() ?? "" }
+        let type = MarkdownFileDetail.typeName(of: src, language: lang)
+        guard !src.isDataAddress, let computer = MarkdownHostNotice.computerName(store) else { return type }
+        return type + " · " + computer
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Board 071 Floating Glass Top Bar (`Done` | stacked title+subtitle | `Share` + `More`)
-            ZStack {
-                VStack(spacing: 1.5) {
-                    Text(title)
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if let headerSubtitle {
-                        Text(headerSubtitle)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                }
-                .padding(.horizontal, 104)
-                .accessibilityElement(children: .combine)
-
-                HStack(spacing: PocketIonSpacing.s8) {
-                    AntigravityGlassCapsuleButton(
-                        title: lang.t("Done", "完成"),
-                        foregroundColor: AntigravityTheme.inkReading,
-                        height: 40,
-                        accessibilityIdentifier: "embed-fullscreen-done"
-                    ) {
-                        dismiss()
-                    }
-
-                    Spacer(minLength: PocketIonSpacing.s8)
-
-                    AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
-                        HStack(spacing: PocketIonSpacing.s8) {
-                            AntigravityGlassIconButton(
-                                systemImage: "square.and.arrow.up",
-                                diameter: 40,
-                                iconSize: 15,
-                                iconTint: AntigravityTheme.inkReading,
-                                accessibilityLabel: lang.t("Share preview", "分享预览"),
-                                accessibilityIdentifier: "embed-fullscreen-share"
-                            ) {
-                                triggerShare()
-                            }
-
-                            Menu {
-                                if isSandboxedLocalHTML {
-                                    Button {
-                                        showSourceCode.toggle()
-                                    } label: {
-                                        Label(
-                                            showSourceCode
-                                                ? lang.t("View Rendered Preview", "查看渲染预览")
-                                                : lang.t("View Source", "查看源码"),
-                                            systemImage: showSourceCode ? "eye" : "chevron.left.forwardslash.chevron.right"
-                                        )
-                                    }
-                                }
-                                if let text = activeResolved?.textContent, !text.isEmpty {
-                                    Button {
-                                        MarkdownClipboardHelper.copyText(text)
-                                        AntigravityHaptics.selection()
-                                    } label: {
-                                        Label(lang.t("Copy Source", "复制源码"), systemImage: "doc.on.doc")
-                                    }
-                                }
-                                if !src.isEmpty {
-                                    Button {
-                                        MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(src))
-                                        AntigravityHaptics.selection()
-                                    } label: {
-                                        Label(lang.t("Copy Path", "复制路径"), systemImage: "link")
-                                    }
-                                }
-                            } label: {
-                                Image(systemName: "ellipsis")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.inkReading)
-                                    .frame(width: 40, height: 40)
-                                    .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                                    .contentShape(Circle())
-                            }
-                            .accessibilityLabel(lang.t("More options", "更多操作"))
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, PocketIonSpacing.s16)
-            .padding(.vertical, PocketIonSpacing.s8)
-            .frame(minHeight: 56)
-            .background(AntigravityTheme.surfaceCodeBlock)
-
-            Rectangle()
-                .fill(AntigravityTheme.glassHairline)
-                .frame(height: 1)
-
-            Group {
-                if showSourceCode, let text = activeResolved?.textContent, !text.isEmpty {
-                    ProgressiveCodePreviewView(
-                        text: text,
-                        hasMoreRemoteBytes: activeResolved?.hasMoreRemoteBytes ?? false,
-                        loadedByteCount: Int64(activeResolved?.nextByteOffset ?? Int64(text.utf8.count)),
-                        initialLineLimit: 300,
-                        fontSize: 12,
-                        fillsAvailableHeight: true,
-                        onLoadMoreRemote: nil
+        if let resource, resource.isImage, let data = resource.binaryData {
+            FullScreenImagePreviewSheet(
+                items: [
+                    ImagePreviewItem(
+                        id: "embed-img-\(src)",
+                        title: title,
+                        mimeType: resource.mimeType,
+                        binaryData: data,
+                        hostResourceURI: src
                     )
-                } else if let res = activeResolved, (res.isHTML || res.isSVG), let htmlText = res.textContent {
-                    #if canImport(WebKit) && canImport(UIKit)
-                    let doc = res.isSVG
-                        ? AntigravityEmbedHTMLWrapper.wrapSVG(htmlText, isDarkMode: isDarkMode)
-                        : AntigravityEmbedHTMLWrapper.wrapHTML(htmlText, isDarkMode: isDarkMode)
-                    SandboxedHTMLWidgetWebView(
-                        htmlContent: doc,
-                        remoteURL: nil,
-                        allowInternalScroll: true,
-                        isDarkMode: isDarkMode,
-                        measuredHeight: $dummyHeight
-                    )
-                    #else
-                    Text(htmlText)
-                    #endif
-                } else if let res = activeResolved, res.source == .directNetwork, let url = URL(string: res.uri) {
-                    #if canImport(WebKit) && canImport(UIKit)
-                    SandboxedHTMLWidgetWebView(
-                        htmlContent: nil,
-                        remoteURL: url,
-                        allowInternalScroll: true,
-                        isDarkMode: isDarkMode,
-                        measuredHeight: $dummyHeight
-                    )
-                    #else
-                    Text(res.uri)
-                    #endif
-                } else if let res = activeResolved, res.isImage, let data = res.binaryData {
-                    #if canImport(UIKit)
-                    if let img = UIImage(data: data) {
-                        ScrollView([.horizontal, .vertical]) {
-                            Image(uiImage: img)
-                                .resizable()
-                                .scaledToFit()
-                                .padding(12)
-                        }
-                    }
-                    #endif
-                } else if let res = activeResolved, res.isVideo, (res.binaryData != nil || res.source == .directNetwork) {
-                    #if canImport(AVKit) && canImport(UIKit)
-                    SandboxedVideoPlayerView(
-                        binaryData: res.binaryData,
-                        remoteURL: res.source == .directNetwork ? URL(string: res.uri) : nil,
-                        fileNameHint: MarkdownLinkFormatting.shortFileBadge(src)
-                    )
-                    .background(Color.black)
-                    #endif
-                } else if let res = activeResolved, res.isPDF, let data = res.binaryData {
-                    #if canImport(PDFKit) && canImport(UIKit)
-                    SandboxedPDFPreviewView(data: data)
-                    #endif
-                } else if let res = activeResolved, res.isMermaid, let source = res.textContent, !source.isEmpty {
-                    ScrollView {
-                        AntigravityMarkdownView(markdown: "```mermaid\n\(source)\n```", store: store)
-                            .padding(16)
-                    }
-                } else if let res = activeResolved, let text = res.textContent, !text.isEmpty,
-                          MarkdownEmbedKind.detect(from: src) == .markdown {
-                    ScrollView {
-                        AntigravityMarkdownView(markdown: text, store: store)
-                            .padding(16)
-                    }
-                } else if let res = activeResolved, let text = res.textContent, !text.isEmpty {
-                    ProgressiveCodePreviewView(
-                        text: text,
-                        hasMoreRemoteBytes: res.hasMoreRemoteBytes,
-                        loadedByteCount: Int64(res.nextByteOffset ?? Int64(text.utf8.count)),
-                        initialLineLimit: 300,
-                        fontSize: 12,
-                        fillsAvailableHeight: true,
-                        onLoadMoreRemote: store != nil ? {
-                            guard let store, let cur = activeResolved, cur.hasMoreRemoteBytes else { return false }
-                            guard let updated = await store.loadMoreEmbedResource(for: cur) else { return false }
-                            currentResolved = updated
-                            return true
-                        } : nil
-                    )
-                } else {
-                    Text(src)
-                        .font(.system(size: 13, design: .monospaced))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .padding(16)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(AntigravityTheme.canvasObsidian.ignoresSafeArea(edges: .bottom))
-        }
-        .background(AntigravityTheme.surfaceCodeBlock.ignoresSafeArea())
-        #if canImport(UIKit)
-        .sheet(isPresented: Binding(
-            get: { shareActivityItems != nil },
-            set: { if !$0 { shareActivityItems = nil } }
-        )) {
-            if let shareActivityItems {
-                EmbedActivityShareSheet(activityItems: shareActivityItems)
+                ],
+                initialIndex: 0,
+                store: store
+            )
+        } else {
+            MarkdownFullScreenFrame(
+                title: title,
+                subtitle: subtitle,
+                closeIdentifier: "embed-fullscreen-done",
+                shareIdentifier: "embed-fullscreen-share",
+                onShare: resource == nil ? nil : { share() },
+                extra: { if resource != nil { moreMenu } },
+                content: { content }
+            )
+            .sheet(item: $shared) { file in
+                MarkdownShareSheet(items: file.items)
                     .ignoresSafeArea()
+                    .onDisappear {
+                        if let directory = file.directory { try? FileManager.default.removeItem(at: directory) }
+                    }
+            }
+            .task { await load() }
+            .antigravityDuoSheetBehavior(disableVerticalBar: true, placement: .centered)
+        }
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            if isPage {
+                Button {
+                    showsSource.toggle()
+                } label: {
+                    Label(
+                        showsSource ? lang.t("View page", "查看页面") : lang.t("View source", "查看源码"),
+                        systemImage: showsSource ? "eye" : "chevron.left.forwardslash.chevron.right"
+                    )
+                }
+            }
+            if let text = resource?.textContent, !text.isEmpty {
+                Button {
+                    MarkdownClipboardHelper.copyText(text)
+                } label: {
+                    Label(isPage ? lang.t("Copy source", "拷贝源码") : lang.t("Copy text", "拷贝文本"), systemImage: "doc.on.doc")
+                }
+            }
+            if !src.isEmpty, !src.isDataAddress {
+                Button {
+                    MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(src))
+                } label: {
+                    Label(lang.t("Copy path", "拷贝路径"), systemImage: "link")
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(AntigravityTheme.inkReading)
+                .frame(width: 44, height: 44)
+                .antigravityLiquidGlass(in: Circle(), isInteractive: true)
+                .contentShape(Circle())
+        }
+        .accessibilityLabel(lang.t("More options", "更多操作"))
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let resource {
+            opened(resource)
+        } else if isOnlyOnComputer {
+            notice(MarkdownUnavailableRow(
+                name: title,
+                reason: lang.t("Opens on your computer only", "只能在电脑上打开"),
+                onRetry: nil
+            ))
+        } else if isLoading {
+            PocketIonRingSpinner(size: 18, tint: AntigravityTheme.inkSecondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityLabel(lang.t("Loading \(title)", "正在加载 \(title)"))
+        } else {
+            notice(MarkdownUnavailableRow(
+                name: title,
+                reason: MarkdownHostNotice.reason(store: store, language: lang),
+                onRetry: store == nil ? nil : { Task { await load() } }
+            ))
+        }
+    }
+
+    private func notice(_ row: some View) -> some View {
+        row.padding(.horizontal, 16)
+    }
+
+    @ViewBuilder
+    private func opened(_ resource: ResolvedEmbedResource) -> some View {
+        let remoteURL = resource.source == .directNetwork ? URL(string: resource.uri) : nil
+        if showsSource, let text = resource.textContent, !text.isEmpty {
+            source(text, of: resource)
+        } else if isPage, let html = resource.textContent {
+            SandboxedHTMLWidgetWebView(
+                htmlContent: WrappedEmbedHTMLCache.wrappedDocument(
+                    rawContent: html,
+                    isSVG: resource.isSVG,
+                    isDarkMode: colorScheme == .dark,
+                    scaleToFitWidth: false
+                ),
+                remoteURL: nil,
+                allowInternalScroll: true,
+                isDarkMode: colorScheme == .dark,
+                measuredHeight: $unusedHeight
+            )
+            .ignoresSafeArea(edges: .bottom)
+        } else if resource.isVideo, resource.binaryData != nil || remoteURL != nil {
+            SandboxedVideoPlayerView(
+                binaryData: resource.binaryData,
+                remoteURL: remoteURL,
+                fileNameHint: MarkdownLinkFormatting.shortFileBadge(src)
+            )
+            .background(Color.black)
+        } else if resource.isAudio, resource.binaryData != nil || remoteURL != nil {
+            notice(InlineAudioPlayerCardView(title: title, binaryData: resource.binaryData, remoteURL: remoteURL))
+        } else if let remoteURL {
+            SandboxedHTMLWidgetWebView(
+                htmlContent: nil,
+                remoteURL: remoteURL,
+                allowInternalScroll: true,
+                isDarkMode: colorScheme == .dark,
+                measuredHeight: $unusedHeight
+            )
+            .ignoresSafeArea(edges: .bottom)
+        } else if resource.isPDF, let data = resource.binaryData {
+            SandboxedPDFPreviewView(data: data)
+                .ignoresSafeArea(edges: .bottom)
+        } else if resource.isDocument, let data = resource.binaryData, !data.isEmpty {
+            notice(
+                QuickLookDocumentLauncher(data: data, fileName: MarkdownLinkFormatting.shortFileBadge(src)) {
+                    MarkdownSurfaceRow(
+                        title: title,
+                        subtitle: MarkdownFileDetail.typeName(of: src, language: lang) + " · "
+                            + MarkdownFileDetail.bytes(data.count).text(lang),
+                        icon: {
+                            Image(systemName: "doc.fill")
+                                .font(.system(size: 20))
+                                .foregroundStyle(PocketIonAccentSlot.ionBlue.glyphColor)
+                        },
+                        trailing: { MarkdownRowChevron() }
+                    )
+                }
+                .markdownSurface()
+            )
+        } else if let text = resource.textContent, !text.isEmpty {
+            if resource.isMermaid {
+                ScrollView {
+                    MarkdownMermaidCardView(source: text)
+                        .padding(.horizontal, 16)
+                }
+            } else if MarkdownEmbedKind.detect(from: src) == .markdown {
+                ScrollView {
+                    AntigravityMarkdownView(markdown: text, store: store)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 24)
+                }
+            } else {
+                source(text, of: resource)
+            }
+        } else {
+            notice(MarkdownUnavailableRow(
+                name: title,
+                reason: lang.t("This file can't be shown here", "这个文件无法在这里显示"),
+                onRetry: nil
+            ))
+        }
+    }
+
+    private func source(_ text: String, of resource: ResolvedEmbedResource) -> some View {
+        ProgressiveCodePreviewView(
+            text: text,
+            hasMoreRemoteBytes: resource.hasMoreRemoteBytes,
+            loadedByteCount: Int64(resource.nextByteOffset ?? Int64(text.utf8.count)),
+            onLoadMoreRemote: store == nil ? nil : {
+                guard let store, let current = self.resource, current.hasMoreRemoteBytes,
+                      let longer = await store.loadMoreEmbedResource(for: current)
+                else { return false }
+                self.resource = longer
+                return true
+            }
+        )
+    }
+
+    private func load() async {
+        guard resource == nil, let store, !isOnlyOnComputer else { return }
+        isLoading = true
+        let fetched = await store.resolveEmbedResource(uri: src)
+        guard !Task.isCancelled else { return }
+        resource = fetched
+        isLoading = false
+    }
+
+    /// A file goes out as a file with its own name, an address as an address.
+    private func share() {
+        guard let resource else { return }
+        if resource.source == .directNetwork, let url = URL(string: resource.uri) {
+            shared = SharedFile(items: [url], directory: nil)
+            return
+        }
+        let text = resource.textContent
+        let bytes = resource.binaryData
+        guard text?.isEmpty == false || bytes?.isEmpty == false else { return }
+        let badge = src.isDataAddress
+            ? "" : MarkdownLinkFormatting.shortFileBadge(src).replacingOccurrences(of: "/", with: "_")
+        let isNamed = !badge.isEmpty && !badge.hasPrefix(".")
+        let name = isNamed ? badge : (resource.isHTML ? "page.html" : resource.isSVG ? "image.svg" : "file.txt")
+        Task {
+            let directory = await Task.detached(priority: .userInitiated) { () -> URL? in
+                let directory = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("agy-share-\(UUID().uuidString)", isDirectory: true)
+                do {
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    let data = bytes ?? Data((text ?? "").utf8)
+                    try data.write(
+                        to: directory.appendingPathComponent(name),
+                        options: [.atomic, .completeFileProtection]
+                    )
+                    return directory
+                } catch {
+                    try? FileManager.default.removeItem(at: directory)
+                    return nil
+                }
+            }.value
+            if let directory {
+                shared = SharedFile(items: [directory.appendingPathComponent(name)], directory: directory)
+            } else if let text {
+                shared = SharedFile(items: [text], directory: nil)
             }
         }
-        #endif
-        .antigravityDuoSheetBehavior(disableVerticalBar: true, placement: .centered)
     }
 }
 
-#if canImport(UIKit)
-private struct EmbedActivityShareSheet: UIViewControllerRepresentable {
-    let activityItems: [Any]
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
-    }
-
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
-}
-#endif
-
+/// A file named in the conversation, opened from a link.
 internal struct RemoteArtifactPreviewSheet: View {
     let uri: String
     let store: AntigravitySessionStore?
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.appLanguage) private var lang
 
-    private var isFullHeightPreview: Bool {
-        let category = ResolvedEmbedResource.fileCategory(for: uri)
-        if category == .text || category == .html || category == .svg {
-            return true
-        }
-        let lower = uri.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return lower.hasPrefix("http://") || lower.hasPrefix("https://")
+    private var title: String {
+        let badge = uri.isWebAddress || uri.isDataAddress ? "" : MarkdownLinkFormatting.shortFileBadge(uri)
+        return badge.isEmpty ? AntigravityMarkdownParser.humanReadableEmbedTitle(src: uri) : badge
     }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if isFullHeightPreview {
-                    MarkdownAgentEmbedCardView(
-                        src: uri,
-                        explicitTitle: nil,
-                        kind: MarkdownEmbedKind.detect(from: uri),
-                        isStreamingIncomplete: false,
-                        store: store,
-                        expandedSheetMode: true
-                    )
-                    .padding(14)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ScrollView {
-                        MarkdownAgentEmbedCardView(
-                            src: uri,
-                            explicitTitle: nil,
-                            kind: MarkdownEmbedKind.detect(from: uri),
-                            isStreamingIncomplete: false,
-                            store: store
-                        )
-                        .padding(14)
-                    }
-                }
-            }
-            .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
-            .navigationTitle(AntigravityMarkdownParser.humanReadableEmbedTitle(src: uri))
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(lang.t("Done", "完成")) { dismiss() }
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                }
-                .antigravityDuoToolbarVisibilityPriority(.high)
-            }
-        }
-        .antigravityDuoSheetBehavior(disableVerticalBar: true, placement: .centered)
+        EmbedFullScreenModalView(title: title, src: uri, resolved: store?.cachedEmbedResource(for: uri), store: store)
     }
 }
 
@@ -1655,113 +801,6 @@ internal enum AntigravityEmbedHTMLWrapper {
 }
 
 #if canImport(PDFKit) && canImport(UIKit)
-/// Board 074 lightweight inline PDF card: async miniature page thumbnails (`52×60`, `r=6`) +
-/// `"N pages · X MB"` metadata + `"Open Preview"`, avoiding a heavy inline `PDFView` inside chat.
-private struct InlinePDFThumbnailCardView: View {
-    let title: String
-    let data: Data
-    let onOpenPreview: () -> Void
-
-    @Environment(\.appLanguage) private var lang
-    @State private var pageCount: Int = 0
-    @State private var thumbnails: [UIImage] = []
-
-    private var formattedSize: String {
-        ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)
-    }
-
-    private var metadataLine: String {
-        if pageCount > 0 {
-            return lang.t(
-                "\(pageCount) \(pageCount == 1 ? "page" : "pages") · \(formattedSize)",
-                "\(pageCount) 页 · \(formattedSize)"
-            )
-        }
-        return formattedSize
-    }
-
-    var body: some View {
-        Button {
-            AntigravityHaptics.selection()
-            onOpenPreview()
-        } label: {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
-                HStack(spacing: PocketIonSpacing.s10) {
-                    Image(systemName: "doc.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(PocketIonAccentSlot.coral.glyphColor)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(title)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Text(metadataLine)
-                            .font(.system(size: 12))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                    }
-
-                    Spacer(minLength: PocketIonSpacing.s6)
-
-                    Text(lang.t("Open Preview", "打开预览"))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                }
-
-                if !thumbnails.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: PocketIonSpacing.s6) {
-                            ForEach(Array(thumbnails.enumerated()), id: \.offset) { _, image in
-                                Image(uiImage: image)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(width: 52, height: 60)
-                                    .background(Color.white)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 0.75)
-                                    )
-                            }
-                        }
-                    }
-                }
-            }
-            .padding(PocketIonSpacing.s12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AntigravityTheme.surfaceCard)
-            .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                    .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-        }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.95))
-        .task(id: data.count) {
-            let pdfData = data
-            let result = await Task.detached(priority: .utility) { () -> (Int, [UIImage]) in
-                guard let doc = PDFDocument(data: pdfData) else { return (0, []) }
-                let count = doc.pageCount
-                let limit = min(count, 5)
-                var imgs: [UIImage] = []
-                imgs.reserveCapacity(limit)
-                for idx in 0..<limit {
-                    if let page = doc.page(at: idx) {
-                        imgs.append(page.thumbnail(of: CGSize(width: 104, height: 120), for: .mediaBox))
-                    }
-                }
-                return (count, imgs)
-            }.value
-            guard !Task.isCancelled else { return }
-            pageCount = result.0
-            thumbnails = result.1
-        }
-    }
-}
-
 internal struct SandboxedPDFPreviewView: UIViewRepresentable {
     let data: Data
 
@@ -1782,428 +821,7 @@ internal struct SandboxedPDFPreviewView: UIViewRepresentable {
 }
 #endif
 
-#if canImport(UIKit)
-/// Off-main-thread downsampled inline embed image card: checks `AntigravityImageCache` synchronously
-/// on init for zero-flash reuse, and decodes misses on a detached task so fast chat flings never
-/// block `@MainActor` inside `CGImageSourceCreateThumbnailAtIndex`.
-private struct InlineEmbedImageView: View {
-    let cacheKey: String
-    let binaryData: Data
-    let maxPixelSide: CGFloat
-    let onTap: () -> Void
-    let unavailableReason: String
-
-    @State private var image: UIImage?
-    @State private var didFailDecode: Bool = false
-
-    init(
-        cacheKey: String,
-        binaryData: Data,
-        maxPixelSide: CGFloat,
-        onTap: @escaping () -> Void,
-        unavailableReason: String
-    ) {
-        self.cacheKey = cacheKey
-        self.binaryData = binaryData
-        self.maxPixelSide = maxPixelSide
-        self.onTap = onTap
-        self.unavailableReason = unavailableReason
-        self._image = State(initialValue: AntigravityImageCache.cachedThumbnail(cacheKey: cacheKey, maxPixelSide: maxPixelSide))
-    }
-
-    var body: some View {
-        Group {
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity, maxHeight: 320)
-                    .background(AntigravityTheme.surfaceCodeBlock)
-                    .onTapGesture { onTap() }
-            } else if didFailDecode {
-                Text(unavailableReason)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-            } else {
-                AntigravityTheme.surfaceCodeBlock
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 200)
-            }
-        }
-        .task(id: cacheKey) {
-            if let hit = AntigravityImageCache.cachedThumbnail(cacheKey: cacheKey, maxPixelSide: maxPixelSide) {
-                image = hit
-                didFailDecode = false
-                return
-            }
-            let data = binaryData
-            let maxSide = maxPixelSide
-            let decoded = await Task.detached(priority: .userInitiated) {
-                AntigravityImageCache.decodeDownsampledThumbnail(binaryData: data, maxPixelSide: maxSide)
-            }.value
-            guard !Task.isCancelled else { return }
-            if let decoded {
-                AntigravityImageCache.storeThumbnail(decoded, cacheKey: cacheKey, maxPixelSide: maxSide)
-                image = decoded
-                didFailDecode = false
-            } else {
-                didFailDecode = true
-            }
-        }
-    }
-}
-#endif
-
 #if canImport(AVKit) && canImport(UIKit)
-/// Bounded `@MainActor` cache for extracted inline video poster frames and formatted durations
-/// so scrolling back across video cards never re-writes multi-MB MP4s to `/tmp` or re-runs `AVAssetImageGenerator`.
-@MainActor
-private enum InlineVideoPosterCache {
-    final class Entry: NSObject {
-        let image: UIImage?
-        let durationText: String?
-        init(image: UIImage?, durationText: String?) {
-            self.image = image
-            self.durationText = durationText
-        }
-    }
-
-    private static let cache: NSCache<NSString, Entry> = {
-        let c = NSCache<NSString, Entry>()
-        c.countLimit = 48
-        c.totalCostLimit = 12 * 1024 * 1024
-        return c
-    }()
-
-    static func entry(for key: String) -> Entry? {
-        cache.object(forKey: key as NSString)
-    }
-
-    static func store(image: UIImage?, durationText: String?, for key: String) {
-        let cost: Int = {
-            guard let cg = image?.cgImage else { return 4_096 }
-            return max(4_096, cg.bytesPerRow * cg.height)
-        }()
-        cache.setObject(Entry(image: image, durationText: durationText), forKey: key as NSString, cost: cost)
-    }
-}
-
-/// Board 074 lightweight inline video poster card (`120pt`, `r=12` inside `r=18` card, `46×46` frosted Play button).
-private struct InlineVideoPosterCardView: View {
-    let title: String
-    let binaryData: Data?
-    let remoteURL: URL?
-    let onTapPlay: () -> Void
-
-    @State private var posterImage: UIImage?
-    @State private var durationText: String?
-
-    private var posterCacheKey: String {
-        "\(title)|\(binaryData?.count ?? 0)|\(remoteURL?.absoluteString ?? "")"
-    }
-
-    init(
-        title: String,
-        binaryData: Data?,
-        remoteURL: URL?,
-        onTapPlay: @escaping () -> Void
-    ) {
-        self.title = title
-        self.binaryData = binaryData
-        self.remoteURL = remoteURL
-        self.onTapPlay = onTapPlay
-        let key = "\(title)|\(binaryData?.count ?? 0)|\(remoteURL?.absoluteString ?? "")"
-        let cached = InlineVideoPosterCache.entry(for: key)
-        self._posterImage = State(initialValue: cached?.image)
-        self._durationText = State(initialValue: cached?.durationText)
-    }
-
-    var body: some View {
-        Button {
-            AntigravityHaptics.selection()
-            onTapPlay()
-        } label: {
-            ZStack {
-                if let posterImage {
-                    Image(uiImage: posterImage)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 120)
-                        .clipped()
-                } else {
-                    AntigravityTheme.surfaceObsidian
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 120)
-                }
-
-                LinearGradient(
-                    colors: [
-                        Color.black.opacity(0.08),
-                        Color.black.opacity(0.55),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 120)
-
-                Image(systemName: "play.fill")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(Color.white)
-                    .offset(x: 1.5)
-                    .frame(width: 46, height: 46)
-                    .antigravityLiquidGlass(in: Circle(), isInteractive: false)
-
-                VStack {
-                    Spacer()
-                    HStack(spacing: PocketIonSpacing.s8) {
-                        if let durationText {
-                            Text("0:00 / \(durationText)")
-                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                                .foregroundStyle(Color.white.opacity(0.88))
-                        }
-                        Spacer(minLength: PocketIonSpacing.s6)
-                        Text(title)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(Color.white.opacity(0.75))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s10)
-                    .padding(.bottom, PocketIonSpacing.s8)
-                }
-            }
-            .frame(height: 120)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .padding(PocketIonSpacing.s8)
-            .frame(maxWidth: .infinity)
-            .background(AntigravityTheme.surfaceCard)
-            .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                    .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-        }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.94))
-        .task(id: posterCacheKey) {
-            let key = posterCacheKey
-            if let cached = InlineVideoPosterCache.entry(for: key) {
-                posterImage = cached.image
-                durationText = cached.durationText
-                return
-            }
-            let data = binaryData
-            let url = remoteURL
-            let hint = title
-            let extracted = await Task.detached(priority: .utility) { () -> (UIImage?, String?) in
-                var tempURL: URL?
-                let assetURL: URL?
-                if let url {
-                    assetURL = url
-                } else if let data, !data.isEmpty {
-                    let ext = (hint as NSString).pathExtension.lowercased()
-                    let safeExt = ["mp4", "mov", "m4v", "webm"].contains(ext) ? ext : "mp4"
-                    let tmp = FileManager.default.temporaryDirectory
-                        .appendingPathComponent("agy-thumb-\(UUID().uuidString).\(safeExt)")
-                    if (try? data.write(to: tmp, options: .atomic)) != nil {
-                        tempURL = tmp
-                        assetURL = tmp
-                    } else {
-                        assetURL = nil
-                    }
-                } else {
-                    assetURL = nil
-                }
-                defer {
-                    if let tempURL { try? FileManager.default.removeItem(at: tempURL) }
-                }
-                guard let assetURL else { return (nil, nil) }
-                let asset = AVURLAsset(url: assetURL)
-                let durSec = (try? await asset.load(.duration)).map { CMTimeGetSeconds($0) }
-                let formattedDur: String? = {
-                    guard let s = durSec, s.isFinite && s > 0 else { return nil }
-                    let total = Int(s.rounded())
-                    return String(format: "%d:%02d", total / 60, total % 60)
-                }()
-                let generator = AVAssetImageGenerator(asset: asset)
-                generator.appliesPreferredTrackTransform = true
-                generator.maximumSize = CGSize(width: 720, height: 360)
-                let cgImage = try? await generator.image(at: CMTime(seconds: 0.2, preferredTimescale: 600)).image
-                return (cgImage.map(UIImage.init(cgImage:)), formattedDur)
-            }.value
-            guard !Task.isCancelled else { return }
-            InlineVideoPosterCache.store(image: extracted.0, durationText: extracted.1, for: key)
-            posterImage = extracted.0
-            durationText = extracted.1
-        }
-    }
-}
-
-/// Board 074 compact inline audio player card (`36×36` monochrome Play/Pause, 24-bar waveform, duration, filename).
-private struct InlineAudioPlayerCardView: View {
-    let title: String
-    let binaryData: Data?
-    let remoteURL: URL?
-
-    @State private var player: AVPlayer? = nil
-    @State private var tempFileURL: URL? = nil
-    @State private var timeObserver: Any? = nil
-    @State private var isPlaying: Bool = false
-    @State private var currentTime: Double = 0
-    @State private var duration: Double = 0
-
-    private static let barHeights: [CGFloat] = [
-        6, 10, 16, 12, 20, 14, 24, 18, 10, 22, 16, 12,
-        24, 19, 11, 15, 21, 13, 17, 9, 14, 18, 10, 7
-    ]
-
-    private var progressFraction: Double {
-        guard duration > 0 else { return 0 }
-        return min(1, max(0, currentTime / duration))
-    }
-
-    private var displayedTimeText: String {
-        let secs = isPlaying || currentTime > 0 ? currentTime : duration
-        let total = max(0, Int(secs.rounded()))
-        return String(format: "%d:%02d", total / 60, total % 60)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-            HStack(spacing: PocketIonSpacing.s12) {
-                Button {
-                    AntigravityHaptics.selection()
-                    togglePlayback()
-                } label: {
-                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
-                        .offset(x: isPlaying ? 0 : 1)
-                        .frame(width: 36, height: 36)
-                        .background(AntigravityTheme.monochromeCTABackground, in: Circle())
-                }
-                .buttonStyle(.plain)
-
-                HStack(alignment: .center, spacing: 3) {
-                    ForEach(0..<Self.barHeights.count, id: \.self) { idx in
-                        let threshold = Double(idx + 1) / Double(Self.barHeights.count)
-                        let isPlayed = progressFraction >= threshold && progressFraction > 0
-                        Capsule()
-                            .fill(isPlayed ? AntigravityTheme.inkReading : AntigravityTheme.inkMuted)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: Self.barHeights[idx])
-                    }
-                }
-                .frame(height: 26)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    togglePlayback()
-                }
-
-                Text(displayedTimeText)
-                    .font(.system(size: 12.5, weight: .medium, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .fixedSize()
-            }
-
-            Text(title)
-                .font(.system(size: 12))
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-        }
-        .padding(.top, PocketIonSpacing.s12)
-        .padding(.bottom, PocketIonSpacing.s12)
-        .padding(.leading, PocketIonSpacing.s16)
-        .padding(.trailing, PocketIonSpacing.s14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AntigravityTheme.surfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
-                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-        )
-        .onDisappear {
-            teardownPlayer()
-        }
-    }
-
-    private func togglePlayback() {
-        if player == nil {
-            preparePlayer()
-        }
-        guard let player else { return }
-        if isPlaying {
-            player.pause()
-            isPlaying = false
-        } else {
-            if duration > 0 && currentTime >= duration - 0.1 {
-                player.seek(to: .zero)
-                currentTime = 0
-            }
-            player.play()
-            isPlaying = true
-        }
-    }
-
-    private func preparePlayer() {
-        let itemURL: URL?
-        if let remoteURL {
-            itemURL = remoteURL
-        } else if let binaryData, !binaryData.isEmpty {
-            let ext = (title as NSString).pathExtension.lowercased()
-            let safeExt = ["mp3", "wav", "m4a", "aac", "ogg", "caf"].contains(ext) ? ext : "m4a"
-            let tmp = FileManager.default.temporaryDirectory
-                .appendingPathComponent("agy-audio-\(UUID().uuidString).\(safeExt)")
-            if (try? binaryData.write(to: tmp, options: .atomic)) != nil {
-                tempFileURL = tmp
-                itemURL = tmp
-            } else {
-                itemURL = nil
-            }
-        } else {
-            itemURL = nil
-        }
-        guard let itemURL else { return }
-        let newPlayer = AVPlayer(url: itemURL)
-        player = newPlayer
-        let interval = CMTime(seconds: 0.2, preferredTimescale: 600)
-        timeObserver = newPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak newPlayer] time in
-            Task { @MainActor in
-                let cur = CMTimeGetSeconds(time)
-                if cur.isFinite { currentTime = cur }
-                if let dur = newPlayer?.currentItem?.duration {
-                    let durSec = CMTimeGetSeconds(dur)
-                    if durSec.isFinite && durSec > 0 {
-                        duration = durSec
-                        if cur >= durSec - 0.05 {
-                            isPlaying = false
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func teardownPlayer() {
-        if let observer = timeObserver, let player {
-            player.removeTimeObserver(observer)
-        }
-        timeObserver = nil
-        player?.pause()
-        player = nil
-        isPlaying = false
-        if let url = tempFileURL {
-            try? FileManager.default.removeItem(at: url)
-            tempFileURL = nil
-        }
-    }
-}
-
 internal struct SandboxedVideoPlayerView: View {
     let binaryData: Data?
     let remoteURL: URL?
@@ -2262,9 +880,10 @@ internal struct SandboxedVideoPlayerView: View {
 #if canImport(QuickLook) && canImport(UIKit)
 /// Opens Office / iWork documents in the system QuickLook viewer (sandboxed, read-only, no macros or scripts).
 /// The bytes are written to a per-preview temp directory with complete file protection and removed on dismiss.
-internal struct QuickLookDocumentLauncher: View {
+internal struct QuickLookDocumentLauncher<Label: View>: View {
     let data: Data
     let fileName: String
+    @ViewBuilder let label: Label
 
     @Environment(\.appLanguage) private var lang
     @State private var previewURL: URL? = nil
@@ -2272,41 +891,22 @@ internal struct QuickLookDocumentLauncher: View {
     @State private var didFail: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Image(systemName: SemanticIcon.embedDocument.sfSymbolName)
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(fileName)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-                    Text(ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
-                Spacer(minLength: 4)
-                Button {
-                    openPreview()
-                } label: {
-                    Text(lang.t("Open Preview", "打开预览"))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(AntigravityTheme.accentPeriwinkle.opacity(0.14))
-                        .clipShape(Capsule())
-                }
-                .buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                AntigravityHaptics.selection()
+                openPreview()
+            } label: {
+                label
             }
+            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 1, pressedOpacity: 0.6))
             if didFail {
-                Text(lang.t("Couldn't prepare the document preview.", "无法准备文档预览。"))
-                    .font(.system(size: 12))
+                Text(lang.t("Couldn't open the document", "无法打开文档"))
+                    .markdownText(.footnote)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .padding(.leading, MarkdownSurfaceMetrics.separatorInset)
+                    .padding(.bottom, 12)
             }
         }
-        .padding(12)
         .quickLookPreview($previewURL)
         .onChange(of: previewURL) { _, newValue in
             if newValue == nil { removeTempDirectory() }
@@ -2516,6 +1116,8 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
     var scaleToFitWidth: Bool = false
     let isDarkMode: Bool
     var isScrollingActive: (@MainActor () -> Bool)? = nil
+    /// The page is there (true) or could not be loaded (false).
+    var onSettled: (@MainActor (Bool) -> Void)? = nil
     @Binding var measuredHeight: CGFloat
     @Environment(\.openURL) private var openURL
 
@@ -2550,6 +1152,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
             coordinator: context.coordinator
         )
         let webView = acquired.webView
+        context.coordinator.onSettled = onSettled
         // Solid opaque surface eliminates per-frame offscreen alpha compositing during chat scroll.
         webView.isOpaque = true
         webView.backgroundColor = AntigravityTheme.canvasObsidianUIColor
@@ -2561,6 +1164,9 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
         if acquired.matchedWarmSignature {
             // Re-attached already-rendered DOM & IOSurface with zero re-parse or white flash.
             context.coordinator.lastLoadedSignature = sig
+            if let onSettled {
+                Task { @MainActor in onSettled(true) }
+            }
             if measuredHeight < 40 {
                 webView.evaluateJavaScript("window.__agyPostHeight && window.__agyPostHeight()", completionHandler: nil)
             }
@@ -2579,6 +1185,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
         context.coordinator.onExternalLink = { url in
             openURL(url)
         }
+        context.coordinator.onSettled = onSettled
         uiView.isOpaque = true
         uiView.backgroundColor = AntigravityTheme.canvasObsidianUIColor
         uiView.scrollView.backgroundColor = AntigravityTheme.canvasObsidianUIColor
@@ -2638,6 +1245,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
         let scaleToFitWidth: Bool
         var onHeightChange: @MainActor (CGFloat) -> Void
         var onExternalLink: @MainActor (URL) -> Void
+        var onSettled: (@MainActor (Bool) -> Void)?
         fileprivate var lastLoadedSignature: ContentSignature? = nil
         fileprivate var pendingLoadTask: Task<Void, Never>? = nil
 
@@ -2662,6 +1270,32 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
                     }
                 }
             }
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            onSettled?(true)
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+            loadFailed(error)
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            didFailProvisionalNavigation navigation: WKNavigation!,
+            withError error: any Error
+        ) {
+            loadFailed(error)
+        }
+
+        private func loadFailed(_ error: any Error) {
+            let failure = error as NSError
+            // A newer load took its place, or a link went to the browser.
+            if failure.domain == NSURLErrorDomain, failure.code == NSURLErrorCancelled { return }
+            if failure.domain == "WebKitErrorDomain", failure.code == 102 { return }
+            // The pool must not hand this view back as if it had the page.
+            lastLoadedSignature = nil
+            onSettled?(false)
         }
 
         func webView(

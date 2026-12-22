@@ -1,57 +1,63 @@
+import CoreText
 import SwiftUI
-import AntigravityData
-#if canImport(UIKit)
 import UIKit
-#endif
+import AntigravityData
 
-// MARK: - Native SwiftUI `TextRenderer` Rounded Inline Code Pill Renderer (`RichMarkdownInlineBlockView`)
-// Renders crisp rounded inline-code, `<kbd>`, and `<mark>` pills directly inside SwiftUI's native
-// `Text` display list (`TextRenderer` on iOS 18+) — eliminating per-block `UITextView` allocations,
-// synchronous CPU `CALayer` backing-store rasterization, and `NSNotificationCenter` teardown hitches
-// during fast chat scrolling while keeping pure clipboard copy (zero `U+200A`) and native `openURL` links.
+// MARK: - One paragraph of a reply
 
+/// Text of a paragraph, a heading, a list item or a table cell. Native SwiftUI `Text`; code in a sentence gets its grey
+/// chip from a `TextRenderer`, so there is no `UITextView` per block and nothing but the written characters in the string.
 internal struct RichMarkdownInlineBlockView: View, Equatable {
     let inlines: [MarkdownInline]
-    let baseSize: CGFloat
-    let baseWeight: Font.Weight
-    let defaultColor: Color
-    let lineSpacing: CGFloat
+    let style: MarkdownTextStyle
+    let weight: Font.Weight
+    let color: Color
+    let strongColor: Color
     let textAlignment: TextAlignment
     let expandsToProposedWidth: Bool
     let maxLayoutWidth: CGFloat?
+    let lineLimit: Int?
+    let tabularDigits: Bool
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.antigravityInlineTextSelectionEnabled) private var inlineTextSelectionEnabled
 
     nonisolated static func == (lhs: RichMarkdownInlineBlockView, rhs: RichMarkdownInlineBlockView) -> Bool {
-        lhs.baseSize == rhs.baseSize
-            && lhs.baseWeight == rhs.baseWeight
-            && lhs.defaultColor == rhs.defaultColor
-            && lhs.lineSpacing == rhs.lineSpacing
+        lhs.style == rhs.style
+            && lhs.weight == rhs.weight
+            && lhs.color == rhs.color
+            && lhs.strongColor == rhs.strongColor
             && lhs.textAlignment == rhs.textAlignment
             && lhs.expandsToProposedWidth == rhs.expandsToProposedWidth
             && lhs.maxLayoutWidth == rhs.maxLayoutWidth
+            && lhs.lineLimit == rhs.lineLimit
+            && lhs.tabularDigits == rhs.tabularDigits
             && lhs.inlines == rhs.inlines
     }
 
     init(
         inlines: [MarkdownInline],
-        baseSize: CGFloat,
-        baseWeight: Font.Weight,
-        defaultColor: Color,
-        lineSpacing: CGFloat,
+        style: MarkdownTextStyle,
+        weight: Font.Weight? = nil,
+        color: Color,
+        strongColor: Color = AntigravityTheme.inkReading,
         textAlignment: TextAlignment = .leading,
         expandsToProposedWidth: Bool = true,
-        maxLayoutWidth: CGFloat? = nil
+        maxLayoutWidth: CGFloat? = nil,
+        lineLimit: Int? = nil,
+        tabularDigits: Bool = false
     ) {
         self.inlines = inlines
-        self.baseSize = baseSize
-        self.baseWeight = baseWeight
-        self.defaultColor = defaultColor
-        self.lineSpacing = lineSpacing
+        self.style = style
+        self.weight = weight ?? style.weight
+        self.color = color
+        self.strongColor = strongColor
         self.textAlignment = textAlignment
         self.expandsToProposedWidth = expandsToProposedWidth
         self.maxLayoutWidth = maxLayoutWidth
+        self.lineLimit = lineLimit
+        self.tabularDigits = tabularDigits
     }
 
     private var frameAlignment: Alignment {
@@ -70,38 +76,34 @@ internal struct RichMarkdownInlineBlockView: View, Equatable {
         }
     }
 
+    private func text(_ nodes: [MarkdownInline], pointSize: CGFloat) -> Text {
+        let look = MarkdownInlineLook(
+            pointSize: pointSize,
+            weight: weight,
+            color: color,
+            strongColor: strongColor,
+            tabularDigits: tabularDigits
+        )
+        return MarkdownInline.requiresPillLayoutManager(nodes)
+            ? SwiftUIInlinePillTextBuilder.buildCached(nodes, look: look)
+            : Text(MarkdownInlineBuilder.buildCached(nodes, look: look))
+    }
+
     @ViewBuilder
-    private func renderChunk(_ chunkInlines: [MarkdownInline]) -> some View {
-        let needsPills = MarkdownInline.requiresPillLayoutManager(chunkInlines)
+    private func renderChunk(_ nodes: [MarkdownInline], metrics: MarkdownTextMetrics) -> some View {
         let styled = Group {
-            if needsPills {
-                SwiftUIInlinePillTextBuilder.buildCached(
-                    chunkInlines,
-                    baseSize: baseSize,
-                    baseWeight: baseWeight,
-                    defaultColor: defaultColor
-                )
-                .textRenderer(InlinePillTextRenderer(colorScheme: colorScheme))
-            } else if MarkdownInline.containsGitHubPullRequestLink(chunkInlines) {
-                SwiftUIInlinePillTextBuilder.buildCached(
-                    chunkInlines,
-                    baseSize: baseSize,
-                    baseWeight: baseWeight,
-                    defaultColor: defaultColor
-                )
-            } else {
-                Text(
-                    MarkdownInlineBuilder.buildCached(
-                        chunkInlines,
-                        baseSize: baseSize,
-                        baseWeight: baseWeight,
-                        defaultColor: defaultColor
+            if MarkdownInline.requiresPillLayoutManager(nodes) {
+                text(nodes, pointSize: metrics.pointSize)
+                    .textRenderer(
+                        InlinePillTextRenderer(colorScheme: colorScheme, startsOnMargin: textAlignment == .leading)
                     )
-                )
+            } else {
+                text(nodes, pointSize: metrics.pointSize)
             }
         }
         .multilineTextAlignment(textAlignment)
-        .lineSpacing(lineSpacing)
+        .lineSpacing(metrics.lineSpacing)
+        .lineLimit(lineLimit)
         .fixedSize(horizontal: false, vertical: true)
         .frame(
             maxWidth: maxLayoutWidth ?? (expandsToProposedWidth ? .infinity : nil),
@@ -116,20 +118,24 @@ internal struct RichMarkdownInlineBlockView: View, Equatable {
     }
 
     var body: some View {
+        let metrics = style.metrics(at: textSize)
         let chunks = SafeTextChunker.splitInlineNodes(inlines)
-        if chunks.count <= 1 {
-            renderChunk(chunks.first ?? inlines)
-        } else {
-            VStack(alignment: horizontalAlignment, spacing: lineSpacing) {
-                ForEach(chunks.indices, id: \.self) { idx in
-                    renderChunk(chunks[idx])
+        Group {
+            if chunks.count <= 1 {
+                renderChunk(chunks.first ?? inlines, metrics: metrics)
+            } else {
+                VStack(alignment: horizontalAlignment, spacing: metrics.lineSpacing) {
+                    ForEach(chunks.indices, id: \.self) { idx in
+                        renderChunk(chunks[idx], metrics: metrics)
+                    }
                 }
+                .frame(
+                    maxWidth: maxLayoutWidth ?? (expandsToProposedWidth ? .infinity : nil),
+                    alignment: frameAlignment
+                )
             }
-            .frame(
-                maxWidth: maxLayoutWidth ?? (expandsToProposedWidth ? .infinity : nil),
-                alignment: frameAlignment
-            )
         }
+        .padding(.vertical, metrics.halfLeading)
     }
 }
 
@@ -142,6 +148,43 @@ internal struct SafeChunkedPlainTextView: View {
     let lineSpacing: CGFloat
     var textAlignment: TextAlignment = .leading
     var allowsTextSelection: Bool = false
+    /// A reply's text style: follows the reader's text size and replaces `font` and `lineSpacing`.
+    var style: MarkdownTextStyle?
+
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    init(
+        text: String,
+        font: Font,
+        color: Color,
+        lineSpacing: CGFloat,
+        textAlignment: TextAlignment = .leading,
+        allowsTextSelection: Bool = false
+    ) {
+        self.text = text
+        self.font = font
+        self.color = color
+        self.lineSpacing = lineSpacing
+        self.textAlignment = textAlignment
+        self.allowsTextSelection = allowsTextSelection
+        self.style = nil
+    }
+
+    init(
+        text: String,
+        style: MarkdownTextStyle,
+        color: Color,
+        textAlignment: TextAlignment = .leading,
+        allowsTextSelection: Bool = false
+    ) {
+        self.text = text
+        self.font = .system(size: style.pointSize, weight: style.weight, design: style.design)
+        self.color = color
+        self.lineSpacing = 0
+        self.textAlignment = textAlignment
+        self.allowsTextSelection = allowsTextSelection
+        self.style = style
+    }
 
     private var horizontalAlignment: HorizontalAlignment {
         switch textAlignment {
@@ -152,7 +195,7 @@ internal struct SafeChunkedPlainTextView: View {
     }
 
     @ViewBuilder
-    private func renderChunk(_ chunk: String) -> some View {
+    private func renderChunk(_ chunk: String, font: Font, lineSpacing: CGFloat) -> some View {
         let base = Text(chunk)
             .font(font)
             .foregroundStyle(color)
@@ -167,324 +210,359 @@ internal struct SafeChunkedPlainTextView: View {
     }
 
     var body: some View {
+        let metrics = style?.metrics(at: textSize)
+        let activeFont = metrics?.font ?? font
+        let activeSpacing = metrics?.lineSpacing ?? lineSpacing
         let chunks = SafeTextChunker.splitPlainText(text)
-        if chunks.count <= 1 {
-            renderChunk(chunks.first ?? text)
-        } else {
-            VStack(alignment: horizontalAlignment, spacing: lineSpacing) {
-                ForEach(chunks.indices, id: \.self) { idx in
-                    renderChunk(chunks[idx])
+        Group {
+            if chunks.count <= 1 {
+                renderChunk(chunks.first ?? text, font: activeFont, lineSpacing: activeSpacing)
+            } else {
+                VStack(alignment: horizontalAlignment, spacing: activeSpacing) {
+                    ForEach(chunks.indices, id: \.self) { idx in
+                        renderChunk(chunks[idx], font: activeFont, lineSpacing: activeSpacing)
+                    }
                 }
             }
+        }
+        .padding(.vertical, metrics?.halfLeading ?? 0)
+    }
+}
+
+// MARK: - Look of the words in a sentence
+
+/// What the words of one block have in common. Part of every text cache key, so a cached text never outlives the
+/// reader's text size.
+internal struct MarkdownInlineLook: Hashable {
+    let pointSize: CGFloat
+    let weight: Font.Weight
+    let color: Color
+    /// Bold words are in ink, a step stronger than the text.
+    let strongColor: Color
+    var tabularDigits: Bool = false
+}
+
+/// Markup that applies to one run of words.
+internal struct MarkdownInlineStyle {
+    enum Script: Sendable {
+        case superscript
+        case subscripted
+    }
+
+    static let codeScale: CGFloat = 0.86
+    static let scriptScale: CGFloat = 0.65
+
+    var isBold = false
+    var isItalic = false
+    var isStrikethrough = false
+    var isUnderline = false
+    var isHighlight = false
+    /// Code or a key. Inside a link it is only the link's own words.
+    var isCode = false
+    var isMath = false
+    var script: Script?
+    var isFootnoteRef = false
+    var linkDestination: String?
+    var linkLabel: String?
+
+    var isLink: Bool { linkDestination != nil }
+
+    var hasChip: Bool { isCode && !isLink }
+
+    func pointSize(_ look: MarkdownInlineLook) -> CGFloat {
+        if script != nil { return look.pointSize * Self.scriptScale }
+        if hasChip { return look.pointSize * Self.codeScale }
+        return look.pointSize
+    }
+
+    func weight(_ look: MarkdownInlineLook) -> Font.Weight {
+        guard isBold else { return look.weight }
+        return look.weight == .bold ? .bold : .semibold
+    }
+
+    func font(_ look: MarkdownInlineLook) -> Font {
+        let design: Font.Design = hasChip ? .monospaced : isMath ? .serif : .default
+        var font = Font.system(size: pointSize(look), weight: weight(look), design: design)
+        if look.tabularDigits && !hasChip { font = font.monospacedDigit() }
+        return (isItalic || isMath) ? font.italic() : font
+    }
+
+    /// Blue is only for what opens.
+    func color(_ look: MarkdownInlineLook) -> Color {
+        if isLink || isFootnoteRef { return AntigravityTheme.accentPeriwinkle }
+        if isStrikethrough { return AntigravityTheme.inkMuted }
+        if hasChip || isMath { return AntigravityTheme.inkReading }
+        return isBold ? look.strongColor : look.color
+    }
+
+    func baselineOffset(_ look: MarkdownInlineLook) -> CGFloat {
+        switch script {
+        case .superscript: return look.pointSize * 0.33
+        case .subscripted: return -look.pointSize * 0.1
+        case nil: return 0
+        }
+    }
+
+    var linkURL: URL? {
+        guard let linkDestination else { return nil }
+        return MarkdownLinkFormatting.resolvedActionURL(for: linkDestination, label: linkLabel)
+    }
+}
+
+/// Words with one look, in reading order. The text builders and the table's measuring all start from these.
+internal struct MarkdownInlineRun {
+    var text: String
+    var style: MarkdownInlineStyle
+    /// Runs that share one chip.
+    var chip: Int?
+    /// Extra advance after the last character. Never a character of its own, so a copy is the text as written.
+    var trailingKern: CGFloat = 0
+}
+
+internal enum MarkdownInlineRuns {
+    /// Chip: 4 pt inside at both ends, 3 pt between it and a neighbouring character.
+    static let chipPadding: CGFloat = 4
+    static let chipAir: CGFloat = 3
+
+    static func make(_ nodes: [MarkdownInline]) -> [MarkdownInlineRun] {
+        var runs: [MarkdownInlineRun] = []
+        runs.reserveCapacity(nodes.count)
+        var nextChip = 1
+        append(nodes, style: MarkdownInlineStyle(), nextChip: &nextChip, into: &runs)
+        addChipAir(to: &runs)
+        return runs
+    }
+
+    private static func append(
+        _ nodes: [MarkdownInline],
+        style: MarkdownInlineStyle,
+        nextChip: inout Int,
+        into runs: inout [MarkdownInlineRun]
+    ) {
+        func add(_ text: String, _ style: MarkdownInlineStyle) {
+            guard !text.isEmpty else { return }
+            var chip: Int?
+            if style.hasChip {
+                chip = nextChip
+                nextChip += 1
+            }
+            runs.append(MarkdownInlineRun(text: text, style: style, chip: chip))
+        }
+
+        for node in nodes {
+            var inner = style
+            switch node {
+            case .text(let text):
+                add(text, style)
+
+            case .softBreak:
+                inner.isCode = false
+                runs.append(MarkdownInlineRun(text: "\n", style: inner))
+
+            case .code(let text), .keyboardKey(let text):
+                inner.isCode = true
+                add(text, inner)
+
+            case .strong(let children):
+                inner.isBold = true
+                append(children, style: inner, nextChip: &nextChip, into: &runs)
+
+            case .emphasis(let children):
+                inner.isItalic = true
+                append(children, style: inner, nextChip: &nextChip, into: &runs)
+
+            case .strikethrough(let children):
+                inner.isStrikethrough = true
+                append(children, style: inner, nextChip: &nextChip, into: &runs)
+
+            case .underline(let children):
+                inner.isUnderline = true
+                append(children, style: inner, nextChip: &nextChip, into: &runs)
+
+            case .highlight(let children):
+                inner.isHighlight = true
+                append(children, style: inner, nextChip: &nextChip, into: &runs)
+
+            case .superscript(let text):
+                inner.script = .superscript
+                add(text, inner)
+
+            case .subscriptText(let text):
+                inner.script = .subscripted
+                add(text, inner)
+
+            case .link(let label, let destination):
+                inner.linkDestination = destination
+                inner.linkLabel = label.map(\.plainText).joined()
+                append(label, style: inner, nextChip: &nextChip, into: &runs)
+
+            case .inlineMath(let latex):
+                inner.isMath = true
+                add(MarkdownMathNormalizer.prettify(latex), inner)
+
+            case .inlineImage(let alt, let src):
+                inner.linkDestination = src
+                let name = alt.trimmingCharacters(in: .whitespacesAndNewlines)
+                add(name.isEmpty ? MarkdownLinkFormatting.shortFileBadge(src) : name, inner)
+
+            case .footnoteRef(let label):
+                inner.script = .superscript
+                inner.isFootnoteRef = true
+                inner.isBold = false
+                add(label, inner)
+
+            case .chatMention(let handle, let raw):
+                inner.linkDestination = "chat-mention://\(handle)"
+                let written = raw.flatMap { $0.isEmpty ? nil : $0 }
+                add(written ?? (handle.hasPrefix("@") ? handle : "@\(handle)"), inner)
+            }
+        }
+    }
+
+    /// Characters a chip needs no air beside: spaces, brackets that open, and full-width marks whose glyph is half empty.
+    private static func bringsItsOwnAirBefore(_ character: Character) -> Bool {
+        character.isWhitespace || "([{（【「『《〈“‘：，。、；！？）】」』》〉".contains(character)
+    }
+
+    /// No air before punctuation, so `code`. and `代码`。 read as one.
+    private static func needsNoAirAfter(_ character: Character) -> Bool {
+        character.isWhitespace || character.isPunctuation || "（【「『《〈“‘".contains(character)
+    }
+
+    private static func addChipAir(to runs: inout [MarkdownInlineRun]) {
+        for index in runs.indices where runs[index].chip != nil {
+            // Before: on the neighbour, so a chip that moves to a new line leaves the space behind.
+            if index > 0, runs[index - 1].chip == nil, let last = runs[index - 1].text.last, last != "\n" {
+                runs[index - 1].trailingKern = chipPadding + (bringsItsOwnAirBefore(last) ? 0 : chipAir)
+            }
+            // After: its own right padding, then the air.
+            var after = chipPadding
+            if index + 1 < runs.count, let next = runs[index + 1].text.first {
+                if runs[index + 1].chip != nil {
+                    after += chipAir + chipPadding
+                } else if !needsNoAirAfter(next) {
+                    after += chipAir
+                }
+            }
+            runs[index].trailingKern = after
         }
     }
 }
 
-// MARK: - SwiftUI `TextAttribute` + `TextRenderer` Pill Implementation
+// MARK: - The grey chip
 
 internal struct InlinePillTextAttribute: TextAttribute, Hashable, Sendable {
     enum Kind: Hashable, Sendable {
-        case code
-        case codeLink
-        case keyboardKey
+        case chip
         case highlight
     }
 
     let groupId: Int
     let kind: Kind
-    let compactVertical: Bool
-    let tightLeading: Bool
-    let tightTrailing: Bool
     let isWhitespace: Bool
+    /// Advance added after the chip's last character: its right padding and the air after it.
     let trailingKern: CGFloat
 }
 
+/// Draws the chip behind code and the marker behind `<mark>`, line by line: a name that breaks gets a chip on each line.
 internal struct InlinePillTextRenderer: TextRenderer {
-    private struct ResolvedPalette: Sendable {
-        let codeFill: Color
-        let codeBorder: Color
-        let codeLinkFill: Color
-        let codeLinkBorder: Color
-        let kbdFill: Color
-        let kbdBorder: Color
-        let highlightFill: Color
+    private struct Fills: Sendable {
+        let chip: Color
+        let highlight: Color
 
-        static let light: ResolvedPalette = makePalette(isDark: false)
-        static let dark: ResolvedPalette = makePalette(isDark: true)
+        static let light = Fills(isDark: false)
+        static let dark = Fills(isDark: true)
 
-        private static func makePalette(isDark: Bool) -> ResolvedPalette {
-            #if canImport(UIKit)
+        private init(isDark: Bool) {
             let traits = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
-            let accent = AntigravityTheme.accentPeriwinkleUIColor.resolvedColor(with: traits)
-            return ResolvedPalette(
-                codeFill: Color(uiColor: AntigravityTheme.surfaceInlineCodeUIColor.resolvedColor(with: traits)),
-                codeBorder: Color(uiColor: AntigravityTheme.borderInlineCodeUIColor.resolvedColor(with: traits)),
-                codeLinkFill: Color(uiColor: accent.withAlphaComponent(0.14)),
-                codeLinkBorder: Color(uiColor: accent.withAlphaComponent(0.22)),
-                kbdFill: Color(uiColor: AntigravityTheme.surfaceKbdUIColor.resolvedColor(with: traits)),
-                kbdBorder: Color(uiColor: AntigravityTheme.subtleBorderUIColor.resolvedColor(with: traits)),
-                highlightFill: Color(uiColor: AntigravityTheme.surfaceMarkHighlightUIColor.resolvedColor(with: traits))
-            )
-            #else
-            return ResolvedPalette(
-                codeFill: AntigravityTheme.surfaceInlineCode,
-                codeBorder: AntigravityTheme.borderInlineCode,
-                codeLinkFill: AntigravityTheme.accentPeriwinkle.opacity(0.14),
-                codeLinkBorder: AntigravityTheme.accentPeriwinkle.opacity(0.22),
-                kbdFill: AntigravityTheme.surfaceKbd,
-                kbdBorder: AntigravityTheme.subtleBorder,
-                highlightFill: AntigravityTheme.surfaceMarkHighlight
-            )
-            #endif
+            chip = Color(uiColor: AntigravityTheme.surfaceInlineCodeUIColor.resolvedColor(with: traits))
+            highlight = Color(uiColor: AntigravityTheme.surfaceMarkHighlightUIColor.resolvedColor(with: traits))
         }
     }
 
-    let colorScheme: ColorScheme
-    private let palette: ResolvedPalette
+    private static let verticalPadding: CGFloat = 2.5
 
-    init(colorScheme: ColorScheme) {
-        self.colorScheme = colorScheme
-        self.palette = (colorScheme == .dark) ? .dark : .light
+    private let fills: Fills
+    /// Left-aligned text: a chip at the start of a line begins on the margin, and its line moves over by its padding.
+    private let startsOnMargin: Bool
+
+    init(colorScheme: ColorScheme, startsOnMargin: Bool) {
+        self.fills = colorScheme == .dark ? .dark : .light
+        self.startsOnMargin = startsOnMargin
     }
 
-    private var codeFill: Color { palette.codeFill }
-    private var codeBorder: Color { palette.codeBorder }
-    private var codeLinkFill: Color { palette.codeLinkFill }
-    private var codeLinkBorder: Color { palette.codeLinkBorder }
-    private var kbdFill: Color { palette.kbdFill }
-    private var kbdBorder: Color { palette.kbdBorder }
-    private var highlightFill: Color { palette.highlightFill }
-
     var displayPadding: EdgeInsets {
-        EdgeInsets(top: 2, leading: 4, bottom: 2, trailing: 4)
+        EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 10)
     }
 
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
         for line in layout {
-            drawPills(for: line, in: &ctx)
-            ctx.draw(line)
+            var target = ctx
+            if startsOnMargin, let first = line.first, first[InlinePillTextAttribute.self]?.kind == .chip {
+                target.translateBy(x: MarkdownInlineRuns.chipPadding, y: 0)
+            }
+            drawFills(for: line, in: &target)
+            target.draw(line)
         }
     }
 
-    private func drawPills(for line: Text.Layout.Line, in ctx: inout GraphicsContext) {
-        var currentGroupId: Int? = nil
-        var groupRuns: [(run: Text.Layout.Run, attr: InlinePillTextAttribute)] = []
+    private func drawFills(for line: Text.Layout.Line, in ctx: inout GraphicsContext) {
+        var group: Int?
+        var kind = InlinePillTextAttribute.Kind.chip
+        var covered = CGRect.null
+        var trailingKern: CGFloat = 0
 
-        func flushGroup() {
-            guard !groupRuns.isEmpty else { return }
-            defer { groupRuns.removeAll(keepingCapacity: true) }
-
-            // Trim leading/trailing whitespace tokens on this line fragment so wrapped spaces
-            // inside inline code never paint orphan background boxes.
-            var startIdx = 0
-            var endIdx = groupRuns.count - 1
-            while startIdx <= endIdx && groupRuns[startIdx].attr.isWhitespace {
-                startIdx += 1
-            }
-            while endIdx >= startIdx && groupRuns[endIdx].attr.isWhitespace {
-                endIdx -= 1
-            }
-            guard startIdx <= endIdx else { return }
-
-            let primaryAttr = groupRuns[startIdx].attr
-            let lastAttr = groupRuns[endIdx].attr
-
-            var minX = CGFloat.greatestFiniteMagnitude
-            var maxX = -CGFloat.greatestFiniteMagnitude
-            var minY = CGFloat.greatestFiniteMagnitude
-            var maxY = -CGFloat.greatestFiniteMagnitude
-
-            for idx in startIdx...endIdx {
-                let bounds = groupRuns[idx].run.typographicBounds
-                let rect = bounds.rect
-                guard rect.width > 0.01 || rect.height > 0.01 else { continue }
-                if rect.minX < minX { minX = rect.minX }
-                if rect.maxX > maxX { maxX = rect.maxX }
-                if rect.minY < minY { minY = rect.minY }
-                if rect.maxY > maxY { maxY = rect.maxY }
-            }
-            guard minX < maxX, minY < maxY else { return }
-
-            // Subtract synthetic trailing spacing kern applied on the last character of this pill
-            // so the pill hugs the glyph symmetrically both mid-line and at wrapped line ends.
-            if lastAttr.trailingKern > 0, (maxX - minX) > lastAttr.trailingKern + 1.5 {
-                maxX -= lastAttr.trailingKern
-            }
-
-            let metrics = pillMetrics(for: primaryAttr)
-            let pillRect = CGRect(
-                x: minX - metrics.leftOutset,
-                y: minY - metrics.verticalOutset,
-                width: max(1.0, (maxX - minX) + metrics.leftOutset + metrics.rightOutset),
-                height: max(1.0, (maxY - minY) + metrics.verticalOutset * 2.0)
-            )
-            let pillPath = Path(roundedRect: pillRect, cornerRadius: metrics.cornerRadius, style: .circular)
-            ctx.fill(pillPath, with: .color(metrics.fillColor))
-            if metrics.borderWidth > 0 {
-                ctx.stroke(pillPath, with: .color(metrics.borderColor), lineWidth: metrics.borderWidth)
+        func flush() {
+            defer { covered = .null }
+            guard !covered.isNull, covered.width > 0 else { return }
+            switch kind {
+            case .highlight:
+                ctx.fill(Path(covered), with: .color(fills.highlight))
+            case .chip:
+                let padding = MarkdownInlineRuns.chipPadding
+                // The last character carries the padding and the air in its advance; a part that ends at a line break doesn't.
+                let right = trailingKern > 0 ? covered.maxX - (trailingKern - padding) : covered.maxX + padding
+                let left = covered.minX - padding
+                let chip = CGRect(
+                    x: left,
+                    y: covered.minY - Self.verticalPadding,
+                    width: max(1, right - left),
+                    height: covered.height + Self.verticalPadding * 2
+                )
+                ctx.fill(
+                    Path(roundedRect: chip, cornerRadius: PocketIonRadii.inlineChip, style: .continuous),
+                    with: .color(fills.chip)
+                )
             }
         }
 
+        // A space at the end of a wrapped line gets no chip; one between two words of the same chip is covered by both.
         for run in line {
-            if let attr = run[InlinePillTextAttribute.self] {
-                if currentGroupId != attr.groupId {
-                    flushGroup()
-                    currentGroupId = attr.groupId
-                }
-                groupRuns.append((run, attr))
-            } else {
-                flushGroup()
-                currentGroupId = nil
+            guard let attribute = run[InlinePillTextAttribute.self] else {
+                flush()
+                group = nil
+                continue
             }
+            if attribute.groupId != group {
+                flush()
+                group = attribute.groupId
+                kind = attribute.kind
+                trailingKern = 0
+            }
+            guard !attribute.isWhitespace else { continue }
+            covered = covered.union(run.typographicBounds.rect)
+            trailingKern = attribute.trailingKern
         }
-        flushGroup()
-    }
-
-    private struct PillMetrics {
-        let fillColor: Color
-        let borderColor: Color
-        let cornerRadius: CGFloat
-        let leftOutset: CGFloat
-        let rightOutset: CGFloat
-        let verticalOutset: CGFloat
-        let borderWidth: CGFloat
-    }
-
-    private func pillMetrics(for attr: InlinePillTextAttribute) -> PillMetrics {
-        switch attr.kind {
-        case .keyboardKey:
-            return PillMetrics(
-                fillColor: kbdFill,
-                borderColor: kbdBorder,
-                cornerRadius: 5.5,
-                leftOutset: attr.tightLeading ? 3.2 : 3.6,
-                rightOutset: attr.tightTrailing ? 3.2 : 3.6,
-                verticalOutset: attr.compactVertical ? 0.6 : 0.85,
-                borderWidth: 0.75
-            )
-        case .codeLink:
-            return PillMetrics(
-                fillColor: codeLinkFill,
-                borderColor: codeLinkBorder,
-                cornerRadius: 5.5,
-                leftOutset: 3.2,
-                rightOutset: 3.2,
-                verticalOutset: attr.compactVertical ? 0.55 : 0.75,
-                borderWidth: 0.5
-            )
-        case .code:
-            return PillMetrics(
-                fillColor: codeFill,
-                borderColor: codeBorder,
-                cornerRadius: 5.5,
-                leftOutset: 3.2,
-                rightOutset: 3.2,
-                verticalOutset: attr.compactVertical ? 0.55 : 0.75,
-                borderWidth: 0.5
-            )
-        case .highlight:
-            return PillMetrics(
-                fillColor: highlightFill,
-                borderColor: .clear,
-                cornerRadius: 4.5,
-                leftOutset: 2.0,
-                rightOutset: 2.0,
-                verticalOutset: 0.6,
-                borderWidth: 0.0
-            )
-        }
+        flush()
     }
 }
 
-// MARK: - Cached SwiftUI `Text` Builder with Custom Pill Attributes & Tight Kerning
+// MARK: - Text with chips
 
 internal enum SwiftUIInlinePillTextBuilder {
-    private struct StyleState {
-        var isBold: Bool = false
-        var isItalic: Bool = false
-        var isStrikethrough: Bool = false
-        var isUnderline: Bool = false
-        var isHighlight: Bool = false
-        var isCode: Bool = false
-        var isKeyboardKey: Bool = false
-        var isMath: Bool = false
-        var isSuperscript: Bool = false
-        var isSubscript: Bool = false
-        var isFootnoteRef: Bool = false
-        var baseWeight: Font.Weight = .regular
-        var linkDestination: String? = nil
-        var linkLabel: String? = nil
-
-        func resolvedFont(baseSize: CGFloat) -> Font {
-            if isKeyboardKey {
-                return Font.system(size: max(11.0, baseSize - 2.5), weight: .semibold, design: .monospaced)
-            }
-            if isCode {
-                let codeSize = max(11.5, baseSize - 1.7)
-                let codeWeight: Font.Weight = isBold ? .semibold : .medium
-                return Font.system(size: codeSize, weight: codeWeight, design: .monospaced)
-            }
-            if isSuperscript || isSubscript {
-                return Font.system(size: max(10.0, baseSize * 0.72), weight: isBold ? .semibold : .medium, design: .default)
-            }
-            if isMath {
-                let mathFont = Font.system(size: max(12.5, baseSize - 0.5), weight: isBold ? .semibold : .regular, design: .serif)
-                return mathFont.italic()
-            }
-            let weight: Font.Weight = isBold ? .semibold : baseWeight
-            let font = Font.system(size: baseSize, weight: weight, design: .default)
-            return isItalic ? font.italic() : font
-        }
-
-        func resolvedForeground(defaultColor: Color) -> Color {
-            if isFootnoteRef || linkDestination != nil {
-                return AntigravityTheme.accentPeriwinkle
-            }
-            if isKeyboardKey {
-                #if canImport(UIKit)
-                return Color(uiColor: AntigravityTheme.inkKbdUIColor)
-                #else
-                return AntigravityTheme.inkInlineCode
-                #endif
-            }
-            if isCode || isMath {
-                return AntigravityTheme.inkInlineCode
-            }
-            if isHighlight {
-                return AntigravityTheme.inkMarkHighlight
-            }
-            return defaultColor
-        }
-
-        var pillKind: InlinePillTextAttribute.Kind? {
-            if isKeyboardKey { return .keyboardKey }
-            if isCode { return linkDestination != nil ? .codeLink : .code }
-            if isHighlight { return .highlight }
-            return nil
-        }
-
-        var resolvedLinkURL: URL? {
-            guard let dest = linkDestination else { return nil }
-            return MarkdownLinkFormatting.resolvedActionURL(for: dest, label: linkLabel)
-        }
-    }
-
-    private struct StyledRun {
-        var text: String
-        var style: StyleState
-        var pillGroupId: Int?
-        var pillKind: InlinePillTextAttribute.Kind?
-        var tightLeading: Bool = false
-        var tightTrailing: Bool = false
-        var trailingKern: CGFloat = 0
-        var leadingGitHubPRIcon: Bool = false
-    }
-
     private struct CacheKey: Hashable {
         let nodes: [MarkdownInline]
-        let baseSizeTenths: Int
-        let weightTag: Int
-        let defaultColor: Color
+        let look: MarkdownInlineLook
     }
 
     @MainActor
@@ -499,29 +577,13 @@ internal enum SwiftUIInlinePillTextBuilder {
         cacheOrder.removeAll()
     }
 
-    /// Full-width CJK punctuation whose glyph already carries trailing whitespace on its right half.
-    private static let cjkTrailingSpacedPunctuation = CharacterSet(charactersIn: "：，。、；！？）】」』》〉”’")
-
-    /// Full-width CJK opening punctuation whose glyph already carries leading whitespace on its left half.
-    private static let cjkLeadingSpacedPunctuation = CharacterSet(charactersIn: "（【「『《〈“‘")
-
     @MainActor
-    static func buildCached(
-        _ nodes: [MarkdownInline],
-        baseSize: CGFloat,
-        baseWeight: Font.Weight,
-        defaultColor: Color
-    ) -> Text {
-        let key = CacheKey(
-            nodes: nodes,
-            baseSizeTenths: Int((baseSize * 10.0).rounded()),
-            weightTag: weightTag(baseWeight),
-            defaultColor: defaultColor
-        )
+    static func buildCached(_ nodes: [MarkdownInline], look: MarkdownInlineLook) -> Text {
+        let key = CacheKey(nodes: nodes, look: look)
         if let hit = cache[key] {
             return hit
         }
-        let built = build(nodes, baseSize: baseSize, baseWeight: baseWeight, defaultColor: defaultColor)
+        let built = build(nodes, look: look)
         cache[key] = built
         cacheOrder.append(key)
         if cacheOrder.count > cacheCapacity {
@@ -531,412 +593,79 @@ internal enum SwiftUIInlinePillTextBuilder {
         return built
     }
 
-    static func build(
-        _ nodes: [MarkdownInline],
-        baseSize: CGFloat,
-        baseWeight: Font.Weight,
-        defaultColor: Color
-    ) -> Text {
-        var runs: [StyledRun] = []
-        var nextGroupId = 1
-        let initial = StyleState(baseWeight: baseWeight)
-        flattenNodes(nodes, style: initial, nextGroupId: &nextGroupId, into: &runs)
-        guard !runs.isEmpty else { return Text("") }
-
-        applyTightPillSpacingKerns(on: &runs)
-
-        let compactVertical = baseSize <= 13.5
+    static func build(_ nodes: [MarkdownInline], look: MarkdownInlineLook) -> Text {
+        let runs = MarkdownInlineRuns.make(nodes)
         var fragments: [Text] = []
-        fragments.reserveCapacity(runs.count * 2)
+        fragments.reserveCapacity(runs.count)
+        var pending = AttributedString()
 
-        for run in runs {
-            guard !run.text.isEmpty else { continue }
-            if run.leadingGitHubPRIcon {
+        func flushPending() {
+            guard !pending.characters.isEmpty else { return }
+            fragments.append(Text(pending))
+            pending = AttributedString()
+        }
+
+        for (index, run) in runs.enumerated() {
+            if let chip = run.chip {
+                flushPending()
+                appendChip(run, id: chip, look: look, into: &fragments)
+            } else if run.style.isHighlight {
+                flushPending()
                 fragments.append(
-                    Text(Image(systemName: "arrow.triangle.pull"))
-                        .font(.system(size: max(10, baseSize * 0.78), weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .kerning(2.0)
-                )
-            }
-            if let groupId = run.pillGroupId, let kind = run.pillKind {
-                appendPillFragments(
-                    run: run,
-                    groupId: groupId,
-                    kind: kind,
-                    compactVertical: compactVertical,
-                    baseSize: baseSize,
-                    defaultColor: defaultColor,
-                    into: &fragments
+                    Text(MarkdownInlineBuilder.segment(run, look: look))
+                        .customAttribute(
+                            InlinePillTextAttribute(
+                                // Far from the chips' own numbers.
+                                groupId: -1 - index,
+                                kind: .highlight,
+                                isWhitespace: run.text == "\n",
+                                trailingKern: 0
+                            )
+                        )
                 )
             } else {
-                fragments.append(
-                    makeTextFragment(
-                        run.text,
-                        style: run.style,
-                        baseSize: baseSize,
-                        defaultColor: defaultColor,
-                        trailingKern: run.trailingKern
-                    )
-                )
+                pending.append(MarkdownInlineBuilder.segment(run, look: look))
             }
         }
-
-        return mergeTextFragments(fragments)
+        flushPending()
+        return merge(fragments)
     }
 
-    private static func flattenNodes(
-        _ nodes: [MarkdownInline],
-        style: StyleState,
-        nextGroupId: inout Int,
-        into runs: inout [StyledRun]
-    ) {
-        for node in nodes {
-            switch node {
-            case .text(let s):
-                guard !s.isEmpty else { continue }
-                let groupId: Int? = style.pillKind != nil ? allocateGroup(&nextGroupId) : nil
-                runs.append(StyledRun(text: s, style: style, pillGroupId: groupId, pillKind: style.pillKind))
-
-            case .softBreak:
-                runs.append(StyledRun(text: "\n", style: style, pillGroupId: nil, pillKind: nil))
-
-            case .code(let codeText):
-                guard !codeText.isEmpty else { continue }
-                var codeStyle = style
-                codeStyle.isCode = true
-                let groupId = allocateGroup(&nextGroupId)
-                runs.append(StyledRun(text: codeText, style: codeStyle, pillGroupId: groupId, pillKind: codeStyle.pillKind))
-
-            case .keyboardKey(let keyText):
-                guard !keyText.isEmpty else { continue }
-                var kbdStyle = style
-                kbdStyle.isKeyboardKey = true
-                let groupId = allocateGroup(&nextGroupId)
-                runs.append(StyledRun(text: keyText, style: kbdStyle, pillGroupId: groupId, pillKind: kbdStyle.pillKind))
-
-            case .strong(let children):
-                var boldStyle = style
-                boldStyle.isBold = true
-                flattenNodes(children, style: boldStyle, nextGroupId: &nextGroupId, into: &runs)
-
-            case .emphasis(let children):
-                var italicStyle = style
-                italicStyle.isItalic = true
-                flattenNodes(children, style: italicStyle, nextGroupId: &nextGroupId, into: &runs)
-
-            case .strikethrough(let children):
-                var strikeStyle = style
-                strikeStyle.isStrikethrough = true
-                flattenNodes(children, style: strikeStyle, nextGroupId: &nextGroupId, into: &runs)
-
-            case .underline(let children):
-                var underStyle = style
-                underStyle.isUnderline = true
-                flattenNodes(children, style: underStyle, nextGroupId: &nextGroupId, into: &runs)
-
-            case .highlight(let children):
-                var hiStyle = style
-                hiStyle.isHighlight = true
-                let startCount = runs.count
-                flattenNodes(children, style: hiStyle, nextGroupId: &nextGroupId, into: &runs)
-                if runs.count > startCount {
-                    let sharedGroup = allocateGroup(&nextGroupId)
-                    for idx in startCount..<runs.count where runs[idx].pillKind == .highlight {
-                        runs[idx].pillGroupId = sharedGroup
-                    }
-                }
-
-            case .superscript(let text):
-                guard !text.isEmpty else { continue }
-                var supStyle = style
-                supStyle.isSuperscript = true
-                let groupId: Int? = supStyle.pillKind != nil ? allocateGroup(&nextGroupId) : nil
-                runs.append(StyledRun(text: text, style: supStyle, pillGroupId: groupId, pillKind: supStyle.pillKind))
-
-            case .subscriptText(let text):
-                guard !text.isEmpty else { continue }
-                var subStyle = style
-                subStyle.isSubscript = true
-                let groupId: Int? = subStyle.pillKind != nil ? allocateGroup(&nextGroupId) : nil
-                runs.append(StyledRun(text: text, style: subStyle, pillGroupId: groupId, pillKind: subStyle.pillKind))
-
-            case .link(let labelNodes, let destination):
-                var linkStyle = style
-                linkStyle.linkDestination = destination
-                linkStyle.linkLabel = labelNodes.map(\.plainText).joined()
-                let startCount = runs.count
-                flattenNodes(labelNodes, style: linkStyle, nextGroupId: &nextGroupId, into: &runs)
-                if AntigravityMarkdownParser.isGitHubPullRequestURL(destination),
-                   runs.count > startCount {
-                    runs[startCount].leadingGitHubPRIcon = true
-                }
-
-            case .inlineMath(let latex):
-                let rendered = MarkdownMathNormalizer.prettify(latex)
-                guard !rendered.isEmpty else { continue }
-                var mathStyle = style
-                mathStyle.isMath = true
-                let groupId: Int? = mathStyle.pillKind != nil ? allocateGroup(&nextGroupId) : nil
-                runs.append(StyledRun(text: rendered, style: mathStyle, pillGroupId: groupId, pillKind: mathStyle.pillKind))
-
-            case .inlineImage(let alt, let src):
-                var linkStyle = style
-                linkStyle.linkDestination = src
-                linkStyle.isCode = true
-                let label = alt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? MarkdownLinkFormatting.shortFileBadge(src)
-                    : alt
-                let groupId = allocateGroup(&nextGroupId)
-                runs.append(StyledRun(text: "🖼 \(label)", style: linkStyle, pillGroupId: groupId, pillKind: linkStyle.pillKind))
-
-            case .footnoteRef(let label):
-                var fnStyle = style
-                fnStyle.isSuperscript = true
-                fnStyle.isFootnoteRef = true
-                fnStyle.isBold = true
-                runs.append(StyledRun(text: label, style: fnStyle, pillGroupId: nil, pillKind: nil))
-
-            case .chatMention(let handle, let raw):
-                let text = (raw?.isEmpty == false) ? raw! : (handle.hasPrefix("@") ? handle : "@\(handle)")
-                var mentionStyle = style
-                mentionStyle.isBold = true
-                mentionStyle.linkDestination = "chat-mention://\(handle)"
-                runs.append(StyledRun(text: text, style: mentionStyle, pillGroupId: nil, pillKind: nil))
-            }
-        }
-    }
-
-    private static func allocateGroup(_ nextGroupId: inout Int) -> Int {
-        defer { nextGroupId += 1 }
-        return nextGroupId
-    }
-
-    private static func applyTightPillSpacingKerns(on runs: inout [StyledRun]) {
-        guard runs.count > 1 else { return }
-        let wsSet = CharacterSet.whitespacesAndNewlines
-        let breathingKern: CGFloat = 4.4
-
-        for i in runs.indices {
-            guard runs[i].pillGroupId != nil else { continue }
-
-            // Check immediate preceding non-empty run
-            if i > 0, let prevLast = runs[i - 1].text.last {
-                runs[i].tightLeading = !prevLast.isWhitespace
-                let prevAlreadySpaced = prevLast.unicodeScalars.allSatisfy {
-                    wsSet.contains($0) || cjkTrailingSpacedPunctuation.contains($0)
-                }
-                if !prevAlreadySpaced && runs[i - 1].pillGroupId == nil {
-                    runs[i - 1].trailingKern = breathingKern
-                }
-            }
-
-            // Check immediate following non-empty run
-            if i + 1 < runs.count, let nextFirst = runs[i + 1].text.first {
-                runs[i].tightTrailing = !nextFirst.isWhitespace
-                let nextAlreadySpaced = nextFirst.unicodeScalars.allSatisfy {
-                    wsSet.contains($0) || cjkLeadingSpacedPunctuation.contains($0)
-                }
-                if !nextAlreadySpaced {
-                    let nextHasPill = runs[i + 1].pillGroupId != nil
-                    runs[i].trailingKern = nextHasPill ? 7.6 : breathingKern
-                }
-            }
-        }
-    }
-
-    private static func appendPillFragments(
-        run: StyledRun,
-        groupId: Int,
-        kind: InlinePillTextAttribute.Kind,
-        compactVertical: Bool,
-        baseSize: CGFloat,
-        defaultColor: Color,
+    /// Words and the spaces between them are separate pieces, so a space left at a line's end paints nothing. The last
+    /// character is a piece of its own: only it carries the space after the chip.
+    private static func appendChip(
+        _ run: MarkdownInlineRun,
+        id: Int,
+        look: MarkdownInlineLook,
         into fragments: inout [Text]
     ) {
-        // Tokenize into alternating whitespace / non-whitespace runs so wrapped spaces
-        // at line edges never paint orphan background boxes, while interior spaces on the
-        // same line merge smoothly into one continuous rounded pill.
-        let tokens = splitWhitespaceTokens(run.text)
-        guard !tokens.isEmpty else { return }
-
-        var firstNonWS = 0
-        while firstNonWS < tokens.count && tokens[firstNonWS].isWhitespace {
-            firstNonWS += 1
-        }
-        var lastNonWS = tokens.count - 1
-        while lastNonWS >= firstNonWS && tokens[lastNonWS].isWhitespace {
-            lastNonWS -= 1
-        }
-
-        if firstNonWS > lastNonWS {
+        func add(_ text: Substring, isWhitespace: Bool, kern: CGFloat) {
+            guard !text.isEmpty else { return }
+            let piece = MarkdownInlineRun(text: String(text), style: run.style, chip: id, trailingKern: kern)
             fragments.append(
-                makeTextFragment(
-                    run.text,
-                    style: run.style,
-                    baseSize: baseSize,
-                    defaultColor: defaultColor,
-                    trailingKern: 0
-                )
+                Text(MarkdownInlineBuilder.segment(piece, look: look))
+                    .customAttribute(
+                        InlinePillTextAttribute(groupId: id, kind: .chip, isWhitespace: isWhitespace, trailingKern: kern)
+                    )
             )
-            return
         }
 
-        for idx in tokens.indices {
-            let token = tokens[idx]
-            let insideCore = idx >= firstNonWS && idx <= lastNonWS
-            if !insideCore {
-                fragments.append(
-                    makeTextFragment(
-                        token.text,
-                        style: run.style,
-                        baseSize: baseSize,
-                        defaultColor: defaultColor,
-                        trailingKern: 0
-                    )
-                )
-                continue
-            }
-
-            let isLastCoreToken = (idx == lastNonWS)
-            if isLastCoreToken && run.trailingKern > 0 {
-                // Apply synthetic trailing kern ONLY to the last composed character so only
-                // the final wrapped line fragment subtracts `trailingKern` from its pill width.
-                let str = token.text
-                if str.count > 1, let lastIdx = str.indices.last {
-                    let prefix = String(str[..<lastIdx])
-                    let lastChar = String(str[lastIdx...])
-                    let bodyAttr = InlinePillTextAttribute(
-                        groupId: groupId,
-                        kind: kind,
-                        compactVertical: compactVertical,
-                        tightLeading: run.tightLeading,
-                        tightTrailing: run.tightTrailing,
-                        isWhitespace: false,
-                        trailingKern: 0
-                    )
-                    let tailAttr = InlinePillTextAttribute(
-                        groupId: groupId,
-                        kind: kind,
-                        compactVertical: compactVertical,
-                        tightLeading: run.tightLeading,
-                        tightTrailing: run.tightTrailing,
-                        isWhitespace: false,
-                        trailingKern: run.trailingKern
-                    )
-                    fragments.append(
-                        makeTextFragment(prefix, style: run.style, baseSize: baseSize, defaultColor: defaultColor, trailingKern: 0)
-                            .customAttribute(bodyAttr)
-                    )
-                    fragments.append(
-                        makeTextFragment(lastChar, style: run.style, baseSize: baseSize, defaultColor: defaultColor, trailingKern: run.trailingKern)
-                            .customAttribute(tailAttr)
-                    )
-                } else {
-                    let tailAttr = InlinePillTextAttribute(
-                        groupId: groupId,
-                        kind: kind,
-                        compactVertical: compactVertical,
-                        tightLeading: run.tightLeading,
-                        tightTrailing: run.tightTrailing,
-                        isWhitespace: false,
-                        trailingKern: run.trailingKern
-                    )
-                    fragments.append(
-                        makeTextFragment(str, style: run.style, baseSize: baseSize, defaultColor: defaultColor, trailingKern: run.trailingKern)
-                            .customAttribute(tailAttr)
-                    )
-                }
-            } else {
-                let attr = InlinePillTextAttribute(
-                    groupId: groupId,
-                    kind: kind,
-                    compactVertical: compactVertical,
-                    tightLeading: run.tightLeading,
-                    tightTrailing: run.tightTrailing,
-                    isWhitespace: token.isWhitespace,
-                    trailingKern: 0
-                )
-                fragments.append(
-                    makeTextFragment(token.text, style: run.style, baseSize: baseSize, defaultColor: defaultColor, trailingKern: 0)
-                        .customAttribute(attr)
-                )
-            }
+        guard let last = run.text.indices.last else { return }
+        var start = run.text.startIndex
+        while start < last {
+            let isSpace = run.text[start].isWhitespace
+            var end = start
+            while end < last, run.text[end].isWhitespace == isSpace { end = run.text.index(after: end) }
+            add(run.text[start..<end], isWhitespace: isSpace, kern: 0)
+            start = end
         }
-    }
-
-    private struct TextToken {
-        let text: String
-        let isWhitespace: Bool
-    }
-
-    private static func splitWhitespaceTokens(_ s: String) -> [TextToken] {
-        guard !s.isEmpty else { return [] }
-        var result: [TextToken] = []
-        var chunkStart = s.startIndex
-        var currentIsWS = s[chunkStart].isWhitespace
-        var idx = s.index(after: chunkStart)
-        while idx < s.endIndex {
-            let isWS = s[idx].isWhitespace
-            if isWS != currentIsWS {
-                result.append(TextToken(text: String(s[chunkStart..<idx]), isWhitespace: currentIsWS))
-                chunkStart = idx
-                currentIsWS = isWS
-            }
-            idx = s.index(after: idx)
-        }
-        result.append(TextToken(text: String(s[chunkStart..<s.endIndex]), isWhitespace: currentIsWS))
-        return result
-    }
-
-    private static func makeTextFragment(
-        _ string: String,
-        style: StyleState,
-        baseSize: CGFloat,
-        defaultColor: Color,
-        trailingKern: CGFloat
-    ) -> Text {
-        let font = style.resolvedFont(baseSize: baseSize)
-        let foreground = style.resolvedForeground(defaultColor: defaultColor)
-        let linkURL = style.resolvedLinkURL
-
-        func styledAttributed(_ text: String, kern: CGFloat) -> AttributedString {
-            var seg = AttributedString(text)
-            seg.swiftUI.font = font
-            seg.swiftUI.foregroundColor = foreground
-            if style.isStrikethrough {
-                seg.swiftUI.strikethroughStyle = Text.LineStyle.single
-            }
-            if style.isUnderline {
-                seg.swiftUI.underlineStyle = Text.LineStyle.single
-            }
-            if style.isSuperscript {
-                seg.swiftUI.baselineOffset = baseSize * 0.28
-            } else if style.isSubscript {
-                seg.swiftUI.baselineOffset = -(baseSize * 0.16)
-            }
-            if kern > 0 {
-                seg.swiftUI.kern = kern
-            }
-            if let linkURL {
-                seg.link = linkURL
-            }
-            return seg
-        }
-
-        if trailingKern > 0, string.count > 1, let lastIdx = string.indices.last {
-            var combined = styledAttributed(String(string[..<lastIdx]), kern: 0)
-            combined.append(styledAttributed(String(string[lastIdx...]), kern: trailingKern))
-            return Text(combined)
-        }
-        return Text(styledAttributed(string, kern: trailingKern))
+        add(run.text[last...], isWhitespace: false, kern: run.trailingKern)
     }
 
     /// Combines `Text` fragments in a balanced binary tree via non-deprecated string interpolation
     /// so long paragraphs keep `O(log N)` SwiftUI `Text` storage depth.
-    private static func mergeTextFragments(_ fragments: [Text]) -> Text {
-        guard !fragments.isEmpty else { return Text("") }
-        if fragments.count == 1 { return fragments[0] }
+    private static func merge(_ fragments: [Text]) -> Text {
+        guard !fragments.isEmpty else { return Text(verbatim: "") }
         var level = fragments
         while level.count > 1 {
             var next: [Text] = []
@@ -953,173 +682,107 @@ internal enum SwiftUIInlinePillTextBuilder {
         }
         return level[0]
     }
-
-    private static func weightTag(_ weight: Font.Weight) -> Int {
-        switch weight {
-        case .ultraLight: return 1
-        case .thin: return 2
-        case .light: return 3
-        case .medium: return 5
-        case .semibold: return 6
-        case .bold: return 7
-        case .heavy: return 8
-        case .black: return 9
-        default: return 4
-        }
-    }
 }
 
-#if canImport(UIKit)
-// MARK: - Lightweight Table Column Width Estimator (Zero `UITextView`)
+// MARK: - Width of a table cell
 
-internal enum UIKitInlineAttributedBuilder {
-    private struct WidthCacheKey: Hashable {
-        let inlines: [MarkdownInline]
-        let baseSizeTenths: Int
-        let weightTag: Int
-        let isDarkMode: Bool
+/// Width of a cell on one line, from CoreText: no view, no layout pass, safe off the main thread.
+internal enum MarkdownInlineMeasure {
+    private struct WidthKey: Hashable {
+        let nodes: [MarkdownInline]
+        let sizeTenths: Int
+        let weight: Font.Weight
     }
 
     @MainActor
-    private static var widthCache: [WidthCacheKey: CGFloat] = [:]
+    private static var widths: [WidthKey: CGFloat] = [:]
     @MainActor
-    private static var widthCacheOrder: [WidthCacheKey] = []
-    private static let widthCacheCapacity: Int = 1024
+    private static var order: [WidthKey] = []
+    private static let capacity = 1024
 
     @MainActor
     static func clearCache() {
-        widthCache.removeAll()
-        widthCacheOrder.removeAll()
+        widths.removeAll()
+        order.removeAll()
     }
 
     @MainActor
-    static func measureSingleLineWidth(
-        _ nodes: [MarkdownInline],
-        baseSize: CGFloat,
-        baseWeight: Font.Weight,
-        defaultColor: Color,
-        lineSpacing: CGFloat,
-        textAlignment: TextAlignment,
-        traitCollection: UITraitCollection
-    ) -> CGFloat {
+    static func width(_ nodes: [MarkdownInline], metrics: MarkdownTextMetrics, weight: Font.Weight = .regular) -> CGFloat {
         guard !nodes.isEmpty else { return 0 }
-        let key = WidthCacheKey(
-            inlines: nodes,
-            baseSizeTenths: Int((baseSize * 10.0).rounded()),
-            weightTag: weightTag(baseWeight),
-            isDarkMode: traitCollection.userInterfaceStyle == .dark
+        let key = WidthKey(nodes: nodes, sizeTenths: Int((metrics.pointSize * 10).rounded()), weight: weight)
+        if let known = widths[key] { return known }
+        let look = MarkdownInlineLook(
+            pointSize: metrics.pointSize,
+            weight: weight,
+            color: .clear,
+            strongColor: .clear,
+            tabularDigits: true
         )
-        if let hit = widthCache[key] {
-            return hit
+        let measured = measure(nodes, look: look)
+        widths[key] = measured
+        order.append(key)
+        if order.count > capacity {
+            widths.removeValue(forKey: order.removeFirst())
         }
-        let attributed = buildMeasurementAttributedString(
-            nodes,
-            baseSize: baseSize,
-            baseWeight: uiFontWeight(baseWeight)
-        )
-        guard attributed.length > 0 else { return 0 }
-        let rect = attributed.boundingRect(
-            with: CGSize(width: 10_000, height: 10_000),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            context: nil
-        )
-        let extraPillPadding: CGFloat = MarkdownInline.requiresPillLayoutManager(nodes) ? 7.5 : 2.0
-        let width = ceil(rect.width) + extraPillPadding
-        widthCache[key] = width
-        widthCacheOrder.append(key)
-        if widthCacheOrder.count > widthCacheCapacity {
-            let evicted = widthCacheOrder.removeFirst()
-            widthCache.removeValue(forKey: evicted)
-        }
-        return width
+        return measured
     }
 
-    private static func buildMeasurementAttributedString(
-        _ nodes: [MarkdownInline],
-        baseSize: CGFloat,
-        baseWeight: UIFont.Weight,
-        isBold: Bool = false,
-        isCode: Bool = false,
-        isKbd: Bool = false
-    ) -> NSMutableAttributedString {
-        let output = NSMutableAttributedString()
-        for node in nodes {
-            switch node {
-            case .text(let s):
-                let font: UIFont = isKbd
-                    ? .monospacedSystemFont(ofSize: max(11.0, baseSize - 2.5), weight: .semibold)
-                    : isCode
-                        ? .monospacedSystemFont(ofSize: max(11.5, baseSize - 1.7), weight: isBold ? .semibold : .medium)
-                        : .systemFont(ofSize: baseSize, weight: isBold ? .semibold : baseWeight)
-                output.append(NSAttributedString(string: s, attributes: [.font: font]))
-            case .softBreak:
-                output.append(NSAttributedString(string: "\n"))
-            case .code(let codeText):
-                let font = UIFont.monospacedSystemFont(ofSize: max(11.5, baseSize - 1.7), weight: isBold ? .semibold : .medium)
-                output.append(NSAttributedString(string: codeText, attributes: [.font: font]))
-            case .keyboardKey(let keyText):
-                let font = UIFont.monospacedSystemFont(ofSize: max(11.0, baseSize - 2.5), weight: .semibold)
-                output.append(NSAttributedString(string: keyText, attributes: [.font: font]))
-            case .strong(let children):
-                output.append(buildMeasurementAttributedString(children, baseSize: baseSize, baseWeight: baseWeight, isBold: true, isCode: isCode, isKbd: isKbd))
-            case .emphasis(let children), .strikethrough(let children), .underline(let children), .highlight(let children):
-                output.append(buildMeasurementAttributedString(children, baseSize: baseSize, baseWeight: baseWeight, isBold: isBold, isCode: isCode, isKbd: isKbd))
-            case .superscript(let text), .subscriptText(let text):
-                let font = UIFont.systemFont(ofSize: max(10.0, baseSize * 0.72), weight: isBold ? .semibold : .medium)
-                output.append(NSAttributedString(string: text, attributes: [.font: font]))
-            case .link(let labelNodes, let destination):
-                if AntigravityMarkdownParser.isGitHubPullRequestURL(destination) {
-                    let iconFont = UIFont.systemFont(ofSize: max(10.0, baseSize * 0.78), weight: .medium)
-                    output.append(NSAttributedString(string: "⑂ ", attributes: [.font: iconFont]))
+    private static func measure(_ nodes: [MarkdownInline], look: MarkdownInlineLook) -> CGFloat {
+        var widest: CGFloat = 0
+        var line = NSMutableAttributedString()
+        var startsWithChip = false
+
+        func endLine() {
+            defer {
+                line = NSMutableAttributedString()
+                startsWithChip = false
+            }
+            guard line.length > 0 else { return }
+            let width = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(line), nil, nil, nil)
+            widest = max(widest, CGFloat(width) + (startsWithChip ? MarkdownInlineRuns.chipPadding : 0))
+        }
+
+        for run in MarkdownInlineRuns.make(nodes) {
+            let parts = run.text.split(separator: "\n", omittingEmptySubsequences: false)
+            for (index, part) in parts.enumerated() {
+                if index > 0 { endLine() }
+                guard !part.isEmpty else { continue }
+                if line.length == 0 { startsWithChip = run.chip != nil }
+                line.append(NSAttributedString(string: String(part), attributes: [.font: uiFont(run.style, look)]))
+                if index == parts.count - 1, run.trailingKern > 0 {
+                    // The renderer adds it after the last character.
+                    line.addAttribute(.kern, value: run.trailingKern, range: NSRange(location: line.length - 1, length: 1))
                 }
-                output.append(buildMeasurementAttributedString(labelNodes, baseSize: baseSize, baseWeight: baseWeight, isBold: isBold, isCode: isCode, isKbd: isKbd))
-            case .inlineMath(let latex):
-                let font = UIFont.systemFont(ofSize: max(12.5, baseSize - 0.5), weight: isBold ? .semibold : .regular)
-                output.append(NSAttributedString(string: MarkdownMathNormalizer.prettify(latex), attributes: [.font: font]))
-            case .inlineImage(let alt, let src):
-                let label = alt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? MarkdownLinkFormatting.shortFileBadge(src)
-                    : alt
-                let font = UIFont.monospacedSystemFont(ofSize: max(11.5, baseSize - 1.7), weight: .medium)
-                output.append(NSAttributedString(string: "🖼 \(label)", attributes: [.font: font]))
-            case .footnoteRef(let label):
-                let font = UIFont.systemFont(ofSize: max(10.0, baseSize * 0.72), weight: .semibold)
-                output.append(NSAttributedString(string: label, attributes: [.font: font]))
-            case .chatMention(let handle, let raw):
-                let text = (raw?.isEmpty == false) ? raw! : (handle.hasPrefix("@") ? handle : "@\(handle)")
-                let font = UIFont.systemFont(ofSize: baseSize, weight: .semibold)
-                output.append(NSAttributedString(string: text, attributes: [.font: font]))
             }
         }
-        return output
+        endLine()
+        // SwiftUI rounds a text's own size up to whole pixels.
+        return ceil(widest) + 1
     }
 
-    private static func uiFontWeight(_ weight: Font.Weight) -> UIFont.Weight {
-        switch weight {
-        case .ultraLight: return .ultraLight
-        case .thin: return .thin
-        case .light: return .light
-        case .medium: return .medium
-        case .semibold: return .semibold
-        case .bold: return .bold
-        case .heavy: return .heavy
-        case .black: return .black
-        default: return .regular
+    private static func uiFont(_ style: MarkdownInlineStyle, _ look: MarkdownInlineLook) -> UIFont {
+        let size = style.pointSize(look)
+        let weight: UIFont.Weight
+        switch style.weight(look) {
+        case .bold: weight = .bold
+        case .semibold: weight = .semibold
+        case .medium: weight = .medium
+        default: weight = .regular
         }
-    }
-
-    private static func weightTag(_ weight: Font.Weight) -> Int {
-        switch weight {
-        case .ultraLight: return 1
-        case .thin: return 2
-        case .light: return 3
-        case .medium: return 5
-        case .semibold: return 6
-        case .bold: return 7
-        case .heavy: return 8
-        case .black: return 9
-        default: return 4
-        }
+        if style.hasChip { return .monospacedSystemFont(ofSize: size, weight: weight) }
+        return look.tabularDigits
+            ? .monospacedDigitSystemFont(ofSize: size, weight: weight)
+            : .systemFont(ofSize: size, weight: weight)
     }
 }
-#endif
+
+/// Kept for the memory-warning handler, which clears the text caches by these names.
+internal enum UIKitInlineAttributedBuilder {
+    @MainActor
+    static func clearCache() {
+        MarkdownInlineMeasure.clearCache()
+        MarkdownTableLayoutCache.clear()
+        MarkdownSyntaxHighlighter.clearCache()
+        MarkdownDiffCache.clear()
+    }
+}

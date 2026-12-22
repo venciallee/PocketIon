@@ -156,6 +156,11 @@ public enum AntigravityTheme {
         dark: RGB(white: 1.0, alpha: 0.08),
         light: RGB(0x0C0D10, alpha: 0.08)
     )
+    /// The stronger 1 pt line in a reply: under a table's head, at the edge of its still column, a quote's bar.
+    public static let hairlineStrong = dynamicColor(
+        dark: PocketIonPalette.hairlineStrongDark,
+        light: PocketIonPalette.hairlineStrongLight
+    )
     public static let glassControlBorder = dynamicColor(
         dark: PocketIonPalette.glassBorderDark,
         light: PocketIonPalette.glassBorderLight
@@ -339,14 +344,29 @@ public enum AntigravityTheme {
         dark: RGB(0x808288, alpha: 0.75),
         light: RGB(0x686B72, alpha: 0.60)
     )
-    public static let surfaceInlineCode = dynamicColor(dark: PocketIonPalette.bubbleDark, light: PocketIonPalette.wellLight)
-    public static let inkInlineCode = dynamicColor(dark: RGB(0xE2E4E9), light: RGB(0x1B44A6))
-    public static let surfaceKbd = surfaceWell
-    public static let inkMarkHighlight = dynamicColor(dark: RGB(0xFFF3D6), light: RGB(0x4A3000))
-    public static let surfaceMarkHighlight = dynamicColor(
-        dark: RGB(0xF2B866, alpha: 0.26),
-        light: RGB(0xFFE082, alpha: 0.55)
+    /// Markdown's grey chip behind code and keys in a sentence. No border.
+    public static let surfaceInlineCode = dynamicColor(
+        dark: PocketIonPalette.inlineChipDark,
+        light: PocketIonPalette.inlineChipLight
     )
+    /// Marker behind `<mark>` text; the text keeps its own colour.
+    public static let surfaceMarkHighlight = dynamicColor(
+        dark: PocketIonPalette.markDark,
+        light: PocketIonPalette.markLight
+    )
+    /// The Expand capsule under a table, a page or a diagram.
+    public static let surfaceTonalCapsule = dynamicColor(
+        dark: PocketIonPalette.tonalCapsuleDark,
+        light: PocketIonPalette.tonalCapsuleLight
+    )
+    /// A button inside a content surface, such as a plugin's Open.
+    public static let surfaceTonalButton = inkReading.opacity(0.08)
+    /// Disc of a finished task.
+    public static let surfaceTaskDone = inkReading.opacity(0.14)
+    /// Bullets of a list, a step lighter than its numbers.
+    public static let inkListBullet = inkMuted.opacity(0.8)
+    /// The part of a sound that hasn't played yet.
+    public static let inkUnplayed = inkReading.opacity(0.25)
     public static let surfaceDiffAdd = dynamicColor(
         dark: RGB(0x6FD8A6, alpha: 0.14),
         light: RGB(0x198754, alpha: 0.12)
@@ -406,26 +426,14 @@ public enum AntigravityTheme {
     public static var inkSecondaryUIColor: UIColor {
         dynamicUIColor(dark: PocketIonPalette.secondaryDark, light: PocketIonPalette.secondaryLight)
     }
-    public static var inkInlineCodeUIColor: UIColor {
-        dynamicUIColor(dark: RGB(0xE2E4E9), light: RGB(0x1B44A6))
-    }
     public static var surfaceInlineCodeUIColor: UIColor {
-        dynamicUIColor(dark: PocketIonPalette.bubbleDark, light: PocketIonPalette.wellLight)
-    }
-    public static var borderInlineCodeUIColor: UIColor {
-        dynamicUIColor(dark: PocketIonPalette.hairlineDark, light: PocketIonPalette.hairlineLight)
-    }
-    public static var surfaceKbdUIColor: UIColor {
-        dynamicUIColor(dark: PocketIonPalette.wellDark, light: PocketIonPalette.wellLight)
-    }
-    public static var inkKbdUIColor: UIColor {
-        dynamicUIColor(dark: PocketIonPalette.inkDark, light: PocketIonPalette.inkLight)
-    }
-    public static var inkMarkHighlightUIColor: UIColor {
-        dynamicUIColor(dark: RGB(0xFFF3D6), light: RGB(0x4A3000))
+        dynamicUIColor(dark: PocketIonPalette.inlineChipDark, light: PocketIonPalette.inlineChipLight)
     }
     public static var surfaceMarkHighlightUIColor: UIColor {
-        dynamicUIColor(dark: RGB(0xF2B866, alpha: 0.26), light: RGB(0xFFE082, alpha: 0.55))
+        dynamicUIColor(dark: PocketIonPalette.markDark, light: PocketIonPalette.markLight)
+    }
+    public static var surfaceCardUIColor: UIColor {
+        dynamicUIColor(dark: PocketIonPalette.cardDark, light: PocketIonPalette.cardLight)
     }
     public static var statusWaitingUIColor: UIColor {
         dynamicUIColor(dark: PocketIonPalette.amberDark, light: PocketIonPalette.amberLightText)

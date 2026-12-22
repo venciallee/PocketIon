@@ -56,6 +56,10 @@ public enum PocketIonPalette {
     public static let hairlineDark = RGB(white: 1.0, alpha: 0.09)
     public static let hairlineLight = RGB(0x0C0D10, alpha: 0.10)
 
+    /// The stronger line in a reply (a table's head, a quote's bar).
+    public static let hairlineStrongDark = RGB(white: 1.0, alpha: 0.14)
+    public static let hairlineStrongLight = RGB(0x0C0D10, alpha: 0.16)
+
     public static let tableDividerDark = RGB(white: 1.0, alpha: 0.07)
     public static let tableDividerLight = RGB(0x0C0D10, alpha: 0.08)
 
@@ -95,6 +99,17 @@ public enum PocketIonPalette {
     public static let chipFillLight = RGB(0x0C0D10, alpha: 0.06)
     public static let chipBorderDark = RGB(white: 1.0, alpha: 0.14)
     public static let chipBorderLight = RGB(0x0C0D10, alpha: 0.10)
+
+    // MARK: Reply Content (v2 chat rendering)
+    /// Grey chip behind code in a sentence.
+    public static let inlineChipDark = RGB(white: 1.0, alpha: 0.11)
+    public static let inlineChipLight = RGB(0x0C0D10, alpha: 0.06)
+    /// Marker behind `<mark>`: the amber swatch at 28 %.
+    public static let markDark = RGB(0xF2B866, alpha: 0.28)
+    public static let markLight = RGB(0xC27A0E, alpha: 0.28)
+    /// Expand capsule: ink at 11 % on dark, 7 % on light.
+    public static let tonalCapsuleDark = RGB(0xF4F5F6, alpha: 0.11)
+    public static let tonalCapsuleLight = RGB(0x0C0D10, alpha: 0.07)
 
     // MARK: Progress, Brand Ring & Switch (Board 002)
     public static let progressTrackDark = RGB(0x242527)
@@ -522,6 +537,10 @@ public enum PocketIonRadii {
     public static let floatingSheet: CGFloat = 44
     /// Compact partial sheet fallback radius (`40pt` per Board 001).
     public static let compactSheet: CGFloat = 40
+    /// The one plain surface in a reply: code, a diff, files, a picture, a page, a diagram (`16pt`).
+    public static let contentSurface: CGFloat = 16
+    /// Grey chip behind code in a sentence (`5pt`).
+    public static let inlineChip: CGFloat = 5
     /// Code / command block well (`12pt` per Board 157).
     public static let codeBlock: CGFloat = 12
     /// Stop button inner square (`3pt` per Board 002).

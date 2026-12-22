@@ -1,0 +1,1055 @@
+import AVFoundation
+import PDFKit
+import SwiftUI
+import UIKit
+import AntigravityData
+
+// MARK: - Addresses
+
+/// An address in a reply can be a `data:` one, megabytes long, and views are made many times while a reply arrives:
+/// telling its kind must not read all of it.
+internal extension String {
+    /// The start in small letters, enough for every scheme.
+    var addressHead: String { String(prefix(24)).lowercased() }
+
+    var isDataAddress: Bool { addressHead.hasPrefix("data:") }
+
+    var isWebAddress: Bool {
+        let head = addressHead
+        return head.hasPrefix("https://") || head.hasPrefix("http://")
+    }
+
+    /// Without the blanks around it; the usual address has none and isn't copied.
+    var trimmedAddress: String {
+        let blanks = CharacterSet.whitespacesAndNewlines
+        guard let first = unicodeScalars.first, let last = unicodeScalars.last,
+              blanks.contains(first) || blanks.contains(last)
+        else { return self }
+        return trimmingCharacters(in: blanks)
+    }
+}
+
+// MARK: - Files in one surface
+
+/// Files one after another share a surface: the phone's own list. A row opens its file.
+internal struct MarkdownFileGroupView: View {
+    struct File: Equatable {
+        let src: String
+        let title: String?
+        let kind: MarkdownEmbedKind
+        let isStreamingIncomplete: Bool
+    }
+
+    let files: [File]
+    let store: AntigravitySessionStore?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(files.indices, id: \.self) { index in
+                if index > 0 {
+                    Rectangle()
+                        .fill(AntigravityTheme.glassHairline)
+                        .frame(height: 1)
+                        .padding(.leading, MarkdownSurfaceMetrics.separatorInset)
+                        .accessibilityHidden(true)
+                }
+                MarkdownAgentEmbedCardView(
+                    src: files[index].src,
+                    explicitTitle: files[index].title,
+                    kind: files[index].kind,
+                    isStreamingIncomplete: files[index].isStreamingIncomplete,
+                    store: store,
+                    isRow: true
+                )
+            }
+        }
+        .markdownSurface()
+    }
+}
+
+/// What a file is, for the line under its name: "Go · 1,840 lines".
+internal enum MarkdownFileDetail: Equatable, Sendable {
+    case lines(Int, hasMore: Bool)
+    case pages(Int)
+    case bytes(Int)
+
+    func text(_ language: AppLanguage) -> String {
+        switch self {
+        case .lines(let count, let hasMore):
+            let number = count.formatted() + (hasMore ? "+" : "")
+            return count == 1 && !hasMore ? language.t("1 line", "1 行") : language.t("\(number) lines", "\(number) 行")
+        case .pages(let count):
+            return count == 1 ? language.t("1 page", "1 页") : language.t("\(count) pages", "\(count) 页")
+        case .bytes(let count):
+            return ByteCountFormatter.string(fromByteCount: Int64(count), countStyle: .file)
+        }
+    }
+
+    /// Reads the whole file; call it off the main thread.
+    static func read(_ resource: ResolvedEmbedResource) -> MarkdownFileDetail? {
+        if let data = resource.binaryData, resource.isPDF {
+            guard let count = PDFDocument(data: data)?.pageCount, count > 0 else { return .bytes(data.count) }
+            return .pages(count)
+        }
+        if let text = resource.textContent, !text.isEmpty {
+            var lines = 1
+            var last: UInt8 = 0
+            for byte in text.utf8 {
+                if last == 0x0A { lines += 1 }
+                last = byte
+            }
+            return .lines(lines, hasMore: resource.hasMoreRemoteBytes)
+        }
+        return resource.binaryData.map { .bytes($0.count) }
+    }
+
+    /// "Go", "PDF", "Word".
+    static func typeName(of path: String, language: AppLanguage) -> String {
+        if path.isDataAddress {
+            let type = path.prefix(64).dropFirst(5).prefix { $0 != ";" && $0 != "," }
+            let subtype = type.split(separator: "/").last?.split(separator: "+").first.map(String.init) ?? ""
+            return subtype.isEmpty || subtype == "plain" ? language.t("File", "文件") : subtype.uppercased()
+        }
+        let fileExtension = (ResolvedEmbedResource.normalizePath(path) as NSString).pathExtension.lowercased()
+        switch fileExtension {
+        case "pdf": return "PDF"
+        case "doc", "docx", "rtf": return "Word"
+        case "xls", "xlsx": return "Excel"
+        case "ppt", "pptx": return "PowerPoint"
+        case "pages": return "Pages"
+        case "numbers": return "Numbers"
+        case "key": return "Keynote"
+        case "svg": return "SVG"
+        default: break
+        }
+        let kind = FileTypeIconResolver.resolve(path, isDirectory: false)
+        if kind != .generic { return kind.accessibleLabel }
+        return fileExtension.isEmpty ? language.t("File", "文件") : fileExtension.uppercased()
+    }
+}
+
+@MainActor
+private enum MarkdownFileDetailCache {
+    private static var details: [String: MarkdownFileDetail] = [:]
+    private static var order: [String] = []
+    private static let capacity = 128
+
+    static func key(_ resource: ResolvedEmbedResource) -> String {
+        "\(resource.uri.utf8.count > 512 ? String(resource.uri.hashValue) : resource.uri)|\(resource.textContent?.utf8.count ?? 0)|\(resource.binaryData?.count ?? 0)"
+    }
+
+    static func detail(for key: String) -> MarkdownFileDetail? { details[key] }
+
+    static func store(_ detail: MarkdownFileDetail, for key: String) {
+        if details.updateValue(detail, forKey: key) == nil {
+            order.append(key)
+            if order.count > capacity { details.removeValue(forKey: order.removeFirst()) }
+        }
+    }
+}
+
+// MARK: - `<agent-embed>`: a page, a picture, a video, a sound or a file
+
+/// The thing itself. A page is live and as tall as it is, up to a third of the screen; it never scrolls in here.
+internal struct MarkdownAgentEmbedCardView: View {
+    let src: String
+    let explicitTitle: String?
+    let kind: MarkdownEmbedKind
+    let isStreamingIncomplete: Bool
+    let store: AntigravitySessionStore?
+    /// A row of a surface it shares with other files.
+    let isRow: Bool
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
+    @State private var known: Known?
+    @State private var didTry: Bool
+    @State private var webViewHeight: CGFloat
+    @State private var isPageReady: Bool
+    @State private var didPageFail = false
+    @State private var fileDetail: MarkdownFileDetail?
+    @State private var showsFullScreen = false
+
+    enum Presentation {
+        case page
+        case picture
+        case video
+        case sound
+        case diagram
+        case file
+        case onComputerOnly
+    }
+
+    /// What was loaded, and what it is to be shown as: told once, since that reads its whole address.
+    struct Known {
+        let resource: ResolvedEmbedResource
+        let presentation: Presentation
+
+        init(_ resource: ResolvedEmbedResource) {
+            self.resource = resource
+            let isPlayable = resource.binaryData != nil || resource.source == .directNetwork
+            if (resource.isHTML || resource.isSVG) && resource.textContent != nil {
+                presentation = .page
+            } else if resource.isImage && isPlayable {
+                presentation = .picture
+            } else if resource.isVideo && isPlayable {
+                presentation = .video
+            } else if resource.isAudio && isPlayable {
+                presentation = .sound
+            } else if resource.source == .directNetwork {
+                presentation = .page
+            } else if resource.isMermaid && resource.textContent?.isEmpty == false {
+                presentation = .diagram
+            } else {
+                presentation = .file
+            }
+        }
+    }
+
+    /// The caption line under what comes, so a loading surface is as tall as both.
+    private static let captionHeight: CGFloat = 26
+
+    init(
+        src: String,
+        explicitTitle: String?,
+        kind: MarkdownEmbedKind,
+        isStreamingIncomplete: Bool,
+        store: AntigravitySessionStore?,
+        isRow: Bool = false
+    ) {
+        let address = src.trimmedAddress
+        self.src = address
+        self.explicitTitle = explicitTitle
+        self.kind = kind
+        self.isStreamingIncomplete = isStreamingIncomplete
+        self.store = store
+        self.isRow = isRow
+
+        let known = isStreamingIncomplete ? nil : Self.known(address, store: store)
+        self._known = State(initialValue: known)
+        self._didTry = State(initialValue: known != nil)
+        let height = InlineEmbedHeightCache.height(for: Self.heightKey(address)) ?? 0
+        self._webViewHeight = State(initialValue: height)
+        self._isPageReady = State(initialValue: height >= 40)
+        self._fileDetail = State(
+            initialValue: known.flatMap { MarkdownFileDetailCache.detail(for: MarkdownFileDetailCache.key($0.resource)) }
+        )
+    }
+
+    /// What is there without asking the computer.
+    private static func known(_ address: String, store: AntigravitySessionStore?) -> Known? {
+        guard !address.isEmpty else { return nil }
+        if address.isDataAddress { return MarkdownDataAddressCache.known(address) }
+        if address.isWebAddress {
+            return Known(ResolvedEmbedResource(
+                uri: address,
+                mimeType: ResolvedEmbedResource.inferredMimeType(for: address),
+                source: .directNetwork
+            ))
+        }
+        return store?.cachedEmbedResource(for: address).map(Known.init)
+    }
+
+    private static func heightKey(_ address: String) -> String {
+        address.utf8.count > 512 ? "embed|\(address.utf8.count)|\(address.hashValue)" : "embed|\(address)"
+    }
+
+    /// Rows of the phone's own file list. Known from the name, before anything is loaded.
+    static func isFile(src: String, title: String?, kind: MarkdownEmbedKind) -> Bool {
+        switch kind {
+        case .pdf, .document, .markdown, .generic:
+            if src.isDataAddress { return true }
+            return !src.isWebAddress
+                && ResolvedEmbedResource.fileCategory(for: src) != .mermaid
+                && MarkdownDesktopOnlyLinkKind.detect(destination: src, label: title) == nil
+        case .htmlWidget, .image, .svg, .video, .audio, .webURL, .sidecar:
+            return false
+        }
+    }
+
+    // MARK: Names
+
+    /// The file's name; an address on the web has its title, data has only what it is.
+    private var name: String {
+        if src.isDataAddress {
+            if let explicitTitle, !explicitTitle.isEmpty { return explicitTitle }
+            return MarkdownFileDetail.typeName(of: src, language: lang)
+        }
+        let badge = src.isWebAddress ? "" : MarkdownLinkFormatting.shortFileBadge(src)
+        return badge.isEmpty
+            ? AntigravityMarkdownParser.humanReadableEmbedTitle(src: src, explicitTitle: explicitTitle)
+            : badge
+    }
+
+    private var isWaiting: Bool { isStreamingIncomplete || !didTry }
+
+    private var presentation: Presentation {
+        if isRow { return .file }
+        if let known { return known.presentation }
+        switch kind {
+        case .htmlWidget, .svg, .webURL: return .page
+        case .image: return .picture
+        case .video: return .video
+        case .audio: return .sound
+        case .sidecar: return .onComputerOnly
+        case .pdf, .document, .markdown, .generic:
+            if src.isDataAddress { return .file }
+            if MarkdownDesktopOnlyLinkKind.detect(destination: src, label: explicitTitle) != nil { return .onComputerOnly }
+            return ResolvedEmbedResource.fileCategory(for: src) == .mermaid ? .diagram : .file
+        }
+    }
+
+    // MARK: Body
+
+    var body: some View {
+        content
+            .contextMenu { pathMenu }
+            .onChange(of: src) { _, newSource in
+                known = isStreamingIncomplete ? nil : Self.known(newSource, store: store)
+                didTry = known != nil
+                webViewHeight = InlineEmbedHeightCache.height(for: Self.heightKey(newSource)) ?? 0
+                isPageReady = webViewHeight >= 40
+                didPageFail = false
+                fileDetail = nil
+            }
+            .onChange(of: webViewHeight) { _, height in
+                if height >= 40 { isPageReady = true }
+                InlineEmbedHeightCache.setHeight(height, for: Self.heightKey(src))
+            }
+            .task(id: LoadKey(src: src, isStreamingIncomplete: isStreamingIncomplete)) {
+                guard !isStreamingIncomplete else { return }
+                await load()
+                await readDetail()
+            }
+            .fullScreenCover(isPresented: $showsFullScreen) {
+                EmbedFullScreenModalView(title: name, src: src, resolved: known?.resource, store: store)
+            }
+    }
+
+    private struct LoadKey: Equatable {
+        let src: String
+        let isStreamingIncomplete: Bool
+    }
+
+    @ViewBuilder
+    private var pathMenu: some View {
+        if !src.isEmpty, !src.isDataAddress {
+            Button {
+                MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(src))
+            } label: {
+                Label(lang.t("Copy path", "拷贝路径"), systemImage: "doc.on.doc")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch presentation {
+        case .file:
+            if isRow { fileRow } else { fileRow.markdownSurface() }
+        case .onComputerOnly:
+            MarkdownUnavailableRow(
+                name: AntigravityMarkdownParser.humanReadableEmbedTitle(src: src, explicitTitle: explicitTitle),
+                reason: lang.t("Opens on your computer only", "只能在电脑上打开"),
+                onRetry: nil
+            )
+        case .page, .picture, .video, .sound, .diagram:
+            if let known {
+                loaded(known.resource)
+            } else if isWaiting {
+                MarkdownLoadingSurface(name: name, height: loadingHeight)
+            } else {
+                MarkdownUnavailableRow(
+                    name: name,
+                    reason: MarkdownHostNotice.reason(store: store, language: lang),
+                    onRetry: store == nil ? nil : { retry() }
+                )
+            }
+        }
+    }
+
+    private var loadingHeight: CGFloat {
+        switch presentation {
+        case .page: return displayedPage.height + Self.captionHeight
+        case .video: return InlineVideoPosterCardView.height + Self.captionHeight
+        case .sound: return 60
+        case .diagram: return 220
+        case .picture, .file, .onComputerOnly: return 96
+        }
+    }
+
+    @ViewBuilder
+    private func loaded(_ resource: ResolvedEmbedResource) -> some View {
+        switch presentation {
+        case .page:
+            page(resource)
+        case .picture:
+            if let data = resource.binaryData {
+                VStack(alignment: .leading, spacing: 0) {
+                    InlineEmbedImageView(
+                        cacheKey: "embed-img:\(Self.heightKey(src)):\(data.count)",
+                        binaryData: data,
+                        name: name,
+                        onTap: { showsFullScreen = true }
+                    )
+                    MarkdownCaption(text: name)
+                }
+            } else {
+                MarkdownImageBlockView(alt: name, src: src, title: nil, store: store)
+            }
+        case .video:
+            VStack(alignment: .leading, spacing: 0) {
+                InlineVideoPosterCardView(
+                    title: name,
+                    binaryData: resource.binaryData,
+                    remoteURL: resource.source == .directNetwork ? URL(string: resource.uri) : nil,
+                    onTapPlay: { showsFullScreen = true }
+                )
+                MarkdownCaption(text: name)
+            }
+        case .sound:
+            VStack(alignment: .leading, spacing: 0) {
+                InlineAudioPlayerCardView(
+                    title: name,
+                    binaryData: resource.binaryData,
+                    remoteURL: resource.source == .directNetwork ? URL(string: resource.uri) : nil
+                )
+                MarkdownCaption(text: name)
+            }
+        case .diagram:
+            MarkdownMermaidCardView(source: resource.textContent ?? "")
+        case .file, .onComputerOnly:
+            EmptyView()
+        }
+    }
+
+    // MARK: Page
+
+    private var displayedPage: (height: CGFloat, isCut: Bool) {
+        let metrics = InlineEmbedSizingPolicy.resolveDisplayHeight(
+            measuredHeight: webViewHeight >= 40 ? Double(webViewHeight) : nil,
+            maxInlineHeight: InlineEmbedSizingPolicy.maxInlineHeight(
+                viewportHeight: Self.viewportHeight,
+                isCompactVertical: duoLayout.isPartiallyFolded || !duoLayout.isRegularVertical,
+                isExpandedWorkbench: duoLayout.isExpandedWorkbench
+            ),
+            minInlineHeight: InlineEmbedSizingPolicy.defaultMinInlineHeight
+        )
+        return (CGFloat(metrics.displayHeight), metrics.isTruncated)
+    }
+
+    private static var viewportHeight: Double {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes
+            .first { $0.activationState == .foregroundActive }?
+            .windows.first(where: \.isKeyWindow)
+            ?? scenes.first?.windows.first
+        let height = Double(window?.bounds.height ?? 0)
+        return height.isFinite && height > 0 ? height : 0
+    }
+
+    @ViewBuilder
+    private func page(_ resource: ResolvedEmbedResource) -> some View {
+        if didPageFail {
+            MarkdownUnavailableRow(
+                name: name,
+                reason: lang.t("Couldn't load this page", "无法加载这个页面"),
+                onRetry: { didPageFail = false }
+            )
+        } else {
+            let shown = displayedPage
+            let html = resource.textContent.map {
+                WrappedEmbedHTMLCache.wrappedDocument(
+                    rawContent: $0,
+                    isSVG: resource.isSVG,
+                    isDarkMode: colorScheme == .dark,
+                    scaleToFitWidth: true
+                )
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                SandboxedHTMLWidgetWebView(
+                    htmlContent: html,
+                    remoteURL: html == nil ? URL(string: resource.uri) : nil,
+                    allowInternalScroll: false,
+                    scaleToFitWidth: true,
+                    isDarkMode: colorScheme == .dark,
+                    isScrollingActive: { [weak store = store] in store?.isUiBusyForPreload == true },
+                    onSettled: { didLoad in
+                        isPageReady = didLoad
+                        didPageFail = !didLoad
+                    },
+                    measuredHeight: $webViewHeight
+                )
+                .frame(height: shown.height)
+                .overlay {
+                    if !isPageReady { MarkdownLoadingSurface(name: name, height: shown.height) }
+                }
+                .overlay(alignment: .bottom) {
+                    if shown.isCut && isPageReady {
+                        // Over the page, not a mask on it: the page keeps its own layer.
+                        LinearGradient(
+                            colors: [AntigravityTheme.canvasObsidian.opacity(0), AntigravityTheme.canvasObsidian],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 36)
+                        .allowsHitTesting(false)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.contentSurface, style: .continuous))
+                if shown.isCut {
+                    MarkdownFootLine(
+                        text: name,
+                        accessibilityLabel: lang.t("Expand \(name)", "展开 \(name)"),
+                        accessibilityIdentifier: "embed-expand",
+                        onExpand: { showsFullScreen = true }
+                    )
+                } else {
+                    MarkdownCaption(text: name)
+                }
+            }
+        }
+    }
+
+    // MARK: File
+
+    private var isMissing: Bool { known == nil && !isWaiting }
+
+    private var fileSubtitle: String {
+        if isMissing { return MarkdownHostNotice.reason(store: store, language: lang) }
+        let type = MarkdownFileDetail.typeName(of: src, language: lang)
+        guard let fileDetail else { return type }
+        return type + " · " + fileDetail.text(lang)
+    }
+
+    @ViewBuilder
+    private var fileIcon: some View {
+        switch src.isDataAddress ? nil : ResolvedEmbedResource.fileCategory(for: src) {
+        case .pdf:
+            Image(systemName: "doc.fill")
+                .font(.system(size: 20))
+                .foregroundStyle(PocketIonAccentSlot.coral.glyphColor)
+        case .document:
+            Image(systemName: "doc.fill")
+                .font(.system(size: 20))
+                .foregroundStyle(PocketIonAccentSlot.ionBlue.glyphColor)
+        default:
+            AntigravityFileIconView(path: src.isDataAddress ? "" : src, size: 22, style: .bare)
+        }
+    }
+
+    @ViewBuilder
+    private var fileRow: some View {
+        if isMissing {
+            MarkdownSurfaceRow(title: name, subtitle: fileSubtitle, icon: { fileIcon }) {
+                if store != nil {
+                    Button(action: retry) {
+                        Text(lang.t("Retry", "重试"))
+                            .markdownText(.cell, weight: .medium)
+                            .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                            .fixedSize()
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        } else if let resource = known?.resource, resource.isDocument, let data = resource.binaryData, !data.isEmpty {
+            QuickLookDocumentLauncher(data: data, fileName: name) { openRow }
+        } else {
+            Button {
+                AntigravityHaptics.selection()
+                showsFullScreen = true
+            } label: {
+                openRow
+            }
+            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 1, pressedOpacity: 0.6))
+        }
+    }
+
+    private var openRow: some View {
+        MarkdownSurfaceRow(title: name, subtitle: fileSubtitle, icon: { fileIcon }) {
+            MarkdownRowChevron()
+        }
+    }
+
+    // MARK: Loading
+
+    private func retry() {
+        Task {
+            await load()
+            await readDetail()
+        }
+    }
+
+    private func load() async {
+        guard known == nil, !src.isEmpty else {
+            didTry = true
+            return
+        }
+        didTry = false
+        let address = src
+        let fetched: ResolvedEmbedResource?
+        if address.isDataAddress {
+            fetched = await Task.detached(priority: .userInitiated) {
+                ResolvedEmbedResource.decodeDataURI(address)
+            }.value
+        } else {
+            fetched = await store?.resolveEmbedResource(uri: address)
+        }
+        guard !Task.isCancelled else { return }
+        known = fetched.map(Known.init)
+        if address.isDataAddress, let known { MarkdownDataAddressCache.keep(known, for: address) }
+        didTry = true
+    }
+
+    /// Lines or pages for a file's second line, read once and off the main thread.
+    private func readDetail() async {
+        guard presentation == .file, let resource = known?.resource else { return }
+        let key = MarkdownFileDetailCache.key(resource)
+        if let known = MarkdownFileDetailCache.detail(for: key) {
+            fileDetail = known
+            return
+        }
+        let detail = await Task.detached(priority: .utility) { MarkdownFileDetail.read(resource) }.value
+        guard !Task.isCancelled, let detail else { return }
+        MarkdownFileDetailCache.store(detail, for: key)
+        fileDetail = detail
+    }
+}
+
+/// `data:` addresses already decoded, so a reused cell shows its content at once.
+@MainActor
+private enum MarkdownDataAddressCache {
+    private final class Entry {
+        let known: MarkdownAgentEmbedCardView.Known
+        init(_ known: MarkdownAgentEmbedCardView.Known) { self.known = known }
+    }
+
+    private static let cache: NSCache<NSString, Entry> = {
+        let cache = NSCache<NSString, Entry>()
+        cache.countLimit = 24
+        cache.totalCostLimit = 16 * 1024 * 1024
+        return cache
+    }()
+
+    private static func key(_ address: String) -> NSString {
+        "\(address.utf8.count)|\(address.hashValue)" as NSString
+    }
+
+    static func known(_ address: String) -> MarkdownAgentEmbedCardView.Known? {
+        cache.object(forKey: key(address))?.known
+    }
+
+    static func keep(_ known: MarkdownAgentEmbedCardView.Known, for address: String) {
+        cache.setObject(Entry(known), forKey: key(address), cost: address.utf8.count * 2)
+    }
+}
+
+// MARK: - Picture
+
+/// Checks the thumbnail cache on init, so a reused cell doesn't flash, and decodes a miss off the main thread.
+internal struct InlineEmbedImageView: View {
+    let cacheKey: String
+    let binaryData: Data
+    let name: String
+    let onTap: () -> Void
+
+    nonisolated private static let maxPixelSide: CGFloat = 960
+    private static let maxHeight: CGFloat = 360
+
+    @Environment(\.appLanguage) private var lang
+    @State private var image: UIImage?
+    @State private var didFail = false
+
+    init(
+        cacheKey: String,
+        binaryData: Data,
+        name: String,
+        onTap: @escaping () -> Void
+    ) {
+        self.cacheKey = cacheKey
+        self.binaryData = binaryData
+        self.name = name
+        self.onTap = onTap
+        self._image = State(
+            initialValue: AntigravityImageCache.cachedThumbnail(cacheKey: cacheKey, maxPixelSide: Self.maxPixelSide)
+        )
+    }
+
+    private var heightKey: String { "pic|\(cacheKey)" }
+
+    var body: some View {
+        Group {
+            if let image {
+                let shape = RoundedRectangle(cornerRadius: PocketIonRadii.contentSurface, style: .continuous)
+                Button {
+                    AntigravityHaptics.selection()
+                    onTap()
+                } label: {
+                    MarkdownPictureLayout(maxWidth: image.size.width, maxHeight: Self.maxHeight) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .clipShape(shape)
+                            .contentShape(shape)
+                    }
+                }
+                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.94))
+                .accessibilityLabel(lang.t("Preview image \(name)", "预览图片 \(name)"))
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { [heightKey = heightKey] height in
+                    InlineEmbedHeightCache.setHeight(height, for: heightKey)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else if didFail {
+                MarkdownUnavailableRow(
+                    name: name,
+                    reason: lang.t("Couldn't open this picture", "无法打开这张图片"),
+                    onRetry: nil
+                )
+            } else {
+                MarkdownLoadingSurface(name: name, height: InlineEmbedHeightCache.height(for: heightKey) ?? 96)
+            }
+        }
+        .task(id: cacheKey) {
+            let maxSide = Self.maxPixelSide
+            if let hit = AntigravityImageCache.cachedThumbnail(cacheKey: cacheKey, maxPixelSide: maxSide) {
+                image = hit
+                didFail = false
+                return
+            }
+            let data = binaryData
+            let decoded = await Task.detached(priority: .userInitiated) {
+                AntigravityImageCache.decodeDownsampledThumbnail(binaryData: data, maxPixelSide: maxSide)
+            }.value
+            guard !Task.isCancelled else { return }
+            if let decoded {
+                AntigravityImageCache.storeThumbnail(decoded, cacheKey: cacheKey, maxPixelSide: maxSide)
+                image = decoded
+                didFail = false
+            } else {
+                didFail = true
+            }
+        }
+    }
+}
+
+// MARK: - Video and sound
+
+/// Bounded `@MainActor` cache for extracted inline video poster frames and formatted durations
+/// so scrolling back across video cards never re-writes multi-MB MP4s to `/tmp` or re-runs `AVAssetImageGenerator`.
+@MainActor
+private enum InlineVideoPosterCache {
+    final class Entry: NSObject {
+        let image: UIImage?
+        let durationText: String?
+        init(image: UIImage?, durationText: String?) {
+            self.image = image
+            self.durationText = durationText
+        }
+    }
+
+    private static let cache: NSCache<NSString, Entry> = {
+        let c = NSCache<NSString, Entry>()
+        c.countLimit = 48
+        c.totalCostLimit = 12 * 1024 * 1024
+        return c
+    }()
+
+    static func entry(for key: String) -> Entry? {
+        cache.object(forKey: key as NSString)
+    }
+
+    static func store(image: UIImage?, durationText: String?, for key: String) {
+        let cost: Int = {
+            guard let cg = image?.cgImage else { return 4_096 }
+            return max(4_096, cg.bytesPerRow * cg.height)
+        }()
+        cache.setObject(Entry(image: image, durationText: durationText), forKey: key as NSString, cost: cost)
+    }
+}
+
+/// The video's first picture, Play in the middle and how long it is. Tapping opens the player.
+internal struct InlineVideoPosterCardView: View {
+    let title: String
+    let binaryData: Data?
+    let remoteURL: URL?
+    let onTapPlay: () -> Void
+
+    static let height: CGFloat = 168
+
+    @Environment(\.appLanguage) private var lang
+    @State private var posterImage: UIImage?
+    @State private var durationText: String?
+
+    private var posterCacheKey: String {
+        "\(title)|\(binaryData?.count ?? 0)|\(remoteURL?.absoluteString ?? "")"
+    }
+
+    init(
+        title: String,
+        binaryData: Data?,
+        remoteURL: URL?,
+        onTapPlay: @escaping () -> Void
+    ) {
+        self.title = title
+        self.binaryData = binaryData
+        self.remoteURL = remoteURL
+        self.onTapPlay = onTapPlay
+        let key = "\(title)|\(binaryData?.count ?? 0)|\(remoteURL?.absoluteString ?? "")"
+        let cached = InlineVideoPosterCache.entry(for: key)
+        self._posterImage = State(initialValue: cached?.image)
+        self._durationText = State(initialValue: cached?.durationText)
+    }
+
+    var body: some View {
+        Button {
+            AntigravityHaptics.selection()
+            onTapPlay()
+        } label: {
+            let shape = RoundedRectangle(cornerRadius: PocketIonRadii.contentSurface, style: .continuous)
+            Color.black
+                .frame(maxWidth: .infinity)
+                .frame(height: Self.height)
+                .overlay {
+                    if let posterImage {
+                        Image(uiImage: posterImage)
+                            .resizable()
+                            .scaledToFill()
+                    }
+                }
+                // Keeps Play and the time readable on a light picture.
+                .overlay { Color.black.opacity(posterImage == nil ? 0 : 0.18) }
+                .overlay {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 22))
+                        .foregroundStyle(.white)
+                        .offset(x: 1.5)
+                        .frame(width: 52, height: 52)
+                        .background(.white.opacity(0.18), in: Circle())
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if let durationText {
+                        Text(verbatim: durationText)
+                            .font(.system(size: 12).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.85))
+                            .padding(.trailing, 12)
+                            .padding(.bottom, 10)
+                    }
+                }
+                .clipShape(shape)
+                .contentShape(shape)
+        }
+        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.94))
+        .accessibilityLabel(lang.t("Play video \(title)", "播放视频 \(title)"))
+        .accessibilityValue(durationText ?? "")
+        .task(id: posterCacheKey) {
+            let key = posterCacheKey
+            if let cached = InlineVideoPosterCache.entry(for: key) {
+                posterImage = cached.image
+                durationText = cached.durationText
+                return
+            }
+            let data = binaryData
+            let url = remoteURL
+            let hint = title
+            let extracted = await Task.detached(priority: .utility) { () -> (UIImage?, String?) in
+                var tempURL: URL?
+                let assetURL: URL?
+                if let url {
+                    assetURL = url
+                } else if let data, !data.isEmpty {
+                    let ext = (hint as NSString).pathExtension.lowercased()
+                    let safeExt = ["mp4", "mov", "m4v", "webm"].contains(ext) ? ext : "mp4"
+                    let tmp = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("agy-thumb-\(UUID().uuidString).\(safeExt)")
+                    if (try? data.write(to: tmp, options: .atomic)) != nil {
+                        tempURL = tmp
+                        assetURL = tmp
+                    } else {
+                        assetURL = nil
+                    }
+                } else {
+                    assetURL = nil
+                }
+                defer {
+                    if let tempURL { try? FileManager.default.removeItem(at: tempURL) }
+                }
+                guard let assetURL else { return (nil, nil) }
+                let asset = AVURLAsset(url: assetURL)
+                let durSec = (try? await asset.load(.duration)).map { CMTimeGetSeconds($0) }
+                let formattedDur: String? = {
+                    guard let s = durSec, s.isFinite && s > 0 else { return nil }
+                    let total = Int(s.rounded())
+                    return String(format: "%d:%02d", total / 60, total % 60)
+                }()
+                let generator = AVAssetImageGenerator(asset: asset)
+                generator.appliesPreferredTrackTransform = true
+                generator.maximumSize = CGSize(width: 720, height: 360)
+                let cgImage = try? await generator.image(at: CMTime(seconds: 0.2, preferredTimescale: 600)).image
+                return (cgImage.map(UIImage.init(cgImage:)), formattedDur)
+            }.value
+            guard !Task.isCancelled else { return }
+            InlineVideoPosterCache.store(image: extracted.0, durationText: extracted.1, for: key)
+            posterImage = extracted.0
+            durationText = extracted.1
+        }
+    }
+}
+
+/// A 60 pt surface: Play, bars that fill as it plays, the time.
+internal struct InlineAudioPlayerCardView: View {
+    let title: String
+    let binaryData: Data?
+    let remoteURL: URL?
+
+    @Environment(\.appLanguage) private var lang
+    @State private var player: AVPlayer? = nil
+    @State private var tempFileURL: URL? = nil
+    @State private var timeObserver: Any? = nil
+    @State private var isPlaying: Bool = false
+    @State private var currentTime: Double = 0
+    @State private var duration: Double = 0
+
+    private static let barHeights: [CGFloat] = [
+        6, 10, 14, 9, 18, 22, 12, 8, 16, 20, 10, 14, 24,
+        12, 8, 18, 14, 9, 20, 12, 7, 15, 10, 18, 8, 12
+    ]
+
+    private var progressFraction: Double {
+        guard duration > 0 else { return 0 }
+        return min(1, max(0, currentTime / duration))
+    }
+
+    private var displayedTimeText: String {
+        let secs = isPlaying || currentTime > 0 ? currentTime : duration
+        let total = max(0, Int(secs.rounded()))
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Button {
+                AntigravityHaptics.selection()
+                togglePlayback()
+            } label: {
+                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
+                    .offset(x: isPlaying ? 0 : 1)
+                    .frame(width: 36, height: 36)
+                    .background(AntigravityTheme.monochromeCTABackground, in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(-4)
+            .accessibilityLabel(
+                isPlaying ? lang.t("Pause \(title)", "暂停 \(title)") : lang.t("Play \(title)", "播放 \(title)")
+            )
+
+            let played = Int((progressFraction * Double(Self.barHeights.count)).rounded())
+            HStack(spacing: 3) {
+                ForEach(Self.barHeights.indices, id: \.self) { index in
+                    Capsule()
+                        .fill(
+                            index < played ? AntigravityTheme.inkReading : AntigravityTheme.inkUnplayed
+                        )
+                        .frame(width: 3, height: Self.barHeights[index])
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .clipped()
+            .contentShape(Rectangle())
+            .onTapGesture { togglePlayback() }
+            .accessibilityHidden(true)
+
+            Text(verbatim: displayedTimeText)
+                .markdownText(.footnote)
+                .monospacedDigit()
+                .foregroundStyle(AntigravityTheme.inkMuted)
+                .fixedSize()
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 16)
+        .frame(minHeight: 60)
+        .markdownSurface()
+        .onDisappear {
+            teardownPlayer()
+        }
+    }
+
+    private func togglePlayback() {
+        if player == nil {
+            preparePlayer()
+        }
+        guard let player else { return }
+        if isPlaying {
+            player.pause()
+            isPlaying = false
+        } else {
+            if duration > 0 && currentTime >= duration - 0.1 {
+                player.seek(to: .zero)
+                currentTime = 0
+            }
+            player.play()
+            isPlaying = true
+        }
+    }
+
+    private func preparePlayer() {
+        let itemURL: URL?
+        if let remoteURL {
+            itemURL = remoteURL
+        } else if let binaryData, !binaryData.isEmpty {
+            let ext = (title as NSString).pathExtension.lowercased()
+            let safeExt = ["mp3", "wav", "m4a", "aac", "ogg", "caf"].contains(ext) ? ext : "m4a"
+            let tmp = FileManager.default.temporaryDirectory
+                .appendingPathComponent("agy-audio-\(UUID().uuidString).\(safeExt)")
+            if (try? binaryData.write(to: tmp, options: .atomic)) != nil {
+                tempFileURL = tmp
+                itemURL = tmp
+            } else {
+                itemURL = nil
+            }
+        } else {
+            itemURL = nil
+        }
+        guard let itemURL else { return }
+        let newPlayer = AVPlayer(url: itemURL)
+        player = newPlayer
+        let interval = CMTime(seconds: 0.2, preferredTimescale: 600)
+        timeObserver = newPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak newPlayer] time in
+            Task { @MainActor in
+                let cur = CMTimeGetSeconds(time)
+                if cur.isFinite { currentTime = cur }
+                if let dur = newPlayer?.currentItem?.duration {
+                    let durSec = CMTimeGetSeconds(dur)
+                    if durSec.isFinite && durSec > 0 {
+                        duration = durSec
+                        if cur >= durSec - 0.05 {
+                            isPlaying = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func teardownPlayer() {
+        if let observer = timeObserver, let player {
+            player.removeTimeObserver(observer)
+        }
+        timeObserver = nil
+        player?.pause()
+        player = nil
+        isPlaying = false
+        if let url = tempFileURL {
+            try? FileManager.default.removeItem(at: url)
+            tempFileURL = nil
+        }
+    }
+}

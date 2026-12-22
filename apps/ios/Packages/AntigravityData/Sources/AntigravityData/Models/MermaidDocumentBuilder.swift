@@ -253,7 +253,10 @@ public enum MermaidDocumentBuilder {
         cachedNaturalWidth: Double = 0,
         cachedNaturalHeight: Double = 0
     ) -> String {
-        let bg = isDarkMode ? "#0D0E12" : "#FBFCFE"
+        // In the conversation the diagram sits on the card fill, on its own screen on the canvas.
+        let bg = mode == .fullscreenInteractive
+            ? (isDarkMode ? "#08090A" : "#F4F5F7")
+            : (isDarkMode ? "#131416" : "#FFFFFF")
         let text = isDarkMode ? "#F3F5F9" : "#111827"
         let muted = isDarkMode ? "#9CA5B8" : "#475569"
         let nodeBg = isDarkMode ? "#181B24" : "#FFFFFF"
