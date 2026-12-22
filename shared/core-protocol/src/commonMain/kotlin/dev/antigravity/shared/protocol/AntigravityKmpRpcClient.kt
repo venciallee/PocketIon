@@ -421,8 +421,6 @@ public class AntigravityKmpRpcClient(
         internal const val LIVENESS_PROBE_TIMEOUT_MS: Long = 10_000L
         /** A `ReadDir` listing this young is used without asking the host again. */
         internal const val READ_DIR_FRESH_MS: Long = 120_000L
-        /** A complete bare-`@` list this young is used without asking the host again. */
-        internal const val MENTION_BROWSE_FRESH_MS: Long = 30_000L
         /** Older listings may still be shown first, while the refresh runs. */
         internal const val WORKSPACE_FILES_LAST_KNOWN_MS: Long = 30L * 60_000L
         public const val DEFAULT_LIGHTWEIGHT_PROBE_BUDGET_MS: Long = 5_000L
@@ -24600,9 +24598,9 @@ public class AntigravityKmpRpcClient(
      * - then each host answer as it arrives. A bare `@` lists the workspace root in parallel with the
      *   slower `SearchFiles`, so a slow index never leaves the list empty.
      *
-     * Rows of a bare `@` that were not in the first list carry `arrivedLate`. A bare `@` that was fully
-     * loaded in the last 30s returns without any request. If the host fails, the returned result keeps
-     * the known rows next to the error. [typingDebounceMs] delays only the host request.
+     * Rows of a bare `@` that were not in the first list carry `arrivedLate`. Every open asks the host
+     * again, so a host that stopped answering is never hidden behind the known rows: the returned result
+     * keeps them next to the error. [typingDebounceMs] delays only the host request.
      */
     @Throws(Throwable::class)
     public suspend fun searchWorkspaceFilesWithProgress(
@@ -24668,9 +24666,6 @@ public class AntigravityKmpRpcClient(
         val rootKey = workspaceKey?.let { "$it|${it.substringAfter('|')}" }
         val (lastList, lastRoot) = stateMutex.withLock {
             workspaceKey?.let { mentionBrowseCache[it] } to rootKey?.let { readDirDirectoryCache[it] }
-        }
-        if (lastList != null && nowMs - lastList.fetchedAtMs < MENTION_BROWSE_FRESH_MS) {
-            return dev.antigravity.shared.model.WorkspaceFileSearchResult(files = lastList.items)
         }
         fun usable(entry: ReadDirWorkspaceFileCacheEntry?, maxAgeMs: Long) =
             entry?.takeIf { nowMs - it.fetchedAtMs < maxAgeMs }?.items

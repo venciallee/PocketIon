@@ -117,12 +117,26 @@ class WorkspaceFileProgressTest {
         searchGate.complete(Unit)
         assertEquals(listOf("README.md", "src/Main.kt"), result.await().paths())
 
-        // Opening `@` again right away needs no request, and every row counts as known.
-        val calls = host.searchCalls + host.readDirCalls
-        val again = host.client.searchWorkspaceFilesWithProgress("", workspace) {}
+        // Opening `@` again right away shows every known row at once and reuses the root listing.
+        val readDirCalls = host.readDirCalls
+        val partials = mutableListOf<WorkspaceFileSearchResult>()
+        val again = host.client.searchWorkspaceFilesWithProgress("", workspace) { partials += it }
+        assertEquals(listOf("README.md", "src/Main.kt"), partials.first().paths())
         assertEquals(listOf("README.md", "src/Main.kt"), again.paths())
         assertTrue(again.files.none { it.arrivedLate })
-        assertEquals(calls, host.searchCalls + host.readDirCalls)
+        assertEquals(readDirCalls, host.readDirCalls)
+        host.client.close()
+    }
+
+    @Test
+    fun openingMentionAgainRightAwayShowsAHostErrorNextToTheKnownRows() = runTest {
+        val host = Host()
+        val shown = host.client.searchWorkspaceFilesWithProgress("", workspace) {}.paths()
+
+        host.searchStatus = HttpStatusCode.InternalServerError
+        val failed = host.client.searchWorkspaceFilesWithProgress("", workspace) {}
+        assertEquals(shown, failed.paths())
+        assertNotNull(failed.errorMessage, "A host error must not hide behind the last list")
         host.client.close()
     }
 
