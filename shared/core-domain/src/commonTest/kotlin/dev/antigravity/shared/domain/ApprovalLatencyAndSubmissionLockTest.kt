@@ -766,6 +766,8 @@ class ApprovalLatencyAndSubmissionLockTest {
                     relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
                     strictTargetMatch = false,
                 )
+                // The push stream connects in the background and would mark the host reachable again.
+                coordinator.conversationSyncStore.stopSummarySubscriptionStream()
                 val runningSummary = CascadeSummary(
                     cascadeId = "cas-circuit-open-1",
                     title = "Running While Circuit Open",
