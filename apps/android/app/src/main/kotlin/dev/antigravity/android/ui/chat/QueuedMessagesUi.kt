@@ -34,7 +34,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -242,7 +241,7 @@ fun QueuedInlineMessageBubble(
         Box(contentAlignment = Alignment.CenterEnd) {
             Surface(
                 shape = UserPromptBubbleShape,
-                color = colors.surfaceBubble,
+                color = colors.surfaceBubble.copy(alpha = bubbleAlpha),
                 border = bubbleBorder,
                 tonalElevation = 0.dp,
                 shadowElevation = if (menuExpanded) 8.dp else 0.dp,
@@ -253,7 +252,6 @@ fun QueuedInlineMessageBubble(
                             scaleY = 1.02f
                         }
                     }
-                    .alpha(bubbleAlpha)
                     .clip(UserPromptBubbleShape)
                     .combinedClickable(
                         role = Role.Button,
@@ -284,6 +282,7 @@ fun QueuedInlineMessageBubble(
                     text = item.text,
                     attachments = item.attachments,
                     fallbackLabel = queuedFallbackPreviewText(item),
+                    textColor = colors.inkReading.copy(alpha = bubbleAlpha),
                     modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
                 )
             }

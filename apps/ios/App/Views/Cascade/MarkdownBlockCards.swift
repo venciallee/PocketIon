@@ -778,10 +778,27 @@ internal struct MarkdownCodeBlockCardView: View {
             diffColoredCodeBody
                 .padding(12)
         } else {
-            Text(MarkdownSyntaxHighlighter.highlight(code: code.isEmpty ? " " : code, language: normalizedLanguage))
-                .lineSpacing(2.5)
-                .textSelection(.enabled)
+            let source = code.isEmpty ? " " : code
+            let chunks = SafeTextChunker.splitPlainText(
+                source,
+                maxLines: SafeTextChunker.codeBlockMaxLines,
+                maxCharacters: SafeTextChunker.codeBlockMaxCharacters
+            )
+            if chunks.count <= 1 {
+                Text(MarkdownSyntaxHighlighter.highlight(code: chunks.first ?? source, language: normalizedLanguage))
+                    .lineSpacing(2.5)
+                    .textSelection(.enabled)
+                    .padding(12)
+            } else {
+                VStack(alignment: .leading, spacing: 2.5) {
+                    ForEach(chunks.indices, id: \.self) { idx in
+                        Text(MarkdownSyntaxHighlighter.highlight(code: chunks[idx], language: normalizedLanguage))
+                            .lineSpacing(2.5)
+                            .textSelection(.enabled)
+                    }
+                }
                 .padding(12)
+            }
         }
     }
 

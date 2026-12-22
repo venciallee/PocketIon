@@ -289,22 +289,42 @@ private final class InlinePromptCapsuleImageCache: @unchecked Sendable {
 #endif
 
 /// Renders a user prompt containing inline `/` slash command and `@` mention capsules seamlessly
-/// inside wrapping multi-line SwiftUI `Text`.
+/// inside wrapping multi-line SwiftUI `Text`, chunked via `SafeTextChunker` so tall prompts never
+/// exceed iOS CoreAnimation's `8192px` `CGDrawingLayer` backing-store height limit.
 internal struct UserPromptInlineTextView: View {
     let parsed: ParsedUserPrompt
     var fontSize: CGFloat = 15.0
     var lineSpacing: CGFloat = 5.5
     var allowsTextSelection: Bool = true
+    var foregroundOpacity: Double = 1.0
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
     @Environment(\.antigravityInlineTextSelectionEnabled) private var inlineTextSelectionEnabled
 
     var body: some View {
-        let base = composedText
+        let chunks = SafeTextChunker.splitPromptSegments(parsed.segments)
+        Group {
+            if chunks.count <= 1 {
+                renderChunk(chunks.first ?? parsed.segments)
+            } else {
+                VStack(alignment: .leading, spacing: lineSpacing) {
+                    ForEach(chunks.indices, id: \.self) { idx in
+                        renderChunk(chunks[idx])
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(parsed.accessibilityText)
+    }
+
+    @ViewBuilder
+    private func renderChunk(_ segments: [UserPromptInlineSegment]) -> some View {
+        let base = composedText(for: segments)
             .lineSpacing(lineSpacing)
             .fixedSize(horizontal: false, vertical: true)
-            .accessibilityLabel(parsed.accessibilityText)
+            .opacity(foregroundOpacity < 0.999 ? foregroundOpacity : 1.0)
         if allowsTextSelection && inlineTextSelectionEnabled {
             base.textSelection(.enabled)
         } else {
@@ -312,16 +332,19 @@ internal struct UserPromptInlineTextView: View {
         }
     }
 
-    private var composedText: Text {
+    private func composedText(for segments: [UserPromptInlineSegment]) -> Text {
         let isDark = colorScheme == .dark
-        var combined = Text("")
-        for segment in parsed.segments {
+        var fragments: [Text] = []
+        fragments.reserveCapacity(segments.count)
+        for segment in segments {
             switch segment {
             case .text(let value):
-                let chunk = Text(value)
-                    .font(.system(size: fontSize))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                combined = Text("\(combined)\(chunk)")
+                guard !value.isEmpty else { continue }
+                fragments.append(
+                    Text(value)
+                        .font(.system(size: fontSize))
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                )
             case .capsule(let capsule):
                 #if canImport(UIKit)
                 let rendered = InlinePromptCapsuleImageCache.shared.render(
@@ -330,18 +353,40 @@ internal struct UserPromptInlineTextView: View {
                     isDark: isDark,
                     displayScale: displayScale
                 )
-                let pill = Text(Image(uiImage: rendered.image))
-                    .baselineOffset(rendered.baselineOffset)
-                combined = Text("\(combined)\(pill)")
+                fragments.append(
+                    Text(Image(uiImage: rendered.image))
+                        .baselineOffset(rendered.baselineOffset)
+                )
                 #else
-                let pill = Text(capsule.kind == .slashCommand ? capsule.label : "@\(capsule.label)")
-                    .font(.system(size: fontSize - 1, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                combined = Text("\(combined)\(pill)")
+                fragments.append(
+                    Text(capsule.kind == .slashCommand ? capsule.label : "@\(capsule.label)")
+                        .font(.system(size: fontSize - 1, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                )
                 #endif
             }
         }
-        return combined
+        return Self.mergeTextFragments(fragments)
+    }
+
+    private static func mergeTextFragments(_ fragments: [Text]) -> Text {
+        guard !fragments.isEmpty else { return Text("") }
+        if fragments.count == 1 { return fragments[0] }
+        var level = fragments
+        while level.count > 1 {
+            var next: [Text] = []
+            next.reserveCapacity((level.count + 1) / 2)
+            var i = 0
+            while i + 1 < level.count {
+                next.append(Text("\(level[i])\(level[i + 1])"))
+                i += 2
+            }
+            if i < level.count {
+                next.append(level[i])
+            }
+            level = next
+        }
+        return level[0]
     }
 }
 
@@ -572,15 +617,18 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
                         parsed: parsedPrompt,
                         fontSize: 15.0,
                         lineSpacing: 3.5,
-                        allowsTextSelection: false
+                        allowsTextSelection: false,
+                        foregroundOpacity: opacity
                     )
                 } else {
-                    Text(trimmedText)
-                        .pocketIonFont(.subhead, maxPointSize: 20)
-                        .lineSpacing(3.5)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                    SafeChunkedPlainTextView(
+                        text: trimmedText,
+                        font: .system(size: 15.0, weight: .regular),
+                        color: AntigravityTheme.inkReading.opacity(opacity),
+                        lineSpacing: 3.5,
+                        textAlignment: .leading,
+                        allowsTextSelection: false
+                    )
                 }
             }
 
@@ -596,17 +644,18 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
                         capsulesRow
                     }
                 }
+                .opacity(opacity)
             } else if trimmedText.isEmpty {
                 Text(accessibilityText)
                     .pocketIonFont(.subhead, maxPointSize: 20)
-                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .foregroundStyle(AntigravityTheme.inkReading.opacity(opacity))
                     .multilineTextAlignment(.leading)
             }
         }
         .multilineTextAlignment(.leading)
         .padding(.horizontal, PocketIonSpacing.s14)
         .padding(.vertical, PocketIonSpacing.s10)
-        .background(AntigravityTheme.surfaceBubble, in: Self.bubbleShape)
+        .background(AntigravityTheme.surfaceBubble.opacity(opacity), in: Self.bubbleShape)
         .overlay {
             Self.bubbleShape
                 .strokeBorder(
@@ -614,7 +663,6 @@ public struct QueuedDimmedUserBubbleView: View, Equatable {
                     lineWidth: 1.5
                 )
         }
-        .opacity(opacity)
         .contentShape(Self.bubbleShape)
     }
 }

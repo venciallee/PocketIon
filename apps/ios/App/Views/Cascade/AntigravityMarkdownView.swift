@@ -148,6 +148,7 @@ public struct AntigravityMarkdownView: View {
     public let markdown: String
     public let variant: MarkdownRenderVariant
     public let store: AntigravitySessionStore?
+    public let foregroundOpacity: Double
     @Environment(\.appLanguage) private var lang
     @Environment(\.antigravityInspectArtifact) private var parentInspectArtifact
     @Environment(\.antigravityShowDesktopOnlyLinkNotice) private var parentShowDesktopOnlyLinkNotice
@@ -161,11 +162,13 @@ public struct AntigravityMarkdownView: View {
     public init(
         markdown: String,
         variant: MarkdownRenderVariant = .assistant,
-        store: AntigravitySessionStore? = nil
+        store: AntigravitySessionStore? = nil,
+        foregroundOpacity: Double = 1.0
     ) {
         self.markdown = markdown
         self.variant = variant
         self.store = store
+        self.foregroundOpacity = foregroundOpacity
     }
 
     public var body: some View {
@@ -209,20 +212,25 @@ public struct AntigravityMarkdownView: View {
 
     private var markdownBody: some View {
         let blocks = MarkdownASTCache.parse(markdown)
+        let effectiveTextColor = foregroundOpacity < 0.999
+            ? variant.textColor.opacity(foregroundOpacity)
+            : variant.textColor
         return VStack(alignment: .leading, spacing: 6) {
             if blocks.isEmpty {
-                let fallback = Text(markdown)
-                    .font(.system(size: variant.baseFontSize))
-                    .foregroundStyle(variant.textColor)
-                    .lineSpacing(variant.lineSpacing)
-                    .fixedSize(horizontal: false, vertical: true)
-                if inlineTextSelectionEnabled {
-                    fallback.textSelection(.enabled)
-                } else {
-                    fallback
-                }
+                SafeChunkedPlainTextView(
+                    text: markdown,
+                    font: .system(size: variant.baseFontSize),
+                    color: effectiveTextColor,
+                    lineSpacing: variant.lineSpacing,
+                    allowsTextSelection: inlineTextSelectionEnabled
+                )
             } else {
-                AntigravityMarkdownBlocksView(blocks: blocks, variant: variant, store: store)
+                AntigravityMarkdownBlocksView(
+                    blocks: blocks,
+                    variant: variant,
+                    store: store,
+                    foregroundOpacity: foregroundOpacity
+                )
             }
 
             if let copiedRefLabel {
@@ -305,7 +313,12 @@ internal struct AntigravityMarkdownBlocksView: View {
     let blocks: [MarkdownBlock]
     let variant: MarkdownRenderVariant
     let store: AntigravitySessionStore?
+    var foregroundOpacity: Double = 1.0
     @Environment(\.appLanguage) private var lang
+
+    private var effectiveTextColor: Color {
+        foregroundOpacity < 0.999 ? variant.textColor.opacity(foregroundOpacity) : variant.textColor
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -356,7 +369,8 @@ internal struct AntigravityMarkdownBlocksView: View {
         case .heading(_, let level, let inlines):
             let size = headingFontSize(for: level)
             let weight: Font.Weight = level <= 3 ? .bold : .semibold
-            let color = level <= 4 ? AntigravityTheme.inkReading : AntigravityTheme.inkLabel
+            let baseColor = level <= 4 ? AntigravityTheme.inkReading : AntigravityTheme.inkLabel
+            let color = foregroundOpacity < 0.999 ? baseColor.opacity(foregroundOpacity) : baseColor
             RichMarkdownInlineBlockView(
                 inlines: inlines,
                 baseSize: size,
@@ -372,7 +386,7 @@ internal struct AntigravityMarkdownBlocksView: View {
                 inlines: inlines,
                 baseSize: variant.baseFontSize,
                 baseWeight: .regular,
-                defaultColor: variant.textColor,
+                defaultColor: effectiveTextColor,
                 lineSpacing: variant.lineSpacing,
                 expandsToProposedWidth: variant.expandsParagraphWidth
             )
@@ -381,6 +395,9 @@ internal struct AntigravityMarkdownBlocksView: View {
         case .listItem(_, let indentLevel, let marker, let inlines):
             let clampedIndent = min(max(0, indentLevel), 5)
             let firstLineHeight = ceil(variant.baseFontSize * 1.38)
+            let itemColor = isCompletedTask(marker)
+                ? (foregroundOpacity < 0.999 ? AntigravityTheme.inkSecondary.opacity(foregroundOpacity) : AntigravityTheme.inkSecondary)
+                : effectiveTextColor
             HStack(alignment: .top, spacing: 8) {
                 listMarkerView(marker: marker, indentLevel: clampedIndent)
                     .frame(height: firstLineHeight, alignment: .center)
@@ -390,7 +407,7 @@ internal struct AntigravityMarkdownBlocksView: View {
                     inlines: inlines,
                     baseSize: variant.baseFontSize,
                     baseWeight: .regular,
-                    defaultColor: isCompletedTask(marker) ? AntigravityTheme.inkSecondary : variant.textColor,
+                    defaultColor: itemColor,
                     lineSpacing: max(3.0, variant.lineSpacing - 0.5),
                     expandsToProposedWidth: variant.expandsParagraphWidth
                 )

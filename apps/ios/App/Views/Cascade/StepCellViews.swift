@@ -392,23 +392,32 @@ public struct UserPromptContextBubbleView: View {
                 }
 
                 if hasTextBubbleBody {
+                    let isDimmed = isFailedSend || isQueuedInOutbox
+                    let bubbleOpacity: Double = isDimmed ? 0.70 : 1.0
                     VStack(alignment: .leading, spacing: 7) {
                         if parsedPrompt.hasInlineCapsules {
-                            UserPromptInlineTextView(parsed: parsedPrompt)
+                            UserPromptInlineTextView(
+                                parsed: parsedPrompt,
+                                foregroundOpacity: bubbleOpacity
+                            )
                         } else if let promptText, !promptText.isEmpty {
                             if Self.isPlainSingleParagraphText(promptText) {
-                                let plainText = Text(promptText)
-                                    .font(.system(size: MarkdownRenderVariant.userBubble.baseFontSize))
-                                    .foregroundStyle(MarkdownRenderVariant.userBubble.textColor)
-                                    .lineSpacing(MarkdownRenderVariant.userBubble.lineSpacing)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                if inlineTextSelectionEnabled {
-                                    plainText.textSelection(.enabled)
-                                } else {
-                                    plainText
-                                }
+                                SafeChunkedPlainTextView(
+                                    text: promptText,
+                                    font: .system(size: MarkdownRenderVariant.userBubble.baseFontSize),
+                                    color: isDimmed
+                                        ? MarkdownRenderVariant.userBubble.textColor.opacity(bubbleOpacity)
+                                        : MarkdownRenderVariant.userBubble.textColor,
+                                    lineSpacing: MarkdownRenderVariant.userBubble.lineSpacing,
+                                    allowsTextSelection: inlineTextSelectionEnabled
+                                )
                             } else {
-                                AntigravityMarkdownView(markdown: promptText, variant: .userBubble, store: store)
+                                AntigravityMarkdownView(
+                                    markdown: promptText,
+                                    variant: .userBubble,
+                                    store: store,
+                                    foregroundOpacity: bubbleOpacity
+                                )
                             }
                         }
 
@@ -424,12 +433,17 @@ public struct UserPromptContextBubbleView: View {
                                     chipsRow
                                 }
                             }
+                            .opacity(bubbleOpacity)
                         }
                     }
                     .padding(.horizontal, PocketIonSpacing.s14)
                     .padding(.vertical, PocketIonSpacing.s10)
-                    .background(AntigravityTheme.surfaceBubble, in: bubbleShape)
-                    .opacity((isFailedSend || isQueuedInOutbox) ? 0.70 : 1.0)
+                    .background(
+                        isDimmed
+                            ? AntigravityTheme.surfaceBubble.opacity(bubbleOpacity)
+                            : AntigravityTheme.surfaceBubble,
+                        in: bubbleShape
+                    )
                 }
 
                 // Board 078 Queued Status Row Below Bubble

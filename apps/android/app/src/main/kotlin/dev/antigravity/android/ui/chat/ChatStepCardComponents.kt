@@ -878,14 +878,23 @@ private fun UserInputStepView(
                 }
 
                 if (hasTextBubbleBody) {
+                    val effectiveBubbleColor = if (bubbleAlpha < 1f) {
+                        colors.surfaceBubble.copy(alpha = bubbleAlpha)
+                    } else {
+                        colors.surfaceBubble
+                    }
+                    val effectiveTextColor = if (bubbleAlpha < 1f) {
+                        colors.inkReading.copy(alpha = bubbleAlpha)
+                    } else {
+                        colors.inkReading
+                    }
                     Box {
                         Surface(
                             shape = bubbleShape,
-                            color = colors.surfaceBubble,
+                            color = effectiveBubbleColor,
                             border = bubbleBorder,
                             shadowElevation = 0.dp,
                             modifier = Modifier
-                                .alpha(bubbleAlpha)
                                 .clip(bubbleShape)
                                 .pointerInput(isQueued, copyableText, canRevert) {
                                     detectTapGestures(
@@ -903,18 +912,23 @@ private fun UserInputStepView(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             if (parsedPrompt.hasInlineCapsules) {
-                                UserPromptInlineText(parsed = parsedPrompt)
+                                UserPromptInlineText(
+                                    parsed = parsedPrompt,
+                                    textColor = effectiveTextColor,
+                                )
                             } else if (!text.isNullOrBlank()) {
                                 Text(
                                     text = text,
                                     style = style.typography.body.copy(fontSize = 15.sp, lineHeight = 22.sp),
-                                    color = colors.inkReading,
+                                    color = effectiveTextColor,
                                 )
                             }
 
                             if (parsedPrompt.remainingChips.isNotEmpty()) {
                                 Row(
-                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    modifier = Modifier
+                                        .alpha(bubbleAlpha)
+                                        .horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     parsedPrompt.remainingChips.forEach { chip ->

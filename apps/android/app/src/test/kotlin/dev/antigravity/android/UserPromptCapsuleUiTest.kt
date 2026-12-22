@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.chat.PromptCapsuleChip
+import dev.antigravity.android.ui.chat.UserPromptBubbleTextContent
 import dev.antigravity.android.ui.chat.UserPromptInlineText
 import dev.antigravity.shared.model.ContextScopeKind
 import dev.antigravity.shared.model.UserInputItem
@@ -91,5 +92,24 @@ class UserPromptCapsuleUiTest {
 
         composeRule.onNodeWithContentDescription("Check @sample-folder please").assertIsDisplayed()
         composeRule.onNodeWithText("/Users/dev/", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun rendersLongMultilineDiagnosticLogInUserBubbleWithoutBlanking() {
+        val longLog = (0 until 220).joinToString("\n") { idx ->
+            "2026-12-22 07:54:00 sample-app[100:$idx] non-launching port incompatible with com.example.demo.service"
+        }
+
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = false) {
+                UserPromptBubbleTextContent(
+                    text = longLog,
+                    attachments = emptyList(),
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("sample-app[100:0]", substring = true).assertExists()
+        composeRule.onNodeWithText("sample-app[100:219]", substring = true).assertExists()
     }
 }

@@ -62,20 +62,29 @@ internal struct RichMarkdownInlineBlockView: View, Equatable {
         }
     }
 
-    var body: some View {
-        let needsPills = MarkdownInline.requiresPillLayoutManager(inlines)
+    private var horizontalAlignment: HorizontalAlignment {
+        switch textAlignment {
+        case .leading: return .leading
+        case .center: return .center
+        case .trailing: return .trailing
+        }
+    }
+
+    @ViewBuilder
+    private func renderChunk(_ chunkInlines: [MarkdownInline]) -> some View {
+        let needsPills = MarkdownInline.requiresPillLayoutManager(chunkInlines)
         let styled = Group {
             if needsPills {
                 SwiftUIInlinePillTextBuilder.buildCached(
-                    inlines,
+                    chunkInlines,
                     baseSize: baseSize,
                     baseWeight: baseWeight,
                     defaultColor: defaultColor
                 )
                 .textRenderer(InlinePillTextRenderer(colorScheme: colorScheme))
-            } else if MarkdownInline.containsGitHubPullRequestLink(inlines) {
+            } else if MarkdownInline.containsGitHubPullRequestLink(chunkInlines) {
                 SwiftUIInlinePillTextBuilder.buildCached(
-                    inlines,
+                    chunkInlines,
                     baseSize: baseSize,
                     baseWeight: baseWeight,
                     defaultColor: defaultColor
@@ -83,7 +92,7 @@ internal struct RichMarkdownInlineBlockView: View, Equatable {
             } else {
                 Text(
                     MarkdownInlineBuilder.buildCached(
-                        inlines,
+                        chunkInlines,
                         baseSize: baseSize,
                         baseWeight: baseWeight,
                         defaultColor: defaultColor
@@ -103,6 +112,70 @@ internal struct RichMarkdownInlineBlockView: View, Equatable {
             styled.textSelection(.enabled)
         } else {
             styled
+        }
+    }
+
+    var body: some View {
+        let chunks = SafeTextChunker.splitInlineNodes(inlines)
+        if chunks.count <= 1 {
+            renderChunk(chunks.first ?? inlines)
+        } else {
+            VStack(alignment: horizontalAlignment, spacing: lineSpacing) {
+                ForEach(chunks.indices, id: \.self) { idx in
+                    renderChunk(chunks[idx])
+                }
+            }
+            .frame(
+                maxWidth: maxLayoutWidth ?? (expandsToProposedWidth ? .infinity : nil),
+                alignment: frameAlignment
+            )
+        }
+    }
+}
+
+/// Renders arbitrarily long plain text in bounded vertical chunks (`SafeTextChunker`) so no single
+/// SwiftUI `Text` exceeds iOS CoreAnimation's `8192px` `CGDrawingLayer` backing-store height limit.
+internal struct SafeChunkedPlainTextView: View {
+    let text: String
+    let font: Font
+    let color: Color
+    let lineSpacing: CGFloat
+    var textAlignment: TextAlignment = .leading
+    var allowsTextSelection: Bool = false
+
+    private var horizontalAlignment: HorizontalAlignment {
+        switch textAlignment {
+        case .leading: return .leading
+        case .center: return .center
+        case .trailing: return .trailing
+        }
+    }
+
+    @ViewBuilder
+    private func renderChunk(_ chunk: String) -> some View {
+        let base = Text(chunk)
+            .font(font)
+            .foregroundStyle(color)
+            .multilineTextAlignment(textAlignment)
+            .lineSpacing(lineSpacing)
+            .fixedSize(horizontal: false, vertical: true)
+        if allowsTextSelection {
+            base.textSelection(.enabled)
+        } else {
+            base
+        }
+    }
+
+    var body: some View {
+        let chunks = SafeTextChunker.splitPlainText(text)
+        if chunks.count <= 1 {
+            renderChunk(chunks.first ?? text)
+        } else {
+            VStack(alignment: horizontalAlignment, spacing: lineSpacing) {
+                ForEach(chunks.indices, id: \.self) { idx in
+                    renderChunk(chunks[idx])
+                }
+            }
         }
     }
 }
