@@ -1446,6 +1446,8 @@ public enum StepsRailMetrics {
     public static let ringStrokeWidth: CGFloat = 1.5
     public static let processTopSpacing: CGFloat = 6
     public static let processBottomSpacing: CGFloat = 10
+    /// Outer top gap applied above standalone / group-header process rows when preceded by another row.
+    public static let processOuterTopSpacing: CGFloat = 2
     public static let expandSpring: Animation = .spring(response: 0.32, dampingFraction: 0.90)
 }
 
@@ -1774,33 +1776,65 @@ private struct LiveTurnClockLabelOnlyView: View {
     }
 }
 
-/// Leaf view that owns the single host-anchored live turn clock (`now - startedAt`) on a standalone
-/// live running line (when no tool rail exists yet). Isolated inside `TimelineView` so 1 Hz ticks
-/// never re-diff parent chat cells.
-internal struct LiveTurnClockSentenceView: View {
-    let sentence: String
-    let startedAt: Date?
-    let fallbackDurationSeconds: Int?
-    let shouldAnimateLive: Bool
+/// Standalone live running row rendered at the tail of the chat stream before an evidence group
+/// header takes over (e.g. `Sending…`, `Working…`, `Thinking…`). Reuses `StepsRailRowContainer`
+/// and `StepsRailSentenceLineView` so its horizontal gutter inset, 34pt row height, and vertical
+/// padding match `CascadeEvidenceGroupHeaderView.runningCurrentStepRow` pixel-for-pixel with zero
+/// layout jump when transitioning between `Working…` and `Thinking…`.
+public struct StepsRailStandaloneLiveRowView: View, Equatable {
+    public let sentence: String
+    public let startedAt: Date?
+    public let shouldAnimateLive: Bool
+    public let isFirstRow: Bool
+    public let lang: AppLanguage
 
-    var body: some View {
-        HStack(alignment: .center, spacing: 0) {
-            Text(sentence)
-                .font(.system(size: StepsRailMetrics.fontSize, weight: .medium))
-                .foregroundStyle(AntigravityTheme.inkLabel)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .layoutPriority(-1)
+    nonisolated public static func == (lhs: StepsRailStandaloneLiveRowView, rhs: StepsRailStandaloneLiveRowView) -> Bool {
+        lhs.sentence == rhs.sentence
+            && lhs.startedAt == rhs.startedAt
+            && lhs.shouldAnimateLive == rhs.shouldAnimateLive
+            && lhs.isFirstRow == rhs.isFirstRow
+            && lhs.lang == rhs.lang
+    }
 
-            LiveTurnClockLabelOnlyView(
-                startedAt: startedAt,
-                fallbackDurationSeconds: fallbackDurationSeconds,
-                shouldAnimateLive: shouldAnimateLive
+    public init(
+        sentence: String,
+        startedAt: Date?,
+        shouldAnimateLive: Bool,
+        isFirstRow: Bool = false,
+        lang: AppLanguage
+    ) {
+        self.sentence = sentence
+        self.startedAt = startedAt
+        self.shouldAnimateLive = shouldAnimateLive
+        self.isFirstRow = isFirstRow
+        self.lang = lang
+    }
+
+    public var body: some View {
+        StepsRailRowContainer(
+            mark: .live,
+            position: .only,
+            shouldAnimateLive: shouldAnimateLive
+        ) {
+            StepsRailSentenceLineView(
+                sentence: StepSentence(text: sentence),
+                isLive: true,
+                isFailed: false,
+                isSkipped: false,
+                diffAdditions: 0,
+                diffDeletions: 0,
+                chevron: nil,
+                liveClockStartedAt: startedAt,
+                liveClockFallbackSeconds: nil,
+                shouldAnimateLive: shouldAnimateLive,
+                lang: lang
             )
-            .fixedSize(horizontal: true, vertical: false)
-
-            Spacer(minLength: 0)
+        } detail: {
+            EmptyView()
         }
+        .padding(.top, StepsRailMetrics.processTopSpacing)
+        .padding(.bottom, StepsRailMetrics.processBottomSpacing)
+        .padding(.top, isFirstRow ? 0 : StepsRailMetrics.processOuterTopSpacing)
     }
 }
 

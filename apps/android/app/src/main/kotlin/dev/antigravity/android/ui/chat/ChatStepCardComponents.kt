@@ -1206,6 +1206,8 @@ private val StepsRailSkipRingSize = 9.dp
 private val StepsRailSpinnerSize = 14.dp
 private val StepsRailSpinnerStroke = 1.8.dp
 private val StepsRailRingStroke = 1.5.dp
+internal val StepsRailProcessTopSpacing = 6.dp
+internal val StepsRailProcessBottomSpacing = 10.dp
 
 private val EvidenceStepIndent = StepsRailGutterWidth + StepsRailTextLeadingFromGutter
 private val EvidenceSummaryMinHeight = StepsRailRowHeight
@@ -2394,7 +2396,10 @@ internal fun EvidenceGroupHeaderRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp, bottom = if (isSummaryExpanded) 2.dp else 10.dp),
+            .padding(
+                top = StepsRailProcessTopSpacing,
+                bottom = if (isSummaryExpanded) 2.dp else StepsRailProcessBottomSpacing,
+            ),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (isRunning && plan != null) {

@@ -2189,7 +2189,7 @@ public struct CascadeChatViewController: View {
                 }
             )
             .equatable()
-            .padding(.top, isFirstRow ? 0 : 2)
+            .padding(.top, isFirstRow ? 0 : StepsRailMetrics.processOuterTopSpacing)
         case .toolGroup(let key, let summary, let expanded, let position):
             StepsRailToolGroupRowView(
                 key: key,
@@ -2332,34 +2332,15 @@ public struct CascadeChatViewController: View {
                 .font(.footnote)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             }
-        case .trailingLiveRunning(let sentence, let startedAt, let showClock):
-            HStack(alignment: .center, spacing: 8) {
-                Group {
-                    if shouldAnimateLive {
-                        PocketIonRingSpinner(
-                            size: 12,
-                            tint: AntigravityTheme.inkSecondary,
-                            respectsShowDelay: false
-                        )
-                    } else {
-                        Circle()
-                            .strokeBorder(AntigravityTheme.inkSecondary, lineWidth: 1.5)
-                            .frame(width: 12, height: 12)
-                    }
-                }
-                .frame(width: 12, height: 12, alignment: .center)
-
-                LiveTurnClockSentenceView(
-                    sentence: sentence,
-                    startedAt: showClock ? startedAt : nil,
-                    fallbackDurationSeconds: nil,
-                    shouldAnimateLive: shouldAnimateLive
-                )
-
-                Spacer(minLength: 0)
-            }
-            .padding(.top, 6)
-            .padding(.bottom, 10)
+        case .trailingLiveRunning(let sentence, let startedAt, let showClock, let isFirstRow):
+            StepsRailStandaloneLiveRowView(
+                sentence: sentence,
+                startedAt: showClock ? startedAt : nil,
+                shouldAnimateLive: shouldAnimateLive,
+                isFirstRow: isFirstRow,
+                lang: lang
+            )
+            .equatable()
             .accessibilityIdentifier("chat-trailing-live-running-line")
         case .offlineReconnecting(
             let isNoInternet,
@@ -2493,7 +2474,8 @@ public struct CascadeChatViewController: View {
         return .trailingLiveRunning(
             sentence: sentence,
             startedAt: liveStatus.showsClock ? store.activeTurnStartedAt : nil,
-            showClock: liveStatus.showsClock
+            showClock: liveStatus.showsClock,
+            isFirstRow: renderedRows.isEmpty
         )
     }
     private var latestAssistantReplyStepId: String? {
@@ -5863,7 +5845,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
     case subagentBlockedHeader(count: Int)
     case subagentWaiting(CascadeStep)
     case backgroundSummary(Int)
-    case trailingLiveRunning(sentence: String, startedAt: Date?, showClock: Bool)
+    case trailingLiveRunning(sentence: String, startedAt: Date?, showClock: Bool, isFirstRow: Bool)
     case offlineReconnecting(
         isNoInternet: Bool,
         hostName: String,
@@ -5930,7 +5912,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
 
     var reuseKind: CellReuseKind {
         switch self {
-        case .historyTopStatusSlot, .subagentBlockedHeader, .trailingLiveRunning, .backgroundSummary, .offlineReconnecting:
+        case .historyTopStatusSlot, .subagentBlockedHeader, .backgroundSummary, .offlineReconnecting:
             return .chrome
         case .evidenceGroupHeader:
             return .evidenceGroupHeader
@@ -5938,7 +5920,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return .evidenceStepRow
         case .evidenceShowMoreRow:
             return .evidenceShowMoreRow
-        case .toolGroup, .evidenceLiveStatusRow, .evidenceWaitingRow:
+        case .toolGroup, .evidenceLiveStatusRow, .evidenceWaitingRow, .trailingLiveRunning:
             return .evidenceRailChrome
         case .subagentWaiting, .queuedInlineSection:
             return .interactiveOrSpecial

@@ -5739,7 +5739,10 @@ fun CascadeChatScreen(
                                 showClock = trailingLiveStatus.showsClock,
                                 animated = !coordinator.isVerificationMode,
                                 modifier = Modifier
-                                    .padding(top = 10.dp)
+                                    .padding(
+                                        top = StepsRailProcessTopSpacing,
+                                        bottom = StepsRailProcessBottomSpacing,
+                                    )
                                     .testTag("row-live-running-turn"),
                             )
                         }
