@@ -2121,22 +2121,12 @@
       "x": 864,
       "y": 19473
     },
-    "v2-watch-artifact.dc.html": {
-      "h": 248,
-      "is_interactive": true,
-      "page": "v2",
-      "radius": 42,
-      "title": "Watch · 计划摘要",
-      "w": 208,
-      "x": 1440,
-      "y": 19473
-    },
     "v2-watch-chat.dc.html": {
       "h": 248,
       "is_interactive": true,
       "page": "v2",
       "radius": 42,
-      "title": "Watch · 会话",
+      "title": "Watch · 会话 · 工作中，最多五行",
       "w": 208,
       "x": 576,
       "y": 19473
@@ -2151,32 +2141,12 @@
       "x": 288,
       "y": 19473
     },
-    "v2-watch-files-many.dc.html": {
-      "h": 248,
-      "is_interactive": true,
-      "page": "v2",
-      "radius": 42,
-      "title": "Watch · 改动文件（多）",
-      "w": 208,
-      "x": 2016,
-      "y": 19473
-    },
-    "v2-watch-files.dc.html": {
-      "h": 248,
-      "is_interactive": true,
-      "page": "v2",
-      "radius": 42,
-      "title": "Watch · 改动文件（少）",
-      "w": 208,
-      "x": 1728,
-      "y": 19473
-    },
     "v2-watch-home.dc.html": {
       "h": 248,
       "is_interactive": true,
       "page": "v2",
       "radius": 42,
-      "title": "Watch · Agents",
+      "title": "Watch · 首页",
       "w": 208,
       "x": 0,
       "y": 19473
@@ -2186,7 +2156,7 @@
       "is_interactive": true,
       "page": "v2",
       "radius": 42,
-      "title": "Watch · 语音",
+      "title": "Watch · 按住回复：松开发送",
       "w": 208,
       "x": 2304,
       "y": 19473
@@ -2932,7 +2902,7 @@
       "page": "v2"
     },
     "v2-ds-watch-offline.dc.html": {
-      "h": 2170,
+      "h": 2060,
       "w": 1720,
       "x": 51600,
       "y": 0,
@@ -2945,7 +2915,9 @@
       "x": 51600,
       "y": 2270,
       "title": "Watch · W01 未连接 iPhone",
-      "page": "v2"
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
     },
     "v2-watch-home-no-network.dc.html": {
       "h": 248,
@@ -2953,7 +2925,9 @@
       "x": 51868,
       "y": 2270,
       "title": "Watch · W01 iPhone 无网络",
-      "page": "v2"
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
     },
     "v2-watch-home-host-offline.dc.html": {
       "h": 248,
@@ -2961,7 +2935,9 @@
       "x": 52136,
       "y": 2270,
       "title": "Watch · W01 主机离线（现状）",
-      "page": "v2"
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
     },
     "v2-watch-devices-no-iphone.dc.html": {
       "h": 248,
@@ -2969,7 +2945,9 @@
       "x": 52404,
       "y": 2270,
       "title": "Watch · W02 iPhone 未连接",
-      "page": "v2"
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
     },
     "v2-watch-devices-no-network.dc.html": {
       "h": 248,
@@ -2977,7 +2955,9 @@
       "x": 52672,
       "y": 2270,
       "title": "Watch · W02 iPhone 无网络",
-      "page": "v2"
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
     },
     "v2-watch-approve-blocked.dc.html": {
       "h": 248,
@@ -2985,7 +2965,9 @@
       "x": 52940,
       "y": 2270,
       "title": "Watch · W08 审批锁定（无 iPhone）",
-      "page": "v2"
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
     },
     "v2-watch-approve-blocked-network.dc.html": {
       "h": 248,
@@ -2993,23 +2975,19 @@
       "x": 53208,
       "y": 2270,
       "title": "Watch · W08 审批锁定（无网络）",
-      "page": "v2"
-    },
-    "v2-watch-voice-offline.dc.html": {
-      "h": 248,
-      "w": 208,
-      "x": 53476,
-      "y": 2270,
-      "title": "Watch · W07 手表听写 · 排队",
-      "page": "v2"
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
     },
     "v2-watch-chat-queued.dc.html": {
       "h": 248,
       "w": 208,
-      "x": 53744,
+      "x": 53476,
       "y": 2270,
       "title": "Watch · W03 排队中的回复",
-      "page": "v2"
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
     },
     "v2-ds-steps-rail.dc.html": {
       "h": 2260,
@@ -3218,6 +3196,282 @@
       "y": 1760,
       "title": "Android · @ 列表 + 一行输入框",
       "page": "v2"
+    },
+    "v2-ds-home-unread.dc.html": {
+      "h": 1460,
+      "w": 1720,
+      "x": 65480,
+      "y": 0,
+      "title": "v4 · 首页：Needs you / Unread / Running 三个列表同一套交互",
+      "page": "v2"
+    },
+    "v2-ios-home-unread-light.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 65480,
+      "y": 1560,
+      "title": "iOS · 首页三个列表：Needs you → Unread → Running（浅色）",
+      "page": "v2"
+    },
+    "v2-ios-home-unread.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 65950,
+      "y": 1560,
+      "title": "iOS · 首页 Unread 列表（深色）",
+      "page": "v2"
+    },
+    "v2-ios-home-unread-sheet.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 66420,
+      "y": 1560,
+      "title": "iOS · 「还有 4 项未读」→ 未读 sheet",
+      "page": "v2"
+    },
+    "v2-ios-home-unread-marked.dc.html": {
+      "h": 844,
+      "w": 390,
+      "x": 66890,
+      "y": 1560,
+      "title": "iOS · 全部标为已读：列表收起 + Undo toast",
+      "page": "v2"
+    },
+    "v2-and-home-unread.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 67360,
+      "y": 1560,
+      "title": "Android · 首页 Unread 列表",
+      "page": "v2"
+    },
+    "v2-and-home-unread-sheet.dc.html": {
+      "h": 915,
+      "w": 412,
+      "x": 67852,
+      "y": 1560,
+      "title": "Android · 未读 sheet",
+      "page": "v2"
+    },
+    "v2-ds-watch-first-sync.dc.html": {
+      "h": 1200,
+      "w": 1720,
+      "x": 68360,
+      "y": 0,
+      "title": "v4 · Watch：还没有主机时（标题 PocketIon · Syncing 只在真同步时出现 · 语音等有主机再出现）",
+      "page": "v2"
+    },
+    "v2-watch-home-first-sync.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 68648,
+      "y": 1680,
+      "title": "Watch · 2 没有回应：Not synced",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-watch-home-first-sync-busy.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 68360,
+      "y": 1680,
+      "title": "Watch · 1 正在同步",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-watch-home-sign-in.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 68936,
+      "y": 1680,
+      "title": "Watch · 3 iPhone 未登录",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-watch-home-empty.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 69224,
+      "y": 1680,
+      "title": "Watch · 4 有主机、没有任务：语音出现",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-ds-watch-hosts.dc.html": {
+      "h": 1320,
+      "w": 1720,
+      "x": 70160,
+      "y": 0,
+      "title": "v4 · Watch：主机名显示 3 秒后收成圆形，语音展开成 Hold to speak；多主机切换",
+      "page": "v2"
+    },
+    "v2-watch-home-motion.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 70160,
+      "y": 1440,
+      "title": "Watch · 动效：连上 → 收起 → 点圆形再展开（循环播放）",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-watch-home-connected.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 70448,
+      "y": 1440,
+      "title": "Watch · 刚连上，或点了圆形",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-watch-home-switched.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 70736,
+      "y": 1440,
+      "title": "Watch · 切到 Mac mini：名字出来 3 秒",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-watch-home-all-hosts.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 71024,
+      "y": 1440,
+      "title": "Watch · All hosts：每行写明主机",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-ds-watch-voice.dc.html": {
+      "h": 1760,
+      "w": 1720,
+      "x": 71960,
+      "y": 0,
+      "title": "v4 · Watch：按住说话，松开发送，滑出取消",
+      "page": "v2"
+    },
+    "v2-watch-voice-motion.dc.html": {
+      "x": 71960,
+      "y": 1860,
+      "w": 208,
+      "h": 248,
+      "title": "Watch · 动效：按住 → 松开发送；再来一次，滑出取消（循环播放）",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-watch-voice-listening.dc.html": {
+      "x": 72248,
+      "y": 1860,
+      "w": 208,
+      "h": 248,
+      "title": "Watch · 按住说话中：松开发送",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-ds-watch-standard.dc.html": {
+      "h": 2740,
+      "w": 1720,
+      "x": 73760,
+      "y": 0,
+      "title": "v4 · Watch 标准：颜色 · 字号 · 间距 · 组件 · 动画 · 触感",
+      "page": "v2"
+    },
+    "v2-ds-watch-flow.dc.html": {
+      "h": 2600,
+      "w": 1720,
+      "x": 75560,
+      "y": 0,
+      "title": "v4 · Watch 动线：页面流转 · 文字上限 · 文件只写类型 · 审批",
+      "page": "v2"
+    },
+    "v2-watch-chat-ask.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 1440,
+      "y": 19473,
+      "title": "Watch · 会话 · 等你批准",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-watch-chat-done.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 1728,
+      "y": 19473,
+      "title": "Watch · 会话 · 完成，文件只写类型",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-watch-approve-long.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 2016,
+      "y": 19473,
+      "title": "Watch · 批准 · 命令太长，手表上不给 Allow",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-watch-flow-motion.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 75560,
+      "y": 2700,
+      "title": "Watch · 动效：打开 → 交给 iPhone → 返回（循环播放）",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-watch-chat-plan.dc.html": {
+      "h": 248,
+      "w": 208,
+      "x": 75848,
+      "y": 2700,
+      "title": "Watch · 会话 · 有计划要看",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-watch-voice-cancel.dc.html": {
+      "x": 72536,
+      "y": 1860,
+      "w": 208,
+      "h": 248,
+      "title": "Watch · 滑出按钮：松开取消",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-watch-voice-tap.dc.html": {
+      "x": 72824,
+      "y": 1860,
+      "w": 208,
+      "h": 248,
+      "title": "Watch · 轻点：免按住，再点发送",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
+    },
+    "v2-watch-home-sent.dc.html": {
+      "x": 73112,
+      "y": 1860,
+      "w": 208,
+      "h": 248,
+      "title": "Watch · 松开后：首页出现新任务",
+      "page": "v2",
+      "radius": 42,
+      "is_interactive": true
     }
   },
   "createdOnFiles": {
@@ -3517,7 +3771,7 @@
     "watchBrief": {
       "fill": "blue",
       "size": 24,
-      "text": "Watch 只做三件事：看状态、批准、说一句。\n\n· 左上角 = 当前设备（点开切换），右上角 = 语音新建\n· 产物只给摘要：标题 + ≤3 条要点 + 一个主操作\n· 不显示代码：只列改了哪些文件 + 每个文件一句话（A/M/D 标记）\n· ≤5 个文件且无风险项：可在手表 Accept all；否则先列「值得一看」，其余按意图折叠成组，主操作改为去 iPhone 审\n· Double Tap 手势 = 主操作（Allow / Send / Proceed）\n· 批准类操作要求手表已解锁且戴在腕上",
+      "text": "Watch 只做四件事：看状态、批准、说一句、交给手机。\n\n· 顶部一行固定：左边圆形 = 我在哪（主机 / 返回 / 取消），右边长条 = 这一页的主操作\n· 文字最多 5 行，更多去 iPhone\n· 文件只写名字和类型，内容去 iPhone 或 Mac 看\n· 看不全的命令，手表上不给 Allow\n· 颜色、字号、间距、组件、动画：见 v2-ds-watch-standard\n· 页面流转：见 v2-ds-watch-flow",
       "w": 360,
       "x": 2304,
       "y": 14794
@@ -3618,9 +3872,6 @@
     "v2-watch-devices.dc.html",
     "v2-watch-chat.dc.html",
     "v2-watch-approve.dc.html",
-    "v2-watch-artifact.dc.html",
-    "v2-watch-files.dc.html",
-    "v2-watch-files-many.dc.html",
     "v2-watch-voice.dc.html",
     "v2-ios-sheet-model.dc.html",
     "v2-ios-sheet-model-light.dc.html",
@@ -3852,7 +4103,6 @@
     "v2-watch-devices-no-network.dc.html",
     "v2-watch-approve-blocked.dc.html",
     "v2-watch-approve-blocked-network.dc.html",
-    "v2-watch-voice-offline.dc.html",
     "v2-watch-chat-queued.dc.html",
     "v2-ds-steps-rail.dc.html",
     "v2-ios-steps-rail-running-light.dc.html",
@@ -3879,7 +4129,37 @@
     "v2-ios-composer-offline-light.dc.html",
     "v2-ios-composer-slash.dc.html",
     "v2-ios-composer-idle-light.dc.html",
-    "v2-and-composer-mention.dc.html"
+    "v2-and-composer-mention.dc.html",
+    "v2-ds-home-unread.dc.html",
+    "v2-ios-home-unread-light.dc.html",
+    "v2-ios-home-unread.dc.html",
+    "v2-ios-home-unread-sheet.dc.html",
+    "v2-ios-home-unread-marked.dc.html",
+    "v2-and-home-unread.dc.html",
+    "v2-and-home-unread-sheet.dc.html",
+    "v2-ds-watch-first-sync.dc.html",
+    "v2-watch-home-first-sync.dc.html",
+    "v2-watch-home-first-sync-busy.dc.html",
+    "v2-watch-home-sign-in.dc.html",
+    "v2-watch-home-empty.dc.html",
+    "v2-ds-watch-hosts.dc.html",
+    "v2-watch-home-motion.dc.html",
+    "v2-watch-home-connected.dc.html",
+    "v2-watch-home-switched.dc.html",
+    "v2-watch-home-all-hosts.dc.html",
+    "v2-ds-watch-voice.dc.html",
+    "v2-watch-voice-motion.dc.html",
+    "v2-watch-voice-listening.dc.html",
+    "v2-ds-watch-standard.dc.html",
+    "v2-ds-watch-flow.dc.html",
+    "v2-watch-chat-ask.dc.html",
+    "v2-watch-chat-done.dc.html",
+    "v2-watch-approve-long.dc.html",
+    "v2-watch-flow-motion.dc.html",
+    "v2-watch-chat-plan.dc.html",
+    "v2-watch-voice-cancel.dc.html",
+    "v2-watch-voice-tap.dc.html",
+    "v2-watch-home-sent.dc.html"
   ],
   "pages": [
     {
