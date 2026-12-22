@@ -3705,7 +3705,8 @@ final class AntigravityInteractiveUITests: XCTestCase {
             (element.value(forKey: "hasKeyboardFocus") as? Bool) ?? false
         }
 
-        // 1. Home: focus composer, then single-tap blank hero area above composer -> focus/keyboard dismisses immediately
+        // 1. Home: focus composer, then single-tap the non-interactive greeting -> focus/keyboard dismisses immediately.
+        // Tap the greeting itself, not a screen position: the Needs you / Unread / Running cards can cover any fixed point.
         let homeInput = app.descendants(matching: .any)[PocketIonAccessibilityID.Composer.textInput].firstMatch
         XCTAssertTrue(homeInput.waitForExistence(timeout: 6), "Home composer input must exist")
         homeInput.tap()
@@ -3715,8 +3716,9 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         let homeHadSoftwareKeyboard = app.keyboards.count > 0
 
-        let homeBlankSpot = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.28))
-        homeBlankSpot.tap()
+        let homeGreeting = app.descendants(matching: .any)[PocketIonAccessibilityID.Home.heroGreeting].firstMatch
+        XCTAssertTrue(homeGreeting.waitForExistence(timeout: 4), "Home greeting must stay on screen while the keyboard is up")
+        homeGreeting.tap()
         XCTAssertTrue(
             waitUntilCondition(timeout: 3.0) {
                 !hasKeyboardFocus(homeInput) && (!homeHadSoftwareKeyboard || app.keyboards.count == 0)
