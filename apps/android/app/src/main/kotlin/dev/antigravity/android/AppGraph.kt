@@ -78,6 +78,7 @@ object AppGraph {
             dev.antigravity.android.core.ui.components.AndroidMarkdownTableWidthCache.clearAll()
             dev.antigravity.android.core.ui.components.AndroidHighlightedCodeCache.clearAll()
             dev.antigravity.android.core.ui.components.AndroidPdfThumbnailCache.clearAll()
+            dev.antigravity.android.core.ui.components.AndroidInlineEmbedHeightCache.clearAll()
             dev.antigravity.android.ui.review.AndroidDiffLineHighlightCache.clearAll()
         }
         coordinatorInstance?.handleMemoryPressure(pressureCode)
