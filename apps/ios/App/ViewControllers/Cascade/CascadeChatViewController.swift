@@ -147,6 +147,7 @@ public struct CascadeChatViewController: View {
     @State private var idlePreloadedCascadeId: String? = nil
     @State private var anchoredCascadeId: String? = nil
     @State private var scrollOverlayState = ChatScrollOverlayState()
+    @State private var dbgScrollGeometry = "" // TEMPORARY: removed before the PR
     @State private var scrollBookkeeping = ChatScrollBookkeeping()
     @Namespace private var longTextTransitionNamespace
     @State private var pendingRevertStep: CascadeStep? = nil
@@ -2903,6 +2904,14 @@ public struct CascadeChatViewController: View {
                                     .antigravityReadableContentWidth()
                                 }
                                 .id("chat-scroll-esdd")
+                                .onScrollGeometryChange(for: String.self) { g in
+                                    "offset=\(g.contentOffset.y) content=\(g.contentSize.height) container=\(g.containerSize.height) insets=\(g.contentInsets.top)/\(g.contentInsets.bottom) visible=\(g.visibleRect.minY)...\(g.visibleRect.maxY) bounds=\(g.bounds.minY)...\(g.bounds.maxY)"
+                                } action: { _, new in dbgScrollGeometry = new }
+                                .overlay(alignment: .top) {
+                                    Text("\(dbgScrollGeometry) occluded=\(scrollOverlayState.isContentOccludedBelowComposer)")
+                                        .font(.system(size: 4))
+                                        .accessibilityIdentifier("dbg-scroll-geometry")
+                                }
                                 .antigravitySoftTopScrollEdge(fadeHeight: 24)
                                 .scrollBounceBehavior(.always, axes: .vertical)
                                 .scrollDismissesKeyboard(.interactively)
