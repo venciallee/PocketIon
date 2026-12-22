@@ -1052,6 +1052,7 @@ public struct ContextCandidateItem: Codable, Sendable, Equatable, Identifiable {
     public var isSelected: Bool
     public var targetUri: String?
     public var isRecent: Bool
+    public var arrivedLate: Bool
 
     public init(
         id: String,
@@ -1062,7 +1063,8 @@ public struct ContextCandidateItem: Codable, Sendable, Equatable, Identifiable {
         isActionTrigger: Bool = false,
         isSelected: Bool = false,
         targetUri: String? = nil,
-        isRecent: Bool = false
+        isRecent: Bool = false,
+        arrivedLate: Bool = false
     ) {
         self.id = id
         self.category = category
@@ -1073,6 +1075,7 @@ public struct ContextCandidateItem: Codable, Sendable, Equatable, Identifiable {
         self.isSelected = isSelected
         self.targetUri = targetUri
         self.isRecent = isRecent
+        self.arrivedLate = arrivedLate
     }
 
     public var attachmentKind: ComposerAttachmentChip.Kind {

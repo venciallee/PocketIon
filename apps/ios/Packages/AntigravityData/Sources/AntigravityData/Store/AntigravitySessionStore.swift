@@ -1771,6 +1771,11 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var summaryRevisionByHostKey: [String: Int64] = [:]
     @ObservationIgnored internal var confirmedSyncedAtByHostKey: [String: Date] = [:]
     @ObservationIgnored internal var cachedSlashCommandsByHostId: [String: [SlashCommandItem]] = [:]
+    /// Host + workspace whose `/` list the user opened last; background refreshes of other scopes never replace it.
+    @ObservationIgnored internal var slashMenuScopeKey: String? = nil
+    @ObservationIgnored internal var slashRefreshFlights: [SlashRefreshFlight] = []
+    /// Scopes whose full `/` catalog was loaded since sign-in.
+    @ObservationIgnored internal var loadedSlashScopeKeys: Set<String> = []
     @ObservationIgnored internal var activeRefreshCount: Int = 0
     @ObservationIgnored internal var locallyViewedAtByCascadeId: [String: Date] = [:]
     internal var optimisticActiveUntilByCascadeId: [String: Date] = [:]
