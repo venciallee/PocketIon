@@ -240,7 +240,7 @@ fun SlashMenuOverlayScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(start = 12.dp, end = 12.dp, bottom = 196.dp)
+                .padding(start = 16.dp, end = 16.dp, bottom = 196.dp)
                 .fillMaxWidth()
                 .testTag("slash-menu-card"),
             cornerRadius = style.radii.lg16,

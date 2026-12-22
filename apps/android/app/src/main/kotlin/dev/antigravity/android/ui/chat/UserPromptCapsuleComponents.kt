@@ -262,8 +262,9 @@ internal fun UserPromptInlineText(
     val textMeasurer = rememberTextMeasurer()
 
     val bodyStyle = MaterialTheme.typography.bodyLarge.copy(
-        fontSize = 15.5.sp,
-        lineHeight = 26.sp,
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
+        lineHeightStyle = ChatWholeLines,
     )
     val slashTextStyle = MaterialTheme.typography.labelMedium.copy(
         fontSize = 12.5.sp,
@@ -271,7 +272,7 @@ internal fun UserPromptInlineText(
         lineHeight = 16.sp,
     )
     val mentionTextStyle = MaterialTheme.typography.bodyMedium.copy(
-        fontSize = 14.5.sp,
+        fontSize = 15.sp,
         fontWeight = FontWeight.Medium,
         lineHeight = 20.sp,
     )
@@ -452,20 +453,14 @@ internal fun UserPromptBubbleTextContent(
             } else {
                 Text(
                     text = trimmedText,
-                    style = style.typography.body.copy(
-                        fontSize = 15.sp,
-                        lineHeight = 22.sp,
-                    ),
+                    style = style.typography.bodyLarge.copy(lineHeightStyle = ChatWholeLines),
                     color = resolvedTextColor,
                 )
             }
         } else if (attachments.isEmpty() && !fallbackLabel.isNullOrBlank()) {
             Text(
                 text = fallbackLabel,
-                style = style.typography.body.copy(
-                    fontSize = 15.sp,
-                    lineHeight = 22.sp,
-                ),
+                style = style.typography.bodyLarge.copy(lineHeightStyle = ChatWholeLines),
                 color = resolvedTextColor,
             )
         }
