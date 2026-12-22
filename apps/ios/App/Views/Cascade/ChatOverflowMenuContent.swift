@@ -1,12 +1,10 @@
 import SwiftUI
 import AntigravityData
 
-/// Values behind one rendering of the chat `•••` menu: what it shows and what its actions apply to.
+/// Values behind one rendering of the chat `•••` menu. A change to any of them replaces an open menu.
 struct ChatOverflowMenuSnapshot: Equatable {
     let cascadeId: String
-    let isPinned: Bool
     let isArchived: Bool
-    let forkStepIndex: Int?
     let groups: [ConversationMenuGroup]
     let isChinese: Bool
 }
