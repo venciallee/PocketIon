@@ -348,6 +348,17 @@ public final class WatchConnectivityBridge: NSObject {
                 self.pushSnapshotNow(from: store, force: true)
             }
             return WatchCommandAck(accepted: true, updatedSnapshot: immediateSnapshot)
+
+        case .fetchSessionDetail:
+            guard let cascadeId = command.cascadeId, !cascadeId.isEmpty else {
+                return WatchCommandAck(accepted: false, reason: "Missing session id")
+            }
+            let detail = WatchCompanionProjector.projectSessionDetail(cascadeId: cascadeId, from: store)
+            return WatchCommandAck(
+                accepted: detail != nil,
+                reason: detail == nil ? "Session unavailable" : nil,
+                sessionDetail: detail
+            )
         }
 
         // Push updated state back to Apple Watch immediately after applying mutation.
@@ -356,6 +367,35 @@ public final class WatchConnectivityBridge: NSObject {
         lastPushedSnapshot = nil
         pushSnapshotNow(from: store, force: true, prebuiltSnapshot: updatedSnapshot)
         return WatchCommandAck(accepted: true, updatedSnapshot: updatedSnapshot)
+    }
+
+    /// Async entry point used by live `WCSession` `replyHandler` calls so on-demand session detail fetches
+    /// can hydrate bounded step history from disk or the origin host before replying to Apple Watch.
+    public func handleIncomingCommandAsync(
+        _ command: WatchRemoteCommand,
+        deliveredViaQueuedTransfer: Bool = false,
+        now: Date = Date()
+    ) async -> WatchCommandAck {
+        if command.kind == .fetchSessionDetail {
+            guard let store = attachedStore else {
+                return WatchCommandAck(accepted: false, reason: "PocketIon is not ready")
+            }
+            guard let cascadeId = command.cascadeId, !cascadeId.isEmpty else {
+                return WatchCommandAck(accepted: false, reason: "Missing session id")
+            }
+            await store.hydrateStepsForWatchDetail(cascadeId: cascadeId)
+            let detail = WatchCompanionProjector.projectSessionDetail(cascadeId: cascadeId, from: store)
+            return WatchCommandAck(
+                accepted: detail != nil,
+                reason: detail == nil ? "Session unavailable" : nil,
+                sessionDetail: detail
+            )
+        }
+        return handleIncomingCommand(
+            command,
+            deliveredViaQueuedTransfer: deliveredViaQueuedTransfer,
+            now: now
+        )
     }
 
     private func applyDeviceSelection(_ deviceId: String?, in store: AntigravitySessionStore) {
@@ -483,7 +523,7 @@ extension WatchConnectivityBridge: WCSessionDelegate {
         if let command {
             let replyBox = WatchReplyHandlerBox(replyHandler)
             Task { @MainActor in
-                let ack = WatchConnectivityBridge.shared.handleIncomingCommand(
+                let ack = await WatchConnectivityBridge.shared.handleIncomingCommandAsync(
                     command,
                     deliveredViaQueuedTransfer: false
                 )

@@ -140,6 +140,34 @@ private struct WatchChatStreamContentView: View {
 
                         if let approval = activePendingApproval {
                             approvalSummaryWords(approval)
+                        } else if renderedMessages.isEmpty {
+                            if store.isLoadingSessionDetail(for: session.cascadeId) {
+                                HStack(spacing: WatchMetrics.pair) {
+                                    ProgressView()
+                                        .tint(WatchTheme.soft)
+                                    Text("Loading messages…")
+                                        .watchFont(.glance)
+                                        .foregroundStyle(WatchTheme.soft)
+                                }
+                                .accessibilityIdentifier("watch.chat.loadingDetail")
+                            } else if !session.hasHydratedDetails {
+                                if !store.isPhoneReachable {
+                                    Text("Bring iPhone nearby to load messages")
+                                        .watchFont(.glance)
+                                        .foregroundStyle(WatchTheme.soft)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                } else {
+                                    Button {
+                                        store.requestSessionDetailIfNeeded(for: session.cascadeId, force: true)
+                                    } label: {
+                                        Text("Tap to load messages")
+                                            .watchFont(.glance, weight: .semibold)
+                                            .foregroundStyle(WatchTheme.blue)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("watch.chat.retryDetail")
+                                }
+                            }
                         } else {
                             ForEach(renderedMessages) { message in
                                 messageRow(message)
@@ -187,6 +215,12 @@ private struct WatchChatStreamContentView: View {
         )
         .onAppear {
             store.advertiseHandoff(cascadeId: session.cascadeId, target: .chat)
+            store.requestSessionDetailIfNeeded(for: session.cascadeId)
+        }
+        .onChange(of: store.isPhoneReachable) { _, reachable in
+            if reachable {
+                store.requestSessionDetailIfNeeded(for: session.cascadeId)
+            }
         }
     }
 

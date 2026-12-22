@@ -7337,4 +7337,122 @@ extension AntigravitySessionStore {
             settledEmptyTitleCascadeIds.insert(cascadeId)
         }
     }
+
+    /// Hydrates a bounded tail slice of steps for `cascadeId` on demand for Apple Watch without
+    /// mutating iPhone's `activeCascadeId` or foreground loading indicators.
+    public func hydrateStepsForWatchDetail(cascadeId: String) async {
+        guard !cascadeId.isEmpty,
+              let summary = summaries.first(where: { $0.cascadeId == cascadeId }),
+              !summary.isArchived else {
+            return
+        }
+        let expectedGeneration = hostSwitchGeneration
+        let existingInMem = stepsByCascadeId[cascadeId] ?? []
+        if !existingInMem.isEmpty
+            && (summary.stepCount <= 0 || CascadeStep.coveredStepExtent(in: existingInMem) >= summary.stepCount) {
+            return
+        }
+
+        if existingInMem.isEmpty {
+            let diskCached = await projectionStore.loadProjectedSteps(cascadeId: cascadeId)
+            guard !Task.isCancelled, hostSwitchGeneration == expectedGeneration else { return }
+            if !diskCached.isEmpty {
+                if confirmedServerStepsByCascadeId[cascadeId] == nil {
+                    confirmedServerStepsByCascadeId[cascadeId] = diskCached.filter { !$0.isQueuedInOutbox }
+                }
+                if (stepsByCascadeId[cascadeId] ?? []).isEmpty {
+                    stepsByCascadeId[cascadeId] = diskCached
+                    harvestEmbedResources(from: diskCached)
+                }
+                if summary.stepCount <= 0 || CascadeStep.coveredStepExtent(in: diskCached) >= summary.stepCount {
+                    return
+                }
+            }
+        }
+
+        guard !isVerificationMode,
+              hasPairedBackend,
+              isDeviceNetworkReachable,
+              !isNetworkingSuspended,
+              isSummaryHostOnline(summary) else {
+            return
+        }
+
+        let summaryIsCloud = summary.isCloud
+            || AntigravityCloudDetector.isCloudWorkspaceURI(summary.workspaceUri, cascadeId: cascadeId)
+        let knownStepCount = summary.stepCount
+        let originUuid = summary.originInstanceUuid
+        let baselineSteps = confirmedServerSteps(for: cascadeId)
+        let tailWindow = 20
+
+        let remoteSteps: [CascadeStep]
+        do {
+            if let engineRef = kmpEngine {
+                remoteSteps = try await engineRef.preloadSteps(
+                    cascadeId: cascadeId,
+                    knownStepCount: knownStepCount,
+                    isCloud: summaryIsCloud,
+                    instanceUuidOverride: originUuid,
+                    requireRemoteRefresh: true
+                )
+            } else if let clientRef = rpcClient {
+                if !summaryIsCloud && knownStepCount > tailWindow {
+                    let startIdx = max(0, knownStepCount - tailWindow)
+                    remoteSteps = try await clientRef.fetchBoundedHistoryPage(
+                        cascadeId: cascadeId,
+                        startIndex: startIdx,
+                        endIndexExclusive: knownStepCount,
+                        knownStepCount: knownStepCount,
+                        isCloud: false,
+                        instanceUuidOverride: originUuid
+                    )
+                } else {
+                    remoteSteps = try await clientRef.fetchAllTrajectorySteps(
+                        cascadeId: cascadeId,
+                        knownStepCount: knownStepCount,
+                        isCloud: summaryIsCloud,
+                        instanceUuidOverride: originUuid,
+                        existingSteps: baselineSteps,
+                        isBackgroundPreload: false,
+                        preferTailOnly: true
+                    )
+                }
+            } else {
+                remoteSteps = []
+            }
+        } catch {
+            return
+        }
+
+        guard !Task.isCancelled, hostSwitchGeneration == expectedGeneration, !remoteSteps.isEmpty else {
+            return
+        }
+        let serverOnly = MessageEchoReconciler.extractConfirmedServerSteps(remoteSteps)
+        let source: StepMergeSource = (serverOnly.first?.stepIndex ?? 0) == 0 ? .fullSnapshot : .tailPage
+        let confirmedRemote = MessageEchoReconciler.mergeServerSteps(
+            existingConfirmed: confirmedServerSteps(for: cascadeId),
+            incomingSteps: serverOnly,
+            source: source,
+            isSnapshotComplete: source == .fullSnapshot
+        ).steps
+        confirmedServerStepsByCascadeId[cascadeId] = confirmedRemote
+        let mergedRemote = mergeRemoteStepsPreservingOptimisticTurn(
+            cascadeId: cascadeId,
+            remoteSteps: confirmedRemote,
+            source: source,
+            isSnapshotComplete: source == .fullSnapshot
+        )
+        locallyCreatedEmptyCascadeIds.remove(cascadeId)
+        if (stepsByCascadeId[cascadeId] ?? []) != mergedRemote {
+            stepsByCascadeId[cascadeId] = mergedRemote
+            harvestEmbedResources(from: mergedRemote)
+            markStepsPersistedToDisk(mergedRemote, for: cascadeId)
+            enqueueSerializedStepsPersist(
+                mergedRemote,
+                for: cascadeId,
+                contentRevision: stepContentRevisionByCascadeId[cascadeId]
+            )
+        }
+        applyHydratedMetadataIfNeeded(cascadeId: cascadeId, steps: mergedRemote, persist: true)
+    }
 }

@@ -96,6 +96,7 @@ public final class WatchAppStore {
     public var acceptedChangesCascadeIds: Set<String> = []
     public var proceededArtifactIds: Set<String> = []
     public var isAuthorizingApproval: Bool = false
+    public var loadingDetailCascadeIds: Set<String> = []
 
     // MARK: - Path A Voice Engine
     public let voiceEngine = WatchVoiceEngine()
@@ -109,6 +110,8 @@ public final class WatchAppStore {
     private var refreshRetryTask: Task<Void, Never>?
     private var lastAutoRefreshAt: Date = .distantPast
     private var activeVoiceCapturePurpose: WatchVoiceCapturePurpose = .dictatePrompt
+    private var detailFetchGenerationByCascadeId: [String: UInt64] = [:]
+    private var deviceSwitchGeneration: UInt64 = 0
     #if canImport(WatchConnectivity) && os(watchOS)
     private var sessionDelegateProxy: WatchSessionDelegateProxy?
     #endif
@@ -535,6 +538,48 @@ public final class WatchAppStore {
         displayedSessions.first(where: { $0.cascadeId == cascadeId })
     }
 
+    public func isLoadingSessionDetail(for cascadeId: String) -> Bool {
+        loadingDetailCascadeIds.contains(cascadeId)
+    }
+
+    /// Fetches full chat messages / artifact / diff details from iPhone on demand when the user opens
+    /// a lightweight historical session row whose details were omitted from the main snapshot.
+    public func requestSessionDetailIfNeeded(for cascadeId: String, force: Bool = false) {
+        guard !isVerificationMode, !cascadeId.isEmpty else { return }
+        guard let existing = snapshot.sessions.first(where: { $0.cascadeId == cascadeId }) else { return }
+        if !force && existing.hasHydratedDetails {
+            return
+        }
+        guard isPhoneReachable else { return }
+        guard !loadingDetailCascadeIds.contains(cascadeId) else { return }
+
+        let nextGen = (detailFetchGenerationByCascadeId[cascadeId] ?? 0) &+ 1
+        detailFetchGenerationByCascadeId[cascadeId] = nextGen
+        loadingDetailCascadeIds.insert(cascadeId)
+
+        let command = WatchRemoteCommand(kind: .fetchSessionDetail, cascadeId: cascadeId)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let ack = await self.sendLiveCommandWithReply(command)
+            guard self.detailFetchGenerationByCascadeId[cascadeId] == nextGen else { return }
+            self.loadingDetailCascadeIds.remove(cascadeId)
+            if let detail = ack.sessionDetail {
+                self.applyHydratedSessionDetail(detail)
+            }
+        }
+    }
+
+    /// Merges an on-demand hydrated `WatchSessionSnapshot` into `snapshot.sessions` in place.
+    public func applyHydratedSessionDetail(_ detail: WatchSessionSnapshot) {
+        guard let idx = snapshot.sessions.firstIndex(where: { $0.cascadeId == detail.cascadeId }) else {
+            return
+        }
+        var hydrated = detail
+        hydrated.hasHydratedDetails = true
+        snapshot.sessions[idx] = hydrated
+        persistCachedSnapshot()
+    }
+
     public var isVoiceNewTask: Bool {
         voiceTargetCascadeId == nil
     }
@@ -577,7 +622,21 @@ public final class WatchAppStore {
             snapshot.devices[idx].isSelected = (snapshot.devices[idx].id == device.id)
         }
         persistCachedSnapshot()
-        sendCommand(WatchRemoteCommand(kind: .selectDevice, deviceId: device.id))
+        let command = WatchRemoteCommand(kind: .selectDevice, deviceId: device.id)
+        if !isVerificationMode {
+            deviceSwitchGeneration &+= 1
+            let expectedGen = deviceSwitchGeneration
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let ack = await self.sendLiveCommandWithReply(command)
+                guard self.deviceSwitchGeneration == expectedGen else { return }
+                if let updated = ack.updatedSnapshot {
+                    self.applyReceivedSnapshot(updated)
+                }
+            }
+        } else {
+            sendCommand(command)
+        }
         if !navigationPath.isEmpty {
             navigationPath.removeLast()
         }
@@ -1526,13 +1585,16 @@ public final class WatchAppStore {
         guard !isVerificationMode else {
             return WatchCommandAck(accepted: true)
         }
+        let unreachableReason = command.kind.requiresLivePathOnly
+            ? "Needs iPhone to approve"
+            : "iPhone not connected"
         #if canImport(WatchConnectivity) && os(watchOS)
         guard WCSession.isSupported() else {
-            return WatchCommandAck(accepted: false, reason: "Needs iPhone to approve")
+            return WatchCommandAck(accepted: false, reason: unreachableReason)
         }
         let session = WCSession.default
         guard session.activationState == .activated, session.isReachable else {
-            return WatchCommandAck(accepted: false, reason: "Needs iPhone to approve")
+            return WatchCommandAck(accepted: false, reason: unreachableReason)
         }
         guard let data = WatchConnectivityCodec.encodeCommand(command) else {
             return WatchCommandAck(accepted: false, reason: "Not sent · Try again")
@@ -1551,7 +1613,7 @@ public final class WatchAppStore {
             )
         }
         #else
-        return WatchCommandAck(accepted: false, reason: "Needs iPhone to approve")
+        return WatchCommandAck(accepted: false, reason: unreachableReason)
         #endif
     }
 
@@ -1594,19 +1656,53 @@ public final class WatchAppStore {
 
     fileprivate func applyReceivedSnapshot(_ nextSnapshot: WatchCompanionSnapshot) {
         guard !isVerificationMode else { return }
-        let previousById = Dictionary(uniqueKeysWithValues: snapshot.sessions.map { ($0.cascadeId, $0.status) })
+        let previousById = Dictionary(uniqueKeysWithValues: snapshot.sessions.map { ($0.cascadeId, $0) })
         let hadPriorSync = hasSyncedFromPhone
+        let viewedChatCascadeIds: Set<String> = Set(navigationPath.compactMap { route in
+            switch route {
+            case .chat(let cid), .artifact(let cid), .changes(let cid): return cid
+            case .devices: return nil
+            }
+        })
+
+        var mergedSnapshot = nextSnapshot
+        var refreshViewedCascadeIds: [String] = []
+        for idx in mergedSnapshot.sessions.indices {
+            let incoming = mergedSnapshot.sessions[idx]
+            guard !incoming.hasHydratedDetails,
+                  let previous = previousById[incoming.cascadeId],
+                  previous.hasHydratedDetails else {
+                continue
+            }
+            // Preserve Watch-hydrated details across lightweight background pushes so the open
+            // chat screen never flashes blank; re-fetch if step/status advanced while viewing.
+            mergedSnapshot.sessions[idx].recentMessages = previous.recentMessages
+            mergedSnapshot.sessions[idx].artifactSummary = previous.artifactSummary
+            mergedSnapshot.sessions[idx].changes = previous.changes
+            let unchangedProgress = previous.status == incoming.status
+                && previous.currentStepIndex == incoming.currentStepIndex
+                && previous.totalSteps == incoming.totalSteps
+            if unchangedProgress {
+                mergedSnapshot.sessions[idx].hasHydratedDetails = true
+            } else if viewedChatCascadeIds.contains(incoming.cascadeId) {
+                refreshViewedCascadeIds.append(incoming.cascadeId)
+            }
+        }
 
         self.hasSyncedFromPhone = true
-        self.snapshot = nextSnapshot
-        reconcileQueuedMessages(against: nextSnapshot)
+        self.snapshot = mergedSnapshot
+        reconcileQueuedMessages(against: mergedSnapshot)
         sweepExpiredQueuedMessages()
         persistCachedSnapshot()
 
+        for cid in refreshViewedCascadeIds {
+            requestSessionDetailIfNeeded(for: cid, force: true)
+        }
+
         // Concise spoken feedback when a running session finishes or requests approval while Watch is foregrounded.
         if hadPriorSync && voiceEngine.phase == .idle && !isVoiceSheetPresented {
-            for updated in nextSnapshot.sessions {
-                let prior = previousById[updated.cascadeId]
+            for updated in mergedSnapshot.sessions {
+                let prior = previousById[updated.cascadeId]?.status
                 if prior == .running && (updated.status == .done || updated.status == .waitingApproval),
                    let summary = WatchSpokenSummaryFormatter.sessionUpdateSummary(for: updated) {
                     voiceEngine.speakSummary(summary, isVerificationMode: false)

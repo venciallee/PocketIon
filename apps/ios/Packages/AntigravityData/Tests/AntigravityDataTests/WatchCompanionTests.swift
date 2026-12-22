@@ -1389,4 +1389,262 @@ final class WatchCompanionTests: XCTestCase {
         XCTAssertNil(parsedLegacyNotif.hostName)
         XCTAssertFalse(parsedLegacyNotif.canAllowOnWatch)
     }
+
+    @MainActor
+    func testProjectorProjectsMoreThanTwelveSessionsWithLightweightTailAndOnDemandDetail() throws {
+        let store = AntigravitySessionStore.makeLiveStore()
+        let macHost = RemoteHostInstance(
+            instanceId: "mac-1",
+            hostname: "MacBook Pro",
+            version: "2.42.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/mac-1")!,
+            isOnline: true,
+            latencyMs: 18
+        )
+        store.hosts = [macHost]
+        store.activeHost = macHost
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.availableRelayInstances = [
+            RelayInstanceInfo(uuid: "mac-1", name: "MacBook Pro", status: .connected)
+        ]
+
+        let baseDate = Date(timeIntervalSince1970: 1_760_000_000)
+        var summaries: [CascadeSummary] = []
+        for idx in 0..<40 {
+            let cid = "cas-hist-\(idx)"
+            summaries.append(
+                CascadeSummary(
+                    cascadeId: cid,
+                    title: "Session \(idx)",
+                    projectSlug: "pocketion",
+                    workspaceUri: "file:///Users/dev/pocketion",
+                    branchName: "main",
+                    status: idx < 2 ? .inProgress : .done,
+                    stepCount: 4,
+                    currentStepIndex: 4,
+                    totalSteps: 4,
+                    updatedAt: baseDate.addingTimeInterval(Double(-idx * 60)),
+                    isCloud: false,
+                    originInstanceUuid: "mac-1",
+                    originHostName: "MacBook Pro"
+                )
+            )
+            store.stepsByCascadeId[cid] = [
+                CascadeStep(cascadeId: cid, stepIndex: 0, type: .userInput, status: .done, userInput: "User request \(idx)"),
+                CascadeStep(
+                    cascadeId: cid,
+                    stepIndex: 1,
+                    type: .plannerResponse,
+                    status: .done,
+                    plannerResponse: PlannerResponsePayload(response: "Completed response for session \(idx)")
+                )
+            ]
+        }
+        store.summaries = summaries
+
+        let projected = WatchCompanionProjector.project(from: store)
+        XCTAssertEqual(projected.sessions.count, 40, "Watch projector must not truncate at 12 sessions")
+
+        // First `defaultPreloadedDetailCount` rows carry inline hydrated messages; tail rows stay lightweight.
+        XCTAssertTrue(projected.sessions[0].hasHydratedDetails)
+        XCTAssertFalse(projected.sessions[0].recentMessages.isEmpty)
+        XCTAssertTrue(projected.sessions[5].hasHydratedDetails)
+        XCTAssertFalse(projected.sessions[5].recentMessages.isEmpty)
+
+        let tailSession = try XCTUnwrap(projected.sessions.first(where: { $0.cascadeId == "cas-hist-35" }))
+        XCTAssertFalse(tailSession.hasHydratedDetails)
+        XCTAssertTrue(tailSession.recentMessages.isEmpty)
+
+        // All 40 sessions pack cleanly under the 48 KB WCSession wire cap without dropping any row.
+        let packed = try XCTUnwrap(WatchConnectivityCodec.compactSnapshotForWire(projected))
+        XCTAssertLessThanOrEqual(packed.data.count, WatchConnectivityCodec.maxWirePayloadBytes)
+        XCTAssertEqual(packed.snapshot.sessions.count, 40)
+
+        // On-demand detail projection hydrates full messages and round-trips inside WatchCommandAck.
+        let detail = try XCTUnwrap(WatchCompanionProjector.projectSessionDetail(cascadeId: "cas-hist-35", from: store))
+        XCTAssertTrue(detail.hasHydratedDetails)
+        XCTAssertEqual(detail.recentMessages.count, 2)
+        XCTAssertTrue(detail.recentMessages.last?.text.contains("Completed response for session 35") == true)
+
+        let ack = WatchCommandAck(accepted: true, sessionDetail: detail)
+        let encodedAck = WatchConnectivityCodec.encodeCommandAckPayload(ack)
+        let decodedAck = WatchConnectivityCodec.decodeCommandAckPayload(encodedAck)
+        XCTAssertTrue(decodedAck.accepted)
+        XCTAssertEqual(decodedAck.sessionDetail?.cascadeId, "cas-hist-35")
+        XCTAssertEqual(decodedAck.sessionDetail?.hasHydratedDetails, true)
+        XCTAssertEqual(decodedAck.sessionDetail?.recentMessages.count, 2)
+    }
+
+    @MainActor
+    func testProjectorFiltersSessionsBySelectedHostScopeAndProvidesAllHostsOption() {
+        let store = AntigravitySessionStore.makeLiveStore()
+        let macBook = RemoteHostInstance(
+            instanceId: "mac-1",
+            hostname: "MacBook Pro",
+            version: "2.42.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/mac-1")!,
+            isOnline: true,
+            latencyMs: 20
+        )
+        let macStudio = RemoteHostInstance(
+            instanceId: "studio-2",
+            hostname: "Mac Studio",
+            version: "2.42.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/studio-2")!,
+            isOnline: true,
+            latencyMs: 25
+        )
+        store.hosts = [macBook, macStudio]
+        store.activeHost = macBook
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isCloudOnline = true
+        store.isCloudReauthRequired = false
+        store.isDeviceNetworkReachable = true
+        store.availableRelayInstances = [
+            RelayInstanceInfo(uuid: "mac-1", name: "MacBook Pro", status: .connected),
+            RelayInstanceInfo(uuid: "studio-2", name: "Mac Studio", status: .connected)
+        ]
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: "cas-mbp",
+                title: "MacBook task",
+                projectSlug: "svc",
+                workspaceUri: "file:///Users/dev/svc",
+                branchName: "main",
+                status: .inProgress,
+                stepCount: 3,
+                currentStepIndex: 2,
+                totalSteps: 5,
+                isCloud: false,
+                originInstanceUuid: "mac-1",
+                originHostName: "MacBook Pro"
+            ),
+            CascadeSummary(
+                cascadeId: "cas-studio",
+                title: "Studio task",
+                projectSlug: "ml",
+                workspaceUri: "file:///Users/dev/ml",
+                branchName: "main",
+                status: .done,
+                stepCount: 4,
+                currentStepIndex: 4,
+                totalSteps: 4,
+                isCloud: false,
+                originInstanceUuid: "studio-2",
+                originHostName: "Mac Studio"
+            ),
+            CascadeSummary(
+                cascadeId: "cas-cloud",
+                title: "Cloud task",
+                projectSlug: "web",
+                workspaceUri: "file:///cloud/web",
+                branchName: "main",
+                status: .inProgress,
+                stepCount: 2,
+                currentStepIndex: 1,
+                totalSteps: 3,
+                isCloud: true
+            )
+        ]
+
+        // 1. All hosts scope -> All hosts row is first & selected, all 3 sessions appear with host prefixes.
+        store.selectHostScope(.allHosts)
+        let allSnap = WatchCompanionProjector.project(from: store)
+        XCTAssertEqual(allSnap.activeDeviceId, "all")
+        XCTAssertEqual(allSnap.activeDeviceKind, .allHosts)
+        XCTAssertEqual(allSnap.devices.first?.id, "all")
+        XCTAssertEqual(allSnap.devices.first?.isSelected, true)
+        XCTAssertEqual(allSnap.devices.filter(\.isSelected).count, 1)
+        XCTAssertEqual(Set(allSnap.sessions.map(\.cascadeId)), Set(["cas-mbp", "cas-studio", "cas-cloud"]))
+        XCTAssertTrue(allSnap.sessions.first(where: { $0.cascadeId == "cas-mbp" })?.statusSubtitle.hasPrefix("MacBook Pro · ") == true)
+
+        // 2. Specific local host scope -> only that host's sessions appear, without redundant host prefix.
+        store.selectHostScope(.localHost(id: "mac-1", name: "MacBook Pro"))
+        let mbpSnap = WatchCompanionProjector.project(from: store)
+        XCTAssertEqual(mbpSnap.activeDeviceId, "mac-1")
+        XCTAssertEqual(mbpSnap.activeDeviceKind, .laptop)
+        XCTAssertEqual(mbpSnap.devices.first(where: { $0.id == "all" })?.isSelected, false)
+        XCTAssertEqual(mbpSnap.devices.first(where: { $0.id == "mac-1" })?.isSelected, true)
+        XCTAssertEqual(mbpSnap.sessions.map(\.cascadeId), ["cas-mbp"])
+        XCTAssertEqual(mbpSnap.sessions.first?.statusSubtitle, "2 of 5")
+
+        // 3. Cloud scope -> only Cloud sessions appear.
+        store.selectHostScope(.antigravityCloud)
+        let cloudSnap = WatchCompanionProjector.project(from: store)
+        XCTAssertEqual(cloudSnap.activeDeviceId, "cloud")
+        XCTAssertEqual(cloudSnap.activeDeviceKind, .cloud)
+        XCTAssertEqual(cloudSnap.sessions.map(\.cascadeId), ["cas-cloud"])
+
+        // 4. Single concrete host (no Cloud) -> no redundant All hosts entry.
+        store.hosts = [macBook]
+        store.isCloudOnline = false
+        store.activeHost = RemoteHostInstance(
+            instanceId: "mac-1",
+            hostname: "MacBook Pro",
+            version: "2.42.0",
+            channel: .directHost,
+            endpointURL: URL(string: "http://127.0.0.1:18443")!,
+            isOnline: true,
+            latencyMs: 2
+        )
+        store.summaries = [store.summaries[0]]
+        store.selectHostScope(.allHosts)
+        let singleHostSnap = WatchCompanionProjector.project(from: store)
+        XCTAssertFalse(singleHostSnap.devices.contains(where: { $0.kind == .allHosts }))
+        XCTAssertEqual(singleHostSnap.devices.count, 1)
+        XCTAssertEqual(singleHostSnap.activeDeviceId, "mac-1")
+    }
+
+    func testCompactSnapshotForWireBinarySearchPreservesMaximumLightweightRows() throws {
+        var sessions: [WatchSessionSnapshot] = []
+        for idx in 0..<260 {
+            sessions.append(
+                WatchSessionSnapshot(
+                    cascadeId: "cas-many-\(idx)",
+                    title: "Historical task #\(idx)",
+                    status: idx == 0 ? .running : .done,
+                    isCloud: false,
+                    currentStepIndex: 5,
+                    totalSteps: 5,
+                    statusSubtitle: idx == 0 ? "5 of 5" : "Done",
+                    hostName: "MacBook Pro",
+                    hostOnline: true,
+                    recentMessages: [],
+                    hasHydratedDetails: false
+                )
+            )
+        }
+        let giant = WatchCompanionSnapshot(
+            activeDeviceId: "mac-1",
+            activeDeviceName: "MacBook Pro",
+            activeDeviceKind: .laptop,
+            activeDeviceOnline: true,
+            phoneOnline: true,
+            devices: [
+                WatchDeviceSnapshot(id: "mac-1", name: "MacBook Pro", kind: .laptop, isOnline: true, runningCount: 1, isSelected: true)
+            ],
+            sessions: sessions
+        )
+
+        let packed = try XCTUnwrap(WatchConnectivityCodec.compactSnapshotForWire(giant))
+        XCTAssertLessThanOrEqual(packed.data.count, WatchConnectivityCodec.maxWirePayloadBytes)
+        XCTAssertGreaterThan(
+            packed.snapshot.sessions.count,
+            80,
+            "Binary search compaction should preserve maximum lightweight rows instead of dropping to 8"
+        )
+        XCTAssertEqual(packed.snapshot.sessions.first?.cascadeId, "cas-many-0")
+    }
+
+    func testFetchSessionDetailCommandClassification() {
+        XCTAssertFalse(WatchRemoteCommandKind.fetchSessionDetail.requiresWristUnlockApproval)
+        XCTAssertFalse(WatchRemoteCommandKind.fetchSessionDetail.requiresLivePathOnly)
+        XCTAssertFalse(WatchRemoteCommandKind.fetchSessionDetail.allowsOfflineQueueing)
+    }
 }
