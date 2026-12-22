@@ -4311,6 +4311,8 @@ fun CascadeChatScreen(
                     trailingEvidenceHeaderRendersLiveLine = trailingEvidenceHeaderRendersLiveLine,
                     hasFailedSend = chatState.lastFailedSendByCascadeId.containsKey(activeCascadeId),
                     hasQueuedOutbox = chatState.activeSteps.any { it.isQueuedInOutbox },
+                    hasRunningSubagents = activeSummary?.hasRunningSubagents == true,
+                    isBackgroundWorking = activeSummary?.isBackgroundWorking == true,
                 )
                 val hasTrailingLiveRunningLine = trailingLiveStatus != null
                 val hasTrailingQueuedBubbles = activeQueuedMessages.isNotEmpty() || activeUnsentSlots.isNotEmpty()
@@ -5919,6 +5921,10 @@ fun CascadeChatScreen(
                                         tr("Working…", "处理中…")
                                     }
                                 }
+                                CascadeDisplayItem.TrailingLiveStatusKind.SUBAGENTS_RUNNING ->
+                                    tr("Subagents running…", "子代理运行中…")
+                                CascadeDisplayItem.TrailingLiveStatusKind.BACKGROUND_WORKING ->
+                                    tr("Background tasks running…", "后台任务运行中…")
                             }
                             LiveTurnRunningLine(
                                 title = liveTitle,

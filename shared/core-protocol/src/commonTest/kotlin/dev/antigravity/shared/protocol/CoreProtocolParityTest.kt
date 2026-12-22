@@ -2327,6 +2327,40 @@ class CoreProtocolParityTest {
     }
 
     @Test
+    fun testDecodeInvokeSubagentJsonPayloadPopulatesSubagentStepAndEvidenceCount() {
+        val raw = kotlinx.serialization.json.Json.parseToJsonElement(
+            """
+            {
+              "type": "CORTEX_STEP_TYPE_INVOKE_SUBAGENT",
+              "status": "CORTEX_STEP_STATUS_DONE",
+              "invokeSubagent": {
+                "conversationId": "sub-conv-42",
+                "typeName": "research",
+                "role": "Codebase Auditor",
+                "model": "pro",
+                "prompt": "Audit synchronization merge invariants across shared modules."
+              }
+            }
+            """.trimIndent(),
+        )
+        val decoded = JsonStepAndSummaryDecoder.decodeJsonStep(raw, cascadeId = "cas-parent-sub", fallbackIndex = 12)
+        assertNotNull(decoded)
+        assertEquals(CortexStepType.SUBAGENT_INVOCATION, decoded.type)
+        assertTrue(decoded.hasRenderableChatContent)
+        val sub = assertNotNull(decoded.subagent)
+        assertEquals("sub-conv-42", sub.subagentId)
+        assertEquals("Codebase Auditor", sub.role)
+        assertEquals("research", sub.typeName)
+        assertEquals("pro", sub.modelLabel)
+        assertTrue(sub.summary.contains("Audit synchronization merge invariants"))
+
+        val items = dev.antigravity.shared.model.CascadeDisplayItem.buildDisplayItems(listOf(decoded))
+        val group = items.filterIsInstance<dev.antigravity.shared.model.CascadeDisplayItem.EvidenceGroup>().firstOrNull()
+        assertNotNull(group)
+        assertEquals(1, group.subagentsCount)
+    }
+
+    @Test
     fun testPermissionGrantStripsMcpPrefixAndCodecOmitsPersistGrantsForOnceScope() {
         val mcpStep = CascadeStep(
             cascadeId = "cas-mcp-scope",

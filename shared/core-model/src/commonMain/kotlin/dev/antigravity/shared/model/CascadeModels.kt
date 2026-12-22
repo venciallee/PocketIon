@@ -3062,6 +3062,8 @@ public sealed interface CascadeDisplayItem {
         WORKING,
         THINKING,
         FOCUS,
+        SUBAGENTS_RUNNING,
+        BACKGROUND_WORKING,
     }
 
     public data class TrailingLiveStatus(
@@ -3069,7 +3071,9 @@ public sealed interface CascadeDisplayItem {
         public val focusText: String? = null,
     ) {
         public val showsClock: Boolean
-            get() = kind != TrailingLiveStatusKind.SENDING
+            get() = kind != TrailingLiveStatusKind.SENDING &&
+                kind != TrailingLiveStatusKind.SUBAGENTS_RUNNING &&
+                kind != TrailingLiveStatusKind.BACKGROUND_WORKING
     }
 
     public data class EvidenceGroup(
@@ -3601,6 +3605,8 @@ public sealed interface CascadeDisplayItem {
             trailingEvidenceHeaderRendersLiveLine: Boolean = false,
             hasFailedSend: Boolean = false,
             hasQueuedOutbox: Boolean = false,
+            hasRunningSubagents: Boolean = false,
+            isBackgroundWorking: Boolean = false,
         ): TrailingLiveStatus? {
             if (isOfflineReconnecting ||
                 isTurnStopped ||
@@ -3648,6 +3654,12 @@ public sealed interface CascadeDisplayItem {
                 } else {
                     TrailingLiveStatus(kind = TrailingLiveStatusKind.WORKING)
                 }
+            }
+            if (!hasQueuedOutbox && hasRunningSubagents) {
+                return TrailingLiveStatus(kind = TrailingLiveStatusKind.SUBAGENTS_RUNNING)
+            }
+            if (!hasQueuedOutbox && isBackgroundWorking) {
+                return TrailingLiveStatus(kind = TrailingLiveStatusKind.BACKGROUND_WORKING)
             }
             return null
         }

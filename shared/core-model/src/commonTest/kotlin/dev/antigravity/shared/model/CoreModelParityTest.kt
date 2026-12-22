@@ -1822,6 +1822,44 @@ class CoreModelParityTest {
                 isOfflineReconnecting = false,
             ),
         )
+
+        // Subagents / background tasks running while parent conversation is IDLE show a dedicated
+        // trailing row (showsClock = false) without locking the composer into streaming mode.
+        val subagentsRunning = CascadeDisplayItem.resolveTrailingLiveStatus(
+            items = userOnlyItems,
+            steps = userOnlySteps,
+            isSending = false,
+            isCascadeStreaming = false,
+            isOfflineReconnecting = false,
+            hasRunningSubagents = true,
+            isBackgroundWorking = true,
+        )
+        assertEquals(CascadeDisplayItem.TrailingLiveStatusKind.SUBAGENTS_RUNNING, subagentsRunning?.kind)
+        assertFalse(subagentsRunning?.showsClock ?: true)
+
+        val backgroundWorking = CascadeDisplayItem.resolveTrailingLiveStatus(
+            items = userOnlyItems,
+            steps = userOnlySteps,
+            isSending = false,
+            isCascadeStreaming = false,
+            isOfflineReconnecting = false,
+            hasRunningSubagents = false,
+            isBackgroundWorking = true,
+        )
+        assertEquals(CascadeDisplayItem.TrailingLiveStatusKind.BACKGROUND_WORKING, backgroundWorking?.kind)
+        assertFalse(backgroundWorking?.showsClock ?: true)
+
+        assertNull(
+            CascadeDisplayItem.resolveTrailingLiveStatus(
+                items = userOnlyItems,
+                steps = userOnlySteps,
+                isSending = false,
+                isCascadeStreaming = false,
+                isOfflineReconnecting = false,
+                hasQueuedOutbox = true,
+                hasRunningSubagents = true,
+            ),
+        )
     }
 
     @Test

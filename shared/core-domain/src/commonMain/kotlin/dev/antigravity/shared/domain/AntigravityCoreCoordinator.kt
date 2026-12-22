@@ -5323,8 +5323,7 @@ public class AntigravityCoreCoordinator(
                         val existingStepsNow = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
                         val coveredExtentNow = CascadeStep.coveredStepExtent(existingStepsNow)
                         val knownStepsNow = maxOf(summary.stepCount, coveredExtentNow)
-                        val summaryActiveNow = summary.status == CortexStepStatus.IN_PROGRESS ||
-                            summary.status == CortexStepStatus.PENDING ||
+                        val summaryActiveNow = summary.isEffectivelyRunning ||
                             summary.status == CortexStepStatus.WAITING ||
                             summary.status == CortexStepStatus.BLOCKED
                         val optimisticActiveNow = (optimisticSendActiveUntilMsByCascadeId.value[cascadeId] ?: 0L) > currentTimeMillis()

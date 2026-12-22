@@ -1084,15 +1084,46 @@ extension AntigravityRPCClient {
         }
 
         var subagentPayload: SubagentPayload?
-        if let sub = (obj["subagentInvocation"] ?? obj["subagent"])?.objectValue {
+        if let sub = (obj["subagentInvocation"]
+            ?? obj["subagent"]
+            ?? obj["invokeSubagent"]
+            ?? obj["invoke_subagent"])?.objectValue {
+            let subSpec = (sub["subagentSpec"] ?? sub["subagent_spec"])?.objectValue
+            let subTypeName = nonEmptyString(sub["typeName"]?.stringValue)
+                ?? nonEmptyString(sub["type_name"]?.stringValue)
+                ?? nonEmptyString(subSpec?["typeName"]?.stringValue)
+                ?? nonEmptyString(subSpec?["type_name"]?.stringValue)
+                ?? "self"
+            let subRole = nonEmptyString(sub["role"]?.stringValue)
+                ?? nonEmptyString(subSpec?["role"]?.stringValue)
+                ?? nonEmptyString(sub["typeName"]?.stringValue)
+                ?? nonEmptyString(sub["type_name"]?.stringValue)
+                ?? "Subagent"
+            let subId = nonEmptyString(sub["subagentId"]?.stringValue)
+                ?? nonEmptyString(sub["subagent_id"]?.stringValue)
+                ?? nonEmptyString(sub["conversationId"]?.stringValue)
+                ?? nonEmptyString(sub["conversation_id"]?.stringValue)
+                ?? nonEmptyString(sub["trajectoryId"]?.stringValue)
+                ?? nonEmptyString(sub["trajectory_id"]?.stringValue)
+                ?? nonEmptyString(sub["cascadeId"]?.stringValue)
+                ?? nonEmptyString(sub["cascade_id"]?.stringValue)
+                ?? "sub-\(stepIndex)"
+            let fallbackPromptSummary = (nonEmptyString(sub["prompt"]?.stringValue)
+                ?? nonEmptyString(sub["task"]?.stringValue)
+                ?? nonEmptyString(sub["description"]?.stringValue)).map { String($0.prefix(240)) }
+            let subSummary = nonEmptyString(sub["summary"]?.stringValue) ?? fallbackPromptSummary ?? ""
             subagentPayload = SubagentPayload(
-                subagentId: nonEmptyString(sub["subagentId"]?.stringValue) ?? "sub-\(stepIndex)",
-                role: nonEmptyString(sub["role"]?.stringValue) ?? "Subagent",
-                typeName: nonEmptyString(sub["typeName"]?.stringValue) ?? "self",
-                modelLabel: nonEmptyString(sub["modelLabel"]?.stringValue) ?? "Gemini 4 Hydrogen",
+                subagentId: subId,
+                role: subRole,
+                typeName: subTypeName,
+                modelLabel: nonEmptyString(sub["modelLabel"]?.stringValue)
+                    ?? nonEmptyString(sub["model_label"]?.stringValue)
+                    ?? nonEmptyString(sub["model"]?.stringValue)
+                    ?? "Gemini 4 Hydrogen",
                 status: stepStatus,
-                summary: nonEmptyString(sub["summary"]?.stringValue) ?? "",
+                summary: subSummary,
                 waitingApprovalTitle: nonEmptyString(sub["waitingApprovalTitle"]?.stringValue)
+                    ?? nonEmptyString(sub["waiting_approval_title"]?.stringValue)
             )
             if stepType == .unspecified { stepType = .subagentInvocation }
         }
