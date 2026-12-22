@@ -1455,10 +1455,8 @@ public struct AgentsHomeViewController: View {
             && isCurrentHostOnline
             && rows.filter { !store.isWaitingConversationQuestionOnly($0) && !store.approvalNeedsCheck($0.cascadeId) }.count >= 1
         let showsApproveAll = section == .waiting && (canApprove || isBatchApproving)
-        let showsMarkAllRead = section == .unread && !rows.isEmpty
-        let hasBatchAction = showsApproveAll || showsMarkAllRead
         let headerChromeHeight: CGFloat = 68
-        let footerChromeHeight: CGFloat = hasBatchAction ? 68 : 0
+        let footerChromeHeight: CGFloat = showsApproveAll ? 68 : 0
         let estimatedContentHeight = listContentHeight > 0
             ? listContentHeight
             : CGFloat(max(rows.count, 1)) * 68 + 24
@@ -1497,7 +1495,7 @@ public struct AgentsHomeViewController: View {
                 }
                 .padding(.horizontal, PocketIonSpacing.s16)
                 .padding(.top, PocketIonSpacing.s4)
-                .padding(.bottom, hasBatchAction ? PocketIonSpacing.s12 : PocketIonSpacing.s20)
+                .padding(.bottom, showsApproveAll ? PocketIonSpacing.s12 : PocketIonSpacing.s20)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                     if height > 0 && abs(height - listContentHeight) > 1 { listContentHeight = height }
                 }
@@ -1517,19 +1515,6 @@ public struct AgentsHomeViewController: View {
                     triggerOneTapApproveAll(rows)
                 }
                 .disabled(isBatchApproving || !canApprove)
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.top, PocketIonSpacing.s8)
-                .padding(.bottom, PocketIonSpacing.s16)
-            } else if showsMarkAllRead {
-                PocketIonCapsuleButton(
-                    lang.t("Mark all read", "全部标为已读"),
-                    role: .secondary,
-                    size: .regular,
-                    isFullWidth: true,
-                    accessibilityIdentifier: "btn-mark-all-read-sheet"
-                ) {
-                    store.markHomeUnreadAsReadWithUndo(rows)
-                }
                 .padding(.horizontal, PocketIonSpacing.s16)
                 .padding(.top, PocketIonSpacing.s8)
                 .padding(.bottom, PocketIonSpacing.s16)
