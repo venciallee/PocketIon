@@ -614,7 +614,8 @@ public struct CascadeChatViewController: View {
         guard !isStaticESDDFixtureView else {
             return "chat-bottom-anchor"
         }
-        if let lastItem = store.displayItems.last {
+        let drawnItems = store.timelineDisplayItems
+        if let lastItem = drawnItems.last {
             if case .evidenceGroup(let groupId, let steps, let metadata) = lastItem {
                 if store.expandedEvidenceGroupIds.contains(groupId),
                    let lastVisibleStep = steps.last(where: \.hasVisibleEvidenceRowContent) {
@@ -622,7 +623,7 @@ public struct CascadeChatViewController: View {
                 }
                 let hasPlan = metadata.stepPlan.map { !$0.steps.isEmpty } ?? false
                 if store.isCascadeStreaming && steps.isEmpty && !hasPlan {
-                    return store.displayItems.dropLast().last?.id ?? "chat-bottom-anchor"
+                    return drawnItems.dropLast().last?.id ?? "chat-bottom-anchor"
                 }
             }
             return lastItem.id
@@ -861,10 +862,12 @@ public struct CascadeChatViewController: View {
         }
 
         if shouldPrepOffMain {
-            let itemsSlice = Array(store.displayItems[expanded.hiddenPrefixCount..<min(currentHiddenPrefixCount, store.displayItems.count)])
+            let drawnItems = store.timelineDisplayItems
+            let sliceStart = min(expanded.hiddenPrefixCount, drawnItems.count)
+            let itemsSlice = Array(drawnItems[sliceStart..<max(sliceStart, min(currentHiddenPrefixCount, drawnItems.count))])
             let expandedGroups = store.expandedEvidenceGroupIds
             let extraStepsByGroup = store.additionalEvidenceStepsByGroup
-            let trailingId = CascadeDisplayItem.effectiveTrailingWorkItemId(in: store.displayItems)
+            let trailingId = CascadeDisplayItem.effectiveTrailingWorkItemId(in: drawnItems)
             scrollBookkeeping.localPagePrepTask = Task { @MainActor in
                 // Pre-warm flattened row metadata off-main before committing window expansion.
                 _ = await Task.detached(priority: .userInitiated) {
@@ -1227,7 +1230,7 @@ public struct CascadeChatViewController: View {
                 hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
             )
             let localMetrics = LocalDisplayWindowMetrics(
-                totalLocalDisplayItemCount: store.displayItems.count,
+                totalLocalDisplayItemCount: store.timelineDisplayItems.count,
                 hiddenLocalPrefixItemCount: hiddenPrefixCount,
                 estimatedHiddenPrefixHeightPts: Double(hiddenPrefixCount) * ChatHistoryPagingConstants.defaultEstimatedDisplayItemHeightPts
             )
@@ -1556,7 +1559,6 @@ public struct CascadeChatViewController: View {
     #if canImport(UIKit)
     private func buildLiveTimelineEntries(
         renderedRows: [CascadeTimelineRow],
-        firstRenderedRowId: String?,
         activePendingWaitingStep: CascadeStep?,
         isTurnWaitingForApproval: Bool,
         allDisplayItemCount: Int,
@@ -1591,7 +1593,27 @@ public struct CascadeChatViewController: View {
             }
         }
         var entries: [ChatTimelineEntry] = []
-        entries.reserveCapacity(renderedRows.count + inlineSubagentWaitings.count + 3)
+        entries.reserveCapacity(renderedRows.count + inlineSubagentWaitings.count + 6)
+
+        // What follows the messages, known first: a reply that ends the conversation keeps the space under its actions
+        // that the live line had, so the end of a turn changes no heights below the answer.
+        let summaryBackgroundCount = store.activeSummary?.effectiveRunningBackgroundTaskCount ?? 0
+        let probedBackgroundCount = backgroundOwner == store.activeCascadeId ? backgroundCount : 0
+        let effectiveBackgroundCount = max(summaryBackgroundCount, probedBackgroundCount)
+        let trailingLiveEntry = resolvedTrailingLiveRunningEntry(
+            renderedRows: renderedRows,
+            isHeaderOffline: isHeaderOffline,
+            hasBackgroundTasksLine: effectiveBackgroundCount > 0
+        )
+        let queuedInlineSlots = isStaticESDDFixtureView ? [] : mappedQueuedInlineSlots()
+        let showsOfflineLine = (isHeaderOffline || (reconnectingReadSince != nil && reconnectingReadSince == activeReadTimeout && store.activeFailedSend == nil))
+            && activePendingDraft == nil && !isStaticESDDFixtureView
+        let endsWithMessages = subagentWaitings.isEmpty
+            && trailingLiveEntry == nil
+            && queuedInlineSlots.isEmpty
+            && !showsOfflineLine
+            && effectiveBackgroundCount == 0
+        var spacing = ChatRowSpacingPolicy()
         let firstStepIdx = store.activeSteps.first?.stepIndex ?? 0
         if !renderedRows.isEmpty {
             // Persistent constant-ID, constant-height (`44pt`) top status slot:
@@ -1606,12 +1628,24 @@ public struct CascadeChatViewController: View {
                 )
             )
         }
-        for row in renderedRows {
-            let isFirstRow = (row.id == firstRenderedRowId)
+        let latestReplyStepId = latestAssistantReplyStepId
+        for (rowIndex, row) in renderedRows.enumerated() {
+            let showsActions = endsWithReplyActions(
+                row,
+                latestReplyStepId: latestReplyStepId,
+                eligibleStepIds: assistantFooterEligibleStepIds
+            )
+            let spaceAbove = spacing.gap(above: row, showsActions: showsActions)
             switch row {
             case .singleStep(let step, let isTrailingItem):
                 let showFooter = assistantFooterEligibleStepIds.contains(step.id)
-                let isLatestReply = step.id == latestAssistantReplyStepId
+                let isLatestReply = step.id == latestReplyStepId
+                let gap = ChatRowGap(
+                    top: spaceAbove,
+                    bottom: showsActions && endsWithMessages && rowIndex == renderedRows.count - 1
+                        ? ChatRowSpacingPolicy.lineBottom
+                        : 0
+                )
                 let isHistoricalFork = showFooter && isLatestReply && step.stepIndex < latestConversationalStepIndex
                 let isLastUserStepForFailedMatch = store.activeFailedSend != nil
                     && step.type == .userInput
@@ -1633,7 +1667,7 @@ public struct CascadeChatViewController: View {
                     .singleStep(
                         step: step,
                         isTrailingItem: isTrailingItem,
-                        isFirstRow: isFirstRow,
+                        gap: gap,
                         feedback: store.feedbackKind(for: step),
                         isTargetHostOnline: rowTargetHostOnline,
                         isCloudConversation: isActiveSessionCloud,
@@ -1671,13 +1705,24 @@ public struct CascadeChatViewController: View {
                         ),
                         isExpanded: isExpanded,
                         isTrailingItem: isTrailingItem,
-                        isFirstRow: isFirstRow,
                         isPlanExpanded: store.expandedStepPlanGroupIds.contains(groupId),
                         isActivelyStreamingTrailing: isActivelyStreamingTrailing
                     )
                 )
             case .toolGroup(let key, let summary, let expanded, let position):
                 entries.append(.toolGroup(key, summary, expanded, position))
+            case .evidenceNoteRow(let groupId, let step, let position):
+                entries.append(.evidenceNoteRow(groupId: groupId, step: step, position: position))
+            case .evidenceWorkRow(let groupId, let key, let summary, let expanded, let position):
+                entries.append(
+                    .evidenceWorkRow(
+                        groupId: groupId,
+                        key: key,
+                        summary: summary,
+                        expanded: expanded,
+                        position: position
+                    )
+                )
             case .evidenceStepRow(let groupId, let step, let position, let isLiveTail):
                 entries.append(
                     .evidenceStepRow(
@@ -1720,21 +1765,13 @@ public struct CascadeChatViewController: View {
             for subStep in inlineSubagentWaitings {
                 entries.append(.subagentWaiting(subStep))
             }
+            spacing.passBlock()
         }
-        if let trailingLiveEntry = resolvedTrailingLiveRunningEntry(
-            renderedRows: renderedRows,
-            isHeaderOffline: isHeaderOffline
-        ) {
+        if let trailingLiveEntry {
             entries.append(trailingLiveEntry)
+            spacing.passLine()
         }
-        let summaryBackgroundCount = store.activeSummary?.effectiveRunningBackgroundTaskCount ?? 0
-        let probedBackgroundCount = backgroundOwner == store.activeCascadeId ? backgroundCount : 0
-        let effectiveBackgroundCount = max(summaryBackgroundCount, probedBackgroundCount)
-        if effectiveBackgroundCount > 0 {
-            entries.append(.backgroundSummary(effectiveBackgroundCount))
-        }
-        let queuedInlineSlots = mappedQueuedInlineSlots()
-        if !queuedInlineSlots.isEmpty && !isStaticESDDFixtureView {
+        if !queuedInlineSlots.isEmpty {
             let captionState: QueuedInlineCaptionState = {
                 if store.isEditingQueuedMessage { return .editingInPlace }
                 if isHeaderOffline { return .offline(hostName: activeHostDisplayName) }
@@ -1744,12 +1781,12 @@ public struct CascadeChatViewController: View {
                 .queuedInlineSection(
                     slots: queuedInlineSlots,
                     editingItemId: store.editingQueuedMessageId,
-                    captionState: captionState
+                    captionState: captionState,
+                    topSpacing: spacing.gapAboveQueuedMessages()
                 )
             )
         }
-        if (isHeaderOffline || (reconnectingReadSince != nil && reconnectingReadSince == activeReadTimeout && store.activeFailedSend == nil))
-            && activePendingDraft == nil && !isStaticESDDFixtureView {
+        if showsOfflineLine {
             entries.append(
                 .offlineReconnecting(
                     isNoInternet: store.hasPairedBackend && !store.isDeviceNetworkReachable,
@@ -1759,8 +1796,34 @@ public struct CascadeChatViewController: View {
                     isUncachedEmpty: !store.isBrandNewEmptyCascade(store.activeCascadeId) && store.activeSteps.isEmpty
                 )
             )
+            spacing.passBlock()
+        }
+        // Tasks that go on after the turn always sit last.
+        if effectiveBackgroundCount > 0 {
+            entries.append(.backgroundSummary(effectiveBackgroundCount, topSpacing: spacing.gapAboveTaskLine()))
         }
         return (entries, inlineSubagentWaitings.count)
+    }
+
+    /// The Copy / Fork / Good / Bad row is the last thing in this reply (`CascadeStepCellView` draws it on the same terms).
+    private func endsWithReplyActions(
+        _ row: CascadeTimelineRow,
+        latestReplyStepId: String?,
+        eligibleStepIds: Set<String>
+    ) -> Bool {
+        guard case .singleStep(let step, let isTrailingItem) = row,
+              step.id == latestReplyStepId, eligibleStepIds.contains(step.id),
+              shouldAnimateLive,
+              step.type == .plannerResponse || step.type == .notifyUser,
+              !step.showsStepError,
+              let reply = step.plannerResponse, !reply.response.isEmpty,
+              reply.referencedFiles.isEmpty, step.voiceSummary == nil else {
+            return false
+        }
+        let isActive = (step.status == .inProgress || step.status == .pending)
+            && isTrailingItem
+            && store.isCascadeStreamingForDisplay
+        return !isActive
     }
 
     private func computeTimelineRenderFingerprint(
@@ -1780,6 +1843,7 @@ public struct CascadeChatViewController: View {
     ) -> Int {
         var hasher = Hasher()
         hasher.combine(store.displayItemsRevisionByCascadeId[store.activeCascadeId] ?? 0)
+        hasher.combine(store.timelineFoldGeneration)
         hasher.combine(store.timelineInteractionRevision)
         hasher.combine(store.queuedMessages.count)
         hasher.combine(store.editingQueuedMessageId)
@@ -1847,7 +1911,7 @@ public struct CascadeChatViewController: View {
             case .evidenceLiveStatusRow, .evidenceWaitingRow, .trailingLiveRunning:
                 return true
             case .evidenceGroupHeader(
-                _, _, _, _, let currentStep, _, _, let isTrailing, _, _, let isActivelyStreamingTrailing
+                _, _, _, _, let currentStep, _, _, let isTrailing, _, let isActivelyStreamingTrailing
             ):
                 return isTrailing && isActivelyStreamingTrailing && currentStep != nil
             default:
@@ -1862,6 +1926,7 @@ public struct CascadeChatViewController: View {
             selectionGeneration: store.chatSelectionGeneration,
             entries: timelineEntries,
             renderFingerprint: timelineRenderFingerprint,
+            foldGeneration: store.timelineFoldGeneration,
             expandedEvidenceGroupCount: store.expandedEvidenceGroupIds.count,
             topContentInset: effectiveTopInset,
             canSupportPullToRefresh: pullToRefreshPolicy.canSupportPullToRefresh,
@@ -2029,7 +2094,7 @@ public struct CascadeChatViewController: View {
         case .singleStep(
             let step,
             let isTrailingItem,
-            let isFirstRow,
+            let gap,
             let currentFeedback,
             let isTargetHostOnline,
             let isCloudConversation,
@@ -2185,7 +2250,10 @@ public struct CascadeChatViewController: View {
                     stepCell
                 }
             }
-            .padding(.top, isFirstRow ? 0 : 9)
+            .padding(.top, gap.top)
+            .padding(.bottom, gap.bottom)
+            // A cell that draws nothing still needs a height, or self-sizing falls back to the estimate.
+            .frame(minHeight: 1)
         case .evidenceGroupHeader(
             let groupId,
             let stepCount,
@@ -2195,7 +2263,6 @@ public struct CascadeChatViewController: View {
             let resolvedOutcome,
             let isExpanded,
             let isTrailingItem,
-            let isFirstRow,
             let isPlanExpanded,
             let isActivelyStreamingTrailing
         ):
@@ -2216,9 +2283,11 @@ public struct CascadeChatViewController: View {
                 turnStartedAt: isTrailingItem ? store.activeTurnStartedAt : nil,
                 lang: lang,
                 onToggleExpanded: {
+                    scrollBookkeeping.timelineController?.holdTappedRow(groupId)
                     store.toggleEvidenceGroupExpanded(groupId: groupId)
                 },
                 onTogglePlanExpanded: {
+                    scrollBookkeeping.timelineController?.holdTappedRow(groupId)
                     store.toggleStepPlanExpanded(groupId: groupId)
                 },
                 onOpenPlanReview: {
@@ -2226,7 +2295,7 @@ public struct CascadeChatViewController: View {
                 }
             )
             .equatable()
-            .padding(.top, isFirstRow ? 0 : StepsRailMetrics.processOuterTopSpacing)
+            .frame(minHeight: 1)
         case .toolGroup(let key, let summary, let expanded, let position):
             StepsRailToolGroupRowView(
                 key: key,
@@ -2236,6 +2305,23 @@ public struct CascadeChatViewController: View {
                 shouldAnimateLive: shouldAnimateLive,
                 lang: lang,
                 onToggle: {
+                    scrollBookkeeping.timelineController?.holdTappedRow(key)
+                    store.toggleEvidenceGroupExpanded(groupId: key)
+                }
+            )
+            .equatable()
+        case .evidenceNoteRow(_, let step, _):
+            StepsRailNoteRowView(step: step, store: store)
+                .equatable()
+        case .evidenceWorkRow(_, let key, let summary, let expanded, let position):
+            StepsRailWorkRowView(
+                key: key,
+                summary: summary,
+                expanded: expanded,
+                position: position,
+                lang: lang,
+                onToggle: {
+                    scrollBookkeeping.timelineController?.holdTappedRow(key)
                     store.toggleEvidenceGroupExpanded(groupId: key)
                 }
             )
@@ -2277,7 +2363,11 @@ public struct CascadeChatViewController: View {
                     store.presentedSheet = .fileDiffPreview(filePath: vf.fileUri, stepIndex: stepIdx)
                 },
                 onToggleTerminalOutput: { _ in
+                    scrollBookkeeping.timelineController?.holdTappedRow(entry.id)
                     store.toggleTerminalOutputExpanded(for: step)
+                },
+                onWillToggleInlineDetail: {
+                    scrollBookkeeping.timelineController?.holdTappedRow(entry.id)
                 },
                 onOpenFullScreenCommand: { cmd, isRunning in
                     store.presentedSheet = .commandOutput(
@@ -2298,6 +2388,7 @@ public struct CascadeChatViewController: View {
                 position: position,
                 lang: lang,
                 onShowMore: {
+                    scrollBookkeeping.timelineController?.holdTappedRow(entry.id)
                     store.revealEarlierEvidenceSteps(groupId: groupId)
                 }
             )
@@ -2334,8 +2425,7 @@ public struct CascadeChatViewController: View {
                 .foregroundStyle(AntigravityTheme.inkSecondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 4)
-            .padding(.top, 13)
+            .padding(.top, ChatRowSpacingPolicy.message)
             .accessibilityIdentifier("chat-subagent-blocked-header")
         case .subagentWaiting(let subStep):
             if subStep.effectiveRequestedInteraction != nil {
@@ -2358,23 +2448,22 @@ public struct CascadeChatViewController: View {
                 .padding(.vertical, 4)
                 .accessibilityIdentifier("row-subagent-waiting-status-\(subStep.stepIndex)")
             }
-        case .backgroundSummary(let count):
-            Button {
-                store.presentedSheet = .activityCenter(initialTab: .tasks, initialTaskId: nil)
-            } label: {
-                HStack {
-                    Text(lang.t(count == 1 ? "1 task running" : "\(count) tasks running", "\(count) 个后台任务运行中"))
-                    Image(systemName: "chevron.right")
+        case .backgroundSummary(let count, let topSpacing):
+            ChatBackgroundTasksLineView(
+                count: count,
+                topSpacing: topSpacing,
+                shouldAnimateLive: shouldAnimateLive,
+                lang: lang,
+                onOpen: {
+                    store.presentedSheet = .activityCenter(initialTab: .tasks, initialTaskId: nil)
                 }
-                .font(.footnote)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            }
-        case .trailingLiveRunning(let sentence, let startedAt, let showClock, let isFirstRow):
+            )
+            .equatable()
+        case .trailingLiveRunning(let sentence, let startedAt, let showClock):
             StepsRailStandaloneLiveRowView(
                 sentence: sentence,
                 startedAt: showClock ? startedAt : nil,
                 shouldAnimateLive: shouldAnimateLive,
-                isFirstRow: isFirstRow,
                 lang: lang
             )
             .equatable()
@@ -2395,8 +2484,8 @@ public struct CascadeChatViewController: View {
                 shouldAnimateLive: shouldAnimateLive,
                 lang: lang
             )
-            .padding(.top, PocketIonSpacing.s8)
-        case .queuedInlineSection(let slots, let editingItemId, let captionState):
+            .padding(.top, PocketIonSpacing.s12)
+        case .queuedInlineSection(let slots, let editingItemId, let captionState, let topSpacing):
             QueuedInlineBubblesView(
                 slots: slots,
                 editingItemId: editingItemId,
@@ -2419,7 +2508,7 @@ public struct CascadeChatViewController: View {
                 }
             )
             .equatable()
-            .padding(.top, PocketIonSpacing.s8)
+            .padding(.top, topSpacing)
         }
     }
 
@@ -2457,7 +2546,8 @@ public struct CascadeChatViewController: View {
 
     private func resolvedTrailingLiveRunningEntry(
         renderedRows: [CascadeTimelineRow],
-        isHeaderOffline: Bool
+        isHeaderOffline: Bool,
+        hasBackgroundTasksLine: Bool
     ) -> ChatTimelineEntry? {
         guard !isStaticESDDFixtureView else { return nil }
         let trailingEvidenceHeaderRendersLiveLine: Bool = {
@@ -2482,7 +2572,8 @@ public struct CascadeChatViewController: View {
             hasFailedSend: store.activeFailedSend != nil,
             hasQueuedOutbox: hasQueuedOutbox,
             hasRunningSubagents: store.activeSummary?.hasRunningSubagents == true,
-            isBackgroundWorking: store.activeSummary?.isBackgroundWorking == true
+            // "1 task running" already says it, at the end of the conversation.
+            isBackgroundWorking: store.activeSummary?.isBackgroundWorking == true && !hasBackgroundTasksLine
         ) else {
             return nil
         }
@@ -2517,10 +2608,10 @@ public struct CascadeChatViewController: View {
         return .trailingLiveRunning(
             sentence: sentence,
             startedAt: liveStatus.showsClock ? store.activeTurnStartedAt : nil,
-            showClock: liveStatus.showsClock,
-            isFirstRow: renderedRows.isEmpty
+            showClock: liveStatus.showsClock
         )
     }
+
     private var latestAssistantReplyStepId: String? {
         store.activeSteps.last {
             ($0.type == .plannerResponse || $0.type == .notifyUser)
@@ -2680,7 +2771,7 @@ public struct CascadeChatViewController: View {
                 .stroke(AntigravityTheme.statusError.opacity(0.35), lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .padding(.horizontal, 14)
+        .padding(.horizontal, PocketIonSpacing.s16)
         .padding(.top, 4)
     }
 
@@ -2726,7 +2817,8 @@ public struct CascadeChatViewController: View {
     }
 
     private var chatContentColumn: some View {
-        let allDisplayItems = store.displayItems
+        // Finished turns are folded into one line of work plus the answer; `displayItems` stays the plain projection.
+        let allDisplayItems = store.timelineDisplayItems
         let allItemIds = allDisplayItems.map(\.id)
         let isSameWindowCascade = windowStateCascadeId == store.activeCascadeId
         let tailWindow = ChatTailWindowPolicy.resolve(
@@ -2775,7 +2867,6 @@ public struct CascadeChatViewController: View {
             trailingWaitingStep: bottomDockedApproval?.step,
             collapsedLiveEvidenceGroupIds: store.collapsedLiveEvidenceGroupIds
         )
-        let firstRenderedRowId = renderedRows.first?.id
         let stepIndices = resolveLatestStepIndices(in: store.activeSteps)
         let latestConversationalStepIndex: Int = stepIndices.latestConversational
         let lastUserStepIndex: Int? = stepIndices.lastUser
@@ -2822,7 +2913,7 @@ public struct CascadeChatViewController: View {
                                 emptyOrLoadingSessionCard(isFloatingPillActive: activeFloatingPillModel != nil)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 14)
+                            .padding(.horizontal, PocketIonSpacing.s16)
                             .padding(.top, effectiveTopInset + 4)
                             .padding(.bottom, 8)
                             .antigravityReadableContentWidth()
@@ -2848,7 +2939,6 @@ public struct CascadeChatViewController: View {
                                 )
                                 let builtTimeline = buildLiveTimelineEntries(
                                     renderedRows: renderedRows,
-                                    firstRenderedRowId: firstRenderedRowId,
                                     activePendingWaitingStep: activePendingWaitingStep,
                                     isTurnWaitingForApproval: isTurnWaitingForApproval,
                                     allDisplayItemCount: allDisplayItems.count,
@@ -2896,7 +2986,7 @@ public struct CascadeChatViewController: View {
                                             .frame(height: 1)
                                             .id("chat-bottom-anchor")
                                     }
-                                    .padding(.horizontal, 14)
+                                    .padding(.horizontal, PocketIonSpacing.s16)
                                     .padding(.top, effectiveTopInset + 4)
                                     .padding(.bottom, 64)
                                     .antigravityReadableContentWidth()
@@ -2932,7 +3022,7 @@ public struct CascadeChatViewController: View {
                                         .frame(height: 1)
                                         .id("chat-bottom-anchor")
                                 }
-                                .padding(.horizontal, 14)
+                                .padding(.horizontal, PocketIonSpacing.s16)
                                 .padding(.vertical, 8)
                                 .antigravityReadableContentWidth()
                             }
@@ -3190,7 +3280,7 @@ public struct CascadeChatViewController: View {
                             .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, PocketIonSpacing.s16)
                     .padding(.bottom, 6)
                     .accessibilityIdentifier("chat-fork-progress-banner")
                 }
@@ -3229,7 +3319,7 @@ public struct CascadeChatViewController: View {
                             .stroke(AntigravityTheme.statusWaiting.opacity(0.4), lineWidth: 1)
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, PocketIonSpacing.s16)
                     .padding(.bottom, 6)
                     .accessibilityIdentifier("chat-fork-warning-banner")
                 }
@@ -3290,7 +3380,7 @@ public struct CascadeChatViewController: View {
                             .stroke(AntigravityTheme.statusError.opacity(0.35), lineWidth: 1)
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, PocketIonSpacing.s16)
                     .padding(.top, 4)
                 }
             }
@@ -3319,7 +3409,7 @@ public struct CascadeChatViewController: View {
                                     pendingAskIndex: 1,
                                     pendingAskTotal: pendingAskTotal
                                 )
-                                .padding(.horizontal, 12)
+                                .padding(.horizontal, PocketIonSpacing.s16)
                                 .padding(.top, 4)
                                 .antigravityReadableContentWidth()
                                 .layoutPriority(1)
@@ -3330,7 +3420,7 @@ public struct CascadeChatViewController: View {
                                     stepIndex: questionStep.stepIndex,
                                     queueCountLabel: pendingAskQueueCountLabel
                                 )
-                                .padding(.horizontal, 12)
+                                .padding(.horizontal, PocketIonSpacing.s16)
                                 .padding(.top, 4)
                                 .antigravityReadableContentWidth()
                                 .layoutPriority(1)
@@ -3356,7 +3446,7 @@ public struct CascadeChatViewController: View {
                                         activeHostDisplayName: activeHostDisplayName,
                                         isPendingDraftSendBlocked: isPendingDraftSendBlocked
                                     )
-                                    .padding(.horizontal, 14)
+                                    .padding(.horizontal, PocketIonSpacing.s16)
                                     .padding(.top, PocketIonSpacing.s10)
                                     .padding(.bottom, PocketIonSpacing.s8)
                                 }
@@ -4726,7 +4816,7 @@ public struct CascadeChatViewController: View {
                 }
             }
         }
-        .padding(.horizontal, PocketIonSpacing.s14)
+        .padding(.horizontal, PocketIonSpacing.s16)
         .padding(.top, PocketIonSpacing.s4)
         .padding(.bottom, PocketIonSpacing.s4)
     }
@@ -4835,22 +4925,11 @@ public struct CascadeChatViewController: View {
     // MARK: - Above-Composer Status Strip
 
     private func scrollTargetId(forStepIndex stepIndex: Int) -> String {
-        for item in store.displayItems {
-            switch item {
-            case .single(let step) where step.stepIndex == stepIndex:
-                return item.id
-            case .evidenceGroup(let groupId, let grouped, _):
-                if let matched = grouped.first(where: { $0.stepIndex == stepIndex }) {
-                    if store.expandedEvidenceGroupIds.contains(groupId) && matched.hasVisibleEvidenceRowContent {
-                        return "\(groupId)-step-\(matched.id)"
-                    }
-                    return groupId
-                }
-            default:
-                continue
-            }
-        }
-        return "chat-bottom-anchor"
+        CascadeTimelineRow.rowId(
+            forStepIndex: stepIndex,
+            in: store.timelineDisplayItems,
+            expandedEvidenceGroupIds: store.expandedEvidenceGroupIds
+        ) ?? "chat-bottom-anchor"
     }
 
     private func scrollTargetId(forWaitingStep waiting: CascadeStep) -> String {
@@ -5662,7 +5741,7 @@ private struct CascadeComposerDockSection<Header: View>: View {
                     draftState.selectHighlightedAutocomplete?() ?? false
                 }
             )
-            .padding(.horizontal, 12)
+            .padding(.horizontal, PocketIonSpacing.s16)
             .padding(.top, 0)
             .padding(.bottom, 8)
         }
@@ -5865,7 +5944,7 @@ private struct CascadeAutocompleteOverlay: View {
                         draftState.isSlashPopupForced = false
                     }
                 )
-                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.horizontal, PocketIonSpacing.s16)
                 .padding(.bottom, bottomOffset)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if let mentionContext = chatMentionContext {
@@ -5907,7 +5986,7 @@ private struct CascadeAutocompleteOverlay: View {
                         draftState.isMentionPopupDismissed = true
                     }
                 )
-                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.horizontal, PocketIonSpacing.s16)
                 .padding(.bottom, bottomOffset)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -6101,6 +6180,12 @@ private struct ChatScrollViewPullToRefreshBridge: UIViewRepresentable {
 }
 // MARK: - UICollectionView-Backed Live Chat Timeline (Long-Term Root-Cause Fix)
 
+/// Space around a message, worked out once while the list is built (`ChatRowSpacingPolicy`).
+private struct ChatRowGap: Equatable {
+    var top: CGFloat = 0
+    var bottom: CGFloat = 0
+}
+
 /// Lightweight equatable row descriptor for `UICollectionViewDiffableDataSource` so only rows
 /// whose own rendered fields actually changed are reconfigured in place.
 /// Keeping `.evidenceGroupHeader` and `.evidenceStepRow` isolated from unrelated streaming/host
@@ -6118,7 +6203,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
     case singleStep(
         step: CascadeStep,
         isTrailingItem: Bool,
-        isFirstRow: Bool,
+        gap: ChatRowGap,
         feedback: MessageFeedbackKind?,
         isTargetHostOnline: Bool,
         isCloudConversation: Bool,
@@ -6139,11 +6224,18 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         resolvedOutcome: CascadeEvidenceGroupOutcome,
         isExpanded: Bool,
         isTrailingItem: Bool,
-        isFirstRow: Bool,
         isPlanExpanded: Bool,
         isActivelyStreamingTrailing: Bool
     )
     case toolGroup(String, ToolGroupSummary, Bool, EvidenceRowPosition)
+    case evidenceNoteRow(groupId: String, step: CascadeStep, position: EvidenceRowPosition)
+    case evidenceWorkRow(
+        groupId: String,
+        key: String,
+        summary: EvidenceWorkSummary,
+        expanded: Bool,
+        position: EvidenceRowPosition
+    )
     case evidenceStepRow(
         groupId: String,
         step: CascadeStep,
@@ -6169,8 +6261,8 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
     )
     case subagentBlockedHeader(count: Int)
     case subagentWaiting(CascadeStep)
-    case backgroundSummary(Int)
-    case trailingLiveRunning(sentence: String, startedAt: Date?, showClock: Bool, isFirstRow: Bool)
+    case backgroundSummary(Int, topSpacing: CGFloat)
+    case trailingLiveRunning(sentence: String, startedAt: Date?, showClock: Bool)
     case offlineReconnecting(
         isNoInternet: Bool,
         hostName: String,
@@ -6181,7 +6273,8 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
     case queuedInlineSection(
         slots: [QueuedInlineSlot],
         editingItemId: String?,
-        captionState: QueuedInlineCaptionState
+        captionState: QueuedInlineCaptionState,
+        topSpacing: CGFloat
     )
 
     var id: String {
@@ -6190,9 +6283,13 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return Self.historyTopStatusSlotId
         case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, _):
             return "\(step.displayId)-\(step.type.rawValue)"
-        case .evidenceGroupHeader(let groupId, _, _, _, _, _, _, _, _, _, _):
+        case .evidenceGroupHeader(let groupId, _, _, _, _, _, _, _, _, _):
             return groupId
         case .toolGroup(let key, _, _, _):
+            return key
+        case .evidenceNoteRow(let groupId, let step, _):
+            return "\(groupId)-note-\(step.id)"
+        case .evidenceWorkRow(_, let key, _, _, _):
             return key
         case .evidenceStepRow(let groupId, let step, _, _, _, _):
             return "\(groupId)-step-\(step.displayId)"
@@ -6221,6 +6318,12 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         return true
     }
 
+    /// Empty space at the top of the cell, above what the reader sees of the row.
+    var spaceAbove: CGFloat {
+        if case .singleStep(_, _, let gap, _, _, _, _, _, _, _, _, _, _) = self { return gap.top }
+        return 0
+    }
+
     /// Classifies rows by SwiftUI view tree shape so `UICollectionView` only recycles cells across
     /// compatible `UIHostingConfiguration` graphs and never tears down markdown/WebView subtrees on reuse.
     enum CellReuseKind {
@@ -6228,6 +6331,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         case assistantMarkdown
         case assistantRichEmbed
         case evidenceGroupHeader
+        case evidenceNoteRow
         case evidenceStepRow
         case evidenceShowMoreRow
         case evidenceRailChrome
@@ -6241,11 +6345,13 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return .chrome
         case .evidenceGroupHeader:
             return .evidenceGroupHeader
+        case .evidenceNoteRow:
+            return .evidenceNoteRow
         case .evidenceStepRow:
             return .evidenceStepRow
         case .evidenceShowMoreRow:
             return .evidenceShowMoreRow
-        case .toolGroup, .evidenceLiveStatusRow, .evidenceWaitingRow, .trailingLiveRunning:
+        case .toolGroup, .evidenceWorkRow, .evidenceLiveStatusRow, .evidenceWaitingRow, .trailingLiveRunning:
             return .evidenceRailChrome
         case .subagentWaiting, .queuedInlineSection:
             return .interactiveOrSpecial
@@ -6314,6 +6420,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         let selectionGeneration: UInt64
         let entries: [ChatTimelineEntry]
         let renderFingerprint: Int
+        let foldGeneration: UInt64
         let expandedEvidenceGroupCount: Int
         let topContentInset: CGFloat
         let canSupportPullToRefresh: Bool
@@ -6360,6 +6467,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     var onFirstVisibleContent: (@MainActor (String) -> Void)?
     var onFirstReadableContent: (@MainActor (String) -> Void)?
     private var lastRenderFingerprint: Int = 0
+    private var lastFoldGeneration: UInt64 = 0
     private var lastScrollToBottomNonce: Int = 0
     private var lastExpandedEvidenceGroupCount: Int = 0
     private var canSupportPullToRefresh: Bool = false
@@ -6389,6 +6497,38 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     private var velocitySmoother = ChatScrollVelocitySmoother()
     private var lastQuantizedScrollKey: ChatScrollQuantizedKey?
     private var activeApplyConfiguredIds: ((String) -> Void)?
+
+    /// A row that keeps its place on screen while rows above or below it come and go.
+    private struct HeldRow {
+        let id: String
+        /// Top of what the reader sees of it, from the top of the list's bounds.
+        let screenY: CGFloat
+    }
+
+    private struct TappedRow {
+        let id: String
+        let uptime: TimeInterval
+        let contentHeight: CGFloat
+        /// Its change is on screen; what still comes while the row is held is not animated.
+        var isShown = false
+    }
+
+    /// What was on screen before rows folded or opened, for the short fade after it.
+    private struct FoldMotion {
+        enum Kind { case turnEnded, opened, closed }
+        let kind: Kind
+        let held: HeldRow
+        /// First row below the tapped one that is there before and after.
+        let following: HeldRow?
+        /// Picture of the rows that leave: they are gone from the list by the time they fade.
+        let leaving: UIView?
+        let leavingScreenY: CGFloat
+    }
+
+    /// Within this distance from the end the list follows new messages.
+    private static let followDistance: CGFloat = 48
+    private var tappedRow: TappedRow?
+    private weak var leavingRowsPicture: UIView?
 
     var onPullToRefresh: (@MainActor () async -> Void)?
     var onOcclusionChanged: (@MainActor (Bool) -> Void)?
@@ -6445,6 +6585,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         let assistantMarkdownRegistration = makeRegistration()
         let assistantRichEmbedRegistration = makeRegistration()
         let evidenceHeaderRegistration = makeRegistration()
+        let evidenceNoteRegistration = makeRegistration()
         let evidenceStepRegistration = makeRegistration()
         let evidenceShowMoreRegistration = makeRegistration()
         let evidenceRailChromeRegistration = makeRegistration()
@@ -6463,6 +6604,8 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 registration = assistantRichEmbedRegistration
             case .evidenceGroupHeader:
                 registration = evidenceHeaderRegistration
+            case .evidenceNoteRow:
+                registration = evidenceNoteRegistration
             case .evidenceStepRow:
                 registration = evidenceStepRegistration
             case .evidenceShowMoreRow:
@@ -6499,7 +6642,12 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             )
             let group = NSCollectionLayoutGroup.vertical(layoutSize: groupSize, subitems: [item])
             let section = NSCollectionLayoutSection(group: group)
-            section.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 64, trailing: 14)
+            section.contentInsets = NSDirectionalEdgeInsets(
+                top: 8,
+                leading: PocketIonSpacing.s16,
+                bottom: 64,
+                trailing: PocketIonSpacing.s16
+            )
             return section
         }
     }
@@ -6529,7 +6677,12 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         guard let collectionView, !isInLayoutCallback else { return }
         isInLayoutCallback = true
         defer { isInLayoutCallback = false }
-        if !isAdjustingContentOffset
+        if isHoldingTappedRow {
+            // A row opened its own detail: the row stays, so the end of the list is not followed.
+            if contentSizeChanged && !isAdjustingContentOffset && !isUserDragging {
+                followEndAfterTap()
+            }
+        } else if !isAdjustingContentOffset
             && !isUserDragging
             && !currentItemIds.isEmpty
             && collectionView.bounds.height > 0
@@ -6567,6 +6720,243 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             && (ProcessInfo.processInfo.systemUptime - lastRefreshEndedAtUptime) < 0.30
     }
 
+    // MARK: Rows that stay where they are
+
+    /// The reader taps a row that opens or closes: what is under it changes, the row itself stays.
+    func holdTappedRow(_ rowId: String) {
+        guard let collectionView else { return }
+        tappedRow = TappedRow(
+            id: rowId,
+            uptime: ProcessInfo.processInfo.systemUptime,
+            contentHeight: collectionView.contentSize.height
+        )
+        shouldPinToBottomOnLayout = false
+    }
+
+    /// Long enough for the change to reach the list and for a row to finish its own animation.
+    private var isHoldingTappedRow: Bool {
+        guard let tappedRow else { return false }
+        return ProcessInfo.processInfo.systemUptime - tappedRow.uptime < 0.6
+    }
+
+    private var distanceFromEnd: CGFloat {
+        AntigravityScrollOcclusionMetrics.distanceFromBottom(
+            contentOffsetY: collectionView.contentOffset.y,
+            contentHeight: collectionView.contentSize.height,
+            containerHeight: collectionView.bounds.height,
+            bottomInset: collectionView.adjustedContentInset.bottom
+        )
+    }
+
+    /// More below than before the tap: the reader is in the middle of it now, so new messages must not pull them away.
+    private func followEndAfterTap() {
+        guard let tappedRow else { return }
+        let hasGrown = collectionView.contentSize.height > tappedRow.contentHeight + 0.5
+        setFollowsEnd(distanceFromEnd <= (hasGrown ? 1 : Self.followDistance))
+    }
+
+    private func setFollowsEnd(_ follows: Bool) {
+        guard isAutoScrollPinnedToBottom != follows else { return }
+        isAutoScrollPinnedToBottom = follows
+        Task { @MainActor [weak self] in
+            guard let self, self.isAutoScrollPinnedToBottom == follows else { return }
+            self.onAutoScrollPinnedChanged?(follows)
+        }
+    }
+
+    /// Place of a visible row that is there before and after the update. The space above a row can change with what
+    /// stands over it, so its text is what is held, not its cell.
+    private func heldRow(
+        _ rowId: String,
+        from previousEntriesById: [String: ChatTimelineEntry]
+    ) -> HeldRow? {
+        guard let previous = previousEntriesById[rowId],
+              let next = entriesById[rowId],
+              let indexPath = dataSource.indexPath(for: rowId),
+              collectionView.cellForItem(at: indexPath) != nil,
+              let attributes = collectionView.layoutAttributesForItem(at: indexPath) else {
+            return nil
+        }
+        return HeldRow(
+            id: rowId,
+            screenY: attributes.frame.minY + previous.spaceAbove - next.spaceAbove - collectionView.contentOffset.y
+        )
+    }
+
+    /// Scrolls, without animation, until `row` is where it was. Rows that come into view above it are measured for the
+    /// first time, so it can take a second pass. At the ends of the list the row moves by what is missing.
+    private func keepInPlace(_ row: HeldRow) {
+        guard let indexPath = dataSource.indexPath(for: row.id) else { return }
+        for _ in 0..<3 {
+            guard let attributes = collectionView.layoutAttributesForItem(at: indexPath) else { return }
+            let minY = -collectionView.adjustedContentInset.top
+            let maxY = max(
+                minY,
+                collectionView.contentSize.height + collectionView.adjustedContentInset.bottom - collectionView.bounds.height
+            )
+            let targetY = min(maxY, max(minY, attributes.frame.minY - row.screenY))
+            guard abs(targetY - collectionView.contentOffset.y) > 0.5 else { return }
+            collectionView.contentOffset = CGPoint(x: collectionView.contentOffset.x, y: targetY)
+            collectionView.layoutIfNeeded()
+        }
+    }
+
+    private func screenY(ofRow rowId: String) -> CGFloat? {
+        guard let indexPath = dataSource.indexPath(for: rowId),
+              let attributes = collectionView.layoutAttributesForItem(at: indexPath) else {
+            return nil
+        }
+        return attributes.frame.minY - collectionView.contentOffset.y
+    }
+
+    /// Call before the snapshot is applied: notes where rows are and takes a picture of the ones that leave.
+    private func prepareFoldMotion(
+        around held: HeldRow,
+        isTap: Bool,
+        previousIds: [String],
+        newIds: [String]
+    ) -> FoldMotion? {
+        guard !isVerificationMode, !isCascadeStreaming, !isUserDragging,
+              !UIAccessibility.isReduceMotionEnabled,
+              collectionView.window != nil else {
+            return nil
+        }
+        let bounds = collectionView.bounds
+        func picture(from start: CGFloat, to end: CGFloat) -> UIView? {
+            let top = max(0, start)
+            let height = min(bounds.height, end) - top
+            guard height > 1 else { return nil }
+            return collectionView.resizableSnapshotView(
+                from: CGRect(x: bounds.minX, y: bounds.minY + top, width: bounds.width, height: height),
+                afterScreenUpdates: false,
+                withCapInsets: .zero
+            )
+        }
+        guard let before = previousIds.firstIndex(of: held.id),
+              let after = newIds.firstIndex(of: held.id) else {
+            return nil
+        }
+        guard isTap else {
+            // A turn without work has nothing to fold.
+            guard previousIds[..<before] != newIds[..<after] else { return nil }
+            return FoldMotion(
+                kind: .turnEnded,
+                held: held,
+                following: nil,
+                leaving: picture(from: 0, to: held.screenY),
+                leavingScreenY: 0
+            )
+        }
+        let nextBefore = before + 1 < previousIds.count ? previousIds[before + 1] : nil
+        let nextAfter = after + 1 < newIds.count ? newIds[after + 1] : nil
+        // Rows went in between when the row that followed is still there, further down.
+        let isOpening = nextBefore == nextAfter || (nextBefore.map { entriesById[$0] != nil } ?? true)
+        let following = (isOpening ? nextBefore : nextAfter).flatMap { id in
+            screenY(ofRow: id).map { HeldRow(id: id, screenY: $0) }
+        }
+        let endOfTapped = dataSource.indexPath(for: held.id)
+            .flatMap { collectionView.layoutAttributesForItem(at: $0) }
+            .map { $0.frame.maxY - bounds.minY } ?? held.screenY
+        let leavingTop = isOpening ? (following?.screenY ?? bounds.height) : endOfTapped
+        let leavingBottom = isOpening ? bounds.height : (following?.screenY ?? bounds.height)
+        return FoldMotion(
+            kind: isOpening ? .opened : .closed,
+            held: held,
+            following: following,
+            leaving: picture(from: leavingTop, to: leavingBottom),
+            leavingScreenY: max(0, leavingTop)
+        )
+    }
+
+    /// Opacity and position of the cells on screen, on the GPU, after the list is in its final layout: rows that leave
+    /// fade out, rows that arrive fade in, and what is below glides to its new place.
+    private func playFoldMotion(_ motion: FoldMotion, previousEntriesById: [String: ChatTimelineEntry]) {
+        guard let heldPath = dataSource.indexPath(for: motion.held.id) else { return }
+        let visible = collectionView.indexPathsForVisibleItems
+        let heldShift = screenY(ofRow: motion.held.id).map { motion.held.screenY - $0 } ?? 0
+        let followingPath = motion.following.flatMap { dataSource.indexPath(for: $0.id) }
+        var followingShift: CGFloat = 0
+        if let following = motion.following, let nowY = screenY(ofRow: following.id) {
+            // Rows from far below come in from the edge of the screen, not from where they were.
+            followingShift = min(following.screenY, collectionView.bounds.height) - nowY
+        }
+
+        var arriving: [UIView] = []
+        var moving: [UIView] = []
+        for indexPath in visible {
+            guard let cell = collectionView.cellForItem(at: indexPath),
+                  let rowId = dataSource.itemIdentifier(for: indexPath) else { continue }
+            let isNew = previousEntriesById[rowId] == nil
+            let fades = motion.kind == .turnEnded ? (indexPath < heldPath || isNew) : isNew
+            if fades {
+                cell.contentView.alpha = 0
+                arriving.append(cell.contentView)
+                continue
+            }
+            let shift: CGFloat
+            if let followingPath, indexPath >= followingPath {
+                shift = followingShift
+            } else {
+                shift = heldShift
+            }
+            if abs(shift) > 0.5 {
+                cell.contentView.transform = CGAffineTransform(translationX: 0, y: shift)
+                moving.append(cell.contentView)
+            }
+        }
+        if motion.kind != .turnEnded, let cell = collectionView.cellForItem(at: heldPath) {
+            // The plan inside the tapped cell, and a command's output, come and go with its content.
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.25
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            cell.layer.add(fade, forKey: "chatFoldDissolve")
+        }
+
+        let showsFollowing = followingPath.map { collectionView.cellForItem(at: $0) != nil } ?? false
+        if let leaving = motion.leaving, motion.kind != .opened || !showsFollowing {
+            leavingRowsPicture = leaving
+            leaving.isUserInteractionEnabled = false
+            leaving.accessibilityElementsHidden = true
+            leaving.frame.origin = CGPoint(
+                x: collectionView.bounds.minX,
+                y: collectionView.bounds.minY + motion.leavingScreenY
+            )
+            leaving.layer.zPosition = 1
+            collectionView.addSubview(leaving)
+            // Opening pushes the rows below out of the screen; otherwise they fade where they are.
+            let travel = motion.kind == .opened ? collectionView.bounds.height - motion.leavingScreenY : 0
+            UIView.animate(
+                withDuration: motion.kind == .opened ? 0.4 : 0.2,
+                delay: 0,
+                options: [.curveEaseInOut, .allowUserInteraction]
+            ) {
+                leaving.alpha = 0
+                leaving.transform = CGAffineTransform(translationX: 0, y: travel)
+            } completion: { _ in
+                leaving.removeFromSuperview()
+            }
+        }
+        if !arriving.isEmpty {
+            UIView.animate(
+                withDuration: motion.kind == .turnEnded ? 0.2 : 0.25,
+                delay: 0,
+                options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
+            ) {
+                for view in arriving { view.alpha = 1 }
+            }
+        }
+        if !moving.isEmpty {
+            UIView.animate(
+                withDuration: 0.4,
+                delay: 0,
+                options: [.curveEaseInOut, .allowUserInteraction, .beginFromCurrentState]
+            ) {
+                for view in moving { view.transform = .identity }
+            }
+        }
+    }
+
     private func snapContentOffsetFlushToBottomIfNeeded() {
         guard let collectionView,
               !isAdjustingContentOffset,
@@ -6593,6 +6983,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         selectionGeneration: UInt64,
         entries: [ChatTimelineEntry],
         renderFingerprint: Int,
+        foldGeneration: UInt64,
         expandedEvidenceGroupCount: Int,
         topContentInset: CGFloat,
         canSupportPullToRefresh: Bool,
@@ -6648,6 +7039,9 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         }
         let didRequestExplicitScroll = !isFirstUpdate && (scrollToBottomNonce != lastScrollToBottomNonce)
         self.lastScrollToBottomNonce = scrollToBottomNonce
+        if didRequestExplicitScroll || didChangeSelection {
+            tappedRow = nil
+        }
         if didSwitchCascade {
             lastReportedScrollable = nil
             velocitySmoother.reset()
@@ -6662,6 +7056,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             shouldPinToBottomOnLayout = false
         }
 
+        let isTapHeld = isHoldingTappedRow && !didSwitchCascade && !didRequestExplicitScroll
         let didExpandEvidenceGroup = !didSwitchCascade && expandedEvidenceGroupCount > lastExpandedEvidenceGroupCount
         self.lastExpandedEvidenceGroupCount = expandedEvidenceGroupCount
 
@@ -6695,6 +7090,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             && !isInPlaceMigration
             && !didRequestExplicitScroll
             && !didExpandEvidenceGroup
+            && !isTapHeld
             && !currentItemIds.isEmpty
             && !boundaryChanged
             && firstContentIdBefore != nil
@@ -6707,6 +7103,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 selectionGeneration: selectionGeneration,
                 entries: entries,
                 renderFingerprint: renderFingerprint,
+                foldGeneration: foldGeneration,
                 expandedEvidenceGroupCount: expandedEvidenceGroupCount,
                 topContentInset: topContentInset,
                 canSupportPullToRefresh: canSupportPullToRefresh,
@@ -6725,6 +7122,8 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             return
         }
         pendingDeferredUpdate = nil
+        let didTurnEnd = !isFirstUpdate && !didChangeSelection && foldGeneration != lastFoldGeneration
+        lastFoldGeneration = foldGeneration
 
         var newIds: [String] = []
         newIds.reserveCapacity(entries.count)
@@ -6745,12 +7144,12 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             newEntriesById[entry.id] = entry
             newReuseKindById[entry.id] = entry.reuseKind
             switch entry {
-            case .evidenceGroupHeader(_, _, let hasActiveStep, _, _, let resolvedOutcome, _, let isTrailingItem, _, _, _):
+            case .evidenceGroupHeader(_, _, let hasActiveStep, _, _, let resolvedOutcome, _, let isTrailingItem, _, _):
                 hasContentEntry = true
                 if isTrailingItem && !hasActiveStep && (resolvedOutcome == .failed || resolvedOutcome == .stopped) {
                     hasTerminalOutcomeEntry = true
                 }
-            case .evidenceStepRow:
+            case .evidenceStepRow, .evidenceNoteRow, .evidenceWorkRow:
                 hasContentEntry = true
             case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, let isAgentReplyInCurrentTurn):
                 hasContentEntry = true
@@ -6808,6 +7207,8 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         self.lastCascadeId = cascadeId
         self.lastRenderFingerprint = renderFingerprint
 
+        leavingRowsPicture?.removeFromSuperview()
+
         var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
         snapshot.appendSections([0])
         snapshot.appendItems(newIds, toSection: 0)
@@ -6851,11 +7252,28 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             return
         }
 
+        // Nothing jumps: a tapped line stays while its work opens under it, and when a turn ends its work folds above the
+        // answer while the answer stays. With the reader scrolled up a turn does not fold (`TurnFoldTracker`).
+        let heldRow: HeldRow? = {
+            if isTapHeld, let tappedRow {
+                return self.heldRow(tappedRow.id, from: previousEntriesById)
+            }
+            guard didTurnEnd, isAutoScrollPinnedToBottom, !didRequestExplicitScroll else { return nil }
+            let answerId = newIds.last { id in
+                guard let entry = newEntriesById[id],
+                      case .singleStep(_, _, _, _, _, _, _, _, _, _, _, let isLatestReply, _) = entry else {
+                    return false
+                }
+                return isLatestReply
+            }
+            return answerId.flatMap { self.heldRow($0, from: previousEntriesById) }
+        }()
+
         // Detect true top prepend (loading older messages or server history backfill ABOVE the
         // viewport): inspect ONLY the topmost visible content row so mid-list insertions such as
         // expanding a `Worked for` evidence group never yank the scroll offset downward.
         let topPrependAnchor: (id: String, topOffset: CGFloat)? = {
-            guard !isAutoScrollPinnedToBottom && !didRequestExplicitScroll else { return nil }
+            guard heldRow == nil, !isAutoScrollPinnedToBottom && !didRequestExplicitScroll else { return nil }
             let visibleIndexPaths = collectionView.indexPathsForVisibleItems.sorted()
             guard !visibleIndexPaths.isEmpty else { return nil }
             var visibleOrderedContentIds: [String] = []
@@ -6883,7 +7301,9 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                   let attrs = collectionView.layoutAttributesForItem(at: anchorIndexPath) else {
                 return nil
             }
-            return (anchorId, attrs.frame.minY - collectionView.contentOffset.y)
+            // The first message of the list gets its space above once there is something over it.
+            let spaceChange = (previousEntriesById[anchorId]?.spaceAbove ?? 0) - (newEntriesById[anchorId]?.spaceAbove ?? 0)
+            return (anchorId, attrs.frame.minY + spaceChange - collectionView.contentOffset.y)
         }()
 
         // Classify surviving items into disjoint `reloadItems` (when cell registration / reuseKind
@@ -6953,11 +7373,11 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         }()
 
         let shouldSnapToBottomAfterApply = didRequestExplicitScroll
-            || (isAutoScrollPinnedToBottom && !isUserDragging && didTailChange)
+            || (heldRow == nil && isAutoScrollPinnedToBottom && !isUserDragging && didTailChange)
         if didRequestExplicitScroll {
             haltScrollDeceleration()
         }
-        if topPrependAnchor != nil {
+        if topPrependAnchor != nil || heldRow != nil {
             shouldPinToBottomOnLayout = false
         } else if shouldSnapToBottomAfterApply {
             shouldPinToBottomOnLayout = true
@@ -6969,19 +7389,24 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         let newContentIdsForTransition = newIds.filter { newEntriesById[$0]?.isContentRow == true }
         let isPureInPlaceStreamingGrowth = isCascadeStreaming
             && newContentIdsForTransition == previousContentIdsForTransition
-        let transitionMode = ChatTimelineTransitionMode.classify(
-            didSwitchCascade: didSwitchCascade,
-            isInPlaceMigration: isInPlaceMigration,
-            isTopPrepend: topPrependAnchor != nil,
-            previousContentIds: previousContentIdsForTransition,
-            newContentIds: newContentIdsForTransition,
-            isAutoScrollPinnedToBottom: isAutoScrollPinnedToBottom,
-            isUserDragging: isUserDragging,
-            isActivelyStreamingTailGrowth: isPureInPlaceStreamingGrowth,
-            isVerificationMode: isVerificationMode,
-            reduceMotion: UIAccessibility.isReduceMotionEnabled
-        )
+        let transitionMode = heldRow != nil
+            ? ChatTimelineTransitionMode.atomicNoAnimation
+            : ChatTimelineTransitionMode.classify(
+                didSwitchCascade: didSwitchCascade,
+                isInPlaceMigration: isInPlaceMigration,
+                isTopPrepend: topPrependAnchor != nil,
+                previousContentIds: previousContentIdsForTransition,
+                newContentIds: newContentIdsForTransition,
+                isAutoScrollPinnedToBottom: isAutoScrollPinnedToBottom,
+                isUserDragging: isUserDragging,
+                isActivelyStreamingTailGrowth: isPureInPlaceStreamingGrowth,
+                isVerificationMode: isVerificationMode,
+                reduceMotion: UIAccessibility.isReduceMotionEnabled
+            )
         let preApplyOffsetY = collectionView.contentOffset.y
+        let foldMotion = isTapHeld && tappedRow?.isShown == true ? nil : heldRow.flatMap {
+            prepareFoldMotion(around: $0, isTap: isTapHeld, previousIds: previousIds, newIds: newIds)
+        }
 
         var configuredIdsInApply: Set<String> = []
         configuredIdsInApply.reserveCapacity(changePlan.reconfigureIds.count + changePlan.reloadIds.count)
@@ -6991,6 +7416,9 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         UIView.performWithoutAnimation {
+            let wasAdjustingForHeldRow = isAdjustingContentOffset
+            if heldRow != nil { isAdjustingContentOffset = true }
+            defer { isAdjustingContentOffset = wasAdjustingForHeldRow }
             dataSource.apply(snapshot, animatingDifferences: false)
             // Guard against UIKit coalescing `reconfigureItems` on visible cells during a
             // simultaneous structural insert/delete with `animatingDifferences: false` (e.g.
@@ -7004,7 +7432,13 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             // Perform self-sizing layout synchronously inside `performWithoutAnimation` so newly
             // inserted evidence rows never flash from estimated height to intrinsic height across frames.
             collectionView.layoutIfNeeded()
-            if let anchor = topPrependAnchor {
+            if let heldRow {
+                keepInPlace(heldRow)
+                if !isTapHeld && distanceFromEnd > Self.followDistance {
+                    // The turn ended with more than a line under the answer: that is what to read next.
+                    scrollToBottom(targetId: nil, animated: false)
+                }
+            } else if let anchor = topPrependAnchor {
                 if let newIndexPath = dataSource.indexPath(for: anchor.id),
                    let newAttrs = collectionView.layoutAttributesForItem(at: newIndexPath) {
                     let minOffsetY = -collectionView.adjustedContentInset.top
@@ -7066,6 +7500,13 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             }
         }
         CATransaction.commit()
+        if let foldMotion {
+            playFoldMotion(foldMotion, previousEntriesById: previousEntriesById)
+        }
+        if isTapHeld {
+            tappedRow?.isShown = true
+            followEndAfterTap()
+        }
 
         switch transitionMode {
         case .tailAppend(let insertedIds):
@@ -7134,7 +7575,8 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     }
 
     func scrollToBottom(targetId: String?, animated: Bool) {
-        guard let collectionView, !currentItemIds.isEmpty else { return }
+        // New messages do not pull a row away the moment it is tapped; `update` lets go of it for an explicit scroll.
+        guard let collectionView, !currentItemIds.isEmpty, !isHoldingTappedRow else { return }
         if targetId == nil && !isUserDragging {
             shouldPinToBottomOnLayout = true
         }
@@ -7296,7 +7738,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         for path in collectionView.indexPathsForVisibleItems {
             guard let id = dataSource.itemIdentifier(for: path), let entry = entriesById[id] else { continue }
             switch entry {
-            case .evidenceGroupHeader(_, _, let hasActiveStep, _, _, let resolvedOutcome, _, let isTrailingItem, _, _, _):
+            case .evidenceGroupHeader(_, _, let hasActiveStep, _, _, let resolvedOutcome, _, let isTrailingItem, _, _):
                 if !reportedFirstRowVisible {
                     reportedFirstRowVisible = true
                     // Emit legacy "visible" AND "firstRowVisible" WITHOUT closing timeline on process-only headers!
@@ -7311,7 +7753,8 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                     reportedTerminalOutcomeVisible = true
                     onVisibilityMilestone?(lastCascadeId, "terminalOutcomeVisible")
                 }
-            case .evidenceStepRow, .toolGroup, .evidenceShowMoreRow, .evidenceLiveStatusRow, .evidenceWaitingRow:
+            case .evidenceStepRow, .evidenceNoteRow, .evidenceWorkRow, .toolGroup, .evidenceShowMoreRow,
+                 .evidenceLiveStatusRow, .evidenceWaitingRow:
                 if !reportedFirstRowVisible {
                     reportedFirstRowVisible = true
                     onVisibilityMilestone?(lastCascadeId, "visible")
@@ -7437,7 +7880,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             containerHeight: collectionView.bounds.height,
             bottomInset: collectionView.adjustedContentInset.bottom
         )
-        let isPinned = remaining <= 48
+        let isPinned = remaining <= Self.followDistance
         if !isPinned {
             shouldPinToBottomOnLayout = false
         }
@@ -7458,6 +7901,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         switch entry {
         case .singleStep(let step, _, _, _, _, _, _, _, _, _, _, _, _),
              .evidenceStepRow(_, let step, _, _, _, _),
+             .evidenceNoteRow(_, let step, _),
              .evidenceWaitingRow(_, let step, _):
             return step.stepIndex
         default:
@@ -7585,6 +8029,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             selectionGeneration: pending.selectionGeneration,
             entries: pending.entries,
             renderFingerprint: pending.renderFingerprint,
+            foldGeneration: pending.foldGeneration,
             expandedEvidenceGroupCount: pending.expandedEvidenceGroupCount,
             topContentInset: pending.topContentInset,
             canSupportPullToRefresh: pending.canSupportPullToRefresh,
@@ -7632,6 +8077,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
     let selectionGeneration: UInt64
     let entries: [ChatTimelineEntry]
     let renderFingerprint: Int
+    let foldGeneration: UInt64
     let expandedEvidenceGroupCount: Int
     let topContentInset: CGFloat
     let canSupportPullToRefresh: Bool
@@ -7724,6 +8170,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
             selectionGeneration: selectionGeneration,
             entries: entries,
             renderFingerprint: renderFingerprint,
+            foldGeneration: foldGeneration,
             expandedEvidenceGroupCount: expandedEvidenceGroupCount,
             topContentInset: topContentInset,
             canSupportPullToRefresh: canSupportPullToRefresh,

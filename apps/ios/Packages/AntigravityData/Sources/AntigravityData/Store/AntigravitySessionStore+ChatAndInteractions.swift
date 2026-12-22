@@ -483,6 +483,7 @@ extension AntigravitySessionStore {
         }
         stepsByCascadeId[activeCascadeId] = currentSteps
         if var cachedItems = displayItemsCacheByCascadeId[activeCascadeId] {
+            let previousItems = cachedItems
             let userDisplayItem = CascadeDisplayItem.single(userStep)
             if cachedItems.last?.id != userDisplayItem.id {
                 cachedItems.append(userDisplayItem)
@@ -494,6 +495,7 @@ extension AntigravitySessionStore {
                 }
             }
             displayItemsCacheByCascadeId[activeCascadeId] = cachedItems
+            appendToFoldedTimeline(for: activeCascadeId, from: previousItems, to: cachedItems)
             displayItemsRevisionByCascadeId[activeCascadeId] = (displayItemsRevisionByCascadeId[activeCascadeId] ?? 0) &+ 1
         }
         locallyCreatedEmptyCascadeIds.remove(activeCascadeId)
